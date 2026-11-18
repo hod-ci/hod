@@ -232,8 +232,8 @@ crates/
   kiln-forge/          # github, gitea
   kiln-ai/
 celcheck/              # Go: cel-go's checker, compiled to celcheck.wasm (ADR-0002)
-proto/                 # kiln/v1 API + runner protocol (buf.yaml at repo root)
-tools/                 # go.mod pinning buf; `just` runs it through `go tool`
+proto/                 # kiln/v1 API + runner protocol (buf.yaml, buf.gen.yaml at repo root)
+tools/                 # go.mod pinning buf (run through `go tool`); `just tools` installs the pinned protoc plugins into tools/rust/
 web/                   # UI
 docs/
   design/              # living design docs, one per area

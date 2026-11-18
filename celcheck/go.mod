@@ -1,4 +1,4 @@
-module kiln.local/celcheck
+module github.com/itayporezky/kiln/celcheck
 
 go 1.27.4
 
