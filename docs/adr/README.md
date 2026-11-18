@@ -1,0 +1,29 @@
+# Architecture Decision Records
+
+One file per decision, numbered, never edited after acceptance except to mark it superseded. To change a decision, write a new ADR that supersedes the old one. Longer reasoning lives in [`docs/design/`](../design/).
+
+| # | Decision | Status | Date |
+|---|---|---|---|
+| [0001](0001-protobuf-ir.md) | The pipeline IR is protobuf | Accepted | 2026-11-18 |
+| [0002](0002-cel-expressions.md) | CEL is the expression language | Accepted | 2026-11-18 |
+| [0003](0003-explicit-environments-and-runner-pools.md) | Explicit environments; runner pools choose the executor | Accepted | 2026-11-18 |
+| [0004](0004-no-github-actions-compatibility.md) | No GitHub Actions compatibility or converter | Accepted | 2026-11-18 |
+| [0005](0005-built-ins-instead-of-setup-steps.md) | Built-in features instead of setup steps | Accepted | 2026-11-18 |
+| [0006](0006-components.md) | Components are the reuse mechanism | Accepted | 2026-11-18 |
+
+## Template
+
+```markdown
+# NNNN. Title
+
+**Status:** Proposed | Accepted | Superseded by NNNN · **Date:** YYYY-MM-DD
+
+## Context
+What forces us to decide, in a few sentences.
+
+## Decision
+What we chose.
+
+## Consequences
+What gets easier, what gets harder, what we gave up.
+```

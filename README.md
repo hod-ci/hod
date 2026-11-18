@@ -1,0 +1,16 @@
+# Kiln
+
+Self-hosted, open-source CI/CD that feels like Linear, configures like Terraform, runs like Buildkite, and comes with an AI agent that understands your pipelines.
+
+> **Status:** design phase. There is no code yet. "Kiln" is a working name.
+
+## Docs
+
+| Doc | What's in it |
+|---|---|
+| [VISION.md](VISION.md) | Why Kiln exists, who it's for, principles, non-goals |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | System overview: server, runners, CLI, IR, caching, security |
+| [docs/design/](docs/design/) | Detailed designs per area, starting with the [pipeline format](docs/design/pipeline-format.md) |
+| [docs/adr/](docs/adr/) | Numbered decision records |
+| [docs/research/](docs/research/) | Prior art: how other CI systems are built |
+| [docs/examples/](docs/examples/) | Example Kiln pipelines next to their GitHub Actions equivalents |

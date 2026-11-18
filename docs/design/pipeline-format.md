@@ -1,6 +1,8 @@
-# Pipeline Format: Decisions
+# Pipeline Format
 
-Decisions from the pipeline-format brainstorm on 2026-11-18. Each one says what we chose, why, and what we rejected. Worked examples live in [`docs/examples/`](examples/):
+**Status:** accepted for v0 · **Started:** 2026-11-18 · **Decisions:** [ADR-0001](../adr/0001-protobuf-ir.md) to [ADR-0006](../adr/0006-components.md)
+
+The design of Kiln's pipeline format. Each section says what we chose, why, and what we rejected. This doc keeps evolving; the ADRs record each decision as it was made. Worked examples live in [`docs/examples/`](../examples/):
 
 | File | What it shows |
 |---|---|
@@ -163,7 +165,7 @@ GitHub's setup actions do much more than install a binary. Kiln covers the usefu
 | `aws-actions/configure-aws-credentials` etc. | `identity:` using Kiln's OIDC tokens |
 | Docker available on the VM | `docker: true` gives the job its own Docker daemon (for Testcontainers and similar) |
 
-Content-addressed step caching (`cache.inputs`, `outputs:`) is defined in [ARCHITECTURE.md](../ARCHITECTURE.md#caching).
+Content-addressed step caching (`cache.inputs`, `outputs:`) is defined in [ARCHITECTURE.md](../../ARCHITECTURE.md#caching).
 
 ## 8. Local runs share the server's code
 

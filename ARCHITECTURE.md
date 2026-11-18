@@ -1,6 +1,6 @@
 # Kiln — Architecture
 
-Status: **draft v0**. This covers the decisions that are hard to reverse. Detailed API specs live in `proto/` once they exist. Each major choice gets an ADR in `docs/adr/`.
+Status: **draft v0**. This covers the decisions that are hard to reverse. Detailed API specs live in `proto/` once they exist. Each major choice gets an ADR in [`docs/adr/`](docs/adr/), and longer designs live in [`docs/design/`](docs/design/).
 
 ## Overview
 
@@ -120,7 +120,7 @@ Both input formats compile to one **pipeline IR**: a typed DAG of jobs and steps
  TypeScript SDK (v1) ──┘
 ```
 
-Kiln does not read GitHub Actions workflows or run GitHub actions. Conditions and computed values are CEL expressions, type-checked against the IR's protobuf types when the pipeline compiles. The full format design (CEL, `runs-on` and runner pools, `tools:`, built-in caching and registries, components) is in [docs/pipeline-format-decisions.md](docs/pipeline-format-decisions.md).
+Kiln does not read GitHub Actions workflows or run GitHub actions. Conditions and computed values are CEL expressions, type-checked against the IR's protobuf types when the pipeline compiles. The full format design (CEL, `runs-on` and runner pools, `tools:`, built-in caching and registries, components) is in [docs/design/pipeline-format.md](docs/design/pipeline-format.md).
 
 v0 format (minimal YAML, maps one-to-one onto the IR):
 
@@ -165,7 +165,7 @@ jobs:
 
 ## Security model
 
-- **Identity:** OIDC SSO for humans and roles per org and project (RBAC). Policy checks come in v1. The language is open: OPA, Cedar, or CEL so users write conditions and policies in one language (see [docs/pipeline-format-decisions.md](docs/pipeline-format-decisions.md), open questions).
+- **Identity:** OIDC SSO for humans and roles per org and project (RBAC). Policy checks come in v1. The language is open: OPA, Cedar, or CEL so users write conditions and policies in one language (see [docs/design/pipeline-format.md](docs/design/pipeline-format.md), open questions).
 - **Secrets:** OIDC federation first. Each job receives a signed token (`iss=kiln`, with project, ref and pipeline claims) that it can exchange with AWS, GCP, Azure or Vault. Static secrets are encrypted at rest (envelope encryption) and injected only into jobs that declare them.
 - **Untrusted code:** pull requests from forks run without secrets by default, on separately labelled runners. Using microVMs for these is the long-term answer.
 - **Supply chain (v1):** SLSA provenance for every artifact, signed with Sigstore (keyless) or a configured key, plus SBOM generation for images.
@@ -227,7 +227,11 @@ internal/
   ai/
 proto/                 # kiln/v1 API + runner protocol
 web/                   # UI
-docs/adr/
+docs/
+  design/              # living design docs, one per area
+  adr/                 # numbered, immutable decision records
+  research/            # dated evidence (prior art)
+  examples/            # example pipelines
 ```
 
 ## Milestones
@@ -241,7 +245,7 @@ docs/adr/
 ## Open questions
 
 - Should cache scope be per project or shared within an org with poisoning protection?
-- Pipeline-format questions (event schema, cache correctness, PR trust model, dynamic pipelines) are tracked in [docs/pipeline-format-decisions.md](docs/pipeline-format-decisions.md).
+- Pipeline-format questions (event schema, cache correctness, PR trust model, dynamic pipelines) are tracked in [docs/design/pipeline-format.md](docs/design/pipeline-format.md).
 
 Resolved (2026-11-18): the IR is protobuf, because CEL type-checks against proto types. There is no GitHub Actions compatibility and no workflow converter.
 - How should forks' PRs be isolated before microVMs are ready?
