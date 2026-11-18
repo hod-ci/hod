@@ -1,0 +1,118 @@
+# Advanced Kiln pipeline: covers what GitHub's setup-* actions do, as built-in features.
+# Example project: Go CLI (cross-platform) + TypeScript web UI (npm) + Java SDK (Maven Central)
+# + a multi-arch container image.
+version: 0
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request: {}
+
+vars:
+  is_tag: event.ref.startsWith("refs/tags/v")
+  version: vars.is_tag ? event.ref.substring(11) : "0.0.0-" + event.sha.substring(0, 7)
+
+jobs:
+  # --- Versions read from repo files -------------------------------------------
+  # `tools:` installs toolchains (mise underneath). A file path means "read the version
+  # from this file", so go.mod / .nvmrc stay the single source of truth.
+  # Installs are content-addressed and cached by (tool, version, os, arch).
+  test:
+    image: debian:12-slim
+    tools:
+      go: go.mod                        # → reads `go 1.23.2` from go.mod
+      node: .nvmrc
+    cache: [go, npm]                    # presets: Kiln knows the dirs and lockfiles
+                                        # (go.sum → ~/go/pkg/mod, package-lock.json → ~/.npm)
+    docker: true                        # runner gives the job a Docker daemon (rootless sidecar)
+                                        # so Testcontainers etc. work without DinD hacks
+    steps:
+      - run: go test ./...
+        annotate: go                    # built-in parser turns `file.go:12:3: msg` into
+                                        # inline annotations in Kiln's UI and on the forge PR
+      - run: npm ci && npm test
+        dir: web/
+        annotate: [eslint, tsc]
+
+  # --- Cross-platform: `runs-on` + a platform-native image ------------------------------
+  # The pipeline says WHERE (labels) and WHAT environment (image), never HOW. Runner pools
+  # in the org config repo declare their executor, and that decides what "image" means:
+  #   linux pool   → executor: container → Linux container image
+  #   windows pool → executor: container → Windows container image
+  #   macos pool   → executor: vm        → macOS VM image (Tart, pulled from an OCI registry)
+  # The image's OS must match the pool's platform; a mismatch fails at compile time.
+  # Fallback: a team with plain Mac minis targets a `host` pool and leaves out `image:`;
+  # the job then runs directly on the machine and `tools:` installs what's needed.
+  cli:
+    needs: [test]
+    matrix:
+      include:
+        - os: linux
+          image: golang:1.23
+        - os: windows
+          image: golang:1.23-windowsservercore-ltsc2022
+        - os: macos
+          image: ghcr.io/cirruslabs/macos-sequoia-xcode:16
+    runs-on: [${{ matrix.os }}]
+    image: ${{ matrix.image }}
+    tools:
+      go: go.mod                        # only installs Go where the image lacks it (the macOS VM)
+    cache: [go]
+    steps:
+      - run: go build -ldflags "-X main.version=$VERSION" -o dist/ ./cmd/cli
+        env:
+          VERSION: ${{ vars.version }}
+        outputs: [dist/]
+
+  # --- Multi-arch image: replaces setup-qemu + setup-buildx -------------------------
+  # `build:` is a native step type. Kiln runs BuildKit itself, with QEMU/binfmt preconfigured
+  # on the runner, and caches layers in Kiln's cache store (no registry cache wiring).
+  image:
+    needs: [test]
+    steps:
+      - build:
+          context: .
+          file: Dockerfile
+          platforms: [linux/amd64, linux/arm64]
+          push: ${{ vars.is_tag }}
+          tags: ["ghcr.io/acme/app:${{ vars.version }}"]
+        registry: ghcr                  # auth from the `registries:` block below
+
+  # --- Publish to npm: replaces setup-node registry-url + NODE_AUTH_TOKEN ----------
+  # `registries:` writes .npmrc for the job and injects the token. With npm trusted
+  # publishing, Kiln's OIDC token is used and there's no stored secret at all.
+  publish-npm:
+    needs: [test]
+    if: vars.is_tag
+    image: node:22-slim
+    registries: [npm]
+    steps:
+      - run: npm version "$VERSION" --no-git-tag-version && npm publish --provenance
+        dir: web/
+        env:
+          VERSION: ${{ vars.version }}
+
+  # --- Publish to Maven Central: replaces setup-java server-id + gpg-private-key ---
+  # Kiln generates ~/.m2/settings.xml with the matching <server> entry, imports the GPG
+  # key into a job-scoped keyring, and wipes both when the job ends (success or failure).
+  publish-maven:
+    needs: [test]
+    if: vars.is_tag
+    image: maven:3.9-eclipse-temurin-21
+    cache: [maven]
+    registries: [maven-central]
+    signing:
+      gpg: MAVEN_GPG_KEY                # secret name; never written to disk outside the job
+    steps:
+      - run: mvn -B deploy -Drevision="$VERSION"
+        dir: sdk/java/
+        env:
+          VERSION: ${{ vars.version }}
+        annotate: maven
+
+# Registries are declared once per pipeline (or org-wide in the CI config repo, per VISION.md).
+# Each job opts in by name; credentials come from OIDC where the registry supports it.
+registries:
+  ghcr:          { type: oci,   url: ghcr.io,                  auth: forge-token }
+  npm:           { type: npm,   url: https://registry.npmjs.org, auth: oidc }
+  maven-central: { type: maven, id: central,                   auth: { secret: MAVEN_CENTRAL_TOKEN } }
