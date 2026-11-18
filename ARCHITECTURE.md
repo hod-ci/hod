@@ -1,6 +1,6 @@
 # Kiln — Architecture
 
-Status: **draft v0**. This covers the decisions that are hard to reverse. Detailed API specs live in `proto/` once they exist. Each major choice gets an ADR in [`docs/adr/`](docs/adr/), and longer designs live in [`docs/design/`](docs/design/).
+Status: **draft v0**; development started 2026-11-18. This covers the decisions that are hard to reverse. Detailed API specs live in `proto/` once they exist. Each major choice gets an ADR in [`docs/adr/`](docs/adr/), and longer designs live in [`docs/design/`](docs/design/).
 
 ## Overview
 
@@ -199,7 +199,7 @@ To run multiple servers, scheduling uses DB-level locking (`SELECT … FOR UPDAT
 
 | Concern | Choice |
 |---|---|
-| Language | Go (server, runner, CLI) |
+| Language | Go 1.27 (server, runner, CLI) |
 | RPC | ConnectRPC (`connect-go`, `connect-es`) over protobuf |
 | Schema tooling | Buf CLI with local plugins (no Buf Schema Registry); CI runs `buf lint`, `buf format`, `buf breaking` |
 | Validation | protovalidate (rules written in CEL) |
@@ -229,7 +229,9 @@ internal/
   cache/
   forge/               # github, gitea
   ai/
-proto/                 # kiln/v1 API + runner protocol
+proto/                 # kiln/v1 API + runner protocol (buf.yaml, buf.gen.yaml at repo root)
+gen/                   # generated Go code, committed; regenerate with `just gen`
+tools/                 # go.mod pinning dev tools (buf, protoc plugins); run via `go tool -modfile=tools/go.mod`
 web/                   # UI
 docs/
   design/              # living design docs, one per area

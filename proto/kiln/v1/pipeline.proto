@@ -1,0 +1,11 @@
+syntax = "proto3";
+
+package kiln.v1;
+
+// Pipeline is the compiled pipeline IR.
+// Placeholder to prove the toolchain; the v0 IR is designed next
+// (see docs/design/pipeline-format.md and ADR-0001).
+message Pipeline {
+  // Format version from the source file's top-level `version:` key.
+  uint32 version = 1;
+}

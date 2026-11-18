@@ -2,7 +2,16 @@
 
 Self-hosted, open-source CI/CD that feels like Linear, configures like Terraform, runs like Buildkite, and comes with an AI agent that understands your pipelines.
 
-> **Status:** design phase. There is no code yet. "Kiln" is a working name.
+> **Status:** early development, private. "Kiln" is a working name.
+
+## Develop
+
+Needs Go 1.27+ and [just](https://github.com/casey/just). Everything else (buf, protoc plugins) is pinned in `tools/go.mod`.
+
+```
+just          # list recipes
+just check    # generate, lint, test, build; run before committing
+```
 
 ## Docs
 
