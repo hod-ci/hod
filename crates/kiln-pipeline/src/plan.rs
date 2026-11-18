@@ -1,0 +1,409 @@
+//! What a pipeline would do for an event, without running anything. Powers
+//! `kiln plan`.
+
+use std::fmt::{self, Write as _};
+
+use crate::eval::{EvalError, Pipeline, Tri};
+use crate::ir;
+
+/// What would happen to a job or step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    /// Would run.
+    Run,
+    /// Would be skipped.
+    Skip,
+    /// Depends on results only known while running.
+    Runtime,
+}
+
+/// The plan for one event.
+#[derive(Debug, Clone)]
+pub struct Plan {
+    /// The event planned for.
+    pub event: ir::Event,
+    /// Whether the pipeline's triggers fire for the event.
+    pub triggered: bool,
+    /// Why the pipeline is or isn't triggered.
+    pub trigger_reason: String,
+    /// Evaluated vars, formatted for people, in dependency order.
+    pub vars: Vec<(String, String)>,
+    /// Jobs, in an order where needed jobs come first.
+    pub jobs: Vec<JobPlan>,
+}
+
+/// The plan for one job.
+#[derive(Debug, Clone)]
+pub struct JobPlan {
+    /// Job name.
+    pub name: String,
+    /// Jobs this one needs.
+    pub needs: Vec<String>,
+    /// What would happen.
+    pub status: Status,
+    /// Why, when not simply "runs".
+    pub reason: String,
+    /// The rendered image, if set.
+    pub image: String,
+    /// Plans for the steps, if the job isn't skipped.
+    pub steps: Vec<StepPlan>,
+}
+
+/// The plan for one step.
+#[derive(Debug, Clone)]
+pub struct StepPlan {
+    /// Step name.
+    pub name: String,
+    /// What would happen.
+    pub status: Status,
+    /// Why, when not simply "runs".
+    pub reason: String,
+    /// Has a step cache, so it may be skipped on a cache hit.
+    pub cached: bool,
+}
+
+/// An error planning: an expression failed to evaluate.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlanError {
+    /// Which expression (`job build: if`).
+    pub what: String,
+    /// The evaluation error.
+    pub error: EvalError,
+}
+
+impl fmt::Display for PlanError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.what, self.error)
+    }
+}
+
+impl std::error::Error for PlanError {}
+
+/// Plans `pipeline` for `event`.
+pub fn plan(pipeline: &Pipeline, event: &ir::Event) -> Result<Plan, PlanError> {
+    let (triggered, trigger_reason) = match_trigger(pipeline.ir.triggers.as_option(), event);
+    let mut plan = Plan {
+        event: event.clone(),
+        triggered,
+        trigger_reason,
+        vars: Vec::new(),
+        jobs: Vec::new(),
+    };
+    if !triggered {
+        return Ok(plan);
+    }
+    let vars = pipeline.eval_vars(event).map_err(|error| PlanError {
+        what: "vars".into(),
+        error,
+    })?;
+    plan.vars = vars
+        .iter()
+        .map(|(n, v)| (n.to_string(), kiln_cel::display(v)))
+        .collect();
+    let ctx = pipeline.context(event, &vars, None);
+
+    for job in order(&pipeline.ir.jobs) {
+        let mut jp = JobPlan {
+            name: job.name.clone(),
+            needs: job.needs.clone(),
+            status: Status::Run,
+            reason: String::new(),
+            image: String::new(),
+            steps: Vec::new(),
+        };
+        for n in &job.needs {
+            match plan.jobs.iter().find(|j| j.name == *n).map(|j| j.status) {
+                Some(Status::Skip) => {
+                    jp.status = Status::Skip;
+                    jp.reason = format!("needs {n}, which is skipped");
+                    break;
+                }
+                Some(Status::Runtime) if jp.status == Status::Run => {
+                    jp.status = Status::Runtime;
+                    jp.reason = format!("runs only if {n} runs");
+                }
+                _ => {}
+            }
+        }
+        if jp.status != Status::Skip {
+            let what = format!("job {}: if", job.name);
+            let cond = job.condition.as_option();
+            match pipeline
+                .condition(cond, &ctx)
+                .map_err(|error| PlanError { what, error })?
+            {
+                Tri::False => {
+                    jp.status = Status::Skip;
+                    jp.reason = format!("if: {} is false", cond.unwrap().source);
+                }
+                Tri::Unknown => {
+                    jp.status = Status::Runtime;
+                    jp.reason = format!("if: {} depends on job results", cond.unwrap().source);
+                }
+                Tri::True => {}
+            }
+        }
+        if jp.status != Status::Skip {
+            let what = format!("job {}: image", job.name);
+            jp.image = pipeline
+                .template(job.image.as_option(), &ctx)
+                .map_err(|error| PlanError { what, error })?
+                .0;
+            for (i, step) in job.steps.iter().enumerate() {
+                let mut sp = StepPlan {
+                    name: step.name.clone(),
+                    status: Status::Run,
+                    reason: String::new(),
+                    cached: step.cache.is_set(),
+                };
+                let what = format!("job {}: step {}: if", job.name, i + 1);
+                let cond = step.condition.as_option();
+                match pipeline
+                    .condition(cond, &ctx)
+                    .map_err(|error| PlanError { what, error })?
+                {
+                    Tri::False => {
+                        sp.status = Status::Skip;
+                        sp.reason = format!("if: {} is false", cond.unwrap().source);
+                    }
+                    Tri::Unknown => {
+                        sp.status = Status::Runtime;
+                        sp.reason = format!("if: {} depends on job results", cond.unwrap().source);
+                    }
+                    Tri::True => {}
+                }
+                jp.steps.push(sp);
+            }
+        }
+        plan.jobs.push(jp);
+    }
+    Ok(plan)
+}
+
+/// Whether the triggers fire for an event, and why.
+fn match_trigger(t: Option<&ir::Triggers>, ev: &ir::Event) -> (bool, String) {
+    let push = t.and_then(|t| t.push.as_option());
+    match ev.r#type.as_str() {
+        "push" | "tag" => {
+            let tag = ev.r#type == "tag";
+            let Some(p) = push else {
+                return (false, "on.push is not set".into());
+            };
+            if p.branches.is_empty() && p.tags.is_empty() {
+                return (true, "on.push has no filters".into());
+            }
+            let (patterns, name, field, other) = if tag {
+                (&p.tags, &ev.tag, "on.push.tags", "branches")
+            } else {
+                (&p.branches, &ev.branch, "on.push.branches", "tags")
+            };
+            if patterns.is_empty() {
+                return (false, format!("on.push only lists {other}"));
+            }
+            globs(patterns, name, field)
+        }
+        "pull_request" => {
+            let Some(pr) = t.and_then(|t| t.pull_request.as_option()) else {
+                return (false, "on.pull_request is not set".into());
+            };
+            if pr.branches.is_empty() {
+                return (true, "on.pull_request has no filters".into());
+            }
+            let base = ev
+                .pull_request
+                .as_option()
+                .map(|p| p.base_branch.as_str())
+                .unwrap_or("");
+            globs(&pr.branches, base, "on.pull_request.branches")
+        }
+        other => (false, format!("event type {other:?} has no trigger")),
+    }
+}
+
+fn globs(patterns: &[String], name: &str, field: &str) -> (bool, String) {
+    match patterns.iter().find(|p| glob_match(p, name)) {
+        Some(p) => (true, format!("{field} matches {p:?}")),
+        None => (
+            false,
+            format!("{name:?} matches none of {field} {patterns:?}"),
+        ),
+    }
+}
+
+/// Go's `path.Match`: `*` matches any run of characters except `/`, `?` one
+/// character except `/`, `[...]` a class (`[^...]` or `[!...]` negates), and
+/// `\` escapes. A malformed pattern matches nothing.
+pub fn glob_match(pattern: &str, name: &str) -> bool {
+    let p: Vec<char> = pattern.chars().collect();
+    let n: Vec<char> = name.chars().collect();
+    glob(&p, &n)
+}
+
+fn glob(p: &[char], n: &[char]) -> bool {
+    match p.first() {
+        None => n.is_empty(),
+        Some('*') => {
+            let rest = &p[1..];
+            (0..=n.len())
+                .take_while(|&i| i == 0 || n[i - 1] != '/')
+                .any(|i| glob(rest, &n[i..]))
+        }
+        Some('?') => matches!(n.first(), Some(c) if *c != '/') && glob(&p[1..], &n[1..]),
+        Some('[') => {
+            let Some(&c) = n.first() else { return false };
+            if c == '/' {
+                return false;
+            }
+            let Some((matched, rest)) = class(&p[1..], c) else {
+                return false;
+            };
+            matched && glob(rest, &n[1..])
+        }
+        Some('\\') => match (p.get(1), n.first()) {
+            (Some(a), Some(b)) => a == b && glob(&p[2..], &n[1..]),
+            _ => false,
+        },
+        Some(c) => n.first() == Some(c) && glob(&p[1..], &n[1..]),
+    }
+}
+
+/// Matches `c` against a class body after `[`. Returns whether it matched and
+/// the pattern after `]`, or `None` if the class is malformed.
+fn class(p: &[char], c: char) -> Option<(bool, &[char])> {
+    let (negate, mut i) = match p.first() {
+        Some('^' | '!') => (true, 1),
+        _ => (false, 0),
+    };
+    let mut matched = false;
+    let mut first = true;
+    loop {
+        let lo = *p.get(i)?;
+        if lo == ']' && !first {
+            return Some((matched != negate, &p[i + 1..]));
+        }
+        first = false;
+        let lo = if lo == '\\' {
+            i += 1;
+            *p.get(i)?
+        } else {
+            lo
+        };
+        i += 1;
+        let hi = if p.get(i) == Some(&'-') && p.get(i + 1).is_some_and(|&h| h != ']') {
+            let h = p[i + 1];
+            i += 2;
+            h
+        } else {
+            lo
+        };
+        if lo <= c && c <= hi {
+            matched = true;
+        }
+    }
+}
+
+/// Jobs ordered so needed jobs come first, ties broken by name.
+fn order(jobs: &[ir::Job]) -> Vec<&ir::Job> {
+    let mut remaining: Vec<&ir::Job> = jobs.iter().collect();
+    remaining.sort_by(|a, b| a.name.cmp(&b.name));
+    let mut done: Vec<&str> = Vec::new();
+    let mut out = Vec::new();
+    while !remaining.is_empty() {
+        let (ready, next): (Vec<&ir::Job>, Vec<&ir::Job>) = remaining
+            .iter()
+            .partition(|j| j.needs.iter().all(|n| done.contains(&n.as_str())));
+        if ready.is_empty() {
+            // A cycle; the compiler rejects these.
+            out.extend(next);
+            break;
+        }
+        for j in ready {
+            done.push(&j.name);
+            out.push(j);
+        }
+        remaining = next;
+    }
+    out
+}
+
+fn mark(s: Status) -> &'static str {
+    match s {
+        Status::Run => "✓",
+        Status::Skip => "✗",
+        Status::Runtime => "?",
+    }
+}
+
+impl fmt::Display for Plan {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let ev = &self.event;
+        let sha: String = ev.sha.chars().take(7).collect();
+        writeln!(f, "event:   {} {} {sha}", ev.r#type, ev.r#ref)?;
+        if !self.triggered {
+            return writeln!(f, "trigger: not triggered ({})", self.trigger_reason);
+        }
+        writeln!(f, "trigger: {}", self.trigger_reason)?;
+        if !self.vars.is_empty() {
+            writeln!(f, "\nvars:")?;
+            let width = self.vars.iter().map(|(n, _)| n.len()).max().unwrap_or(0);
+            for (n, v) in &self.vars {
+                writeln!(f, "  {n:<width$} = {v}")?;
+            }
+        }
+        writeln!(f, "\njobs:")?;
+        let width = self.jobs.iter().map(|j| j.name.len()).max().unwrap_or(0);
+        for j in &self.jobs {
+            let mut line = format!("  {} {:<width$}", mark(j.status), j.name);
+            let mut notes = Vec::new();
+            if !j.needs.is_empty() {
+                notes.push(format!("needs {}", j.needs.join(", ")));
+            }
+            if !j.image.is_empty() {
+                notes.push(format!("image {}", j.image));
+            }
+            if !j.reason.is_empty() {
+                notes.push(j.reason.clone());
+            }
+            if !notes.is_empty() {
+                write!(line, "  {}", notes.join("; "))?;
+            }
+            writeln!(f, "{}", line.trim_end())?;
+            for s in &j.steps {
+                let mut sl = format!("      {} {}", mark(s.status), s.name);
+                if s.cached {
+                    sl.push_str("  (cached by inputs)");
+                }
+                if !s.reason.is_empty() {
+                    write!(sl, "  {}", s.reason)?;
+                }
+                writeln!(f, "{sl}")?;
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::glob_match;
+
+    #[test]
+    fn globs_follow_go_path_match() {
+        let cases = [
+            ("main", "main", true),
+            ("release/*", "release/1.0", true),
+            ("release/*", "release/1.0/x", false),
+            ("*", "feature/x", false),
+            ("v*", "v1.2.0", true),
+            ("v?", "v1", true),
+            ("v[0-9]*", "v1.0", true),
+            ("v[!0-9]*", "v1.0", false),
+            ("v[^0-9]*", "vx", true),
+            ("a\\*b", "a*b", true),
+            ("[", "[", false),
+        ];
+        for (p, n, want) in cases {
+            assert_eq!(glob_match(p, n), want, "{p} vs {n}");
+        }
+    }
+}

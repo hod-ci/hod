@@ -34,8 +34,13 @@ jobs:
           inputs: [celcheck/go.mod, celcheck/go.sum, "celcheck/**/*.go"]
         outputs: [target/celcheck.wasm]
 
+  # The rust image has no Go, so Rust jobs use the checker module built above
+  # instead of building it in crates/kiln-cel/build.rs.
   lint:
+    needs: [celcheck]
     image: rust:1.99
+    env:
+      KILN_CELCHECK_WASM: target/celcheck.wasm
     steps:
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
@@ -43,16 +48,19 @@ jobs:
   test:
     needs: [celcheck]
     image: rust:1.99
+    env:
+      KILN_CELCHECK_WASM: target/celcheck.wasm
     steps:
       - run: cargo test --workspace
         cache:
           inputs: [Cargo.lock, "**/*.rs", target/celcheck.wasm]
 
   build:
-    needs: [protos, lint, test]
+    needs: [protos, celcheck, lint, test]
     image: rust:1.99
     env:
       KILN_VERSION: ${{ vars.version }}
+      KILN_CELCHECK_WASM: target/celcheck.wasm
     steps:
       - run: cargo build --release --workspace
         outputs: [target/release/]

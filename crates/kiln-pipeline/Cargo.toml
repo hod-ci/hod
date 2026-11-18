@@ -1,0 +1,15 @@
+[package]
+name = "kiln-pipeline"
+description = "Compiles .kiln/pipeline.yaml into the pipeline IR, type-checks its CEL, evaluates it, and plans runs"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+buffa.workspace = true
+kiln-cel.workspace = true
+kiln-proto.workspace = true
+yaml-rust2.workspace = true
+
+[lints]
+workspace = true

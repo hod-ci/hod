@@ -7,3 +7,7 @@
 mod generated;
 
 pub use generated::*;
+
+/// The `kiln.v1` protobuf descriptors as a serialized `FileDescriptorSet`
+/// (a `buf build` image), for CEL type checking and reflection.
+pub const DESCRIPTOR_SET: &[u8] = include_bytes!("../descriptors.binpb");

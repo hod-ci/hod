@@ -1,0 +1,24 @@
+[package]
+name = "kiln-cel"
+description = "CEL for Kiln: cel-go's checker in WebAssembly for type checking, cel-rust for evaluation (ADR-0002)"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+[dependencies]
+base64.workspace = true
+cel.workspace = true
+prost-reflect.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+wasmtime.workspace = true
+wasmtime-wasi.workspace = true
+
+
+[dev-dependencies]
+kiln-proto.workspace = true
+buffa.workspace = true
+
+[lints]
+workspace = true

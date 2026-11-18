@@ -43,7 +43,9 @@ Conditions and computed values use [CEL](https://github.com/cel-expr/cel-spec), 
 - `vars:` holds named expressions that can be reused anywhere (`vars.is_release`).
 - Contexts (`event`, `jobs`, `matrix`, `vars`) are declared as protobuf types, so expressions are **type-checked when the pipeline compiles**, not when a job runs. A typo like `event.pul_request` fails before anything starts.
 - The IR stores each expression's source and checked result type.
-- Expressions with too high an estimated cost are rejected at compile time, and evaluation is bounded at run time, so untrusted PR configs can be evaluated safely on the server.
+- `jobs.<name>` is only available in jobs that list `<name>` in `needs`; anything else is a compile error. Vars can't read `jobs`, since they are evaluated before any job runs.
+- A message field that isn't set, such as `event.pull_request` on a push, is absent: `has(event.pull_request)` is false and reading it without `has()` is an evaluation error.
+- Expressions with too high an estimated cost (over 1,000,000 cel-go cost units, assuming lists and maps of up to 10,000 items and strings up to 64 KiB) are rejected at compile time, and evaluation is bounded at run time (1,000,000 loop iterations, 250 ms), so untrusted PR configs can be evaluated safely on the server.
 - **Quote expressions that contain `: ` or start with `{`, `[` or `!`.** YAML reads them as syntax otherwise; the ternary `a ? "x" : "y"` is the common case. Use single quotes so CEL's double-quoted strings stay as they are: `'${{ vars.ok ? "x" : "y" }}'`.
 
 **Why CEL:**

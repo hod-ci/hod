@@ -10,6 +10,7 @@ import (
 
 	"cel.dev/cel-go/cel"
 	"cel.dev/cel-go/checker"
+	"cel.dev/cel-go/common/types"
 	"cel.dev/cel-go/ext"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
@@ -145,7 +146,7 @@ func check(req request) response {
 		return resp
 	}
 	resp := response{Type: cel.FormatCELType(ast.OutputType())}
-	if est, err := env.EstimateCost(ast, noSizes{}); err == nil {
+	if est, err := env.EstimateCost(ast, kilnSizes{}); err == nil {
 		resp.CostMin, resp.CostMax = est.Min, est.Max
 	}
 	return resp
@@ -169,11 +170,26 @@ func offset(lines []string, line, col int) int {
 	return off
 }
 
-// noSizes leaves sizes of lists and strings unknown, so cel-go assumes the worst.
-type noSizes struct{}
+// Upper bounds on the size of values in Kiln's contexts, so cost estimates
+// are finite. Events with larger values are rejected before evaluation.
+const (
+	maxListSize   = 10_000 // e.g. event.changed_files
+	maxStringSize = 64 << 10
+)
 
-func (noSizes) EstimateSize(checker.AstNode) *checker.SizeEstimate { return nil }
-func (noSizes) EstimateCallCost(string, string, *checker.AstNode, []checker.AstNode) *checker.CallEstimate {
+// kilnSizes bounds every list, map and string an expression reads.
+type kilnSizes struct{}
+
+func (kilnSizes) EstimateSize(n checker.AstNode) *checker.SizeEstimate {
+	switch n.Type().Kind() {
+	case types.ListKind, types.MapKind:
+		return &checker.SizeEstimate{Min: 0, Max: maxListSize}
+	case types.StringKind, types.BytesKind:
+		return &checker.SizeEstimate{Min: 0, Max: maxStringSize}
+	}
 	return nil
 }
 
+func (kilnSizes) EstimateCallCost(string, string, *checker.AstNode, []checker.AstNode) *checker.CallEstimate {
+	return nil
+}

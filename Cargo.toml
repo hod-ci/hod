@@ -9,5 +9,60 @@ version = "0.0.0"
 publish = false
 
 [workspace.dependencies]
+kiln-proto = { path = "crates/kiln-proto" }
+kiln-cel = { path = "crates/kiln-cel" }
+kiln-pipeline = { path = "crates/kiln-pipeline" }
+kiln = { path = "crates/kiln" }
+base64 = "0.23.1"
 buffa = { version = "0.9.2", features = ["json"] }
+cel = "0.16.0"
+clap = { version = "4", features = ["derive"] }
+prost-reflect = "0.16.5"
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+wasmtime = { version = "50.0.2", default-features = false, features = ["cranelift", "runtime", "std", "parallel-compilation"] }
+wasmtime-wasi = "50.0.2"
+yaml-rust2 = "0.13.0"
+
+[workspace.lints.rust]
+missing_docs = "warn"
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+
+# wasmtime's compiler is optimized in dev builds: unoptimized, Cranelift takes
+# over a minute to compile the CEL checker module (kiln-cel). Only these crates,
+# so clean builds stay fast (73 s vs 116 s with every dependency optimized).
+[profile.dev.package.cranelift-codegen]
+opt-level = 2
+[profile.dev.package.cranelift-assembler-x64]
+opt-level = 2
+[profile.dev.package.cranelift-frontend]
+opt-level = 2
+[profile.dev.package.cranelift-entity]
+opt-level = 2
+[profile.dev.package.cranelift-bforest]
+opt-level = 2
+[profile.dev.package.cranelift-bitset]
+opt-level = 2
+[profile.dev.package.cranelift-control]
+opt-level = 2
+[profile.dev.package.regalloc2]
+opt-level = 2
+[profile.dev.package.wasmtime-internal-cranelift]
+opt-level = 2
+[profile.dev.package.wasmtime]
+opt-level = 2
+[profile.dev.package.wasmtime-environ]
+opt-level = 2
+[profile.dev.package.wasmparser]
+opt-level = 2
+[profile.dev.package.gimli]
+opt-level = 2
+[profile.dev.package.object]
+opt-level = 2
+
+[profile.release]
+strip = "symbols"

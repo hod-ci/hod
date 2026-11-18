@@ -225,7 +225,8 @@ crates/
   kiln-api/            # Connect handlers
   kiln-engine/         # scheduler + state machines
   kiln-store/          # sqlx queries, migrations
-  kiln-pipeline/       # IR, YAML parser, validation, CEL evaluation
+  kiln-cel/            # CEL: cel-go checker in wasmtime, cel-rust evaluation, proto → CEL values
+  kiln-pipeline/       # YAML → IR compiler, expression checks, evaluation, `kiln plan`
   kiln-executor/       # container (k8s, microvm later)
   kiln-logs/           # log hub, segment storage
   kiln-cache/

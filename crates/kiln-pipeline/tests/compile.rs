@@ -1,0 +1,251 @@
+//! Compiler tests, ported from the Go prototype (1ebe3ee) plus checks the Go
+//! version didn't have.
+
+use kiln_cel::Checker;
+use kiln_pipeline::{Diagnostics, Pipeline, Tri, compile, ir};
+
+fn checker() -> Checker {
+    Checker::new(kiln_proto::DESCRIPTOR_SET).expect("checker")
+}
+
+fn compile_src(src: &str) -> Result<Pipeline, Diagnostics> {
+    compile("p.yaml", src, &mut checker())
+}
+
+#[test]
+fn compiles_kilns_own_pipeline() {
+    let src = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../.kiln/pipeline.yaml"
+    ))
+    .unwrap();
+    let p = compile(".kiln/pipeline.yaml", &src, &mut checker()).unwrap_or_else(|d| panic!("{d}"));
+    let jobs: Vec<&str> = p.ir.jobs.iter().map(|j| j.name.as_str()).collect();
+    assert_eq!(
+        jobs,
+        ["build", "celcheck", "lint", "protos", "release", "test"],
+        "sorted by name"
+    );
+    let vars: Vec<&str> = p.ir.vars.iter().map(|v| v.name.as_str()).collect();
+    // version depends on is_release, so is_release comes first.
+    assert_eq!(vars, ["is_release", "protos_changed", "version"]);
+    assert_eq!(p.ir.vars[2].expr.as_option().unwrap().result_type, "string");
+    assert_eq!(p.ir.source_path, ".kiln/pipeline.yaml");
+
+    let ev = ir::Event {
+        r#type: "tag".into(),
+        tag: "v1.2.0".into(),
+        r#ref: "refs/tags/v1.2.0".into(),
+        sha: "abcdef0123".into(),
+        ..Default::default()
+    };
+    let vars = p.eval_vars(&ev).unwrap();
+    assert_eq!(kiln_cel::display(vars.get("version").unwrap()), "\"1.2.0\"");
+}
+
+/// Each case: source, and substrings that must each appear in the diagnostics.
+const ERROR_CASES: &[(&str, &str, &[&str])] = &[
+    (
+        "missing required keys",
+        "on: [push]\n",
+        &[
+            r#"missing required key "version""#,
+            r#"missing required key "jobs""#,
+        ],
+    ),
+    (
+        "wrong version",
+        "version: 2\non: [push]\njobs:\n  a:\n    steps: [{run: x}]\n",
+        &["1:10: version: only version 0 is supported"],
+    ),
+    (
+        "unknown key with suggestion",
+        "version: 0\non: [push]\njobs:\n  a:\n    need: [b]\n    steps: [{run: x}]\n",
+        &[r#"5:5: job a: unknown key "need" (did you mean "needs"?)"#],
+    ),
+    (
+        "future key",
+        "version: 0\non: [push]\njobs:\n  a:\n    matrix: {go: [1]}\n    steps: [{run: x}]\n",
+        &[r#"job a: "matrix" is not supported in v0 yet"#],
+    ),
+    (
+        "future trigger",
+        "version: 0\non:\n  schedule: {}\njobs:\n  a:\n    steps: [{run: x}]\n",
+        &[r#"on: "schedule" is not supported in v0 yet"#],
+    ),
+    (
+        "if must be bool",
+        "version: 0\non: [push]\njobs:\n  a:\n    if: event.ref\n    steps: [{run: x}]\n",
+        &[r#"job a: if: must be bool, but "event.ref" is string"#],
+    ),
+    (
+        "undeclared field points at the column",
+        "version: 0\non: [push]\njobs:\n  a:\n    if: event.reff == \"x\"\n    steps: [{run: x}]\n",
+        &["5:14: job a: if:", "reff"],
+    ),
+    (
+        "unknown var",
+        "version: 0\non: [push]\njobs:\n  a:\n    if: vars.nope\n    steps: [{run: x}]\n",
+        &[r#"job a: if: unknown var "vars.nope""#],
+    ),
+    (
+        "unknown var with suggestion",
+        "version: 0\non: [push]\nvars:\n  is_tag: 'true'\njobs:\n  a:\n    if: vars.is_tga\n    steps: [{run: x}]\n",
+        &[r#"unknown var "vars.is_tga" (did you mean "vars.is_tag"?)"#],
+    ),
+    (
+        "var cycle",
+        "version: 0\non: [push]\nvars:\n  a: vars.b\n  b: vars.a\njobs:\n  x:\n    steps: [{run: x}]\n",
+        &["vars: cycle: a -> b -> a"],
+    ),
+    (
+        "needs unknown job",
+        "version: 0\non: [push]\njobs:\n  build:\n    steps: [{run: x}]\n  test:\n    needs: [buld]\n    steps: [{run: x}]\n",
+        &[r#"job test: needs unknown job "buld" (did you mean "build"?)"#],
+    ),
+    (
+        "needs cycle",
+        "version: 0\non: [push]\njobs:\n  a:\n    needs: [b]\n    steps: [{run: x}]\n  b:\n    needs: [a]\n    steps: [{run: x}]\n",
+        &["jobs: needs cycle: a -> b -> a"],
+    ),
+    (
+        "expressions in run are rejected",
+        "version: 0\non: [push]\njobs:\n  a:\n    steps:\n      - run: echo ${{ event.sha }}\n",
+        &["run must not contain ${{ }} expressions"],
+    ),
+    (
+        "unclosed template",
+        "version: 0\non: [push]\njobs:\n  a:\n    image: 'golang:${{ event.sha'\n    steps: [{run: x}]\n",
+        &["job a: image: unclosed ${{"],
+    ),
+    (
+        "template must be printable",
+        "version: 0\non: [push]\njobs:\n  a:\n    image: 'x:${{ event.changed_files }}'\n    steps: [{run: x}]\n",
+        &["only strings, numbers and booleans"],
+    ),
+    (
+        "if does not take ${{ }}",
+        "version: 0\non: [push]\njobs:\n  a:\n    if: ${{ true }}\n    steps: [{run: x}]\n",
+        &["write the expression without ${{ }}"],
+    ),
+    (
+        "step uses is future",
+        "version: 0\non: [push]\njobs:\n  a:\n    steps:\n      - uses: kiln/setup-go@v1\n",
+        &[r#"step 1: "uses" is not supported in v0 yet"#],
+    ),
+    (
+        "duplicate key",
+        "version: 0\non: [push]\njobs:\n  a:\n    steps: [{run: x}]\n  a:\n    steps: [{run: y}]\n",
+        &[r#"6:3: jobs: duplicate key "a" (first defined at 4:3)"#],
+    ),
+    // Not in the Go prototype:
+    (
+        "jobs.* must be in needs",
+        "version: 0\non: [push]\njobs:\n  a:\n    steps: [{run: x}]\n  b:\n    if: jobs.a.result == 'success'\n    steps: [{run: x}]\n",
+        &[r#"job b: if: jobs.a is only available to jobs that need "a"; add it to needs"#],
+    ),
+    (
+        "unknown job in expression",
+        "version: 0\non: [push]\njobs:\n  build:\n    steps: [{run: x}]\n  b:\n    needs: [build]\n    if: jobs.buidl.result == 'success'\n    steps: [{run: x}]\n",
+        &[r#"unknown job "jobs.buidl" (did you mean "jobs.build"?)"#],
+    ),
+    (
+        "vars can't read jobs",
+        "version: 0\non: [push]\nvars:\n  ok: jobs.a.result == 'success'\njobs:\n  a:\n    steps: [{run: x}]\n",
+        &["vars.ok: vars can't read jobs.a"],
+    ),
+    (
+        "template error points at the column",
+        "version: 0\non: [push]\njobs:\n  a:\n    image: 'img:${{ event.shaa }}'\n    steps: [{run: x}]\n",
+        &["5:26: job a: image:", "shaa"],
+    ),
+    (
+        "column counts characters, not bytes",
+        "version: 0\non: [push]\njobs:\n  a:\n    env:\n      É: x\n    if: \"'é' == event.reff\"\n    steps: [{run: x}]\n",
+        &["7:22: job a: if:", "is not a valid variable name"],
+    ),
+    (
+        "too expensive",
+        "version: 0\non: [push]\njobs:\n  a:\n    if: event.changed_files.all(x, event.changed_files.all(y, x + y != y + x))\n    steps: [{run: x}]\n",
+        &["may be too expensive to evaluate"],
+    ),
+    (
+        "empty value points at the key",
+        "version: 0\non: [push]\njobs:\n  a:\n    if:\n    steps: [{run: x}]\n",
+        &["5:5: job a: if must not be empty"],
+    ),
+    (
+        "invalid YAML",
+        "version: 0\non: [push\n",
+        &["invalid YAML:"],
+    ),
+    (
+        "merge keys",
+        "version: 0\non: [push]\njobs:\n  a:\n    <<: {}\n    steps: [{run: x}]\n",
+        &["YAML merge keys (<<) are not supported"],
+    ),
+    (
+        "aliases",
+        "version: 0\non: [push]\njobs:\n  a:\n    runs-on: &l linux\n    steps: [{run: x}]\n  b:\n    runs-on: *l\n    steps: [{run: x}]\n",
+        &["YAML aliases are not supported"],
+    ),
+];
+
+#[test]
+fn compile_errors() {
+    let mut checker = checker();
+    let mut failures = Vec::new();
+    for (name, src, want) in ERROR_CASES {
+        let got = match compile("p.yaml", src, &mut checker) {
+            Ok(_) => String::from("<compiled without errors>"),
+            Err(d) => d.to_string(),
+        };
+        for w in *want {
+            if !got.contains(w) {
+                failures.push(format!("{name}: missing {w:?} in:\n{got}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+#[test]
+fn condition_unknown_until_jobs_finish() {
+    let src = "version: 0\non: [push]\njobs:\n  a:\n    steps: [{run: x}]\n  b:\n    needs: [a]\n    if: jobs.a.result == \"success\"\n    steps: [{run: x}]\n";
+    let p = compile_src(src).unwrap_or_else(|d| panic!("{d}"));
+    let cond = p.ir.jobs[1].condition.as_option();
+    let ev = ir::Event::default();
+    let vars = p.eval_vars(&ev).unwrap();
+    assert_eq!(
+        p.condition(cond, &p.context(&ev, &vars, None)).unwrap(),
+        Tri::Unknown
+    );
+    let results = std::collections::HashMap::from([(
+        "a".to_string(),
+        ir::JobResult {
+            result: "success".into(),
+            ..Default::default()
+        },
+    )]);
+    assert_eq!(
+        p.condition(cond, &p.context(&ev, &vars, Some(&results)))
+            .unwrap(),
+        Tri::True
+    );
+}
+
+#[test]
+fn templates_render() {
+    let src = "version: 0\non: [push]\nvars:\n  n: 'size(event.changed_files)'\njobs:\n  a:\n    image: 'img:${{ event.sha }}-${{ vars.n }}'\n    steps: [{run: x}]\n";
+    let p = compile_src(src).unwrap_or_else(|d| panic!("{d}"));
+    let ev = ir::Event {
+        sha: "abc".into(),
+        changed_files: vec!["x".into(), "y".into()],
+        ..Default::default()
+    };
+    let vars = p.eval_vars(&ev).unwrap();
+    let (s, known) = p
+        .template(p.ir.jobs[0].image.as_option(), &p.context(&ev, &vars, None))
+        .unwrap();
+    assert_eq!((s.as_str(), known), ("img:abc-2", true));
+}

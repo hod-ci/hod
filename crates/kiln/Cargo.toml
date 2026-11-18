@@ -1,0 +1,21 @@
+[package]
+name = "kiln"
+description = "The Kiln CLI: validate pipelines and plan what a run would do"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "kiln"
+path = "src/main.rs"
+
+[dependencies]
+buffa.workspace = true
+clap.workspace = true
+kiln-cel.workspace = true
+kiln-pipeline.workspace = true
+kiln-proto.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true
