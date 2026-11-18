@@ -1,6 +1,8 @@
 # Architecture Decision Records
 
-One file per decision, numbered, never edited after acceptance except to mark it superseded. To change a decision, write a new ADR that supersedes the old one. Longer reasoning lives in [`docs/design/`](../design/).
+One file per decision, numbered. Longer reasoning lives in [`docs/design/`](../design/).
+
+**While Kiln is in MVP, ADRs are mutable.** When a decision changes, rewrite the ADR in place, or delete it, and update this index. Git history is the record. Once Kiln is past MVP, ADRs become immutable and changes are made by writing a new ADR that supersedes the old one.
 
 | # | Decision | Status | Date |
 |---|---|---|---|
@@ -16,7 +18,7 @@ One file per decision, numbered, never edited after acceptance except to mark it
 ```markdown
 # NNNN. Title
 
-**Status:** Proposed | Accepted | Superseded by NNNN · **Date:** YYYY-MM-DD
+**Status:** Proposed | Accepted · **Date:** YYYY-MM-DD (last changed)
 
 ## Context
 What forces us to decide, in a few sentences.

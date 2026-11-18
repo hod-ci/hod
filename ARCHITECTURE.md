@@ -229,7 +229,7 @@ proto/                 # kiln/v1 API + runner protocol
 web/                   # UI
 docs/
   design/              # living design docs, one per area
-  adr/                 # numbered, immutable decision records
+  adr/                 # numbered decision records (mutable during MVP)
   research/            # dated evidence (prior art)
   examples/            # example pipelines
 ```
