@@ -1,4 +1,5 @@
 # Kiln's own pipeline. Kiln will build itself with this at v0.1 (VISION.md).
+# Kiln is Rust; Go is only a build tool, for buf and the CEL checker module (ADR-0007).
 version: 0
 
 on:
@@ -13,39 +14,53 @@ vars:
   protos_changed: event.changed_files.exists(f, f.startsWith("proto/") || f == "buf.yaml")
 
 jobs:
-  lint:
+  protos:
     image: golang:1.27
     steps:
       - name: buf lint
-        run: go tool -modfile=tools/go.mod buf lint
+        run: go -C tools tool buf lint ..
       - name: buf breaking
         if: vars.protos_changed && has(event.pull_request)
-        run: go tool -modfile=tools/go.mod buf breaking --against ".git#branch=$BASE"
+        run: go -C tools tool buf breaking .. --against "../.git#branch=$BASE"
         env:
           BASE: ${{ event.pull_request.base_branch }}
-      - name: go vet
-        run: go vet ./...
+
+  celcheck:
+    image: golang:1.27
+    steps:
+      - name: build CEL checker module
+        run: GOOS=wasip1 GOARCH=wasm go build -C celcheck -buildmode=c-shared -trimpath -ldflags="-s -w" -o ../target/celcheck.wasm .
+        cache:
+          inputs: [celcheck/go.mod, celcheck/go.sum, "celcheck/**/*.go"]
+        outputs: [target/celcheck.wasm]
+
+  lint:
+    image: rust:1.99
+    steps:
+      - run: cargo fmt --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
 
   test:
-    image: golang:1.27
+    needs: [celcheck]
+    image: rust:1.99
     steps:
-      - run: go test ./...
+      - run: cargo test --workspace
         cache:
-          inputs: [go.sum, "**/*.go"]
+          inputs: [Cargo.lock, "**/*.rs", target/celcheck.wasm]
 
   build:
-    needs: [lint, test]
-    image: golang:1.27
+    needs: [protos, lint, test]
+    image: rust:1.99
     env:
-      VERSION: ${{ vars.version }}
+      KILN_VERSION: ${{ vars.version }}
     steps:
-      - run: go build -ldflags "-X main.version=$VERSION" -o bin/kiln ./cmd/kiln
-        outputs: [bin/]
+      - run: cargo build --release --workspace
+        outputs: [target/release/]
 
   release:
     needs: [build]
     if: vars.is_release && jobs.build.result == "success"
-    image: golang:1.27
+    image: rust:1.99
     steps:
       - run: echo "release $VERSION"
         env:

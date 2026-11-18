@@ -6,23 +6,14 @@ Self-hosted, open-source CI/CD that feels like Linear, configures like Terraform
 
 ## Develop
 
-Needs Go 1.27+ and [just](https://github.com/casey/just). Everything else (buf, protoc plugins) is pinned in `tools/go.mod`.
+Kiln is written in Rust ([ADR-0007](docs/adr/0007-rust.md)). The first Go prototype (pipeline compiler and `kiln plan`) was removed. Its last version is commit `1ebe3ee`, and the Rust port is in progress, so there is no runnable code yet.
+
+Needs Rust, Go 1.27+ (a build tool only: it runs buf and builds the CEL checker module) and [just](https://github.com/casey/just). buf is pinned in `tools/go.mod`.
 
 ```
 just          # list recipes
-just check    # generate, lint, test, build; run before committing
+just check    # lint protos and build the descriptor image; run before committing
 ```
-
-Try the compiler on Kiln's own pipeline (`.kiln/pipeline.yaml`):
-
-```
-go run ./cmd/kiln validate
-go run ./cmd/kiln plan                                   # push to the current branch
-go run ./cmd/kiln plan --event pull_request --base master --changed proto/kiln/v1/event.proto
-go run ./cmd/kiln plan --event tag --ref v1.2.0
-```
-
-v0 supports `on` (push, pull_request), `vars`, and jobs with `needs`, `runs-on`, `image`, `env`, `if` and steps (`run`, `dir`, `env`, `if`, `cache.inputs`, `outputs`). Other keys from the design are rejected with "not supported in v0 yet".
 
 ## Docs
 

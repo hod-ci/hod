@@ -6,7 +6,7 @@ Status: **draft v0**; development started 2026-11-18. This covers the decisions 
 
 ```
                   ┌──────────────────────────────────────────────┐
-  Git forge ──────►  kiln-server (control plane, single Go binary)│
+  Git forge ──────►  kiln-server (control plane, one Rust binary) │
   (webhooks)      │                                              │
                   │  ┌──────────┐ ┌───────────┐ ┌─────────────┐  │
   Browser ◄──────►│  │ HTTP/API │ │  Engine   │ │  Log hub    │  │
@@ -37,7 +37,7 @@ Status: **draft v0**; development started 2026-11-18. This covers the decisions 
 ## Components
 
 ### kiln-server (control plane)
-One Go binary. Every subsystem runs in-process so a single node works with no other services. Subsystems talk through interfaces, so they can be split out later.
+One Rust binary. Every subsystem runs in-process so a single node works with no other services. Subsystems talk through interfaces, so they can be split out later.
 
 - **API.** ConnectRPC (gRPC-compatible plus JSON over HTTP) for the CLI, runners and UI. Server-Sent Events for live UI updates.
 - **Engine.** Turns a trigger into a Run, plans Jobs from the pipeline IR, schedules them onto runners, and drives the state machine. All state transitions are transactional writes to the database. The database is the source of truth and there is no in-memory-only state.
@@ -199,39 +199,41 @@ To run multiple servers, scheduling uses DB-level locking (`SELECT … FOR UPDAT
 
 | Concern | Choice |
 |---|---|
-| Language | Go 1.27 (server, runner, CLI) |
-| RPC | ConnectRPC (`connect-go`, `connect-es`) over protobuf |
-| Schema tooling | Buf CLI with local plugins (no Buf Schema Registry); CI runs `buf lint`, `buf format`, `buf breaking` |
-| Validation | protovalidate (rules written in CEL) |
-| Expressions | CEL (`cel-go`) |
+| Language | Rust, one Cargo workspace (server, runner, CLI), `tokio`. Go only as a build tool ([ADR-0007](docs/adr/0007-rust.md)) |
+| RPC | ConnectRPC (`connectrpc` for Rust, `connect-es`) over protobuf; protobuf in Rust via `buffa` |
+| Schema tooling | Buf CLI with local plugins (no Buf Schema Registry), pinned in `tools/go.mod`; CI runs `buf lint`, `buf format`, `buf breaking` |
+| Validation | protovalidate (rules written in CEL); Rust implementation not chosen yet ([ADR-0001](docs/adr/0001-protobuf-ir.md)) |
+| Expressions | CEL: cel-go's checker compiled to WebAssembly, run in `wasmtime`, for type checks and cost estimates; `cel` (cel-rust) for evaluation ([ADR-0002](docs/adr/0002-cel-expressions.md)) |
+| Pipeline YAML | `yaml-rust2` parser events, for line and column in every diagnostic |
 | TypeScript types | protobuf-es (`@bufbuild/protobuf`) for the SDK and UI |
-| DB | Postgres / SQLite, `sqlc` for queries, `goose` for migrations |
+| DB | Postgres / SQLite, `sqlx` (compile-time checked queries, migrations) |
 | Object storage | S3 API (MinIO for dev), local disk driver |
-| Containers | Docker Engine API in v0, containerd later |
+| Containers | Docker Engine API via `bollard` in v0, containerd later; `kube` for the Kubernetes executor |
 | UI | React, TanStack Router + Query, Vite, Tailwind |
-| Sandboxed extensions (later) | WASM via `wazero` |
-| Telemetry | OpenTelemetry SDK, Prometheus |
+| Sandboxed extensions (later) | WASM via `wasmtime`, the runtime that already runs the CEL checker |
+| Telemetry | OpenTelemetry (`opentelemetry` crates), Prometheus |
 
 ## Repository layout
 
 ```
-cmd/
-  kiln-server/
-  kiln-runner/
-  kiln/                # CLI
-internal/
-  api/                 # Connect handlers
-  engine/              # scheduler + state machines
-  store/               # sqlc queries, migrations
-  pipeline/            # IR, YAML parser, validation
-  executor/            # container (k8s, microvm later)
-  logs/                # log hub, segment storage
-  cache/
-  forge/               # github, gitea
-  ai/
-proto/                 # kiln/v1 API + runner protocol (buf.yaml, buf.gen.yaml at repo root)
-gen/                   # generated Go code, committed; regenerate with `just gen`
-tools/                 # go.mod pinning dev tools (buf, protoc plugins); run via `go tool -modfile=tools/go.mod`
+Cargo.toml             # workspace
+crates/
+  kiln-server/         # binary
+  kiln-runner/         # binary
+  kiln/                # CLI binary
+  kiln-proto/          # code generated from proto/ (buffa + connect-rust), committed
+  kiln-api/            # Connect handlers
+  kiln-engine/         # scheduler + state machines
+  kiln-store/          # sqlx queries, migrations
+  kiln-pipeline/       # IR, YAML parser, validation, CEL evaluation
+  kiln-executor/       # container (k8s, microvm later)
+  kiln-logs/           # log hub, segment storage
+  kiln-cache/
+  kiln-forge/          # github, gitea
+  kiln-ai/
+celcheck/              # Go: cel-go's checker, compiled to celcheck.wasm (ADR-0002)
+proto/                 # kiln/v1 API + runner protocol (buf.yaml at repo root)
+tools/                 # go.mod pinning buf; `just` runs it through `go tool`
 web/                   # UI
 docs/
   design/              # living design docs, one per area

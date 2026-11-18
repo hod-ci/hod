@@ -5,19 +5,28 @@
 ## Context
 Pipelines need conditions (`if:`) and computed values. GitHub's `${{ }}` language is the most-cited pain in GitHub Actions: a one-off syntax with no real ternary, no list operations, no ahead-of-time type checking, and a script-injection hole when values are pasted into shell text. The candidates were GitHub-style expressions, CEL, expr-lang and Starlark.
 
+Kiln is written in Rust ([0007](0007-rust.md)). The Rust CEL crate (`cel`, cel-rust 0.16) parses and evaluates spec-conformant CEL, with the `strings` and `bindings` extensions and evaluation limits. It has no type checker, though: it declares almost no result types, declares no operators, and can't read protobuf types. We built both alternatives in `poc/cel-check`. One was a checker written in Rust on cel-rust's syntax tree. The other was cel-go's checker compiled to WebAssembly and run in `wasmtime`. Both caught the same 14 planted mistakes and gave the same types for every example expression.
+
 ## Decision
-- Expressions are [CEL](https://github.com/google/cel-go) with the `strings` and `bindings` extensions.
+- Expressions are [CEL](https://github.com/cel-expr/cel-spec) with the `strings` and `bindings` extensions. We use only the spec and those standard extensions, with no implementation-specific functions or behaviour, so every CEL implementation agrees on Kiln expressions.
 - `if:` and `vars:` are always CEL; other fields use `${{ ... }}`.
 - Contexts (`event`, `jobs`, `matrix`, `vars`) are protobuf types, so expressions are type-checked when the pipeline compiles.
-- Evaluation has a cost limit.
+- **Checking:** cel-go's checker, compiled to WASI (`GOOS=wasip1`) and run in `wasmtime`. It loads Kiln's protobuf descriptors and returns each expression's result type, its errors and a cost estimate. The server and the CLI (`kiln validate`, `kiln plan`) are the only places that type-check.
+- **Evaluation:** cel-rust, with an iteration limit and a deadline per evaluation.
+- Pipelines are rejected at compile time when an expression's estimated cost is too high. Evaluation is also bounded at run time.
 - `${{ }}` is not allowed inside `run:` text. Values reach scripts only through `env:`.
+- The IR stores each expression's source text and checked result type (`Expr.source`, `Expr.result_type`), not cel-go's `CheckedExpr`, because cel-rust evaluates from source.
 
 ## Consequences
-- Typos and type errors fail before a run starts. `kiln plan` can show which jobs would run for an event without executing anything.
-- CEL has a spec and conformance tests, so the TypeScript SDK and the UI can evaluate expressions like the Go server does.
+- Typos and type errors fail before a run starts, using Google's reference checker. `kiln plan` can show which jobs would run for an event without executing anything.
+- The TypeScript SDK and the UI evaluate expressions with a JS CEL implementation but don't type-check. They get diagnostics from the server's API, so they never accept what the server rejects.
 - Untrusted PR configs can be evaluated safely on the server.
 - CEL is already the policy language in Kubernetes, Envoy and Kyverno, which keeps the option of using it for Kiln policies too.
+- Checking and evaluation use different implementations, so they can disagree. We run the cel-spec conformance suite against cel-rust and report gaps upstream. Sticking to standard CEL keeps the shared surface small.
+- The checker module is 17.8 MB (2.7 MB compressed). It loads in about 1 ms once wasmtime has compiled it ahead of time, starts in about 8 ms, and checks an expression in about 1 ms. That is fine because checking only runs when a pipeline compiles. Building it needs Go.
+- Kiln needs a cost-estimate limit and maximum list sizes for the contexts (for example `event.changed_files`). Without them, `exists` over a list has no upper bound.
+- In-process fallback: if the module becomes a problem, the Rust checker from the proof of concept (about 640 lines) covers the same checks, with better error messages but no cost estimate.
 - Costs: strict numeric types, no string interpolation, unfamiliar macro syntax (`list.exists(x, ...)`). We offset these with the extensions, good errors and editor support.
-- Rejected: expr-lang (nicer syntax, but Go-only, no spec, and a second type model next to the proto IR); Starlark (too much power for conditions; real logic belongs in the SDK).
+- Rejected: expr-lang (nicer syntax, but Go-only, no spec, and a second type model next to the proto IR); Starlark (too much power for conditions; real logic belongs in the SDK); `cel-cxx` (Google's C++ checker through FFI, which brings a C++ toolchain into every build); cgo bindings to cel-go (two runtimes in one process, and cross-compiling with both toolchains); Cedar (type-checked against a schema, but built around authorization requests, not general conditions); Rego (no static types).
 
 See [docs/design/pipeline-format.md](../design/pipeline-format.md), sections 2 and 3.

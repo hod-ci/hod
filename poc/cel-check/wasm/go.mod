@@ -1,10 +1,9 @@
-module github.com/itayporezky/kiln
+module kiln.local/celcheck
 
 go 1.27.4
 
 require (
 	cel.dev/cel-go v0.33.4
-	github.com/goccy/go-yaml v1.19.2
 	google.golang.org/protobuf v1.36.12
 )
 

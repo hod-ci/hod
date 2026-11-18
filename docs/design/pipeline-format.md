@@ -37,18 +37,18 @@ Pipelines are YAML at `.kiln/pipeline.yaml`, with a top-level `version:`. The ke
 
 ## 2. CEL is the expression language
 
-Conditions and computed values use [CEL](https://github.com/google/cel-go) (`cel-go`), with the `strings` and `bindings` extensions enabled.
+Conditions and computed values use [CEL](https://github.com/cel-expr/cel-spec), with the `strings` and `bindings` extensions enabled. cel-go's checker (compiled to WebAssembly) type-checks expressions and cel-rust evaluates them ([ADR-0002](../adr/0002-cel-expressions.md)).
 
 - `if:` and `vars:` are always CEL and need no wrapper. Other fields use `${{ ... }}`.
 - `vars:` holds named expressions that can be reused anywhere (`vars.is_release`).
 - Contexts (`event`, `jobs`, `matrix`, `vars`) are declared as protobuf types, so expressions are **type-checked when the pipeline compiles**, not when a job runs. A typo like `event.pul_request` fails before anything starts.
-- Checked expressions are stored in the IR as `CheckedExpr` protos.
-- Evaluation has a cost limit, so untrusted PR configs can be evaluated safely on the server.
+- The IR stores each expression's source and checked result type.
+- Expressions with too high an estimated cost are rejected at compile time, and evaluation is bounded at run time, so untrusted PR configs can be evaluated safely on the server.
 - **Quote expressions that contain `: ` or start with `{`, `[` or `!`.** YAML reads them as syntax otherwise; the ternary `a ? "x" : "y"` is the common case. Use single quotes so CEL's double-quoted strings stay as they are: `'${{ vars.ok ? "x" : "y" }}'`.
 
 **Why CEL:**
 - The IR is protobuf, and CEL type-checks against proto messages natively.
-- It has a spec and conformance tests, so the TypeScript SDK and the UI can evaluate expressions the same way the Go server does (for example, previewing whether a job would run).
+- It has a spec and conformance tests, so the TypeScript SDK and the UI can evaluate expressions the same way the server does (for example, previewing whether a job would run). Type checking happens only on the server and in the CLI.
 - It is guaranteed to terminate and has no side effects.
 - It is already the policy language in Kubernetes, Envoy, Kyverno and Google Cloud.
 
@@ -215,7 +215,7 @@ patterns:
 
 - Matches become the same internal annotations that SARIF reports produce, so there is one display path.
 - Regexes are fragile (multi-line errors, changed output formats, colour codes). Prefer `reports:` with SARIF when a tool supports it, and use an explicit parser component for tools with complex output.
-- Patterns run on the runner with Go's `regexp` (linear time) and a per-pattern time limit.
+- Patterns run on the runner with Rust's `regex` crate (linear time) and a per-pattern time limit.
 
 ### Everything that runs code is an explicit first-party component
 

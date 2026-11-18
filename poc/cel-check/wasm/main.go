@@ -1,0 +1,179 @@
+// Command celcheck is cel-go's type checker as a WASI reactor module, called
+// from Rust through wasmtime. One instance loads the descriptors once and then
+// answers check requests. Requests and responses are JSON in linear memory.
+package main
+
+import (
+	"encoding/json"
+	"strings"
+	"unsafe"
+
+	"cel.dev/cel-go/cel"
+	"cel.dev/cel-go/checker"
+	"cel.dev/cel-go/ext"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/descriptorpb"
+)
+
+func main() {}
+
+var (
+	in, out []byte
+	base    *cel.Env
+)
+
+//go:wasmexport alloc
+func alloc(n int32) uint32 {
+	in = make([]byte, n)
+	return uint32(uintptr(unsafe.Pointer(&in[0])))
+}
+
+// call handles the request in the buffer from alloc and returns the response
+// as ptr<<32 | len.
+//
+//go:wasmexport call
+func call() uint64 {
+	var resp any
+	var req request
+	if err := json.Unmarshal(in, &req); err != nil {
+		resp = map[string]string{"fatal": err.Error()}
+	} else if req.Op == "init" {
+		resp = initEnv(req.Descriptors)
+	} else {
+		resp = check(req)
+	}
+	out, _ = json.Marshal(resp)
+	return uint64(uintptr(unsafe.Pointer(&out[0])))<<32 | uint64(len(out))
+}
+
+type request struct {
+	Op          string `json:"op"`
+	Descriptors []byte `json:"descriptors"` // base64 in JSON
+	Source      string `json:"source"`
+	Decls       []decl `json:"decls"`
+}
+
+type decl struct {
+	Name string `json:"name"`
+	Type string `json:"type"`
+}
+
+type issue struct {
+	Offset int    `json:"offset"` // byte offset in source
+	Msg    string `json:"msg"`
+}
+
+type response struct {
+	Type    string  `json:"type,omitempty"`
+	Errors  []issue `json:"errors,omitempty"`
+	CostMin uint64  `json:"cost_min"`
+	CostMax uint64  `json:"cost_max"`
+	Fatal   string  `json:"fatal,omitempty"`
+}
+
+func initEnv(descs []byte) response {
+	var fds descriptorpb.FileDescriptorSet
+	if err := proto.Unmarshal(descs, &fds); err != nil {
+		return response{Fatal: err.Error()}
+	}
+	env, err := cel.NewEnv(cel.TypeDescs(&fds), ext.Strings(), ext.Bindings())
+	if err != nil {
+		return response{Fatal: err.Error()}
+	}
+	base = env
+	return response{}
+}
+
+// parseType reads "bool", "kiln.v1.Event", "list(T)", "map(K,V)".
+func parseType(s string) (*cel.Type, error) {
+	s = strings.TrimSpace(s)
+	switch s {
+	case "bool":
+		return cel.BoolType, nil
+	case "int":
+		return cel.IntType, nil
+	case "uint":
+		return cel.UintType, nil
+	case "double":
+		return cel.DoubleType, nil
+	case "string":
+		return cel.StringType, nil
+	case "bytes":
+		return cel.BytesType, nil
+	case "dyn", "":
+		return cel.DynType, nil
+	}
+	if inner, ok := strings.CutPrefix(s, "list("); ok {
+		el, err := parseType(strings.TrimSuffix(inner, ")"))
+		return cel.ListType(el), err
+	}
+	if inner, ok := strings.CutPrefix(s, "map("); ok {
+		k, v, _ := strings.Cut(strings.TrimSuffix(inner, ")"), ",")
+		kt, err := parseType(k)
+		if err != nil {
+			return nil, err
+		}
+		vt, err := parseType(v)
+		return cel.MapType(kt, vt), err
+	}
+	return cel.ObjectType(s), nil
+}
+
+func check(req request) response {
+	if base == nil {
+		return response{Fatal: "not initialized"}
+	}
+	opts := make([]cel.EnvOption, 0, len(req.Decls))
+	for _, d := range req.Decls {
+		t, err := parseType(d.Type)
+		if err != nil {
+			return response{Fatal: err.Error()}
+		}
+		opts = append(opts, cel.Variable(d.Name, t))
+	}
+	env, err := base.Extend(opts...)
+	if err != nil {
+		return response{Fatal: err.Error()}
+	}
+	ast, iss := env.Compile(req.Source)
+	if iss.Err() != nil {
+		var resp response
+		lines := strings.SplitAfter(req.Source, "\n")
+		for _, e := range iss.Errors() {
+			resp.Errors = append(resp.Errors, issue{Offset: offset(lines, e.Location.Line(), e.Location.Column()), Msg: e.Message})
+		}
+		return resp
+	}
+	resp := response{Type: cel.FormatCELType(ast.OutputType())}
+	if est, err := env.EstimateCost(ast, noSizes{}); err == nil {
+		resp.CostMin, resp.CostMax = est.Min, est.Max
+	}
+	return resp
+}
+
+// offset turns a 1-based line and 0-based column in code points into a byte offset.
+func offset(lines []string, line, col int) int {
+	off := 0
+	for i := 0; i < line-1 && i < len(lines); i++ {
+		off += len(lines[i])
+	}
+	if line-1 < len(lines) {
+		for i := range lines[line-1] {
+			if col == 0 {
+				return off + i
+			}
+			col--
+		}
+		return off + len(lines[line-1])
+	}
+	return off
+}
+
+// noSizes leaves sizes of lists and strings unknown, so cel-go assumes the worst.
+type noSizes struct{}
+
+func (noSizes) EstimateSize(checker.AstNode) *checker.SizeEstimate { return nil }
+func (noSizes) EstimateCallCost(string, string, *checker.AstNode, []checker.AstNode) *checker.CallEstimate {
+	return nil
+}
+
