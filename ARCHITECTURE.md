@@ -200,7 +200,11 @@ To run multiple servers, scheduling uses DB-level locking (`SELECT … FOR UPDAT
 | Concern | Choice |
 |---|---|
 | Language | Go (server, runner, CLI) |
-| RPC | ConnectRPC + protobuf (`buf`) |
+| RPC | ConnectRPC (`connect-go`, `connect-es`) over protobuf |
+| Schema tooling | Buf CLI with local plugins (no Buf Schema Registry); CI runs `buf lint`, `buf format`, `buf breaking` |
+| Validation | protovalidate (rules written in CEL) |
+| Expressions | CEL (`cel-go`) |
+| TypeScript types | protobuf-es (`@bufbuild/protobuf`) for the SDK and UI |
 | DB | Postgres / SQLite, `sqlc` for queries, `goose` for migrations |
 | Object storage | S3 API (MinIO for dev), local disk driver |
 | Containers | Docker Engine API in v0, containerd later |

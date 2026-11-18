@@ -6,7 +6,7 @@ One file per decision, numbered. Longer reasoning lives in [`docs/design/`](../d
 
 | # | Decision | Status | Date |
 |---|---|---|---|
-| [0001](0001-protobuf-ir.md) | The pipeline IR is protobuf | Accepted | 2026-11-18 |
+| [0001](0001-protobuf-ir.md) | Protobuf for the IR and API, with Buf and Connect | Accepted | 2026-11-18 |
 | [0002](0002-cel-expressions.md) | CEL is the expression language | Accepted | 2026-11-18 |
 | [0003](0003-explicit-environments-and-runner-pools.md) | Explicit environments; runner pools choose the executor | Accepted | 2026-11-18 |
 | [0004](0004-no-github-actions-compatibility.md) | No GitHub Actions compatibility or converter | Accepted | 2026-11-18 |
