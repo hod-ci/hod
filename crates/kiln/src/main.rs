@@ -7,6 +7,9 @@ use buffa::MessageField;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use kiln_pipeline::{Pipeline, ir};
 
+mod console;
+mod run;
+
 /// Version, from KILN_VERSION at build time (set by Kiln's own pipeline).
 const VERSION: &str = match option_env!("KILN_VERSION") {
     Some(v) => v,
@@ -17,7 +20,7 @@ const VERSION: &str = match option_env!("KILN_VERSION") {
 const DEFAULT_FILE: &str = ".kiln/pipeline.yaml";
 
 #[derive(Parser)]
-#[command(name = "kiln", version = VERSION, about = "Kiln CI: validate pipelines and plan what a run would do")]
+#[command(name = "kiln", version = VERSION, about = "Kiln CI: validate, plan and run pipelines")]
 struct Cli {
     #[command(subcommand)]
     command: Cmd,
@@ -29,6 +32,8 @@ enum Cmd {
     Validate(FileArg),
     /// Show what a pipeline would do for an event, without running it
     Plan(PlanArgs),
+    /// Run a pipeline on this machine, in Docker containers
+    Run(run::RunArgs),
     /// Print the compiled pipeline IR (kiln.v1.Pipeline) as JSON
     Compile(FileArg),
     /// Print the version
@@ -36,7 +41,7 @@ enum Cmd {
 }
 
 #[derive(Args)]
-struct FileArg {
+pub(crate) struct FileArg {
     /// Pipeline file [default: .kiln/pipeline.yaml in the current directory or the repository root]
     #[arg(short, long, value_name = "FILE")]
     file: Option<PathBuf>,
@@ -46,6 +51,13 @@ struct FileArg {
 struct PlanArgs {
     #[command(flatten)]
     file: FileArg,
+    #[command(flatten)]
+    event: EventArgs,
+}
+
+/// The event to plan or run for.
+#[derive(Args)]
+pub(crate) struct EventArgs {
     /// JSON file with a kiln.v1.Event; overrides the event flags below
     #[arg(long, value_name = "FILE")]
     event_file: Option<PathBuf>,
@@ -120,25 +132,30 @@ fn run(cmd: Cmd) -> Result<ExitCode> {
             let Some(p) = compiled else {
                 return Ok(ExitCode::FAILURE);
             };
-            let event = match &args.event_file {
-                Some(path) => {
-                    let data = std::fs::read_to_string(path)
-                        .map_err(|e| format!("{}: {e}", path.display()))?;
-                    serde_json::from_str::<ir::Event>(&data)
-                        .map_err(|e| format!("{}: {e}", path.display()))?
-                }
-                None => event_from_flags(&args)?,
-            };
-            let plan = kiln_pipeline::plan::plan(&p, &event)?;
+            let plan = kiln_pipeline::plan::plan(&p, &event(&args.event)?)?;
             print!("{plan}");
             Ok(ExitCode::SUCCESS)
         }
+        Cmd::Run(args) => run::run(args),
+    }
+}
+
+/// The event from `--event-file`, or from the flags and local git state.
+pub(crate) fn event(args: &EventArgs) -> Result<ir::Event> {
+    match &args.event_file {
+        Some(path) => {
+            let data =
+                std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            Ok(serde_json::from_str::<ir::Event>(&data)
+                .map_err(|e| format!("{}: {e}", path.display()))?)
+        }
+        None => event_from_flags(args),
     }
 }
 
 /// Compiles the pipeline file. Prints diagnostics and returns `None` if it
 /// has problems.
-fn load(f: &FileArg) -> Result<(PathBuf, Option<Pipeline>)> {
+pub(crate) fn load(f: &FileArg) -> Result<(PathBuf, Option<Pipeline>)> {
     let path = match &f.file {
         Some(p) => p.clone(),
         None => find_default().ok_or_else(|| {
@@ -195,7 +212,7 @@ fn count_exprs(p: &ir::Pipeline) -> usize {
 }
 
 /// Builds an event from flags and the local git state.
-fn event_from_flags(a: &PlanArgs) -> Result<ir::Event> {
+fn event_from_flags(a: &EventArgs) -> Result<ir::Event> {
     let mut ev = ir::Event {
         sha: git(&["rev-parse", "HEAD"]).unwrap_or_else(|| "0".repeat(40)),
         actor: MessageField::some(ir::Actor {
@@ -255,7 +272,7 @@ fn event_from_flags(a: &PlanArgs) -> Result<ir::Event> {
 }
 
 /// Runs git and returns its trimmed output, or `None` if it fails.
-fn git(args: &[&str]) -> Option<String> {
+pub(crate) fn git(args: &[&str]) -> Option<String> {
     let out = Command::new("git").args(args).output().ok()?;
     out.status
         .success()

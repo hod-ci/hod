@@ -42,6 +42,7 @@ jobs:
     env:
       KILN_CELCHECK_WASM: target/celcheck.wasm
     steps:
+      - run: rustup component add rustfmt clippy
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
 

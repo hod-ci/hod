@@ -59,7 +59,7 @@ One Rust binary. Every subsystem runs in-process so a single node works with no 
 - Stateless: a runner can be killed at any time. A lost runner's jobs are detected by lease expiry and requeued.
 
 ### kiln CLI
-- `kiln run`: compiles and runs a pipeline locally with the same executor and IR (no server needed).
+- `kiln run`: compiles and runs a pipeline locally with the same engine, executor and IR (no server needed); see [docs/design/execution.md](docs/design/execution.md).
 - `kiln logs -f`, `kiln rerun --failed`, `kiln debug <step>`, `kiln migrate <file>`.
 - Talks to the server over the same public API as the UI.
 
@@ -208,7 +208,7 @@ To run multiple servers, scheduling uses DB-level locking (`SELECT … FOR UPDAT
 | TypeScript types | protobuf-es (`@bufbuild/protobuf`) for the SDK and UI |
 | DB | Postgres / SQLite, `sqlx` (compile-time checked queries, migrations) |
 | Object storage | S3 API (MinIO for dev), local disk driver |
-| Containers | Docker Engine API via `bollard` in v0, containerd later; `kube` for the Kubernetes executor |
+| Containers | `docker` CLI in v0 (honours Docker contexts and rootless setups), Engine API via `bollard` or containerd for runners later; `kube` for the Kubernetes executor |
 | UI | React, TanStack Router + Query, Vite, Tailwind |
 | Sandboxed extensions (later) | WASM via `wasmtime`, the runtime that already runs the CEL checker |
 | Telemetry | OpenTelemetry (`opentelemetry` crates), Prometheus |
@@ -223,11 +223,11 @@ crates/
   kiln/                # CLI binary
   kiln-proto/          # code generated from proto/ (buffa + connect-rust), committed
   kiln-api/            # Connect handlers
-  kiln-engine/         # scheduler + state machines
+  kiln-engine/         # runs pipelines: job DAG, workspaces, outputs, step cache, run events
   kiln-store/          # sqlx queries, migrations
   kiln-cel/            # CEL: cel-go checker in wasmtime, cel-rust evaluation, proto → CEL values
   kiln-pipeline/       # YAML → IR compiler, expression checks, evaluation, `kiln plan`
-  kiln-executor/       # container (k8s, microvm later)
+  kiln-executor/       # where steps run: docker, host (k8s, microvm later)
   kiln-logs/           # log hub, segment storage
   kiln-cache/
   kiln-forge/          # github, gitea

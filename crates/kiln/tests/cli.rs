@@ -101,3 +101,97 @@ fn missing_file() {
     assert_eq!(out.status.code(), Some(1));
     assert!(text(&out.stderr).starts_with("kiln: nope.yaml:"));
 }
+
+fn docker_available() -> bool {
+    Command::new("docker")
+        .args(["version"])
+        .output()
+        .is_ok_and(|o| o.status.success())
+}
+
+/// A pipeline in its own directory (not a git repository), run with its own cache.
+fn run_pipeline(name: &str, pipeline: &str, extra: &[&str]) -> Output {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("run-{name}"));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join(".kiln")).unwrap();
+    std::fs::write(dir.join("input.txt"), "data\n").unwrap();
+    std::fs::write(dir.join(".kiln/pipeline.yaml"), pipeline).unwrap();
+    let file = dir.join(".kiln/pipeline.yaml");
+    let mut args = vec!["run", "--file", file.to_str().unwrap()];
+    args.extend_from_slice(extra);
+    Command::new(env!("CARGO_BIN_EXE_kiln"))
+        .args(&args)
+        .env("KILN_CACHE_DIR", dir.join("cache"))
+        .env("NO_COLOR", "1")
+        .current_dir(&dir)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn run_succeeds_and_uses_the_cache() {
+    if !docker_available() {
+        eprintln!("skipping: Docker isn't available");
+        return;
+    }
+    let pipeline = "version: 0\non: [push]\njobs:\n  a:\n    image: alpine:3.22\n    steps:\n      - run: cat input.txt\n        cache:\n          inputs: [input.txt]\n";
+    let out = run_pipeline("ok", pipeline, &[]);
+    let s = text(&out.stdout);
+    assert!(out.status.success(), "{s}\n{}", text(&out.stderr));
+    assert!(s.contains("a │ data"), "{s}");
+    assert!(s.contains("✓ a  success"), "{s}");
+    let again = run_pipeline_again("ok", &[]);
+    assert!(
+        text(&again.stdout).contains("(cached)"),
+        "{}",
+        text(&again.stdout)
+    );
+}
+
+/// Runs the pipeline from `run_pipeline` again, keeping its cache.
+fn run_pipeline_again(name: &str, extra: &[&str]) -> Output {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("run-{name}"));
+    let file = dir.join(".kiln/pipeline.yaml");
+    let mut args = vec!["run", "--file", file.to_str().unwrap()];
+    args.extend_from_slice(extra);
+    Command::new(env!("CARGO_BIN_EXE_kiln"))
+        .args(&args)
+        .env("KILN_CACHE_DIR", dir.join("cache"))
+        .env("NO_COLOR", "1")
+        .current_dir(&dir)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn run_failure_exits_1_with_summary() {
+    if !docker_available() {
+        eprintln!("skipping: Docker isn't available");
+        return;
+    }
+    let pipeline = "version: 0\non: [push]\njobs:\n  a:\n    image: alpine:3.22\n    steps: [{run: exit 4}]\n  b:\n    needs: [a]\n    image: alpine:3.22\n    steps: [{run: 'true'}]\n";
+    let out = run_pipeline("fail", pipeline, &[]);
+    assert_eq!(out.status.code(), Some(1));
+    let s = text(&out.stdout);
+    assert!(s.contains("✗ a  failure   "), "{s}");
+    assert!(s.contains("step 1 (exit 4) failed with exit code 4"), "{s}");
+    assert!(
+        s.contains("– b  skipped   needs a, which ended with failure"),
+        "{s}"
+    );
+}
+
+#[test]
+fn run_unknown_job() {
+    let out = run_pipeline(
+        "unknown",
+        "version: 0\non: [push]\njobs:\n  a:\n    image: alpine:3.22\n    steps: [{run: 'true'}]\n",
+        &["--job", "nope"],
+    );
+    assert_eq!(out.status.code(), Some(1));
+    let err = text(&out.stderr);
+    assert!(
+        err.contains("no job \"nope\" (jobs: a)") || err.contains("Docker isn't available"),
+        "{err}"
+    );
+}

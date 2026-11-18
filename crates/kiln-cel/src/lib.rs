@@ -12,7 +12,7 @@ mod eval;
 mod refs;
 mod value;
 
-pub use check::{Checked, Checker, Cost, Decl, Issue};
+pub use check::{Checked, Checker, Cost, Decl, Issue, cache_dir};
 pub use eval::{Activation, EvalError, Evaluator, Outcome};
 pub use refs::{References, references};
 pub use value::{Reflector, display, to_text};

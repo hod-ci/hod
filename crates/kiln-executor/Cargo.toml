@@ -1,0 +1,9 @@
+[package]
+name = "kiln-executor"
+description = "Where steps run: Docker containers or the local machine"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

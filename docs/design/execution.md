@@ -1,0 +1,102 @@
+# Execution
+
+How Kiln runs a compiled pipeline: which jobs run, where, with which files, and when a step is skipped because its result is cached. `kiln run` uses this today. The server and runners will reuse the same engine (`crates/kiln-engine`) and executors (`crates/kiln-executor`), so there is one definition of what a run does ([pipeline-format.md](pipeline-format.md), section 8).
+
+## 1. Jobs
+
+Jobs form a DAG through `needs`. A job is decided once every job it needs has ended:
+
+| Situation | Result |
+|---|---|
+| The run was cancelled | `cancelled` |
+| A needed job didn't succeed, and the job's `if:` doesn't read `jobs.*` | `skipped` ("needs X, which ended with failure") |
+| `if:` is false | `skipped` |
+| `if:` fails to evaluate | `failure` |
+| Otherwise | runs; `success` if every step succeeds or is skipped, else `failure` |
+
+A job whose `if:` reads `jobs.*` decides for itself, so it can react to failures:
+
+```yaml
+notify:
+  needs: [deploy]
+  if: jobs.deploy.result == "failure"
+```
+
+`jobs.<name>.result` is one of `success`, `failure`, `skipped` and `cancelled`. The compiler only allows `jobs.<name>` in jobs that need `<name>`.
+
+Jobs that are ready run in parallel, up to `-j` (the number of CPUs, at most 4, by default). When a job fails, independent jobs keep running; only the jobs that need it are affected.
+
+## 2. Steps
+
+Steps run in order in the job's environment. A step with a false `if:` is skipped. When a step fails (non-zero exit), the rest of the job's steps are skipped and the job fails.
+
+Each step's script runs with `bash -eo pipefail` if the environment has bash, else `sh -e`. stderr is merged into stdout so lines keep their order. `dir:` is a path inside the workspace; `..` and absolute paths are rejected.
+
+Environment, in increasing precedence:
+
+1. Kiln's variables: `CI=true`, `KILN=true`, `KILN_RUN_ID`, `KILN_JOB`, `KILN_EVENT`, `KILN_REF`, `KILN_SHA`, `KILN_WORKSPACE`.
+2. The job's `env:`.
+3. The step's `env:`.
+
+Expressions in `env:`, `image:` and `if:` are evaluated when the job starts, with the results of the jobs it needs. The host environment is not passed into containers; on the host executor, steps inherit the user's environment.
+
+## 3. Where jobs run (executors)
+
+| Job | Locally (`kiln run`) |
+|---|---|
+| has `image:` | a container from that image |
+| no `image:`, `runs-on` names `macos` or `windows`, and that is this machine's OS | directly on this machine (host executor) |
+| no `image:`, `runs-on` names `macos` or `windows`, another OS | fails: "can't run on this machine" |
+| no `image:` otherwise | a container from the default image (`--default-image`, `debian:12-slim`) |
+
+The **Docker executor** starts one container per job (`docker run`, kept alive with a sleep loop) and runs each step with `docker exec`, so state such as installed packages carries over between a job's steps but never between jobs. Images are pulled when missing. Containers are labelled `dev.kiln.job=true` and removed when the job ends. It uses the `docker` CLI rather than the Engine API, so Docker contexts, rootless Docker and `DOCKER_HOST` work exactly as they do for the user. The server's runners can switch to the Engine API (`bollard`) behind the same `Executor` trait.
+
+The **host executor** runs steps with the user's shell in the job's workspace directory. It provides no isolation beyond the separate directory and exists for macOS and Windows jobs, which have no container images.
+
+## 4. Workspaces
+
+Every job gets a fresh workspace, a copy of the source:
+
+- **Locally**, the source is the working tree as it is on disk: tracked files plus untracked files that aren't ignored. Uncommitted changes are included, so `kiln run` tests what you have. Ignored files (`target/`, `node_modules/`) are not copied.
+- The repository's `.git` is mounted read-only at `<workspace>/.git` in containers, so tools like `git describe` and `buf breaking` work. Steps can't change the user's repository.
+- On the server, the source will be the checkout of the run's commit ([pipeline-format.md](pipeline-format.md), section 6).
+
+A pipeline at `<dir>/.kiln/pipeline.yaml` belongs to `<dir>`. Workspaces are deleted after the job unless `--keep-workspaces` is set.
+
+## 5. Outputs
+
+`outputs:` on a step lists paths (files or directories) the step produces. When the job succeeds, they are copied out of its workspace, and they are copied into the workspace of every job that **directly** needs it, at the same paths. A declared output that doesn't exist fails the job. Nothing else passes between jobs.
+
+## 6. Step cache
+
+A step with `cache.inputs` is skipped when a step with the same key already succeeded, and its declared outputs are restored. The key is a SHA-256 over:
+
+- what runs it: the image ID (not the tag) or `host:<os>/<arch>`;
+- the script and `dir`;
+- the user's environment from `env:` (Kiln's per-run variables such as `KILN_SHA` are left out, so a new commit alone doesn't invalidate cached steps);
+- the declared outputs;
+- the paths and contents of the files matched by `cache.inputs`;
+- the paths and contents of the outputs received from the jobs this one needs.
+
+`cache.inputs` patterns are relative to the workspace root: `*` and `?` stay within a path segment, `**` crosses segments, and a pattern naming a directory (`proto/`) covers every file under it.
+
+Correctness rests on the inputs being complete: a step that reads a file it doesn't declare can be wrongly skipped. Declare generously. `kiln run --no-cache` runs every step.
+
+Locally, entries are stored in `~/.cache/kiln/steps/<key>/` (`$KILN_CACHE_DIR` overrides), and an entry becomes visible atomically, by renaming it into place. On the server, the same keys will index object storage (ARCHITECTURE.md, Caching).
+
+## 7. Logs and run state
+
+Each run gets a directory, `~/.cache/kiln/runs/<id>/`, with `logs/<job>/NN.log` per step (`00-setup.log` for image pulls) and `outputs/<job>/`. `kiln run` keeps the 20 newest run directories.
+
+Run events (job started, step started, log line, step finished, job finished) go to a `Reporter`. The CLI prints them, and the server will turn them into stored state and live log streams.
+
+## 8. Cancellation
+
+The first Ctrl-C cancels: running steps receive the interrupt, no new steps or jobs start, unfinished jobs end as `cancelled`, and containers are removed. A second Ctrl-C exits immediately and may leave containers behind; remove them with `docker rm -f $(docker ps -aq --filter label=dev.kiln.job=true)`.
+
+## 9. Not yet
+
+- `checkout: false`, services, `docker: true`, timeouts, retries and `post:` steps.
+- Step outputs from cached steps of earlier jobs being reused across machines (needs the server's cache index).
+- Resource limits on containers.
+- Secrets.

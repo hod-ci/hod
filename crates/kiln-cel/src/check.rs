@@ -215,8 +215,9 @@ fn load_module(engine: &Engine) -> Result<Module, Error> {
     Ok(module)
 }
 
-/// `$KILN_CACHE_DIR`, else `$XDG_CACHE_HOME/kiln`, else `~/.cache/kiln`.
-fn cache_dir() -> Option<PathBuf> {
+/// Kiln's cache directory: `$KILN_CACHE_DIR`, else `$XDG_CACHE_HOME/kiln`,
+/// else `~/.cache/kiln`.
+pub fn cache_dir() -> Option<PathBuf> {
     let var = |k| {
         std::env::var_os(k)
             .filter(|v| !v.is_empty())

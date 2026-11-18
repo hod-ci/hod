@@ -12,7 +12,10 @@ path = "src/main.rs"
 [dependencies]
 buffa.workspace = true
 clap.workspace = true
+ctrlc.workspace = true
 kiln-cel.workspace = true
+kiln-engine.workspace = true
+kiln-executor.workspace = true
 kiln-pipeline.workspace = true
 kiln-proto.workspace = true
 serde_json.workspace = true

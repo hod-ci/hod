@@ -1,0 +1,996 @@
+//! Runs pipelines (docs/design/execution.md).
+//!
+//! The engine schedules a compiled pipeline's jobs as a DAG, decides with real
+//! job results whether each job runs, prepares an isolated workspace per job,
+//! passes outputs to the jobs that need them, skips steps whose cache key is
+//! already stored, and reports everything as [`RunEvent`]s. `kiln run` uses
+//! it locally; the server will use the same code.
+
+use std::collections::HashMap;
+use std::fmt;
+use std::fs;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use kiln_executor::{Docker, Executor, Host, JobSpec, StepSpec, WORKSPACE};
+use kiln_pipeline::{Context, Pipeline, Tri, VarValues, ir};
+use sha2::{Digest, Sha256};
+
+mod files;
+
+pub use files::{Inputs, Source, copy_entry, walk};
+
+/// How a job ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JobResult {
+    /// Every step succeeded or was skipped.
+    Success,
+    /// A step failed, or the job couldn't be prepared.
+    Failure,
+    /// The job didn't run: its `if:` was false or a job it needs didn't succeed.
+    Skipped,
+    /// The run was cancelled before the job finished.
+    Cancelled,
+}
+
+impl JobResult {
+    /// The value of `jobs.<name>.result` in CEL.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            JobResult::Success => "success",
+            JobResult::Failure => "failure",
+            JobResult::Skipped => "skipped",
+            JobResult::Cancelled => "cancelled",
+        }
+    }
+}
+
+impl fmt::Display for JobResult {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// How a step ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StepOutcome {
+    /// Exited 0.
+    Success,
+    /// Its cache key was stored: it didn't run and its outputs were restored.
+    Cached,
+    /// Exited with this non-zero code.
+    Failure(i32),
+    /// Couldn't run (bad `dir`, an `if:` that failed to evaluate, ...).
+    Error(String),
+    /// Didn't run, for this reason.
+    Skipped(String),
+    /// The run was cancelled.
+    Cancelled,
+}
+
+/// Something that happened during a run, for reporters.
+#[derive(Debug, Clone)]
+pub enum RunEvent {
+    /// The run started; its logs and state are in `dir`.
+    Started {
+        /// Run ID.
+        id: String,
+        /// Run directory.
+        dir: PathBuf,
+    },
+    /// A job is being prepared on an executor.
+    JobStarted {
+        /// Job name.
+        job: String,
+        /// Executor name (`docker`, `host`).
+        executor: String,
+        /// Container image, empty on the host.
+        image: String,
+    },
+    /// A line of output: from a step, or from preparing the job.
+    Log {
+        /// Job name.
+        job: String,
+        /// The line, without its newline.
+        line: String,
+    },
+    /// A step is about to run.
+    StepStarted {
+        /// Job name.
+        job: String,
+        /// 1-based step number.
+        index: usize,
+        /// Step name.
+        name: String,
+    },
+    /// A step ended (or was skipped or restored from the cache).
+    StepFinished {
+        /// Job name.
+        job: String,
+        /// 1-based step number.
+        index: usize,
+        /// Step name.
+        name: String,
+        /// How it ended.
+        outcome: StepOutcome,
+        /// How long it ran.
+        duration: Duration,
+    },
+    /// A job ended, or was decided without running (skipped, cancelled).
+    JobFinished {
+        /// Job name.
+        job: String,
+        /// How it ended.
+        result: JobResult,
+        /// Why, when it didn't simply succeed.
+        reason: String,
+        /// How long it took.
+        duration: Duration,
+    },
+}
+
+/// Receives run events. Called from several threads.
+pub trait Reporter: Send + Sync {
+    /// Handles one event.
+    fn report(&self, event: RunEvent);
+}
+
+/// What happened to one step.
+#[derive(Debug, Clone)]
+pub struct StepReport {
+    /// Step name.
+    pub name: String,
+    /// How it ended.
+    pub outcome: StepOutcome,
+    /// How long it ran.
+    pub duration: Duration,
+}
+
+/// What happened to one job.
+#[derive(Debug, Clone)]
+pub struct JobReport {
+    /// Job name.
+    pub name: String,
+    /// How it ended.
+    pub result: JobResult,
+    /// Why, when it didn't simply succeed.
+    pub reason: String,
+    /// How long it took, including preparation.
+    pub duration: Duration,
+    /// Its steps, if it started.
+    pub steps: Vec<StepReport>,
+}
+
+/// The result of a run.
+#[derive(Debug, Clone)]
+pub struct RunReport {
+    /// Run ID.
+    pub id: String,
+    /// Run directory: `logs/<job>/<NN>.log`, `outputs/<job>/`.
+    pub dir: PathBuf,
+    /// Every job, in the order they were decided.
+    pub jobs: Vec<JobReport>,
+}
+
+impl RunReport {
+    /// Whether every job succeeded or was skipped.
+    pub fn success(&self) -> bool {
+        self.jobs
+            .iter()
+            .all(|j| matches!(j.result, JobResult::Success | JobResult::Skipped))
+    }
+
+    /// The report for a job.
+    pub fn job(&self, name: &str) -> Option<&JobReport> {
+        self.jobs.iter().find(|j| j.name == name)
+    }
+}
+
+/// An error that stops a run before any job starts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Error(pub String);
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// How to run.
+#[derive(Clone)]
+pub struct Options {
+    /// The files every job's workspace starts from.
+    pub source: Source,
+    /// Where runs (`runs/<id>`) and the step cache (`steps/`) live.
+    pub state_dir: PathBuf,
+    /// Image for jobs without `image:` that don't target macOS or Windows.
+    pub default_image: String,
+    /// How many jobs run at once.
+    pub parallelism: usize,
+    /// Runs jobs with an image.
+    pub docker: Arc<dyn Executor>,
+    /// Runs jobs without an image that target this machine's OS.
+    pub host: Arc<dyn Executor>,
+    /// Use and fill the step cache.
+    pub use_cache: bool,
+    /// Keep job workspaces in the run directory after the run.
+    pub keep_workspaces: bool,
+    /// Set to cancel the run: no new steps start, and running steps are
+    /// expected to be interrupted by the caller (Ctrl-C reaches them).
+    pub cancel: Arc<AtomicBool>,
+    /// Run only these jobs and the jobs they need, transitively. `None` runs
+    /// every job.
+    pub only: Option<Vec<String>>,
+}
+
+impl Options {
+    /// Defaults: `debian:12-slim` for jobs without an image, up to 4 jobs at
+    /// once, Docker and the host as executors, the step cache on.
+    pub fn new(source: Source, state_dir: PathBuf) -> Options {
+        Options {
+            source,
+            state_dir,
+            default_image: "debian:12-slim".into(),
+            parallelism: thread::available_parallelism()
+                .map_or(2, |n| n.get())
+                .min(4),
+            docker: Arc::new(Docker::new()),
+            host: Arc::new(Host::new()),
+            use_cache: true,
+            keep_workspaces: false,
+            cancel: Arc::new(AtomicBool::new(false)),
+            only: None,
+        }
+    }
+}
+
+/// Where a job runs.
+#[derive(Debug)]
+enum Placement {
+    Docker(String),
+    Host,
+}
+
+/// Decides where a job runs locally. A job with an image runs in Docker. A
+/// job without one runs on the host if `runs-on` names this machine's OS and
+/// that OS is macOS or Windows; otherwise in the default image.
+fn placement(runs_on: &[String], image: &str, default_image: &str) -> Result<Placement, String> {
+    if !image.is_empty() {
+        return Ok(Placement::Docker(image.to_string()));
+    }
+    let host_os = Host::os_label();
+    let targets: Vec<&str> = runs_on
+        .iter()
+        .map(String::as_str)
+        .filter(|l| matches!(*l, "macos" | "windows"))
+        .collect();
+    match targets.as_slice() {
+        [] => Ok(Placement::Docker(default_image.to_string())),
+        [os] if *os == host_os => Ok(Placement::Host),
+        [os, ..] => Err(format!(
+            "runs-on {os} without an image can't run on this {host_os} machine"
+        )),
+    }
+}
+
+/// Everything a job thread needs, evaluated up front on the scheduler thread.
+struct JobWork {
+    name: String,
+    needs: Vec<String>,
+    executor: Arc<dyn Executor>,
+    image: String,
+    env: Vec<(String, String)>,
+    steps: Vec<StepWork>,
+}
+
+struct StepWork {
+    name: String,
+    script: String,
+    dir: String,
+    env: Vec<(String, String)>,
+    /// `Err` if the step's `if:` is false (skip) or failed to evaluate.
+    gate: Result<(), StepOutcome>,
+    cache_inputs: Option<Vec<String>>,
+    outputs: Vec<String>,
+}
+
+/// Shared by every job thread of a run.
+struct RunCtx {
+    id: String,
+    dir: PathBuf,
+    opts: Options,
+    reporter: Arc<dyn Reporter>,
+}
+
+/// Runs `pipeline` for `event`. Returns when every job has finished or been
+/// skipped or cancelled.
+pub fn run(
+    pipeline: &Pipeline,
+    event: &ir::Event,
+    opts: &Options,
+    reporter: Arc<dyn Reporter>,
+) -> Result<RunReport, Error> {
+    let selected = select(&pipeline.ir.jobs, opts.only.as_deref())?;
+    let vars = pipeline
+        .eval_vars(event)
+        .map_err(|e| Error(format!("vars: {e}")))?;
+    let id = run_id();
+    let dir = opts.state_dir.join("runs").join(&id);
+    fs::create_dir_all(&dir).map_err(|e| Error(format!("{}: {e}", dir.display())))?;
+    reporter.report(RunEvent::Started {
+        id: id.clone(),
+        dir: dir.clone(),
+    });
+    let ctx = Arc::new(RunCtx {
+        id: id.clone(),
+        dir: dir.clone(),
+        opts: opts.clone(),
+        reporter: reporter.clone(),
+    });
+
+    let mut pending: Vec<&ir::Job> = pipeline
+        .ir
+        .jobs
+        .iter()
+        .filter(|j| selected.contains(&j.name))
+        .collect();
+    pending.sort_by(|a, b| a.name.cmp(&b.name));
+    let mut done: Vec<JobReport> = Vec::new();
+    let mut results: HashMap<String, ir::JobResult> = HashMap::new();
+    let (tx, rx) = mpsc::channel::<JobReport>();
+    let mut running = 0usize;
+
+    let finish = |report: JobReport,
+                  done: &mut Vec<JobReport>,
+                  results: &mut HashMap<String, ir::JobResult>| {
+        results.insert(
+            report.name.clone(),
+            ir::JobResult {
+                result: report.result.to_string(),
+                ..Default::default()
+            },
+        );
+        done.push(report);
+    };
+
+    loop {
+        let mut progressed = false;
+        let mut i = 0;
+        while i < pending.len() {
+            let job = pending[i];
+            let needs_done = job.needs.iter().all(|n| results.contains_key(n));
+            if !needs_done {
+                i += 1;
+                continue;
+            }
+            // Decide without running?
+            if let Some((result, reason)) = decide(pipeline, job, event, &vars, &results, &ctx) {
+                pending.remove(i);
+                progressed = true;
+                reporter.report(RunEvent::JobFinished {
+                    job: job.name.clone(),
+                    result,
+                    reason: reason.clone(),
+                    duration: Duration::ZERO,
+                });
+                finish(
+                    JobReport {
+                        name: job.name.clone(),
+                        result,
+                        reason,
+                        duration: Duration::ZERO,
+                        steps: Vec::new(),
+                    },
+                    &mut done,
+                    &mut results,
+                );
+                continue;
+            }
+            if running >= ctx.opts.parallelism {
+                i += 1;
+                continue;
+            }
+            pending.remove(i);
+            progressed = true;
+            match prepare(pipeline, job, event, &vars, &results, &ctx) {
+                Ok(work) => {
+                    running += 1;
+                    let (tx, ctx) = (tx.clone(), ctx.clone());
+                    thread::spawn(move || {
+                        let _ = tx.send(run_job(work, &ctx));
+                    });
+                }
+                Err(reason) => {
+                    reporter.report(RunEvent::JobFinished {
+                        job: job.name.clone(),
+                        result: JobResult::Failure,
+                        reason: reason.clone(),
+                        duration: Duration::ZERO,
+                    });
+                    finish(
+                        JobReport {
+                            name: job.name.clone(),
+                            result: JobResult::Failure,
+                            reason,
+                            duration: Duration::ZERO,
+                            steps: Vec::new(),
+                        },
+                        &mut done,
+                        &mut results,
+                    );
+                }
+            }
+        }
+        if pending.is_empty() && running == 0 {
+            break;
+        }
+        if progressed {
+            continue;
+        }
+        if running == 0 {
+            // Unreachable for compiled pipelines (needs cycles are compile errors).
+            for job in pending.drain(..) {
+                let reason = "its needs can't be satisfied".to_string();
+                finish(
+                    JobReport {
+                        name: job.name.clone(),
+                        result: JobResult::Skipped,
+                        reason,
+                        duration: Duration::ZERO,
+                        steps: Vec::new(),
+                    },
+                    &mut done,
+                    &mut results,
+                );
+            }
+            break;
+        }
+        let report = rx.recv().expect("job threads report before exiting");
+        running -= 1;
+        finish(report, &mut done, &mut results);
+    }
+    Ok(RunReport {
+        id,
+        dir,
+        jobs: done,
+    })
+}
+
+/// The jobs to run: `only` and everything it needs, or every job.
+fn select(jobs: &[ir::Job], only: Option<&[String]>) -> Result<Vec<String>, Error> {
+    let Some(only) = only else {
+        return Ok(jobs.iter().map(|j| j.name.clone()).collect());
+    };
+    let mut selected: Vec<String> = Vec::new();
+    let mut todo: Vec<String> = only.to_vec();
+    while let Some(name) = todo.pop() {
+        if selected.contains(&name) {
+            continue;
+        }
+        let job = jobs.iter().find(|j| j.name == name).ok_or_else(|| {
+            let names: Vec<&str> = jobs.iter().map(|j| j.name.as_str()).collect();
+            Error(format!("no job {name:?} (jobs: {})", names.join(", ")))
+        })?;
+        todo.extend(job.needs.iter().cloned());
+        selected.push(name);
+    }
+    Ok(selected)
+}
+
+/// Deletes all but the newest `keep` run directories in `state_dir/runs`.
+pub fn prune_runs(state_dir: &Path, keep: usize) {
+    let Ok(entries) = fs::read_dir(state_dir.join("runs")) else {
+        return;
+    };
+    let mut runs: Vec<(u64, PathBuf)> = entries
+        .flatten()
+        .filter_map(|e| {
+            let secs = e.file_name().to_str()?.split('-').next()?.parse().ok()?;
+            Some((secs, e.path()))
+        })
+        .collect();
+    runs.sort();
+    let excess = runs.len().saturating_sub(keep);
+    for (_, dir) in runs.into_iter().take(excess) {
+        let _ = fs::remove_dir_all(dir);
+    }
+}
+
+/// Decides a job whose needs are done without running it, if it won't run:
+/// the run is cancelled, a needed job didn't succeed (unless the job's `if:`
+/// reads `jobs.*`, so it can react to failures), or its `if:` is false.
+fn decide(
+    pipeline: &Pipeline,
+    job: &ir::Job,
+    event: &ir::Event,
+    vars: &VarValues,
+    results: &HashMap<String, ir::JobResult>,
+    ctx: &RunCtx,
+) -> Option<(JobResult, String)> {
+    if ctx.opts.cancel.load(Ordering::SeqCst) {
+        return Some((JobResult::Cancelled, "the run was cancelled".into()));
+    }
+    let cond = job.condition.as_option();
+    let reads_jobs = cond
+        .and_then(|c| kiln_cel::references(&c.source))
+        .is_some_and(|r| !r.jobs.is_empty());
+    if !reads_jobs
+        && let Some(n) = job
+            .needs
+            .iter()
+            .find(|n| results.get(*n).is_none_or(|r| r.result != "success"))
+    {
+        let r = results.get(n).map_or("unknown", |r| r.result.as_str());
+        return Some((
+            JobResult::Skipped,
+            format!("needs {n}, which ended with {r}"),
+        ));
+    }
+    let context = pipeline.context(event, vars, Some(results));
+    match pipeline.condition(cond, &context) {
+        Ok(Tri::True) => None,
+        Ok(_) => Some((
+            JobResult::Skipped,
+            format!("if: {} is false", cond.map_or("", |c| c.source.as_str())),
+        )),
+        Err(e) => Some((JobResult::Failure, format!("if: {e}"))),
+    }
+}
+
+/// Evaluates everything a job needs and picks its executor.
+fn prepare(
+    pipeline: &Pipeline,
+    job: &ir::Job,
+    event: &ir::Event,
+    vars: &VarValues,
+    results: &HashMap<String, ir::JobResult>,
+    ctx: &RunCtx,
+) -> Result<JobWork, String> {
+    let context: Context = pipeline.context(event, vars, Some(results));
+    let image = pipeline
+        .template(job.image.as_option(), &context)
+        .map_err(|e| format!("image: {e}"))?
+        .0;
+    let (executor, image) = match placement(&job.runs_on, &image, &ctx.opts.default_image)? {
+        Placement::Docker(image) => (ctx.opts.docker.clone(), image),
+        Placement::Host => (ctx.opts.host.clone(), String::new()),
+    };
+    let workspace_var = if executor.name() == "docker" {
+        WORKSPACE.to_string()
+    } else {
+        ctx.dir
+            .join("work")
+            .join(&job.name)
+            .to_string_lossy()
+            .into_owned()
+    };
+    let mut env: Vec<(String, String)> = vec![
+        ("CI".into(), "true".into()),
+        ("KILN".into(), "true".into()),
+        ("KILN_RUN_ID".into(), ctx.id.clone()),
+        ("KILN_JOB".into(), job.name.clone()),
+        ("KILN_EVENT".into(), event.r#type.clone()),
+        ("KILN_REF".into(), event.r#ref.clone()),
+        ("KILN_SHA".into(), event.sha.clone()),
+        ("KILN_WORKSPACE".into(), workspace_var),
+    ];
+    if executor.name() == "docker" {
+        // The mounted .git belongs to another user with rootful Docker.
+        env.extend([
+            ("GIT_CONFIG_COUNT".into(), "1".into()),
+            ("GIT_CONFIG_KEY_0".into(), "safe.directory".into()),
+            ("GIT_CONFIG_VALUE_0".into(), "*".into()),
+        ]);
+    }
+    env.extend(render_env(pipeline, &job.env, &context).map_err(|e| format!("env.{e}"))?);
+
+    let mut steps = Vec::new();
+    for step in &job.steps {
+        let mut gate = match pipeline.condition(step.condition.as_option(), &context) {
+            Ok(Tri::True) => Ok(()),
+            Ok(_) => Err(StepOutcome::Skipped(format!(
+                "if: {} is false",
+                step.condition.as_option().map_or("", |c| c.source.as_str())
+            ))),
+            Err(e) => Err(StepOutcome::Error(format!("if: {e}"))),
+        };
+        // A skipped step's env is never evaluated: it may read fields its
+        // `if:` guards, such as `event.pull_request` behind `has(...)`.
+        let mut env = Vec::new();
+        if gate.is_ok() {
+            match render_env(pipeline, &step.env, &context) {
+                Ok(e) => env = e,
+                Err(e) => gate = Err(StepOutcome::Error(format!("env.{e}"))),
+            }
+        }
+        steps.push(StepWork {
+            name: step.name.clone(),
+            script: step.run.clone(),
+            dir: step.dir.clone(),
+            env,
+            gate,
+            cache_inputs: step.cache.as_option().map(|c| c.inputs.clone()),
+            outputs: step.outputs.clone(),
+        });
+    }
+    Ok(JobWork {
+        name: job.name.clone(),
+        needs: job.needs.clone(),
+        executor,
+        image,
+        env,
+        steps,
+    })
+}
+
+/// Renders env templates, sorted by name.
+fn render_env(
+    pipeline: &Pipeline,
+    env: &buffa::__private::HashMap<String, ir::Template>,
+    ctx: &Context,
+) -> Result<Vec<(String, String)>, String> {
+    let mut out = Vec::new();
+    for (k, t) in env {
+        let (v, _) = pipeline
+            .template(Some(t), ctx)
+            .map_err(|e| format!("{k}: {e}"))?;
+        out.push((k.clone(), v));
+    }
+    out.sort();
+    Ok(out)
+}
+
+/// Runs one job to the end. Never panics on step or executor failures; they
+/// become the job's result.
+fn run_job(work: JobWork, ctx: &RunCtx) -> JobReport {
+    let start = Instant::now();
+    let job = work.name.clone();
+    let reporter = ctx.reporter.clone();
+    let log = |line: &str| {
+        reporter.report(RunEvent::Log {
+            job: job.clone(),
+            line: line.to_string(),
+        })
+    };
+    reporter.report(RunEvent::JobStarted {
+        job: job.clone(),
+        executor: work.executor.name().to_string(),
+        image: work.image.clone(),
+    });
+    let (result, reason, steps) = match execute(&work, ctx, &log) {
+        Ok((result, reason, steps)) => (result, reason, steps),
+        Err(reason) => (JobResult::Failure, reason, Vec::new()),
+    };
+    let workspace = ctx.dir.join("work").join(&job);
+    if !ctx.opts.keep_workspaces {
+        let _ = fs::remove_dir_all(&workspace);
+    }
+    let duration = start.elapsed();
+    reporter.report(RunEvent::JobFinished {
+        job: job.clone(),
+        result,
+        reason: reason.clone(),
+        duration,
+    });
+    JobReport {
+        name: job,
+        result,
+        reason,
+        duration,
+        steps,
+    }
+}
+
+type Executed = (JobResult, String, Vec<StepReport>);
+
+fn execute(work: &JobWork, ctx: &RunCtx, log: &dyn Fn(&str)) -> Result<Executed, String> {
+    let job = &work.name;
+    let workspace = ctx.dir.join("work").join(job);
+    let _ = fs::remove_dir_all(&workspace);
+    fs::create_dir_all(&workspace).map_err(|e| format!("workspace: {e}"))?;
+    ctx.opts
+        .source
+        .copy_to(&workspace)
+        .map_err(|e| format!("copying the source into the workspace: {e}"))?;
+
+    // Outputs of needed jobs, and their hash for step cache keys.
+    let mut upstream = Sha256::new();
+    for need in &work.needs {
+        let dir = ctx.dir.join("outputs").join(need);
+        if dir.is_dir() {
+            files::copy_entry(&dir, &workspace).map_err(|e| format!("outputs of {need}: {e}"))?;
+            upstream.update(format!("needs {need}\n"));
+            files::hash_tree(&dir, &mut upstream).map_err(|e| format!("outputs of {need}: {e}"))?;
+        }
+    }
+    let upstream = upstream.finalize();
+
+    let logs = ctx.dir.join("logs").join(job);
+    fs::create_dir_all(&logs).map_err(|e| format!("logs: {e}"))?;
+    let spec = JobSpec {
+        name: format!("kiln-{}-{job}", ctx.id),
+        image: work.image.clone(),
+        workspace: workspace.clone(),
+        git_dir: ctx.opts.source.git_dir.clone(),
+    };
+    let mut setup_log = fs::File::create(logs.join("00-setup.log")).ok();
+    let mut env = work
+        .executor
+        .start(&spec, &mut |line| {
+            if let Some(f) = setup_log.as_mut() {
+                let _ = writeln!(f, "{line}");
+            }
+            log(line);
+        })
+        .map_err(|e| e.to_string())?;
+
+    let mut reports = Vec::new();
+    let mut failed: Option<String> = None;
+    for (i, step) in work.steps.iter().enumerate() {
+        let index = i + 1;
+        let start = Instant::now();
+        let outcome = if ctx.opts.cancel.load(Ordering::SeqCst) {
+            StepOutcome::Cancelled
+        } else if let Some(f) = &failed {
+            StepOutcome::Skipped(format!("{f} failed"))
+        } else if let Err(outcome) = &step.gate {
+            outcome.clone()
+        } else {
+            ctx.reporter.report(RunEvent::StepStarted {
+                job: job.clone(),
+                index,
+                name: step.name.clone(),
+            });
+            run_step(
+                work,
+                step,
+                index,
+                env.as_mut(),
+                &workspace,
+                &logs,
+                &upstream,
+                ctx,
+                log,
+            )
+        };
+        let duration = start.elapsed();
+        if matches!(outcome, StepOutcome::Failure(_) | StepOutcome::Error(_)) && failed.is_none() {
+            failed = Some(format!("step {index} ({})", step.name));
+        }
+        ctx.reporter.report(RunEvent::StepFinished {
+            job: job.clone(),
+            index,
+            name: step.name.clone(),
+            outcome: outcome.clone(),
+            duration,
+        });
+        reports.push(StepReport {
+            name: step.name.clone(),
+            outcome,
+            duration,
+        });
+    }
+    env.finish();
+
+    if reports.iter().any(|s| s.outcome == StepOutcome::Cancelled) {
+        return Ok((
+            JobResult::Cancelled,
+            "the run was cancelled".into(),
+            reports,
+        ));
+    }
+    if let Some(f) = failed {
+        let detail = reports
+            .iter()
+            .find_map(|s| match &s.outcome {
+                StepOutcome::Failure(code) => Some(format!(" with exit code {code}")),
+                StepOutcome::Error(e) => Some(format!(": {e}")),
+                _ => None,
+            })
+            .unwrap_or_default();
+        return Ok((JobResult::Failure, format!("{f} failed{detail}"), reports));
+    }
+
+    // Collect outputs for the jobs that need this one.
+    let out_dir = ctx.dir.join("outputs").join(job);
+    for (i, step) in work.steps.iter().enumerate() {
+        if step.gate.is_err() {
+            continue;
+        }
+        for o in &step.outputs {
+            let rel = files::relative(o)?;
+            let src = workspace.join(&rel);
+            if src.symlink_metadata().is_err() {
+                let msg = format!(
+                    "step {} ({}) declares output {o:?}, but it doesn't exist",
+                    i + 1,
+                    step.name
+                );
+                return Ok((JobResult::Failure, msg, reports));
+            }
+            files::copy_entry(&src, &out_dir.join(&rel)).map_err(|e| format!("output {o}: {e}"))?;
+        }
+    }
+    Ok((JobResult::Success, String::new(), reports))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_step(
+    work: &JobWork,
+    step: &StepWork,
+    index: usize,
+    env: &mut dyn kiln_executor::JobEnv,
+    workspace: &Path,
+    logs: &Path,
+    upstream: &[u8],
+    ctx: &RunCtx,
+    log: &dyn Fn(&str),
+) -> StepOutcome {
+    let mut user_env: Vec<(String, String)> = work.env.clone();
+    for (k, v) in &step.env {
+        user_env.retain(|(ek, _)| ek != k);
+        user_env.push((k.clone(), v.clone()));
+    }
+
+    let key = match (&step.cache_inputs, ctx.opts.use_cache) {
+        (Some(inputs), true) => {
+            match cache_key(env.identity(), step, &user_env, inputs, upstream, workspace) {
+                Ok(k) => Some(k),
+                Err(e) => return StepOutcome::Error(format!("step cache: {e}")),
+            }
+        }
+        _ => None,
+    };
+    let cache_dir = |k: &str| ctx.opts.state_dir.join("steps").join(k);
+    if let Some(k) = &key {
+        let entry = cache_dir(k);
+        if entry.join("done").exists() {
+            let outputs = entry.join("outputs");
+            if outputs.is_dir() && files::copy_entry(&outputs, workspace).is_err() {
+                return StepOutcome::Error("restoring cached outputs failed".into());
+            }
+            log(&format!(
+                "cache hit {}: skipped, outputs restored",
+                &k[..12]
+            ));
+            return StepOutcome::Cached;
+        }
+    }
+
+    let mut file = fs::File::create(logs.join(format!("{index:02}.log"))).ok();
+    let spec = StepSpec {
+        script: step.script.clone(),
+        dir: step.dir.clone(),
+        env: user_env,
+    };
+    let code = match env.run(&spec, &mut |line| {
+        if let Some(f) = file.as_mut() {
+            let _ = writeln!(f, "{line}");
+        }
+        log(line);
+    }) {
+        Ok(code) => code,
+        Err(e) => return StepOutcome::Error(e.to_string()),
+    };
+    if code != 0 {
+        return if ctx.opts.cancel.load(Ordering::SeqCst) {
+            StepOutcome::Cancelled
+        } else {
+            StepOutcome::Failure(code)
+        };
+    }
+    if let Some(k) = key {
+        store_cache(&cache_dir(&k), step, workspace);
+    }
+    StepOutcome::Success
+}
+
+/// The step cache key: what runs it (image ID or host), the script, `dir`,
+/// the user's env (not Kiln's per-run variables), declared outputs, the
+/// contents of the declared inputs, and the outputs received from needed jobs.
+fn cache_key(
+    identity: &str,
+    step: &StepWork,
+    env: &[(String, String)],
+    inputs: &[String],
+    upstream: &[u8],
+    workspace: &Path,
+) -> Result<String, String> {
+    let mut h = Sha256::new();
+    h.update(format!(
+        "kiln step cache v1\n{identity}\n{}\n{}\n",
+        step.dir, step.script
+    ));
+    let mut env: Vec<&(String, String)> = env
+        .iter()
+        .filter(|(k, _)| k != "CI" && !k.starts_with("KILN") && !k.starts_with("GIT_CONFIG"))
+        .collect();
+    env.sort();
+    for (k, v) in env {
+        h.update(format!("env {k}={v}\n"));
+    }
+    for o in &step.outputs {
+        h.update(format!("output {o}\n"));
+    }
+    Inputs::new(inputs)?
+        .hash(workspace, &mut h)
+        .map_err(|e| e.to_string())?;
+    h.update(upstream);
+    Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Stores a successful step's outputs under its key. Best effort: a failure
+/// only means the next run runs the step again.
+fn store_cache(entry: &Path, step: &StepWork, workspace: &Path) {
+    let tmp = entry.with_extension(format!(
+        "tmp-{}-{:?}",
+        std::process::id(),
+        thread::current().id()
+    ));
+    let _ = fs::remove_dir_all(&tmp);
+    let ok = (|| -> Result<(), String> {
+        fs::create_dir_all(tmp.join("outputs")).map_err(|e| e.to_string())?;
+        for o in &step.outputs {
+            let rel = files::relative(o)?;
+            let src = workspace.join(&rel);
+            if src.symlink_metadata().is_err() {
+                return Err(format!("missing output {o}"));
+            }
+            files::copy_entry(&src, &tmp.join("outputs").join(&rel)).map_err(|e| e.to_string())?;
+        }
+        fs::write(tmp.join("done"), "").map_err(|e| e.to_string())
+    })();
+    if ok.is_ok() && fs::rename(&tmp, entry).is_ok() {
+        return;
+    }
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+/// A sortable, unique run ID: `<unix seconds>-<pid>-<counter>`.
+fn run_id() -> String {
+    use std::sync::atomic::AtomicUsize;
+    static COUNTER: AtomicUsize = AtomicUsize::new(0);
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    format!(
+        "{secs}-{}-{}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::SeqCst)
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn placement_rules() {
+        let labels = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(
+            matches!(placement(&labels(&[]), "alpine", "d"), Ok(Placement::Docker(i)) if i == "alpine")
+        );
+        assert!(
+            matches!(placement(&labels(&["linux"]), "", "d"), Ok(Placement::Docker(i)) if i == "d")
+        );
+        let host = Host::os_label();
+        if host == "linux" {
+            assert!(
+                placement(&labels(&["macos"]), "", "d")
+                    .unwrap_err()
+                    .contains("can't run on this linux machine")
+            );
+        } else {
+            assert!(matches!(
+                placement(&labels(&[host]), "", "d"),
+                Ok(Placement::Host)
+            ));
+        }
+    }
+}

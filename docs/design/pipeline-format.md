@@ -247,7 +247,7 @@ publish:
 
 `kiln run` (execute locally) and `kiln plan` (dry run: which jobs would run for a given event, and why) use the same parser, compiler, CEL environment and runner code as the server.
 
-**Rule:** no execution logic may exist only in the server.
+**Rule:** no execution logic may exist only in the server. The shared run model (job decisions, workspaces, outputs, the step cache) is in [execution.md](execution.md).
 
 Local-only concerns: events come from flags or local git state (`--event push --ref main`, `--event-file`), and secrets come from a file or a prompt, never from production by default.
 

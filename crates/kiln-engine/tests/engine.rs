@@ -1,0 +1,399 @@
+//! Engine semantics, using the host executor in place of Docker so the tests
+//! run anywhere and fast. tests/docker.rs covers containers.
+
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
+
+use kiln_engine::{JobResult, Options, Reporter, RunEvent, RunReport, Source, StepOutcome, run};
+use kiln_pipeline::ir;
+
+#[derive(Default)]
+struct Collect(Mutex<Vec<RunEvent>>);
+
+impl Reporter for Collect {
+    fn report(&self, e: RunEvent) {
+        self.0.lock().unwrap().push(e);
+    }
+}
+
+impl Collect {
+    fn logs(&self, job: &str) -> Vec<String> {
+        self.0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|e| match e {
+                RunEvent::Log { job: j, line } if j == job => Some(line.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+struct Fixture {
+    dir: PathBuf,
+}
+
+impl Fixture {
+    fn new(name: &str) -> Fixture {
+        let dir = std::env::temp_dir().join(format!("kiln-engine-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(dir.join("src/input.txt"), "v1").unwrap();
+        Fixture { dir }
+    }
+
+    fn src(&self) -> PathBuf {
+        self.dir.join("src")
+    }
+
+    fn run(&self, pipeline: &str, tweak: impl FnOnce(&mut Options)) -> (RunReport, Arc<Collect>) {
+        let mut checker = kiln_cel::Checker::new(kiln_proto::DESCRIPTOR_SET).unwrap();
+        let p = kiln_pipeline::compile("p.yaml", pipeline, &mut checker)
+            .unwrap_or_else(|d| panic!("{d}"));
+        let mut opts = Options::new(
+            Source::from_dir(&self.src()).unwrap(),
+            self.dir.join("state"),
+        );
+        opts.docker = Arc::new(kiln_executor::Host::new());
+        tweak(&mut opts);
+        let reporter = Arc::new(Collect::default());
+        let ev = ir::Event {
+            r#type: "push".into(),
+            branch: "main".into(),
+            r#ref: "refs/heads/main".into(),
+            sha: "abc123".into(),
+            ..Default::default()
+        };
+        let report = run(&p, &ev, &opts, reporter.clone()).unwrap();
+        (report, reporter)
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn result(r: &RunReport, job: &str) -> JobResult {
+    r.job(job).unwrap_or_else(|| panic!("no job {job}")).result
+}
+
+#[test]
+fn outputs_flow_through_needs() {
+    let f = Fixture::new("outputs");
+    let (r, logs) = f.run(
+        r#"
+version: 0
+on: [push]
+jobs:
+  make:
+    steps:
+      - run: mkdir -p out && echo built-from-$(cat input.txt) > out/artifact.txt
+        outputs: [out/]
+  use:
+    needs: [make]
+    steps:
+      - run: cat out/artifact.txt
+  independent:
+    steps:
+      - run: test ! -e out
+"#,
+        |_| {},
+    );
+    assert!(r.success(), "{r:#?}");
+    assert_eq!(logs.logs("use"), ["built-from-v1"]);
+    assert_eq!(
+        result(&r, "independent"),
+        JobResult::Success,
+        "jobs that don't need make don't get its outputs"
+    );
+    assert!(r.dir.join("outputs/make/out/artifact.txt").is_file());
+    assert!(r.dir.join("logs/use/01.log").is_file());
+    assert!(!r.dir.join("work/make").exists(), "workspaces are removed");
+}
+
+#[test]
+fn failure_skips_dependents_unless_they_read_results() {
+    let f = Fixture::new("failure");
+    let (r, logs) = f.run(
+        r#"
+version: 0
+on: [push]
+jobs:
+  a:
+    steps:
+      - run: echo first
+      - run: exit 3
+      - run: echo never
+  b:
+    needs: [a]
+    steps: [{run: echo b}]
+  notify:
+    needs: [a]
+    if: jobs.a.result == "failure"
+    steps: [{run: echo "a failed"}]
+"#,
+        |_| {},
+    );
+    assert!(!r.success());
+    let a = r.job("a").unwrap();
+    assert_eq!(a.result, JobResult::Failure);
+    assert_eq!(a.reason, "step 2 (exit 3) failed with exit code 3");
+    assert_eq!(
+        a.steps[2].outcome,
+        StepOutcome::Skipped("step 2 (exit 3) failed".into())
+    );
+    assert_eq!(logs.logs("a"), ["first"]);
+    let b = r.job("b").unwrap();
+    assert_eq!(
+        (b.result, b.reason.as_str()),
+        (JobResult::Skipped, "needs a, which ended with failure")
+    );
+    assert_eq!(result(&r, "notify"), JobResult::Success);
+    assert_eq!(logs.logs("notify"), ["a failed"]);
+}
+
+#[test]
+fn conditions_on_jobs_and_steps() {
+    let f = Fixture::new("conditions");
+    let (r, _) = f.run(
+        r#"
+version: 0
+on: [push]
+vars:
+  main: event.branch == "main"
+jobs:
+  skipped:
+    if: '!vars.main'
+    steps: [{run: "false"}]
+  partly:
+    steps:
+      - run: echo yes
+      - run: "false"
+        if: event.branch == "dev"
+"#,
+        |_| {},
+    );
+    assert!(r.success(), "{r:#?}");
+    assert_eq!(r.job("skipped").unwrap().reason, "if: !vars.main is false");
+    let partly = r.job("partly").unwrap();
+    assert_eq!(partly.result, JobResult::Success);
+    assert_eq!(
+        partly.steps[1].outcome,
+        StepOutcome::Skipped("if: event.branch == \"dev\" is false".into())
+    );
+}
+
+#[test]
+fn env_templates_and_kiln_variables() {
+    let f = Fixture::new("env");
+    let (r, logs) = f.run(
+        r#"
+version: 0
+on: [push]
+vars:
+  short: event.sha.substring(0, 3)
+jobs:
+  show:
+    env:
+      SHA: ${{ vars.short }}
+      WHERE: job
+    steps:
+      - run: echo "$SHA $WHERE $GREETING $CI $KILN_JOB $KILN_EVENT $KILN_REF"
+        env:
+          WHERE: step
+          GREETING: 'hello ${{ event.branch }}'
+"#,
+        |_| {},
+    );
+    assert!(r.success(), "{r:#?}");
+    assert_eq!(
+        logs.logs("show"),
+        ["abc step hello main true show push refs/heads/main"]
+    );
+}
+
+#[test]
+fn step_cache_hits_and_misses() {
+    let f = Fixture::new("cache");
+    let pipeline = r#"
+version: 0
+on: [push]
+jobs:
+  gen:
+    steps:
+      - run: mkdir -p gen && date +%s%N > gen/stamp && echo ran
+        cache:
+          inputs: [input.txt]
+        outputs: [gen/]
+      - run: test -s gen/stamp
+"#;
+    let (first, logs1) = f.run(pipeline, |_| {});
+    assert!(first.success(), "{first:#?}");
+    assert_eq!(
+        first.job("gen").unwrap().steps[0].outcome,
+        StepOutcome::Success
+    );
+    assert_eq!(logs1.logs("gen"), ["ran"]);
+    let stamp = fs::read_to_string(first.dir.join("outputs/gen/gen/stamp")).unwrap();
+
+    let (second, logs2) = f.run(pipeline, |_| {});
+    assert_eq!(
+        second.job("gen").unwrap().steps[0].outcome,
+        StepOutcome::Cached
+    );
+    assert!(
+        logs2.logs("gen")[0].starts_with("cache hit"),
+        "{:?}",
+        logs2.logs("gen")
+    );
+    let restored = fs::read_to_string(second.dir.join("outputs/gen/gen/stamp")).unwrap();
+    assert_eq!(restored, stamp, "outputs come from the cache");
+
+    let (no_cache, _) = f.run(pipeline, |o| o.use_cache = false);
+    assert_eq!(
+        no_cache.job("gen").unwrap().steps[0].outcome,
+        StepOutcome::Success
+    );
+
+    fs::write(f.src().join("input.txt"), "v2").unwrap();
+    let (changed, _) = f.run(pipeline, |_| {});
+    assert_eq!(
+        changed.job("gen").unwrap().steps[0].outcome,
+        StepOutcome::Success,
+        "a changed input misses"
+    );
+}
+
+#[test]
+fn missing_output_fails_the_job() {
+    let f = Fixture::new("missing");
+    let (r, _) = f.run(
+        "version: 0\non: [push]\njobs:\n  a:\n    steps:\n      - run: 'true'\n        outputs: [dist/]\n",
+        |_| {},
+    );
+    let a = r.job("a").unwrap();
+    assert_eq!(a.result, JobResult::Failure);
+    assert_eq!(
+        a.reason,
+        "step 1 (true) declares output \"dist/\", but it doesn't exist"
+    );
+}
+
+#[test]
+fn workspaces_are_isolated() {
+    let f = Fixture::new("isolated");
+    let (r, logs) = f.run(
+        r#"
+version: 0
+on: [push]
+jobs:
+  writer:
+    steps: [{run: echo changed > input.txt}]
+  reader:
+    needs: [writer]
+    steps: [{run: cat input.txt}]
+"#,
+        |_| {},
+    );
+    assert!(r.success(), "{r:#?}");
+    assert_eq!(
+        logs.logs("reader"),
+        ["v1"],
+        "only declared outputs pass between jobs"
+    );
+    assert_eq!(
+        fs::read_to_string(f.src().join("input.txt")).unwrap(),
+        "v1",
+        "the source is never changed"
+    );
+}
+
+#[test]
+fn cancelled_runs_start_nothing() {
+    let f = Fixture::new("cancel");
+    let (r, _) = f.run(
+        "version: 0\non: [push]\njobs:\n  a:\n    steps: [{run: 'true'}]\n",
+        |o| o.cancel.store(true, Ordering::SeqCst),
+    );
+    assert_eq!(result(&r, "a"), JobResult::Cancelled);
+    assert!(!r.success());
+}
+
+#[test]
+fn bad_dir_is_a_step_error() {
+    let f = Fixture::new("dir");
+    let (r, _) = f.run(
+        "version: 0\non: [push]\njobs:\n  a:\n    steps:\n      - run: 'true'\n        dir: nope\n",
+        |_| {},
+    );
+    let a = r.job("a").unwrap();
+    assert_eq!(a.result, JobResult::Failure);
+    assert!(
+        matches!(&a.steps[0].outcome, StepOutcome::Error(e) if e.contains("doesn't exist")),
+        "{a:#?}"
+    );
+}
+
+#[test]
+fn only_runs_selected_jobs_and_their_needs() {
+    let f = Fixture::new("only");
+    let pipeline = "version: 0\non: [push]\njobs:\n  a:\n    steps: [{run: 'true'}]\n  b:\n    needs: [a]\n    steps: [{run: 'true'}]\n  c:\n    steps: [{run: 'true'}]\n";
+    let (r, _) = f.run(pipeline, |o| o.only = Some(vec!["b".into()]));
+    let mut names: Vec<&str> = r.jobs.iter().map(|j| j.name.as_str()).collect();
+    names.sort();
+    assert_eq!(names, ["a", "b"]);
+}
+
+#[test]
+fn prune_keeps_the_newest_runs() {
+    let f = Fixture::new("prune");
+    let runs = f.dir.join("state/runs");
+    for name in ["100-1-0", "200-1-0", "300-1-0", "junk"] {
+        fs::create_dir_all(runs.join(name)).unwrap();
+    }
+    kiln_engine::prune_runs(&f.dir.join("state"), 2);
+    let mut left: Vec<String> = fs::read_dir(&runs)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    left.sort();
+    assert_eq!(left, ["200-1-0", "300-1-0", "junk"]);
+}
+
+#[test]
+fn skipped_steps_dont_evaluate_their_env() {
+    // On a push, event.pull_request isn't set; the step's if: guards it.
+    let f = Fixture::new("guarded-env");
+    let (r, _) = f.run(
+        r#"
+version: 0
+on: [push]
+jobs:
+  a:
+    steps:
+      - run: echo "$BASE"
+        if: has(event.pull_request)
+        env:
+          BASE: ${{ event.pull_request.base_branch }}
+      - run: echo "$BASE"
+        env:
+          BASE: ${{ event.pull_request.base_branch }}
+"#,
+        |_| {},
+    );
+    let a = r.job("a").unwrap();
+    assert!(
+        matches!(a.steps[0].outcome, StepOutcome::Skipped(_)),
+        "{a:#?}"
+    );
+    assert!(
+        matches!(&a.steps[1].outcome, StepOutcome::Error(e) if e.contains("check it with has() first")),
+        "an unguarded read is that step's error, not the job's setup: {a:#?}"
+    );
+    assert_eq!(a.result, JobResult::Failure);
+}

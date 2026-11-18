@@ -1,0 +1,147 @@
+//! `kiln run`: runs a pipeline on this machine.
+
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use clap::Args;
+use kiln_engine::{Options, Source};
+use kiln_executor::Docker;
+
+use crate::console::Console;
+use crate::{EventArgs, FileArg, Result, event, git, load};
+
+/// How many old run directories (logs, outputs) to keep.
+const KEEP_RUNS: usize = 20;
+
+#[derive(Args)]
+pub(crate) struct RunArgs {
+    #[command(flatten)]
+    file: FileArg,
+    #[command(flatten)]
+    event: EventArgs,
+    /// Run only this job and the jobs it needs; repeat for several
+    #[arg(long = "job", value_name = "NAME")]
+    jobs: Vec<String>,
+    /// How many jobs run at once [default: the number of CPUs, up to 4]
+    #[arg(short = 'j', long, value_name = "N")]
+    parallel: Option<usize>,
+    /// Run every step: don't use or fill the step cache
+    #[arg(long)]
+    no_cache: bool,
+    /// Keep job workspaces in the run directory, for debugging
+    #[arg(long)]
+    keep_workspaces: bool,
+    /// Image for jobs without `image:` (that don't target macOS or Windows)
+    #[arg(long, value_name = "IMAGE", default_value = "debian:12-slim")]
+    default_image: String,
+    /// Docker network for job containers, e.g. `host` when containers on the
+    /// default bridge network can't reach the internet
+    #[arg(long, value_name = "NAME")]
+    network: Option<String>,
+}
+
+pub(crate) fn run(args: RunArgs) -> Result<ExitCode> {
+    let (path, compiled) = load(&args.file)?;
+    let Some(pipeline) = compiled else {
+        return Ok(ExitCode::FAILURE);
+    };
+    let event = event(&args.event)?;
+
+    let root = project_root(&path);
+    let source = source(&root)?;
+    let state = kiln_cel::cache_dir().ok_or("no cache directory: set KILN_CACHE_DIR")?;
+    let mut opts = Options::new(source, state.clone());
+    opts.default_image = args.default_image;
+    opts.docker = Arc::new(Docker::new().with_network(args.network));
+    opts.use_cache = !args.no_cache;
+    opts.keep_workspaces = args.keep_workspaces;
+    if let Some(n) = args.parallel {
+        opts.parallelism = n.max(1);
+    }
+    if !args.jobs.is_empty() {
+        opts.only = Some(args.jobs);
+    }
+
+    let needs_docker = pipeline
+        .ir
+        .jobs
+        .iter()
+        .any(|j| j.image.is_set() || !j.runs_on.iter().any(|l| l == "macos" || l == "windows"));
+    if needs_docker && !Docker::new().available() {
+        return Err("Docker isn't available. kiln run needs it for jobs with an image, and for jobs \
+                    without runs-on macos or windows (they use --default-image). Start Docker and retry."
+            .into());
+    }
+
+    let cancel = opts.cancel.clone();
+    let presses = AtomicUsize::new(0);
+    let docker = Docker::new();
+    ctrlc::set_handler(move || {
+        if presses.fetch_add(1, Ordering::SeqCst) == 0 {
+            cancel.store(true, Ordering::SeqCst);
+            // Steps in containers end when their container goes, even if the
+            // interrupt didn't reach the docker CLI (a signal sent to kiln alone).
+            let docker = docker.clone();
+            std::thread::spawn(move || docker.remove_own_containers());
+            eprintln!(
+                "\nkiln: cancelling; press Ctrl-C again to exit now (containers may be left running)"
+            );
+        } else {
+            std::process::exit(130);
+        }
+    })?;
+
+    let names: Vec<String> = pipeline.ir.jobs.iter().map(|j| j.name.clone()).collect();
+    let console = Arc::new(Console::new(&names));
+    let report = kiln_engine::run(&pipeline, &event, &opts, console.clone())?;
+    console.summary(&report);
+    kiln_engine::prune_runs(&state, KEEP_RUNS);
+    Ok(if report.success() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
+}
+
+/// The project a pipeline belongs to: `<dir>` for `<dir>/.kiln/pipeline.yaml`,
+/// else the git top level of the pipeline's directory, else that directory.
+fn project_root(pipeline: &Path) -> PathBuf {
+    let path = pipeline
+        .canonicalize()
+        .unwrap_or_else(|_| pipeline.to_path_buf());
+    let dir = path
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."));
+    if dir.file_name().is_some_and(|n| n == ".kiln") {
+        return dir.parent().map_or(dir.clone(), Path::to_path_buf);
+    }
+    git(&["-C", &dir.to_string_lossy(), "rev-parse", "--show-toplevel"]).map_or(dir, PathBuf::from)
+}
+
+/// The files of the project at `root`: git's view (tracked and untracked but
+/// not ignored) when `root` is in a repository, else every file. `.git` is
+/// only mounted when `root` is the repository's top level.
+fn source(root: &Path) -> Result<Source> {
+    let top = git(&[
+        "-C",
+        &root.to_string_lossy(),
+        "rev-parse",
+        "--show-toplevel",
+    ])
+    .map(PathBuf::from);
+    let Some(top) = top else {
+        return Ok(Source::from_dir(root)?);
+    };
+    let mut source = Source::from_git(root)?;
+    if source.files.is_empty() {
+        // The project is ignored by the enclosing repository (e.g. under target/).
+        return Ok(Source::from_dir(root)?);
+    }
+    if top.canonicalize().ok() != root.canonicalize().ok() {
+        source.git_dir = None;
+    }
+    Ok(source)
+}
