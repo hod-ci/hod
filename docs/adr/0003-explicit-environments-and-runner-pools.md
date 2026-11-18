@@ -11,12 +11,12 @@ GitHub's `runs-on: ubuntu-latest` gives jobs a huge, implicit VM whose contents 
 - Runner pools, declared in the org config repo, set the executor: `container`, `kubernetes`, `microvm`, `vm` or `host`.
 - The compiler checks that each image matches its pool's platform and executor.
 - Pools may set a small, versioned default image. Org policy `require_image: true` makes `image:` mandatory.
-- `host` is a fallback for machines without images: no `image:`, toolchains come from `tools:`, and the UI marks the run as not reproducible.
+- `host` is a fallback for machines without images: no `image:`, toolchains come from setup components, and the UI marks the run as not reproducible.
 
 ## Consequences
 - Pinned images make CI and local runs identical.
 - Platform teams can change infrastructure (for example Docker to Firecracker) without touching pipelines, and fork PRs are routed to untrusted pools centrally.
 - macOS VM images are tens of GB and slow to boot, and Apple's license limits VMs per Mac. Windows images are large and tied to host versions.
-- Teams must think about images up front, which GitHub users aren't used to. `tools:` ([0005](0005-built-ins-instead-of-setup-steps.md)) eases this.
+- Teams must think about images up front, which GitHub users aren't used to. Setup components ([0005](0005-core-primitives-and-first-party-components.md)) ease this.
 
 See [docs/design/pipeline-format.md](../design/pipeline-format.md), sections 4 and 5.

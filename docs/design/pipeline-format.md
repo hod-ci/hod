@@ -18,11 +18,11 @@ The design of Kiln's pipeline format. Each section says what we chose, why, and 
 3. **Expression values reach scripts only through env vars**, never pasted into `run:` text.
 4. **Every job's environment is explicit** (`image:`), never a hidden giant runner.
 5. **`runs-on` picks where; runner pools decide how.** The executor is not a pipeline concern.
-6. **Checkout is automatic and toolchains come from images or `tools:`.** No setup steps.
-7. **What GitHub's `setup-*` actions do is built in:** caching, annotations, registries, signing, identity, image builds.
+6. **Checkout is automatic; toolchains come from the image or from setup components.**
+7. **Core primitives plus first-party components.** Shorthands exist only for data presets (`cache:`, `annotate:`); anything that runs code is an explicit `uses:`.
 8. **Local runs share the server's code.** No execution logic lives only in the server.
 9. **No GitHub Actions compatibility and no converter.** Kiln does not run GitHub actions or import GitHub workflows.
-10. **Kiln components are the reuse mechanism:** typed step components (OCI images) and template components (expanded at compile time).
+10. **Kiln components are the reuse mechanism:** typed step components (OCI images) and template components (expanded at compile time). Kiln maintains popular ones in a separate `kiln-components` repo.
 
 ---
 
@@ -103,7 +103,7 @@ pools:
   linux:     { labels: [linux, amd64],     executor: container, default_image: kiln/base:1 }
   windows:   { labels: [windows, amd64],   executor: container }   # Windows containers
   mac:       { labels: [macos, arm64],     executor: vm }          # macOS VMs via Tart
-  mac-minis: { labels: [macos, bare],      executor: host }        # fallback: no image, tools: only
+  mac-minis: { labels: [macos, bare],      executor: host }        # fallback: no image, setup components only
   untrusted: { labels: [linux, untrusted], executor: microvm }
 ```
 
@@ -113,7 +113,7 @@ pools:
 | `kubernetes` | one pod per job | required or pool default |
 | `microvm` | Firecracker VM (untrusted builds) | required or pool default |
 | `vm` | macOS VMs (Tart) | macOS VM image |
-| `host` | directly on the machine, per-job sandboxed tool prefix | not allowed; use `tools:` |
+| `host` | directly on the machine, per-job sandboxed tool prefix | not allowed; use setup components |
 
 The control plane:
 1. Matches `runs-on` labels to a pool.
@@ -128,7 +128,7 @@ The `host` executor is a fallback for teams with plain Mac or Windows machines w
 
 **Why:** platform teams can change infrastructure (Docker to Firecracker, new Mac hosts) without touching any pipeline, and security routing is enforced centrally.
 
-## 6. Automatic checkout, no setup steps
+## 6. Automatic checkout; toolchains from images or setup components
 
 **Checkout is automatic.** The source at the run's commit is an input of every job. Options and opt-out:
 
@@ -137,35 +137,108 @@ checkout: false                              # jobs that don't need code
 checkout: { depth: 0, submodules: true, lfs: true }
 ```
 
-**Toolchains come from the image or from `tools:`.** There is no `setup-go`/`setup-node` equivalent.
+**Toolchains come from the image, or from first-party setup components:**
 
 ```yaml
-tools:
-  go: go.mod        # a file path means "read the version from this file"
-  node: .nvmrc
-  terraform: 1.9    # or a literal version
+steps:
+  - uses: kiln/setup-go@v1
+    with: { version-file: go.mod }    # read the version from the repo
+  - uses: kiln/setup-node@v2
+    with: { version-file: .nvmrc }
 ```
 
-- `tools:` installs toolchains (using mise underneath), cached by tool, version, OS and architecture.
-- On host executors, tools install into a per-job sandboxed prefix, not globally.
-- If the image already provides a tool, the image wins and `tools:` only installs what's missing.
-- **`tools:` is early-roadmap, not "later".** macOS and Windows jobs and teams migrating from GitHub need it.
+- Setup components read versions from repo files, download the toolchain (cached by tool, version, OS and architecture), and add it to `PATH` for later steps through the job environment interface (section 10).
+- If the image already has the requested version, the component does nothing.
+- On host executors they install into a per-job sandboxed prefix, not globally. On macOS they ship as native binaries.
+- **Setup components are early-roadmap.** macOS and Windows jobs and teams moving from GitHub need them.
 
-## 7. What `setup-*` actions do is built in
+## 7. Core primitives, first-party components, data-only shorthands
 
-GitHub's setup actions do much more than install a binary. Kiln covers the useful parts as first-class features:
+GitHub's `setup-*` actions do much more than install a binary: they cache dependencies, register problem matchers, write registry auth, import signing keys and set up image builds. Kiln splits this into three layers.
 
-| GitHub action behaviour | Kiln feature |
+**Rule: shorthands only for data presets. Anything that runs code is an explicit `uses:`**, so the YAML always shows what executes in a job.
+
+### Core primitives (only the engine or runner can provide these)
+
+| Primitive | Pipeline syntax |
 |---|---|
-| Dependency caching (`setup-node` `cache:`, `setup-ruby` `bundler-cache`) | `cache: [go, npm, maven, bundler, ...]` presets that know each tool's folders and lockfiles |
-| Problem matchers (inline annotations) | `annotate: go` / `[eslint, tsc]` / `maven`, shown in Kiln's UI and on the forge PR |
-| `setup-node` `registry-url` / `.npmrc`, `setup-java` `settings.xml` | Pipeline- or org-level `registries:`, opted into per job, auth through OIDC where supported |
-| `setup-java` `gpg-private-key` | `signing: { gpg: SECRET_NAME }`, job-scoped keyring wiped when the job ends |
-| `docker/setup-qemu-action` + `setup-buildx-action` + `build-push-action` | Native `build:` step: BuildKit with multi-arch and layer caching in Kiln's cache store |
-| `aws-actions/configure-aws-credentials` etc. | `identity:` using Kiln's OIDC tokens |
-| Docker available on the VM | `docker: true` gives the job its own Docker daemon (for Testcontainers and similar) |
+| Checkout | automatic, `checkout:` |
+| Step cache: skip a step on a content hash hit | `cache.inputs`, `outputs:` (see [ARCHITECTURE.md](../../ARCHITECTURE.md#caching)) |
+| Dependency cache: restore folders so a step runs faster | `cache:` (paths and key files, or presets) |
+| Secrets and OIDC identity, granted per step | `secrets:`, `identity: true` |
+| Test results and static-analysis reports | `reports:` (JUnit, `go test -json`, SARIF) |
+| Annotations in the UI and on the forge PR | from `reports:` and `annotate:` |
+| Docker daemon for the job | `docker: true` |
+| Image and executor | `image:`, `runs-on` (section 5) |
+| Interfaces for components | job environment, cache, post steps (section 10) |
 
-Content-addressed step caching (`cache.inputs`, `outputs:`) is defined in [ARCHITECTURE.md](../../ARCHITECTURE.md#caching).
+The step cache and the dependency cache are different features and look different in YAML: the step cache skips work, the dependency cache only speeds it up.
+
+### Shorthands for data presets
+
+Presets are small data files published from the `kiln-components` repo as OCI artifacts. No code runs; the core applies them. Versions are pinned in `kiln.lock`, and `kiln plan --expand` and the UI show what each shorthand became.
+
+**`cache: [npm]`** expands to core cache rules:
+
+```yaml
+# kiln-components/presets/cache/npm.yaml
+paths: [~/.npm]
+key_files: [package-lock.json, npm-shrinkwrap.json]
+```
+
+```yaml
+cache: [go, npm]
+# expands to:
+cache:
+  - paths: [~/go/pkg/mod, ~/.cache/go-build]
+    key_files: [go.sum]
+    origin: kiln/presets/cache/go@v1.0.3
+  - paths: [~/.npm]
+    key_files: ["**/package-lock.json"]
+    origin: kiln/presets/cache/npm@v1.2.0
+```
+
+**`annotate: tsc`** applies regex patterns to the step's log as it streams, like GitHub's problem matchers:
+
+```yaml
+# kiln-components/presets/annotate/tsc.yaml
+patterns:
+  - regexp: '^(.+)\((\d+),(\d+)\): (error|warning) (TS\d+): (.+)$'
+    file: 1
+    line: 2
+    column: 3
+    severity: 4
+    code: 5
+    message: 6
+```
+
+- Matches become the same internal annotations that SARIF reports produce, so there is one display path.
+- Regexes are fragile (multi-line errors, changed output formats, colour codes). Prefer `reports:` with SARIF when a tool supports it, and use an explicit parser component for tools with complex output.
+- Patterns run on the runner with Go's `regexp` (linear time) and a per-pattern time limit.
+
+### Everything that runs code is an explicit first-party component
+
+| GitHub action behaviour | Kiln component |
+|---|---|
+| `setup-go`, `setup-node`, `setup-java`, ... | `kiln/setup-go`, `kiln/setup-node`, ... |
+| `setup-node` `registry-url` / `.npmrc` | `kiln/npm-auth` |
+| `setup-java` `server-id` / `settings.xml` | `kiln/maven-settings` |
+| `setup-java` `gpg-private-key` | `kiln/gpg-import` |
+| `docker/login-action` | `kiln/oci-login` |
+| `docker/setup-qemu-action` + `setup-buildx-action` + `build-push-action` | `kiln/build-image` (BuildKit, multi-arch, layer cache in Kiln's cache store) |
+| `aws-actions/configure-aws-credentials` and other clouds | `kiln/aws-credentials`, `kiln/gcp-credentials`, ... using Kiln's OIDC token |
+
+Safety comes from the component manifest, not from shorthands: a component declares the secrets and identity it needs and a `post:` cleanup. The compiler fails if the step isn't granted what the manifest asks for, and the core always runs `post:` at job end, even on failure.
+
+```yaml
+publish:
+  image: node:22-slim
+  steps:
+    - uses: kiln/npm-auth@v1
+      with: { registry: https://registry.npmjs.org }
+      identity: true                # granted to this step only
+    - run: npm publish --provenance
+```
 
 ## 8. Local runs share the server's code
 
@@ -186,9 +259,9 @@ Kiln does **not** run GitHub actions and does not offer a GitHub Actions compati
 - Keeping up with GitHub's runtime protocols (cache, artifacts v4, OIDC, workflow commands) is a permanent maintenance cost. Gitea and Forgejo, which embed a fork of `act`, still only reach "familiar, not compatible."
 - Every action is a supply-chain risk with access to the job's token.
 
-**Why no converter:** converted pipelines would carry GitHub's assumptions (implicit runner, `setup-*` steps, untyped outputs) into Kiln and miss caching, explicit images and `tools:`. A converter is also a second compatibility surface to maintain.
+**Why no converter:** converted pipelines would carry GitHub's assumptions (implicit runner, `setup-*` steps, untyped outputs) into Kiln and miss caching, explicit images and setup components. A converter is also a second compatibility surface to maintain.
 
-**Consequence:** the ecosystem advantage of the Actions marketplace has to be replaced by Kiln's built-in features (section 7) and Kiln components (section 10).
+**Consequence:** the ecosystem advantage of the Actions marketplace has to be replaced by core primitives and first-party components (section 7) and the component system (section 10).
 
 ## 10. Kiln components
 
@@ -205,10 +278,12 @@ inputs:
 outputs:
   ts: { type: string }
 needs:
-  secrets: [SLACK_TOKEN]      # the job must grant these
+  secrets: [SLACK_TOKEN]      # the step must be granted these
   network: [slack.com]        # egress allowlist
 cache: false                  # side effects, so never skipped by the cache
 ```
+
+Components that need an OIDC token declare `needs: { identity: { audience: ... } }`, and components that leave state behind declare a `post:` cleanup.
 
 ```yaml
 # usage in a pipeline
@@ -246,10 +321,29 @@ Templates are YAML with typed inputs (like GitLab CI/CD components). They expand
 - Signatures are verified with Sigstore; org policy limits which sources are allowed.
 - Registries make mirroring and air-gapped installs straightforward.
 
+### First-party components: the `kiln-components` repo
+
+Kiln maintains popular components in a separate repo, outside the core:
+
+- One repo, each component and preset versioned separately (for example tag `setup-go/v1.4.2`), released independently of Kiln.
+- Contents: setup components, registry and cloud auth, signing, image builds, notifications, releases, coverage upload, SBOM, plus the `cache` and `annotate` presets.
+- It keeps ecosystem knowledge (Go, npm, Maven, ...) out of the core, so a fix to the npm preset ships without a Kiln release.
+- It proves the component format: if first-party components can be built with it, third parties can too, and they have real examples to copy.
+
+### What the core provides to components
+
+1. **Job environment interface:** a typed way to add to `PATH`, set env vars and write files that later steps see (GitHub uses `GITHUB_PATH` and `GITHUB_ENV`).
+2. **Cache interface:** a component declares paths and key inputs; the core stores, restores and computes keys.
+3. **Reports:** a component writes SARIF or JUnit; the core turns it into annotations and test results.
+4. **Native execution:** on macOS and host executors, setup components must change the job's own environment, so they ship native binaries per OS and architecture and run in the job, not in a separate container.
+5. **`post:` steps** that always run at job end, even on failure.
+6. **Grant checks:** the compiler compares each step's `secrets:` and `identity:` grants with the manifest's `needs:`.
+
 ### Order of delivery
-1. Built-ins (section 7) for what nearly every pipeline needs.
-2. Template components, because they're cheap (compile-time expansion only) and platform teams need them.
-3. Step components, starting with 20–30 first-party ones (notifications, releases, coverage upload, SBOM) to prove the manifest format before third parties depend on it.
+1. Core primitives and data presets (`cache:`, `annotate:`, `reports:`).
+2. First-party setup and auth components, because almost every real pipeline needs them.
+3. Template components, because they're cheap (compile-time expansion only) and platform teams need them.
+4. Third-party step components, once the manifest format has been proven by the first-party ones.
 
 **Prior art:** Drone and Woodpecker plugins (container images with settings as env vars), GitLab CI/CD components (typed templates), Tekton bundles (OCI distribution), CircleCI orbs (registry, and a reminder of the security risk).
 
@@ -263,5 +357,6 @@ Templates are YAML with typed inputs (like GitLab CI/CD components). They expand
 4. **Pipelines that grow at runtime.** Jobs that emit more IR (monorepos, test splitting). In v0 or later?
 5. **Policy language.** OPA, Cedar, or CEL. CEL would mean one language for conditions and policies.
 6. **Matrix overrides.** Should matrix entries be able to override job fields directly (`matrix.include`)?
-7. **Component startup cost.** Pulling an image for a short step is slow. How aggressively should runners cache component images?
-8. **Still to design:** triggers (cron, manual with typed inputs, cross-repo), concurrency and deploy locks, failure handling (timeouts, retries, cleanup steps), environments and approvals, test-result parsing, resource requests, typed step and job outputs.
+7. **Job environment interface.** The exact typed format components use to export `PATH`, env vars and files to later steps.
+8. **Component startup cost.** Pulling an image for a short step is slow. How aggressively should runners cache component images?
+9. **Still to design:** triggers (cron, manual with typed inputs, cross-repo), concurrency and deploy locks, failure handling (timeouts, retries, cleanup steps), environments and approvals, test-result parsing, resource requests, typed step and job outputs.

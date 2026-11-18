@@ -120,7 +120,7 @@ Both input formats compile to one **pipeline IR**: a typed DAG of jobs and steps
  TypeScript SDK (v1) ──┘
 ```
 
-Kiln does not read GitHub Actions workflows or run GitHub actions. Conditions and computed values are CEL expressions, type-checked against the IR's protobuf types when the pipeline compiles. The full format design (CEL, `runs-on` and runner pools, `tools:`, built-in caching and registries, components) is in [docs/design/pipeline-format.md](docs/design/pipeline-format.md).
+Kiln does not read GitHub Actions workflows or run GitHub actions. Conditions and computed values are CEL expressions, type-checked against the IR's protobuf types when the pipeline compiles. The full format design (CEL, `runs-on` and runner pools, core primitives, first-party components, data-only shorthands) is in [docs/design/pipeline-format.md](docs/design/pipeline-format.md).
 
 v0 format (minimal YAML, maps one-to-one onto the IR):
 
@@ -242,7 +242,7 @@ docs/
 
 1. **Walking skeleton:** GitHub webhook → Run → runner executes container steps → live logs in the UI. SQLite and local disk only.
 2. **Dogfood (v0.1):** Kiln builds itself. Adds the CLI with `kiln run` locally and commit statuses.
-3. **Differentiators:** step caching, AI failure triage, `tools:` and cache presets.
+3. **Differentiators:** step caching, AI failure triage, first-party setup and auth components in `kiln-components`.
 4. **Production (v0.5):** Postgres, S3, auth/RBAC, OIDC secrets, multiple servers.
 5. **v1.0:** Kubernetes executor + Helm, SLSA/Sigstore, test analytics, MCP server, policies.
 

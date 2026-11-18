@@ -12,7 +12,7 @@ Kiln does not run GitHub actions, has no GitHub Actions compatibility mode, and 
 - Every step stays inside Kiln's model: cacheable, explicit images, typed, forge-neutral.
 - No permanent cost of tracking GitHub's runtime protocols, and no supply-chain exposure to third-party actions.
 - Switching costs more. The v0.5 goal is now "rewrite a real repo's GitHub Actions CI by hand in under an hour."
-- The ecosystem gap must be filled by built-ins ([0005](0005-built-ins-instead-of-setup-steps.md)) and components ([0006](0006-components.md)).
+- The ecosystem gap must be filled by core primitives and first-party components ([0005](0005-core-primitives-and-first-party-components.md)), built on the component system ([0006](0006-components.md)).
 - Jenkinsfile migration is not affected by this decision.
 
 See [docs/design/pipeline-format.md](../design/pipeline-format.md), section 9.
