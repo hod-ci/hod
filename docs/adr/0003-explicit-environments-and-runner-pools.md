@@ -17,6 +17,6 @@ GitHub's `runs-on: ubuntu-latest` gives jobs a huge, implicit VM whose contents 
 - Pinned images make CI and local runs identical.
 - Platform teams can change infrastructure (for example Docker to Firecracker) without touching pipelines, and fork PRs are routed to untrusted pools centrally.
 - macOS VM images are tens of GB and slow to boot, and Apple's license limits VMs per Mac. Windows images are large and tied to host versions.
-- Teams must think about images up front, which GitHub users aren't used to. Setup components ([0005](0005-core-primitives-and-first-party-components.md)) ease this.
+- Teams must think about images up front, which GitHub users aren't used to. Setup components ([0005](0005-core-primitives.md)) ease this.
 
 See [docs/design/pipeline-format.md](../design/pipeline-format.md), sections 4 and 5.

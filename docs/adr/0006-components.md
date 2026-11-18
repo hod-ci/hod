@@ -3,7 +3,7 @@
 **Status:** Accepted · **Date:** 2026-11-18
 
 ## Context
-Teams need to share steps and whole pipelines, and Kiln itself needs a way to ship toolchain setup, registry auth and similar features outside the core ([0005](0005-core-primitives-and-first-party-components.md)). GitHub actions are opaque, untyped and get the job's whole token. Prior art: Drone and Woodpecker plugins (container images with settings as env vars), GitLab CI/CD components (typed templates), Tekton bundles (OCI distribution), CircleCI orbs (registry, and a security incident vector).
+Teams need to share steps and whole pipelines, and Kiln itself needs a way to ship toolchain setup, registry auth and similar features outside the core ([0005](0005-core-primitives.md)). GitHub actions are opaque, untyped and get the job's whole token. Prior art: Drone and Woodpecker plugins (container images with settings as env vars), GitLab CI/CD components (typed templates), Tekton bundles (OCI distribution), CircleCI orbs (registry, and a security incident vector).
 
 ## Decision
 Kiln has **components** (not "actions"), in two kinds:

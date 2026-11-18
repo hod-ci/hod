@@ -10,7 +10,7 @@ One file per decision, numbered. Longer reasoning lives in [`docs/design/`](../d
 | [0002](0002-cel-expressions.md) | CEL is the expression language | Accepted | 2026-11-18 |
 | [0003](0003-explicit-environments-and-runner-pools.md) | Explicit environments; runner pools choose the executor | Accepted | 2026-11-18 |
 | [0004](0004-no-github-actions-compatibility.md) | No GitHub Actions compatibility or converter | Accepted | 2026-11-18 |
-| [0005](0005-core-primitives-and-first-party-components.md) | Core primitives, first-party components, data-only shorthands | Accepted | 2026-11-18 |
+| [0005](0005-core-primitives.md) | Core primitives, first-party components, data-only shorthands | Accepted | 2026-11-18 |
 | [0006](0006-components.md) | Components are the reuse mechanism | Accepted | 2026-11-18 |
 
 ## Template
