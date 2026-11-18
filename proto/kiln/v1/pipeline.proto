@@ -2,10 +2,141 @@ syntax = "proto3";
 
 package kiln.v1;
 
-// Pipeline is the compiled pipeline IR.
-// Placeholder to prove the toolchain; the v0 IR is designed next
-// (see docs/design/pipeline-format.md and ADR-0001).
+// Pipeline is the compiled pipeline IR. Every source format compiles to it;
+// the engine, cache, UI and AI work only on this (ARCHITECTURE.md).
+//
+// v0 subset: push and pull request triggers, vars, jobs with needs, runs-on,
+// image, env and if, and steps with run, env, if, dir, cache inputs and outputs.
 message Pipeline {
   // Format version from the source file's top-level `version:` key.
   uint32 version = 1;
+  // What starts a run of this pipeline.
+  Triggers triggers = 2;
+  // Named CEL values, in evaluation order (dependencies first).
+  repeated Var vars = 3;
+  // Jobs, sorted by name. Order of execution comes from `needs`.
+  repeated Job jobs = 4;
+  // Path of the source file, relative to the repo root.
+  string source_path = 5;
+}
+
+// Triggers lists the events that start a run. An unset trigger never fires.
+message Triggers {
+  // Push to a branch or tag.
+  PushTrigger push = 1;
+  // Pull request opened or updated.
+  PullRequestTrigger pull_request = 2;
+}
+
+// PushTrigger fires on pushes. With no filters it fires for every branch and
+// tag. With only branch filters, tag pushes don't fire, and the reverse.
+message PushTrigger {
+  // Branch name globs, for example "main" or "release/*".
+  repeated string branches = 1;
+  // Tag name globs, for example "v*".
+  repeated string tags = 2;
+}
+
+// PullRequestTrigger fires on pull request events.
+message PullRequestTrigger {
+  // Base branch globs. Empty means every base branch.
+  repeated string branches = 1;
+}
+
+// Var is a named CEL expression available as `vars.<name>`.
+message Var {
+  // Name without the `vars.` prefix.
+  string name = 1;
+  // The expression.
+  Expr expr = 2;
+}
+
+// Expr is a CEL expression, type-checked at compile time.
+message Expr {
+  // Source text.
+  string source = 1;
+  // CEL type name of the result, for example "bool" or "string".
+  string result_type = 2;
+  // Where the expression starts in the source file.
+  Location location = 3;
+}
+
+// Template is a string that may contain `${{ expr }}` parts.
+message Template {
+  // Literal and expression parts, in order.
+  repeated TemplatePart parts = 1;
+  // Where the template starts in the source file.
+  Location location = 2;
+}
+
+// TemplatePart is one literal or expression part of a Template.
+message TemplatePart {
+  // Literal text or an expression.
+  oneof part {
+    // Literal text.
+    string literal = 1;
+    // Expression whose result is converted to a string.
+    Expr expr = 2;
+  }
+}
+
+// Job is a unit of work scheduled onto one runner.
+message Job {
+  // Job name, unique within the pipeline.
+  string name = 1;
+  // Jobs that must succeed before this one starts.
+  repeated string needs = 2;
+  // Runner labels; a runner pool must have all of them.
+  repeated string runs_on = 3;
+  // Container image (or the platform's native image type). Unset means the
+  // pool's default image.
+  Template image = 4;
+  // Run the job only if this evaluates to true. Unset means always.
+  Expr condition = 5;
+  // Environment variables for every step.
+  map<string, Template> env = 6;
+  // Steps, in order.
+  repeated Step steps = 7;
+  // Where the job is defined.
+  Location location = 8;
+}
+
+// Step is one command in a job.
+message Step {
+  // Display name. Defaults to the first line of `run`.
+  string name = 1;
+  // Shell script. Never contains expressions; values come in through env.
+  string run = 2;
+  // Working directory, relative to the checkout.
+  string dir = 3;
+  // Environment variables for this step, added to the job's.
+  map<string, Template> env = 4;
+  // Run the step only if this evaluates to true. Unset means always.
+  Expr condition = 5;
+  // Content-addressed step cache. Unset means the step always runs.
+  StepCache cache = 6;
+  // Paths the step produces, passed to jobs that need this one.
+  repeated string outputs = 7;
+  // Where the step is defined.
+  Location location = 8;
+}
+
+// StepCache configures content-addressed caching of a step.
+message StepCache {
+  // File globs whose contents are part of the cache key.
+  repeated string inputs = 1;
+}
+
+// JobResult is the type of `jobs.<name>` in CEL expressions.
+message JobResult {
+  // One of "success", "failure", "skipped", "cancelled".
+  string result = 1;
+}
+
+// Location points at a position in a source file.
+message Location {
+  // 1-based line.
+  uint32 line = 1;
+  // 1-based column.
+  uint32 column = 2;
 }

@@ -1,0 +1,52 @@
+# Kiln's own pipeline. Kiln will build itself with this at v0.1 (VISION.md).
+version: 0
+
+on:
+  push:
+    branches: [master]
+    tags: ["v*"]
+  pull_request: {}
+
+vars:
+  is_release: event.type == "tag" && event.tag.startsWith("v")
+  version: 'vars.is_release ? event.tag.substring(1) : "0.0.0-" + event.sha.substring(0, 7)'
+  protos_changed: event.changed_files.exists(f, f.startsWith("proto/") || f == "buf.yaml")
+
+jobs:
+  lint:
+    image: golang:1.27
+    steps:
+      - name: buf lint
+        run: go tool -modfile=tools/go.mod buf lint
+      - name: buf breaking
+        if: vars.protos_changed && has(event.pull_request)
+        run: go tool -modfile=tools/go.mod buf breaking --against ".git#branch=$BASE"
+        env:
+          BASE: ${{ event.pull_request.base_branch }}
+      - name: go vet
+        run: go vet ./...
+
+  test:
+    image: golang:1.27
+    steps:
+      - run: go test ./...
+        cache:
+          inputs: [go.sum, "**/*.go"]
+
+  build:
+    needs: [lint, test]
+    image: golang:1.27
+    env:
+      VERSION: ${{ vars.version }}
+    steps:
+      - run: go build -ldflags "-X main.version=$VERSION" -o bin/kiln ./cmd/kiln
+        outputs: [bin/]
+
+  release:
+    needs: [build]
+    if: vars.is_release && jobs.build.result == "success"
+    image: golang:1.27
+    steps:
+      - run: echo "release $VERSION"
+        env:
+          VERSION: ${{ vars.version }}

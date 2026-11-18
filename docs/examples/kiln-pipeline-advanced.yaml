@@ -12,7 +12,7 @@ on:
 
 vars:
   is_tag: event.ref.startsWith("refs/tags/v")
-  version: vars.is_tag ? event.ref.substring(11) : "0.0.0-" + event.sha.substring(0, 7)
+  version: 'vars.is_tag ? event.ref.substring(11) : "0.0.0-" + event.sha.substring(0, 7)'  # quoted: ' : ' is YAML syntax
 
 jobs:
   test:
@@ -61,7 +61,7 @@ jobs:
           image: golang:1.23-windowsservercore-ltsc2022
         - os: macos
           image: ghcr.io/cirruslabs/macos-sequoia-xcode:16
-    runs-on: [${{ matrix.os }}]
+    runs-on: '${{ matrix.os }}'           # quoted: a leading { or [ is YAML syntax
     image: ${{ matrix.image }}
     cache: [go]
     steps:

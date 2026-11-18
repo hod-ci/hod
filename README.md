@@ -13,6 +13,17 @@ just          # list recipes
 just check    # generate, lint, test, build; run before committing
 ```
 
+Try the compiler on Kiln's own pipeline (`.kiln/pipeline.yaml`):
+
+```
+go run ./cmd/kiln validate
+go run ./cmd/kiln plan                                   # push to the current branch
+go run ./cmd/kiln plan --event pull_request --base master --changed proto/kiln/v1/event.proto
+go run ./cmd/kiln plan --event tag --ref v1.2.0
+```
+
+v0 supports `on` (push, pull_request), `vars`, and jobs with `needs`, `runs-on`, `image`, `env`, `if` and steps (`run`, `dir`, `env`, `if`, `cache.inputs`, `outputs`). Other keys from the design are rejected with "not supported in v0 yet".
+
 ## Docs
 
 | Doc | What's in it |

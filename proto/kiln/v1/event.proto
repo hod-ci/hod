@@ -1,0 +1,68 @@
+syntax = "proto3";
+
+package kiln.v1;
+
+// Event is the forge-neutral trigger of a run. It is the type of the `event`
+// variable in CEL expressions, so its field names are a public API.
+//
+// v0 covers push, pull request and tag events. Schedule, manual and API
+// events (docs/design/scheduling.md) come later.
+message Event {
+  // One of "push", "pull_request", "tag".
+  string type = 1;
+  // Full git ref the run is for: "refs/heads/main", "refs/tags/v1.2.0",
+  // or "refs/pull/42/head" for pull requests.
+  string ref = 2;
+  // Commit the run builds.
+  string sha = 3;
+  // Commit before the push. Empty for new branches, tags and pull requests.
+  string before_sha = 4;
+  // Branch name for push events ("main"). Empty otherwise.
+  string branch = 5;
+  // Tag name for tag events ("v1.2.0"). Empty otherwise.
+  string tag = 6;
+  // Files changed by the push or pull request, relative to the repo root.
+  repeated string changed_files = 7;
+  // Commit messages of the push, oldest first.
+  repeated string commit_messages = 8;
+  // Repository the event happened in.
+  Repository repository = 9;
+  // Who caused the event.
+  Actor actor = 10;
+  // Set only for pull request events. Use `has(event.pull_request)`.
+  PullRequest pull_request = 11;
+}
+
+// Repository identifies the repository an event happened in.
+message Repository {
+  // "owner/name" on the forge.
+  string full_name = 1;
+  // Default branch name, for example "main".
+  string default_branch = 2;
+  // Forge kind: "github", "gitea", "gitlab".
+  string forge = 3;
+}
+
+// Actor is the forge user who caused an event.
+message Actor {
+  // Forge username.
+  string login = 1;
+}
+
+// PullRequest describes the pull request of a pull request event.
+message PullRequest {
+  // Pull request number on the forge.
+  int64 number = 1;
+  // Title at the time of the event.
+  string title = 2;
+  // Branch the pull request merges into.
+  string base_branch = 3;
+  // Branch the changes come from.
+  string head_branch = 4;
+  // True when the head branch lives in a fork.
+  bool from_fork = 5;
+  // True for draft pull requests.
+  bool draft = 6;
+  // Label names.
+  repeated string labels = 7;
+}

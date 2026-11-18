@@ -21,13 +21,23 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// Pipeline is the compiled pipeline IR.
-// Placeholder to prove the toolchain; the v0 IR is designed next
-// (see docs/design/pipeline-format.md and ADR-0001).
+// Pipeline is the compiled pipeline IR. Every source format compiles to it;
+// the engine, cache, UI and AI work only on this (ARCHITECTURE.md).
+//
+// v0 subset: push and pull request triggers, vars, jobs with needs, runs-on,
+// image, env and if, and steps with run, env, if, dir, cache inputs and outputs.
 type Pipeline struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Format version from the source file's top-level `version:` key.
-	Version       uint32 `protobuf:"varint,1,opt,name=version,proto3" json:"version,omitempty"`
+	Version uint32 `protobuf:"varint,1,opt,name=version,proto3" json:"version,omitempty"`
+	// What starts a run of this pipeline.
+	Triggers *Triggers `protobuf:"bytes,2,opt,name=triggers,proto3" json:"triggers,omitempty"`
+	// Named CEL values, in evaluation order (dependencies first).
+	Vars []*Var `protobuf:"bytes,3,rep,name=vars,proto3" json:"vars,omitempty"`
+	// Jobs, sorted by name. Order of execution comes from `needs`.
+	Jobs []*Job `protobuf:"bytes,4,rep,name=jobs,proto3" json:"jobs,omitempty"`
+	// Path of the source file, relative to the repo root.
+	SourcePath    string `protobuf:"bytes,5,opt,name=source_path,json=sourcePath,proto3" json:"source_path,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -69,13 +79,884 @@ func (x *Pipeline) GetVersion() uint32 {
 	return 0
 }
 
+func (x *Pipeline) GetTriggers() *Triggers {
+	if x != nil {
+		return x.Triggers
+	}
+	return nil
+}
+
+func (x *Pipeline) GetVars() []*Var {
+	if x != nil {
+		return x.Vars
+	}
+	return nil
+}
+
+func (x *Pipeline) GetJobs() []*Job {
+	if x != nil {
+		return x.Jobs
+	}
+	return nil
+}
+
+func (x *Pipeline) GetSourcePath() string {
+	if x != nil {
+		return x.SourcePath
+	}
+	return ""
+}
+
+// Triggers lists the events that start a run. An unset trigger never fires.
+type Triggers struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Push to a branch or tag.
+	Push *PushTrigger `protobuf:"bytes,1,opt,name=push,proto3" json:"push,omitempty"`
+	// Pull request opened or updated.
+	PullRequest   *PullRequestTrigger `protobuf:"bytes,2,opt,name=pull_request,json=pullRequest,proto3" json:"pull_request,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Triggers) Reset() {
+	*x = Triggers{}
+	mi := &file_kiln_v1_pipeline_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Triggers) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Triggers) ProtoMessage() {}
+
+func (x *Triggers) ProtoReflect() protoreflect.Message {
+	mi := &file_kiln_v1_pipeline_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Triggers.ProtoReflect.Descriptor instead.
+func (*Triggers) Descriptor() ([]byte, []int) {
+	return file_kiln_v1_pipeline_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *Triggers) GetPush() *PushTrigger {
+	if x != nil {
+		return x.Push
+	}
+	return nil
+}
+
+func (x *Triggers) GetPullRequest() *PullRequestTrigger {
+	if x != nil {
+		return x.PullRequest
+	}
+	return nil
+}
+
+// PushTrigger fires on pushes. With no filters it fires for every branch and
+// tag. With only branch filters, tag pushes don't fire, and the reverse.
+type PushTrigger struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Branch name globs, for example "main" or "release/*".
+	Branches []string `protobuf:"bytes,1,rep,name=branches,proto3" json:"branches,omitempty"`
+	// Tag name globs, for example "v*".
+	Tags          []string `protobuf:"bytes,2,rep,name=tags,proto3" json:"tags,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PushTrigger) Reset() {
+	*x = PushTrigger{}
+	mi := &file_kiln_v1_pipeline_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PushTrigger) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PushTrigger) ProtoMessage() {}
+
+func (x *PushTrigger) ProtoReflect() protoreflect.Message {
+	mi := &file_kiln_v1_pipeline_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PushTrigger.ProtoReflect.Descriptor instead.
+func (*PushTrigger) Descriptor() ([]byte, []int) {
+	return file_kiln_v1_pipeline_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *PushTrigger) GetBranches() []string {
+	if x != nil {
+		return x.Branches
+	}
+	return nil
+}
+
+func (x *PushTrigger) GetTags() []string {
+	if x != nil {
+		return x.Tags
+	}
+	return nil
+}
+
+// PullRequestTrigger fires on pull request events.
+type PullRequestTrigger struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Base branch globs. Empty means every base branch.
+	Branches      []string `protobuf:"bytes,1,rep,name=branches,proto3" json:"branches,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PullRequestTrigger) Reset() {
+	*x = PullRequestTrigger{}
+	mi := &file_kiln_v1_pipeline_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PullRequestTrigger) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PullRequestTrigger) ProtoMessage() {}
+
+func (x *PullRequestTrigger) ProtoReflect() protoreflect.Message {
+	mi := &file_kiln_v1_pipeline_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PullRequestTrigger.ProtoReflect.Descriptor instead.
+func (*PullRequestTrigger) Descriptor() ([]byte, []int) {
+	return file_kiln_v1_pipeline_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *PullRequestTrigger) GetBranches() []string {
+	if x != nil {
+		return x.Branches
+	}
+	return nil
+}
+
+// Var is a named CEL expression available as `vars.<name>`.
+type Var struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Name without the `vars.` prefix.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// The expression.
+	Expr          *Expr `protobuf:"bytes,2,opt,name=expr,proto3" json:"expr,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Var) Reset() {
+	*x = Var{}
+	mi := &file_kiln_v1_pipeline_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Var) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Var) ProtoMessage() {}
+
+func (x *Var) ProtoReflect() protoreflect.Message {
+	mi := &file_kiln_v1_pipeline_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Var.ProtoReflect.Descriptor instead.
+func (*Var) Descriptor() ([]byte, []int) {
+	return file_kiln_v1_pipeline_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *Var) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *Var) GetExpr() *Expr {
+	if x != nil {
+		return x.Expr
+	}
+	return nil
+}
+
+// Expr is a CEL expression, type-checked at compile time.
+type Expr struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Source text.
+	Source string `protobuf:"bytes,1,opt,name=source,proto3" json:"source,omitempty"`
+	// CEL type name of the result, for example "bool" or "string".
+	ResultType string `protobuf:"bytes,2,opt,name=result_type,json=resultType,proto3" json:"result_type,omitempty"`
+	// Where the expression starts in the source file.
+	Location      *Location `protobuf:"bytes,3,opt,name=location,proto3" json:"location,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Expr) Reset() {
+	*x = Expr{}
+	mi := &file_kiln_v1_pipeline_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Expr) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Expr) ProtoMessage() {}
+
+func (x *Expr) ProtoReflect() protoreflect.Message {
+	mi := &file_kiln_v1_pipeline_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Expr.ProtoReflect.Descriptor instead.
+func (*Expr) Descriptor() ([]byte, []int) {
+	return file_kiln_v1_pipeline_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *Expr) GetSource() string {
+	if x != nil {
+		return x.Source
+	}
+	return ""
+}
+
+func (x *Expr) GetResultType() string {
+	if x != nil {
+		return x.ResultType
+	}
+	return ""
+}
+
+func (x *Expr) GetLocation() *Location {
+	if x != nil {
+		return x.Location
+	}
+	return nil
+}
+
+// Template is a string that may contain `${{ expr }}` parts.
+type Template struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Literal and expression parts, in order.
+	Parts []*TemplatePart `protobuf:"bytes,1,rep,name=parts,proto3" json:"parts,omitempty"`
+	// Where the template starts in the source file.
+	Location      *Location `protobuf:"bytes,2,opt,name=location,proto3" json:"location,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Template) Reset() {
+	*x = Template{}
+	mi := &file_kiln_v1_pipeline_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Template) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Template) ProtoMessage() {}
+
+func (x *Template) ProtoReflect() protoreflect.Message {
+	mi := &file_kiln_v1_pipeline_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Template.ProtoReflect.Descriptor instead.
+func (*Template) Descriptor() ([]byte, []int) {
+	return file_kiln_v1_pipeline_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *Template) GetParts() []*TemplatePart {
+	if x != nil {
+		return x.Parts
+	}
+	return nil
+}
+
+func (x *Template) GetLocation() *Location {
+	if x != nil {
+		return x.Location
+	}
+	return nil
+}
+
+// TemplatePart is one literal or expression part of a Template.
+type TemplatePart struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Literal text or an expression.
+	//
+	// Types that are valid to be assigned to Part:
+	//
+	//	*TemplatePart_Literal
+	//	*TemplatePart_Expr
+	Part          isTemplatePart_Part `protobuf_oneof:"part"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TemplatePart) Reset() {
+	*x = TemplatePart{}
+	mi := &file_kiln_v1_pipeline_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TemplatePart) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TemplatePart) ProtoMessage() {}
+
+func (x *TemplatePart) ProtoReflect() protoreflect.Message {
+	mi := &file_kiln_v1_pipeline_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TemplatePart.ProtoReflect.Descriptor instead.
+func (*TemplatePart) Descriptor() ([]byte, []int) {
+	return file_kiln_v1_pipeline_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *TemplatePart) GetPart() isTemplatePart_Part {
+	if x != nil {
+		return x.Part
+	}
+	return nil
+}
+
+func (x *TemplatePart) GetLiteral() string {
+	if x != nil {
+		if x, ok := x.Part.(*TemplatePart_Literal); ok {
+			return x.Literal
+		}
+	}
+	return ""
+}
+
+func (x *TemplatePart) GetExpr() *Expr {
+	if x != nil {
+		if x, ok := x.Part.(*TemplatePart_Expr); ok {
+			return x.Expr
+		}
+	}
+	return nil
+}
+
+type isTemplatePart_Part interface {
+	isTemplatePart_Part()
+}
+
+type TemplatePart_Literal struct {
+	// Literal text.
+	Literal string `protobuf:"bytes,1,opt,name=literal,proto3,oneof"`
+}
+
+type TemplatePart_Expr struct {
+	// Expression whose result is converted to a string.
+	Expr *Expr `protobuf:"bytes,2,opt,name=expr,proto3,oneof"`
+}
+
+func (*TemplatePart_Literal) isTemplatePart_Part() {}
+
+func (*TemplatePart_Expr) isTemplatePart_Part() {}
+
+// Job is a unit of work scheduled onto one runner.
+type Job struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Job name, unique within the pipeline.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Jobs that must succeed before this one starts.
+	Needs []string `protobuf:"bytes,2,rep,name=needs,proto3" json:"needs,omitempty"`
+	// Runner labels; a runner pool must have all of them.
+	RunsOn []string `protobuf:"bytes,3,rep,name=runs_on,json=runsOn,proto3" json:"runs_on,omitempty"`
+	// Container image (or the platform's native image type). Unset means the
+	// pool's default image.
+	Image *Template `protobuf:"bytes,4,opt,name=image,proto3" json:"image,omitempty"`
+	// Run the job only if this evaluates to true. Unset means always.
+	Condition *Expr `protobuf:"bytes,5,opt,name=condition,proto3" json:"condition,omitempty"`
+	// Environment variables for every step.
+	Env map[string]*Template `protobuf:"bytes,6,rep,name=env,proto3" json:"env,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// Steps, in order.
+	Steps []*Step `protobuf:"bytes,7,rep,name=steps,proto3" json:"steps,omitempty"`
+	// Where the job is defined.
+	Location      *Location `protobuf:"bytes,8,opt,name=location,proto3" json:"location,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Job) Reset() {
+	*x = Job{}
+	mi := &file_kiln_v1_pipeline_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Job) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Job) ProtoMessage() {}
+
+func (x *Job) ProtoReflect() protoreflect.Message {
+	mi := &file_kiln_v1_pipeline_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Job.ProtoReflect.Descriptor instead.
+func (*Job) Descriptor() ([]byte, []int) {
+	return file_kiln_v1_pipeline_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *Job) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *Job) GetNeeds() []string {
+	if x != nil {
+		return x.Needs
+	}
+	return nil
+}
+
+func (x *Job) GetRunsOn() []string {
+	if x != nil {
+		return x.RunsOn
+	}
+	return nil
+}
+
+func (x *Job) GetImage() *Template {
+	if x != nil {
+		return x.Image
+	}
+	return nil
+}
+
+func (x *Job) GetCondition() *Expr {
+	if x != nil {
+		return x.Condition
+	}
+	return nil
+}
+
+func (x *Job) GetEnv() map[string]*Template {
+	if x != nil {
+		return x.Env
+	}
+	return nil
+}
+
+func (x *Job) GetSteps() []*Step {
+	if x != nil {
+		return x.Steps
+	}
+	return nil
+}
+
+func (x *Job) GetLocation() *Location {
+	if x != nil {
+		return x.Location
+	}
+	return nil
+}
+
+// Step is one command in a job.
+type Step struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Display name. Defaults to the first line of `run`.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// Shell script. Never contains expressions; values come in through env.
+	Run string `protobuf:"bytes,2,opt,name=run,proto3" json:"run,omitempty"`
+	// Working directory, relative to the checkout.
+	Dir string `protobuf:"bytes,3,opt,name=dir,proto3" json:"dir,omitempty"`
+	// Environment variables for this step, added to the job's.
+	Env map[string]*Template `protobuf:"bytes,4,rep,name=env,proto3" json:"env,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// Run the step only if this evaluates to true. Unset means always.
+	Condition *Expr `protobuf:"bytes,5,opt,name=condition,proto3" json:"condition,omitempty"`
+	// Content-addressed step cache. Unset means the step always runs.
+	Cache *StepCache `protobuf:"bytes,6,opt,name=cache,proto3" json:"cache,omitempty"`
+	// Paths the step produces, passed to jobs that need this one.
+	Outputs []string `protobuf:"bytes,7,rep,name=outputs,proto3" json:"outputs,omitempty"`
+	// Where the step is defined.
+	Location      *Location `protobuf:"bytes,8,opt,name=location,proto3" json:"location,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Step) Reset() {
+	*x = Step{}
+	mi := &file_kiln_v1_pipeline_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Step) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Step) ProtoMessage() {}
+
+func (x *Step) ProtoReflect() protoreflect.Message {
+	mi := &file_kiln_v1_pipeline_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Step.ProtoReflect.Descriptor instead.
+func (*Step) Descriptor() ([]byte, []int) {
+	return file_kiln_v1_pipeline_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *Step) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *Step) GetRun() string {
+	if x != nil {
+		return x.Run
+	}
+	return ""
+}
+
+func (x *Step) GetDir() string {
+	if x != nil {
+		return x.Dir
+	}
+	return ""
+}
+
+func (x *Step) GetEnv() map[string]*Template {
+	if x != nil {
+		return x.Env
+	}
+	return nil
+}
+
+func (x *Step) GetCondition() *Expr {
+	if x != nil {
+		return x.Condition
+	}
+	return nil
+}
+
+func (x *Step) GetCache() *StepCache {
+	if x != nil {
+		return x.Cache
+	}
+	return nil
+}
+
+func (x *Step) GetOutputs() []string {
+	if x != nil {
+		return x.Outputs
+	}
+	return nil
+}
+
+func (x *Step) GetLocation() *Location {
+	if x != nil {
+		return x.Location
+	}
+	return nil
+}
+
+// StepCache configures content-addressed caching of a step.
+type StepCache struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// File globs whose contents are part of the cache key.
+	Inputs        []string `protobuf:"bytes,1,rep,name=inputs,proto3" json:"inputs,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StepCache) Reset() {
+	*x = StepCache{}
+	mi := &file_kiln_v1_pipeline_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StepCache) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StepCache) ProtoMessage() {}
+
+func (x *StepCache) ProtoReflect() protoreflect.Message {
+	mi := &file_kiln_v1_pipeline_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StepCache.ProtoReflect.Descriptor instead.
+func (*StepCache) Descriptor() ([]byte, []int) {
+	return file_kiln_v1_pipeline_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *StepCache) GetInputs() []string {
+	if x != nil {
+		return x.Inputs
+	}
+	return nil
+}
+
+// JobResult is the type of `jobs.<name>` in CEL expressions.
+type JobResult struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// One of "success", "failure", "skipped", "cancelled".
+	Result        string `protobuf:"bytes,1,opt,name=result,proto3" json:"result,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *JobResult) Reset() {
+	*x = JobResult{}
+	mi := &file_kiln_v1_pipeline_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *JobResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*JobResult) ProtoMessage() {}
+
+func (x *JobResult) ProtoReflect() protoreflect.Message {
+	mi := &file_kiln_v1_pipeline_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use JobResult.ProtoReflect.Descriptor instead.
+func (*JobResult) Descriptor() ([]byte, []int) {
+	return file_kiln_v1_pipeline_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *JobResult) GetResult() string {
+	if x != nil {
+		return x.Result
+	}
+	return ""
+}
+
+// Location points at a position in a source file.
+type Location struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// 1-based line.
+	Line uint32 `protobuf:"varint,1,opt,name=line,proto3" json:"line,omitempty"`
+	// 1-based column.
+	Column        uint32 `protobuf:"varint,2,opt,name=column,proto3" json:"column,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Location) Reset() {
+	*x = Location{}
+	mi := &file_kiln_v1_pipeline_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Location) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Location) ProtoMessage() {}
+
+func (x *Location) ProtoReflect() protoreflect.Message {
+	mi := &file_kiln_v1_pipeline_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Location.ProtoReflect.Descriptor instead.
+func (*Location) Descriptor() ([]byte, []int) {
+	return file_kiln_v1_pipeline_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *Location) GetLine() uint32 {
+	if x != nil {
+		return x.Line
+	}
+	return 0
+}
+
+func (x *Location) GetColumn() uint32 {
+	if x != nil {
+		return x.Column
+	}
+	return 0
+}
+
 var File_kiln_v1_pipeline_proto protoreflect.FileDescriptor
 
 const file_kiln_v1_pipeline_proto_rawDesc = "" +
 	"\n" +
-	"\x16kiln/v1/pipeline.proto\x12\akiln.v1\"$\n" +
+	"\x16kiln/v1/pipeline.proto\x12\akiln.v1\"\xb8\x01\n" +
 	"\bPipeline\x12\x18\n" +
-	"\aversion\x18\x01 \x01(\rR\aversionB\x89\x01\n" +
+	"\aversion\x18\x01 \x01(\rR\aversion\x12-\n" +
+	"\btriggers\x18\x02 \x01(\v2\x11.kiln.v1.TriggersR\btriggers\x12 \n" +
+	"\x04vars\x18\x03 \x03(\v2\f.kiln.v1.VarR\x04vars\x12 \n" +
+	"\x04jobs\x18\x04 \x03(\v2\f.kiln.v1.JobR\x04jobs\x12\x1f\n" +
+	"\vsource_path\x18\x05 \x01(\tR\n" +
+	"sourcePath\"t\n" +
+	"\bTriggers\x12(\n" +
+	"\x04push\x18\x01 \x01(\v2\x14.kiln.v1.PushTriggerR\x04push\x12>\n" +
+	"\fpull_request\x18\x02 \x01(\v2\x1b.kiln.v1.PullRequestTriggerR\vpullRequest\"=\n" +
+	"\vPushTrigger\x12\x1a\n" +
+	"\bbranches\x18\x01 \x03(\tR\bbranches\x12\x12\n" +
+	"\x04tags\x18\x02 \x03(\tR\x04tags\"0\n" +
+	"\x12PullRequestTrigger\x12\x1a\n" +
+	"\bbranches\x18\x01 \x03(\tR\bbranches\"<\n" +
+	"\x03Var\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12!\n" +
+	"\x04expr\x18\x02 \x01(\v2\r.kiln.v1.ExprR\x04expr\"n\n" +
+	"\x04Expr\x12\x16\n" +
+	"\x06source\x18\x01 \x01(\tR\x06source\x12\x1f\n" +
+	"\vresult_type\x18\x02 \x01(\tR\n" +
+	"resultType\x12-\n" +
+	"\blocation\x18\x03 \x01(\v2\x11.kiln.v1.LocationR\blocation\"f\n" +
+	"\bTemplate\x12+\n" +
+	"\x05parts\x18\x01 \x03(\v2\x15.kiln.v1.TemplatePartR\x05parts\x12-\n" +
+	"\blocation\x18\x02 \x01(\v2\x11.kiln.v1.LocationR\blocation\"W\n" +
+	"\fTemplatePart\x12\x1a\n" +
+	"\aliteral\x18\x01 \x01(\tH\x00R\aliteral\x12#\n" +
+	"\x04expr\x18\x02 \x01(\v2\r.kiln.v1.ExprH\x00R\x04exprB\x06\n" +
+	"\x04part\"\xe6\x02\n" +
+	"\x03Job\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
+	"\x05needs\x18\x02 \x03(\tR\x05needs\x12\x17\n" +
+	"\aruns_on\x18\x03 \x03(\tR\x06runsOn\x12'\n" +
+	"\x05image\x18\x04 \x01(\v2\x11.kiln.v1.TemplateR\x05image\x12+\n" +
+	"\tcondition\x18\x05 \x01(\v2\r.kiln.v1.ExprR\tcondition\x12'\n" +
+	"\x03env\x18\x06 \x03(\v2\x15.kiln.v1.Job.EnvEntryR\x03env\x12#\n" +
+	"\x05steps\x18\a \x03(\v2\r.kiln.v1.StepR\x05steps\x12-\n" +
+	"\blocation\x18\b \x01(\v2\x11.kiln.v1.LocationR\blocation\x1aI\n" +
+	"\bEnvEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12'\n" +
+	"\x05value\x18\x02 \x01(\v2\x11.kiln.v1.TemplateR\x05value:\x028\x01\"\xd3\x02\n" +
+	"\x04Step\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x10\n" +
+	"\x03run\x18\x02 \x01(\tR\x03run\x12\x10\n" +
+	"\x03dir\x18\x03 \x01(\tR\x03dir\x12(\n" +
+	"\x03env\x18\x04 \x03(\v2\x16.kiln.v1.Step.EnvEntryR\x03env\x12+\n" +
+	"\tcondition\x18\x05 \x01(\v2\r.kiln.v1.ExprR\tcondition\x12(\n" +
+	"\x05cache\x18\x06 \x01(\v2\x12.kiln.v1.StepCacheR\x05cache\x12\x18\n" +
+	"\aoutputs\x18\a \x03(\tR\aoutputs\x12-\n" +
+	"\blocation\x18\b \x01(\v2\x11.kiln.v1.LocationR\blocation\x1aI\n" +
+	"\bEnvEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12'\n" +
+	"\x05value\x18\x02 \x01(\v2\x11.kiln.v1.TemplateR\x05value:\x028\x01\"#\n" +
+	"\tStepCache\x12\x16\n" +
+	"\x06inputs\x18\x01 \x03(\tR\x06inputs\"#\n" +
+	"\tJobResult\x12\x16\n" +
+	"\x06result\x18\x01 \x01(\tR\x06result\"6\n" +
+	"\bLocation\x12\x12\n" +
+	"\x04line\x18\x01 \x01(\rR\x04line\x12\x16\n" +
+	"\x06column\x18\x02 \x01(\rR\x06columnB\x89\x01\n" +
 	"\vcom.kiln.v1B\rPipelineProtoP\x01Z.github.com/itayporezky/kiln/gen/kiln/v1;kilnv1\xa2\x02\x03KXX\xaa\x02\aKiln.V1\xca\x02\aKiln\\V1\xe2\x02\x13Kiln\\V1\\GPBMetadata\xea\x02\bKiln::V1b\x06proto3"
 
 var (
@@ -90,16 +971,51 @@ func file_kiln_v1_pipeline_proto_rawDescGZIP() []byte {
 	return file_kiln_v1_pipeline_proto_rawDescData
 }
 
-var file_kiln_v1_pipeline_proto_msgTypes = make([]protoimpl.MessageInfo, 1)
+var file_kiln_v1_pipeline_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
 var file_kiln_v1_pipeline_proto_goTypes = []any{
-	(*Pipeline)(nil), // 0: kiln.v1.Pipeline
+	(*Pipeline)(nil),           // 0: kiln.v1.Pipeline
+	(*Triggers)(nil),           // 1: kiln.v1.Triggers
+	(*PushTrigger)(nil),        // 2: kiln.v1.PushTrigger
+	(*PullRequestTrigger)(nil), // 3: kiln.v1.PullRequestTrigger
+	(*Var)(nil),                // 4: kiln.v1.Var
+	(*Expr)(nil),               // 5: kiln.v1.Expr
+	(*Template)(nil),           // 6: kiln.v1.Template
+	(*TemplatePart)(nil),       // 7: kiln.v1.TemplatePart
+	(*Job)(nil),                // 8: kiln.v1.Job
+	(*Step)(nil),               // 9: kiln.v1.Step
+	(*StepCache)(nil),          // 10: kiln.v1.StepCache
+	(*JobResult)(nil),          // 11: kiln.v1.JobResult
+	(*Location)(nil),           // 12: kiln.v1.Location
+	nil,                        // 13: kiln.v1.Job.EnvEntry
+	nil,                        // 14: kiln.v1.Step.EnvEntry
 }
 var file_kiln_v1_pipeline_proto_depIdxs = []int32{
-	0, // [0:0] is the sub-list for method output_type
-	0, // [0:0] is the sub-list for method input_type
-	0, // [0:0] is the sub-list for extension type_name
-	0, // [0:0] is the sub-list for extension extendee
-	0, // [0:0] is the sub-list for field type_name
+	1,  // 0: kiln.v1.Pipeline.triggers:type_name -> kiln.v1.Triggers
+	4,  // 1: kiln.v1.Pipeline.vars:type_name -> kiln.v1.Var
+	8,  // 2: kiln.v1.Pipeline.jobs:type_name -> kiln.v1.Job
+	2,  // 3: kiln.v1.Triggers.push:type_name -> kiln.v1.PushTrigger
+	3,  // 4: kiln.v1.Triggers.pull_request:type_name -> kiln.v1.PullRequestTrigger
+	5,  // 5: kiln.v1.Var.expr:type_name -> kiln.v1.Expr
+	12, // 6: kiln.v1.Expr.location:type_name -> kiln.v1.Location
+	7,  // 7: kiln.v1.Template.parts:type_name -> kiln.v1.TemplatePart
+	12, // 8: kiln.v1.Template.location:type_name -> kiln.v1.Location
+	5,  // 9: kiln.v1.TemplatePart.expr:type_name -> kiln.v1.Expr
+	6,  // 10: kiln.v1.Job.image:type_name -> kiln.v1.Template
+	5,  // 11: kiln.v1.Job.condition:type_name -> kiln.v1.Expr
+	13, // 12: kiln.v1.Job.env:type_name -> kiln.v1.Job.EnvEntry
+	9,  // 13: kiln.v1.Job.steps:type_name -> kiln.v1.Step
+	12, // 14: kiln.v1.Job.location:type_name -> kiln.v1.Location
+	14, // 15: kiln.v1.Step.env:type_name -> kiln.v1.Step.EnvEntry
+	5,  // 16: kiln.v1.Step.condition:type_name -> kiln.v1.Expr
+	10, // 17: kiln.v1.Step.cache:type_name -> kiln.v1.StepCache
+	12, // 18: kiln.v1.Step.location:type_name -> kiln.v1.Location
+	6,  // 19: kiln.v1.Job.EnvEntry.value:type_name -> kiln.v1.Template
+	6,  // 20: kiln.v1.Step.EnvEntry.value:type_name -> kiln.v1.Template
+	21, // [21:21] is the sub-list for method output_type
+	21, // [21:21] is the sub-list for method input_type
+	21, // [21:21] is the sub-list for extension type_name
+	21, // [21:21] is the sub-list for extension extendee
+	0,  // [0:21] is the sub-list for field type_name
 }
 
 func init() { file_kiln_v1_pipeline_proto_init() }
@@ -107,13 +1023,17 @@ func file_kiln_v1_pipeline_proto_init() {
 	if File_kiln_v1_pipeline_proto != nil {
 		return
 	}
+	file_kiln_v1_pipeline_proto_msgTypes[7].OneofWrappers = []any{
+		(*TemplatePart_Literal)(nil),
+		(*TemplatePart_Expr)(nil),
+	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_kiln_v1_pipeline_proto_rawDesc), len(file_kiln_v1_pipeline_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   1,
+			NumMessages:   15,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

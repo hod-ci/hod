@@ -35,6 +35,11 @@ breaking against="master":
 build:
     go build -o bin/kiln ./cmd/kiln
 
+# Fail if gen/ is out of date with proto/ (without touching gen/)
+gen-check:
+    tmp=$(mktemp -d) && trap 'rm -rf "$tmp"' EXIT && \
+      {{buf}} generate -o "$tmp" && \
+      diff -r "$tmp/gen" gen > /dev/null || { echo "gen/ is out of date: run just gen"; exit 1; }
+
 # Full check: generated code up to date, lint, test, build
-check: gen lint test build
-    git diff --exit-code -- gen
+check: gen-check lint test build
