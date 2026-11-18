@@ -359,4 +359,4 @@ Kiln maintains popular components in a separate repo, outside the core:
 6. **Matrix overrides.** Should matrix entries be able to override job fields directly (`matrix.include`)?
 7. **Job environment interface.** The exact typed format components use to export `PATH`, env vars and files to later steps.
 8. **Component startup cost.** Pulling an image for a short step is slow. How aggressively should runners cache component images?
-9. **Still to design:** triggers (cron, manual with typed inputs, cross-repo), concurrency and deploy locks, failure handling (timeouts, retries, cleanup steps), environments and approvals, test-result parsing, resource requests, typed step and job outputs.
+9. **Still to design:** cross-repo triggers, deploy locks (schedules, manual inputs, concurrency groups and resource pools are in [scheduling.md](scheduling.md)), failure handling (timeouts, retries, cleanup steps), environments and approvals, test-result parsing, resource requests, typed step and job outputs.
