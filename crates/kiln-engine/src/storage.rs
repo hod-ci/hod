@@ -1,0 +1,117 @@
+//! Where job outputs and step-cache entries are kept.
+//!
+//! Every method exchanges directories: the engine stages what it stores in a
+//! directory of its own, and reads what it gets back from a directory that
+//! the storage provides. A remote implementation (the runner, ADR-0010)
+//! downloads into or uploads from those directories; [`LocalStorage`] keeps
+//! them on this machine.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::thread;
+
+use crate::files;
+
+/// Keeps job outputs and step-cache entries. Called from several threads.
+pub trait Storage: Send + Sync {
+    /// The outputs of a finished job of this run, or `None` if it had none.
+    fn outputs(&self, job: &str) -> Result<Option<PathBuf>, String>;
+
+    /// Stores this job's outputs from `staged`, a directory laid out like the
+    /// workspace. The storage may move `staged` away.
+    fn put_outputs(&self, job: &str, staged: &Path) -> Result<(), String>;
+
+    /// The outputs stored under a step cache key, or `None` on a miss. The
+    /// directory exists and is laid out like the workspace.
+    fn cache_get(&self, key: &str) -> Result<Option<PathBuf>, String>;
+
+    /// Stores a step's outputs from `staged` under `key`. When the key is
+    /// already stored, the stored entry wins. The storage may move `staged`
+    /// away.
+    fn cache_put(&self, key: &str, staged: &Path) -> Result<(), String>;
+}
+
+/// Storage on this machine (docs/design/execution.md): a run's outputs in
+/// `<run dir>/outputs/<job>/`, step-cache entries in
+/// `<state dir>/steps/<key>/outputs/`, marked complete by a `done` file.
+#[derive(Debug, Clone)]
+pub struct LocalStorage {
+    state_dir: PathBuf,
+    run_dir: PathBuf,
+}
+
+impl LocalStorage {
+    /// Storage for the run in `run_dir`, with the step cache in `state_dir`.
+    pub fn new(state_dir: &Path, run_dir: &Path) -> LocalStorage {
+        LocalStorage {
+            state_dir: state_dir.to_path_buf(),
+            run_dir: run_dir.to_path_buf(),
+        }
+    }
+
+    fn entry(&self, key: &str) -> PathBuf {
+        self.state_dir.join("steps").join(key)
+    }
+}
+
+impl Storage for LocalStorage {
+    fn outputs(&self, job: &str) -> Result<Option<PathBuf>, String> {
+        let dir = self.run_dir.join("outputs").join(job);
+        Ok(dir.is_dir().then_some(dir))
+    }
+
+    fn put_outputs(&self, job: &str, staged: &Path) -> Result<(), String> {
+        let dest = self.run_dir.join("outputs").join(job);
+        let _ = fs::remove_dir_all(&dest);
+        move_dir(staged, &dest)
+    }
+
+    fn cache_get(&self, key: &str) -> Result<Option<PathBuf>, String> {
+        let entry = self.entry(key);
+        if !entry.join("done").exists() {
+            return Ok(None);
+        }
+        let outputs = entry.join("outputs");
+        fs::create_dir_all(&outputs).map_err(|e| e.to_string())?;
+        Ok(Some(outputs))
+    }
+
+    fn cache_put(&self, key: &str, staged: &Path) -> Result<(), String> {
+        let entry = self.entry(key);
+        if entry.join("done").exists() {
+            return Ok(());
+        }
+        // Build the entry beside its final place, then rename it in, so it
+        // becomes visible atomically.
+        let tmp = entry.with_extension(format!(
+            "tmp-{}-{:?}",
+            std::process::id(),
+            thread::current().id()
+        ));
+        let _ = fs::remove_dir_all(&tmp);
+        let built = (|| -> Result<(), String> {
+            fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
+            move_dir(staged, &tmp.join("outputs"))?;
+            fs::write(tmp.join("done"), "").map_err(|e| e.to_string())?;
+            fs::rename(&tmp, &entry).map_err(|e| e.to_string())
+        })();
+        if built.is_err() {
+            let _ = fs::remove_dir_all(&tmp);
+        }
+        built
+    }
+}
+
+/// Moves a directory, copying it when a rename isn't possible (another
+/// file system).
+fn move_dir(from: &Path, to: &Path) -> Result<(), String> {
+    if let Some(parent) = to.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    if fs::rename(from, to).is_ok() {
+        return Ok(());
+    }
+    files::copy_entry(from, to).map_err(|e| e.to_string())?;
+    let _ = fs::remove_dir_all(from);
+    Ok(())
+}

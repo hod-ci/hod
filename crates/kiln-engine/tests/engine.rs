@@ -6,7 +6,13 @@ use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
-use kiln_engine::{JobResult, Options, Reporter, RunEvent, RunReport, Source, StepOutcome, run};
+use std::collections::HashMap;
+use std::path::Path;
+
+use kiln_engine::{
+    JobRequest, JobResult, Options, Reporter, RunEvent, RunReport, Source, StepOutcome, Storage,
+    copy_entry, run, run_job,
+};
 use kiln_pipeline::ir;
 
 #[derive(Default)]
@@ -25,7 +31,7 @@ impl Collect {
             .unwrap()
             .iter()
             .filter_map(|e| match e {
-                RunEvent::Log { job: j, line } if j == job => Some(line.clone()),
+                RunEvent::Log { job: j, line, .. } if j == job => Some(line.clone()),
                 _ => None,
             })
             .collect()
@@ -396,4 +402,197 @@ jobs:
         "an unguarded read is that step's error, not the job's setup: {a:#?}"
     );
     assert_eq!(a.result, JobResult::Failure);
+}
+
+/// Storage in a temp directory that records every call, standing in for the
+/// runner's storage over the pipe.
+struct Recorded {
+    root: PathBuf,
+    calls: Mutex<Vec<String>>,
+}
+
+impl Recorded {
+    fn call(&self, c: String) {
+        self.calls.lock().unwrap().push(c);
+    }
+
+    fn calls(&self) -> Vec<String> {
+        std::mem::take(&mut *self.calls.lock().unwrap())
+    }
+}
+
+impl Storage for Recorded {
+    fn outputs(&self, job: &str) -> Result<Option<PathBuf>, String> {
+        self.call(format!("outputs {job}"));
+        let dir = self.root.join("outputs").join(job);
+        Ok(dir.is_dir().then_some(dir))
+    }
+
+    fn put_outputs(&self, job: &str, staged: &Path) -> Result<(), String> {
+        self.call(format!("put_outputs {job}"));
+        copy_entry(staged, &self.root.join("outputs").join(job)).map_err(|e| e.to_string())
+    }
+
+    fn cache_get(&self, key: &str) -> Result<Option<PathBuf>, String> {
+        self.call("cache_get".into());
+        let dir = self.root.join("cache").join(key);
+        Ok(dir.is_dir().then_some(dir))
+    }
+
+    fn cache_put(&self, key: &str, staged: &Path) -> Result<(), String> {
+        self.call("cache_put".into());
+        copy_entry(staged, &self.root.join("cache").join(key)).map_err(|e| e.to_string())
+    }
+}
+
+#[test]
+fn run_job_uses_storage_for_outputs_and_the_cache() {
+    let f = Fixture::new("run-job");
+    let mut checker = kiln_cel::Checker::new(kiln_proto::DESCRIPTOR_SET).unwrap();
+    let p = kiln_pipeline::compile(
+        "p.yaml",
+        r#"
+version: 0
+on: [push]
+jobs:
+  make:
+    steps:
+      - run: mkdir -p out && echo made-from-$(cat input.txt) > out/artifact.txt
+        outputs: [out/]
+  use:
+    needs: [make]
+    steps:
+      - run: echo got-$(cat out/artifact.txt)
+      - run: mkdir -p gen && echo generated > gen/file && echo ran
+        cache:
+          inputs: [input.txt]
+        outputs: [gen/]
+"#,
+        &mut checker,
+    )
+    .unwrap_or_else(|d| panic!("{d}"));
+    let mut opts = Options::new(
+        Source::from_dir(&f.src()).unwrap(),
+        f.dir.join("unused-state"),
+    );
+    opts.docker = Arc::new(kiln_executor::Host::new());
+    let ev = ir::Event {
+        r#type: "push".into(),
+        r#ref: "refs/heads/main".into(),
+        sha: "abc123".into(),
+        ..Default::default()
+    };
+    let storage = Arc::new(Recorded {
+        root: f.dir.join("storage"),
+        calls: Mutex::new(Vec::new()),
+    });
+    let job = |name: &str, needs: &HashMap<String, ir::JobResult>, n: usize| {
+        let reporter = Arc::new(Collect::default());
+        let report = run_job(
+            JobRequest {
+                pipeline: &p,
+                event: &ev,
+                job: name,
+                needs,
+                run_id: "r1",
+                run_dir: &f.dir.join(format!("job-{n}")),
+                opts: &opts,
+            },
+            storage.clone(),
+            reporter.clone(),
+        )
+        .unwrap();
+        (report, reporter)
+    };
+
+    let (make, _) = job("make", &HashMap::new(), 1);
+    assert_eq!(make.result, JobResult::Success, "{make:#?}");
+    assert_eq!(storage.calls(), ["put_outputs make"]);
+    assert_eq!(
+        fs::read_to_string(f.dir.join("storage/outputs/make/out/artifact.txt")).unwrap(),
+        "made-from-v1\n"
+    );
+
+    let needs: HashMap<String, ir::JobResult> = [(
+        "make".to_string(),
+        ir::JobResult {
+            result: "success".into(),
+            ..Default::default()
+        },
+    )]
+    .into();
+    let (first, events) = job("use", &needs, 2);
+    assert_eq!(first.result, JobResult::Success, "{first:#?}");
+    assert_eq!(
+        storage.calls(),
+        ["outputs make", "cache_get", "cache_put", "put_outputs use"]
+    );
+    let tagged: Vec<(Option<usize>, String)> = events
+        .0
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|e| match e {
+            RunEvent::Log { step, line, .. } => Some((*step, line.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        tagged,
+        [
+            (Some(1), "got-made-from-v1".to_string()),
+            (Some(2), "ran".to_string())
+        ],
+        "logs carry their step"
+    );
+
+    let (second, _) = job("use", &needs, 3);
+    assert_eq!(second.steps[1].outcome, StepOutcome::Cached);
+    assert_eq!(
+        storage.calls(),
+        ["outputs make", "cache_get", "put_outputs use"],
+        "a hit doesn't store again"
+    );
+    assert!(f.dir.join("storage/outputs/use/gen/file").is_file());
+    assert!(
+        !f.dir.join("unused-state").exists(),
+        "run_job doesn't use state_dir"
+    );
+}
+
+#[test]
+fn run_job_rejects_unknown_jobs_and_honours_cancel() {
+    let f = Fixture::new("run-job-cancel");
+    let mut checker = kiln_cel::Checker::new(kiln_proto::DESCRIPTOR_SET).unwrap();
+    let p = kiln_pipeline::compile(
+        "p.yaml",
+        "version: 0\non: [push]\njobs:\n  a:\n    steps:\n      - run: echo a\n",
+        &mut checker,
+    )
+    .unwrap_or_else(|d| panic!("{d}"));
+    let mut opts = Options::new(Source::from_dir(&f.src()).unwrap(), f.dir.join("state"));
+    opts.docker = Arc::new(kiln_executor::Host::new());
+    let ev = ir::Event::default();
+    let storage = Arc::new(Recorded {
+        root: f.dir.join("storage"),
+        calls: Mutex::new(Vec::new()),
+    });
+    let needs = HashMap::new();
+    let run_dir = f.dir.join("run");
+    let req = |job| JobRequest {
+        pipeline: &p,
+        event: &ev,
+        job,
+        needs: &needs,
+        run_id: "r",
+        run_dir: &run_dir,
+        opts: &opts,
+    };
+    let err = run_job(req("nope"), storage.clone(), Arc::new(Collect::default())).unwrap_err();
+    assert!(err.0.contains("no job \"nope\""), "{err}");
+
+    opts.cancel.store(true, Ordering::SeqCst);
+    let report = run_job(req("a"), storage, Arc::new(Collect::default())).unwrap();
+    assert_eq!(report.result, JobResult::Cancelled);
+    assert!(report.steps.is_empty(), "a cancelled job starts nothing");
 }

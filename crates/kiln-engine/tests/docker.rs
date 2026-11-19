@@ -14,7 +14,7 @@ struct Collect(Mutex<Vec<(String, String)>>);
 
 impl Reporter for Collect {
     fn report(&self, e: RunEvent) {
-        if let RunEvent::Log { job, line } = e {
+        if let RunEvent::Log { job, line, .. } = e {
             self.0.lock().unwrap().push((job, line));
         }
     }

@@ -4,7 +4,8 @@
 //! job results whether each job runs, prepares an isolated workspace per job,
 //! passes outputs to the jobs that need them, skips steps whose cache key is
 //! already stored, and reports everything as [`RunEvent`]s. `kiln run` uses
-//! it locally; the server will use the same code.
+//! [`run`] locally; the runner runs one job at a time with [`run_job`]
+//! (ADR-0010). Outputs and the step cache go through [`Storage`].
 
 use std::collections::HashMap;
 use std::fmt;
@@ -21,8 +22,10 @@ use kiln_pipeline::{Context, Pipeline, Tri, VarValues, ir};
 use sha2::{Digest, Sha256};
 
 mod files;
+mod storage;
 
 pub use files::{Inputs, Source, copy_entry, walk};
+pub use storage::{LocalStorage, Storage};
 
 /// How a job ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,6 +98,8 @@ pub enum RunEvent {
     Log {
         /// Job name.
         job: String,
+        /// 1-based step number, or `None` for the job's setup (image pulls).
+        step: Option<usize>,
         /// The line, without its newline.
         line: String,
     },
@@ -306,6 +311,88 @@ struct RunCtx {
     dir: PathBuf,
     opts: Options,
     reporter: Arc<dyn Reporter>,
+    storage: Arc<dyn Storage>,
+}
+
+impl RunCtx {
+    /// Reports a job decided without running it (skipped, cancelled, or
+    /// failed before it started) and returns its report.
+    fn decided(&self, job: &str, result: JobResult, reason: String) -> JobReport {
+        self.reporter.report(RunEvent::JobFinished {
+            job: job.to_string(),
+            result,
+            reason: reason.clone(),
+            duration: Duration::ZERO,
+        });
+        JobReport {
+            name: job.to_string(),
+            result,
+            reason,
+            duration: Duration::ZERO,
+            steps: Vec::new(),
+        }
+    }
+}
+
+/// One job to run on its own, as the runner does (ADR-0010). Whether it runs
+/// at all (its `if:`, the results of its needs) was decided by the caller.
+pub struct JobRequest<'a> {
+    /// The compiled pipeline.
+    pub pipeline: &'a Pipeline,
+    /// The event the run is for.
+    pub event: &'a ir::Event,
+    /// The job's name.
+    pub job: &'a str,
+    /// Results of the jobs it needs, for `jobs.*` in CEL.
+    pub needs: &'a HashMap<String, ir::JobResult>,
+    /// The run's ID (`KILN_RUN_ID`).
+    pub run_id: &'a str,
+    /// A directory for the job's workspace and logs.
+    pub run_dir: &'a Path,
+    /// How to run. `state_dir`, `parallelism` and `only` are not used.
+    pub opts: &'a Options,
+}
+
+/// Runs one job to the end, getting the outputs of the jobs it needs from
+/// `storage` and putting its own there.
+pub fn run_job(
+    req: JobRequest<'_>,
+    storage: Arc<dyn Storage>,
+    reporter: Arc<dyn Reporter>,
+) -> Result<JobReport, Error> {
+    let job = req
+        .pipeline
+        .ir
+        .jobs
+        .iter()
+        .find(|j| j.name == req.job)
+        .ok_or_else(|| Error(format!("no job {:?}", req.job)))?;
+    let vars = req
+        .pipeline
+        .eval_vars(req.event)
+        .map_err(|e| Error(format!("vars: {e}")))?;
+    fs::create_dir_all(req.run_dir)
+        .map_err(|e| Error(format!("{}: {e}", req.run_dir.display())))?;
+    let ctx = RunCtx {
+        id: req.run_id.to_string(),
+        dir: req.run_dir.to_path_buf(),
+        opts: req.opts.clone(),
+        reporter,
+        storage,
+    };
+    if ctx.opts.cancel.load(Ordering::SeqCst) {
+        return Ok(ctx.decided(
+            &job.name,
+            JobResult::Cancelled,
+            "the run was cancelled".into(),
+        ));
+    }
+    Ok(
+        match prepare(req.pipeline, job, req.event, &vars, req.needs, &ctx) {
+            Ok(work) => run_work(work, &ctx),
+            Err(reason) => ctx.decided(&job.name, JobResult::Failure, reason),
+        },
+    )
 }
 
 /// Runs `pipeline` for `event`. Returns when every job has finished or been
@@ -332,6 +419,7 @@ pub fn run(
         dir: dir.clone(),
         opts: opts.clone(),
         reporter: reporter.clone(),
+        storage: Arc::new(LocalStorage::new(&opts.state_dir, &dir)),
     });
 
     let mut pending: Vec<&ir::Job> = pipeline
@@ -373,20 +461,8 @@ pub fn run(
             if let Some((result, reason)) = decide(pipeline, job, event, &vars, &results, &ctx) {
                 pending.remove(i);
                 progressed = true;
-                reporter.report(RunEvent::JobFinished {
-                    job: job.name.clone(),
-                    result,
-                    reason: reason.clone(),
-                    duration: Duration::ZERO,
-                });
                 finish(
-                    JobReport {
-                        name: job.name.clone(),
-                        result,
-                        reason,
-                        duration: Duration::ZERO,
-                        steps: Vec::new(),
-                    },
+                    ctx.decided(&job.name, result, reason),
                     &mut done,
                     &mut results,
                 );
@@ -403,24 +479,12 @@ pub fn run(
                     running += 1;
                     let (tx, ctx) = (tx.clone(), ctx.clone());
                     thread::spawn(move || {
-                        let _ = tx.send(run_job(work, &ctx));
+                        let _ = tx.send(run_work(work, &ctx));
                     });
                 }
                 Err(reason) => {
-                    reporter.report(RunEvent::JobFinished {
-                        job: job.name.clone(),
-                        result: JobResult::Failure,
-                        reason: reason.clone(),
-                        duration: Duration::ZERO,
-                    });
                     finish(
-                        JobReport {
-                            name: job.name.clone(),
-                            result: JobResult::Failure,
-                            reason,
-                            duration: Duration::ZERO,
-                            steps: Vec::new(),
-                        },
+                        ctx.decided(&job.name, JobResult::Failure, reason),
                         &mut done,
                         &mut results,
                     );
@@ -648,13 +712,14 @@ fn render_env(
 
 /// Runs one job to the end. Never panics on step or executor failures; they
 /// become the job's result.
-fn run_job(work: JobWork, ctx: &RunCtx) -> JobReport {
+fn run_work(work: JobWork, ctx: &RunCtx) -> JobReport {
     let start = Instant::now();
     let job = work.name.clone();
     let reporter = ctx.reporter.clone();
-    let log = |line: &str| {
+    let log = |step: Option<usize>, line: &str| {
         reporter.report(RunEvent::Log {
             job: job.clone(),
+            step,
             line: line.to_string(),
         })
     };
@@ -689,7 +754,10 @@ fn run_job(work: JobWork, ctx: &RunCtx) -> JobReport {
 
 type Executed = (JobResult, String, Vec<StepReport>);
 
-fn execute(work: &JobWork, ctx: &RunCtx, log: &dyn Fn(&str)) -> Result<Executed, String> {
+/// Sends a line of a job's output: for a step (1-based) or the setup.
+type Log<'a> = &'a dyn Fn(Option<usize>, &str);
+
+fn execute(work: &JobWork, ctx: &RunCtx, log: Log<'_>) -> Result<Executed, String> {
     let job = &work.name;
     let workspace = ctx.dir.join("work").join(job);
     let _ = fs::remove_dir_all(&workspace);
@@ -702,8 +770,11 @@ fn execute(work: &JobWork, ctx: &RunCtx, log: &dyn Fn(&str)) -> Result<Executed,
     // Outputs of needed jobs, and their hash for step cache keys.
     let mut upstream = Sha256::new();
     for need in &work.needs {
-        let dir = ctx.dir.join("outputs").join(need);
-        if dir.is_dir() {
+        let outputs = ctx
+            .storage
+            .outputs(need)
+            .map_err(|e| format!("outputs of {need}: {e}"))?;
+        if let Some(dir) = outputs.filter(|d| d.is_dir()) {
             files::copy_entry(&dir, &workspace).map_err(|e| format!("outputs of {need}: {e}"))?;
             upstream.update(format!("needs {need}\n"));
             files::hash_tree(&dir, &mut upstream).map_err(|e| format!("outputs of {need}: {e}"))?;
@@ -726,7 +797,7 @@ fn execute(work: &JobWork, ctx: &RunCtx, log: &dyn Fn(&str)) -> Result<Executed,
             if let Some(f) = setup_log.as_mut() {
                 let _ = writeln!(f, "{line}");
             }
-            log(line);
+            log(None, line);
         })
         .map_err(|e| e.to_string())?;
 
@@ -798,26 +869,52 @@ fn execute(work: &JobWork, ctx: &RunCtx, log: &dyn Fn(&str)) -> Result<Executed,
     }
 
     // Collect outputs for the jobs that need this one.
-    let out_dir = ctx.dir.join("outputs").join(job);
-    for (i, step) in work.steps.iter().enumerate() {
-        if step.gate.is_err() {
-            continue;
-        }
-        for o in &step.outputs {
-            let rel = files::relative(o)?;
-            let src = workspace.join(&rel);
-            if src.symlink_metadata().is_err() {
-                let msg = format!(
-                    "step {} ({}) declares output {o:?}, but it doesn't exist",
-                    i + 1,
-                    step.name
-                );
-                return Ok((JobResult::Failure, msg, reports));
-            }
-            files::copy_entry(&src, &out_dir.join(&rel)).map_err(|e| format!("output {o}: {e}"))?;
+    let ran: Vec<(usize, &StepWork)> = work
+        .steps
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| s.gate.is_ok() && !s.outputs.is_empty())
+        .collect();
+    if ran.is_empty() {
+        return Ok((JobResult::Success, String::new(), reports));
+    }
+    let staged = ctx.dir.join("stage").join(format!("{job}-outputs"));
+    let _ = fs::remove_dir_all(&staged);
+    fs::create_dir_all(&staged).map_err(|e| format!("outputs: {e}"))?;
+    for (i, step) in ran {
+        if let Err(missing) = stage_outputs(&step.outputs, &workspace, &staged)? {
+            let msg = format!(
+                "step {} ({}) declares output {missing:?}, but it doesn't exist",
+                i + 1,
+                step.name
+            );
+            let _ = fs::remove_dir_all(&staged);
+            return Ok((JobResult::Failure, msg, reports));
         }
     }
+    let stored = ctx.storage.put_outputs(job, &staged);
+    let _ = fs::remove_dir_all(&staged);
+    stored.map_err(|e| format!("storing outputs: {e}"))?;
     Ok((JobResult::Success, String::new(), reports))
+}
+
+/// Copies declared outputs from the workspace into `staged`, at the same
+/// relative paths. `Ok(Err(path))` names a declared output that doesn't
+/// exist.
+fn stage_outputs(
+    outputs: &[String],
+    workspace: &Path,
+    staged: &Path,
+) -> Result<Result<(), String>, String> {
+    for o in outputs {
+        let rel = files::relative(o)?;
+        let src = workspace.join(&rel);
+        if src.symlink_metadata().is_err() {
+            return Ok(Err(o.clone()));
+        }
+        files::copy_entry(&src, &staged.join(&rel)).map_err(|e| format!("output {o}: {e}"))?;
+    }
+    Ok(Ok(()))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -830,7 +927,7 @@ fn run_step(
     logs: &Path,
     upstream: &[u8],
     ctx: &RunCtx,
-    log: &dyn Fn(&str),
+    log: Log<'_>,
 ) -> StepOutcome {
     let mut user_env: Vec<(String, String)> = work.env.clone();
     for (k, v) in &step.env {
@@ -847,19 +944,21 @@ fn run_step(
         }
         _ => None,
     };
-    let cache_dir = |k: &str| ctx.opts.state_dir.join("steps").join(k);
     if let Some(k) = &key {
-        let entry = cache_dir(k);
-        if entry.join("done").exists() {
-            let outputs = entry.join("outputs");
-            if outputs.is_dir() && files::copy_entry(&outputs, workspace).is_err() {
-                return StepOutcome::Error("restoring cached outputs failed".into());
+        match ctx.storage.cache_get(k) {
+            Ok(Some(outputs)) => {
+                if outputs.is_dir() && files::copy_entry(&outputs, workspace).is_err() {
+                    return StepOutcome::Error("restoring cached outputs failed".into());
+                }
+                log(
+                    Some(index),
+                    &format!("cache hit {}: skipped, outputs restored", &k[..12]),
+                );
+                return StepOutcome::Cached;
             }
-            log(&format!(
-                "cache hit {}: skipped, outputs restored",
-                &k[..12]
-            ));
-            return StepOutcome::Cached;
+            Ok(None) => {}
+            // A cache that can't be read only costs time: run the step.
+            Err(e) => log(Some(index), &format!("step cache unavailable: {e}")),
         }
     }
 
@@ -873,7 +972,7 @@ fn run_step(
         if let Some(f) = file.as_mut() {
             let _ = writeln!(f, "{line}");
         }
-        log(line);
+        log(Some(index), line);
     }) {
         Ok(code) => code,
         Err(e) => return StepOutcome::Error(e.to_string()),
@@ -886,7 +985,7 @@ fn run_step(
         };
     }
     if let Some(k) = key {
-        store_cache(&cache_dir(&k), step, workspace);
+        store_cache(ctx, &k, step, workspace);
     }
     StepOutcome::Success
 }
@@ -927,29 +1026,18 @@ fn cache_key(
 
 /// Stores a successful step's outputs under its key. Best effort: a failure
 /// only means the next run runs the step again.
-fn store_cache(entry: &Path, step: &StepWork, workspace: &Path) {
-    let tmp = entry.with_extension(format!(
-        "tmp-{}-{:?}",
-        std::process::id(),
-        thread::current().id()
-    ));
-    let _ = fs::remove_dir_all(&tmp);
-    let ok = (|| -> Result<(), String> {
-        fs::create_dir_all(tmp.join("outputs")).map_err(|e| e.to_string())?;
-        for o in &step.outputs {
-            let rel = files::relative(o)?;
-            let src = workspace.join(&rel);
-            if src.symlink_metadata().is_err() {
-                return Err(format!("missing output {o}"));
-            }
-            files::copy_entry(&src, &tmp.join("outputs").join(&rel)).map_err(|e| e.to_string())?;
-        }
-        fs::write(tmp.join("done"), "").map_err(|e| e.to_string())
-    })();
-    if ok.is_ok() && fs::rename(&tmp, entry).is_ok() {
-        return;
+fn store_cache(ctx: &RunCtx, key: &str, step: &StepWork, workspace: &Path) {
+    let staged = ctx
+        .dir
+        .join("stage")
+        .join(format!("{key}-{:?}", thread::current().id()));
+    let _ = fs::remove_dir_all(&staged);
+    if fs::create_dir_all(&staged).is_ok()
+        && matches!(stage_outputs(&step.outputs, workspace, &staged), Ok(Ok(())))
+    {
+        let _ = ctx.storage.cache_put(key, &staged);
     }
-    let _ = fs::remove_dir_all(&tmp);
+    let _ = fs::remove_dir_all(&staged);
 }
 
 /// A sortable, unique run ID: `<unix seconds>-<pid>-<counter>`.

@@ -125,7 +125,7 @@ impl Reporter for Console {
             RunEvent::StepStarted { job, name, .. } => {
                 self.line(&job, "▸", &self.paint("1", &name))
             }
-            RunEvent::Log { job, line } => self.line(&job, "│", &line),
+            RunEvent::Log { job, line, .. } => self.line(&job, "│", &line),
             RunEvent::StepFinished {
                 job,
                 name,
