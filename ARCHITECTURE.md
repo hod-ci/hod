@@ -20,8 +20,8 @@ Status: **draft v0**; development started 2026-11-18. This covers the decisions 
                   └──────┬──────────────────┬────────────────────┘
                          │                  │
                 ┌────────▼──────┐   ┌───────▼────────────┐
-                │ Postgres /    │   │ Object storage     │
-                │ SQLite        │   │ (S3/MinIO/R2/disk) │
+                │ Postgres      │   │ Object storage     │
+                │               │   │ (S3/MinIO/R2/disk) │
                 │ state, index  │   │ logs, artifacts,   │
                 └───────────────┘   │ cache blobs        │
                                     └───────▲────────────┘
@@ -191,7 +191,7 @@ jobs:
 
 | Mode | Components | Use |
 |---|---|---|
-| **Single node** | `kiln-server` + SQLite + local disk + a local runner | Evaluation, small teams. `docker run` and go. |
+| **Single node** | `kiln-server` with embedded Postgres + local disk + a local `kiln runner` | Evaluation, small teams. `docker run` and go. |
 | **Production** | 2+ servers behind a load balancer, Postgres, S3-compatible store, runner fleet | Most teams. |
 | **Kubernetes** | Helm chart, kubernetes executor with autoscaled runners | Larger fleets. |
 
@@ -208,7 +208,7 @@ To run multiple servers, scheduling uses DB-level locking (`SELECT … FOR UPDAT
 | Expressions | CEL: cel-go's checker compiled to WebAssembly, run in `wasmtime`, for type checks and cost estimates; `cel` (cel-rust) for evaluation ([ADR-0002](docs/adr/0002-cel-expressions.md)) |
 | Pipeline YAML | `yaml-rust2` parser events, for line and column in every diagnostic |
 | TypeScript types | protobuf-es (`@bufbuild/protobuf`) for the SDK and UI |
-| DB | Postgres / SQLite, `sqlx` (compile-time checked queries, migrations) |
+| DB | Postgres only, embedded for single node; `sqlx` (compile-time checked queries, migrations) ([ADR-0008](docs/adr/0008-postgres.md)) |
 | Object storage | S3 API (MinIO for dev), local disk driver |
 | Containers | `docker` CLI in v0 (honours Docker contexts and rootless setups), Engine API via `bollard` or containerd for runners later; `kube` for the Kubernetes executor |
 | UI | React, TanStack Router + Query, Vite, Tailwind |
@@ -246,7 +246,7 @@ docs/
 
 ## Milestones
 
-1. **Walking skeleton:** GitHub webhook → Run → runner executes container steps → live logs in the UI. SQLite and local disk only.
+1. **Walking skeleton:** GitHub webhook → Run → runner executes container steps → live logs in the UI. Embedded Postgres and local disk only.
 2. **Dogfood (v0.1):** Kiln builds itself. Adds the CLI with `kiln run` locally and commit statuses.
 3. **Differentiators:** step caching, AI failure triage, first-party setup and auth components in `kiln-components`.
 4. **Production (v0.5):** Postgres, S3, auth/RBAC, OIDC secrets, multiple servers.
