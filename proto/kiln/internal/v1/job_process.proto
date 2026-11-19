@@ -1,0 +1,117 @@
+syntax = "proto3";
+
+package kiln.internal.v1;
+
+import "kiln/v1/runner.proto";
+
+// The pipe between `kiln runner` (the supervisor) and `kiln runner job` (one
+// job's process), ADR-0010 and docs/design/runner-protocol.md, section 10.
+// Each message is framed as a 4-byte big-endian length followed by the
+// encoded message. Internal: no compatibility promise, both ends are the
+// same binary.
+
+// SupervisorMessage is what the supervisor writes to the job's stdin.
+message SupervisorMessage {
+  // The message.
+  oneof message {
+    // The job to run. Always the first message.
+    JobStart start = 1;
+    // The answer to a StorageRequest.
+    StorageReply reply = 2;
+  }
+}
+
+// JobStart tells the job process what to run.
+message JobStart {
+  // The job, as the server assigned it.
+  kiln.v1.JobAssignment assignment = 1;
+  // The checked-out source at the assignment's commit, prepared by the
+  // supervisor (which holds the job token).
+  string source_dir = 2;
+  // A directory for the job's workspace, logs and staged files.
+  string work_dir = 3;
+}
+
+// StorageReply answers one StorageRequest.
+message StorageReply {
+  // ID of the request.
+  uint64 id = 1;
+  // The answer.
+  oneof result {
+    // A directory with what was asked for.
+    string dir = 2;
+    // Done, with no directory: nothing stored under that name, or stored.
+    bool ok = 3;
+    // The request failed.
+    string error = 4;
+  }
+}
+
+// JobMessage is what the job process writes to its stdout.
+message JobMessage {
+  // The message.
+  oneof message {
+    // Something that happened in the job, for PushJobEvents.
+    kiln.v1.JobEvent event = 1;
+    // A storage operation for the supervisor to carry out.
+    StorageRequest request = 2;
+    // The job ended. Always the last message.
+    JobDone done = 3;
+  }
+}
+
+// StorageRequest asks the supervisor to get or store files. Directories are
+// on the local disk the two processes share.
+message StorageRequest {
+  // ID, echoed in the reply.
+  uint64 id = 1;
+  // The operation.
+  oneof request {
+    // Outputs of a job of this run. Reply: `dir`, or `ok` if it had none.
+    GetOutputs get_outputs = 2;
+    // Store this job's outputs. Reply: `ok`.
+    PutOutputs put_outputs = 3;
+    // A step cache entry. Reply: `dir`, or `ok` on a miss.
+    CacheGet cache_get = 4;
+    // Store a step cache entry. Reply: `ok`.
+    CachePut cache_put = 5;
+  }
+}
+
+// GetOutputs asks for a job's outputs.
+message GetOutputs {
+  // Job name.
+  string job = 1;
+}
+
+// PutOutputs stores a job's outputs.
+message PutOutputs {
+  // Job name.
+  string job = 1;
+  // Directory laid out like the workspace. The supervisor may move it.
+  string dir = 2;
+}
+
+// CacheGet looks up a step cache key.
+message CacheGet {
+  // Cache key.
+  string key = 1;
+}
+
+// CachePut stores a step cache entry.
+message CachePut {
+  // Cache key.
+  string key = 1;
+  // Directory laid out like the workspace. The supervisor may move it.
+  string dir = 2;
+}
+
+// JobDone reports how the job ended.
+message JobDone {
+  // "success", "failure" or "cancelled".
+  string result = 1;
+  // Why, when it didn't succeed.
+  string reason = 2;
+  // Sequence number of the last event sent.
+  uint64 last_seq = 3;
+}

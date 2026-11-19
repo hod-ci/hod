@@ -3179,6 +3179,10 @@ pub struct JobAssignmentView<'a> {
     ///
     /// Field 12: `cancel_grace_ms`
     pub cancel_grace_ms: u32,
+    /// ID of the run the job belongs to (`KILN_RUN_ID`).
+    ///
+    /// Field 13: `run_id`
+    pub run_id: &'a str,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for JobAssignmentView<'a> {
@@ -3322,6 +3326,13 @@ impl<'a> ::buffa::MessageView<'a> for JobAssignmentView<'a> {
                     ::buffa::encoding::WireType::Varint,
                 )?;
                 view.cancel_grace_ms = ::buffa::types::decode_uint32(&mut cur)?;
+            }
+            13u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.run_id = ::buffa::types::borrow_str(&mut cur)?;
             }
             7u32 => {
                 ::buffa::encoding::check_wire_type(
@@ -3493,6 +3504,7 @@ impl<'a> ::buffa::MessageView<'a> for JobAssignmentView<'a> {
             default_image: self.default_image.to_string(),
             job_token: self.job_token.to_string(),
             cancel_grace_ms: self.cancel_grace_ms,
+            run_id: self.run_id.to_string(),
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -3575,6 +3587,9 @@ impl<'a> ::buffa::ViewEncode<'a> for JobAssignmentView<'a> {
             size
                 += 1u64
                     + ::buffa::types::uint32_encoded_len(self.cancel_grace_ms) as u64;
+        }
+        if !self.run_id.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.run_id) as u64;
         }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
@@ -3683,6 +3698,9 @@ impl<'a> ::buffa::ViewEncode<'a> for JobAssignmentView<'a> {
         }
         if self.cancel_grace_ms != 0u32 {
             ::buffa::types::put_uint32_field(12u32, self.cancel_grace_ms, buf);
+        }
+        if !self.run_id.is_empty() {
+            ::buffa::types::put_string_field(13u32, &self.run_id, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -3796,6 +3814,9 @@ impl<'__a> ::serde::Serialize for JobAssignmentView<'__a> {
                     "cancelGraceMs",
                     &::buffa::json_helpers::ProtoJson(&self.cancel_grace_ms),
                 )?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.run_id) {
+            __map.serialize_entry("runId", self.run_id)?;
         }
         __map.end()
     }
@@ -3987,6 +4008,13 @@ impl JobAssignmentOwnedView {
     #[must_use]
     pub fn cancel_grace_ms(&self) -> u32 {
         self.0.reborrow().cancel_grace_ms
+    }
+    /// ID of the run the job belongs to (`KILN_RUN_ID`).
+    ///
+    /// Field 13: `run_id`
+    #[must_use]
+    pub fn run_id(&self) -> &'_ str {
+        self.0.reborrow().run_id
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<JobAssignmentView<'static>>>
@@ -6013,6 +6041,10 @@ pub struct StepFinishedView<'a> {
     ///
     /// Field 4: `duration_ms`
     pub duration_ms: u64,
+    /// Why it was skipped or couldn't run. Empty otherwise.
+    ///
+    /// Field 5: `reason`
+    pub reason: &'a str,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for StepFinishedView<'a> {
@@ -6075,6 +6107,13 @@ impl<'a> ::buffa::MessageView<'a> for StepFinishedView<'a> {
                 )?;
                 view.duration_ms = ::buffa::types::decode_uint64(&mut cur)?;
             }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.reason = ::buffa::types::borrow_str(&mut cur)?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
                 let span_len = before_tag.len() - cur.len();
@@ -6101,6 +6140,7 @@ impl<'a> ::buffa::MessageView<'a> for StepFinishedView<'a> {
             outcome: self.outcome,
             exit_code: self.exit_code,
             duration_ms: self.duration_ms,
+            reason: self.reason.to_string(),
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -6127,6 +6167,9 @@ impl<'a> ::buffa::ViewEncode<'a> for StepFinishedView<'a> {
         if self.duration_ms != 0u64 {
             size += 1u64 + ::buffa::types::uint64_encoded_len(self.duration_ms) as u64;
         }
+        if !self.reason.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.reason) as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -6152,6 +6195,9 @@ impl<'a> ::buffa::ViewEncode<'a> for StepFinishedView<'a> {
         }
         if self.duration_ms != 0u64 {
             ::buffa::types::put_uint64_field(4u32, self.duration_ms, buf);
+        }
+        if !self.reason.is_empty() {
+            ::buffa::types::put_string_field(5u32, &self.reason, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -6194,6 +6240,9 @@ impl<'__a> ::serde::Serialize for StepFinishedView<'__a> {
                     "durationMs",
                     &::buffa::json_helpers::ProtoJson(&self.duration_ms),
                 )?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.reason) {
+            __map.serialize_entry("reason", self.reason)?;
         }
         __map.end()
     }
@@ -6313,6 +6362,13 @@ impl StepFinishedOwnedView {
     #[must_use]
     pub fn duration_ms(&self) -> u64 {
         self.0.reborrow().duration_ms
+    }
+    /// Why it was skipped or couldn't run. Empty otherwise.
+    ///
+    /// Field 5: `reason`
+    #[must_use]
+    pub fn reason(&self) -> &'_ str {
+        self.0.reborrow().reason
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<StepFinishedView<'static>>>

@@ -2313,6 +2313,16 @@ pub struct JobAssignment {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u32"
     )]
     pub cancel_grace_ms: u32,
+    /// ID of the run the job belongs to (`KILN_RUN_ID`).
+    ///
+    /// Field 13: `run_id`
+    #[serde(
+        rename = "runId",
+        alias = "run_id",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub run_id: ::buffa::alloc::string::String,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -2332,6 +2342,7 @@ impl ::core::fmt::Debug for JobAssignment {
             .field("default_image", &self.default_image)
             .field("job_token", &self.job_token)
             .field("cancel_grace_ms", &self.cancel_grace_ms)
+            .field("run_id", &self.run_id)
             .finish()
     }
 }
@@ -2422,6 +2433,9 @@ impl ::buffa::Message for JobAssignment {
                 += 1u64
                     + ::buffa::types::uint32_encoded_len(self.cancel_grace_ms) as u64;
         }
+        if !self.run_id.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.run_id) as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -2486,6 +2500,9 @@ impl ::buffa::Message for JobAssignment {
         }
         if self.cancel_grace_ms != 0u32 {
             ::buffa::types::put_uint32_field(12u32, self.cancel_grace_ms, buf);
+        }
+        if !self.run_id.is_empty() {
+            ::buffa::types::put_string_field(13u32, &self.run_id, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -2604,6 +2621,13 @@ impl ::buffa::Message for JobAssignment {
                 )?;
                 self.cancel_grace_ms = ::buffa::types::decode_uint32(buf)?;
             }
+            13u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.run_id, buf)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -2624,6 +2648,7 @@ impl ::buffa::Message for JobAssignment {
         self.default_image.clear();
         self.job_token.clear();
         self.cancel_grace_ms = 0u32;
+        self.run_id.clear();
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -3946,6 +3971,15 @@ pub struct StepFinished {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u64"
     )]
     pub duration_ms: u64,
+    /// Why it was skipped or couldn't run. Empty otherwise.
+    ///
+    /// Field 5: `reason`
+    #[serde(
+        rename = "reason",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub reason: ::buffa::alloc::string::String,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -3957,6 +3991,7 @@ impl ::core::fmt::Debug for StepFinished {
             .field("outcome", &self.outcome)
             .field("exit_code", &self.exit_code)
             .field("duration_ms", &self.duration_ms)
+            .field("reason", &self.reason)
             .finish()
     }
 }
@@ -4002,6 +4037,9 @@ impl ::buffa::Message for StepFinished {
         if self.duration_ms != 0u64 {
             size += 1u64 + ::buffa::types::uint64_encoded_len(self.duration_ms) as u64;
         }
+        if !self.reason.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.reason) as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -4026,6 +4064,9 @@ impl ::buffa::Message for StepFinished {
         }
         if self.duration_ms != 0u64 {
             ::buffa::types::put_uint64_field(4u32, self.duration_ms, buf);
+        }
+        if !self.reason.is_empty() {
+            ::buffa::types::put_string_field(5u32, &self.reason, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -4070,6 +4111,13 @@ impl ::buffa::Message for StepFinished {
                 )?;
                 self.duration_ms = ::buffa::types::decode_uint64(buf)?;
             }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.reason, buf)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -4082,6 +4130,7 @@ impl ::buffa::Message for StepFinished {
         self.outcome = ::buffa::EnumValue::from(0);
         self.exit_code = 0i32;
         self.duration_ms = 0u64;
+        self.reason.clear();
         self.__buffa_unknown_fields.clear();
     }
 }

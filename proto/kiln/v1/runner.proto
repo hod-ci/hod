@@ -158,6 +158,8 @@ message JobAssignment {
   string job_token = 11;
   // Milliseconds between SIGTERM and SIGKILL when the job is cancelled.
   uint32 cancel_grace_ms = 12;
+  // ID of the run the job belongs to (`KILN_RUN_ID`).
+  string run_id = 13;
 }
 
 // SourceRef is the commit to check out.
@@ -230,6 +232,8 @@ message StepFinished {
   int32 exit_code = 3;
   // How long it took, in milliseconds.
   uint64 duration_ms = 4;
+  // Why it was skipped or couldn't run. Empty otherwise.
+  string reason = 5;
 }
 
 // StepOutcome is how a step ended.
