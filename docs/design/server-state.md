@@ -18,8 +18,8 @@ What `kiln-server` keeps in Postgres ([ADR-0008](../adr/0008-postgres.md)), the 
 | Table | Key | Holds |
 |---|---|---|
 | `orgs` | `id` | `name` (unique) |
-| `projects` | `(org_id, id)` | `name` (unique per org), `repo_url`, `default_branch` |
-| `runs` | `(org_id, id)` | `project_id`, `number` (unique per project), `status`, `trigger`, `sha`, `ref`, `event` (protobuf), `pipeline_ir` (protobuf), `created_at`, `started_at`, `finished_at`, `version` |
+| `projects` | `(org_id, id)` | `name` (unique per org), `repo_url` (unique per org), `default_branch`, `next_run_number` |
+| `runs` | `(org_id, id)` | `project_id`, `number` (unique per project), `status`, `trigger`, `sha`, `ref`, `event` (protobuf), `pipeline_ir` (protobuf), `created_at`, `started_at`, `finished_at`, `cancelled_at`, `version` |
 | `jobs` | `(org_id, id)` | `run_id`, `name` (unique per run), `needs[]`, `runs_on[]`, `capabilities[]`, `status`, `result`, `reason`, `attempt`, `max_attempts`, `retry_running`, `runner_id`, `lease_seq`, `lease_expires_at`, `queued_at`, `started_at`, `finished_at`, `version` |
 | `steps` | `(org_id, job_id, attempt, idx)` | `name`, `outcome`, `exit_code`, `reason`, `started_at`, `duration_ms` |
 | `job_outputs` | `(org_id, job_id, blob_key)` | `size`, `sha256` |
@@ -56,7 +56,7 @@ Indexes beyond the keys:
 **Run**, derived from its jobs, never set directly:
 - `queued` while no job has started;
 - `running` once any job is `assigned` or later;
-- when every job is terminal: `succeeded` if all succeeded or were skipped, `cancelled` if the run was cancelled, otherwise `failed`.
+- when every job is terminal: `succeeded` if all succeeded or were skipped, `cancelled` if the run was cancelled (`cancelled_at` is set), otherwise `failed`.
 
 **Runner**:
 - `online` after `RegisterRunner`;
@@ -67,12 +67,15 @@ Indexes beyond the keys:
 
 Every transition is one transaction, and two servers racing on the same row can't both win.
 
-- **Plan a run** (Phase 3): insert the run and all its jobs as `pending`, then queue the jobs whose needs are empty. One transaction, so a run is never half-created.
-- **Advance a run** (the scheduler loop, Phase 3):
-  - when a job reaches a terminal state, decide each `pending` job whose needs are now all terminal: queue it, or skip it;
+- **Plan a run** (Phase 3): take the run's number from its project (`UPDATE projects SET next_run_number = next_run_number + 1`, which also serializes concurrent triggers), insert the run and all its jobs as `pending`, then advance it. One transaction, so a run is never half-created. Projects are found by repository URL, and created on the first trigger.
+- **Advance a run** (`kiln-server/src/scheduler.rs`, Phase 3):
+  - lock the run's row (`SELECT … FOR UPDATE`), so changes to one run's jobs are decided one at a time;
+  - decide each `pending` job whose needs are all terminal with `kiln_pipeline::decide_job`, the rules `kiln run` uses: queue it, skip it, or fail it (an `if:` that doesn't evaluate). Repeat until nothing changes, so skips cascade;
+  - in a cancelled run, cancel `pending` and `queued` jobs instead;
   - recompute the run's status.
 
-  It runs in the same transaction as the job's completion, so no event is missed.
+  There is no background loop: advancing runs in the same transaction as whatever changed a job (planning, cancelling, a job's completion), so no change is missed.
+- **Cancel a run** (Phase 3): set `cancelled_at`, then advance. `assigned` and `running` jobs are left to their runners, which Phase 4 tells to stop.
 - **Dispatch** (`Sync`, Phase 4), in one statement:
   ```sql
   UPDATE jobs SET status = 'assigned', runner_id = $runner, lease_seq = lease_seq + 1,
@@ -99,3 +102,7 @@ Every transition is one transaction, and two servers racing on the same row can'
 - Fair dispatch between projects (today: oldest queued job first).
 - Row-level security as a second guard for `org_id`.
 - Partitioning `steps` and `jobs` by time, if they grow large.
+- Fetching pipelines (Phase 3 shells out to `git`; `kiln-server/src/git.rs`):
+  - only public repositories: credentials arrive with the forge integrations (milestone 2), and URLs with credentials in them are refused;
+  - `https` URLs can still reach hosts on the server's own network. That is acceptable while only the admin can trigger runs; later, forge webhooks name the repository, and admins can restrict hosts;
+  - the server doesn't check that the commit is on the ref it is run for.

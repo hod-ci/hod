@@ -37,15 +37,17 @@ Order: the shortest path to Kiln running its own pipeline on its own server come
 **Demo:** `docker compose up` starts Kiln and Postgres; the server creates its org, answers `/readyz`, and stores and serves a blob through a signed URL. Done 2026-11-19: `compose.yaml`, and `crates/kiln-server/tests/server.rs` for blobs.
 
 ## Phase 3: Trigger and plan
-- [ ] Design the public API (`proto/kiln/v1/api.proto`): `TriggerRun`, `GetRun`, `ListRuns`, `CancelRun`, and `GetLogs` (a job's log from a byte offset, polled by `kiln logs -f`; streaming comes in phase 6).
-- [ ] The server fetches `.kiln/pipeline.yaml` at the commit with a shallow `git fetch`, compiles it in `spawn_blocking`, and stores the Run with its IR snapshot and its Jobs.
-- [ ] Scheduler loop:
-  - [ ] queues jobs whose `needs` are done;
-  - [ ] evaluates job-level `if:`;
-  - [ ] derives the Run's status from its Jobs.
-- [ ] `kiln trigger --repo URL --sha SHA` (with the admin token).
+- [x] Design the public API (`proto/kiln/v1/api.proto`): `TriggerRun`, `GetRun`, `ListRuns`, `CancelRun`, and `GetLogs` (a job's log from a byte offset, polled by `kiln logs -f`; streaming comes in phase 6).
+- [x] The server fetches `.kiln/pipeline.yaml` at the commit with a shallow `git fetch`, compiles it in `spawn_blocking`, and stores the Run with its IR snapshot and its Jobs.
+- [x] Scheduler (no background loop: it runs inside every transaction that changes a job, server-state.md §4):
+  - [x] queues jobs whose `needs` are done;
+  - [x] evaluates job-level `if:`;
+  - [x] derives the Run's status from its Jobs.
+- [x] `kiln trigger --repo URL --sha SHA` (with the admin token).
 
-**Demo:** `kiln trigger` creates a run whose first jobs wait in the queue.
+Decisions made along the way: a new `manual` event type, always allowed for now (`on.manual` and inputs come with scheduling.md); the project is created on the first trigger for a repository URL; the ref defaults to the remote's default branch; the server shells out to `git`, fenced in by `GIT_ALLOW_PROTOCOL` and `KILN_GIT_PROTOCOLS`.
+
+**Demo:** `kiln trigger` creates a run whose first jobs wait in the queue. Done 2026-11-19: `crates/kiln/tests/trigger.rs` triggers Kiln's own pipeline (`celcheck` and `protos` queued, the rest pending); `crates/kiln-server/tests/scheduler.rs` drives runs to their end.
 
 ## Phase 4: Runners run jobs, and you can watch them
 The fastest path to Kiln running its own pipeline on its own server, including the minimum needed to watch and stop a run.

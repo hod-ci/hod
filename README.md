@@ -24,9 +24,14 @@ The server keeps its state in Postgres ([ADR-0008](docs/adr/0008-postgres.md)). 
 cp .env.example .env          # set KILN_ADMIN_TOKEN (openssl rand -hex 32)
 docker compose up --build     # Kiln and Postgres
 curl localhost:8080/readyz    # ok
+
+export KILN_TOKEN=<the admin token>
+kiln trigger --repo https://github.com/acme/app --sha <full SHA> [--ref main]
 ```
 
-The server is configured with environment variables or a TOML file (`kiln-server --config FILE`): `DATABASE_URL` (required), `KILN_ADMIN_TOKEN` (required, 32+ characters), `KILN_LISTEN` (`0.0.0.0:8080`), `KILN_PUBLIC_URL`, `KILN_STORAGE` (`file:///var/lib/kiln/blobs` or `s3://bucket/prefix`) and `KILN_ORG` (`default`). `RUST_LOG` sets the log level and `KILN_LOG_FORMAT=json` logs JSON. It runs jobs once the runner arrives (docs/design/walking-skeleton.md).
+`kiln trigger` asks the server for a manual run: it fetches `.kiln/pipeline.yaml` at that commit, compiles it, and stores the run with its jobs. Jobs with nothing to wait for are queued; the rest wait for the jobs they need. `KILN_SERVER` (default `http://localhost:8080`) points the CLI elsewhere. The project is created on the first trigger for a repository URL, and the ref defaults to the repository's default branch.
+
+The server is configured with environment variables or a TOML file (`kiln-server --config FILE`): `DATABASE_URL` (required), `KILN_ADMIN_TOKEN` (required, 32+ characters), `KILN_LISTEN` (`0.0.0.0:8080`), `KILN_PUBLIC_URL`, `KILN_STORAGE` (`file:///var/lib/kiln/blobs` or `s3://bucket/prefix`), `KILN_ORG` (`default`) and `KILN_GIT_PROTOCOLS` (URL schemes it may fetch repositories with: `https`; `http` and `file` only for trusted setups and tests). `RUST_LOG` sets the log level and `KILN_LOG_FORMAT=json` logs JSON. It runs jobs once the runner arrives (docs/design/walking-skeleton.md).
 
 ## Use
 
@@ -40,11 +45,12 @@ kiln validate                                   # report every problem with file
 kiln plan                                       # push to the current branch
 kiln plan --event pull_request --base master    # changed files from git diff master...HEAD
 kiln plan --event tag --ref v1.2.0
+kiln plan --event manual --ref main            # as kiln trigger would run it
 kiln plan --event-file event.json               # a kiln.v1.Event in proto JSON
 kiln compile                                    # the compiled IR as JSON
 ```
 
-v0 supports `on` (push, pull_request), `vars`, and jobs with `needs`, `runs-on`, `image`, `env`, `if` and steps (`run`, `dir`, `env`, `if`, `cache.inputs`, `outputs`). Other keys from the design are rejected with "not supported in v0 yet".
+v0 supports `on` (push, pull_request; manual runs from `kiln trigger` are always allowed), `vars`, and jobs with `needs`, `runs-on`, `image`, `env`, `if` and steps (`run`, `dir`, `env`, `if`, `cache.inputs`, `outputs`). Other keys from the design are rejected with "not supported in v0 yet".
 
 `kiln run` needs Docker. Each job runs in a fresh container with a copy of your working tree (uncommitted changes included, ignored files left out); only declared `outputs` pass between jobs, and steps with `cache.inputs` are skipped when nothing they depend on changed. Logs are kept in `~/.cache/kiln/runs/`. Kiln builds itself this way: `kiln run` in this repository runs `.kiln/pipeline.yaml` (buf lint, the CEL checker module, rustfmt, clippy, tests and a release build) in about four minutes. The rules are in [docs/design/execution.md](docs/design/execution.md). If containers can't reach the internet on Docker's default network, try `--network host`.
 
