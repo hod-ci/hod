@@ -1,49 +1,16 @@
 //! kiln-server over HTTP, against a test database (kiln_store::testing).
 //! Skipped when no Postgres is available.
 
-use std::sync::Arc;
 use std::time::Duration;
 
 use axum::http::Method;
 use kiln_server::blobs::Blobs;
-use kiln_server::{App, Config};
+use kiln_server::testing::{TEST_TOKEN, TestServer};
 
-const TOKEN: &str = "test-admin-token-0123456789abcdef";
+const TOKEN: &str = TEST_TOKEN;
 
-/// A running server on a random port, and its base URL.
-struct Running {
-    url: String,
-    app: Arc<App>,
-    _blobs: TempDir,
-    _shutdown: tokio::sync::oneshot::Sender<()>,
-}
-
-async fn start() -> Option<Running> {
-    let store = kiln_store::testing::database().await?;
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let blobs = TempDir::new(&format!("blobs-{}", addr.port()));
-    let storage = format!("file://{}", blobs.0.display());
-    let config = Config::load(None, |k| match k {
-        "KILN_STORAGE" => Some(storage.clone()),
-        "DATABASE_URL" => Some("unused: the test passes its own store".into()),
-        "KILN_ADMIN_TOKEN" => Some(TOKEN.into()),
-        "KILN_LISTEN" => Some(addr.to_string()),
-        "KILN_ORG" => Some("acme".into()),
-        _ => None,
-    })
-    .unwrap();
-    let app = Arc::new(App::new(store, &config).await.unwrap());
-    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
-    tokio::spawn(kiln_server::serve(app.clone(), listener, async {
-        let _ = rx.await;
-    }));
-    Some(Running {
-        url: format!("http://{addr}"),
-        app,
-        _blobs: blobs,
-        _shutdown: tx,
-    })
+async fn start() -> Option<TestServer> {
+    TestServer::start().await
 }
 
 #[tokio::test]
@@ -80,24 +47,6 @@ async fn server_info_needs_the_admin_token() {
     let body = ok.text().await.unwrap();
     assert!(body.contains("\"org\":\"acme\""), "{body}");
     assert!(body.contains("\"version\":"), "{body}");
-}
-
-/// A directory removed when dropped.
-struct TempDir(std::path::PathBuf);
-
-impl TempDir {
-    fn new(name: &str) -> TempDir {
-        let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        TempDir(dir)
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
 }
 
 #[tokio::test]

@@ -13,6 +13,7 @@ use kiln_store::{OrgId, Store};
 use tokio::net::TcpListener;
 use tower_http::trace::TraceLayer;
 
+mod api;
 pub mod auth;
 pub mod blobs;
 pub mod config;
@@ -78,7 +79,9 @@ pub type Error = Box<dyn std::error::Error + Send + Sync>;
 /// The HTTP routes: health checks, blobs, then Connect services for
 /// everything else.
 pub fn router(app: Arc<App>) -> Router {
-    let connect = connectrpc::Router::new().add_service(Arc::new(service::Server(app.clone())));
+    let connect = connectrpc::Router::new()
+        .add_service(Arc::new(service::Server(app.clone())))
+        .add_service(Arc::new(api::Runs(app.clone())));
     Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .route("/readyz", get(ready))

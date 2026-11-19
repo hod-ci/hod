@@ -78,3 +78,59 @@ impl Drop for GitRepo {
         let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
+
+/// A server on a random local port with a fresh test database
+/// (`kiln_store::testing::database`), blob storage in a temporary directory,
+/// org `acme`, admin token [`TEST_TOKEN`] and `file://` repositories
+/// allowed. Stops when dropped.
+pub struct TestServer {
+    /// Base URL, `http://127.0.0.1:<port>`.
+    pub url: String,
+    /// The server's state.
+    pub app: std::sync::Arc<crate::App>,
+    blobs: PathBuf,
+    _shutdown: tokio::sync::oneshot::Sender<()>,
+}
+
+/// The admin token of a [`TestServer`].
+pub const TEST_TOKEN: &str = "test-admin-token-0123456789abcdef";
+
+impl TestServer {
+    /// Starts a server, or returns `None` when no Postgres is available (see
+    /// `kiln_store::testing::database`).
+    pub async fn start() -> Option<TestServer> {
+        let store = kiln_store::testing::database().await?;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let blobs = std::env::temp_dir().join(format!("kiln-test-blobs-{}", Uuid::now_v7()));
+        std::fs::create_dir_all(&blobs).unwrap();
+        let storage = format!("file://{}", blobs.display());
+        let config = crate::Config::load(None, |k| match k {
+            "KILN_STORAGE" => Some(storage.clone()),
+            "DATABASE_URL" => Some("unused: the test passes its own store".into()),
+            "KILN_ADMIN_TOKEN" => Some(TEST_TOKEN.into()),
+            "KILN_LISTEN" => Some(addr.to_string()),
+            "KILN_ORG" => Some("acme".into()),
+            "KILN_GIT_PROTOCOLS" => Some("file".into()),
+            _ => None,
+        })
+        .unwrap();
+        let app = std::sync::Arc::new(crate::App::new(store, &config).await.unwrap());
+        let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+        tokio::spawn(crate::serve(app.clone(), listener, async {
+            let _ = rx.await;
+        }));
+        Some(TestServer {
+            url: format!("http://{addr}"),
+            app,
+            blobs,
+            _shutdown: tx,
+        })
+    }
+}
+
+impl Drop for TestServer {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.blobs);
+    }
+}

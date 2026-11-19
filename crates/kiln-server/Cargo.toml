@@ -35,6 +35,8 @@ url.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+connectrpc = { workspace = true, features = ["client"] }
+kiln-proto = { workspace = true, features = ["client"] }
 reqwest.workspace = true
 
 [lints]
