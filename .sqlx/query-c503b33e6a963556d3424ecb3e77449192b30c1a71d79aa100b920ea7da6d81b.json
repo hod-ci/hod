@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE runs SET status = $3,\n                   started_at = CASE WHEN $4 THEN coalesce(started_at, now()) ELSE started_at END,\n                   finished_at = CASE WHEN $5 THEN coalesce(finished_at, now()) ELSE NULL END,\n                   version = version + 1\n               WHERE org_id = $1 AND id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Bool",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c503b33e6a963556d3424ecb3e77449192b30c1a71d79aa100b920ea7da6d81b"
+}
