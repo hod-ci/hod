@@ -14,6 +14,7 @@ use tokio::net::TcpListener;
 use tower_http::trace::TraceLayer;
 
 pub mod auth;
+pub mod blobs;
 pub mod config;
 mod service;
 
@@ -35,6 +36,8 @@ pub struct App {
     pub org_name: String,
     /// Admin token check.
     pub admin: auth::AdminAuth,
+    /// Blob storage (ADR-0009).
+    pub blobs: blobs::Blobs,
 }
 
 impl App {
@@ -51,11 +54,13 @@ impl App {
         store.migrate().await?;
         let org = store.ensure_org(&config.org).await?;
         tracing::info!(org = %config.org, org_id = %org, "org ready");
+        let blobs = blobs::Blobs::open(&config.storage, &config.public_url, &store).await?;
         Ok(App {
             store,
             org,
             org_name: config.org.clone(),
             admin: auth::AdminAuth::new(&config.admin_token),
+            blobs,
         })
     }
 }
@@ -63,12 +68,14 @@ impl App {
 /// A startup error.
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 
-/// The HTTP routes: health checks, then Connect services for everything else.
+/// The HTTP routes: health checks, blobs, then Connect services for
+/// everything else.
 pub fn router(app: Arc<App>) -> Router {
     let connect = connectrpc::Router::new().add_service(Arc::new(service::Server(app.clone())));
     Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .route("/readyz", get(ready))
+        .route("/blobs/{*key}", get(blobs::get).put(blobs::put))
         .with_state(app)
         .fallback_service(connect.into_axum_service())
         // Only the method and path are logged: query strings carry blob URL
