@@ -23,15 +23,20 @@ The server keeps its state in Postgres ([ADR-0008](docs/adr/0008-postgres.md)). 
 ## Run the server
 
 ```
-cp .env.example .env          # set KILN_ADMIN_TOKEN (openssl rand -hex 32)
-docker compose up --build     # Kiln and Postgres
+cp .env.example .env          # set KILN_ADMIN_TOKEN and KILN_RUNNER_TOKEN (openssl rand -hex 32)
+docker compose up --build     # Kiln, a runner and Postgres
 curl localhost:8080/readyz    # ok
 
 export KILN_TOKEN=<the admin token>
 kiln trigger --repo https://github.com/acme/app --sha <full SHA> [--ref main]
+kiln runs                     # recent runs
+kiln logs app#1 -f            # follow a run's job logs until it ends
+kiln cancel app#1
 ```
 
 `kiln trigger` asks the server for a manual run: it fetches `.kiln/pipeline.yaml` at that commit, compiles it, and stores the run with its jobs. Jobs with nothing to wait for are queued; the rest wait for the jobs they need. `KILN_SERVER` (default `http://localhost:8080`) points the CLI elsewhere.
+
+**Runners** run the jobs. The compose runner starts job containers on this machine's Docker through its socket, and keeps workspaces in `/var/lib/kiln-runner`. More runners can run anywhere that reaches the server: `KILN_RUNNER_TOKEN=<token> kiln runner --server http://ci.example.com:8080` (`--labels`, `--slots`, `--network host`; see `kiln runner --help`). A runner calls the server and needs no open port. A job a runner loses (it crashes, or loses the network) goes back to the queue once its lease expires (about a minute), up to three attempts.
 
 The CLI uses the server's REST API, which scripts can call too ([docs/design/rest-api.md](docs/design/rest-api.md); the OpenAPI document is in `api/openapi.json` and at `/api/v1/openapi.json`):
 
@@ -41,7 +46,7 @@ curl -H "Authorization: Bearer $KILN_TOKEN" localhost:8080/api/v1/orgs/default/p
 curl -X POST -H "Authorization: Bearer $KILN_TOKEN" localhost:8080/api/v1/orgs/default/projects/app/runs/1/cancel
 ``` The project is created on the first trigger for a repository URL, and the ref defaults to the repository's default branch.
 
-The server is configured with environment variables or a TOML file (`kiln-server --config FILE`): `DATABASE_URL` (required), `KILN_ADMIN_TOKEN` (required, 32+ characters), `KILN_LISTEN` (`0.0.0.0:8080`), `KILN_PUBLIC_URL`, `KILN_STORAGE` (`file:///var/lib/kiln/blobs` or `s3://bucket/prefix`), `KILN_ORG` (`default`) and `KILN_GIT_PROTOCOLS` (URL schemes it may fetch repositories with: `https`; `http` and `file` only for trusted setups and tests). `RUST_LOG` sets the log level and `KILN_LOG_FORMAT=json` logs JSON. It runs jobs once the runner arrives (docs/design/walking-skeleton.md).
+The server is configured with environment variables or a TOML file (`kiln-server --config FILE`): `DATABASE_URL` (required), `KILN_ADMIN_TOKEN` (required, 32+ characters), `KILN_RUNNER_TOKEN` (32+ characters; runners register with it), `KILN_LISTEN` (`0.0.0.0:8080`), `KILN_PUBLIC_URL`, `KILN_STORAGE` (`file:///var/lib/kiln/blobs` or `s3://bucket/prefix`), `KILN_ORG` (`default`) and `KILN_GIT_PROTOCOLS` (URL schemes it may fetch repositories with: `https`; `http` and `file` only for trusted setups and tests). `RUST_LOG` sets the log level and `KILN_LOG_FORMAT=json` logs JSON.
 
 ## Use
 

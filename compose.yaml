@@ -1,11 +1,12 @@
-# Quick start (ADR-0008): Kiln and Postgres on one machine.
+# Quick start (ADR-0008): Kiln, a runner and Postgres on one machine.
 #
-#   cp .env.example .env     # then set KILN_ADMIN_TOKEN
+#   cp .env.example .env     # then set KILN_ADMIN_TOKEN and KILN_RUNNER_TOKEN
 #   docker compose up --build
 #   curl http://localhost:8080/readyz
 #
 # Postgres data and Kiln's blobs live in named volumes. For production, point
-# DATABASE_URL at managed Postgres and KILN_STORAGE at S3 instead.
+# DATABASE_URL at managed Postgres and KILN_STORAGE at S3 instead, and run
+# runners on other machines.
 services:
   postgres:
     image: postgres:18
@@ -31,12 +32,34 @@ services:
     environment:
       DATABASE_URL: postgres://kiln:kiln@postgres:5432/kiln
       KILN_ADMIN_TOKEN: ${KILN_ADMIN_TOKEN:?set KILN_ADMIN_TOKEN in .env (at least 32 characters)}
-      KILN_PUBLIC_URL: ${KILN_PUBLIC_URL:-http://localhost:${KILN_PORT:-8080}}
+      KILN_RUNNER_TOKEN: ${KILN_RUNNER_TOKEN:?set KILN_RUNNER_TOKEN in .env (at least 32 characters)}
+      # Runners download and upload blobs at URLs the server signs with this
+      # base, so it must be reachable from runners: here, the runner below.
+      KILN_PUBLIC_URL: ${KILN_PUBLIC_URL:-http://kiln-server:8080}
       KILN_STORAGE: file:///var/lib/kiln/blobs
     ports:
       - "127.0.0.1:${KILN_PORT:-8080}:8080"
     volumes:
       - kiln:/var/lib/kiln
+
+  kiln-runner:
+    image: kiln:dev
+    depends_on:
+      - kiln-server
+    entrypoint: ["kiln", "runner"]
+    command: ["--server", "http://kiln-server:8080", "--work-dir", "/var/lib/kiln-runner"]
+    # The runner starts job containers on this machine's Docker, through its
+    # socket. Access to the socket is root on the host anyway.
+    user: root
+    environment:
+      KILN_RUNNER_TOKEN: ${KILN_RUNNER_TOKEN:?set KILN_RUNNER_TOKEN in .env (at least 32 characters)}
+      # host where Docker's default bridge network can't reach the internet.
+      KILN_DOCKER_NETWORK: ${KILN_DOCKER_NETWORK:-}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      # The host's Docker mounts job workspaces into job containers, so they
+      # must be at the same path on the host as in this container.
+      - /var/lib/kiln-runner:/var/lib/kiln-runner
 
 volumes:
   postgres:

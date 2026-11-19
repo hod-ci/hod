@@ -1,5 +1,7 @@
-# kiln-server and the kiln CLI (ADR-0007, ADR-0008). Build: docker build -t kiln .
-# The quick start (compose.yaml) builds and runs it next to Postgres.
+# kiln-server, the kiln CLI and the runner (ADR-0007, ADR-0008).
+# Build: docker build -t kiln .
+# The quick start (compose.yaml) runs it as the server and as a runner, next
+# to Postgres.
 
 # The CEL checker module (ADR-0002): Go is a build tool only.
 FROM golang:1.27 AS celcheck
@@ -28,6 +30,9 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --system --uid 10001 --create-home --home-dir /var/lib/kiln kiln
 COPY --from=build /usr/local/bin/kiln-server /usr/local/bin/kiln /usr/local/bin/
+# The runner starts job containers with the docker CLI, on the host's Docker
+# through its socket (compose.yaml).
+COPY --from=docker:29.9.2-cli /usr/local/bin/docker /usr/local/bin/docker
 # Never root: blobs and state live in /var/lib/kiln, owned by kiln.
 USER kiln
 WORKDIR /var/lib/kiln
