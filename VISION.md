@@ -76,4 +76,4 @@ Hosted options (GitHub Actions, CircleCI, Buildkite) fixed parts of this. They a
 | Name | Kiln, Relay, Anvil, Foreman, … | Kiln, used in code from 2026-11-18; rename before v0.1 if at all |
 | License | Apache-2.0 / BSD-3-Clause / AGPL-3.0 + commercial | Deferred; repo stays private until decided |
 | Wedge user | GHA leavers / Jenkins refugees | GHA leavers |
-| First forge integration | GitHub / Gitea / GitLab | GitHub, with Gitea for local dev |
+| First forge integration | GitHub / Forgejo / GitLab | Forgejo first, for the dev environment and offline tests; GitHub right after |

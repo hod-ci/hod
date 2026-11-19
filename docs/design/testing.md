@@ -28,8 +28,8 @@ Kiln is early, and its output will change: the pipeline format, diagnostics and 
 | Unit and crate tests | Pure Rust, no services | Today |
 | Local services | Docker (engine and executors), a throwaway Postgres container (`kiln-test-postgres`) | Today |
 | Mock servers | A fake forge per adapter (`wiremock`) serving recorded webhook payloads and status and token endpoints, from fixtures in `tests/fixtures/forges/<forge>/` | With the first forge adapter |
-| A real local forge | Gitea or Forgejo in a throwaway container, for end-to-end runs: push, webhook, run, commit status | With the dev environment |
-| Real hosted forges | GitHub, GitLab.com, Bitbucket test accounts; needs secrets, so it runs on the default branch or nightly, never for fork pull requests | Later |
+| A real local forge | Forgejo in a throwaway container, for end-to-end runs: push, webhook, run, commit status | With the dev environment |
+| Real hosted forges | GitHub, GitLab.com, Bitbucket and Codeberg (Forgejo) test accounts; needs secrets, so it runs on the default branch or nightly, never for fork pull requests | Later |
 | Ecosystem | Real repositories' CI ported to Kiln pipelines: `kiln plan` snapshotted, some run end to end | Later; doubles as a check of the pipeline format |
 
 ## 4. Not yet

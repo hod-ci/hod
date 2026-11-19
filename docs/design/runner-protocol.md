@@ -46,13 +46,15 @@ The runner sends its full state: runner ID, free slots, and every job it is runn
 - A busy runner with no free slots syncs at the heartbeat interval instead: 15 s by default, chosen by the server.
 
 **Waking held calls.**
-- When a job is queued, the server sends `NOTIFY` on the pool's channel.
-- A server holding calls for that pool rechecks only those runners whose labels match the job.
-- Every server holds calls only for the runners connected to it, so one `LISTEN` per server per pool is enough. This is GitLab's long-polling design, with Postgres in place of Redis.
+- When a job is queued, the server sends `NOTIFY` on the org's channel (one channel per pool later, once pools are declared in the org config repo).
+- A server holding calls for that org rechecks only those runners whose labels match the job.
+- Every server holds calls only for the runners connected to it, so one `LISTEN` per server per channel is enough. This is GitLab's long-polling design, with Postgres in place of Redis.
 
 **Dispatch** is one transaction:
-- pick the oldest queued job of the runner's org and pool whose `runs-on` labels and required capabilities the runner has, using `SELECT … FOR UPDATE SKIP LOCKED`;
+- pick the oldest queued job of the runner's org whose `runs-on` labels and required capabilities the runner has, using `SELECT … FOR UPDATE SKIP LOCKED`;
 - move it to `assigned` with a lease.
+
+Jobs don't name a pool. A pool is runner-side configuration (executor, default image, registration tokens); jobs reach it through the labels its runners carry, and untrusted work is routed by labels such as `untrusted`.
 
 Several servers can dispatch at once. Fairness between projects (so one busy project can't starve the rest) is a server policy and doesn't affect the protocol.
 
@@ -106,7 +108,8 @@ Later: secrets (sent encrypted to the runner's key pair), and the job payload si
 ## 6. Events and logs: `PushJobEvents`
 
 - The runner buffers the job's events and sends them in batches every 500 ms or 64 KB, whichever comes first. The server can change the interval in the reply.
-- Every event in a job has a **sequence number**. Log chunks also carry the step index, or the setup log flag for image pulls and checkout, plus the byte offset in that log.
+- Every event in a job has a **sequence number**. Log chunks also carry the step index, or the setup log flag for image pulls and checkout, plus their byte offset in the **job's log**.
+- A job has one log: the setup log, then each step's log, as one byte stream. The server records where each step starts, so a step's log is a range of the job's log (GitLab's job trace with sections).
 - The server stores events in order and ignores sequence numbers it already has, so a retried batch is harmless. The reply says the last sequence number stored.
 - Event kinds:
   - step started;

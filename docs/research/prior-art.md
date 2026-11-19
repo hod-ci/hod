@@ -186,7 +186,7 @@ Research for Kiln's architecture. Each project below was shallow-cloned and read
 
 | Topic | What the field does | Kiln decision |
 |---|---|---|
-| **Dispatch** | Pull everywhere; long poll (GitLab, GitHub), streaming ping with fallback (Buildkite), single sync endpoint (Semaphore) | **Semaphore-style sync** (agent reports state, server returns action) carried over a ConnectRPC stream, falling back to polling as Buildkite does |
+| **Dispatch** | Pull everywhere; long poll (GitLab, GitHub), streaming ping with fallback (Buildkite), single sync endpoint (Semaphore) | **Semaphore-style sync** (agent reports state, server returns action). Since decided: unary long polls, no stream (runner-protocol.md) |
 | **Leases** | `Extend` (Woodpecker), heartbeats (Buildkite), stuck-item watcher (Semaphore) | Job lease + heartbeat + a **watcher with a recovery counter**, then a final `lost` state |
 | **State** | Database state machines (Semaphore, Concourse); in-memory state is the failure mode (Jenkins, Woodpecker) | Postgres rows for each state change, worked by state-transition loops; no in-memory queue |
 | **Multiple servers** | Postgres advisory locks (Concourse); leader election (Kubernetes systems) | **Advisory locks** for background loops, `SKIP LOCKED` for dispatch |
@@ -201,7 +201,7 @@ Research for Kiln's architecture. Each project below was shallow-cloned and read
 | **Concurrency control** | Mutexes and semaphores across runs (Argo) | `concurrency:` groups, for example one prod deploy at a time |
 | **Garbage collection** | One collector per resource type (Concourse) | GC loops for logs, artifacts, cache and runners, with retention policies |
 | **AI / MCP** | Semaphore MCP server; Dagger LLM agents | MCP is table stakes. Differentiate with **grounded triage** (cited evidence, confidence, fix verified in a sandbox) and **local models** |
-| **Ease of self-hosting** | Semaphore: ~30 services plus RabbitMQ, Redis, Keycloak | **One binary + SQLite → Postgres + S3**. Our biggest operational advantage |
+| **Ease of self-hosting** | Semaphore: ~30 services plus RabbitMQ, Redis, Keycloak | **One binary + SQLite → Postgres + S3**. Since decided: Postgres only, run with Compose (ADR-0008) |
 
 ## Proposed changes to `ARCHITECTURE.md`
 

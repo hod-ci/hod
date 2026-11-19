@@ -21,7 +21,7 @@ What `kiln-server` keeps in Postgres ([ADR-0008](../adr/0008-postgres.md)), the 
 | `projects` | `(org_id, id)` | `name` (unique per org), `repo_url` (unique per org), `default_branch`, `next_run_number` |
 | `runs` | `(org_id, id)` | `project_id`, `number` (unique per project), `status`, `trigger`, `sha`, `ref`, `event` (protobuf), `pipeline_ir` (protobuf), `created_at`, `started_at`, `finished_at`, `cancelled_at`, `version` |
 | `jobs` | `(org_id, id)` | `run_id`, `name` (unique per run), `needs[]`, `runs_on[]`, `capabilities[]`, `status`, `result`, `reason`, `attempt`, `max_attempts`, `retry_running`, `runner_id`, `lease_seq`, `lease_expires_at`, `queued_at`, `started_at`, `finished_at`, `version` |
-| `steps` | `(org_id, job_id, attempt, idx)` | `name`, `outcome`, `exit_code`, `reason`, `started_at`, `duration_ms` |
+| `steps` | `(org_id, job_id, attempt, idx)` | `name`, `outcome`, `exit_code`, `reason`, `started_at`, `duration_ms`, `log_offset` (where the step starts in the job's log, Phase 4) |
 | `job_outputs` | `(org_id, job_id, blob_key)` | `size`, `sha256` |
 | `runners` | `(org_id, id)` | `pool`, `name`, `labels[]`, `capabilities[]`, `os`, `arch`, `version`, `slots`, `ephemeral`, `status`, `credential_hash`, `credential_expires_at`, `last_seen_at` |
 | `registration_tokens` | `(org_id, id)` | `pool`, `token_hash` (unique), `one_time`, `expires_at`, `used_at` |

@@ -42,7 +42,7 @@ One Rust binary. Every subsystem runs in-process so a single node works with no 
 - **API.** REST and JSON for the CLI, UI and scripts ([docs/design/rest-api.md](docs/design/rest-api.md)), with an OpenAPI document generated from the code. ConnectRPC for runners (protobuf, unary). Server-Sent Events for live UI updates.
 - **Engine.** Turns a trigger into a Run, plans Jobs from the pipeline IR, schedules them onto runners, and drives the state machine. All state transitions are transactional writes to the database. The database is the source of truth and there is no in-memory-only state.
 - **Log hub.** Receives log chunks from runners, fans them out to live viewers, and flushes them to object storage.
-- **Forge adapters.** GitHub first (GitHub App), Gitea second, GitLab later. They handle webhooks in, commit statuses and checks out, and short-lived clone tokens.
+- **Forge adapters.** Forgejo first (the dev forge, testable offline: [docs/design/testing.md](docs/design/testing.md)), GitHub (GitHub App) next, then GitLab and Bitbucket, all behind one adapter interface. They handle webhooks in, commit statuses and checks out, and short-lived clone tokens.
 - **Cache index.** Maps step cache keys to stored outputs.
 - **AI layer.** Failure triage, migration and an MCP server. It is optional and has no effect on correctness when disabled.
 
@@ -106,13 +106,13 @@ Each Run stores a **snapshot of the pipeline IR** it executed, so reruns and aud
  pending ─► queued ─► assigned ─► running ─► succeeded
    │  (deps     │  (runner   │  (runner  ├─► failed
    │   met)     │   leased)  │   ack)    ├─► cancelled
-   │            │            │           └─► timed_out
+   │            │            │           └─► lost (lease expired, no retry left)
    │            ◄── lease expires / runner lost (attempt++) ──┘
    └─► skipped (dependency failed or condition false)
 ```
 
 Rules:
-- Only the engine changes state, and every transition is a single DB transaction with an optimistic version check.
+- Only the engine changes state, and every transition is a single DB transaction (details: [docs/design/server-state.md](docs/design/server-state.md)).
 - Runners hold a **lease** on a job and renew it with heartbeats. An expired lease requeues the job up to `max_attempts`.
 - A Run's status is derived from its Jobs and is never set directly.
 
@@ -239,7 +239,7 @@ crates/
   kiln-executor/       # where steps run: docker, host (k8s, microvm later)
   kiln-logs/           # log hub, segment storage
   kiln-cache/
-  kiln-forge/          # github, gitea
+  kiln-forge/          # forgejo, github, gitlab, bitbucket
   kiln-ai/
 celcheck/              # Go: cel-go's checker, compiled to celcheck.wasm (ADR-0002)
 proto/                 # kiln/v1 IR, event and runner protocol (buf.yaml, buf.gen.yaml at repo root)
@@ -255,10 +255,10 @@ docs/
 
 ## Milestones
 
-1. **Walking skeleton:** manual trigger through the API (`kiln trigger`: repo URL + SHA) → the server fetches the pipeline with git, compiles it and creates a Run → `kiln runner` executes container steps → `kiln logs -f` follows live logs. One org, one admin token, Postgres via Compose and local disk only. No web UI. Phases: [docs/design/walking-skeleton.md](docs/design/walking-skeleton.md).
-2. **Dogfood (v0.1):** Kiln builds itself on its own server. Adds the GitHub App (webhooks, commit statuses). `kiln run` already builds Kiln locally (2026-11-19).
-3. **Differentiators:** step caching, AI failure triage, first-party setup and auth components in `kiln-components`.
-4. **Production (v0.5):** Postgres, S3, auth/RBAC, OIDC secrets, multiple servers.
+1. **Walking skeleton:** Kiln builds itself on its own server on every push to a local Forgejo: the server fetches and compiles the pipeline, `kiln runner` executes it, `kiln logs -f` follows it, the commit gets a status, and the server's step cache skips unchanged steps. One org, one admin token, Postgres via Compose and local disk only. No web UI. Phases: [docs/design/walking-skeleton.md](docs/design/walking-skeleton.md).
+2. **v0.1:** the GitHub App, hardening (fault tests, expiring credentials, job tokens) and the durable log hub, and `kiln` in early users' hands. `kiln run` already builds Kiln locally (2026-11-19).
+3. **Differentiators:** AI failure triage, first-party setup and auth components in `kiln-components`.
+4. **Production (v0.5):** auth/RBAC, OIDC secrets, multiple servers, S3 in production.
 5. **v1.0:** Kubernetes executor + Helm, SLSA/Sigstore, test analytics, MCP server, policies.
 
 ## Open questions

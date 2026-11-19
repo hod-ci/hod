@@ -1,12 +1,12 @@
 # Walking skeleton (milestone 1): phases
 
-Tracks the work for milestone 1 (ARCHITECTURE.md, Milestones): a manual trigger creates a run on `kiln-server`, `kiln runner` executes its jobs, and `kiln logs -f` follows them. One org, one admin token, Postgres (via Compose) and local disk. No web UI.
+Tracks the work for milestone 1 (ARCHITECTURE.md, Milestones): Kiln builds itself on its own server on every push. A push to Kiln's repository on a local Forgejo starts a run on `kiln-server`, `kiln runner` executes its jobs, `kiln logs -f` follows them, the result goes back to Forgejo as a commit status, and unchanged steps come from the server's step cache. One org, one admin token, Postgres (via Compose) and local disk. No web UI.
 
-Decisions this builds on: [ADR-0008](../adr/0008-postgres.md) (Postgres), [ADR-0009](../adr/0009-blob-storage.md) (blob storage), [ADR-0010](../adr/0010-sync-engine-async-edges.md) (sync engine, async edges), [ADR-0011](../adr/0011-multi-org.md) (multi-org), and [runner-protocol.md](runner-protocol.md).
+Decisions this builds on: [ADR-0008](../adr/0008-postgres.md) (Postgres), [ADR-0009](../adr/0009-blob-storage.md) (blob storage), [ADR-0010](../adr/0010-sync-engine-async-edges.md) (sync engine, async edges), [ADR-0011](../adr/0011-multi-org.md) (multi-org), [runner-protocol.md](runner-protocol.md) and [testing.md](testing.md).
 
 Each phase ends with something that runs. After every phase, `kiln run` on Kiln's own pipeline must still pass, and `just test` (which can't skip Docker or Postgres tests) must pass.
 
-Order: the shortest path to Kiln running its own pipeline on its own server comes first (phases 3–4, with just enough logging to watch a run), then failure testing (5). The production-grade log hub (6) comes last and may move to milestone 2.
+Order (revised 2026-11-19): the shortest path to something useful comes first. Runners run jobs (4), then Kiln builds itself on every push through a forge (5), then the server's step cache (6), the first server feature that sets Kiln apart. Hardening (7) and the production-grade log hub (8) come after, and may move to milestone 2. Every CI system has leases and requeueing; nobody picks Kiln for them, so they are built well enough to be correct first and tested in depth later.
 
 ## Phase 1: Engine ready for the runner (no server)
 - [x] Engine entry point that runs **one job** from an assignment (IR, event, job name, needed jobs' results and outputs).
@@ -50,51 +50,70 @@ Decisions made along the way: a new `manual` event type, always allowed for now 
 **Demo:** `kiln trigger` creates a run whose first jobs wait in the queue. Done 2026-11-19: `crates/kiln/tests/trigger.rs` triggers Kiln's own pipeline (`celcheck` and `protos` queued, the rest pending); `crates/kiln-server/tests/scheduler.rs` drives runs to their end.
 
 ## Phase 4: Runners run jobs, and you can watch them
-The fastest path to Kiln running its own pipeline on its own server, including the minimum needed to watch and stop a run.
+The fastest path to Kiln running its own pipeline on its own server, with the minimum needed to watch and stop a run. Cut down on 2026-11-19: the step cache, credential rotation, ephemeral runners and job tokens moved to phases 6 and 7.
 
+- [ ] Test tooling ([testing.md](testing.md)): `insta` for snapshot tests, a nextest config with timeouts for hung tests.
+- [ ] Dev environment: a `dev` Compose profile with Forgejo next to Postgres and `kiln-server`, seeded by a script (admin user, token, Kiln's repository pushed into it); `just dev` starts it. Phase 4 uses Forgejo only as the git host: runs clone over HTTP, and Kiln's repository stays off public hosting until the license is decided (VISION.md). Tests start a throwaway Forgejo container, as they do Postgres.
 - [ ] `RunnerService` on the server:
-  - [ ] `RegisterRunner`: registration tokens stored hashed; capabilities; ephemeral runners;
-  - [ ] `Sync`: long poll, `SKIP LOCKED` dispatch, `NOTIFY` wake-ups per pool, lease renewal, lost-reply requeue;
+  - [ ] `RegisterRunner`: registration tokens stored hashed, exchanged for a runner credential; labels and capabilities;
+  - [ ] `Sync`: long poll, `SKIP LOCKED` dispatch by `runs-on` labels and capabilities (jobs have no pool: a pool is runner-side configuration), one `NOTIFY` channel per org, lease renewal, lost-reply requeue;
   - [ ] `PushJobEvents`: sequence numbers, retries ignored, cancel in the reply;
   - [ ] `CompleteJob`: idempotent; stale leases rejected;
-  - [ ] `PrepareUpload`, `LookupCache`, `CommitCache`, with cache scopes by ref.
-- [ ] Lease watcher (under an advisory lock): requeue rules, never retrying running deploy and concurrency-group jobs, `lost` after `max_attempts`.
+  - [ ] `PrepareUpload` for job outputs.
+- [ ] Lease watcher (under an advisory lock): requeue, or `lost` for running jobs that don't allow a retry and after `max_attempts`.
 - [ ] `kiln runner` supervisor:
   - [ ] the register and sync loop;
   - [ ] starts `kiln runner job` processes;
-  - [ ] forwards events, uploads and downloads blobs;
+  - [ ] forwards events, uploads and downloads outputs; answers step-cache lookups with a miss;
   - [ ] cancels its own jobs when their leases can't be renewed.
 - [ ] Logs, the simple version:
-  - [ ] the server keeps each running job's log chunks in memory and writes the complete log to blob storage when the job ends;
-  - [ ] one server only; fan-out across servers is phase 6.
-- [ ] CLI:
+  - [ ] **one log per job**: the setup log, then each step's log, as one byte stream. Each step's start offset is stored with the step, so per-step views and `step#L142` addresses come from offsets (GitLab's job trace with sections). `LogChunk` offsets count from the start of the job log;
+  - [ ] the server keeps each running job's log in memory and writes the complete log to blob storage when the job ends;
+  - [ ] one server only; fan-out across servers is phase 8.
+- [ ] CLI, on the REST API ([rest-api.md](rest-api.md)):
   - [ ] `kiln runs`;
   - [ ] `kiln logs <project>#<number> [-f]`: `-f` polls the log endpoint with byte offsets until the run ends;
-  - [ ] `kiln cancel <project>#<number>`;
-  - all on the REST API ([rest-api.md](rest-api.md)).
+  - [ ] `kiln cancel <project>#<number>`.
 - [ ] `compose.yaml` gains a `kiln runner`.
+- [ ] One fault test: kill a runner mid-job; the lease expires and the job is requeued.
 
-**Demo:** `kiln trigger` on Kiln's own repository; a `kiln runner` runs the whole pipeline; `kiln logs -f` follows it from another terminal; `kiln cancel` stops a second run within the grace period.
+**Demo:** `kiln trigger` on Kiln's repository in the dev Forgejo; a `kiln runner` runs the whole pipeline; `kiln logs -f` follows it from another terminal; `kiln cancel` stops a second run within the grace period.
 
-## Phase 5: Failure testing, and CI that can't skip
-- [ ] Docker inside jobs (`docker: true`, execution.md §10 "Not yet"), so Kiln's own pipeline can run the Docker and Postgres tests. It then sets `KILN_REQUIRE_DOCKER` and `KILN_REQUIRE_DB`, which make those tests fail instead of skip. `just test` already sets both.
+## Phase 5: Kiln builds itself on every push
+- [ ] Docker inside jobs (`docker: true`, execution.md §10 "Not yet"), so Kiln's own pipeline can run the Docker and Postgres tests. It then sets `KILN_REQUIRE_DOCKER` and `KILN_REQUIRE_DB`, which make those tests fail instead of skip.
+- [ ] A forge adapter interface (`kiln-forge`), shaped by GitHub's, GitLab's and Forgejo's APIs together, and its first implementation for Forgejo, the dev forge:
+  - [ ] webhooks in (push, pull request, tag), verified, and converted to `kiln.v1.Event`; the event schema is checked against real payloads ([pipeline-format.md](pipeline-format.md), open question 1);
+  - [ ] commit statuses out;
+  - [ ] `on:` filters decide whether a webhook starts a run.
+- [ ] Forge tests ([testing.md](testing.md), section 3): recorded payloads in `tests/fixtures/forges/forgejo/`, a fake forge for the adapter, and an end-to-end test against a real Forgejo container.
+
+**Demo:** a push to Kiln's repository in the dev Forgejo runs Kiln's full pipeline, tests included, on its own server, and the commit shows the result.
+
+## Phase 6: The step cache on the server
+- [ ] `LookupCache` and `CommitCache`; the supervisor fetches and stores entries through signed URLs.
+- [ ] Cache scopes by ref (runner-protocol.md §8): jobs write only their own ref's scope; pull requests read the default branch's scope and never write it.
+- [ ] Tests: two runners racing on one cache key; a fork pull request trying to write the default branch's scope.
+
+**Demo:** pushing a commit that only changes docs skips Kiln's `test` step on the server.
+
+**Done when:** every item in phases 1–6 is checked. **That completes milestone 1.**
+
+## Phase 7: Hardening (can move into milestone 2)
+- [ ] Runner credentials that expire and are renewed through `Sync`; ephemeral runners and one-time registration tokens.
+- [ ] Job tokens scoped to one job, for clones of private repositories and the job's RPCs.
+- [ ] `NOTIFY` wake-ups per pool, once pools exist in the org config repo.
 - [ ] Fault tests:
-  - [ ] kill a runner mid-job: the lease expires, the job is requeued or ends `lost` per its kind;
   - [ ] cut the runner's network: the runner fences itself before the server requeues;
-  - [ ] restart the server mid-run: no state is lost, except the logs of jobs that were running (phase 6 makes those durable);
-  - [ ] duplicate and late `CompleteJob` and `PushJobEvents` calls;
-  - [ ] two runners racing on one cache key;
-  - [ ] a fork pull request trying to write the default branch's cache scope.
+  - [ ] restart the server mid-run: no state is lost, except the logs of jobs that were running (phase 8 makes those durable);
+  - [ ] duplicate and late `CompleteJob` and `PushJobEvents` calls.
 - [ ] End-to-end suite run by Kiln's own pipeline.
 
-**Done when:** every item in phases 1–5 is checked and Kiln's pipeline runs on its own server, with its full test suite. **That completes milestone 1.**
-
-## Phase 6: The real log hub (can move into milestone 2)
+## Phase 8: The real log hub (can move into milestone 2)
 - [ ] Logs survive a server restart: chunks are flushed to blob storage as segments while the job runs, not only at the end.
 - [ ] Several servers: chunks fan out with `LISTEN/NOTIFY`, so a viewer on any server sees a job running on any other.
 - [ ] Logs stream (Server-Sent Events) instead of polling; `kiln logs -f` uses it.
 
-**Done when:** a run can be followed live through any server, and its logs survive restarts. Next is milestone 2: the GitHub App, and Kiln building itself on every push.
+**Done when:** a run can be followed live through any server, and its logs survive restarts.
 
 ## Alongside: `kiln run` for early users
 `kiln run` already works on its own: it runs Kiln pipelines locally, with the step cache. Putting it in front of a few people now tests the pipeline format, the hardest thing to change later, long before the server is ready.
