@@ -253,16 +253,17 @@ impl Supervisor {
         }
     }
 
-    /// Log lines per log: `None` is the setup log, `Some(i)` step i.
+    /// Log lines per section of the job's log: `None` is the setup log,
+    /// `Some(i)` step i. Checks that chunks cover the job's one log with no
+    /// gaps.
     fn logs(&self) -> HashMap<Option<u32>, Vec<String>> {
         let mut logs: HashMap<Option<u32>, Vec<String>> = HashMap::new();
-        let mut offsets: HashMap<Option<u32>, u64> = HashMap::new();
+        let mut offset = 0;
         for e in &self.events {
             if let Some(ir::__buffa::oneof::job_event::Event::Log(c)) = &e.event {
                 let key = (!c.setup).then_some(c.step);
-                let offset = offsets.entry(key).or_default();
-                assert_eq!(c.offset, *offset, "chunks are contiguous");
-                *offset += c.data.len() as u64;
+                assert_eq!(c.offset, offset, "chunks are contiguous in the job's log");
+                offset += c.data.len() as u64;
                 logs.entry(key)
                     .or_default()
                     .push(String::from_utf8_lossy(&c.data).trim_end().to_string());

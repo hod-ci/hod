@@ -11,9 +11,11 @@ use sqlx::migrate::Migrator;
 use sqlx::postgres::PgPoolOptions;
 use uuid::Uuid;
 
+pub mod runners;
 pub mod runs;
 pub mod testing;
 
+pub use runners::{NewRunner, Runner};
 pub use runs::{Job, LockedRun, NewJob, NewRun, Project, Run, RunTx};
 
 /// The schema's migrations, applied by [`Store::migrate`].

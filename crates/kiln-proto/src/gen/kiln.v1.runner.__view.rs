@@ -3121,8 +3121,8 @@ pub struct JobAssignmentView<'a> {
     ///
     /// Field 1: `job_id`
     pub job_id: &'a str,
-    /// Lease ID, increasing with every grant for this job; renewed by every
-    /// Sync that lists the job.
+    /// Lease ID, increasing with every grant for this job (a decimal number);
+    /// renewed by every Sync that lists the job.
     ///
     /// Field 2: `lease_id`
     pub lease_id: &'a str,
@@ -3916,8 +3916,8 @@ impl JobAssignmentOwnedView {
     pub fn job_id(&self) -> &'_ str {
         self.0.reborrow().job_id
     }
-    /// Lease ID, increasing with every grant for this job; renewed by every
-    /// Sync that lists the job.
+    /// Lease ID, increasing with every grant for this job (a decimal number);
+    /// renewed by every Sync that lists the job.
     ///
     /// Field 2: `lease_id`
     #[must_use]
@@ -6401,14 +6401,15 @@ impl ::serde::Serialize for StepFinishedOwnedView {
         ::serde::Serialize::serialize(&self.0, __s)
     }
 }
-/// LogChunk is a piece of a step's log, or of the job's setup log.
+/// LogChunk is a piece of the job's log. A job has one log: the setup log
+/// (image pulls, checkout), then each step's output in order.
 #[derive(Clone, Debug, Default)]
 pub struct LogChunkView<'a> {
-    /// Step index in the job. Ignored when `setup` is true.
+    /// Step index in the job whose output this is. Ignored when `setup` is true.
     ///
     /// Field 1: `step`
     pub step: u32,
-    /// Byte offset of `data` in the log.
+    /// Byte offset of `data` in the job's log.
     ///
     /// Field 2: `offset`
     pub offset: u64,
@@ -6679,14 +6680,14 @@ impl LogChunkOwnedView {
     pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
         self.0.into_bytes()
     }
-    /// Step index in the job. Ignored when `setup` is true.
+    /// Step index in the job whose output this is. Ignored when `setup` is true.
     ///
     /// Field 1: `step`
     #[must_use]
     pub fn step(&self) -> u32 {
         self.0.reborrow().step
     }
-    /// Byte offset of `data` in the log.
+    /// Byte offset of `data` in the job's log.
     ///
     /// Field 2: `offset`
     #[must_use]

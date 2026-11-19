@@ -326,8 +326,8 @@ async fn jobs(conn: &mut sqlx::PgConnection, org: OrgId, run: Uuid) -> Result<Ve
 /// A transaction over one org's runs and jobs. Dropped without
 /// [`RunTx::commit`], it rolls back.
 pub struct RunTx {
-    tx: Transaction<'static, Postgres>,
-    org: OrgId,
+    pub(crate) tx: Transaction<'static, Postgres>,
+    pub(crate) org: OrgId,
 }
 
 impl RunTx {

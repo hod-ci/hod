@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE jobs SET status = $5, reason = $6, finished_at = now(),\n                   lease_expires_at = NULL, version = version + 1\n               WHERE org_id = $1 AND id = $2 AND runner_id = $3 AND lease_seq = $4\n                 AND status IN ('assigned', 'running')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Int8",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d6db0f276a7932f68eee6a2f575191c4e3d858713b4e0cee958c4770a2c30e14"
+}

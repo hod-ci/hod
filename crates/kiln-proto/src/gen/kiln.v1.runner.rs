@@ -2210,8 +2210,8 @@ pub struct JobAssignment {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
     )]
     pub job_id: ::buffa::alloc::string::String,
-    /// Lease ID, increasing with every grant for this job; renewed by every
-    /// Sync that lists the job.
+    /// Lease ID, increasing with every grant for this job (a decimal number);
+    /// renewed by every Sync that lists the job.
     ///
     /// Field 2: `lease_id`
     #[serde(
@@ -4163,12 +4163,13 @@ pub const __STEP_FINISHED_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buf
     from_json: ::buffa::type_registry::any_from_json::<StepFinished>,
     is_wkt: false,
 };
-/// LogChunk is a piece of a step's log, or of the job's setup log.
+/// LogChunk is a piece of the job's log. A job has one log: the setup log
+/// (image pulls, checkout), then each step's output in order.
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
 pub struct LogChunk {
-    /// Step index in the job. Ignored when `setup` is true.
+    /// Step index in the job whose output this is. Ignored when `setup` is true.
     ///
     /// Field 1: `step`
     #[serde(
@@ -4177,7 +4178,7 @@ pub struct LogChunk {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u32"
     )]
     pub step: u32,
-    /// Byte offset of `data` in the log.
+    /// Byte offset of `data` in the job's log.
     ///
     /// Field 2: `offset`
     #[serde(

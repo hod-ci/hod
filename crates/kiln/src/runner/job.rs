@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use kiln_engine::{JobRequest, Options, Reporter, RunEvent, Source, StepOutcome, Storage};
 use kiln_executor::Docker;
@@ -52,10 +52,22 @@ pub(crate) fn run() -> Result<ExitCode> {
     }
 
     let reporter = Arc::new(Events::new(out.clone()));
-    let (result, reason) = match run_job(&start, cancel, docker, out.clone(), reporter.clone()) {
+    let (result, reason) = match run_job(
+        &start,
+        cancel.clone(),
+        docker.clone(),
+        out.clone(),
+        reporter.clone(),
+    ) {
         Ok(report) => (report.result.as_str().to_string(), report.reason),
         Err(e) => ("failure".to_string(), e.to_string()),
     };
+    // A cancelled job's containers are being removed by another thread
+    // (cancel.rs). Report the end only once they are gone, so the supervisor
+    // never deletes a workspace a container still uses.
+    if cancel.load(Ordering::SeqCst) {
+        docker.remove_own_containers_and_wait(Duration::from_secs(10));
+    }
     out.send(
         pipe::JobDone {
             result,
@@ -157,7 +169,7 @@ impl Storage for PipeStorage {
 }
 
 /// Turns engine events into `kiln.v1.JobEvent`s with sequence numbers, and
-/// log lines into chunks with byte offsets per log.
+/// log lines into chunks with their byte offsets in the job's log.
 struct Events {
     out: Arc<Out>,
     state: Mutex<EventState>,
@@ -166,8 +178,8 @@ struct Events {
 #[derive(Default)]
 struct EventState {
     seq: u64,
-    /// Bytes sent so far per log: `None` is the setup log, `Some(i)` step i.
-    offsets: HashMap<Option<u32>, u64>,
+    /// Bytes of the job's log sent so far.
+    offset: u64,
 }
 
 impl Events {
@@ -186,15 +198,14 @@ impl Events {
         let step = step.map(step_index);
         let data = format!("{line}\n").into_bytes();
         self.emit(|state| {
-            let offset = state.offsets.entry(step).or_default();
             let chunk = ir::LogChunk {
                 step: step.unwrap_or_default(),
                 setup: step.is_none(),
-                offset: *offset,
+                offset: state.offset,
                 data: data.clone(),
                 ..Default::default()
             };
-            *offset += data.len() as u64;
+            state.offset += data.len() as u64;
             chunk.into()
         });
     }

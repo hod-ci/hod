@@ -134,8 +134,8 @@ message StopRunner {
 message JobAssignment {
   // Job ID.
   string job_id = 1;
-  // Lease ID, increasing with every grant for this job; renewed by every
-  // Sync that lists the job.
+  // Lease ID, increasing with every grant for this job (a decimal number);
+  // renewed by every Sync that lists the job.
   string lease_id = 2;
   // Attempt number, from 1.
   uint32 attempt = 3;
@@ -252,11 +252,12 @@ enum StepOutcome {
   STEP_OUTCOME_CANCELLED = 5;
 }
 
-// LogChunk is a piece of a step's log, or of the job's setup log.
+// LogChunk is a piece of the job's log. A job has one log: the setup log
+// (image pulls, checkout), then each step's output in order.
 message LogChunk {
-  // Step index in the job. Ignored when `setup` is true.
+  // Step index in the job whose output this is. Ignored when `setup` is true.
   uint32 step = 1;
-  // Byte offset of `data` in the log.
+  // Byte offset of `data` in the job's log.
   uint64 offset = 2;
   // Raw bytes, ANSI codes kept, secrets already masked.
   bytes data = 3;

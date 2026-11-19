@@ -1,6 +1,7 @@
 //! Jobs in Docker containers, through the `docker` CLI.
 
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use crate::{Error, Executor, JobEnv, JobSpec, StepSpec, WORKSPACE, WRAPPER, join_dir, stream};
 
@@ -37,15 +38,41 @@ impl Docker {
     /// Removes every container this process started. Running steps in them
     /// end at once; used to cancel a run.
     pub fn remove_own_containers(&self) {
-        let filter = format!("label=dev.kiln.pid={}", std::process::id());
-        if let Ok(ids) = self.output(&["ps", "--all", "--quiet", "--filter", &filter]) {
-            let ids: Vec<&str> = ids.split_whitespace().collect();
-            if !ids.is_empty() {
-                let mut args = vec!["rm", "--force"];
-                args.extend(ids);
-                let _ = self.output(&args);
-            }
+        if let Some(ids) = self.own_containers()
+            && !ids.is_empty()
+        {
+            let mut args = vec!["rm", "--force"];
+            args.extend(ids.iter().map(String::as_str));
+            let _ = self.output(&args);
         }
+    }
+
+    /// Removes this process's containers like [`Docker::remove_own_containers`],
+    /// then waits up to `timeout` until Docker has finished removing them:
+    /// `docker rm` from another thread may still be in progress. Returns
+    /// whether none are left.
+    pub fn remove_own_containers_and_wait(&self, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        loop {
+            self.remove_own_containers();
+            if self.own_containers().is_some_and(|ids| ids.is_empty()) {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
+    /// IDs of the containers this process started, or `None` if Docker
+    /// didn't answer.
+    fn own_containers(&self) -> Option<Vec<String>> {
+        let filter = format!("label=dev.kiln.pid={}", std::process::id());
+        let ids = self
+            .output(&["ps", "--all", "--quiet", "--filter", &filter])
+            .ok()?;
+        Some(ids.split_whitespace().map(String::from).collect())
     }
 
     /// For tests that need Docker: whether it answers. When it doesn't,
