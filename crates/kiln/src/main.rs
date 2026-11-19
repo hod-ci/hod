@@ -8,6 +8,7 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 use kiln_pipeline::{Pipeline, ir};
 
 mod cancel;
+mod client;
 mod console;
 mod run;
 mod runner;
@@ -38,6 +39,8 @@ enum Cmd {
     Run(run::RunArgs),
     /// Print the compiled pipeline IR (kiln.v1.Pipeline) as JSON
     Compile(FileArg),
+    /// Start a run on a Kiln server (needs KILN_TOKEN)
+    Trigger(client::TriggerArgs),
     /// Run jobs for a Kiln server
     #[command(subcommand, hide = true)]
     Runner(runner::RunnerCmd),
@@ -144,6 +147,7 @@ fn run(cmd: Cmd) -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         Cmd::Run(args) => run::run(args),
+        Cmd::Trigger(args) => client::trigger(args),
         Cmd::Runner(cmd) => runner::run(cmd),
     }
 }

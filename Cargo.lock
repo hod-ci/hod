@@ -547,14 +547,18 @@ dependencies = [
  "http-body",
  "http-body-util",
  "hyper",
+ "hyper-rustls",
  "hyper-util",
  "percent-encoding",
  "pin-project",
+ "rustls",
+ "rustls-pki-types",
  "serde",
  "serde_json",
  "sync_wrapper",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-rustls",
  "tokio-util",
  "tower",
  "tracing",
@@ -1725,13 +1729,18 @@ version = "0.0.0"
 dependencies = [
  "buffa",
  "clap",
+ "connectrpc",
  "ctrlc",
  "kiln-cel",
  "kiln-engine",
  "kiln-executor",
  "kiln-pipeline",
  "kiln-proto",
+ "kiln-server",
+ "rustls",
  "serde_json",
+ "tokio",
+ "webpki-roots",
 ]
 
 [[package]]
@@ -2676,6 +2685,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "48e13bd8c0e9365c43cfa5c9e8f9ad49d3c8444926c9aac819e0e4dc503c8fdf"
 dependencies = [
  "aws-lc-rs",
+ "log",
  "once_cell",
  "ring",
  "rustls-pki-types",
