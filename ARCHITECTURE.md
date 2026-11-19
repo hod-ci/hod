@@ -198,7 +198,7 @@ Full design: [docs/design/runner-protocol.md](docs/design/runner-protocol.md); m
 
 | Mode | Components | Use |
 |---|---|---|
-| **Single node** | `kiln-server` with embedded Postgres + local disk + a local `kiln runner` | Evaluation, small teams. `docker run` and go. |
+| **Single node** | `compose.yaml`: `kiln-server` + Postgres + local disk + a `kiln runner` | Evaluation, small teams. `docker compose up` and go. |
 | **Production** | 2+ servers behind a load balancer, Postgres, S3-compatible store, runner fleet | Most teams. |
 | **Kubernetes** | Helm chart, kubernetes executor with autoscaled runners | Larger fleets. |
 
@@ -215,7 +215,7 @@ To run multiple servers, scheduling uses DB-level locking (`SELECT … FOR UPDAT
 | Expressions | CEL: cel-go's checker compiled to WebAssembly, run in `wasmtime`, for type checks and cost estimates; `cel` (cel-rust) for evaluation ([ADR-0002](docs/adr/0002-cel-expressions.md)) |
 | Pipeline YAML | `yaml-rust2` parser events, for line and column in every diagnostic |
 | TypeScript types | protobuf-es (`@bufbuild/protobuf`) for the SDK and UI |
-| DB | Postgres only, embedded for single node; `sqlx` (compile-time checked queries, migrations) ([ADR-0008](docs/adr/0008-postgres.md)) |
+| DB | Postgres 16+, always external (Compose for single node); `sqlx` (compile-time checked queries, migrations) ([ADR-0008](docs/adr/0008-postgres.md)) |
 | Blob storage | `object_store`: local disk, S3 and S3-compatible (R2, Ceph, SeaweedFS), GCS, Azure Blob; runners use only HTTP to signed URLs ([ADR-0009](docs/adr/0009-blob-storage.md)) |
 | Containers | `docker` CLI in v0 (honours Docker contexts and rootless setups), Engine API via `bollard` or containerd for runners later; `kube` for the Kubernetes executor |
 | UI | React, TanStack Router + Query, Vite, Tailwind |
@@ -253,7 +253,7 @@ docs/
 
 ## Milestones
 
-1. **Walking skeleton:** manual trigger through the API (`kiln trigger`: repo URL + SHA) → the server fetches the pipeline with git, compiles it and creates a Run → `kiln runner` executes container steps → `kiln logs -f` follows live logs. One org, one admin token, embedded Postgres and local disk only. No web UI. Phases: [docs/design/walking-skeleton.md](docs/design/walking-skeleton.md).
+1. **Walking skeleton:** manual trigger through the API (`kiln trigger`: repo URL + SHA) → the server fetches the pipeline with git, compiles it and creates a Run → `kiln runner` executes container steps → `kiln logs -f` follows live logs. One org, one admin token, Postgres via Compose and local disk only. No web UI. Phases: [docs/design/walking-skeleton.md](docs/design/walking-skeleton.md).
 2. **Dogfood (v0.1):** Kiln builds itself on its own server. Adds the GitHub App (webhooks, commit statuses). `kiln run` already builds Kiln locally (2026-11-19).
 3. **Differentiators:** step caching, AI failure triage, first-party setup and auth components in `kiln-components`.
 4. **Production (v0.5):** Postgres, S3, auth/RBAC, OIDC secrets, multiple servers.

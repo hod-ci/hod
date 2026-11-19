@@ -33,7 +33,7 @@ Hosted options (GitHub Actions, CircleCI, Buildkite) fixed parts of this. They a
 6. **Secure supply chain by default.** Provenance (SLSA), SBOMs and signing come with no setup.
 7. **The CI's own config lives in Git.** Org settings, runners, policies and permissions are declared in a repo. The UI is for reading and operating.
 8. **Observability is native.** Every run is an OpenTelemetry trace.
-9. **Start in 60 seconds, scale to a fleet.** One binary with an embedded Postgres to start. Postgres, object storage and Kubernetes for production.
+9. **Start in 60 seconds, scale to a fleet.** `docker compose up` (Kiln and Postgres) to start. Managed Postgres, object storage and Kubernetes for production.
 10. **The AI is grounded and accountable.** It reasons over data only CI has (logs, diffs, history, test stats), cites its evidence, states its confidence, and acts only with approval.
 
 ## What "AI native" means here

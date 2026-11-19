@@ -1,6 +1,6 @@
 # Walking skeleton (milestone 1): phases
 
-Tracks the work for milestone 1 (ARCHITECTURE.md, Milestones): a manual trigger creates a run on `kiln-server`, `kiln runner` executes its jobs, and `kiln logs -f` follows them. One org, one admin token, embedded Postgres and local disk. No web UI.
+Tracks the work for milestone 1 (ARCHITECTURE.md, Milestones): a manual trigger creates a run on `kiln-server`, `kiln runner` executes its jobs, and `kiln logs -f` follows them. One org, one admin token, Postgres (via Compose) and local disk. No web UI.
 
 Decisions this builds on: [ADR-0008](../adr/0008-postgres.md) (Postgres), [ADR-0009](../adr/0009-blob-storage.md) (blob storage), [ADR-0010](../adr/0010-sync-engine-async-edges.md) (sync engine, async edges), [ADR-0011](../adr/0011-multi-org.md) (multi-org), and [runner-protocol.md](runner-protocol.md).
 
@@ -20,7 +20,8 @@ Each phase ends with something that runs. After every phase, `kiln run` on Kiln'
 - [ ] `kiln-store`:
   - [ ] sqlx and migrations: orgs, projects, runs, jobs, steps, runners, leases, job events, cache entries;
   - [ ] `org_id` a required argument of every query function.
-- [ ] Embedded Postgres (`postgresql_embedded`) when `DATABASE_URL` is unset; tests use it too.
+- [ ] Postgres is external (ADR-0008): `kiln-server` needs `DATABASE_URL`. Tests use a throwaway `postgres` container or `KILN_TEST_DATABASE_URL`; `just db` starts a dev database.
+- [ ] Compile-time checked queries with the sqlx offline cache committed (`just sqlx-prepare`, `just sqlx-check`).
 - [ ] `kiln-server` binary:
   - [ ] configuration in TOML plus environment variables;
   - [ ] tokio and a Connect server;
@@ -29,8 +30,9 @@ Each phase ends with something that runs. After every phase, `kiln run` on Kiln'
   - [ ] `tracing` from the start.
 - [ ] Blob storage through `object_store`: local disk with server-signed URLs and a `/blobs/…` endpoint; S3 configurable.
 - [ ] Creates one org at startup.
+- [ ] `Dockerfile` (non-root) and `compose.yaml` (Kiln + `postgres:18`), with a quick start in the README.
 
-**Demo:** `kiln-server` starts with no setup, creates its org, and stores and serves a blob through a signed URL.
+**Demo:** `docker compose up` starts Kiln and Postgres; the server creates its org, answers `/readyz`, and stores and serves a blob through a signed URL.
 
 ## Phase 3: Trigger and plan
 - [ ] Design the public API (`proto/kiln/v1/api.proto`): `TriggerRun`, `GetRun`, `ListRuns`, `CancelRun`, `FollowLogs`, including how logs stream to the CLI.
