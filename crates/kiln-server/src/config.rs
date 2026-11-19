@@ -95,6 +95,11 @@ impl Config {
         let org = env("KILN_ORG")
             .or(f.org)
             .unwrap_or_else(|| "default".into());
+        if !kiln_api::is_valid_name(&org) {
+            return Err(format!(
+                "org name {org:?}: use letters, digits, '.', '_' and '-' (it appears in API URLs)"
+            ));
+        }
         let git_protocols: Vec<String> = match env("KILN_GIT_PROTOCOLS") {
             Some(v) => v.split(',').map(|p| p.trim().to_string()).collect(),
             None => f.git_protocols.unwrap_or_else(|| vec!["https".into()]),

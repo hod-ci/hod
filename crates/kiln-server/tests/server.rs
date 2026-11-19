@@ -29,24 +29,19 @@ async fn server_info_needs_the_admin_token() {
     let Some(s) = start().await else { return };
     let c = reqwest::Client::new();
     let call = |token: Option<&str>| {
-        let mut r = c
-            .post(format!("{}/kiln.v1.ServerService/GetServerInfo", s.url))
-            .header("content-type", "application/json")
-            .body("{}");
+        let mut r = c.get(format!("{}/api/v1/server", s.url));
         if let Some(t) = token {
             r = r.bearer_auth(t);
         }
         r.send()
     };
-    let none = call(None).await.unwrap();
-    assert_eq!(none.status(), 401);
-    let wrong = call(Some("not-the-token")).await.unwrap();
-    assert_eq!(wrong.status(), 403);
+    assert_eq!(call(None).await.unwrap().status(), 401);
+    assert_eq!(call(Some("not-the-token")).await.unwrap().status(), 403);
     let ok = call(Some(TOKEN)).await.unwrap();
     assert_eq!(ok.status(), 200);
-    let body = ok.text().await.unwrap();
-    assert!(body.contains("\"org\":\"acme\""), "{body}");
-    assert!(body.contains("\"version\":"), "{body}");
+    let info: kiln_api::ServerInfo = ok.json().await.unwrap();
+    assert_eq!(info.org, "acme");
+    assert!(!info.version.is_empty());
 }
 
 #[tokio::test]

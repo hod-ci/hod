@@ -18,12 +18,14 @@ connectrpc = { workspace = true, features = ["axum"] }
 futures-util.workspace = true
 hex.workspace = true
 hmac.workspace = true
+kiln-api = { workspace = true, features = ["openapi"] }
 kiln-cel.workspace = true
 kiln-pipeline.workspace = true
 kiln-proto = { workspace = true, features = ["connect"] }
 kiln-store.workspace = true
 object_store.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 sha2.workspace = true
 subtle.workspace = true
 time.workspace = true
@@ -33,12 +35,12 @@ tower-http.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 url.workspace = true
+utoipa.workspace = true
+utoipa-axum.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-connectrpc = { workspace = true, features = ["client"] }
-kiln-proto = { workspace = true, features = ["client"] }
-reqwest.workspace = true
+reqwest = { workspace = true, features = ["json"] }
 
 [lints]
 workspace = true

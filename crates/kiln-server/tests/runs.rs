@@ -1,14 +1,11 @@
-//! RunService over HTTP with the generated Connect client: triggering runs
-//! from a local git repository, reading, listing and cancelling them.
+//! The REST API over HTTP: triggering runs from a local git repository,
+//! reading, listing and cancelling them, logs, and problem-details errors.
 //! Skipped when no Postgres is available.
 
-use connectrpc::ErrorCode;
-use connectrpc::client::{ClientConfig, HttpClient};
-use kiln_proto::connect::kiln::v1::RunServiceClient;
-use kiln_proto::kiln::v1::{
-    CancelRunRequest, GetLogsRequest, GetRunRequest, ListRunsRequest, Run, TriggerRunRequest,
-};
+use kiln_api::{JobStatus, Problem, Run, RunPage, RunStatus, ServerInfo};
 use kiln_server::testing::{GitRepo, TEST_TOKEN, TestServer};
+use reqwest::{Method, RequestBuilder, StatusCode};
+use serde_json::json;
 
 const PIPELINE: &str = r#"version: 0
 on:
@@ -25,187 +22,223 @@ jobs:
     steps: [{run: make docs}]
 "#;
 
-fn client(s: &TestServer, token: &str) -> RunServiceClient<HttpClient> {
-    let config = ClientConfig::new(s.url.parse().unwrap())
-        .with_default_header("authorization", format!("Bearer {token}"));
-    RunServiceClient::new(HttpClient::plaintext(), config)
+struct Api<'a> {
+    s: &'a TestServer,
+    c: reqwest::Client,
 }
 
-async fn trigger(
-    c: &RunServiceClient<HttpClient>,
-    repo: &str,
-    sha: &str,
-    git_ref: &str,
-) -> Result<Run, connectrpc::ConnectError> {
-    let r = c
-        .trigger_run(TriggerRunRequest {
-            repo_url: repo.into(),
-            sha: sha.into(),
-            r#ref: git_ref.into(),
-            ..Default::default()
-        })
-        .await?
-        .into_owned();
-    Ok(r.run.into_option().expect("a run"))
+impl Api<'_> {
+    fn new(s: &TestServer) -> Api<'_> {
+        Api {
+            s,
+            c: reqwest::Client::new(),
+        }
+    }
+
+    fn req(&self, method: Method, path: &str) -> RequestBuilder {
+        self.c
+            .request(method, format!("{}{path}", self.s.url))
+            .bearer_auth(TEST_TOKEN)
+    }
+
+    async fn trigger(&self, repo: &GitRepo, git_ref: &str) -> reqwest::Response {
+        let sha = repo.git(&["rev-parse", "HEAD"]);
+        self.req(Method::POST, "/api/v1/orgs/acme/runs")
+            .json(&json!({"repo_url": repo.url(), "sha": sha, "ref": git_ref}))
+            .send()
+            .await
+            .unwrap()
+    }
+
+    async fn get<T: serde::de::DeserializeOwned>(&self, path: &str) -> T {
+        let r = self.req(Method::GET, path).send().await.unwrap();
+        assert_eq!(r.status(), StatusCode::OK, "GET {path}");
+        r.json().await.unwrap()
+    }
 }
 
-fn statuses(r: &Run) -> Vec<(&str, &str)> {
-    r.jobs
-        .iter()
-        .map(|j| (j.name.as_str(), j.status.as_str()))
-        .collect()
+/// Checks that `r` is a problem-details error with `status`; returns it.
+async fn problem(r: reqwest::Response, status: StatusCode) -> Problem {
+    assert_eq!(r.status(), status);
+    assert_eq!(
+        r.headers()["content-type"],
+        "application/problem+json",
+        "errors are problem details"
+    );
+    let p: Problem = r.json().await.unwrap();
+    assert_eq!(
+        (p.kind.as_str(), p.status),
+        ("about:blank", status.as_u16())
+    );
+    p
+}
+
+fn statuses(r: &Run) -> Vec<(&str, JobStatus)> {
+    r.jobs.iter().map(|j| (j.name.as_str(), j.status)).collect()
 }
 
 #[tokio::test]
-async fn trigger_plans_a_run() {
+async fn trigger_get_cancel_and_logs() {
     let Some(s) = TestServer::start().await else {
         return;
     };
+    let api = Api::new(&s);
     let repo = GitRepo::new("api", &[(".kiln/pipeline.yaml", PIPELINE)]);
-    let sha = repo.git(&["rev-parse", "HEAD"]);
-    let c = client(&s, TEST_TOKEN);
+
+    let info: ServerInfo = api.get("/api/v1/server").await;
+    assert_eq!(info.org, "acme");
 
     // The pipeline only runs on pushes to release; manual runs ignore that.
-    let run = trigger(&c, &repo.url(), &sha, "").await.unwrap();
-    assert_eq!(run.number, 1);
-    assert_eq!(run.status, "queued");
-    assert_eq!(run.trigger, "manual");
-    assert_eq!(run.r#ref, "refs/heads/trunk");
-    assert_eq!(run.sha, sha);
+    let r = api.trigger(&repo, "").await;
+    assert_eq!(r.status(), StatusCode::CREATED);
+    let location = r.headers()["location"].to_str().unwrap().to_string();
+    let run: Run = r.json().await.unwrap();
+    assert_eq!(
+        location,
+        format!("/api/v1/orgs/acme/projects/{}/runs/1", run.project)
+    );
     assert!(
         run.project.starts_with("kiln-fixture-api"),
         "{}",
         run.project
     );
+    assert_eq!((run.org.as_str(), run.number), ("acme", 1));
+    assert_eq!(run.status, RunStatus::Queued);
+    assert_eq!(run.trigger, "manual");
+    assert_eq!(run.git_ref, "refs/heads/trunk");
+    assert!(run.started_at.is_none() && run.finished_at.is_none());
+    use JobStatus::*;
     assert_eq!(
         statuses(&run),
-        [
-            ("build", "queued"),
-            ("docs", "skipped"),
-            ("test", "pending")
-        ]
+        [("build", Queued), ("docs", Skipped), ("test", Pending)]
     );
-    let docs = run.jobs.iter().find(|j| j.name == "docs").unwrap();
-    assert_eq!(docs.reason, "if: event.branch == \"docs\" is false");
+    assert_eq!(run.jobs[1].reason, "if: event.branch == \"docs\" is false");
+    assert!(run.jobs[0].queued_at.is_some());
 
     // The event is the run's: on branch docs, the docs job is queued.
-    let run2 = trigger(&c, &repo.url(), &sha, "docs").await.unwrap();
-    assert_eq!(run2.number, 2);
-    assert_eq!(run2.r#ref, "refs/heads/docs");
+    let run2: Run = api.trigger(&repo, "docs").await.json().await.unwrap();
+    assert_eq!((run2.number, run2.git_ref.as_str()), (2, "refs/heads/docs"));
     assert_eq!(
         statuses(&run2),
-        [("build", "queued"), ("docs", "queued"), ("test", "pending")]
+        [("build", Queued), ("docs", Queued), ("test", Pending)]
     );
 
-    let got = c
-        .get_run(GetRunRequest {
-            run_id: run.id.clone(),
-            ..Default::default()
-        })
-        .await
-        .unwrap()
-        .into_owned();
-    assert_eq!(got.run.into_option().unwrap(), run);
+    let got: Run = api.get(&location).await;
+    assert_eq!(got, run);
 
     // Logs: nothing has run yet.
-    let logs = c
-        .get_logs(GetLogsRequest {
-            run_id: run.id.clone(),
-            job: "build".into(),
-            offset: 0,
-            ..Default::default()
-        })
-        .await
-        .unwrap()
-        .into_owned();
-    assert!(logs.data.is_empty() && !logs.complete);
-    let logs = c
-        .get_logs(GetLogsRequest {
-            run_id: run.id.clone(),
-            job: "docs".into(),
-            offset: 0,
-            ..Default::default()
-        })
-        .await
-        .unwrap()
-        .into_owned();
-    assert!(logs.complete, "a skipped job's log is complete");
-    let e = c
-        .get_logs(GetLogsRequest {
-            run_id: run.id.clone(),
-            job: "nope".into(),
-            ..Default::default()
-        })
-        .await
-        .unwrap_err();
-    assert_eq!(e.code, ErrorCode::NotFound);
+    let log = |job: &str, query: &str| {
+        api.req(Method::GET, &format!("{location}/jobs/{job}/log{query}"))
+            .send()
+    };
+    let r = log("build", "?offset=7").await.unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    assert_eq!(r.headers()["kiln-log-next-offset"], "7");
+    assert_eq!(r.headers()["kiln-log-complete"], "false");
+    assert!(r.bytes().await.unwrap().is_empty());
+    let r = log("docs", "").await.unwrap();
+    assert_eq!(
+        r.headers()["kiln-log-complete"],
+        "true",
+        "skipped jobs' logs are complete"
+    );
+    let p = problem(log("nope", "").await.unwrap(), StatusCode::NOT_FOUND).await;
+    assert!(p.detail.contains("no job \"nope\""), "{p:?}");
+    problem(
+        log("build", "?offset=-1").await.unwrap(),
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
 
     // Cancel: unstarted jobs are cancelled, and so is the run. Twice is fine.
     for _ in 0..2 {
-        let r = c
-            .cancel_run(CancelRunRequest {
-                run_id: run.id.clone(),
-                ..Default::default()
-            })
+        let r = api
+            .req(Method::POST, &format!("{location}/cancel"))
+            .send()
             .await
-            .unwrap()
-            .into_owned()
-            .run
-            .into_option()
             .unwrap();
-        assert_eq!(r.status, "cancelled");
-        assert!(r.finished_at_ms > 0);
+        assert_eq!(r.status(), StatusCode::OK);
+        let run: Run = r.json().await.unwrap();
+        assert_eq!(run.status, RunStatus::Cancelled);
+        assert!(run.finished_at.is_some());
         assert_eq!(
-            statuses(&r),
-            [
-                ("build", "cancelled"),
-                ("docs", "skipped"),
-                ("test", "cancelled")
-            ]
+            statuses(&run),
+            [("build", Cancelled), ("docs", Skipped), ("test", Cancelled)]
         );
     }
+
+    // Unknown runs, projects and orgs.
+    let p = format!("/api/v1/orgs/acme/projects/{}/runs/9", run.project);
+    problem(
+        api.req(Method::GET, &p).send().await.unwrap(),
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    for path in [
+        "/api/v1/orgs/acme/projects/nope/runs",
+        "/api/v1/orgs/nope/runs",
+        "/api/v1/orgs/nope/projects/x/runs/1",
+        "/api/v1/nothing-here",
+    ] {
+        let r = api.req(Method::GET, path).send().await.unwrap();
+        problem(r, StatusCode::NOT_FOUND).await;
+    }
+    let p = format!("/api/v1/orgs/acme/projects/{}/runs/x", run.project);
+    problem(
+        api.req(Method::GET, &p).send().await.unwrap(),
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
 }
 
 #[tokio::test]
-async fn list_runs_pages_newest_first() {
+async fn lists_page_newest_first() {
     let Some(s) = TestServer::start().await else {
         return;
     };
+    let api = Api::new(&s);
     let repo = GitRepo::new("list", &[(".kiln/pipeline.yaml", PIPELINE)]);
-    let sha = repo.git(&["rev-parse", "HEAD"]);
-    let c = client(&s, TEST_TOKEN);
+    let mut project = String::new();
     for _ in 0..3 {
-        trigger(&c, &repo.url(), &sha, "").await.unwrap();
+        let run: Run = api.trigger(&repo, "").await.json().await.unwrap();
+        project = run.project;
     }
-    let list = |token: &str, size: i32| {
-        c.list_runs(ListRunsRequest {
-            page_size: size,
-            page_token: token.into(),
-            ..Default::default()
-        })
-    };
-    let p1 = list("", 2).await.unwrap().into_owned();
-    assert_eq!(p1.runs.iter().map(|r| r.number).collect::<Vec<_>>(), [3, 2]);
-    assert!(p1.runs.iter().all(|r| r.jobs.is_empty()));
-    assert!(!p1.next_page_token.is_empty());
-    let p2 = list(&p1.next_page_token, 2).await.unwrap().into_owned();
-    assert_eq!(p2.runs.iter().map(|r| r.number).collect::<Vec<_>>(), [1]);
-    assert!(p2.next_page_token.is_empty());
-    let all = list("", 0).await.unwrap().into_owned();
-    assert_eq!(all.runs.len(), 3);
-    assert!(all.next_page_token.is_empty());
+    let numbers = |p: &RunPage| p.runs.iter().map(|r| r.number).collect::<Vec<_>>();
 
-    let e = list("not-a-token", 0).await.unwrap_err();
-    assert_eq!(e.code, ErrorCode::InvalidArgument);
-    let other = c
-        .list_runs(ListRunsRequest {
-            project: "other".into(),
-            ..Default::default()
-        })
-        .await
-        .unwrap()
-        .into_owned();
-    assert!(other.runs.is_empty());
+    let p1: RunPage = api.get("/api/v1/orgs/acme/runs?limit=2").await;
+    assert_eq!(numbers(&p1), [3, 2]);
+    assert!(p1.runs.iter().all(|r| r.jobs.is_empty()));
+    let cursor = p1.next_cursor.clone().expect("a next page");
+    let p2: RunPage = api
+        .get(&format!("/api/v1/orgs/acme/runs?limit=2&cursor={cursor}"))
+        .await;
+    assert_eq!(numbers(&p2), [1]);
+    assert_eq!(p2.next_cursor, None);
+
+    let all: RunPage = api.get("/api/v1/orgs/acme/runs").await;
+    assert_eq!((all.runs.len(), all.next_cursor), (3, None));
+    let mine: RunPage = api
+        .get(&format!(
+            "/api/v1/orgs/acme/projects/{project}/runs?limit=1"
+        ))
+        .await;
+    assert_eq!(numbers(&mine), [3]);
+    let filtered: RunPage = api.get("/api/v1/orgs/acme/runs?project=other").await;
+    assert!(filtered.runs.is_empty());
+
+    for bad in [
+        "?cursor=not-a-cursor",
+        "?limit=0",
+        "?limit=x",
+        "?colour=red",
+    ] {
+        let r = api
+            .req(Method::GET, &format!("/api/v1/orgs/acme/runs{bad}"))
+            .send()
+            .await
+            .unwrap();
+        problem(r, StatusCode::BAD_REQUEST).await;
+    }
 }
 
 #[tokio::test]
@@ -213,8 +246,9 @@ async fn bad_triggers_are_refused() {
     let Some(s) = TestServer::start().await else {
         return;
     };
+    let api = Api::new(&s);
     let good = GitRepo::new("good", &[(".kiln/pipeline.yaml", PIPELINE)]);
-    let good_sha = good.git(&["rev-parse", "HEAD"]);
+    let sha = good.git(&["rev-parse", "HEAD"]);
     let broken = GitRepo::new(
         "broken",
         &[(
@@ -222,54 +256,82 @@ async fn bad_triggers_are_refused() {
             "version: 0\njobs:\n  a:\n    if: event.nope\n    steps: [{run: x}]\n",
         )],
     );
-    let broken_sha = broken.git(&["rev-parse", "HEAD"]);
-    let c = client(&s, TEST_TOKEN);
 
-    let code = |r: Result<Run, connectrpc::ConnectError>| r.unwrap_err();
-    let e = code(trigger(&c, &broken.url(), &broken_sha, "").await);
-    assert_eq!(e.code, ErrorCode::InvalidArgument);
-    assert!(e.message.as_deref().unwrap_or("").contains("nope"), "{e:?}");
+    let p = problem(api.trigger(&broken, "").await, StatusCode::BAD_REQUEST).await;
+    assert!(p.detail.contains("nope"), "{p:?}");
 
-    let e = code(trigger(&c, &good.url(), &"0".repeat(40), "").await);
-    assert_eq!(e.code, ErrorCode::FailedPrecondition);
-    let e = code(trigger(&c, &good.url(), "abc", "").await);
-    assert_eq!(e.code, ErrorCode::InvalidArgument);
-    let e = code(trigger(&c, "https://example.com/x", &good_sha, "").await);
-    assert_eq!(
-        e.code,
-        ErrorCode::InvalidArgument,
-        "https isn't allowed here"
-    );
-    let e = code(trigger(&c, &good.url(), &good_sha, "refs/pull/1/head").await);
-    assert_eq!(e.code, ErrorCode::InvalidArgument);
+    let post = |body: serde_json::Value| {
+        api.req(Method::POST, "/api/v1/orgs/acme/runs")
+            .json(&body)
+            .send()
+    };
+    let url = good.url();
+    for (body, status) in [
+        (
+            json!({"repo_url": url, "sha": "0".repeat(40)}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (
+            json!({"repo_url": url, "sha": "abc"}),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            json!({"repo_url": "https://example.com/x", "sha": sha}),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            json!({"repo_url": url, "sha": sha, "ref": "refs/pull/1/head"}),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            json!({"repo_url": url, "sha": sha, "branch": "x"}),
+            StatusCode::BAD_REQUEST,
+        ),
+        (json!({"repo_url": url}), StatusCode::BAD_REQUEST),
+    ] {
+        problem(post(body.clone()).await.unwrap(), status).await;
+    }
+    let r = api
+        .req(Method::POST, "/api/v1/orgs/acme/runs")
+        .body("{not json")
+        .header("content-type", "application/json")
+        .send()
+        .await
+        .unwrap();
+    problem(r, StatusCode::BAD_REQUEST).await;
+    let r = api
+        .req(Method::POST, "/api/v1/orgs/nope/runs")
+        .json(&json!({"repo_url": url, "sha": sha}))
+        .send()
+        .await
+        .unwrap();
+    problem(r, StatusCode::NOT_FOUND).await;
 
     // Nothing was stored.
-    let runs = c
-        .list_runs(ListRunsRequest::default())
-        .await
-        .unwrap()
-        .into_owned();
+    let runs: RunPage = api.get("/api/v1/orgs/acme/runs").await;
     assert!(runs.runs.is_empty());
+}
 
-    // Unknown and malformed run IDs.
-    let e = c
-        .get_run(GetRunRequest {
-            run_id: uuid::Uuid::now_v7().to_string(),
-            ..Default::default()
-        })
-        .await
-        .unwrap_err();
-    assert_eq!(e.code, ErrorCode::NotFound);
-    let e = c
-        .cancel_run(CancelRunRequest {
-            run_id: "x".into(),
-            ..Default::default()
-        })
-        .await
-        .unwrap_err();
-    assert_eq!(e.code, ErrorCode::InvalidArgument);
+#[tokio::test]
+async fn the_admin_token_is_required() {
+    let Some(s) = TestServer::start().await else {
+        return;
+    };
+    let c = reqwest::Client::new();
+    let url = format!("{}/api/v1/orgs/acme/runs", s.url);
+    let r = c.get(&url).send().await.unwrap();
+    assert_eq!(r.headers()["www-authenticate"], "Bearer");
+    problem(r, StatusCode::UNAUTHORIZED).await;
+    let r = c.get(&url).bearer_auth("wrong").send().await.unwrap();
+    problem(r, StatusCode::FORBIDDEN).await;
 
-    // The admin token is required.
-    let e = code(trigger(&client(&s, "wrong"), &good.url(), &good_sha, "").await);
-    assert_eq!(e.code, ErrorCode::PermissionDenied);
+    // The OpenAPI document is served too.
+    let r = c
+        .get(format!("{}/api/v1/openapi.json", s.url))
+        .bearer_auth(TEST_TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    assert_eq!(r.text().await.unwrap(), kiln_server::api::openapi_json());
 }

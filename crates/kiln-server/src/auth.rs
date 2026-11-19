@@ -1,8 +1,8 @@
 //! Who is calling. For now only the admin token (docs/design/walking-skeleton.md,
 //! phase 2); runner credentials and job tokens come with the runner service.
+//! The REST API turns these errors into 401 and 403 responses (api.rs).
 
 use axum::http::HeaderMap;
-use connectrpc::ConnectError;
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
@@ -29,15 +29,22 @@ impl AdminAuth {
     }
 
     /// Ok if the request carries the admin token as a bearer token.
-    pub fn check(&self, headers: &HeaderMap) -> Result<(), ConnectError> {
+    pub fn verify(&self, headers: &HeaderMap) -> Result<(), AuthError> {
         match bearer(headers) {
             Some(t) if self.accepts(t) => Ok(()),
-            Some(_) => Err(ConnectError::permission_denied("invalid token")),
-            None => Err(ConnectError::unauthenticated(
-                "missing bearer token (Authorization: Bearer <admin token>)",
-            )),
+            Some(_) => Err(AuthError::Invalid),
+            None => Err(AuthError::Missing),
         }
     }
+}
+
+/// Why a request isn't authenticated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuthError {
+    /// No bearer token.
+    Missing,
+    /// A bearer token that isn't valid.
+    Invalid,
 }
 
 /// The token in `Authorization: Bearer <token>`.
@@ -66,10 +73,16 @@ mod tests {
     #[test]
     fn checks_bearer_tokens() {
         let auth = AdminAuth::new("secret-token");
-        assert!(auth.check(&headers("Bearer secret-token")).is_ok());
-        assert!(auth.check(&headers("bearer  secret-token ")).is_ok());
-        assert!(auth.check(&headers("Bearer other")).is_err());
-        assert!(auth.check(&headers("Basic secret-token")).is_err());
-        assert!(auth.check(&HeaderMap::new()).is_err());
+        assert_eq!(auth.verify(&headers("Bearer secret-token")), Ok(()));
+        assert_eq!(auth.verify(&headers("bearer  secret-token ")), Ok(()));
+        assert_eq!(
+            auth.verify(&headers("Bearer other")),
+            Err(AuthError::Invalid)
+        );
+        assert_eq!(
+            auth.verify(&headers("Basic secret-token")),
+            Err(AuthError::Missing)
+        );
+        assert_eq!(auth.verify(&HeaderMap::new()), Err(AuthError::Missing));
     }
 }

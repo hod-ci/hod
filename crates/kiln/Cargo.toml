@@ -12,21 +12,20 @@ path = "src/main.rs"
 [dependencies]
 buffa.workspace = true
 clap = { workspace = true, features = ["env"] }
-connectrpc = { workspace = true, features = ["client-tls"] }
 ctrlc.workspace = true
+kiln-api.workspace = true
 kiln-cel.workspace = true
 kiln-engine.workspace = true
 kiln-executor.workspace = true
 kiln-pipeline.workspace = true
-kiln-proto = { workspace = true, features = ["client"] }
-rustls.workspace = true
+kiln-proto.workspace = true
+reqwest = { workspace = true, features = ["blocking", "json"] }
+serde.workspace = true
 serde_json.workspace = true
-# Only for client commands (kiln trigger), on a current-thread runtime.
-tokio = { workspace = true, features = ["rt"] }
-webpki-roots.workspace = true
 
 [dev-dependencies]
 kiln-server.workspace = true
+time.workspace = true
 tokio.workspace = true
 
 [lints]

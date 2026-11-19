@@ -5,7 +5,7 @@ use std::cell::RefCell;
 
 use buffa::{Message, MessageField};
 use kiln_pipeline::ir;
-use kiln_store::{NewJob, NewRun};
+use kiln_store::{NewJob, NewRun, OrgId};
 use uuid::Uuid;
 
 use crate::git::{self, PIPELINE_FILE};
@@ -45,8 +45,15 @@ impl From<git::Error> for Error {
     }
 }
 
-/// Triggers a manual run of `repo_url` at `sha`. Returns the run's ID.
-pub async fn trigger(app: &App, repo_url: &str, sha: &str, git_ref: &str) -> Result<Uuid, Error> {
+/// Triggers a manual run of `repo_url` at `sha` in `org`. Returns the run's
+/// ID.
+pub async fn trigger(
+    app: &App,
+    org: OrgId,
+    repo_url: &str,
+    sha: &str,
+    git_ref: &str,
+) -> Result<Uuid, Error> {
     let fetched = app.git.fetch_pipeline(repo_url, sha, git_ref).await?;
     let full_name = full_name(repo_url);
     let event = ir::Event {
@@ -76,11 +83,10 @@ pub async fn trigger(app: &App, repo_url: &str, sha: &str, git_ref: &str) -> Res
     };
     let (pipeline_ir, event) = compile(fetched.pipeline, event).await?;
 
-    let name = full_name.rsplit('/').next().unwrap_or_default();
-    let name = if name.is_empty() { "project" } else { name };
+    let name = project_name(&full_name);
     let project = app
         .store
-        .ensure_project(app.org, repo_url, name, &fetched.default_branch)
+        .ensure_project(org, repo_url, &name, &fetched.default_branch)
         .await
         .map_err(|e| Error::Internal(e.to_string()))?;
     let run = NewRun {
@@ -101,7 +107,7 @@ pub async fn trigger(app: &App, repo_url: &str, sha: &str, git_ref: &str) -> Res
             })
             .collect(),
     };
-    scheduler::plan_run(&app.store, app.org, run)
+    scheduler::plan_run(&app.store, org, run)
         .await
         .map_err(|e| Error::Internal(e.to_string()))
 }
@@ -145,6 +151,29 @@ fn full_name(repo_url: &str) -> String {
     path.strip_suffix(".git").unwrap_or(path).to_string()
 }
 
+/// A project name from a repository's "owner/name": the last segment, with
+/// characters that can't appear in API paths replaced by `-`.
+fn project_name(full_name: &str) -> String {
+    let last = full_name.rsplit('/').next().unwrap_or_default();
+    let name: String = last
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+                c
+            } else {
+                '-'
+            }
+        })
+        .take(100)
+        .collect();
+    let name = name.trim_start_matches(['.', '-']).to_string();
+    if kiln_api::is_valid_name(&name) {
+        name
+    } else {
+        "project".into()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -155,5 +184,14 @@ mod tests {
         );
         assert_eq!(super::full_name("https://git.test/a/b/c/"), "a/b/c");
         assert_eq!(super::full_name("file:///tmp/x/repo"), "tmp/x/repo");
+    }
+
+    #[test]
+    fn project_names_fit_in_paths() {
+        assert_eq!(super::project_name("acme/app"), "app");
+        assert_eq!(super::project_name("acme/my app+x"), "my-app-x");
+        assert_eq!(super::project_name("acme/.hidden"), "hidden");
+        assert_eq!(super::project_name(""), "project");
+        assert_eq!(super::project_name("a/ü"), "project");
     }
 }

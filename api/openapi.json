@@ -1,0 +1,793 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Kiln API",
+    "description": "The public API of a Kiln server: trigger, read, list and cancel runs, and read job logs. Conventions: docs/design/rest-api.md.",
+    "version": "v1"
+  },
+  "paths": {
+    "/api/v1/orgs/{org}/projects/{project}/runs": {
+      "get": {
+        "tags": [
+          "runs"
+        ],
+        "summary": "List a project's runs, newest first, without their jobs.",
+        "operationId": "list_project_runs",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Org name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "description": "Project name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Most runs to return: 50 by default, at most 500.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "`next_cursor` from the previous page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad limit or cursor",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such org or project",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/runs/{number}": {
+      "get": {
+        "tags": [
+          "runs"
+        ],
+        "summary": "Get a run and its jobs.",
+        "operationId": "get_run",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Org name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "description": "Project name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "description": "Run number within the project",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Run"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such org, project or run",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/runs/{number}/cancel": {
+      "post": {
+        "tags": [
+          "runs"
+        ],
+        "summary": "Cancel a run.",
+        "description": "Jobs that haven't started never will, and running jobs are stopped.\nCancelling a finished run changes nothing.",
+        "operationId": "cancel_run",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Org name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "description": "Project name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "description": "Run number within the project",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The run after cancelling",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Run"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such org, project or run",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/runs/{number}/jobs/{job}/log": {
+      "get": {
+        "tags": [
+          "runs"
+        ],
+        "summary": "Read a job's log from a byte offset.",
+        "description": "Poll with the offset from the `kiln-log-next-offset` header to follow a\nrunning job, until `kiln-log-complete` is `true`.",
+        "operationId": "get_log",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Org name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "description": "Project name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "description": "Run number within the project",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "job",
+            "in": "path",
+            "description": "Job name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Byte offset to read from; 0 by default.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Log bytes from the offset, ANSI codes kept; may be empty",
+            "headers": {
+              "kiln-log-complete": {
+                "schema": {
+                  "type": "boolean"
+                },
+                "description": "True when the job has ended and this response reaches the end of its log"
+              },
+              "kiln-log-next-offset": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 0
+                },
+                "description": "Offset to read from next"
+              }
+            },
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such org, project, run or job",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/runs": {
+      "get": {
+        "tags": [
+          "runs"
+        ],
+        "summary": "List an org's runs, newest first, without their jobs.",
+        "operationId": "list_runs",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Org name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "description": "Only this project's runs.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Most runs to return: 50 by default, at most 500.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "`next_cursor` from the previous page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad limit or cursor",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such org",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "runs"
+        ],
+        "summary": "Start a manual run of a repository at a commit.",
+        "description": "The server fetches `.kiln/pipeline.yaml` at that commit, compiles it, and\nstores the run with its jobs; jobs with nothing to wait for are queued at\nonce. The project is created on the first trigger for a repository URL.",
+        "operationId": "trigger_run",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Org name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TriggerRun"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The new run, with its jobs",
+            "headers": {
+              "location": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "The run's URL path"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Run"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad repository URL, SHA or ref, or a pipeline that doesn't compile",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such org",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The repository, commit or pipeline file couldn't be fetched",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/server": {
+      "get": {
+        "tags": [
+          "server"
+        ],
+        "summary": "The server's version and default org.",
+        "operationId": "server_info",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerInfo"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "No token",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Wrong token",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Job": {
+        "type": "object",
+        "description": "A job of a run.",
+        "required": [
+          "id",
+          "name",
+          "needs",
+          "status",
+          "reason",
+          "attempt"
+        ],
+        "properties": {
+          "attempt": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Attempt number: 0 before the first assignment."
+          },
+          "finished_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it ended."
+          },
+          "id": {
+            "type": "string",
+            "description": "Job ID (a UUID)."
+          },
+          "name": {
+            "type": "string",
+            "description": "Job name, unique within the run."
+          },
+          "needs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Jobs it needs."
+          },
+          "queued_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it was queued."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why it was skipped, failed, cancelled or lost; empty otherwise."
+          },
+          "started_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it started running."
+          },
+          "status": {
+            "$ref": "#/components/schemas/JobStatus",
+            "description": "Where it is in its life (docs/design/server-state.md, section 3)."
+          }
+        }
+      },
+      "JobStatus": {
+        "type": "string",
+        "description": "A job's status.",
+        "enum": [
+          "pending",
+          "queued",
+          "assigned",
+          "running",
+          "succeeded",
+          "failed",
+          "cancelled",
+          "skipped",
+          "lost"
+        ]
+      },
+      "Problem": {
+        "type": "object",
+        "description": "An error response (RFC 9457 problem details), served as\n`application/problem+json`.",
+        "required": [
+          "type",
+          "title",
+          "status",
+          "detail"
+        ],
+        "properties": {
+          "detail": {
+            "type": "string",
+            "description": "What went wrong, for people."
+          },
+          "status": {
+            "type": "integer",
+            "format": "int32",
+            "description": "HTTP status code.",
+            "minimum": 0
+          },
+          "title": {
+            "type": "string",
+            "description": "Short summary: the HTTP status's reason phrase."
+          },
+          "type": {
+            "type": "string",
+            "description": "Problem type URI; `about:blank` means the HTTP status says it all."
+          }
+        }
+      },
+      "Run": {
+        "type": "object",
+        "description": "A run: one execution of a project's pipeline for an event.",
+        "required": [
+          "id",
+          "org",
+          "project",
+          "number",
+          "repo_url",
+          "status",
+          "trigger",
+          "sha",
+          "ref",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the run was created."
+          },
+          "finished_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When its last job ended."
+          },
+          "id": {
+            "type": "string",
+            "description": "Run ID (a UUID)."
+          },
+          "jobs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Job"
+            },
+            "description": "Its jobs, sorted by name. Left out in run lists."
+          },
+          "number": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Run number, counting from 1 within the project."
+          },
+          "org": {
+            "type": "string",
+            "description": "Org name."
+          },
+          "project": {
+            "type": "string",
+            "description": "Project name."
+          },
+          "ref": {
+            "type": "string",
+            "description": "Full git ref, for example `refs/heads/main`."
+          },
+          "repo_url": {
+            "type": "string",
+            "description": "Repository URL of the project."
+          },
+          "sha": {
+            "type": "string",
+            "description": "Commit the run builds."
+          },
+          "started_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When its first job was assigned."
+          },
+          "status": {
+            "$ref": "#/components/schemas/RunStatus",
+            "description": "Derived from the jobs (docs/design/server-state.md, section 3)."
+          },
+          "trigger": {
+            "type": "string",
+            "description": "What started the run: `manual` for now."
+          }
+        }
+      },
+      "RunPage": {
+        "type": "object",
+        "description": "A page of runs, newest first.",
+        "required": [
+          "runs"
+        ],
+        "properties": {
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass as `cursor` to get the next page; `null` on the last page."
+          },
+          "runs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Run"
+            },
+            "description": "Runs, without their jobs."
+          }
+        }
+      },
+      "RunStatus": {
+        "type": "string",
+        "description": "A run's status.",
+        "enum": [
+          "queued",
+          "running",
+          "succeeded",
+          "failed",
+          "cancelled"
+        ]
+      },
+      "ServerInfo": {
+        "type": "object",
+        "description": "`GET /api/v1/server`: what the server is.",
+        "required": [
+          "version",
+          "org"
+        ],
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "The server's org, used when a client doesn't name one."
+          },
+          "version": {
+            "type": "string",
+            "description": "Kiln version of the server."
+          }
+        }
+      },
+      "TriggerRun": {
+        "type": "object",
+        "description": "`POST /api/v1/orgs/{org}/runs`: start a manual run of a repository at a\ncommit. The project is created on the first trigger for a repository URL.",
+        "required": [
+          "repo_url",
+          "sha"
+        ],
+        "properties": {
+          "ref": {
+            "type": "string",
+            "description": "Branch or tag the run is for: `main`, `refs/heads/main` or\n`refs/tags/v1.0`. Empty or absent means the repository's default\nbranch."
+          },
+          "repo_url": {
+            "type": "string",
+            "description": "Repository URL to fetch, for example `https://github.com/acme/app`.\nThe server only accepts the URL schemes it is configured for (https\nby default)."
+          },
+          "sha": {
+            "type": "string",
+            "description": "Full commit SHA (40 or 64 lowercase hex characters)."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "securitySchemes": {
+      "admin_token": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    }
+  },
+  "security": [
+    {
+      "admin_token": []
+    }
+  ]
+}

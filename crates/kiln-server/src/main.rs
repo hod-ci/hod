@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use clap::Parser;
+use clap::{Parser, Subcommand};
 use kiln_server::{App, Config, VERSION};
 use tracing_subscriber::EnvFilter;
 
@@ -14,10 +14,22 @@ struct Args {
     /// TOML configuration file; environment variables override it
     #[arg(short, long, value_name = "FILE", env = "KILN_CONFIG")]
     config: Option<PathBuf>,
+    #[command(subcommand)]
+    command: Option<Cmd>,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Print the REST API's OpenAPI document (committed as api/openapi.json)
+    Openapi,
 }
 
 fn main() -> ExitCode {
     let args = Args::parse();
+    if let Some(Cmd::Openapi) = args.command {
+        print!("{}", kiln_server::api::openapi_json());
+        return ExitCode::SUCCESS;
+    }
     init_tracing();
     let config = match Config::load(args.config.as_deref(), |k| std::env::var(k).ok()) {
         Ok(c) => c,

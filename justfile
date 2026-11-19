@@ -35,6 +35,10 @@ gen: tools
 gen-check: gen
     git diff --exit-code --stat -- crates/kiln-proto/src/gen crates/kiln-proto/src/connect crates/kiln-proto/descriptors.binpb || { echo "generated code is out of date: run just gen"; exit 1; }
 
+# Write the REST API's OpenAPI document (api/openapi.json) from the code
+openapi:
+    cargo run --quiet -p kiln-server -- openapi > api/openapi.json
+
 # Build cel-go's checker as a WebAssembly module (ADR-0002). Cargo builds it
 # by itself (crates/kiln-cel/build.rs); this is for CI jobs without Go, which
 # pass the result in KILN_CELCHECK_WASM.

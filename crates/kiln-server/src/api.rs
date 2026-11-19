@@ -1,218 +1,605 @@
-//! `kiln.v1.RunService`: the public API for runs. Every call needs the admin
-//! token for now.
+//! The public REST API under `/api/v1` (docs/design/rest-api.md). Types are
+//! in `kiln-api`; the OpenAPI document is generated from the handlers'
+//! `#[utoipa::path]` annotations and committed as `api/openapi.json`.
+//!
+//! Every route needs the admin token for now. Errors are RFC 9457 problem
+//! details.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
-use connectrpc::{ConnectError, RequestContext, Response, ServiceRequest, ServiceResult};
-use kiln_proto::connect::kiln::v1::RunService;
-use kiln_proto::kiln::v1::{
-    CancelRunRequest, CancelRunResponse, GetLogsRequest, GetLogsResponse, GetRunRequest,
-    GetRunResponse, ListRunsRequest, ListRunsResponse, Run, RunJob, TriggerRunRequest,
-    TriggerRunResponse,
+use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
+use axum::extract::{FromRequest, FromRequestParts, Request, State};
+use axum::http::request::Parts;
+use axum::http::{HeaderName, HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::{Json, Router};
+use kiln_api::{
+    Job, JobStatus, LOG_COMPLETE, LOG_NEXT_OFFSET, PROBLEM_JSON, Problem, Run, RunPage, RunStatus,
+    ServerInfo, TriggerRun,
 };
-use kiln_store::runs::is_terminal;
+use kiln_store::OrgId;
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use utoipa::openapi::security::{Http, HttpAuthScheme, SecurityScheme};
+use utoipa::{IntoParams, Modify, OpenApi};
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
 use uuid::Uuid;
 
-use crate::{App, scheduler, trigger};
+use crate::auth::AuthError;
+use crate::{App, VERSION, scheduler, trigger};
 
-/// Runs per ListRuns page when the caller doesn't say.
-const DEFAULT_PAGE: i64 = 50;
-/// The most runs per ListRuns page.
-const MAX_PAGE: i64 = 500;
+/// Runs per page when the caller doesn't say.
+const DEFAULT_LIMIT: u32 = 50;
+/// The most runs per page.
+const MAX_LIMIT: u32 = 500;
 
-pub(crate) struct Runs(pub(crate) Arc<App>);
+#[derive(OpenApi)]
+#[openapi(
+    info(
+        title = "Kiln API",
+        description = "The public API of a Kiln server: trigger, read, list and cancel runs, and read job logs. Conventions: docs/design/rest-api.md.",
+    ),
+    modifiers(&AdminToken),
+    security(("admin_token" = [])),
+    components(schemas(Problem)),
+)]
+struct ApiDoc;
 
-impl Runs {
-    /// The run with its jobs, as the API shows it.
-    async fn run(&self, id: Uuid) -> Result<Run, ConnectError> {
-        let (run, jobs) = self
-            .0
-            .store
-            .get_run(self.0.org, id)
+/// Declares the admin bearer token.
+struct AdminToken;
+
+impl Modify for AdminToken {
+    fn modify(&self, openapi: &mut utoipa::openapi::OpenApi) {
+        let components = openapi.components.get_or_insert_with(Default::default);
+        components.add_security_scheme(
+            "admin_token",
+            SecurityScheme::Http(Http::new(HttpAuthScheme::Bearer)),
+        );
+    }
+}
+
+/// The API's routes, with their OpenAPI paths, under `/api/v1`.
+fn routes() -> OpenApiRouter<Arc<App>> {
+    let v1 = OpenApiRouter::new()
+        .routes(routes!(server_info))
+        .routes(routes!(trigger_run, list_runs))
+        .routes(routes!(list_project_runs))
+        .routes(routes!(get_run))
+        .routes(routes!(cancel_run))
+        .routes(routes!(get_log));
+    OpenApiRouter::with_openapi(ApiDoc::openapi()).nest(kiln_api::PREFIX, v1)
+}
+
+/// The OpenAPI document, as pretty JSON. Committed as `api/openapi.json`.
+pub fn openapi_json() -> String {
+    let mut doc = routes().into_openapi();
+    // The API's version, not the server's: it changes only with the API.
+    doc.info.version = "v1".into();
+    doc.info.license = None;
+    let mut s = doc
+        .to_pretty_json()
+        .expect("the OpenAPI document serializes");
+    s.push('\n');
+    s
+}
+
+/// The API's axum routes.
+pub(crate) fn router() -> Router<Arc<App>> {
+    let (router, _) = routes().split_for_parts();
+    router
+        .route(
+            "/api/v1/openapi.json",
+            axum::routing::get(|| async {
+                static DOC: OnceLock<String> = OnceLock::new();
+                (
+                    [(header::CONTENT_TYPE, "application/json")],
+                    DOC.get_or_init(openapi_json).clone(),
+                )
+            }),
+        )
+        .route(
+            "/api/{*rest}",
+            axum::routing::any(|| async { ApiError::not_found("no such API route") }),
+        )
+}
+
+// ---- Errors -------------------------------------------------------------
+
+/// An error response: RFC 9457 problem details.
+#[derive(Debug)]
+pub(crate) struct ApiError {
+    status: StatusCode,
+    detail: String,
+}
+
+impl ApiError {
+    fn new(status: StatusCode, detail: impl Into<String>) -> Self {
+        ApiError {
+            status,
+            detail: detail.into(),
+        }
+    }
+
+    fn bad_request(detail: impl Into<String>) -> Self {
+        Self::new(StatusCode::BAD_REQUEST, detail)
+    }
+
+    fn not_found(detail: impl Into<String>) -> Self {
+        Self::new(StatusCode::NOT_FOUND, detail)
+    }
+
+    /// Logs a server-side failure and returns a generic error, so database
+    /// details don't reach callers.
+    fn internal(e: impl std::fmt::Display) -> Self {
+        tracing::error!(error = %e, "request failed");
+        Self::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal error; see the server log",
+        )
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        let problem = Problem {
+            kind: "about:blank".into(),
+            title: self
+                .status
+                .canonical_reason()
+                .unwrap_or("Error")
+                .to_string(),
+            status: self.status.as_u16(),
+            detail: self.detail,
+        };
+        let mut r = (self.status, Json(problem)).into_response();
+        r.headers_mut()
+            .insert(header::CONTENT_TYPE, HeaderValue::from_static(PROBLEM_JSON));
+        if self.status == StatusCode::UNAUTHORIZED {
+            r.headers_mut()
+                .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
+        }
+        r
+    }
+}
+
+impl From<kiln_store::Error> for ApiError {
+    fn from(e: kiln_store::Error) -> Self {
+        ApiError::internal(e)
+    }
+}
+
+// ---- Extractors ---------------------------------------------------------
+
+/// The caller presented the admin token.
+pub(crate) struct Admin;
+
+impl FromRequestParts<Arc<App>> for Admin {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, app: &Arc<App>) -> Result<Self, ApiError> {
+        match app.admin.verify(&parts.headers) {
+            Ok(()) => Ok(Admin),
+            Err(AuthError::Missing) => Err(ApiError::new(
+                StatusCode::UNAUTHORIZED,
+                "missing bearer token (Authorization: Bearer <admin token>)",
+            )),
+            Err(AuthError::Invalid) => Err(ApiError::new(StatusCode::FORBIDDEN, "invalid token")),
+        }
+    }
+}
+
+/// `axum::Json`, with problem-details rejections.
+pub(crate) struct ApiJson<T>(T);
+
+impl<S: Send + Sync, T: DeserializeOwned> FromRequest<S> for ApiJson<T> {
+    type Rejection = ApiError;
+
+    async fn from_request(req: Request, state: &S) -> Result<Self, ApiError> {
+        Json::<T>::from_request(req, state)
             .await
-            .map_err(internal)?
-            .ok_or_else(|| ConnectError::not_found(format!("no run {id}")))?;
-        let mut r = to_api(run);
-        r.jobs = jobs
-            .into_iter()
-            .map(|j| RunJob {
+            .map(|Json(v)| ApiJson(v))
+            // 400 for every malformed body (axum says 422 for missing or
+            // unknown fields); 422 is kept for requests the server can't
+            // carry out, such as a commit it can't fetch.
+            .map_err(|e: JsonRejection| ApiError::bad_request(e.body_text()))
+    }
+}
+
+/// `axum::extract::Path`, with problem-details rejections.
+pub(crate) struct ApiPath<T>(T);
+
+impl<S: Send + Sync, T: DeserializeOwned + Send> FromRequestParts<S> for ApiPath<T> {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
+        axum::extract::Path::<T>::from_request_parts(parts, state)
+            .await
+            .map(|p| ApiPath(p.0))
+            .map_err(|e: PathRejection| ApiError::new(e.status(), e.body_text()))
+    }
+}
+
+/// `axum::extract::Query`, with problem-details rejections.
+pub(crate) struct ApiQuery<T>(T);
+
+impl<S: Send + Sync, T: DeserializeOwned> FromRequestParts<S> for ApiQuery<T> {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, ApiError> {
+        axum::extract::Query::<T>::from_request_parts(parts, state)
+            .await
+            .map(|q| ApiQuery(q.0))
+            .map_err(|e: QueryRejection| ApiError::new(e.status(), e.body_text()))
+    }
+}
+
+// ---- Handlers -----------------------------------------------------------
+
+/// The server's version and default org.
+#[utoipa::path(
+    get,
+    path = "/server",
+    tag = "server",
+    responses(
+        (status = OK, body = ServerInfo),
+        (status = UNAUTHORIZED, body = Problem, content_type = "application/problem+json", description = "No token"),
+        (status = FORBIDDEN, body = Problem, content_type = "application/problem+json", description = "Wrong token"),
+    )
+)]
+async fn server_info(State(app): State<Arc<App>>, _: Admin) -> Json<ServerInfo> {
+    Json(ServerInfo {
+        version: VERSION.to_string(),
+        org: app.org_name.clone(),
+    })
+}
+
+/// Start a manual run of a repository at a commit.
+///
+/// The server fetches `.kiln/pipeline.yaml` at that commit, compiles it, and
+/// stores the run with its jobs; jobs with nothing to wait for are queued at
+/// once. The project is created on the first trigger for a repository URL.
+#[utoipa::path(
+    post,
+    path = "/orgs/{org}/runs",
+    tag = "runs",
+    params(("org" = String, Path, description = "Org name")),
+    request_body = TriggerRun,
+    responses(
+        (status = CREATED, body = Run, description = "The new run, with its jobs",
+         headers(("location" = String, description = "The run's URL path"))),
+        (status = BAD_REQUEST, body = Problem, content_type = "application/problem+json",
+         description = "Bad repository URL, SHA or ref, or a pipeline that doesn't compile"),
+        (status = NOT_FOUND, body = Problem, content_type = "application/problem+json", description = "No such org"),
+        (status = UNPROCESSABLE_ENTITY, body = Problem, content_type = "application/problem+json",
+         description = "The repository, commit or pipeline file couldn't be fetched"),
+    )
+)]
+async fn trigger_run(
+    State(app): State<Arc<App>>,
+    _: Admin,
+    ApiPath(org): ApiPath<String>,
+    ApiJson(req): ApiJson<TriggerRun>,
+) -> Result<Response, ApiError> {
+    let org_id = org_id(&app, &org).await?;
+    let (repo_url, sha, git_ref) = (req.repo_url.trim(), req.sha.trim(), req.git_ref.trim());
+    let id = trigger::trigger(&app, org_id, repo_url, sha, git_ref)
+        .await
+        .map_err(|e| match e {
+            trigger::Error::Invalid(m) | trigger::Error::Pipeline(m) => ApiError::bad_request(m),
+            trigger::Error::Fetch(m) => ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, m),
+            trigger::Error::Internal(m) => ApiError::internal(m),
+        })?;
+    tracing::info!(run = %id, repo = %repo_url, sha = %sha, "run triggered");
+    let (run, jobs) = app
+        .store
+        .get_run(org_id, id)
+        .await?
+        .ok_or_else(|| ApiError::internal(format!("run {id} vanished")))?;
+    let run = to_api(&org, run, jobs)?;
+    let location = kiln_api::run_path(&org, &run.project, run.number);
+    Ok((
+        StatusCode::CREATED,
+        [(header::LOCATION, location)],
+        Json(run),
+    )
+        .into_response())
+}
+
+/// Paging through an org's runs.
+#[derive(Debug, Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+struct ListQuery {
+    /// Only this project's runs.
+    project: Option<String>,
+    /// Most runs to return: 50 by default, at most 500.
+    limit: Option<u32>,
+    /// `next_cursor` from the previous page.
+    cursor: Option<String>,
+}
+
+/// Paging through one project's runs.
+#[derive(Debug, Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+struct PageQuery {
+    /// Most runs to return: 50 by default, at most 500.
+    limit: Option<u32>,
+    /// `next_cursor` from the previous page.
+    cursor: Option<String>,
+}
+
+/// List an org's runs, newest first, without their jobs.
+#[utoipa::path(
+    get,
+    path = "/orgs/{org}/runs",
+    tag = "runs",
+    params(("org" = String, Path, description = "Org name"), ListQuery),
+    responses(
+        (status = OK, body = RunPage),
+        (status = BAD_REQUEST, body = Problem, content_type = "application/problem+json", description = "Bad limit or cursor"),
+        (status = NOT_FOUND, body = Problem, content_type = "application/problem+json", description = "No such org"),
+    )
+)]
+async fn list_runs(
+    State(app): State<Arc<App>>,
+    _: Admin,
+    ApiPath(org): ApiPath<String>,
+    ApiQuery(q): ApiQuery<ListQuery>,
+) -> Result<Json<RunPage>, ApiError> {
+    let org_id = org_id(&app, &org).await?;
+    let project = q.project.as_deref().filter(|p| !p.is_empty());
+    page(&app, &org, org_id, project, q.limit, q.cursor.as_deref()).await
+}
+
+/// List a project's runs, newest first, without their jobs.
+#[utoipa::path(
+    get,
+    path = "/orgs/{org}/projects/{project}/runs",
+    tag = "runs",
+    params(
+        ("org" = String, Path, description = "Org name"),
+        ("project" = String, Path, description = "Project name"),
+        PageQuery,
+    ),
+    responses(
+        (status = OK, body = RunPage),
+        (status = BAD_REQUEST, body = Problem, content_type = "application/problem+json", description = "Bad limit or cursor"),
+        (status = NOT_FOUND, body = Problem, content_type = "application/problem+json", description = "No such org or project"),
+    )
+)]
+async fn list_project_runs(
+    State(app): State<Arc<App>>,
+    _: Admin,
+    ApiPath((org, project)): ApiPath<(String, String)>,
+    ApiQuery(q): ApiQuery<PageQuery>,
+) -> Result<Json<RunPage>, ApiError> {
+    let org_id = org_id(&app, &org).await?;
+    if !app.store.project_exists(org_id, &project).await? {
+        return Err(ApiError::not_found(format!("no project {project:?}")));
+    }
+    page(
+        &app,
+        &org,
+        org_id,
+        Some(&project),
+        q.limit,
+        q.cursor.as_deref(),
+    )
+    .await
+}
+
+/// Get a run and its jobs.
+#[utoipa::path(
+    get,
+    path = "/orgs/{org}/projects/{project}/runs/{number}",
+    tag = "runs",
+    params(
+        ("org" = String, Path, description = "Org name"),
+        ("project" = String, Path, description = "Project name"),
+        ("number" = i64, Path, description = "Run number within the project"),
+    ),
+    responses(
+        (status = OK, body = Run),
+        (status = NOT_FOUND, body = Problem, content_type = "application/problem+json", description = "No such org, project or run"),
+    )
+)]
+async fn get_run(
+    State(app): State<Arc<App>>,
+    _: Admin,
+    ApiPath((org, project, number)): ApiPath<(String, String, i64)>,
+) -> Result<Json<Run>, ApiError> {
+    let org_id = org_id(&app, &org).await?;
+    let (run, jobs) = find_run(&app, org_id, &project, number).await?;
+    Ok(Json(to_api(&org, run, jobs)?))
+}
+
+/// Cancel a run.
+///
+/// Jobs that haven't started never will, and running jobs are stopped.
+/// Cancelling a finished run changes nothing.
+#[utoipa::path(
+    post,
+    path = "/orgs/{org}/projects/{project}/runs/{number}/cancel",
+    tag = "runs",
+    params(
+        ("org" = String, Path, description = "Org name"),
+        ("project" = String, Path, description = "Project name"),
+        ("number" = i64, Path, description = "Run number within the project"),
+    ),
+    responses(
+        (status = OK, body = Run, description = "The run after cancelling"),
+        (status = NOT_FOUND, body = Problem, content_type = "application/problem+json", description = "No such org, project or run"),
+    )
+)]
+async fn cancel_run(
+    State(app): State<Arc<App>>,
+    _: Admin,
+    ApiPath((org, project, number)): ApiPath<(String, String, i64)>,
+) -> Result<Json<Run>, ApiError> {
+    let org_id = org_id(&app, &org).await?;
+    let (run, _) = find_run(&app, org_id, &project, number).await?;
+    scheduler::cancel_run(&app.store, org_id, run.id)
+        .await
+        .map_err(|e| match e {
+            scheduler::Error::NotFound => ApiError::not_found("the run is gone"),
+            e => ApiError::internal(e),
+        })?;
+    tracing::info!(run = %run.id, "run cancelled");
+    let (run, jobs) = find_run(&app, org_id, &project, number).await?;
+    Ok(Json(to_api(&org, run, jobs)?))
+}
+
+/// Where to read a job's log from.
+#[derive(Debug, Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+struct LogQuery {
+    /// Byte offset to read from; 0 by default.
+    offset: Option<u64>,
+}
+
+/// Read a job's log from a byte offset.
+///
+/// Poll with the offset from the `kiln-log-next-offset` header to follow a
+/// running job, until `kiln-log-complete` is `true`.
+#[utoipa::path(
+    get,
+    path = "/orgs/{org}/projects/{project}/runs/{number}/jobs/{job}/log",
+    tag = "runs",
+    params(
+        ("org" = String, Path, description = "Org name"),
+        ("project" = String, Path, description = "Project name"),
+        ("number" = i64, Path, description = "Run number within the project"),
+        ("job" = String, Path, description = "Job name"),
+        LogQuery,
+    ),
+    responses(
+        (status = OK, content_type = "text/plain", body = String,
+         description = "Log bytes from the offset, ANSI codes kept; may be empty",
+         headers(
+             ("kiln-log-next-offset" = u64, description = "Offset to read from next"),
+             ("kiln-log-complete" = bool, description = "True when the job has ended and this response reaches the end of its log"),
+         )),
+        (status = NOT_FOUND, body = Problem, content_type = "application/problem+json", description = "No such org, project, run or job"),
+    )
+)]
+async fn get_log(
+    State(app): State<Arc<App>>,
+    _: Admin,
+    ApiPath((org, project, number, job)): ApiPath<(String, String, i64, String)>,
+    ApiQuery(q): ApiQuery<LogQuery>,
+) -> Result<Response, ApiError> {
+    let org_id = org_id(&app, &org).await?;
+    let (_, jobs) = find_run(&app, org_id, &project, number).await?;
+    let job = jobs
+        .iter()
+        .find(|j| j.name == job)
+        .ok_or_else(|| ApiError::not_found(format!("run {project}#{number} has no job {job:?}")))?;
+    let offset = q.offset.unwrap_or(0);
+    let complete = job
+        .status
+        .parse::<JobStatus>()
+        .is_ok_and(JobStatus::is_terminal);
+    // No job runs before phase 4, so no log has any bytes yet.
+    Ok((
+        [
+            (
+                header::CONTENT_TYPE,
+                "text/plain; charset=utf-8".to_string(),
+            ),
+            (HeaderName::from_static(LOG_NEXT_OFFSET), offset.to_string()),
+            (HeaderName::from_static(LOG_COMPLETE), complete.to_string()),
+        ],
+        Vec::<u8>::new(),
+    )
+        .into_response())
+}
+
+// ---- Helpers ------------------------------------------------------------
+
+/// The org named in the path.
+async fn org_id(app: &App, name: &str) -> Result<OrgId, ApiError> {
+    app.store
+        .org(name)
+        .await?
+        .ok_or_else(|| ApiError::not_found(format!("no org {name:?}")))
+}
+
+async fn find_run(
+    app: &App,
+    org: OrgId,
+    project: &str,
+    number: i64,
+) -> Result<(kiln_store::Run, Vec<kiln_store::Job>), ApiError> {
+    app.store
+        .get_run_by_number(org, project, number)
+        .await?
+        .ok_or_else(|| ApiError::not_found(format!("no run {project}#{number}")))
+}
+
+async fn page(
+    app: &App,
+    org: &str,
+    org_id: OrgId,
+    project: Option<&str>,
+    limit: Option<u32>,
+    cursor: Option<&str>,
+) -> Result<Json<RunPage>, ApiError> {
+    let limit = match limit {
+        None => DEFAULT_LIMIT,
+        Some(0) => return Err(ApiError::bad_request("limit must be at least 1")),
+        Some(n) => n.min(MAX_LIMIT),
+    };
+    let before = match cursor.filter(|c| !c.is_empty()) {
+        None => None,
+        Some(c) => Some(Uuid::parse_str(c).map_err(|_| ApiError::bad_request("invalid cursor"))?),
+    };
+    let mut runs = app
+        .store
+        .list_runs(org_id, project, before, i64::from(limit) + 1)
+        .await?;
+    let more = runs.len() > limit as usize;
+    runs.truncate(limit as usize);
+    let next_cursor = runs.last().filter(|_| more).map(|r| r.id.to_string());
+    let runs = runs
+        .into_iter()
+        .map(|r| to_api(org, r, Vec::new()))
+        .collect::<Result<_, _>>()?;
+    Ok(Json(RunPage { runs, next_cursor }))
+}
+
+fn to_api(org: &str, r: kiln_store::Run, jobs: Vec<kiln_store::Job>) -> Result<Run, ApiError> {
+    let jobs = jobs
+        .into_iter()
+        .map(|j| {
+            Ok(Job {
                 id: j.id.to_string(),
                 name: j.name,
                 needs: j.needs,
-                status: j.status,
+                status: j.status.parse().map_err(ApiError::internal)?,
                 reason: j.reason,
                 attempt: j.attempt,
-                queued_at_ms: ms(j.queued_at),
-                started_at_ms: ms(j.started_at),
-                finished_at_ms: ms(j.finished_at),
-                ..Default::default()
+                queued_at: j.queued_at,
+                started_at: j.started_at,
+                finished_at: j.finished_at,
             })
-            .collect();
-        Ok(r)
-    }
-}
-
-impl RunService for Runs {
-    // Returning concrete types, as connect-rust's own examples do.
-    #[allow(refining_impl_trait)]
-    async fn trigger_run(
-        &self,
-        ctx: RequestContext,
-        request: ServiceRequest<'_, TriggerRunRequest>,
-    ) -> ServiceResult<TriggerRunResponse> {
-        self.0.admin.check(ctx.headers())?;
-        let (repo_url, sha, git_ref) = (
-            request.repo_url.trim().to_string(),
-            request.sha.trim().to_string(),
-            request.r#ref.trim().to_string(),
-        );
-        let id = trigger::trigger(&self.0, &repo_url, &sha, &git_ref)
-            .await
-            .map_err(|e| match e {
-                trigger::Error::Invalid(m) => ConnectError::invalid_argument(m),
-                trigger::Error::Fetch(m) => ConnectError::failed_precondition(m),
-                trigger::Error::Pipeline(m) => ConnectError::invalid_argument(m),
-                trigger::Error::Internal(m) => internal(m),
-            })?;
-        tracing::info!(run = %id, repo = %repo_url, sha = %sha, "run triggered");
-        Response::ok(TriggerRunResponse {
-            run: self.run(id).await?.into(),
-            ..Default::default()
         })
-    }
-
-    #[allow(refining_impl_trait)]
-    async fn get_run(
-        &self,
-        ctx: RequestContext,
-        request: ServiceRequest<'_, GetRunRequest>,
-    ) -> ServiceResult<GetRunResponse> {
-        self.0.admin.check(ctx.headers())?;
-        let id = run_id(request.run_id)?;
-        Response::ok(GetRunResponse {
-            run: self.run(id).await?.into(),
-            ..Default::default()
-        })
-    }
-
-    #[allow(refining_impl_trait)]
-    async fn list_runs(
-        &self,
-        ctx: RequestContext,
-        request: ServiceRequest<'_, ListRunsRequest>,
-    ) -> ServiceResult<ListRunsResponse> {
-        self.0.admin.check(ctx.headers())?;
-        let limit = match i64::from(request.page_size) {
-            n if n < 0 => return Err(ConnectError::invalid_argument("page_size is negative")),
-            0 => DEFAULT_PAGE,
-            n => n.min(MAX_PAGE),
-        };
-        let before = match request.page_token {
-            "" => None,
-            t => Some(
-                Uuid::parse_str(t)
-                    .map_err(|_| ConnectError::invalid_argument("invalid page_token"))?,
-            ),
-        };
-        let project = Some(request.project).filter(|p| !p.is_empty());
-        let runs = self
-            .0
-            .store
-            .list_runs(self.0.org, project, before, limit + 1)
-            .await
-            .map_err(internal)?;
-        let more = runs.len() as i64 > limit;
-        let runs: Vec<Run> = runs.into_iter().take(limit as usize).map(to_api).collect();
-        let next_page_token = match runs.last() {
-            Some(last) if more => last.id.clone(),
-            _ => String::new(),
-        };
-        Response::ok(ListRunsResponse {
-            runs,
-            next_page_token,
-            ..Default::default()
-        })
-    }
-
-    #[allow(refining_impl_trait)]
-    async fn cancel_run(
-        &self,
-        ctx: RequestContext,
-        request: ServiceRequest<'_, CancelRunRequest>,
-    ) -> ServiceResult<CancelRunResponse> {
-        self.0.admin.check(ctx.headers())?;
-        let id = run_id(request.run_id)?;
-        scheduler::cancel_run(&self.0.store, self.0.org, id)
-            .await
-            .map_err(|e| match e {
-                scheduler::Error::NotFound => ConnectError::not_found(format!("no run {id}")),
-                e => internal(e),
-            })?;
-        tracing::info!(run = %id, "run cancelled");
-        Response::ok(CancelRunResponse {
-            run: self.run(id).await?.into(),
-            ..Default::default()
-        })
-    }
-
-    #[allow(refining_impl_trait)]
-    async fn get_logs(
-        &self,
-        ctx: RequestContext,
-        request: ServiceRequest<'_, GetLogsRequest>,
-    ) -> ServiceResult<GetLogsResponse> {
-        self.0.admin.check(ctx.headers())?;
-        let id = run_id(request.run_id)?;
-        if request.offset < 0 {
-            return Err(ConnectError::invalid_argument("offset is negative"));
-        }
-        let run = self.run(id).await?;
-        let job = run
-            .jobs
-            .iter()
-            .find(|j| j.name == request.job)
-            .ok_or_else(|| {
-                ConnectError::not_found(format!("run {id} has no job {:?}", request.job))
-            })?;
-        // No job runs before phase 4, so no log has any bytes yet.
-        Response::ok(GetLogsResponse {
-            data: Vec::new(),
-            next_offset: request.offset,
-            complete: is_terminal(&job.status),
-            ..Default::default()
-        })
-    }
-}
-
-fn run_id(s: &str) -> Result<Uuid, ConnectError> {
-    Uuid::parse_str(s.trim())
-        .map_err(|_| ConnectError::invalid_argument(format!("invalid run ID {s:?}")))
-}
-
-fn to_api(r: kiln_store::Run) -> Run {
-    Run {
+        .collect::<Result<_, ApiError>>()?;
+    Ok(Run {
         id: r.id.to_string(),
+        org: org.to_string(),
         project: r.project,
         number: r.number,
-        status: r.status,
+        repo_url: r.repo_url,
+        status: r.status.parse::<RunStatus>().map_err(ApiError::internal)?,
         trigger: r.trigger,
         sha: r.sha,
-        r#ref: r.git_ref,
-        created_at_ms: ms(Some(r.created_at)),
-        started_at_ms: ms(r.started_at),
-        finished_at_ms: ms(r.finished_at),
-        repo_url: r.repo_url,
-        ..Default::default()
-    }
-}
-
-/// Logs a server-side failure and returns a generic error, so database
-/// details don't reach callers.
-fn internal(e: impl std::fmt::Display) -> ConnectError {
-    tracing::error!(error = %e, "request failed");
-    ConnectError::internal("internal error; see the server log")
-}
-
-fn ms(t: Option<time::OffsetDateTime>) -> i64 {
-    t.map_or(0, |t| (t.unix_timestamp_nanos() / 1_000_000) as i64)
+        git_ref: r.git_ref,
+        created_at: r.created_at,
+        started_at: r.started_at,
+        finished_at: r.finished_at,
+        jobs,
+    })
 }

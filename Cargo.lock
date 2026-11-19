@@ -547,18 +547,14 @@ dependencies = [
  "http-body",
  "http-body-util",
  "hyper",
- "hyper-rustls",
  "hyper-util",
  "percent-encoding",
  "pin-project",
- "rustls",
- "rustls-pki-types",
  "serde",
  "serde_json",
  "sync_wrapper",
  "thiserror 2.0.21",
  "tokio",
- "tokio-rustls",
  "tokio-util",
  "tower",
  "tracing",
@@ -1732,18 +1728,19 @@ version = "0.0.0"
 dependencies = [
  "buffa",
  "clap",
- "connectrpc",
  "ctrlc",
+ "kiln-api",
  "kiln-cel",
  "kiln-engine",
  "kiln-executor",
  "kiln-pipeline",
  "kiln-proto",
  "kiln-server",
- "rustls",
+ "reqwest 0.12.28",
+ "serde",
  "serde_json",
+ "time",
  "tokio",
- "webpki-roots",
 ]
 
 [[package]]
@@ -1820,6 +1817,7 @@ dependencies = [
  "futures-util",
  "hex",
  "hmac",
+ "kiln-api",
  "kiln-cel",
  "kiln-pipeline",
  "kiln-proto",
@@ -1827,6 +1825,7 @@ dependencies = [
  "object_store",
  "reqwest 0.12.28",
  "serde",
+ "serde_json",
  "sha2 0.11.1",
  "subtle",
  "time",
@@ -1836,6 +1835,8 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "url",
+ "utoipa",
+ "utoipa-axum",
  "uuid",
 ]
 
@@ -2562,6 +2563,7 @@ checksum = "eddd3ca559203180a307f12d114c268abf583f59b03cb906fd0b3ff8646c1147"
 dependencies = [
  "base64 0.22.1",
  "bytes",
+ "futures-channel",
  "futures-core",
  "futures-util",
  "http",
@@ -2699,7 +2701,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "48e13bd8c0e9365c43cfa5c9e8f9ad49d3c8444926c9aac819e0e4dc503c8fdf"
 dependencies = [
  "aws-lc-rs",
- "log",
  "once_cell",
  "ring",
  "rustls-pki-types",
@@ -3750,6 +3751,19 @@ dependencies = [
  "serde",
  "serde_json",
  "utoipa-gen",
+]
+
+[[package]]
+name = "utoipa-axum"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "865319162dc3d0032e1e40ed11bd49d5b78e8ef576740589fd6823e2e9977423"
+dependencies = [
+ "axum",
+ "pastey",
+ "tower-layer",
+ "tower-service",
+ "utoipa",
 ]
 
 [[package]]

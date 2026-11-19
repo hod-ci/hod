@@ -13,13 +13,12 @@ use kiln_store::{OrgId, Store};
 use tokio::net::TcpListener;
 use tower_http::trace::TraceLayer;
 
-mod api;
+pub mod api;
 pub mod auth;
 pub mod blobs;
 pub mod config;
 pub mod git;
 pub mod scheduler;
-mod service;
 pub mod testing;
 pub mod trigger;
 
@@ -76,16 +75,17 @@ impl App {
 /// A startup error.
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 
-/// The HTTP routes: health checks, blobs, then Connect services for
-/// everything else.
+/// The HTTP routes: health checks, blobs, the REST API under `/api`
+/// (api.rs), then Connect services (the runner protocol) for everything
+/// else.
 pub fn router(app: Arc<App>) -> Router {
-    let connect = connectrpc::Router::new()
-        .add_service(Arc::new(service::Server(app.clone())))
-        .add_service(Arc::new(api::Runs(app.clone())));
+    // Phase 4 adds RunnerService here.
+    let connect = connectrpc::Router::new();
     Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .route("/readyz", get(ready))
         .route("/blobs/{*key}", get(blobs::get).put(blobs::put))
+        .merge(api::router())
         .with_state(app)
         .fallback_service(connect.into_axum_service())
         // Only the method and path are logged: query strings carry blob URL
