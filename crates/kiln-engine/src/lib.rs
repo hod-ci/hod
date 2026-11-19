@@ -308,6 +308,9 @@ struct StepWork {
 /// Shared by every job thread of a run.
 struct RunCtx {
     id: String,
+    /// The job's attempt, from 1; containers of later attempts get their own
+    /// names, since an earlier attempt's may still be going away.
+    attempt: u32,
     dir: PathBuf,
     opts: Options,
     reporter: Arc<dyn Reporter>,
@@ -347,6 +350,9 @@ pub struct JobRequest<'a> {
     pub needs: &'a HashMap<String, ir::JobResult>,
     /// The run's ID (`KILN_RUN_ID`).
     pub run_id: &'a str,
+    /// The attempt, from 1. A runner retries a job whose runner was lost,
+    /// maybe on the same machine as the earlier attempt.
+    pub attempt: u32,
     /// A directory for the job's workspace and logs.
     pub run_dir: &'a Path,
     /// How to run. `state_dir`, `parallelism` and `only` are not used.
@@ -375,6 +381,7 @@ pub fn run_job(
         .map_err(|e| Error(format!("{}: {e}", req.run_dir.display())))?;
     let ctx = RunCtx {
         id: req.run_id.to_string(),
+        attempt: req.attempt.max(1),
         dir: req.run_dir.to_path_buf(),
         opts: req.opts.clone(),
         reporter,
@@ -416,6 +423,7 @@ pub fn run(
     });
     let ctx = Arc::new(RunCtx {
         id: id.clone(),
+        attempt: 1,
         dir: dir.clone(),
         opts: opts.clone(),
         reporter: reporter.clone(),
@@ -764,7 +772,11 @@ fn execute(work: &JobWork, ctx: &RunCtx, log: Log<'_>) -> Result<Executed, Strin
     let logs = ctx.dir.join("logs").join(job);
     fs::create_dir_all(&logs).map_err(|e| format!("logs: {e}"))?;
     let spec = JobSpec {
-        name: format!("kiln-{}-{job}", ctx.id),
+        name: if ctx.attempt > 1 {
+            format!("kiln-{}-{job}-{}", ctx.id, ctx.attempt)
+        } else {
+            format!("kiln-{}-{job}", ctx.id)
+        },
         image: work.image.clone(),
         workspace: workspace.clone(),
         git_dir: ctx.opts.source.git_dir.clone(),

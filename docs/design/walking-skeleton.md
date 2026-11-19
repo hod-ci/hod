@@ -54,30 +54,36 @@ The fastest path to Kiln running its own pipeline on its own server, with the mi
 
 - [x] Test tooling ([testing.md](testing.md)): `insta` for snapshot tests, a nextest config with timeouts for hung tests.
 - [x] Dev environment: `just dev` starts the dev Postgres and a Forgejo container, seeded by `dev/forgejo.sh` (admin user, token, Kiln's repository pushed into it); `kiln-server` and the runner run from cargo on the host, so every URL is `localhost`. Phase 4 uses Forgejo only as the git host: runs clone over HTTP, and Kiln's repository stays off public hosting until the license is decided (VISION.md). Throwaway Forgejo containers in tests come with the adapter in Phase 5.
-- [ ] `RunnerService` on the server:
-  - [ ] `RegisterRunner`: registration tokens stored hashed, exchanged for a runner credential; labels and capabilities;
-  - [ ] `Sync`: long poll, `SKIP LOCKED` dispatch by `runs-on` labels and capabilities (jobs have no pool: a pool is runner-side configuration), one `NOTIFY` channel per org, lease renewal, lost-reply requeue;
-  - [ ] `PushJobEvents`: sequence numbers, retries ignored, cancel in the reply;
-  - [ ] `CompleteJob`: idempotent; stale leases rejected;
-  - [ ] `PrepareUpload` for job outputs.
-- [ ] Lease watcher (under an advisory lock): requeue, or `lost` for running jobs that don't allow a retry and after `max_attempts`.
-- [ ] `kiln runner` supervisor:
-  - [ ] the register and sync loop;
-  - [ ] starts `kiln runner job` processes;
-  - [ ] forwards events, uploads and downloads outputs; answers step-cache lookups with a miss;
-  - [ ] cancels its own jobs when their leases can't be renewed.
-- [ ] Logs, the simple version:
-  - [ ] **one log per job**: the setup log, then each step's log, as one byte stream. Each step's start offset is stored with the step, so per-step views and `step#L142` addresses come from offsets (GitLab's job trace with sections). `LogChunk` offsets count from the start of the job log;
-  - [ ] the server keeps each running job's log in memory and writes the complete log to blob storage when the job ends;
-  - [ ] one server only; fan-out across servers is phase 8.
-- [ ] CLI, on the REST API ([rest-api.md](rest-api.md)):
-  - [ ] `kiln runs`;
-  - [ ] `kiln logs <project>#<number> [-f]`: `-f` polls the log endpoint with byte offsets until the run ends;
-  - [ ] `kiln cancel <project>#<number>`.
-- [ ] `compose.yaml` gains a `kiln runner`.
-- [ ] One fault test: kill a runner mid-job; the lease expires and the job is requeued.
+- [x] `RunnerService` on the server (`crates/kiln-server/src/runners.rs`):
+  - [x] `RegisterRunner`: the registration token from `KILN_RUNNER_TOKEN`, stored hashed, exchanged for a runner credential; labels and capabilities;
+  - [x] `Sync`: long poll woken by `NOTIFY` (one channel, the org in the payload), dispatch by `runs-on` labels and capabilities (jobs have no pool: a pool is runner-side configuration), lease renewal, lost-reply requeue;
+  - [x] `PushJobEvents`: sequence numbers, retries ignored, cancel in the reply;
+  - [x] `CompleteJob`: idempotent; stale leases rejected; outputs must be the job's own uploads;
+  - [x] `PrepareUpload` for job outputs.
+- [x] Lease watcher (under an advisory lock): requeue, or `lost` for running jobs that don't allow a retry and after `max_attempts`.
+- [x] `kiln runner` supervisor (`crates/kiln/src/runner/`):
+  - [x] the register and sync loop;
+  - [x] checks out the commit and starts `kiln runner job` processes;
+  - [x] forwards events, uploads and downloads outputs; answers step-cache lookups with a miss;
+  - [x] cancels its own jobs when their leases can't be renewed; the first Ctrl-C drains, the second abandons running jobs to lease expiry.
+- [x] Logs, the simple version:
+  - [x] **one log per job**: the setup log, then each step's log, as one byte stream. Each step's start offset is stored with the step (`steps.log_offset`), so per-step views and `step#L142` addresses come from offsets (GitLab's job trace with sections). `LogChunk` offsets count from the start of the job log;
+  - [x] the server keeps each running job's log in memory and writes the complete log to blob storage when the job ends;
+  - [x] one server only; fan-out across servers is phase 8.
+- [x] CLI, on the REST API ([rest-api.md](rest-api.md)):
+  - [x] `kiln runs`;
+  - [x] `kiln logs <project>#<number> [-f]`: `-f` polls the log endpoint with byte offsets until the run ends;
+  - [x] `kiln cancel <project>#<number>`.
+- [x] `compose.yaml` gains a `kiln runner`.
+- [x] One fault test: kill a runner mid-job; the lease expires and the job is requeued.
 
-**Demo:** `kiln trigger` on Kiln's repository in the dev Forgejo; a `kiln runner` runs the whole pipeline; `kiln logs -f` follows it from another terminal; `kiln cancel` stops a second run within the grace period.
+Decisions made along the way:
+- **Lock order.** Every transaction that changes a job's status locks its run first, as `advance` does. Dispatch picks candidate jobs without locking, locks a candidate's run with `SKIP LOCKED` (moving on if another transaction has it), then claims the job if it is still queued. This replaces the single `UPDATE … SKIP LOCKED` statement first planned, which locked the job before the run and could deadlock against a concurrent cancel.
+- **A retried attempt's containers get their own names** (`kiln-<run>-<job>-<attempt>`): the end-to-end fault test found that a requeued job can land on the same machine while the lost attempt's container is still being removed.
+- **A cancelled job process reports its end only once Docker has removed its containers**, so the supervisor never deletes a workspace a container still uses.
+- Runner credentials last 30 days and aren't renewed yet; a runner whose credential is refused registers again. Runners speak plain `http` until phase 7.
+
+**Demo:** `kiln trigger` on Kiln's repository in the dev Forgejo; a `kiln runner` runs the whole pipeline; `kiln logs -f` follows it from another terminal; `kiln cancel` stops a second run within the grace period. Done 2026-11-19: by hand, Kiln's full pipeline (`protos`, `celcheck`, `lint`, `test`, `build`) succeeded on the dev server from the dev Forgejo, and cancelling run #1 stopped its running `protos` job; automated in `crates/kiln/tests/runner.rs` (a pipeline with outputs, `kiln logs -f`, `kiln cancel`, a killed runner) and `crates/kiln-server/tests/runners.rs` (the protocol with a fake runner).
 
 ## Phase 5: Kiln builds itself on every push
 - [ ] Docker inside jobs (`docker: true`, execution.md §10 "Not yet"), so Kiln's own pipeline can run the Docker and Postgres tests. It then sets `KILN_REQUIRE_DOCKER` and `KILN_REQUIRE_DB`, which make those tests fail instead of skip.

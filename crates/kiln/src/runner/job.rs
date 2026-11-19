@@ -119,6 +119,7 @@ fn run_job(
             job: &a.job_name,
             needs: &needs,
             run_id: &a.run_id,
+            attempt: a.attempt,
             run_dir: &work_dir.join("run"),
             opts: &opts,
         },

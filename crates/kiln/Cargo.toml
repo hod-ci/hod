@@ -35,6 +35,8 @@ tokio-util.workspace = true
 [dev-dependencies]
 insta.workspace = true
 kiln-server.workspace = true
+reqwest = { workspace = true, features = ["json"] }
+serde_json.workspace = true
 
 [lints]
 workspace = true

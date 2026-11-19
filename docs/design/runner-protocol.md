@@ -19,13 +19,13 @@ How `kiln runner` and `kiln-server` talk: registration, getting work, leases, ev
 
 ## 2. Registration and credentials
 
-- An admin creates a **registration token** for a pool. Pools and tokens belong to one org ([ADR-0011](../adr/0011-multi-org.md)), and pools are declared in the org config repo ([ADR-0003](../adr/0003-explicit-environments-and-runner-pools.md)).
+- An admin creates a **registration token** for a pool. Pools and tokens belong to one org ([ADR-0011](../adr/0011-multi-org.md)), and pools are declared in the org config repo ([ADR-0003](../adr/0003-explicit-environments-and-runner-pools.md)). Until tokens can be created through the API (phase 7), the server's `KILN_RUNNER_TOKEN` is the one token, for the pool `default`.
 - `kiln runner --server URL --token TOKEN` calls `RegisterRunner` with:
   - its name, labels, OS and architecture;
   - its version and **capabilities**, the features it supports (for example `docker`, `host`, `outputs-v1`);
   - its number of job slots;
   - whether it is **ephemeral**.
-- The server returns a runner ID and a **runner credential** that expires (about 1 h). `Sync` hands out a fresh one before it expires, and a runner that can't renew registers again.
+- The server returns a runner ID and a **runner credential** that expires (about 1 h). `Sync` hands out a fresh one before it expires, and a runner that can't renew registers again. Until phase 7, credentials last 30 days and aren't renewed; a runner whose credential is refused registers again.
 - Every RPC except `RegisterRunner` sends a bearer token. `PushJobEvents`, `CompleteJob`, `LookupCache`, `CommitCache` and `PrepareUpload` also accept the job's **job token** (section 4), so a long job can finish even if the runner credential lapsed.
 - **Ephemeral runners** take one job and exit. The server deregisters them when that job ends. A **one-time registration token** can be created for one specific job. An autoscaler (or the Kubernetes executor, later) creates the token, starts a runner with it, and no long-lived token ever sits on the machine (GitHub's just-in-time runners). This is the default for untrusted pull requests and autoscaled pools.
 - **Capabilities, not version checks.** The server assigns a job only to a runner whose capabilities cover what the job needs. Old runners keep running the jobs they can. The server can still refuse a runner outright: `RegisterRunner` fails, or `Sync` answers `stop`.
@@ -83,7 +83,7 @@ Later: secrets (sent encrypted to the runner's key pair), and the job payload si
 ## 5. Leases and lost runners
 
 **Lease IDs.**
-- Each assignment gets a lease ID, made from the attempt number and a counter that only goes up.
+- Each assignment gets a lease ID: a counter per job that only goes up, sent as a decimal string (`jobs.lease_seq`).
 - Later, the lease can be passed to jobs as a fencing token for systems that check one, such as deploy locks.
 
 **Renewal.**
@@ -140,7 +140,7 @@ The runner can't tell the difference.
 - It asks `PrepareUpload` for a URL, uploads the archive, and lists the archives in `CompleteJob`.
 - Jobs that need this one receive download URLs in their assignment.
 
-**Step cache.**
+**Step cache** (phase 6; until then the runner answers every lookup with a miss and throws entries away, and `CommitCache` is unimplemented).
 - For a step with `cache:`, the runner computes the cache key as the engine does today and calls `LookupCache`.
 - On a hit, the reply has a download URL for the stored outputs, and the step is skipped.
 - On a miss, the runner runs the step, uploads its outputs and calls `CommitCache`.

@@ -76,24 +76,18 @@ Every transition is one transaction, and two servers racing on the same row can'
 
   There is no background loop: advancing runs in the same transaction as whatever changed a job (planning, cancelling, a job's completion), so no change is missed.
 - **Cancel a run** (Phase 3): set `cancelled_at`, then advance. `assigned` and `running` jobs are left to their runners, which Phase 4 tells to stop.
-- **Dispatch** (`Sync`, Phase 4), in one statement:
-  ```sql
-  UPDATE jobs SET status = 'assigned', runner_id = $runner, lease_seq = lease_seq + 1,
-                  lease_expires_at = now() + $ttl, version = version + 1
-  WHERE (org_id, id) = (
-    SELECT org_id, id FROM jobs
-    WHERE org_id = $org AND status = 'queued'
-      AND runs_on <@ $labels AND capabilities <@ $caps
-    ORDER BY queued_at
-    FOR UPDATE SKIP LOCKED LIMIT 1)
-  RETURNING ...
-  ```
-  `SKIP LOCKED` lets several servers dispatch at once without blocking each other or handing out the same job.
+- **Lock order.** Every transaction that changes a job's status locks the job's run first, then the job, as `advance` does. Two transactions then never wait on each other in a cycle. Renewing a lease and recording steps touch only the job's own rows and take no run lock.
+- **Dispatch** (`Sync`, Phase 4; `scheduler::dispatch`):
+  - read the oldest queued jobs whose `runs-on` labels and capabilities the runner covers (`runs_on <@ $labels AND capabilities <@ $caps`), without locking them;
+  - for each candidate, in its own transaction: lock its run with `FOR UPDATE SKIP LOCKED`, moving on to the next candidate if another transaction holds it; then `UPDATE jobs SET status = 'assigned', runner_id, lease_seq = lease_seq + 1, attempt = attempt + 1, lease_expires_at = now() + $ttl WHERE … AND status = 'queued'`, which matches nothing if another server took the job first; then advance the run (it is `running` from its first assignment).
+
+  Several servers can dispatch at once without blocking each other or handing out the same job. A single `UPDATE … WHERE id = (SELECT … FOR UPDATE SKIP LOCKED)` would be one statement, but it locks the job before its run, the opposite of `advance`, and can deadlock against a concurrent cancel.
+- **Wake-ups:** a transaction that queues a job runs `pg_notify('kiln_jobs', <org ID>)`, which Postgres delivers at commit and drops on rollback. Each server `LISTEN`s and wakes the long polls it holds for that org.
 - **Renew a lease** (`Sync`): `UPDATE jobs SET lease_expires_at = … WHERE org_id = … AND id = … AND runner_id = … AND lease_seq = …`.
 - **Report and complete** (`PushJobEvents`, `CompleteJob`): every update carries the `lease_seq` from the assignment, so a stale runner's write matches no row and is refused with `FAILED_PRECONDITION`. This is the fencing from runner-protocol.md §5.
 - **Lease watcher:**
-  - a background loop on one server at a time, guarded by `pg_try_advisory_lock`;
-  - it handles expired leases with `FOR UPDATE SKIP LOCKED`: requeue, or end as `lost`.
+  - a background loop on one server at a time, guarded by `pg_try_advisory_xact_lock` in a transaction held for the sweep, so the lock goes when a dying server's connection does;
+  - for each expired lease: lock the run, then requeue the job or end it as `lost`, but only if the lease is still the one that expired (`… AND lease_seq = $seq`), so a sweep racing a `CompleteJob` changes nothing.
 - **Migrations:** sqlx's Postgres migrator takes an advisory lock, so servers starting together apply migrations once.
 
 ## 5. Not yet
