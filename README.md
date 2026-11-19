@@ -14,6 +14,8 @@ just check    # generated code up to date, lint, clippy, tests, build; run befor
 just install  # install the kiln CLI into ~/.cargo/bin
 ```
 
+**Dev environment.** `just dev` starts the dev Postgres and a [Forgejo](https://forgejo.org) on `localhost:3000` (`KILN_DEV_FORGEJO_PORT`), pushes `HEAD` to its `kiln/kiln` repository, and writes `.dev/env` with tokens and URLs (`dev/forgejo.sh`). Kiln itself runs from cargo on this machine: `just dev-server` serves on `localhost:8090`, and `just dev-trigger` pushes `HEAD` again and starts a run of it. Kiln's repository stays on this machine; the forge listens on `127.0.0.1` only. Remove it all with `docker rm -f kiln-dev-forgejo kiln-dev-postgres && docker volume rm kiln-dev-forgejo && rm -r .dev`.
+
 Building without Go: `just celcheck` on a machine with Go, then `KILN_CELCHECK_WASM=target/celcheck.wasm cargo build`.
 
 The server keeps its state in Postgres ([ADR-0008](docs/adr/0008-postgres.md)). Builds don't need a database: sqlx checks queries against the committed `.sqlx/` cache. After changing a query or migration, `just db` starts a dev Postgres and `just sqlx-prepare` refreshes the cache. Tests that need Postgres start a `kiln-test-postgres` container, or use `KILN_TEST_DATABASE_URL`. `just test` fails rather than skips when Docker or Postgres is missing; the testing rules, including what snapshot tests mean, are in [docs/design/testing.md](docs/design/testing.md). Where Docker's bridge network doesn't work, `KILN_DOCKER_NETWORK=host` makes both use the host network.

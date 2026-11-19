@@ -3,3 +3,4 @@ bin/
 target/
 /tools/rust/
 .env
+/.dev/

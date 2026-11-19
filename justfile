@@ -66,6 +66,20 @@ db:
     tools/rust/bin/sqlx migrate run --source crates/kiln-store/migrations --database-url {{db_url}} >/dev/null
     echo "DATABASE_URL={{db_url}}"
 
+# The dev environment: the dev Postgres (just db) and a Forgejo with Kiln's
+# repository pushed to it (dev/forgejo.sh). Kiln itself runs from cargo on
+# this machine: just dev-server, then just dev-trigger.
+dev: db
+    dev/forgejo.sh
+
+# Run kiln-server against the dev environment, on localhost:8090
+dev-server *args:
+    . .dev/env && cargo run -p kiln-server -- {{args}}
+
+# Push HEAD to the dev Forgejo and start a run of it
+dev-trigger: dev
+    . .dev/env && cargo run --quiet -p kiln -- trigger --repo "$KILN_DEV_REPO" --sha "$(git rev-parse HEAD)"
+
 # Regenerate sqlx's offline query cache (.sqlx/) after changing queries or migrations
 sqlx-prepare: db
     DATABASE_URL={{db_url}} PATH="$PWD/tools/rust/bin:$PATH" cargo sqlx prepare --workspace -- --all-targets

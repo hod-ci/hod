@@ -52,8 +52,8 @@ Decisions made along the way: a new `manual` event type, always allowed for now 
 ## Phase 4: Runners run jobs, and you can watch them
 The fastest path to Kiln running its own pipeline on its own server, with the minimum needed to watch and stop a run. Cut down on 2026-11-19: the step cache, credential rotation, ephemeral runners and job tokens moved to phases 6 and 7.
 
-- [ ] Test tooling ([testing.md](testing.md)): `insta` for snapshot tests, a nextest config with timeouts for hung tests.
-- [ ] Dev environment: a `dev` Compose profile with Forgejo next to Postgres and `kiln-server`, seeded by a script (admin user, token, Kiln's repository pushed into it); `just dev` starts it. Phase 4 uses Forgejo only as the git host: runs clone over HTTP, and Kiln's repository stays off public hosting until the license is decided (VISION.md). Tests start a throwaway Forgejo container, as they do Postgres.
+- [x] Test tooling ([testing.md](testing.md)): `insta` for snapshot tests, a nextest config with timeouts for hung tests.
+- [x] Dev environment: `just dev` starts the dev Postgres and a Forgejo container, seeded by `dev/forgejo.sh` (admin user, token, Kiln's repository pushed into it); `kiln-server` and the runner run from cargo on the host, so every URL is `localhost`. Phase 4 uses Forgejo only as the git host: runs clone over HTTP, and Kiln's repository stays off public hosting until the license is decided (VISION.md). Throwaway Forgejo containers in tests come with the adapter in Phase 5.
 - [ ] `RunnerService` on the server:
   - [ ] `RegisterRunner`: registration tokens stored hashed, exchanged for a runner credential; labels and capabilities;
   - [ ] `Sync`: long poll, `SKIP LOCKED` dispatch by `runs-on` labels and capabilities (jobs have no pool: a pool is runner-side configuration), one `NOTIFY` channel per org, lease renewal, lost-reply requeue;
