@@ -1,0 +1,308 @@
+//! The public REST API's types (docs/design/rest-api.md): what `kiln-server`
+//! serves under `/api/v1` and what the `kiln` CLI sends and reads. JSON is
+//! snake_case, timestamps are RFC 3339, and requests reject unknown fields.
+//!
+//! The OpenAPI document is generated from these types (the `openapi`
+//! feature) and committed as `api/openapi.json`.
+
+use std::fmt;
+use std::str::FromStr;
+
+use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
+
+/// The path prefix of every API route.
+pub const PREFIX: &str = "/api/v1";
+
+/// Response header of the job log endpoint: the offset to read from next.
+pub const LOG_NEXT_OFFSET: &str = "kiln-log-next-offset";
+/// Response header of the job log endpoint: `true` once the job has ended
+/// and the response reaches the end of its log.
+pub const LOG_COMPLETE: &str = "kiln-log-complete";
+
+/// The media type of error responses (RFC 9457).
+pub const PROBLEM_JSON: &str = "application/problem+json";
+
+/// `GET /api/v1/server`: what the server is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ServerInfo {
+    /// Kiln version of the server.
+    pub version: String,
+    /// The server's org, used when a client doesn't name one.
+    pub org: String,
+}
+
+/// `POST /api/v1/orgs/{org}/runs`: start a manual run of a repository at a
+/// commit. The project is created on the first trigger for a repository URL.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct TriggerRun {
+    /// Repository URL to fetch, for example `https://github.com/acme/app`.
+    /// The server only accepts the URL schemes it is configured for (https
+    /// by default).
+    pub repo_url: String,
+    /// Full commit SHA (40 or 64 lowercase hex characters).
+    pub sha: String,
+    /// Branch or tag the run is for: `main`, `refs/heads/main` or
+    /// `refs/tags/v1.0`. Empty or absent means the repository's default
+    /// branch.
+    #[serde(rename = "ref", default)]
+    pub git_ref: String,
+}
+
+/// A run: one execution of a project's pipeline for an event.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Run {
+    /// Run ID (a UUID).
+    pub id: String,
+    /// Org name.
+    pub org: String,
+    /// Project name.
+    pub project: String,
+    /// Run number, counting from 1 within the project.
+    pub number: i64,
+    /// Repository URL of the project.
+    pub repo_url: String,
+    /// Derived from the jobs (docs/design/server-state.md, section 3).
+    pub status: RunStatus,
+    /// What started the run: `manual` for now.
+    pub trigger: String,
+    /// Commit the run builds.
+    pub sha: String,
+    /// Full git ref, for example `refs/heads/main`.
+    #[serde(rename = "ref")]
+    pub git_ref: String,
+    /// When the run was created.
+    #[serde(with = "time::serde::rfc3339")]
+    #[cfg_attr(feature = "openapi", schema(value_type = String, format = DateTime))]
+    pub created_at: OffsetDateTime,
+    /// When its first job was assigned.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>, format = DateTime))]
+    pub started_at: Option<OffsetDateTime>,
+    /// When its last job ended.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>, format = DateTime))]
+    pub finished_at: Option<OffsetDateTime>,
+    /// Its jobs, sorted by name. Left out in run lists.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub jobs: Vec<Job>,
+}
+
+/// A job of a run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Job {
+    /// Job ID (a UUID).
+    pub id: String,
+    /// Job name, unique within the run.
+    pub name: String,
+    /// Jobs it needs.
+    pub needs: Vec<String>,
+    /// Where it is in its life (docs/design/server-state.md, section 3).
+    pub status: JobStatus,
+    /// Why it was skipped, failed, cancelled or lost; empty otherwise.
+    pub reason: String,
+    /// Attempt number: 0 before the first assignment.
+    pub attempt: i32,
+    /// When it was queued.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>, format = DateTime))]
+    pub queued_at: Option<OffsetDateTime>,
+    /// When it started running.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>, format = DateTime))]
+    pub started_at: Option<OffsetDateTime>,
+    /// When it ended.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>, format = DateTime))]
+    pub finished_at: Option<OffsetDateTime>,
+}
+
+/// A page of runs, newest first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct RunPage {
+    /// Runs, without their jobs.
+    pub runs: Vec<Run>,
+    /// Pass as `cursor` to get the next page; `null` on the last page.
+    pub next_cursor: Option<String>,
+}
+
+/// An error response (RFC 9457 problem details), served as
+/// `application/problem+json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Problem {
+    /// Problem type URI; `about:blank` means the HTTP status says it all.
+    #[serde(rename = "type")]
+    pub kind: String,
+    /// Short summary: the HTTP status's reason phrase.
+    pub title: String,
+    /// HTTP status code.
+    pub status: u16,
+    /// What went wrong, for people.
+    pub detail: String,
+}
+
+macro_rules! status_enum {
+    ($(#[$doc:meta])* $name:ident { $($(#[$vdoc:meta])* $variant:ident = $s:literal,)* }) => {
+        $(#[$doc])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+        #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+        #[serde(rename_all = "snake_case")]
+        pub enum $name {
+            $($(#[$vdoc])* $variant,)*
+        }
+
+        impl $name {
+            /// The status as it appears in JSON and in the database.
+            pub fn as_str(self) -> &'static str {
+                match self {
+                    $($name::$variant => $s,)*
+                }
+            }
+        }
+
+        impl FromStr for $name {
+            type Err = String;
+            fn from_str(s: &str) -> Result<Self, String> {
+                match s {
+                    $($s => Ok($name::$variant),)*
+                    _ => Err(format!("unknown {} {s:?}", stringify!($name))),
+                }
+            }
+        }
+
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str(self.as_str())
+            }
+        }
+    };
+}
+
+status_enum! {
+    /// A run's status.
+    RunStatus {
+        /// No job has started.
+        Queued = "queued",
+        /// A job has been assigned.
+        Running = "running",
+        /// Every job succeeded or was skipped.
+        Succeeded = "succeeded",
+        /// A job failed or was lost.
+        Failed = "failed",
+        /// The run was cancelled.
+        Cancelled = "cancelled",
+    }
+}
+
+status_enum! {
+    /// A job's status.
+    JobStatus {
+        /// Waiting for the jobs it needs.
+        Pending = "pending",
+        /// Ready to run, waiting for a runner.
+        Queued = "queued",
+        /// Claimed by a runner, not confirmed yet.
+        Assigned = "assigned",
+        /// Running.
+        Running = "running",
+        /// Ended successfully.
+        Succeeded = "succeeded",
+        /// Ended with a failure.
+        Failed = "failed",
+        /// Cancelled.
+        Cancelled = "cancelled",
+        /// Didn't run: its `if:` was false or a job it needs didn't succeed.
+        Skipped = "skipped",
+        /// Its runner disappeared and it can't be retried.
+        Lost = "lost",
+    }
+}
+
+impl JobStatus {
+    /// Whether the job has ended.
+    pub fn is_terminal(self) -> bool {
+        matches!(
+            self,
+            JobStatus::Succeeded
+                | JobStatus::Failed
+                | JobStatus::Cancelled
+                | JobStatus::Skipped
+                | JobStatus::Lost
+        )
+    }
+}
+
+/// The path of a run, relative to the server's URL.
+pub fn run_path(org: &str, project: &str, number: i64) -> String {
+    format!("{PREFIX}/orgs/{org}/projects/{project}/runs/{number}")
+}
+
+/// Whether `s` can be an org or project name: it is used in URL paths
+/// unescaped, so only `[A-Za-z0-9._-]`, not starting with `.` or `-`.
+pub fn is_valid_name(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 100
+        && !s.starts_with(['.', '-'])
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn json_shape() {
+        let run = Run {
+            id: "r".into(),
+            org: "default".into(),
+            project: "app".into(),
+            number: 3,
+            repo_url: "https://x.test/app".into(),
+            status: RunStatus::Queued,
+            trigger: "manual".into(),
+            sha: "abc".into(),
+            git_ref: "refs/heads/main".into(),
+            created_at: OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap(),
+            started_at: None,
+            finished_at: None,
+            jobs: vec![],
+        };
+        let v = serde_json::to_value(&run).unwrap();
+        assert_eq!(v["status"], "queued");
+        assert_eq!(v["ref"], "refs/heads/main");
+        assert_eq!(v["created_at"], "2027-01-15T08:00:00Z");
+        assert!(v["started_at"].is_null());
+        assert!(v.get("jobs").is_none(), "empty job lists are left out");
+        let back: Run = serde_json::from_value(v).unwrap();
+        assert_eq!(back, run);
+    }
+
+    #[test]
+    fn requests_reject_unknown_fields() {
+        let t: TriggerRun = serde_json::from_str(r#"{"repo_url":"u","sha":"s"}"#).unwrap();
+        assert_eq!(t.git_ref, "");
+        assert!(
+            serde_json::from_str::<TriggerRun>(r#"{"repo_url":"u","sha":"s","rev":"x"}"#).is_err()
+        );
+    }
+
+    #[test]
+    fn statuses_and_names() {
+        assert_eq!("lost".parse::<JobStatus>(), Ok(JobStatus::Lost));
+        assert!(JobStatus::Skipped.is_terminal() && !JobStatus::Assigned.is_terminal());
+        assert!("nope".parse::<RunStatus>().is_err());
+        assert!(is_valid_name("modern-jenkins") && is_valid_name("app_2.x"));
+        for bad in ["", ".git", "-x", "a/b", "a b", "ü"] {
+            assert!(!is_valid_name(bad), "{bad}");
+        }
+        assert_eq!(run_path("o", "p", 4), "/api/v1/orgs/o/projects/p/runs/4");
+    }
+}

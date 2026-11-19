@@ -15,6 +15,7 @@ kiln-pipeline = { path = "crates/kiln-pipeline" }
 kiln = { path = "crates/kiln" }
 kiln-executor = { path = "crates/kiln-executor" }
 kiln-engine = { path = "crates/kiln-engine" }
+kiln-api = { path = "crates/kiln-api" }
 kiln-store = { path = "crates/kiln-store" }
 kiln-server = { path = "crates/kiln-server" }
 axum = "0.8.9"
@@ -42,6 +43,8 @@ serde_json = "1"
 sha2 = "0.11.1"
 subtle = "2.6.1"
 sqlx = { version = "0.9.1", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls", "macros", "migrate", "uuid", "time"] }
+# RFC 3339 timestamps in the REST API (kiln-api).
+time = { version = "0.3.55", features = ["serde-well-known"] }
 tokio = { version = "1.54", features = ["macros", "rt-multi-thread", "signal", "net", "time", "fs"] }
 toml = "1.2.1"
 tower-http = { version = "0.7.1", features = ["trace"] }
@@ -49,6 +52,8 @@ tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
 url = "2"
 webpki-roots = "1"
+utoipa = { version = "6.0.0", features = ["time", "uuid"] }
+utoipa-axum = "0.3.0"
 uuid = { version = "1", features = ["v7"] }
 wasmtime = { version = "50.0.2", default-features = false, features = ["cranelift", "runtime", "std", "parallel-compilation"] }
 wasmtime-wasi = "50.0.2"
