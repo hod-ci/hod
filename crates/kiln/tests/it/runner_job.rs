@@ -294,6 +294,7 @@ fn runs_a_job_and_reports_its_events_and_outputs() {
     let mut s = f.start("make", &[], 1);
     let done = s.finish();
     assert_eq!(done.result, "success", "{}", done.reason);
+    assert_eq!(done.reason_code, "");
 
     let seqs: Vec<u64> = s.events.iter().map(|e| e.seq).collect();
     assert_eq!(seqs, (1..=seqs.len() as u64).collect::<Vec<_>>());
@@ -379,6 +380,7 @@ fn sigterm_cancels_the_job_and_removes_its_containers() {
 
     let done = s.finish();
     assert_eq!(done.result, "cancelled", "{}", done.reason);
+    assert_eq!(done.reason_code, "cancelled");
     use ir::StepOutcome as O;
     assert_eq!(s.outcomes(), [(0, O::STEP_OUTCOME_CANCELLED)]);
     let left = Command::new("docker")

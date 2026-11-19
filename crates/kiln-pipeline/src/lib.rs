@@ -19,7 +19,7 @@ mod eval;
 pub mod plan;
 mod yaml;
 
-pub use decide::{Decision, decide_job};
+pub use decide::{Decision, Skip, decide_job};
 pub use diag::{Diagnostic, Diagnostics, Pos};
 pub use eval::{Context, EvalError, Pipeline, Tri, VarValues};
 pub use kiln_proto::kiln::v1 as ir;

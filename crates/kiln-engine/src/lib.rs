@@ -18,13 +18,14 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use kiln_executor::{Docker, Executor, Host, JobSpec, StepSpec, WORKSPACE};
-use kiln_pipeline::{Context, Decision, Pipeline, Tri, VarValues, ir};
+use kiln_pipeline::{Context, Decision, Pipeline, Skip, Tri, VarValues, ir};
 use sha2::{Digest, Sha256};
 
 mod files;
 mod storage;
 
 pub use files::{Inputs, Source, copy_entry, walk};
+pub use kiln_api::ReasonCode;
 pub use storage::{LocalStorage, Storage};
 
 /// How a job ended.
@@ -162,7 +163,10 @@ pub struct JobReport {
     pub name: String,
     /// How it ended.
     pub result: JobResult,
-    /// Why, when it didn't simply succeed.
+    /// Why, when it didn't simply succeed: for programs (`None` on success)
+    /// and for people.
+    pub code: Option<ReasonCode>,
+    /// Why, for people; empty on success.
     pub reason: String,
     /// How long it took, including preparation.
     pub duration: Duration,
@@ -311,6 +315,8 @@ struct RunCtx {
     /// The job's attempt, from 1; containers of later attempts get their own
     /// names, since an earlier attempt's may still be going away.
     attempt: u32,
+    /// The run's attempt, from 1 (`KILN_RUN_ATTEMPT`).
+    run_attempt: u32,
     dir: PathBuf,
     opts: Options,
     reporter: Arc<dyn Reporter>,
@@ -320,7 +326,8 @@ struct RunCtx {
 impl RunCtx {
     /// Reports a job decided without running it (skipped, cancelled, or
     /// failed before it started) and returns its report.
-    fn decided(&self, job: &str, result: JobResult, reason: String) -> JobReport {
+    fn decided(&self, job: &str, code: ReasonCode, reason: String) -> JobReport {
+        let result = engine_result(code);
         self.reporter.report(RunEvent::JobFinished {
             job: job.to_string(),
             result,
@@ -330,10 +337,22 @@ impl RunCtx {
         JobReport {
             name: job.to_string(),
             result,
+            code: Some(code),
             reason,
             duration: Duration::ZERO,
             steps: Vec::new(),
         }
+    }
+}
+
+/// The engine's result for a reason code: what `jobs.<name>.result` reads.
+fn engine_result(code: ReasonCode) -> JobResult {
+    use kiln_api::JobResult as R;
+    match code.result() {
+        R::Success => JobResult::Success,
+        R::Skipped => JobResult::Skipped,
+        R::Cancelled => JobResult::Cancelled,
+        R::Failure | R::Error | R::TimedOut => JobResult::Failure,
     }
 }
 
@@ -353,6 +372,9 @@ pub struct JobRequest<'a> {
     /// The attempt, from 1. A runner retries a job whose runner was lost,
     /// maybe on the same machine as the earlier attempt.
     pub attempt: u32,
+    /// The run's attempt, from 1: a rerun of a run's failed jobs is its next
+    /// attempt (`KILN_RUN_ATTEMPT`).
+    pub run_attempt: u32,
     /// A directory for the job's workspace and logs.
     pub run_dir: &'a Path,
     /// How to run. `state_dir`, `parallelism` and `only` are not used.
@@ -382,6 +404,7 @@ pub fn run_job(
     let ctx = RunCtx {
         id: req.run_id.to_string(),
         attempt: req.attempt.max(1),
+        run_attempt: req.run_attempt.max(1),
         dir: req.run_dir.to_path_buf(),
         opts: req.opts.clone(),
         reporter,
@@ -390,14 +413,14 @@ pub fn run_job(
     if ctx.opts.cancel.load(Ordering::SeqCst) {
         return Ok(ctx.decided(
             &job.name,
-            JobResult::Cancelled,
+            ReasonCode::Cancelled,
             "the run was cancelled".into(),
         ));
     }
     Ok(
         match prepare(req.pipeline, job, req.event, &vars, req.needs, &ctx) {
             Ok(work) => run_work(work, &ctx),
-            Err(reason) => ctx.decided(&job.name, JobResult::Failure, reason),
+            Err((code, reason)) => ctx.decided(&job.name, code, reason),
         },
     )
 }
@@ -424,6 +447,7 @@ pub fn run(
     let ctx = Arc::new(RunCtx {
         id: id.clone(),
         attempt: 1,
+        run_attempt: 1,
         dir: dir.clone(),
         opts: opts.clone(),
         reporter: reporter.clone(),
@@ -466,11 +490,11 @@ pub fn run(
                 continue;
             }
             // Decide without running?
-            if let Some((result, reason)) = decide(pipeline, job, event, &vars, &results, &ctx) {
+            if let Some((code, reason)) = decide(pipeline, job, event, &vars, &results, &ctx) {
                 pending.remove(i);
                 progressed = true;
                 finish(
-                    ctx.decided(&job.name, result, reason),
+                    ctx.decided(&job.name, code, reason),
                     &mut done,
                     &mut results,
                 );
@@ -490,9 +514,9 @@ pub fn run(
                         let _ = tx.send(run_work(work, &ctx));
                     });
                 }
-                Err(reason) => {
+                Err((code, reason)) => {
                     finish(
-                        ctx.decided(&job.name, JobResult::Failure, reason),
+                        ctx.decided(&job.name, code, reason),
                         &mut done,
                         &mut results,
                     );
@@ -513,6 +537,7 @@ pub fn run(
                     JobReport {
                         name: job.name.clone(),
                         result: JobResult::Skipped,
+                        code: Some(ReasonCode::Dependency),
                         reason,
                         duration: Duration::ZERO,
                         steps: Vec::new(),
@@ -583,14 +608,15 @@ fn decide(
     vars: &VarValues,
     results: &HashMap<String, ir::JobResult>,
     ctx: &RunCtx,
-) -> Option<(JobResult, String)> {
+) -> Option<(ReasonCode, String)> {
     if ctx.opts.cancel.load(Ordering::SeqCst) {
-        return Some((JobResult::Cancelled, "the run was cancelled".into()));
+        return Some((ReasonCode::Cancelled, "the run was cancelled".into()));
     }
     match kiln_pipeline::decide_job(pipeline, job, event, vars, results) {
         Decision::Run => None,
-        Decision::Skip(reason) => Some((JobResult::Skipped, reason)),
-        Decision::Fail(reason) => Some((JobResult::Failure, reason)),
+        Decision::Skip(Skip::Condition, reason) => Some((ReasonCode::Condition, reason)),
+        Decision::Skip(Skip::Dependency, reason) => Some((ReasonCode::Dependency, reason)),
+        Decision::Fail(reason) => Some((ReasonCode::Expression, reason)),
     }
 }
 
@@ -602,13 +628,15 @@ fn prepare(
     vars: &VarValues,
     results: &HashMap<String, ir::JobResult>,
     ctx: &RunCtx,
-) -> Result<JobWork, String> {
+) -> Result<JobWork, (ReasonCode, String)> {
     let context: Context = pipeline.context(event, vars, Some(results));
     let image = pipeline
         .template(job.image.as_option(), &context)
-        .map_err(|e| format!("image: {e}"))?
+        .map_err(|e| (ReasonCode::Expression, format!("image: {e}")))?
         .0;
-    let (executor, image) = match placement(&job.runs_on, &image, &ctx.opts.default_image)? {
+    let placement = placement(&job.runs_on, &image, &ctx.opts.default_image)
+        .map_err(|e| (ReasonCode::Setup, e))?;
+    let (executor, image) = match placement {
         Placement::Docker(image) => (ctx.opts.docker.clone(), image),
         Placement::Host => (ctx.opts.host.clone(), String::new()),
     };
@@ -625,6 +653,7 @@ fn prepare(
         ("CI".into(), "true".into()),
         ("KILN".into(), "true".into()),
         ("KILN_RUN_ID".into(), ctx.id.clone()),
+        ("KILN_RUN_ATTEMPT".into(), ctx.run_attempt.to_string()),
         ("KILN_JOB".into(), job.name.clone()),
         ("KILN_EVENT".into(), event.r#type.clone()),
         ("KILN_REF".into(), event.r#ref.clone()),
@@ -639,7 +668,10 @@ fn prepare(
             ("GIT_CONFIG_VALUE_0".into(), "*".into()),
         ]);
     }
-    env.extend(render_env(pipeline, &job.env, &context).map_err(|e| format!("env.{e}"))?);
+    env.extend(
+        render_env(pipeline, &job.env, &context)
+            .map_err(|e| (ReasonCode::Expression, format!("env.{e}")))?,
+    );
 
     let mut steps = Vec::new();
     for step in &job.steps {
@@ -715,10 +747,11 @@ fn run_work(work: JobWork, ctx: &RunCtx) -> JobReport {
         executor: work.executor.name().to_string(),
         image: work.image.clone(),
     });
-    let (result, reason, steps) = match execute(&work, ctx, &log) {
-        Ok((result, reason, steps)) => (result, reason, steps),
-        Err(reason) => (JobResult::Failure, reason, Vec::new()),
+    let (code, reason, steps) = match execute(&work, ctx, &log) {
+        Ok((code, reason, steps)) => (code, reason, steps),
+        Err(reason) => (Some(ReasonCode::Setup), reason, Vec::new()),
     };
+    let result = code.map_or(JobResult::Success, engine_result);
     let workspace = ctx.dir.join("work").join(&job);
     if !ctx.opts.keep_workspaces {
         let _ = fs::remove_dir_all(&workspace);
@@ -733,13 +766,15 @@ fn run_work(work: JobWork, ctx: &RunCtx) -> JobReport {
     JobReport {
         name: job,
         result,
+        code,
         reason,
         duration,
         steps,
     }
 }
 
-type Executed = (JobResult, String, Vec<StepReport>);
+/// How a job ended (`None`: it succeeded), why, and its steps.
+type Executed = (Option<ReasonCode>, String, Vec<StepReport>);
 
 /// Sends a line of a job's output: for a step (1-based) or the setup.
 type Log<'a> = &'a dyn Fn(Option<usize>, &str);
@@ -793,13 +828,13 @@ fn execute(work: &JobWork, ctx: &RunCtx, log: Log<'_>) -> Result<Executed, Strin
         .map_err(|e| e.to_string())?;
 
     let mut reports = Vec::new();
-    let mut failed: Option<String> = None;
+    let mut failed: Option<(String, ReasonCode)> = None;
     for (i, step) in work.steps.iter().enumerate() {
         let index = i + 1;
         let start = Instant::now();
         let outcome = if ctx.opts.cancel.load(Ordering::SeqCst) {
             StepOutcome::Cancelled
-        } else if let Some(f) = &failed {
+        } else if let Some((f, _)) = &failed {
             StepOutcome::Skipped(format!("{f} failed"))
         } else if let Err(outcome) = &step.gate {
             outcome.clone()
@@ -823,7 +858,13 @@ fn execute(work: &JobWork, ctx: &RunCtx, log: Log<'_>) -> Result<Executed, Strin
         };
         let duration = start.elapsed();
         if matches!(outcome, StepOutcome::Failure(_) | StepOutcome::Error(_)) && failed.is_none() {
-            failed = Some(format!("step {index} ({})", step.name));
+            // A step whose `if:` or env couldn't be evaluated never ran.
+            let code = if step.gate.is_err() {
+                ReasonCode::Expression
+            } else {
+                ReasonCode::Script
+            };
+            failed = Some((format!("step {index} ({})", step.name), code));
         }
         ctx.reporter.report(RunEvent::StepFinished {
             job: job.clone(),
@@ -842,12 +883,12 @@ fn execute(work: &JobWork, ctx: &RunCtx, log: Log<'_>) -> Result<Executed, Strin
 
     if reports.iter().any(|s| s.outcome == StepOutcome::Cancelled) {
         return Ok((
-            JobResult::Cancelled,
+            Some(ReasonCode::Cancelled),
             "the run was cancelled".into(),
             reports,
         ));
     }
-    if let Some(f) = failed {
+    if let Some((f, code)) = failed {
         let detail = reports
             .iter()
             .find_map(|s| match &s.outcome {
@@ -856,7 +897,7 @@ fn execute(work: &JobWork, ctx: &RunCtx, log: Log<'_>) -> Result<Executed, Strin
                 _ => None,
             })
             .unwrap_or_default();
-        return Ok((JobResult::Failure, format!("{f} failed{detail}"), reports));
+        return Ok((Some(code), format!("{f} failed{detail}"), reports));
     }
 
     // Collect outputs for the jobs that need this one.
@@ -867,7 +908,7 @@ fn execute(work: &JobWork, ctx: &RunCtx, log: Log<'_>) -> Result<Executed, Strin
         .filter(|(_, s)| s.gate.is_ok() && !s.outputs.is_empty())
         .collect();
     if ran.is_empty() {
-        return Ok((JobResult::Success, String::new(), reports));
+        return Ok((None, String::new(), reports));
     }
     let staged = ctx.dir.join("stage").join(format!("{job}-outputs"));
     let _ = fs::remove_dir_all(&staged);
@@ -880,13 +921,13 @@ fn execute(work: &JobWork, ctx: &RunCtx, log: Log<'_>) -> Result<Executed, Strin
                 step.name
             );
             let _ = fs::remove_dir_all(&staged);
-            return Ok((JobResult::Failure, msg, reports));
+            return Ok((Some(ReasonCode::MissingOutput), msg, reports));
         }
     }
     let stored = ctx.storage.put_outputs(job, &staged);
     let _ = fs::remove_dir_all(&staged);
     stored.map_err(|e| format!("storing outputs: {e}"))?;
-    Ok((JobResult::Success, String::new(), reports))
+    Ok((None, String::new(), reports))
 }
 
 /// Copies declared outputs from the workspace into `staged`, at the same

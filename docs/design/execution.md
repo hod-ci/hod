@@ -6,13 +6,25 @@ How Kiln runs a compiled pipeline: which jobs run, where, with which files, and 
 
 Jobs form a DAG through `needs`. A job is decided once every job it needs has ended:
 
-| Situation | Result |
+| Situation | Result | Reason code |
+|---|---|---|
+| The run was cancelled | `cancelled` | `cancelled` |
+| A needed job didn't succeed, and the job's `if:` doesn't read `jobs.*` | `skipped` ("needs X, which ended with failure") | `dependency` |
+| `if:` is false | `skipped` | `condition` |
+| `if:` fails to evaluate | `failure` | `expression` |
+| Otherwise | runs; `success` if every step succeeds or is skipped, else `failure` | see below |
+
+A job that runs and doesn't succeed ends with one of these reason codes:
+
+| Code | When |
 |---|---|
-| The run was cancelled | `cancelled` |
-| A needed job didn't succeed, and the job's `if:` doesn't read `jobs.*` | `skipped` ("needs X, which ended with failure") |
-| `if:` is false | `skipped` |
-| `if:` fails to evaluate | `failure` |
-| Otherwise | runs; `success` if every step succeeds or is skipped, else `failure` |
+| `script` | a step failed (or couldn't run: a bad `dir:`) |
+| `expression` | the job's `image:` or `env:`, or a step's `if:` or `env:`, couldn't be evaluated |
+| `missing_output` | a step's declared output doesn't exist |
+| `setup` | preparing the job failed: the image pull, the container, the workspace, storing outputs |
+| `cancelled` | the run was cancelled while it ran |
+
+The code is for programs, the reason text for people. On the server, `setup` ends the job as an `error` rather than a `failure`: it is Kiln's or the infrastructure's fault, not the pipeline's (server-state.md, section 3). Runners add `checkout` and `runner_error`, the server `runner_lost` and `no_runner`.
 
 A job whose `if:` reads `jobs.*` decides for itself, so it can react to failures:
 
@@ -22,7 +34,7 @@ notify:
   if: jobs.deploy.result == "failure"
 ```
 
-`jobs.<name>.result` is one of `success`, `failure`, `skipped` and `cancelled`. The compiler only allows `jobs.<name>` in jobs that need `<name>`.
+`jobs.<name>.result` is one of `success`, `failure`, `skipped` and `cancelled`. A job that ended with an `error` on the server reads as `failure`. The compiler only allows `jobs.<name>` in jobs that need `<name>`.
 
 Jobs that are ready run in parallel, up to `-j` (the number of CPUs, at most 4, by default). When a job fails, independent jobs keep running; only the jobs that need it are affected.
 
@@ -34,7 +46,7 @@ Each step's script runs with `bash -eo pipefail` if the environment has bash, el
 
 Environment, in increasing precedence:
 
-1. Kiln's variables: `CI=true`, `KILN=true`, `KILN_RUN_ID`, `KILN_JOB`, `KILN_EVENT`, `KILN_REF`, `KILN_SHA`, `KILN_WORKSPACE`.
+1. Kiln's variables: `CI=true`, `KILN=true`, `KILN_RUN_ID`, `KILN_RUN_ATTEMPT`, `KILN_JOB`, `KILN_EVENT`, `KILN_REF`, `KILN_SHA`, `KILN_WORKSPACE`. `KILN_RUN_ATTEMPT` is the run's attempt, from 1: rerunning a run's failed jobs on the server starts its next attempt (server-state.md). It is always 1 for `kiln run`.
 2. The job's `env:`.
 3. The step's `env:`.
 

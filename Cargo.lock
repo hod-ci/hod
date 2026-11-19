@@ -1835,6 +1835,7 @@ version = "0.0.0"
 dependencies = [
  "buffa",
  "globset",
+ "kiln-api",
  "kiln-cel",
  "kiln-executor",
  "kiln-pipeline",

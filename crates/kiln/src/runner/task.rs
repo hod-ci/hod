@@ -18,6 +18,7 @@ use std::time::Duration;
 use buffa::{Message, MessageField};
 use connectrpc::ErrorCode;
 use connectrpc::client::CallOptions;
+use kiln_api::ReasonCode;
 use kiln_pipeline::ir;
 use kiln_proto::kiln::internal::v1 as pipe;
 use pipe::__buffa::oneof::{job_message, storage_reply, storage_request, supervisor_message};
@@ -122,22 +123,38 @@ impl Task {
                 ..Default::default()
             });
             self.flush_all().await;
-            self.complete("failure", &format!("checkout failed: {e}"), 1)
-                .await;
+            self.complete(
+                "failure",
+                ReasonCode::Checkout,
+                &format!("checkout failed: {e}"),
+                1,
+            )
+            .await;
             return;
         }
 
-        let (result, reason, last_seq) = match self.supervise(&src).await {
-            Ok(done) => (done.result, done.reason, done.last_seq),
-            Err(e) if self.cancelled => ("cancelled".into(), e, self.last_seq()),
-            Err(e) => ("failure".into(), e, self.last_seq()),
+        let (result, code, reason, last_seq) = match self.supervise(&src).await {
+            Ok(done) => (done.result, done.reason_code, done.reason, done.last_seq),
+            Err(e) if self.cancelled => (
+                "cancelled".into(),
+                ReasonCode::Cancelled.to_string(),
+                e,
+                self.last_seq(),
+            ),
+            // The job process died without a result.
+            Err(e) => (
+                "failure".into(),
+                ReasonCode::RunnerError.to_string(),
+                e,
+                self.last_seq(),
+            ),
         };
         self.flush_all().await;
         if self.abandoned {
             eprintln!("kiln runner: stopped {name} without completing it");
             return;
         }
-        self.complete(&result, &reason, last_seq).await;
+        self.complete_with(&result, &code, &reason, last_seq).await;
         eprintln!("kiln runner: {name} ended: {result}");
     }
 
@@ -298,12 +315,19 @@ impl Task {
         }
     }
 
-    async fn complete(&mut self, result: &str, reason: &str, last_seq: u64) {
+    async fn complete(&mut self, result: &str, code: ReasonCode, reason: &str, last_seq: u64) {
+        self.complete_with(result, code.as_str(), reason, last_seq)
+            .await;
+    }
+
+    /// Completes the job; `code` is the job process's reason code, as sent.
+    async fn complete_with(&mut self, result: &str, code: &str, reason: &str, last_seq: u64) {
         let req = ir::CompleteJobRequest {
             job_id: self.a.job_id.clone(),
             lease_id: self.a.lease_id.clone(),
             result: result.into(),
             reason: reason.into(),
+            reason_code: code.into(),
             outputs: MessageField::some(ir::JobOutputs {
                 archives: self.outputs.clone(),
                 ..Default::default()

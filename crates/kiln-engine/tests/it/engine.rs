@@ -10,8 +10,8 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use kiln_engine::{
-    JobRequest, JobResult, Options, Reporter, RunEvent, RunReport, Source, StepOutcome, Storage,
-    copy_entry, run, run_job,
+    JobRequest, JobResult, Options, ReasonCode, Reporter, RunEvent, RunReport, Source, StepOutcome,
+    Storage, copy_entry, run, run_job,
 };
 use kiln_pipeline::ir;
 
@@ -149,6 +149,7 @@ jobs:
     let a = r.job("a").unwrap();
     assert_eq!(a.result, JobResult::Failure);
     assert_eq!(a.reason, "step 2 (exit 3) failed with exit code 3");
+    assert_eq!(a.code, Some(ReasonCode::Script));
     assert_eq!(
         a.steps[2].outcome,
         StepOutcome::Skipped("step 2 (exit 3) failed".into())
@@ -159,6 +160,8 @@ jobs:
         (b.result, b.reason.as_str()),
         (JobResult::Skipped, "needs a, which ended with failure")
     );
+    assert_eq!(b.code, Some(ReasonCode::Dependency));
+    assert_eq!(r.job("notify").unwrap().code, None);
     assert_eq!(result(&r, "notify"), JobResult::Success);
     assert_eq!(logs.logs("notify"), ["a failed"]);
 }
@@ -186,6 +189,7 @@ jobs:
     );
     assert!(r.success(), "{r:#?}");
     assert_eq!(r.job("skipped").unwrap().reason, "if: !vars.main is false");
+    assert_eq!(r.job("skipped").unwrap().code, Some(ReasonCode::Condition));
     let partly = r.job("partly").unwrap();
     assert_eq!(partly.result, JobResult::Success);
     assert_eq!(
@@ -209,7 +213,7 @@ jobs:
       SHA: ${{ vars.short }}
       WHERE: job
     steps:
-      - run: echo "$SHA $WHERE $GREETING $CI $KILN_JOB $KILN_EVENT $KILN_REF"
+      - run: echo "$SHA $WHERE $GREETING $CI $KILN_JOB $KILN_EVENT $KILN_REF $KILN_RUN_ATTEMPT"
         env:
           WHERE: step
           GREETING: 'hello ${{ event.branch }}'
@@ -219,7 +223,7 @@ jobs:
     assert!(r.success(), "{r:#?}");
     assert_eq!(
         logs.logs("show"),
-        ["abc step hello main true show push refs/heads/main"]
+        ["abc step hello main true show push refs/heads/main 1"]
     );
 }
 
@@ -284,6 +288,7 @@ fn missing_output_fails_the_job() {
     );
     let a = r.job("a").unwrap();
     assert_eq!(a.result, JobResult::Failure);
+    assert_eq!(a.code, Some(ReasonCode::MissingOutput));
     assert_eq!(
         a.reason,
         "step 1 (true) declares output \"dist/\", but it doesn't exist"
@@ -495,6 +500,7 @@ jobs:
                 job: name,
                 needs,
                 attempt: 1,
+                run_attempt: 2,
                 run_id: "r1",
                 run_dir: &f.dir.join(format!("job-{n}")),
                 opts: &opts,
@@ -586,6 +592,7 @@ fn run_job_rejects_unknown_jobs_and_honours_cancel() {
         job,
         needs: &needs,
         attempt: 1,
+        run_attempt: 1,
         run_id: "r",
         run_dir: &run_dir,
         opts: &opts,

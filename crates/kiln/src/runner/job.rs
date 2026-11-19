@@ -52,15 +52,27 @@ pub(crate) fn run() -> Result<ExitCode> {
     }
 
     let reporter = Arc::new(Events::new(out.clone()));
-    let (result, reason) = match run_job(
+    let (result, code, reason) = match run_job(
         &start,
         cancel.clone(),
         docker.clone(),
         out.clone(),
         reporter.clone(),
     ) {
-        Ok(report) => (report.result.as_str().to_string(), report.reason),
-        Err(e) => ("failure".to_string(), e.to_string()),
+        Ok(report) => (
+            report.result.as_str().to_string(),
+            report
+                .code
+                .map(|c| c.as_str().to_string())
+                .unwrap_or_default(),
+            report.reason,
+        ),
+        // The job couldn't be set up: a bad assignment, a broken checkout.
+        Err(e) => (
+            "failure".to_string(),
+            kiln_engine::ReasonCode::Setup.as_str().to_string(),
+            e.to_string(),
+        ),
     };
     // A cancelled job's containers are being removed by another thread
     // (cancel.rs). Report the end only once they are gone, so the supervisor
@@ -72,6 +84,7 @@ pub(crate) fn run() -> Result<ExitCode> {
         pipe::JobDone {
             result,
             reason,
+            reason_code: code,
             last_seq: reporter.last_seq(),
             ..Default::default()
         }
@@ -120,6 +133,7 @@ fn run_job(
             needs: &needs,
             run_id: &a.run_id,
             attempt: a.attempt,
+            run_attempt: a.run_attempt,
             run_dir: &work_dir.join("run"),
             opts: &opts,
         },

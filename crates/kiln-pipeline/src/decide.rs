@@ -13,9 +13,19 @@ pub enum Decision {
     /// The job runs.
     Run,
     /// The job is skipped, for this reason.
-    Skip(String),
-    /// The job fails without running: its `if:` couldn't be evaluated.
+    Skip(Skip, String),
+    /// The job fails without running: its `if:` couldn't be evaluated (an
+    /// `expression` failure), for this reason.
     Fail(String),
+}
+
+/// Why a job is skipped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Skip {
+    /// Its `if:` was false.
+    Condition,
+    /// A job it needs didn't succeed.
+    Dependency,
 }
 
 /// Decides `job` from the results of the jobs it needs, which must all be in
@@ -42,15 +52,15 @@ pub fn decide_job(
             .find(|n| results.get(*n).is_none_or(|r| r.result != "success"))
     {
         let r = results.get(n).map_or("unknown", |r| r.result.as_str());
-        return Decision::Skip(format!("needs {n}, which ended with {r}"));
+        return Decision::Skip(Skip::Dependency, format!("needs {n}, which ended with {r}"));
     }
     let context = pipeline.context(event, vars, Some(results));
     match pipeline.condition(cond, &context) {
         Ok(Tri::True) => Decision::Run,
-        Ok(_) => Decision::Skip(format!(
-            "if: {} is false",
-            cond.map_or("", |c| c.source.as_str())
-        )),
+        Ok(_) => Decision::Skip(
+            Skip::Condition,
+            format!("if: {} is false", cond.map_or("", |c| c.source.as_str())),
+        ),
         Err(e) => Decision::Fail(format!("if: {e}")),
     }
 }

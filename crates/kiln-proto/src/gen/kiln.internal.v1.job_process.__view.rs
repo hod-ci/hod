@@ -3173,6 +3173,10 @@ pub struct JobDoneView<'a> {
     ///
     /// Field 3: `last_seq`
     pub last_seq: u64,
+    /// Why it didn't succeed, for programs (CompleteJobRequest.reason_code).
+    ///
+    /// Field 4: `reason_code`
+    pub reason_code: &'a str,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for JobDoneView<'a> {
@@ -3226,6 +3230,13 @@ impl<'a> ::buffa::MessageView<'a> for JobDoneView<'a> {
                 )?;
                 view.last_seq = ::buffa::types::decode_uint64(&mut cur)?;
             }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.reason_code = ::buffa::types::borrow_str(&mut cur)?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
                 let span_len = before_tag.len() - cur.len();
@@ -3251,6 +3262,7 @@ impl<'a> ::buffa::MessageView<'a> for JobDoneView<'a> {
             result: self.result.to_string(),
             reason: self.reason.to_string(),
             last_seq: self.last_seq,
+            reason_code: self.reason_code.to_string(),
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -3271,6 +3283,9 @@ impl<'a> ::buffa::ViewEncode<'a> for JobDoneView<'a> {
         if self.last_seq != 0u64 {
             size += 1u64 + ::buffa::types::uint64_encoded_len(self.last_seq) as u64;
         }
+        if !self.reason_code.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.reason_code) as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -3290,6 +3305,9 @@ impl<'a> ::buffa::ViewEncode<'a> for JobDoneView<'a> {
         }
         if self.last_seq != 0u64 {
             ::buffa::types::put_uint64_field(3u32, self.last_seq, buf);
+        }
+        if !self.reason_code.is_empty() {
+            ::buffa::types::put_string_field(4u32, &self.reason_code, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -3324,6 +3342,9 @@ impl<'__a> ::serde::Serialize for JobDoneView<'__a> {
                     "lastSeq",
                     &::buffa::json_helpers::ProtoJson(&self.last_seq),
                 )?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.reason_code) {
+            __map.serialize_entry("reasonCode", self.reason_code)?;
         }
         __map.end()
     }
@@ -3434,6 +3455,13 @@ impl JobDoneOwnedView {
     #[must_use]
     pub fn last_seq(&self) -> u64 {
         self.0.reborrow().last_seq
+    }
+    /// Why it didn't succeed, for programs (CompleteJobRequest.reason_code).
+    ///
+    /// Field 4: `reason_code`
+    #[must_use]
+    pub fn reason_code(&self) -> &'_ str {
+        self.0.reborrow().reason_code
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<JobDoneView<'static>>>

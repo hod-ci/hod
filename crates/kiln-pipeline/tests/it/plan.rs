@@ -176,7 +176,7 @@ fn results(rs: &[(&str, &str)]) -> HashMap<String, ir::JobResult> {
 
 #[test]
 fn decide_job_follows_needs_and_if() {
-    use kiln_pipeline::{Decision, decide_job};
+    use kiln_pipeline::{Decision, Skip, decide_job};
     let src = "version: 0\non: [push]\njobs:
   a:
     steps: [{run: x}]
@@ -204,17 +204,20 @@ fn decide_job_follows_needs_and_if() {
     assert_eq!(decide("b", &[("a", "success")]), Decision::Run);
     assert_eq!(
         decide("b", &[("a", "failure")]),
-        Decision::Skip("needs a, which ended with failure".into())
+        Decision::Skip(Skip::Dependency, "needs a, which ended with failure".into())
     );
     // An if: that reads jobs.* decides for itself.
     assert_eq!(decide("cleanup", &[("a", "failure")]), Decision::Run);
     assert!(matches!(
         decide("cleanup", &[("a", "success")]),
-        Decision::Skip(_)
+        Decision::Skip(..)
     ));
     assert_eq!(
         decide("never", &[]),
-        Decision::Skip("if: event.branch == \"nope\" is false".into())
+        Decision::Skip(
+            Skip::Condition,
+            "if: event.branch == \"nope\" is false".into()
+        )
     );
     assert!(matches!(decide("broken", &[]), Decision::Fail(r) if r.starts_with("if: ")));
 }

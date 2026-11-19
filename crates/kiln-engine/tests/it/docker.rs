@@ -4,7 +4,9 @@
 use std::fs;
 use std::sync::{Arc, Mutex};
 
-use kiln_engine::{JobResult, Options, Reporter, RunEvent, RunReport, Source, StepOutcome, run};
+use kiln_engine::{
+    JobResult, Options, ReasonCode, Reporter, RunEvent, RunReport, Source, StepOutcome, run,
+};
 use kiln_executor::Docker;
 use kiln_pipeline::ir;
 
@@ -131,9 +133,11 @@ jobs:
     };
     let fails = r.job("fails").unwrap();
     assert_eq!(fails.result, JobResult::Failure);
+    assert_eq!(fails.code, Some(ReasonCode::Script));
     assert_eq!(fails.steps[0].outcome, StepOutcome::Failure(7));
     let noimage = r.job("noimage").unwrap();
     assert_eq!(noimage.result, JobResult::Failure);
+    assert_eq!(noimage.code, Some(ReasonCode::Setup));
     assert!(
         noimage.reason.contains("does-not-exist"),
         "{}",

@@ -118,4 +118,6 @@ message JobDone {
   string reason = 2;
   // Sequence number of the last event sent.
   uint64 last_seq = 3;
+  // Why it didn't succeed, for programs (CompleteJobRequest.reason_code).
+  string reason_code = 4;
 }

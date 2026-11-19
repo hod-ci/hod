@@ -3126,7 +3126,8 @@ pub struct JobAssignmentView<'a> {
     ///
     /// Field 2: `lease_id`
     pub lease_id: &'a str,
-    /// Attempt number, from 1.
+    /// The job's attempt number, from 1, counting every assignment of the job
+    /// (docs/design/server-state.md). Logs are kept per attempt.
     ///
     /// Field 3: `attempt`
     pub attempt: u32,
@@ -3183,6 +3184,12 @@ pub struct JobAssignmentView<'a> {
     ///
     /// Field 13: `run_id`
     pub run_id: &'a str,
+    /// The run's attempt, from 1 (`KILN_RUN_ATTEMPT`). Rerunning a run's failed
+    /// jobs starts its next attempt. `attempt` counts this job's assignments
+    /// over all of the run's attempts.
+    ///
+    /// Field 14: `run_attempt`
+    pub run_attempt: u32,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for JobAssignmentView<'a> {
@@ -3333,6 +3340,13 @@ impl<'a> ::buffa::MessageView<'a> for JobAssignmentView<'a> {
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
                 view.run_id = ::buffa::types::borrow_str(&mut cur)?;
+            }
+            14u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.run_attempt = ::buffa::types::decode_uint32(&mut cur)?;
             }
             7u32 => {
                 ::buffa::encoding::check_wire_type(
@@ -3505,6 +3519,7 @@ impl<'a> ::buffa::MessageView<'a> for JobAssignmentView<'a> {
             job_token: self.job_token.to_string(),
             cancel_grace_ms: self.cancel_grace_ms,
             run_id: self.run_id.to_string(),
+            run_attempt: self.run_attempt,
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -3590,6 +3605,9 @@ impl<'a> ::buffa::ViewEncode<'a> for JobAssignmentView<'a> {
         }
         if !self.run_id.is_empty() {
             size += 1u64 + ::buffa::types::string_encoded_len(&self.run_id) as u64;
+        }
+        if self.run_attempt != 0u32 {
+            size += 1u64 + ::buffa::types::uint32_encoded_len(self.run_attempt) as u64;
         }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
@@ -3701,6 +3719,9 @@ impl<'a> ::buffa::ViewEncode<'a> for JobAssignmentView<'a> {
         }
         if !self.run_id.is_empty() {
             ::buffa::types::put_string_field(13u32, &self.run_id, buf);
+        }
+        if self.run_attempt != 0u32 {
+            ::buffa::types::put_uint32_field(14u32, self.run_attempt, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -3818,6 +3839,13 @@ impl<'__a> ::serde::Serialize for JobAssignmentView<'__a> {
         if !::buffa::json_helpers::skip_if::is_empty_str(self.run_id) {
             __map.serialize_entry("runId", self.run_id)?;
         }
+        if !::buffa::json_helpers::skip_if::is_zero_u32(&self.run_attempt) {
+            __map
+                .serialize_entry(
+                    "runAttempt",
+                    &::buffa::json_helpers::ProtoJson(&self.run_attempt),
+                )?;
+        }
         __map.end()
     }
 }
@@ -3924,7 +3952,8 @@ impl JobAssignmentOwnedView {
     pub fn lease_id(&self) -> &'_ str {
         self.0.reborrow().lease_id
     }
-    /// Attempt number, from 1.
+    /// The job's attempt number, from 1, counting every assignment of the job
+    /// (docs/design/server-state.md). Logs are kept per attempt.
     ///
     /// Field 3: `attempt`
     #[must_use]
@@ -4015,6 +4044,15 @@ impl JobAssignmentOwnedView {
     #[must_use]
     pub fn run_id(&self) -> &'_ str {
         self.0.reborrow().run_id
+    }
+    /// The run's attempt, from 1 (`KILN_RUN_ATTEMPT`). Rerunning a run's failed
+    /// jobs starts its next attempt. `attempt` counts this job's assignments
+    /// over all of the run's attempts.
+    ///
+    /// Field 14: `run_attempt`
+    #[must_use]
+    pub fn run_attempt(&self) -> u32 {
+        self.0.reborrow().run_attempt
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<JobAssignmentView<'static>>>
@@ -7095,6 +7133,14 @@ pub struct CompleteJobRequestView<'a> {
     ///
     /// Field 6: `last_seq`
     pub last_seq: u64,
+    /// Why it didn't succeed, for programs: "script", "missing_output",
+    /// "expression", "setup", "checkout", "runner_error", "condition",
+    /// "dependency" or "cancelled" (docs/design/runner-protocol.md). The server
+    /// derives the job's result from it: "setup", "checkout" and "runner_error"
+    /// end the job as an error rather than a failure. Empty on success.
+    ///
+    /// Field 7: `reason_code`
+    pub reason_code: &'a str,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for CompleteJobRequestView<'a> {
@@ -7183,6 +7229,13 @@ impl<'a> ::buffa::MessageView<'a> for CompleteJobRequestView<'a> {
                 )?;
                 view.last_seq = ::buffa::types::decode_uint64(&mut cur)?;
             }
+            7u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.reason_code = ::buffa::types::borrow_str(&mut cur)?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
                 let span_len = before_tag.len() - cur.len();
@@ -7219,6 +7272,7 @@ impl<'a> ::buffa::MessageView<'a> for CompleteJobRequestView<'a> {
                 None => ::buffa::MessageField::none(),
             },
             last_seq: self.last_seq,
+            reason_code: self.reason_code.to_string(),
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -7253,6 +7307,9 @@ impl<'a> ::buffa::ViewEncode<'a> for CompleteJobRequestView<'a> {
         if self.last_seq != 0u64 {
             size += 1u64 + ::buffa::types::uint64_encoded_len(self.last_seq) as u64;
         }
+        if !self.reason_code.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.reason_code) as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -7286,6 +7343,9 @@ impl<'a> ::buffa::ViewEncode<'a> for CompleteJobRequestView<'a> {
         }
         if self.last_seq != 0u64 {
             ::buffa::types::put_uint64_field(6u32, self.last_seq, buf);
+        }
+        if !self.reason_code.is_empty() {
+            ::buffa::types::put_string_field(7u32, &self.reason_code, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -7331,6 +7391,9 @@ impl<'__a> ::serde::Serialize for CompleteJobRequestView<'__a> {
                     "lastSeq",
                     &::buffa::json_helpers::ProtoJson(&self.last_seq),
                 )?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.reason_code) {
+            __map.serialize_entry("reasonCode", self.reason_code)?;
         }
         __map.end()
     }
@@ -7471,6 +7534,17 @@ impl CompleteJobRequestOwnedView {
     #[must_use]
     pub fn last_seq(&self) -> u64 {
         self.0.reborrow().last_seq
+    }
+    /// Why it didn't succeed, for programs: "script", "missing_output",
+    /// "expression", "setup", "checkout", "runner_error", "condition",
+    /// "dependency" or "cancelled" (docs/design/runner-protocol.md). The server
+    /// derives the job's result from it: "setup", "checkout" and "runner_error"
+    /// end the job as an error rather than a failure. Empty on success.
+    ///
+    /// Field 7: `reason_code`
+    #[must_use]
+    pub fn reason_code(&self) -> &'_ str {
+        self.0.reborrow().reason_code
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<CompleteJobRequestView<'static>>>

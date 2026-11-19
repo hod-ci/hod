@@ -278,7 +278,7 @@ fn decide_pending(pipeline_ir: &[u8], event: &[u8], jobs: &[Job]) -> Vec<Change>
                 None => ("failed", "not in the run's pipeline".to_string()),
                 Some(def) => match decide_job(&pipeline, def, &event, &vars, &results) {
                     Decision::Run => ("queued", String::new()),
-                    Decision::Skip(r) => ("skipped", r),
+                    Decision::Skip(_, r) => ("skipped", r),
                     Decision::Fail(r) => ("failed", r),
                 },
             };

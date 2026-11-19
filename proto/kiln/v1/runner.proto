@@ -137,7 +137,8 @@ message JobAssignment {
   // Lease ID, increasing with every grant for this job (a decimal number);
   // renewed by every Sync that lists the job.
   string lease_id = 2;
-  // Attempt number, from 1.
+  // The job's attempt number, from 1, counting every assignment of the job
+  // (docs/design/server-state.md). Logs are kept per attempt.
   uint32 attempt = 3;
   // Pipeline IR snapshot of the run.
   Pipeline pipeline = 4;
@@ -160,6 +161,10 @@ message JobAssignment {
   uint32 cancel_grace_ms = 12;
   // ID of the run the job belongs to (`KILN_RUN_ID`).
   string run_id = 13;
+  // The run's attempt, from 1 (`KILN_RUN_ATTEMPT`). Rerunning a run's failed
+  // jobs starts its next attempt. `attempt` counts this job's assignments
+  // over all of the run's attempts.
+  uint32 run_attempt = 14;
 }
 
 // SourceRef is the commit to check out.
@@ -290,6 +295,12 @@ message CompleteJobRequest {
   // Sequence number of the last event sent, so the server knows the log is
   // complete.
   uint64 last_seq = 6;
+  // Why it didn't succeed, for programs: "script", "missing_output",
+  // "expression", "setup", "checkout", "runner_error", "condition",
+  // "dependency" or "cancelled" (docs/design/runner-protocol.md). The server
+  // derives the job's result from it: "setup", "checkout" and "runner_error"
+  // end the job as an error rather than a failure. Empty on success.
+  string reason_code = 7;
 }
 
 // CompleteJobResponse acknowledges a completed job.

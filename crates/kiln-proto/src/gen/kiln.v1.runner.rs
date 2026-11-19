@@ -2221,7 +2221,8 @@ pub struct JobAssignment {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
     )]
     pub lease_id: ::buffa::alloc::string::String,
-    /// Attempt number, from 1.
+    /// The job's attempt number, from 1, counting every assignment of the job
+    /// (docs/design/server-state.md). Logs are kept per attempt.
     ///
     /// Field 3: `attempt`
     #[serde(
@@ -2323,6 +2324,18 @@ pub struct JobAssignment {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
     )]
     pub run_id: ::buffa::alloc::string::String,
+    /// The run's attempt, from 1 (`KILN_RUN_ATTEMPT`). Rerunning a run's failed
+    /// jobs starts its next attempt. `attempt` counts this job's assignments
+    /// over all of the run's attempts.
+    ///
+    /// Field 14: `run_attempt`
+    #[serde(
+        rename = "runAttempt",
+        alias = "run_attempt",
+        with = "::buffa::json_helpers::uint32",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u32"
+    )]
+    pub run_attempt: u32,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -2343,6 +2356,7 @@ impl ::core::fmt::Debug for JobAssignment {
             .field("job_token", &self.job_token)
             .field("cancel_grace_ms", &self.cancel_grace_ms)
             .field("run_id", &self.run_id)
+            .field("run_attempt", &self.run_attempt)
             .finish()
     }
 }
@@ -2436,6 +2450,9 @@ impl ::buffa::Message for JobAssignment {
         if !self.run_id.is_empty() {
             size += 1u64 + ::buffa::types::string_encoded_len(&self.run_id) as u64;
         }
+        if self.run_attempt != 0u32 {
+            size += 1u64 + ::buffa::types::uint32_encoded_len(self.run_attempt) as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -2503,6 +2520,9 @@ impl ::buffa::Message for JobAssignment {
         }
         if !self.run_id.is_empty() {
             ::buffa::types::put_string_field(13u32, &self.run_id, buf);
+        }
+        if self.run_attempt != 0u32 {
+            ::buffa::types::put_uint32_field(14u32, self.run_attempt, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -2628,6 +2648,13 @@ impl ::buffa::Message for JobAssignment {
                 )?;
                 ::buffa::types::merge_string(&mut self.run_id, buf)?;
             }
+            14u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.run_attempt = ::buffa::types::decode_uint32(buf)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -2649,6 +2676,7 @@ impl ::buffa::Message for JobAssignment {
         self.job_token.clear();
         self.cancel_grace_ms = 0u32;
         self.run_id.clear();
+        self.run_attempt = 0u32;
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -4608,6 +4636,20 @@ pub struct CompleteJobRequest {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u64"
     )]
     pub last_seq: u64,
+    /// Why it didn't succeed, for programs: "script", "missing_output",
+    /// "expression", "setup", "checkout", "runner_error", "condition",
+    /// "dependency" or "cancelled" (docs/design/runner-protocol.md). The server
+    /// derives the job's result from it: "setup", "checkout" and "runner_error"
+    /// end the job as an error rather than a failure. Empty on success.
+    ///
+    /// Field 7: `reason_code`
+    #[serde(
+        rename = "reasonCode",
+        alias = "reason_code",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub reason_code: ::buffa::alloc::string::String,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -4621,6 +4663,7 @@ impl ::core::fmt::Debug for CompleteJobRequest {
             .field("reason", &self.reason)
             .field("outputs", &self.outputs)
             .field("last_seq", &self.last_seq)
+            .field("reason_code", &self.reason_code)
             .finish()
     }
 }
@@ -4674,6 +4717,9 @@ impl ::buffa::Message for CompleteJobRequest {
         if self.last_seq != 0u64 {
             size += 1u64 + ::buffa::types::uint64_encoded_len(self.last_seq) as u64;
         }
+        if !self.reason_code.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.reason_code) as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -4706,6 +4752,9 @@ impl ::buffa::Message for CompleteJobRequest {
         }
         if self.last_seq != 0u64 {
             ::buffa::types::put_uint64_field(6u32, self.last_seq, buf);
+        }
+        if !self.reason_code.is_empty() {
+            ::buffa::types::put_string_field(7u32, &self.reason_code, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -4766,6 +4815,13 @@ impl ::buffa::Message for CompleteJobRequest {
                 )?;
                 self.last_seq = ::buffa::types::decode_uint64(buf)?;
             }
+            7u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.reason_code, buf)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -4780,6 +4836,7 @@ impl ::buffa::Message for CompleteJobRequest {
         self.reason.clear();
         self.outputs = ::buffa::MessageField::none();
         self.last_seq = 0u64;
+        self.reason_code.clear();
         self.__buffa_unknown_fields.clear();
     }
 }

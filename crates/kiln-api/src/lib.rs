@@ -239,6 +239,83 @@ impl JobStatus {
     }
 }
 
+status_enum! {
+    /// How a job ended (docs/design/server-state.md, section 3).
+    JobResult {
+        /// Every step succeeded or was skipped.
+        Success = "success",
+        /// The pipeline's fault: a step failed, a declared output is missing,
+        /// an expression couldn't be evaluated.
+        Failure = "failure",
+        /// Kiln's or the infrastructure's fault: the image couldn't be pulled,
+        /// the checkout failed, the runner was lost, no runner took the job.
+        Error = "error",
+        /// Cancelled.
+        Cancelled = "cancelled",
+        /// Didn't run: its `if:` was false or a job it needs didn't succeed.
+        Skipped = "skipped",
+        /// Ran out of time. Reserved: job timeouts come later.
+        TimedOut = "timed_out",
+    }
+}
+
+impl JobResult {
+    /// The value of `jobs.<name>.result` in CEL, which has four: `error` and
+    /// `timed_out` count as `failure`.
+    pub fn cel(self) -> &'static str {
+        match self {
+            JobResult::Success => "success",
+            JobResult::Failure | JobResult::Error | JobResult::TimedOut => "failure",
+            JobResult::Cancelled => "cancelled",
+            JobResult::Skipped => "skipped",
+        }
+    }
+}
+
+status_enum! {
+    /// Why a job didn't succeed, for programs; `reason` says it for people.
+    /// The code decides the job's result ([`ReasonCode::result`]).
+    ReasonCode {
+        /// A step failed.
+        Script = "script",
+        /// A step's declared output doesn't exist.
+        MissingOutput = "missing_output",
+        /// An expression (`if:`, `image`, `env`) couldn't be evaluated.
+        Expression = "expression",
+        /// Preparing the job failed: the image pull, the container, the
+        /// workspace, storing outputs.
+        Setup = "setup",
+        /// The runner couldn't check out the source.
+        Checkout = "checkout",
+        /// The job's process on the runner died without a result, or the job
+        /// was assigned too many times without starting.
+        RunnerError = "runner_error",
+        /// The runner stopped renewing the job's lease while it ran.
+        RunnerLost = "runner_lost",
+        /// No runner took the job before the queue timeout.
+        NoRunner = "no_runner",
+        /// Its `if:` was false.
+        Condition = "condition",
+        /// A job it needs didn't succeed.
+        Dependency = "dependency",
+        /// The run was cancelled.
+        Cancelled = "cancelled",
+    }
+}
+
+impl ReasonCode {
+    /// The result a job ends with for this code.
+    pub fn result(self) -> JobResult {
+        use ReasonCode::*;
+        match self {
+            Script | MissingOutput | Expression => JobResult::Failure,
+            Setup | Checkout | RunnerError | RunnerLost | NoRunner => JobResult::Error,
+            Condition | Dependency => JobResult::Skipped,
+            Cancelled => JobResult::Cancelled,
+        }
+    }
+}
+
 /// The path of a run, relative to the server's URL.
 pub fn run_path(org: &str, project: &str, number: i64) -> String {
     format!("{PREFIX}/orgs/{org}/projects/{project}/runs/{number}")
