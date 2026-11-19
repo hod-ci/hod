@@ -8,6 +8,14 @@ mod generated;
 
 pub use generated::*;
 
+/// Connect service traits (servers) and clients for `kiln.v1` services, from
+/// connect-rust. Clients need the `client` feature as well.
+#[cfg(feature = "connect")]
+#[path = "connect/mod.rs"]
+#[allow(clippy::all, missing_docs)]
+#[rustfmt::skip]
+pub mod connect;
+
 /// The `kiln.v1` protobuf descriptors as a serialized `FileDescriptorSet`
 /// (a `buf build` image), for CEL type checking and reflection.
 pub const DESCRIPTOR_SET: &[u8] = include_bytes!("../descriptors.binpb");

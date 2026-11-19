@@ -160,10 +160,13 @@ jobs:
 
 ## Runner protocol
 
-- ConnectRPC over HTTP/2, initiated by the runner.
-- `Register` → `PollJob` (long poll, label-matched) → `StreamEvents` (step status + logs, bidirectional for cancellation) → `CompleteJob`.
+Full design: [docs/design/runner-protocol.md](docs/design/runner-protocol.md); messages in `proto/kiln/v1/runner.proto`.
+
+- ConnectRPC, initiated by the runner, unary calls only (they work through any proxy and are safe to retry).
+- `RegisterRunner` → a `Sync` loop: the runner reports its state and the server returns actions (run a job, cancel a job, stop). `Sync` long-polls for work and renews job leases. `PushJobEvents` sends step events and log chunks with sequence numbers, and its reply can cancel the job. `CompleteJob` ends it.
 - Runners authenticate with a registration token exchanged for a short-lived runner credential.
 - Each job gets a **job token** scoped to that job (to fetch the source, upload artifacts and request OIDC tokens). It expires when the job ends.
+- Outputs and step-cache blobs go straight to object storage through presigned URLs.
 
 ## Security model
 

@@ -1,0 +1,333 @@
+syntax = "proto3";
+
+package kiln.v1;
+
+import "kiln/v1/event.proto";
+import "kiln/v1/pipeline.proto";
+
+// RunnerService is what `kiln runner` calls on the server
+// (docs/design/runner-protocol.md). The runner always calls the server, and
+// every call is unary and safe to retry.
+service RunnerService {
+  // RegisterRunner exchanges a pool's registration token for a runner ID and a
+  // credential. Called once per runner start.
+  rpc RegisterRunner(RegisterRunnerRequest) returns (RegisterRunnerResponse);
+  // Sync reports the runner's state, renews the leases of its jobs, and
+  // returns what to do next. Long-polls while the runner has free slots.
+  rpc Sync(SyncRequest) returns (SyncResponse);
+  // PushJobEvents sends a batch of a job's step events and log chunks.
+  rpc PushJobEvents(PushJobEventsRequest) returns (PushJobEventsResponse);
+  // CompleteJob reports how a job ended. Its lease ends with it.
+  rpc CompleteJob(CompleteJobRequest) returns (CompleteJobResponse);
+  // LookupCache checks the step cache for a key.
+  rpc LookupCache(LookupCacheRequest) returns (LookupCacheResponse);
+  // CommitCache stores an uploaded blob as a step cache entry. The first
+  // commit for a key wins.
+  rpc CommitCache(CommitCacheRequest) returns (CommitCacheResponse);
+  // PrepareUpload returns a presigned URL to upload one blob to object
+  // storage.
+  rpc PrepareUpload(PrepareUploadRequest) returns (PrepareUploadResponse);
+}
+
+// RegisterRunnerRequest identifies a starting runner.
+message RegisterRunnerRequest {
+  // Registration token of the pool, created by an admin.
+  string registration_token = 1;
+  // Display name, for example the host name.
+  string name = 2;
+  // Labels the runner offers; jobs' runs-on must be a subset.
+  repeated string labels = 3;
+  // Operating system: "linux", "macos", "windows".
+  string os = 4;
+  // CPU architecture: "amd64", "arm64".
+  string arch = 5;
+  // Kiln version of the runner.
+  string version = 6;
+  // How many jobs the runner runs at once.
+  uint32 slots = 7;
+}
+
+// RegisterRunnerResponse identifies the runner from now on.
+message RegisterRunnerResponse {
+  // Runner ID, sent in every later call.
+  string runner_id = 1;
+  // Credential for every later call, as a bearer token.
+  Credential credential = 2;
+}
+
+// Credential is a short-lived runner credential.
+message Credential {
+  // Bearer token.
+  string token = 1;
+  // When it expires, in Unix milliseconds.
+  int64 expires_at_ms = 2;
+}
+
+// SyncRequest is the runner's complete state.
+message SyncRequest {
+  // Runner ID from RegisterRunner.
+  string runner_id = 1;
+  // Slots that can take a job now.
+  uint32 free_slots = 2;
+  // Every job the runner is running.
+  repeated RunningJob running = 3;
+}
+
+// RunningJob is a job the runner is running.
+message RunningJob {
+  // Job ID from the assignment.
+  string job_id = 1;
+  // Lease ID from the assignment.
+  string lease_id = 2;
+}
+
+// SyncResponse tells the runner what to do.
+message SyncResponse {
+  // Actions, in order.
+  repeated RunnerAction actions = 1;
+  // Milliseconds until the next Sync. The runner syncs sooner when a slot
+  // frees up.
+  uint32 next_sync_ms = 2;
+  // A fresh credential when the current one is about to expire.
+  Credential credential = 3;
+}
+
+// RunnerAction is one thing the server asks the runner to do.
+message RunnerAction {
+  // The action.
+  oneof action {
+    // Start a job.
+    JobAssignment run_job = 1;
+    // Stop a running job and complete it as cancelled.
+    CancelJob cancel_job = 2;
+    // Take no new jobs, finish running ones, and exit.
+    StopRunner stop = 3;
+  }
+}
+
+// CancelJob stops a running job.
+message CancelJob {
+  // Job ID.
+  string job_id = 1;
+  // Why, for the job's log.
+  string reason = 2;
+}
+
+// StopRunner asks the runner to drain and exit.
+message StopRunner {
+  // Why, for the runner's log: deregistered, version refused, ...
+  string reason = 1;
+}
+
+// JobAssignment is everything a runner needs to run one job.
+message JobAssignment {
+  // Job ID.
+  string job_id = 1;
+  // Lease ID; renewed by every Sync that lists the job.
+  string lease_id = 2;
+  // Attempt number, from 1.
+  uint32 attempt = 3;
+  // Pipeline IR snapshot of the run.
+  Pipeline pipeline = 4;
+  // Event the run is for.
+  Event event = 5;
+  // Name of the job in the pipeline.
+  string job_name = 6;
+  // Results of the jobs this one needs, by job name, for `jobs.*` in CEL.
+  map<string, JobResult> needs = 7;
+  // Where to get the source.
+  SourceRef source = 8;
+  // Outputs of the jobs this one needs, by job name.
+  map<string, JobOutputs> inputs = 9;
+  // Image for a job without `image:`.
+  string default_image = 10;
+  // Token valid only for this job, until it ends. Authenticates the clone.
+  string job_token = 11;
+}
+
+// SourceRef is the commit to check out.
+message SourceRef {
+  // Git clone URL.
+  string clone_url = 1;
+  // Commit SHA.
+  string sha = 2;
+}
+
+// JobOutputs are the output archives of a finished job.
+message JobOutputs {
+  // One archive per step with outputs.
+  repeated Blob archives = 1;
+}
+
+// Blob is a file in object storage.
+message Blob {
+  // Object key.
+  string key = 1;
+  // Size in bytes.
+  int64 size = 2;
+  // SHA-256 of the content, hex.
+  string sha256 = 3;
+  // Presigned download URL, when the receiver should fetch it.
+  string url = 4;
+}
+
+// PushJobEventsRequest is a batch of one job's events.
+message PushJobEventsRequest {
+  // Job ID.
+  string job_id = 1;
+  // Lease ID; a stale lease fails with FAILED_PRECONDITION.
+  string lease_id = 2;
+  // Events in sequence order.
+  repeated JobEvent events = 3;
+}
+
+// JobEvent is one thing that happened in a job.
+message JobEvent {
+  // Sequence number within the job, from 1. The server ignores numbers it
+  // already stored, so retried batches are harmless.
+  uint64 seq = 1;
+  // When it happened, in Unix milliseconds.
+  int64 time_ms = 2;
+  // The event.
+  oneof event {
+    // A step started.
+    StepStarted step_started = 3;
+    // A step ended.
+    StepFinished step_finished = 4;
+    // Output of a step.
+    LogChunk log = 5;
+  }
+}
+
+// StepStarted marks the start of a step.
+message StepStarted {
+  // Step index in the job.
+  uint32 step = 1;
+}
+
+// StepFinished reports how a step ended.
+message StepFinished {
+  // Step index in the job.
+  uint32 step = 1;
+  // How it ended.
+  StepOutcome outcome = 2;
+  // Exit code, when the step ran.
+  int32 exit_code = 3;
+  // How long it took, in milliseconds.
+  uint64 duration_ms = 4;
+}
+
+// StepOutcome is how a step ended.
+enum StepOutcome {
+  // Unknown.
+  STEP_OUTCOME_UNSPECIFIED = 0;
+  // Exited with 0.
+  STEP_OUTCOME_SUCCESS = 1;
+  // Exited non-zero or couldn't start.
+  STEP_OUTCOME_FAILURE = 2;
+  // Skipped by its `if:` or an earlier failure.
+  STEP_OUTCOME_SKIPPED = 3;
+  // Skipped because the step cache had its key.
+  STEP_OUTCOME_CACHED = 4;
+  // Stopped by cancellation.
+  STEP_OUTCOME_CANCELLED = 5;
+}
+
+// LogChunk is a piece of a step's log.
+message LogChunk {
+  // Step index in the job. Setup output (image pulls, checkout) uses the
+  // index past the last step.
+  uint32 step = 1;
+  // Byte offset of `data` in the step's log.
+  uint64 offset = 2;
+  // Raw bytes, ANSI codes kept, secrets already masked.
+  bytes data = 3;
+}
+
+// PushJobEventsResponse acknowledges a batch.
+message PushJobEventsResponse {
+  // Highest sequence number stored.
+  uint64 stored_seq = 1;
+  // True if the job is cancelled: stop it and complete it as cancelled.
+  bool cancel = 2;
+  // Milliseconds between batches the server wants; 0 keeps the current.
+  uint32 flush_interval_ms = 3;
+}
+
+// CompleteJobRequest reports how a job ended.
+message CompleteJobRequest {
+  // Job ID.
+  string job_id = 1;
+  // Lease ID; a stale lease fails with FAILED_PRECONDITION.
+  string lease_id = 2;
+  // "success", "failure" or "cancelled" (as JobResult.result).
+  string result = 3;
+  // Why, when it didn't succeed.
+  string reason = 4;
+  // Output archives, uploaded with PrepareUpload.
+  JobOutputs outputs = 5;
+  // Sequence number of the last event sent, so the server knows the log is
+  // complete.
+  uint64 last_seq = 6;
+}
+
+// CompleteJobResponse acknowledges a completed job.
+message CompleteJobResponse {}
+
+// LookupCacheRequest asks for a step cache entry.
+message LookupCacheRequest {
+  // Job ID; the entry is looked up in the job's project.
+  string job_id = 1;
+  // Cache key: hex SHA-256 (docs/design/execution.md, step cache).
+  string key = 2;
+}
+
+// LookupCacheResponse answers a cache lookup.
+message LookupCacheResponse {
+  // The stored outputs with a download URL. Unset on a miss.
+  Blob entry = 1;
+}
+
+// CommitCacheRequest stores an uploaded blob under a cache key.
+message CommitCacheRequest {
+  // Job ID.
+  string job_id = 1;
+  // Cache key.
+  string key = 2;
+  // The uploaded blob, from PrepareUpload.
+  Blob blob = 3;
+}
+
+// CommitCacheResponse acknowledges a commit. A key that already had an
+// entry keeps it.
+message CommitCacheResponse {}
+
+// PrepareUploadRequest asks where to upload a blob.
+message PrepareUploadRequest {
+  // Job ID.
+  string job_id = 1;
+  // What the blob is.
+  BlobKind kind = 2;
+  // Size in bytes.
+  int64 size = 3;
+  // SHA-256 of the content, hex.
+  string sha256 = 4;
+}
+
+// BlobKind says what a blob is for.
+enum BlobKind {
+  // Unknown.
+  BLOB_KIND_UNSPECIFIED = 0;
+  // Outputs of a step, for jobs that need this one.
+  BLOB_KIND_OUTPUTS = 1;
+  // A step cache entry.
+  BLOB_KIND_CACHE = 2;
+}
+
+// PrepareUploadResponse says where to upload.
+message PrepareUploadResponse {
+  // The blob's object key, for CompleteJob or CommitCache.
+  string key = 1;
+  // Presigned URL to PUT the content to.
+  string url = 2;
+}

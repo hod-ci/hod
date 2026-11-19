@@ -1,6 +1,7 @@
 # Local plugins only (no Buf Schema Registry), pinned in the justfile's `tools`
 # recipe and installed into tools/rust/bin. See ADR-0001.
-# Connect service stubs (protoc-gen-connect-rust) are added with the first service.
+# Messages come from buffa (src/gen), Connect service traits and clients from
+# connect-rust (src/connect, behind kiln-proto's `connect` feature).
 version: v2
 plugins:
   - local: tools/rust/bin/protoc-gen-buffa
@@ -9,5 +10,12 @@ plugins:
   - local: tools/rust/bin/protoc-gen-buffa-packaging
     out: crates/kiln-proto/src/gen
     strategy: all
+  - local: tools/rust/bin/protoc-gen-connect-rust
+    out: crates/kiln-proto/src/connect
+    opt: [buffa_module=crate::generated, gate_client_feature]
+  - local: tools/rust/bin/protoc-gen-buffa-packaging
+    out: crates/kiln-proto/src/connect
+    strategy: all
+    opt: [filter=services]
 inputs:
   - directory: proto

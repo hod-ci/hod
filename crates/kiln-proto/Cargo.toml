@@ -5,6 +5,14 @@ edition.workspace = true
 version.workspace = true
 publish.workspace = true
 
+[features]
+# Connect service traits for kiln.v1 services (the server and `kiln runner`).
+connect = ["dep:connectrpc", "dep:serde_json"]
+# Generated Connect clients (`kiln runner`).
+client = ["connect", "connectrpc/client"]
+
 [dependencies]
 buffa.workspace = true
 serde.workspace = true
+connectrpc = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
