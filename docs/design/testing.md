@@ -32,8 +32,11 @@ Kiln is early, and its output will change: the pipeline format, diagnostics and 
 | Real hosted forges | GitHub, GitLab.com, Bitbucket and Codeberg (Forgejo) test accounts; needs secrets, so it runs on the default branch or nightly, never for fork pull requests | Later |
 | Ecosystem | Real repositories' CI ported to Kiln pipelines: `kiln plan` snapshotted, some run end to end | Later; doubles as a check of the pipeline format |
 
-## 4. Not yet
+## 4. Running tests
 
-- `cargo-nextest` with a config: `slow-timeout` with `terminate-after` to kill hung tests (long polls and leases make hangs likely), test groups for tests that must run alone, JUnit output for CI.
+`just test` runs the suite with [cargo-nextest](https://nexte.st/) (pinned, installed by `just tools`), then the doc tests, which nextest doesn't run. `.config/nextest.toml` reports tests slower than 60 s and kills any test still running after 10 minutes, so a deadlock in a long poll or a lease can't hang the suite. Tests that must run alone go in the `serial` test group, and the `ci` profile (`--profile ci`) writes JUnit to `target/nextest/ci/junit.xml`. Arguments narrow a run down: `just test -E 'test(runner)'`.
+
+## 5. Not yet
+
 - One `TestContext` for integration tests: server, database, forge and CLI, with `with_*` builders and the snapshot filters.
 - An injectable clock, so tests of leases and schedules don't sleep.

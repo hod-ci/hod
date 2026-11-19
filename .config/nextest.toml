@@ -1,0 +1,21 @@
+# cargo-nextest settings (docs/design/testing.md). `just test` runs the suite
+# with it; `just tools` installs the pinned version into tools/rust/bin.
+
+[profile.default]
+# Docker tests (kiln run, kiln runner) take minutes; anything past 60 s is
+# reported as slow, and a test still running after 10 minutes is killed, so
+# a deadlock in a long poll or a lease can't hang the suite.
+slow-timeout = { period = "60s", terminate-after = 10 }
+# Every test is listed in the final summary only when it failed or was slow.
+final-status-level = "slow"
+
+[profile.ci]
+fail-fast = false
+failure-output = "immediate-final"
+
+[profile.ci.junit]
+path = "junit.xml"
+
+# Tests that must not run next to each other go in this group.
+[test-groups]
+serial = { max-threads = 1 }

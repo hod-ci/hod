@@ -12,6 +12,7 @@ oasdiff := `go -C tools tool -n oasdiff`
 buffa_version := "0.9.2"
 connect_version := "0.9.0"
 sqlx_version := "0.9.1"
+nextest_version := "0.9.152"
 
 # The dev database started by `just db` (ADR-0008). With KILN_DOCKER_NETWORK=host
 # it uses the host network, for machines where Docker's bridge network fails.
@@ -26,6 +27,7 @@ tools:
     cargo install --quiet --locked --root tools/rust protoc-gen-buffa@{{buffa_version}} protoc-gen-buffa-packaging@{{buffa_version}}
     cargo install --quiet --locked --root tools/rust connectrpc-codegen@{{connect_version}}
     cargo install --quiet --locked --root tools/rust sqlx-cli@{{sqlx_version}} --no-default-features --features postgres,rustls
+    cargo install --quiet --locked --root tools/rust --target-dir target/tools cargo-nextest@{{nextest_version}}
 
 # Generate Rust code and the descriptor image from proto/ into crates/kiln-proto
 gen: tools
@@ -93,10 +95,13 @@ breaking against="master":
         {{oasdiff}} breaking target/openapi-base.json api/openapi.json --fail-on ERR; \
     else echo "{{against}} has no api/openapi.json: nothing to compare"; fi
 
-# Run tests. Docker and Postgres tests must run here, not skip: they fail
-# if either is missing (KILN_REQUIRE_DOCKER, KILN_REQUIRE_DB).
-test:
-    KILN_REQUIRE_DOCKER=1 KILN_REQUIRE_DB=1 cargo test --workspace
+# Run tests with cargo-nextest (.config/nextest.toml), then doc tests, which
+# nextest doesn't run. Docker and Postgres tests must run here, not skip:
+# they fail if either is missing (KILN_REQUIRE_DOCKER, KILN_REQUIRE_DB).
+# Pass nextest arguments to narrow it down: just test -E 'test(runner)'.
+test *args: tools
+    KILN_REQUIRE_DOCKER=1 KILN_REQUIRE_DB=1 PATH="$PWD/tools/rust/bin:$PATH" cargo nextest run --workspace {{args}}
+    KILN_REQUIRE_DOCKER=1 KILN_REQUIRE_DB=1 cargo test --workspace --doc
 
 # Build everything
 build:
