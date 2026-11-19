@@ -16,8 +16,11 @@ use tower_http::trace::TraceLayer;
 pub mod auth;
 pub mod blobs;
 pub mod config;
+pub mod git;
 pub mod scheduler;
 mod service;
+pub mod testing;
+pub mod trigger;
 
 pub use config::Config;
 
@@ -39,6 +42,8 @@ pub struct App {
     pub admin: auth::AdminAuth,
     /// Blob storage (ADR-0009).
     pub blobs: blobs::Blobs,
+    /// Fetches pipelines from repositories.
+    pub git: git::Git,
 }
 
 impl App {
@@ -62,6 +67,7 @@ impl App {
             org_name: config.org.clone(),
             admin: auth::AdminAuth::new(&config.admin_token),
             blobs,
+            git: git::Git::new(&config.git_protocols),
         })
     }
 }

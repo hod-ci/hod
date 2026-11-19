@@ -24,6 +24,9 @@ pub struct Config {
     pub storage: String,
     /// Name of the server's org (ADR-0011).
     pub org: String,
+    /// URL schemes the server may fetch repositories with: `https` by
+    /// default. `http` and `file` are for tests and trusted setups only.
+    pub git_protocols: Vec<String>,
 }
 
 /// The file's shape. Every field is optional; defaults and the environment
@@ -37,12 +40,14 @@ struct File {
     admin_token: Option<String>,
     storage: Option<String>,
     org: Option<String>,
+    git_protocols: Option<Vec<String>>,
 }
 
 impl Config {
     /// Reads `file` (if given), then applies the environment as read by
     /// `env`: `KILN_LISTEN`, `KILN_PUBLIC_URL`, `DATABASE_URL`,
-    /// `KILN_ADMIN_TOKEN`, `KILN_STORAGE`, `KILN_ORG`.
+    /// `KILN_ADMIN_TOKEN`, `KILN_STORAGE`, `KILN_ORG`, `KILN_GIT_PROTOCOLS`
+    /// (comma-separated).
     pub fn load(
         file: Option<&Path>,
         env: impl Fn(&str) -> Option<String>,
@@ -90,6 +95,18 @@ impl Config {
         let org = env("KILN_ORG")
             .or(f.org)
             .unwrap_or_else(|| "default".into());
+        let git_protocols: Vec<String> = match env("KILN_GIT_PROTOCOLS") {
+            Some(v) => v.split(',').map(|p| p.trim().to_string()).collect(),
+            None => f.git_protocols.unwrap_or_else(|| vec!["https".into()]),
+        };
+        if let Some(p) = git_protocols
+            .iter()
+            .find(|p| !matches!(p.as_str(), "https" | "http" | "file"))
+        {
+            return Err(format!(
+                "git protocol {p:?} is not supported (https, http, file)"
+            ));
+        }
         Ok(Config {
             listen,
             public_url,
@@ -97,6 +114,7 @@ impl Config {
             admin_token,
             storage,
             org,
+            git_protocols,
         })
     }
 }
@@ -129,6 +147,7 @@ mod tests {
         assert_eq!(c.public_url, "http://localhost:8080");
         assert_eq!(c.storage, "file:///var/lib/kiln/blobs");
         assert_eq!(c.org, "default");
+        assert_eq!(c.git_protocols, ["https"]);
     }
 
     #[test]
@@ -163,5 +182,15 @@ mod tests {
         )
         .unwrap_err();
         assert!(e.contains("32 characters"), "{e}");
+        let e = Config::load(
+            None,
+            env(&[
+                ("DATABASE_URL", "x"),
+                ("KILN_ADMIN_TOKEN", TOKEN),
+                ("KILN_GIT_PROTOCOLS", "https,ext"),
+            ]),
+        )
+        .unwrap_err();
+        assert!(e.contains("\"ext\""), "{e}");
     }
 }
