@@ -11,12 +11,15 @@ path = "src/main.rs"
 
 [dependencies]
 axum.workspace = true
+buffa.workspace = true
 bytes.workspace = true
 clap = { workspace = true, features = ["env"] }
 connectrpc = { workspace = true, features = ["axum"] }
 futures-util.workspace = true
 hex.workspace = true
 hmac.workspace = true
+kiln-cel.workspace = true
+kiln-pipeline.workspace = true
 kiln-proto = { workspace = true, features = ["connect"] }
 kiln-store.workspace = true
 object_store.workspace = true
@@ -29,8 +32,10 @@ tower-http.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 url.workspace = true
+uuid.workspace = true
 
 [dev-dependencies]
+kiln-proto.workspace = true
 reqwest.workspace = true
 
 [lints]

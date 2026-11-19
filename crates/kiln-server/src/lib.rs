@@ -16,6 +16,7 @@ use tower_http::trace::TraceLayer;
 pub mod auth;
 pub mod blobs;
 pub mod config;
+pub mod scheduler;
 mod service;
 
 pub use config::Config;

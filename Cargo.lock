@@ -1791,12 +1791,15 @@ name = "kiln-server"
 version = "0.0.0"
 dependencies = [
  "axum",
+ "buffa",
  "bytes",
  "clap",
  "connectrpc",
  "futures-util",
  "hex",
  "hmac",
+ "kiln-cel",
+ "kiln-pipeline",
  "kiln-proto",
  "kiln-store",
  "object_store",
@@ -1810,6 +1813,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "url",
+ "uuid",
 ]
 
 [[package]]
