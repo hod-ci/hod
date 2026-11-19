@@ -253,7 +253,7 @@ docs/
 
 ## Milestones
 
-1. **Walking skeleton:** manual trigger through the API (`kiln trigger`: repo URL + SHA) → the server fetches the pipeline with git, compiles it and creates a Run → `kiln runner` executes container steps → `kiln logs -f` follows live logs. One org, one admin token, embedded Postgres and local disk only. No web UI.
+1. **Walking skeleton:** manual trigger through the API (`kiln trigger`: repo URL + SHA) → the server fetches the pipeline with git, compiles it and creates a Run → `kiln runner` executes container steps → `kiln logs -f` follows live logs. One org, one admin token, embedded Postgres and local disk only. No web UI. Phases: [docs/design/walking-skeleton.md](docs/design/walking-skeleton.md).
 2. **Dogfood (v0.1):** Kiln builds itself on its own server. Adds the GitHub App (webhooks, commit statuses). `kiln run` already builds Kiln locally (2026-11-19).
 3. **Differentiators:** step caching, AI failure triage, first-party setup and auth components in `kiln-components`.
 4. **Production (v0.5):** Postgres, S3, auth/RBAC, OIDC secrets, multiple servers.
