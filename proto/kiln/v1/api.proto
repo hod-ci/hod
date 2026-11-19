@@ -1,0 +1,160 @@
+syntax = "proto3";
+
+package kiln.v1;
+
+// RunService is the public API for runs: what the `kiln` CLI (and later the
+// web UI) calls. For now every call needs the admin token.
+//
+// Shapes follow Google's API guidelines: custom methods named verb + noun
+// (AIP-136), and list calls paginated from the start (AIP-158).
+service RunService {
+  // TriggerRun starts a manual run of a repository at a commit. The server
+  // fetches .kiln/pipeline.yaml at that commit, compiles it, and stores the
+  // run with its jobs; jobs with nothing to wait for are queued at once.
+  // The project is created on the first trigger for a repository URL.
+  rpc TriggerRun(TriggerRunRequest) returns (TriggerRunResponse);
+  // GetRun returns a run and its jobs.
+  rpc GetRun(GetRunRequest) returns (GetRunResponse);
+  // ListRuns returns runs, newest first, without their jobs.
+  rpc ListRuns(ListRunsRequest) returns (ListRunsResponse);
+  // CancelRun cancels a run: jobs that haven't started never will, and
+  // running jobs are stopped. Cancelling a finished run changes nothing.
+  rpc CancelRun(CancelRunRequest) returns (CancelRunResponse);
+  // GetLogs returns a job's log from a byte offset. Poll it with the
+  // returned offset to follow a running job.
+  rpc GetLogs(GetLogsRequest) returns (GetLogsResponse);
+}
+
+// Run is one execution of a project's pipeline for an event.
+message Run {
+  // Run ID (a UUID).
+  string id = 1;
+  // Project name.
+  string project = 2;
+  // Run number, counting from 1 within the project.
+  int64 number = 3;
+  // One of "queued", "running", "succeeded", "failed", "cancelled". Derived
+  // from the jobs (docs/design/server-state.md, section 3).
+  string status = 4;
+  // What started the run: "manual" for now.
+  string trigger = 5;
+  // Commit the run builds.
+  string sha = 6;
+  // Full git ref, for example "refs/heads/main".
+  string ref = 7;
+  // When the run was created, in Unix milliseconds.
+  int64 created_at_ms = 8;
+  // When its first job was assigned, in Unix milliseconds; 0 until then.
+  int64 started_at_ms = 9;
+  // When its last job ended, in Unix milliseconds; 0 until then.
+  int64 finished_at_ms = 10;
+  // Its jobs, sorted by name. Empty in ListRuns.
+  repeated RunJob jobs = 11;
+  // Repository URL of the project.
+  string repo_url = 12;
+}
+
+// RunJob is one job of a run, as the API shows it (the pipeline's Job is
+// its definition).
+message RunJob {
+  // Job ID (a UUID).
+  string id = 1;
+  // Job name, unique within the run.
+  string name = 2;
+  // Jobs it needs.
+  repeated string needs = 3;
+  // One of "pending", "queued", "assigned", "running", "succeeded",
+  // "failed", "cancelled", "skipped", "lost".
+  string status = 4;
+  // Why it was skipped, failed, cancelled or lost; empty otherwise.
+  string reason = 5;
+  // Attempt number: 0 before the first assignment, 1 for the first try.
+  int32 attempt = 6;
+  // When it was queued, in Unix milliseconds; 0 if never.
+  int64 queued_at_ms = 7;
+  // When it started running, in Unix milliseconds; 0 if never.
+  int64 started_at_ms = 8;
+  // When it ended, in Unix milliseconds; 0 until then.
+  int64 finished_at_ms = 9;
+}
+
+// TriggerRunRequest names a repository and a commit.
+message TriggerRunRequest {
+  // Repository URL to fetch, for example "https://github.com/acme/app". The
+  // server only accepts the URL schemes it is configured for (https by
+  // default).
+  string repo_url = 1;
+  // Full commit SHA (40 or 64 hex characters).
+  string sha = 2;
+  // Branch or tag the run is for: "main", "refs/heads/main" or
+  // "refs/tags/v1.0". Empty means the repository's default branch.
+  string ref = 3;
+}
+
+// TriggerRunResponse is the new run.
+message TriggerRunResponse {
+  // The run, with its jobs.
+  Run run = 1;
+}
+
+// GetRunRequest names a run.
+message GetRunRequest {
+  // Run ID.
+  string run_id = 1;
+}
+
+// GetRunResponse is the run.
+message GetRunResponse {
+  // The run, with its jobs.
+  Run run = 1;
+}
+
+// ListRunsRequest selects a page of runs.
+message ListRunsRequest {
+  // Only this project's runs; empty means every project.
+  string project = 1;
+  // Most runs to return; 0 means 50, and at most 500 are returned.
+  int32 page_size = 2;
+  // next_page_token from the previous page; empty for the first page.
+  string page_token = 3;
+}
+
+// ListRunsResponse is a page of runs.
+message ListRunsResponse {
+  // Runs, newest first, without their jobs.
+  repeated Run runs = 1;
+  // Token for the next page; empty on the last page.
+  string next_page_token = 2;
+}
+
+// CancelRunRequest names a run.
+message CancelRunRequest {
+  // Run ID.
+  string run_id = 1;
+}
+
+// CancelRunResponse is the run after cancelling.
+message CancelRunResponse {
+  // The run, with its jobs.
+  Run run = 1;
+}
+
+// GetLogsRequest names a job's log and where to read from.
+message GetLogsRequest {
+  // Run ID.
+  string run_id = 1;
+  // Job name.
+  string job = 2;
+  // Byte offset to read from.
+  int64 offset = 3;
+}
+
+// GetLogsResponse is the next part of a job's log.
+message GetLogsResponse {
+  // Log bytes from the offset, ANSI codes kept. May be empty.
+  bytes data = 1;
+  // Offset to read from next.
+  int64 next_offset = 2;
+  // True when the job has ended and data reaches the end of its log.
+  bool complete = 3;
+}
