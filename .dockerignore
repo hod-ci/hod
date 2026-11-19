@@ -1,0 +1,7 @@
+# Build context for the Dockerfile: sources only.
+target/
+tools/rust/
+bin/
+poc/
+.git/
+.env

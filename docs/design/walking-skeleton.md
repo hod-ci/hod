@@ -16,23 +16,23 @@ Each phase ends with something that runs. After every phase, `kiln run` on Kiln'
 **Demo:** a test supervisor sends an assignment and receives the job's events over the pipe. Done 2026-11-19: `crates/kiln/tests/runner_job.rs`.
 
 ## Phase 2: `kiln-store` and an empty `kiln-server`
-- [ ] Design doc `server-state.md`: tables, the state machines they hold (Run, Job, Step, Runner, lease), and the transactions that move them.
-- [ ] `kiln-store`:
-  - [ ] sqlx and migrations: orgs, projects, runs, jobs, steps, runners, leases, job events, cache entries;
-  - [ ] `org_id` a required argument of every query function.
-- [ ] Postgres is external (ADR-0008): `kiln-server` needs `DATABASE_URL`. Tests use a throwaway `postgres` container or `KILN_TEST_DATABASE_URL`; `just db` starts a dev database.
-- [ ] Compile-time checked queries with the sqlx offline cache committed (`just sqlx-prepare`, `just sqlx-check`).
-- [ ] `kiln-server` binary:
-  - [ ] configuration in TOML plus environment variables;
-  - [ ] tokio and a Connect server;
-  - [ ] admin token (constant-time comparison, never logged);
-  - [ ] health endpoint;
-  - [ ] `tracing` from the start.
-- [ ] Blob storage through `object_store`: local disk with server-signed URLs and a `/blobs/…` endpoint; S3 configurable.
-- [ ] Creates one org at startup.
-- [ ] `Dockerfile` (non-root) and `compose.yaml` (Kiln + `postgres:18`), with a quick start in the README.
+- [x] Design doc `server-state.md`: tables, the state machines they hold (Run, Job, Step, Runner, lease), and the transactions that move them.
+- [x] `kiln-store`:
+  - [x] sqlx and migrations: orgs, projects, runs, jobs (with their leases), steps, job outputs, runners, registration tokens, cache entries, server keys;
+  - [x] `org_id` a required argument of every query function.
+- [x] Postgres is external (ADR-0008): `kiln-server` needs `DATABASE_URL`. Tests use a throwaway `postgres` container or `KILN_TEST_DATABASE_URL`; `just db` starts a dev database.
+- [x] Compile-time checked queries with the sqlx offline cache committed (`just sqlx-prepare`, `just sqlx-check`).
+- [x] `kiln-server` binary:
+  - [x] configuration in TOML plus environment variables;
+  - [x] tokio and a Connect server;
+  - [x] admin token (constant-time comparison, never logged);
+  - [x] health endpoint;
+  - [x] `tracing` from the start.
+- [x] Blob storage through `object_store`: local disk with server-signed URLs and a `/blobs/…` endpoint; S3 configurable.
+- [x] Creates one org at startup.
+- [x] `Dockerfile` (non-root) and `compose.yaml` (Kiln + `postgres:18`), with a quick start in the README.
 
-**Demo:** `docker compose up` starts Kiln and Postgres; the server creates its org, answers `/readyz`, and stores and serves a blob through a signed URL.
+**Demo:** `docker compose up` starts Kiln and Postgres; the server creates its org, answers `/readyz`, and stores and serves a blob through a signed URL. Done 2026-11-19: `compose.yaml`, and `crates/kiln-server/tests/server.rs` for blobs.
 
 ## Phase 3: Trigger and plan
 - [ ] Design the public API (`proto/kiln/v1/api.proto`): `TriggerRun`, `GetRun`, `ListRuns`, `CancelRun`, `FollowLogs`, including how logs stream to the CLI.

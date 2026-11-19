@@ -16,6 +16,18 @@ just install  # install the kiln CLI into ~/.cargo/bin
 
 Building without Go: `just celcheck` on a machine with Go, then `KILN_CELCHECK_WASM=target/celcheck.wasm cargo build`.
 
+The server keeps its state in Postgres ([ADR-0008](docs/adr/0008-postgres.md)). Builds don't need a database: sqlx checks queries against the committed `.sqlx/` cache. After changing a query or migration, `just db` starts a dev Postgres and `just sqlx-prepare` refreshes the cache. Tests that need Postgres start a `kiln-test-postgres` container, or use `KILN_TEST_DATABASE_URL`, and skip without Docker. Where Docker's bridge network doesn't work, `KILN_DOCKER_NETWORK=host` makes both use the host network.
+
+## Run the server
+
+```
+cp .env.example .env          # set KILN_ADMIN_TOKEN (openssl rand -hex 32)
+docker compose up --build     # Kiln and Postgres
+curl localhost:8080/readyz    # ok
+```
+
+The server is configured with environment variables or a TOML file (`kiln-server --config FILE`): `DATABASE_URL` (required), `KILN_ADMIN_TOKEN` (required, 32+ characters), `KILN_LISTEN` (`0.0.0.0:8080`), `KILN_PUBLIC_URL`, `KILN_STORAGE` (`file:///var/lib/kiln/blobs` or `s3://bucket/prefix`) and `KILN_ORG` (`default`). `RUST_LOG` sets the log level and `KILN_LOG_FORMAT=json` logs JSON. It runs jobs once the runner arrives (docs/design/walking-skeleton.md).
+
 ## Use
 
 The CLI compiles a pipeline, type-checks every CEL expression, shows what a run would do for an event, and runs it on your machine. It finds `.kiln/pipeline.yaml` in the current directory or the repository root; `--file` picks another.

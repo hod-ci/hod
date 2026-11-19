@@ -1,0 +1,43 @@
+# Quick start (ADR-0008): Kiln and Postgres on one machine.
+#
+#   cp .env.example .env     # then set KILN_ADMIN_TOKEN
+#   docker compose up --build
+#   curl http://localhost:8080/readyz
+#
+# Postgres data and Kiln's blobs live in named volumes. For production, point
+# DATABASE_URL at managed Postgres and KILN_STORAGE at S3 instead.
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: kiln
+      POSTGRES_PASSWORD: kiln
+      POSTGRES_DB: kiln
+    volumes:
+      # Postgres 18 images keep data under a versioned directory inside this.
+      - postgres:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "kiln", "-d", "kiln"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  kiln-server:
+    build: .
+    image: kiln:dev
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://kiln:kiln@postgres:5432/kiln
+      KILN_ADMIN_TOKEN: ${KILN_ADMIN_TOKEN:?set KILN_ADMIN_TOKEN in .env (at least 32 characters)}
+      KILN_PUBLIC_URL: ${KILN_PUBLIC_URL:-http://localhost:${KILN_PORT:-8080}}
+      KILN_STORAGE: file:///var/lib/kiln/blobs
+    ports:
+      - "127.0.0.1:${KILN_PORT:-8080}:8080"
+    volumes:
+      - kiln:/var/lib/kiln
+
+volumes:
+  postgres:
+  kiln:

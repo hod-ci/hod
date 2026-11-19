@@ -14,6 +14,7 @@ Logs, job outputs and step-cache entries are blobs. They don't belong in Postgre
   - every backend uses the same key layout;
   - blobs are content-addressed and immutable, so `kiln-server storage copy --to <url>` can copy them while Kiln runs, followed by a config change;
   - retention and garbage collection are Kiln's own loops, not backend lifecycle rules.
+- **Key layout:** `<org_id>/<kind>/<name>`, for example `<org_id>/outputs/<job_id>/<step>.tar` or `<org_id>/cache/<scope>/<key>.tar`. Segments use only `[A-Za-z0-9._-]`, so a key can't leave its org or the storage directory.
 - Kiln doesn't bundle an object storage server.
 
 ## Consequences
