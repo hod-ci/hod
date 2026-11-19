@@ -16,7 +16,7 @@ just install  # install the kiln CLI into ~/.cargo/bin
 
 Building without Go: `just celcheck` on a machine with Go, then `KILN_CELCHECK_WASM=target/celcheck.wasm cargo build`.
 
-The server keeps its state in Postgres ([ADR-0008](docs/adr/0008-postgres.md)). Builds don't need a database: sqlx checks queries against the committed `.sqlx/` cache. After changing a query or migration, `just db` starts a dev Postgres and `just sqlx-prepare` refreshes the cache. Tests that need Postgres start a `kiln-test-postgres` container, or use `KILN_TEST_DATABASE_URL`, and skip without Docker. Where Docker's bridge network doesn't work, `KILN_DOCKER_NETWORK=host` makes both use the host network.
+The server keeps its state in Postgres ([ADR-0008](docs/adr/0008-postgres.md)). Builds don't need a database: sqlx checks queries against the committed `.sqlx/` cache. After changing a query or migration, `just db` starts a dev Postgres and `just sqlx-prepare` refreshes the cache. Tests that need Postgres start a `kiln-test-postgres` container, or use `KILN_TEST_DATABASE_URL`. `just test` fails rather than skips when Docker or Postgres is missing; the testing rules, including what snapshot tests mean, are in [docs/design/testing.md](docs/design/testing.md). Where Docker's bridge network doesn't work, `KILN_DOCKER_NETWORK=host` makes both use the host network.
 
 ## Run the server
 

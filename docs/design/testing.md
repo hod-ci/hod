@@ -1,0 +1,39 @@
+# Testing
+
+How Kiln is tested, and the rules tests follow. Some of this exists today; the rest is the plan, borrowed mostly from [uv](https://github.com/astral-sh/uv) (`crates/uv-test`, `.config/nextest.toml`, `scripts/publish/test_publish.py`, `test/ecosystem/`), which tests against many package registries while depending on few of them day to day. Kiln has the same problem with forges.
+
+## 1. Rules
+
+- **Tests never skip silently.** `just test` sets `KILN_REQUIRE_DOCKER` and `KILN_REQUIRE_DB`, so a test that needs Docker or Postgres fails when they are missing instead of passing as skipped.
+- **Contracts have their own checks.** The REST API (`api/openapi.json`: `just openapi`, a test, and `oasdiff` in `just breaking`), the protos (`buf breaking`) and the sqlx query cache (`just sqlx-check`) are what clients depend on. A snapshot never stands in for these checks.
+- **Snapshots record current behaviour, not a promise** (section 2).
+
+## 2. Snapshot tests
+
+Snapshot tests (`insta`) compare output with a stored copy, usually inline in the test. They suit output that people read: `kiln plan`, compiler diagnostics, CLI output, and later the forge webhook → `kiln.v1.Event` conversion.
+
+Kiln is early, and its output will change: the pipeline format, diagnostics and CLI output are all expected to move after early users try them. So:
+
+- **A snapshot is not a spec.** It records what the code prints today. When a change to the output is intended, update the snapshot (`cargo insta test --accept`, or `cargo insta review`), read the diff, and commit it with the change. Don't bend the code back to match an old snapshot.
+- **A failing snapshot is a question, not a verdict:** was this change intended? If yes, accept it. If not, it caught a regression.
+- **Read every accepted diff.** Accepting is one command, so a regression can hide in a large diff. Keep snapshot diffs small enough to read: one behaviour per test.
+- **Assert what matters, snapshot how it looks.** That a pipeline fails to compile, at which line, or that a job is skipped, is an explicit assertion. The wording and layout of the message is a snapshot. A rewording then touches only snapshots; a change in behaviour breaks an assertion.
+- **Filter what varies:** temp paths, IDs, timestamps, durations and hashes are replaced with placeholders such as `[TMP]` before comparing (uv's `TestContext` filters).
+- **Don't snapshot large internal structures** (a full IR dump) that change often and that nobody reviews by eye.
+
+## 3. Tiers
+
+| Tier | What | Status |
+|---|---|---|
+| Unit and crate tests | Pure Rust, no services | Today |
+| Local services | Docker (engine and executors), a throwaway Postgres container (`kiln-test-postgres`) | Today |
+| Mock servers | A fake forge per adapter (`wiremock`) serving recorded webhook payloads and status and token endpoints, from fixtures in `tests/fixtures/forges/<forge>/` | With the first forge adapter |
+| A real local forge | Gitea or Forgejo in a throwaway container, for end-to-end runs: push, webhook, run, commit status | With the dev environment |
+| Real hosted forges | GitHub, GitLab.com, Bitbucket test accounts; needs secrets, so it runs on the default branch or nightly, never for fork pull requests | Later |
+| Ecosystem | Real repositories' CI ported to Kiln pipelines: `kiln plan` snapshotted, some run end to end | Later; doubles as a check of the pipeline format |
+
+## 4. Not yet
+
+- `cargo-nextest` with a config: `slow-timeout` with `terminate-after` to kill hung tests (long polls and leases make hangs likely), test groups for tests that must run alone, JUnit output for CI.
+- One `TestContext` for integration tests: server, database, forge and CLI, with `with_*` builders and the snapshot filters.
+- An injectable clock, so tests of leases and schedules don't sleep.
