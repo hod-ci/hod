@@ -1,12 +1,15 @@
 //! Moves runs forward (docs/design/server-state.md, section 4). There is no
 //! background loop: [`advance`] runs inside every transaction that changes a
-//! job (planning a run, cancelling it, and from phase 4 a job's completion),
-//! so no change is ever missed. The run's row lock serializes them.
+//! job (planning a run, cancelling it, dispatching a job, a job's completion
+//! or loss), so no change is ever missed. The run's row lock serializes
+//! them, and every transaction here locks the run before its jobs.
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use buffa::Message;
 use kiln_pipeline::{Decision, Pipeline, decide_job, ir};
+use kiln_store::runners::{Lease, Output, Released};
 use kiln_store::runs::is_terminal;
 use kiln_store::{Job, NewRun, OrgId, RunTx, Store};
 use uuid::Uuid;
@@ -67,8 +70,8 @@ pub async fn finish_job(
 }
 
 /// Cancels a run: jobs that haven't started are cancelled at once. Assigned
-/// and running jobs are left to their runners, which phase 4 tells to stop.
-/// Idempotent.
+/// and running jobs are left to their runners, which `Sync` and
+/// `PushJobEvents` tell to stop. Idempotent.
 pub async fn cancel_run(store: &Store, org: OrgId, run: Uuid) -> Result<(), Error> {
     let mut tx = store.begin(org).await?;
     tx.lock_run(run).await?.ok_or(Error::NotFound)?;
@@ -94,11 +97,112 @@ pub async fn advance(tx: &mut RunTx, run: Uuid) -> Result<(), Error> {
             j.status = status.to_string();
         }
     }
+    if changes.iter().any(|(_, status, _)| *status == "queued") {
+        tx.notify_queued().await?;
+    }
     let (status, started, finished) = derive_status(&jobs, locked.cancelled);
     if !changes.is_empty() || status != locked.status {
         tx.set_run_status(run, status, started, finished).await?;
     }
     Ok(())
+}
+
+/// Leases the oldest queued job that `runner` can run (its `runs-on` labels
+/// and capabilities are covered) for `ttl`. Skips jobs whose run another
+/// transaction is changing, rather than waiting for it.
+pub async fn dispatch(
+    store: &Store,
+    org: OrgId,
+    runner: &kiln_store::Runner,
+    ttl: Duration,
+) -> Result<Option<(Uuid, Lease)>, Error> {
+    let candidates = store
+        .queued_candidates(org, &runner.labels, &runner.capabilities, 20)
+        .await?;
+    for c in candidates {
+        let mut tx = store.begin(org).await?;
+        if !tx.try_lock_run(c.run).await? {
+            continue;
+        }
+        if let Some(lease) = tx.assign_job(c.job, runner.id, ttl).await? {
+            // The run is running from its first assignment.
+            advance(&mut tx, c.run).await?;
+            tx.commit().await?;
+            return Ok(Some((c.job, lease)));
+        }
+    }
+    Ok(None)
+}
+
+/// How a `CompleteJob` went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Completed {
+    /// The job ended now.
+    Done,
+    /// It had already ended this way with this lease: a retry.
+    Again,
+    /// The lease is stale, or the job ended differently.
+    Stale,
+}
+
+/// Ends a job leased to `runner` with lease `lease_seq` as `status`,
+/// records its outputs, and advances its run, in one transaction.
+/// Idempotent for the same lease and status.
+#[allow(clippy::too_many_arguments)]
+pub async fn complete_job(
+    store: &Store,
+    org: OrgId,
+    run: Uuid,
+    job: Uuid,
+    runner: Uuid,
+    lease_seq: i64,
+    status: &str,
+    reason: &str,
+    outputs: &[Output],
+) -> Result<Completed, Error> {
+    debug_assert!(is_terminal(status), "{status} is not final");
+    let mut tx = store.begin(org).await?;
+    tx.lock_run(run).await?.ok_or(Error::NotFound)?;
+    if tx
+        .finish_leased_job(job, runner, lease_seq, status, reason)
+        .await?
+    {
+        tx.put_outputs(job, outputs).await?;
+        advance(&mut tx, run).await?;
+        tx.commit().await?;
+        return Ok(Completed::Done);
+    }
+    drop(tx);
+    let now = store.job_lease(org, job).await?.ok_or(Error::NotFound)?;
+    if now.status == status && now.lease_seq == lease_seq && now.runner == Some(runner) {
+        Ok(Completed::Again)
+    } else {
+        Ok(Completed::Stale)
+    }
+}
+
+/// Takes a job from its runner if lease `lease_seq` is still current: it is
+/// queued again or ends as `lost` (runner-protocol.md, section 5). `why` is
+/// the reason a lost job shows.
+pub async fn release_job(
+    store: &Store,
+    org: OrgId,
+    run: Uuid,
+    job: Uuid,
+    lease_seq: i64,
+    why: &str,
+) -> Result<Released, Error> {
+    let mut tx = store.begin(org).await?;
+    tx.lock_run(run).await?.ok_or(Error::NotFound)?;
+    let released = tx.release_job(job, lease_seq, why).await?;
+    if released == Released::Requeued {
+        tx.notify_queued().await?;
+    }
+    if released != Released::Stale {
+        advance(&mut tx, run).await?;
+    }
+    tx.commit().await?;
+    Ok(released)
 }
 
 /// A job status change: job, new status, reason.
@@ -206,7 +310,7 @@ fn static_status(s: &str) -> Option<&'static str> {
 
 /// A final job status as `jobs.<name>.result` in CEL; `None` while the job
 /// hasn't ended.
-fn job_result(status: &str) -> Option<&'static str> {
+pub fn job_result(status: &str) -> Option<&'static str> {
     match status {
         "succeeded" => Some("success"),
         "failed" | "lost" => Some("failure"),

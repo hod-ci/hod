@@ -81,8 +81,9 @@ impl Drop for GitRepo {
 
 /// A server on a random local port with a fresh test database
 /// (`kiln_store::testing::database`), blob storage in a temporary directory,
-/// org `acme`, admin token [`TEST_TOKEN`] and `file://` repositories
-/// allowed. Stops when dropped.
+/// org `acme`, admin token [`TEST_TOKEN`], runner token
+/// [`TEST_RUNNER_TOKEN`], `file://` repositories allowed, and short runner
+/// timings ([`TestServer::settings`]). Stops when dropped.
 pub struct TestServer {
     /// Base URL, `http://127.0.0.1:<port>`.
     pub url: String,
@@ -94,11 +95,32 @@ pub struct TestServer {
 
 /// The admin token of a [`TestServer`].
 pub const TEST_TOKEN: &str = "test-admin-token-0123456789abcdef";
+/// The runner registration token of a [`TestServer`].
+pub const TEST_RUNNER_TOKEN: &str = "test-runner-token-0123456789abcdef";
 
 impl TestServer {
     /// Starts a server, or returns `None` when no Postgres is available (see
     /// `kiln_store::testing::database`).
     pub async fn start() -> Option<TestServer> {
+        Self::start_with(Self::settings()).await
+    }
+
+    /// Runner timings short enough for tests: a 2 s long poll, 1 s
+    /// heartbeat, 3 s leases checked every 200 ms, and a 2 s cancel grace.
+    pub fn settings() -> crate::runners::RunnerSettings {
+        use std::time::Duration;
+        crate::runners::RunnerSettings {
+            long_poll: Duration::from_secs(2),
+            heartbeat: Duration::from_secs(1),
+            lease_ttl: Duration::from_secs(3),
+            lease_check: Duration::from_millis(200),
+            cancel_grace: Duration::from_secs(2),
+        }
+    }
+
+    /// Starts a server like [`TestServer::start`], with these runner
+    /// timings.
+    pub async fn start_with(settings: crate::runners::RunnerSettings) -> Option<TestServer> {
         let store = kiln_store::testing::database().await?;
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -112,10 +134,13 @@ impl TestServer {
             "KILN_LISTEN" => Some(addr.to_string()),
             "KILN_ORG" => Some("acme".into()),
             "KILN_GIT_PROTOCOLS" => Some("file".into()),
+            "KILN_RUNNER_TOKEN" => Some(TEST_RUNNER_TOKEN.into()),
             _ => None,
         })
         .unwrap();
-        let app = std::sync::Arc::new(crate::App::new(store, &config).await.unwrap());
+        let mut app = crate::App::new(store, &config).await.unwrap();
+        app.runner = settings;
+        let app = std::sync::Arc::new(app);
         let (tx, rx) = tokio::sync::oneshot::channel::<()>();
         tokio::spawn(crate::serve(app.clone(), listener, async {
             let _ = rx.await;

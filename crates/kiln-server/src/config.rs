@@ -27,6 +27,10 @@ pub struct Config {
     /// URL schemes the server may fetch repositories with: `https` by
     /// default. `http` and `file` are for tests and trusted setups only.
     pub git_protocols: Vec<String>,
+    /// The registration token runners join with (runner-protocol.md,
+    /// section 2): at least 32 characters. Without one, no runner can
+    /// register.
+    pub runner_token: Option<String>,
 }
 
 /// The file's shape. Every field is optional; defaults and the environment
@@ -41,13 +45,14 @@ struct File {
     storage: Option<String>,
     org: Option<String>,
     git_protocols: Option<Vec<String>>,
+    runner_token: Option<String>,
 }
 
 impl Config {
     /// Reads `file` (if given), then applies the environment as read by
     /// `env`: `KILN_LISTEN`, `KILN_PUBLIC_URL`, `DATABASE_URL`,
     /// `KILN_ADMIN_TOKEN`, `KILN_STORAGE`, `KILN_ORG`, `KILN_GIT_PROTOCOLS`
-    /// (comma-separated).
+    /// (comma-separated), `KILN_RUNNER_TOKEN`.
     pub fn load(
         file: Option<&Path>,
         env: impl Fn(&str) -> Option<String>,
@@ -112,6 +117,10 @@ impl Config {
                 "git protocol {p:?} is not supported (https, http, file)"
             ));
         }
+        let runner_token = env("KILN_RUNNER_TOKEN").or(f.runner_token);
+        if runner_token.as_ref().is_some_and(|t| t.len() < 32) {
+            return Err("the runner token must be at least 32 characters".into());
+        }
         Ok(Config {
             listen,
             public_url,
@@ -120,6 +129,7 @@ impl Config {
             storage,
             org,
             git_protocols,
+            runner_token,
         })
     }
 }
@@ -197,5 +207,15 @@ mod tests {
         )
         .unwrap_err();
         assert!(e.contains("\"ext\""), "{e}");
+        let e = Config::load(
+            None,
+            env(&[
+                ("DATABASE_URL", "x"),
+                ("KILN_ADMIN_TOKEN", TOKEN),
+                ("KILN_RUNNER_TOKEN", "short"),
+            ]),
+        )
+        .unwrap_err();
+        assert!(e.contains("runner token"), "{e}");
     }
 }

@@ -19,6 +19,8 @@ pub mod auth;
 pub mod blobs;
 pub mod config;
 pub mod git;
+pub mod logs;
+pub mod runners;
 pub mod scheduler;
 pub mod testing;
 pub mod trigger;
@@ -45,6 +47,12 @@ pub struct App {
     pub blobs: blobs::Blobs,
     /// Fetches pipelines from repositories.
     pub git: git::Git,
+    /// Timings of the runner protocol.
+    pub runner: runners::RunnerSettings,
+    /// Running jobs' logs.
+    pub logs: logs::LogHub,
+    /// Runners waiting for work.
+    pub wake: runners::Wake,
 }
 
 impl App {
@@ -62,6 +70,14 @@ impl App {
         let org = store.ensure_org(&config.org).await?;
         tracing::info!(org = %config.org, org_id = %org, "org ready");
         let blobs = blobs::Blobs::open(&config.storage, &config.public_url, &store).await?;
+        match &config.runner_token {
+            Some(token) => {
+                store
+                    .set_registration_token(org, runners::DEFAULT_POOL, &runners::hash(token))
+                    .await?;
+            }
+            None => tracing::warn!("no KILN_RUNNER_TOKEN: runners can't register"),
+        }
         Ok(App {
             store,
             org,
@@ -69,6 +85,9 @@ impl App {
             admin: auth::AdminAuth::new(&config.admin_token),
             blobs,
             git: git::Git::new(&config.git_protocols),
+            runner: runners::RunnerSettings::default(),
+            logs: logs::LogHub::default(),
+            wake: runners::Wake::default(),
         })
     }
 }
@@ -77,11 +96,11 @@ impl App {
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 
 /// The HTTP routes: health checks, blobs, the REST API under `/api`
-/// (api.rs), then Connect services (the runner protocol) for everything
-/// else.
+/// (api.rs), then Connect services (the runner protocol, runners.rs) for
+/// everything else.
 pub fn router(app: Arc<App>) -> Router {
-    // Phase 4 adds RunnerService here.
-    let connect = connectrpc::Router::new();
+    use kiln_proto::connect::kiln::v1::RunnerServiceExt;
+    let connect = Arc::new(runners::Runners(app.clone())).register(connectrpc::Router::new());
     Router::new()
         .route("/healthz", get(|| async { "ok" }))
         .route("/readyz", get(ready))
@@ -94,6 +113,15 @@ pub fn router(app: Arc<App>) -> Router {
         .layer(TraceLayer::new_for_http().make_span_with(|req: &Request<_>| {
             tracing::info_span!("request", method = %req.method(), path = %req.uri().path())
         }))
+}
+
+/// Stops background tasks when the server stops.
+struct AbortOnDrop<const N: usize>([tokio::task::JoinHandle<()>; N]);
+
+impl<const N: usize> Drop for AbortOnDrop<N> {
+    fn drop(&mut self) {
+        self.0.iter().for_each(tokio::task::JoinHandle::abort);
+    }
 }
 
 async fn ready(State(app): State<Arc<App>>) -> (StatusCode, &'static str) {
@@ -114,6 +142,11 @@ pub async fn serve(
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> std::io::Result<()> {
     tracing::info!(addr = %listener.local_addr()?, version = VERSION, "kiln-server listening");
+    let background = [
+        tokio::spawn(runners::listen(app.clone())),
+        tokio::spawn(runners::watch_leases(app.clone())),
+    ];
+    let _stop = AbortOnDrop(background);
     axum::serve(listener, router(app))
         .with_graceful_shutdown(shutdown)
         .await

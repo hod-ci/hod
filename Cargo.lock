@@ -1815,6 +1815,7 @@ dependencies = [
  "clap",
  "connectrpc",
  "futures-util",
+ "getrandom 0.3.4",
  "hex",
  "hmac",
  "kiln-api",

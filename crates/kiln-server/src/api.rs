@@ -498,21 +498,42 @@ async fn get_log(
         .find(|j| j.name == job)
         .ok_or_else(|| ApiError::not_found(format!("run {project}#{number} has no job {job:?}")))?;
     let offset = q.offset.unwrap_or(0);
-    let complete = job
+    let ended = job
         .status
         .parse::<JobStatus>()
         .is_ok_and(JobStatus::is_terminal);
-    // No job runs before phase 4, so no log has any bytes yet.
+    // While the job runs, its log is in memory; once it has ended, in blob
+    // storage (logs.rs). A job that never ran has an empty log.
+    let in_memory = if ended {
+        None
+    } else {
+        app.logs.read(job.id, offset)
+    };
+    let (data, complete) = match in_memory {
+        Some(data) => (data, false),
+        None if !ended => (Vec::new(), false),
+        None => {
+            let key =
+                crate::logs::blob_key(org_id, job.id, job.attempt).map_err(ApiError::internal)?;
+            let stored = app.blobs.read(&key).await.map_err(ApiError::internal)?;
+            let stored = stored.unwrap_or_default();
+            let start = usize::try_from(offset)
+                .unwrap_or(usize::MAX)
+                .min(stored.len());
+            (stored[start..].to_vec(), true)
+        }
+    };
+    let next = offset + data.len() as u64;
     Ok((
         [
             (
                 header::CONTENT_TYPE,
                 "text/plain; charset=utf-8".to_string(),
             ),
-            (HeaderName::from_static(LOG_NEXT_OFFSET), offset.to_string()),
+            (HeaderName::from_static(LOG_NEXT_OFFSET), next.to_string()),
             (HeaderName::from_static(LOG_COMPLETE), complete.to_string()),
         ],
-        Vec::<u8>::new(),
+        data,
     )
         .into_response())
 }

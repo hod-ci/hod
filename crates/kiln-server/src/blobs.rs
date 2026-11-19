@@ -117,6 +117,27 @@ impl Blobs {
         }
     }
 
+    /// Stores `data` at `key`, replacing what was there.
+    pub async fn put(&self, key: &str, data: Vec<u8>) -> Result<(), Error> {
+        if !valid_key(key) {
+            return Err(format!("invalid blob key {key:?}").into());
+        }
+        self.store.put(&self.path(key), data.into()).await?;
+        Ok(())
+    }
+
+    /// The blob at `key`, or `None` if there is none.
+    pub async fn read(&self, key: &str) -> Result<Option<bytes::Bytes>, Error> {
+        if !valid_key(key) {
+            return Err(format!("invalid blob key {key:?}").into());
+        }
+        match self.store.get(&self.path(key)).await {
+            Ok(found) => Ok(Some(found.bytes().await?)),
+            Err(object_store::Error::NotFound { .. }) => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+
     fn path(&self, key: &str) -> Path {
         if self.prefix.is_empty() {
             Path::from(key)

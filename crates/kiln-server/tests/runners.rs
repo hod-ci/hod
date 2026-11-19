@@ -1,0 +1,538 @@
+//! `RunnerService` over HTTP, driven by the generated Connect client as a
+//! fake runner (runner-protocol.md): registration, dispatch by labels, long
+//! polls, leases, fencing, lost replies, the lease watcher, and job logs.
+//! No Docker needed; skipped when no Postgres is available.
+
+use std::time::{Duration, Instant};
+
+use buffa::MessageField;
+use connectrpc::client::{ClientConfig, HttpClient};
+use connectrpc::{ConnectError, ErrorCode};
+use kiln_api::{JobStatus, Run, RunStatus};
+use kiln_pipeline::ir;
+use kiln_proto::connect::kiln::v1::RunnerServiceClient;
+use kiln_server::testing::{GitRepo, TEST_RUNNER_TOKEN, TEST_TOKEN, TestServer};
+use serde_json::json;
+
+use ir::__buffa::oneof::{job_event, runner_action};
+
+const PIPELINE: &str = r#"version: 0
+on: [push]
+jobs:
+  build:
+    steps:
+      - name: compile
+        run: make
+      - run: make check
+  test:
+    needs: [build]
+    steps: [{run: make test}]
+  gpu:
+    runs-on: [gpu]
+    steps: [{run: train}]
+"#;
+
+type Client = RunnerServiceClient<HttpClient>;
+
+fn client(s: &TestServer, credential: Option<&str>) -> Client {
+    let mut config = ClientConfig::new(s.url.parse().unwrap());
+    if let Some(c) = credential {
+        config = config.with_default_header("authorization", format!("Bearer {c}"));
+    }
+    RunnerServiceClient::new(HttpClient::plaintext(), config)
+}
+
+/// A registered fake runner.
+struct Runner {
+    c: Client,
+    id: String,
+}
+
+impl Runner {
+    async fn register(s: &TestServer, labels: &[&str]) -> Runner {
+        let r = client(s, None)
+            .register_runner(ir::RegisterRunnerRequest {
+                registration_token: TEST_RUNNER_TOKEN.into(),
+                name: "fake".into(),
+                labels: labels.iter().map(|l| l.to_string()).collect(),
+                slots: 1,
+                ..Default::default()
+            })
+            .await
+            .unwrap()
+            .into_owned();
+        Runner {
+            c: client(s, Some(&r.credential.token)),
+            id: r.runner_id,
+        }
+    }
+
+    /// Syncs reporting `running` (job ID, lease ID) and `free` slots.
+    async fn sync(&self, running: &[(&str, &str)], free: u32) -> ir::SyncResponse {
+        self.c
+            .sync(ir::SyncRequest {
+                runner_id: self.id.clone(),
+                free_slots: free,
+                running: running
+                    .iter()
+                    .map(|(j, l)| ir::RunningJob {
+                        job_id: j.to_string(),
+                        lease_id: l.to_string(),
+                        ..Default::default()
+                    })
+                    .collect(),
+                ..Default::default()
+            })
+            .await
+            .unwrap()
+            .into_owned()
+    }
+
+    /// Syncs with one free slot until it gets a job.
+    async fn take(&self) -> ir::JobAssignment {
+        let r = self.sync(&[], 1).await;
+        assigned(&r).into_iter().next().expect("a job")
+    }
+
+    async fn push(
+        &self,
+        a: &ir::JobAssignment,
+        events: Vec<ir::JobEvent>,
+    ) -> Result<ir::PushJobEventsResponse, ConnectError> {
+        self.c
+            .push_job_events(ir::PushJobEventsRequest {
+                job_id: a.job_id.clone(),
+                lease_id: a.lease_id.clone(),
+                events,
+                ..Default::default()
+            })
+            .await
+            .map(|r| r.into_owned())
+    }
+
+    async fn complete(&self, a: &ir::JobAssignment, result: &str) -> Result<(), ConnectError> {
+        self.c
+            .complete_job(ir::CompleteJobRequest {
+                job_id: a.job_id.clone(),
+                lease_id: a.lease_id.clone(),
+                result: result.into(),
+                ..Default::default()
+            })
+            .await
+            .map(drop)
+    }
+}
+
+fn assigned(r: &ir::SyncResponse) -> Vec<ir::JobAssignment> {
+    r.actions
+        .iter()
+        .filter_map(|a| match &a.action {
+            Some(runner_action::Action::RunJob(j)) => Some((**j).clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn cancels(r: &ir::SyncResponse) -> Vec<String> {
+    r.actions
+        .iter()
+        .filter_map(|a| match &a.action {
+            Some(runner_action::Action::CancelJob(c)) => Some(c.job_id.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn event(seq: u64, e: job_event::Event) -> ir::JobEvent {
+    ir::JobEvent {
+        seq,
+        time_ms: 1,
+        event: Some(e),
+        ..Default::default()
+    }
+}
+
+fn log(seq: u64, step: u32, offset: u64, data: &str) -> ir::JobEvent {
+    event(
+        seq,
+        ir::LogChunk {
+            step,
+            offset,
+            data: data.as_bytes().to_vec(),
+            ..Default::default()
+        }
+        .into(),
+    )
+}
+
+/// A server, a repository with [`PIPELINE`], and a REST client.
+struct Fixture {
+    s: TestServer,
+    repo: GitRepo,
+    http: reqwest::Client,
+}
+
+impl Fixture {
+    async fn new(name: &str) -> Option<Fixture> {
+        let s = TestServer::start().await?;
+        let repo = GitRepo::new(name, &[(".kiln/pipeline.yaml", PIPELINE)]);
+        Some(Fixture {
+            s,
+            repo,
+            http: reqwest::Client::new(),
+        })
+    }
+
+    async fn trigger(&self) -> Run {
+        let sha = self.repo.git(&["rev-parse", "HEAD"]);
+        let r = self
+            .http
+            .post(format!("{}/api/v1/orgs/acme/runs", self.s.url))
+            .bearer_auth(TEST_TOKEN)
+            .json(&json!({"repo_url": self.repo.url(), "sha": sha}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 201);
+        r.json().await.unwrap()
+    }
+
+    async fn run(&self, run: &Run) -> Run {
+        self.get(&format!(
+            "/api/v1/orgs/acme/projects/{}/runs/{}",
+            run.project, run.number
+        ))
+        .await
+        .json()
+        .await
+        .unwrap()
+    }
+
+    async fn get(&self, path: &str) -> reqwest::Response {
+        self.http
+            .get(format!("{}{path}", self.s.url))
+            .bearer_auth(TEST_TOKEN)
+            .send()
+            .await
+            .unwrap()
+    }
+
+    /// A job's log from `offset`: bytes, next offset, complete.
+    async fn log(&self, run: &Run, job: &str, offset: u64) -> (String, u64, bool) {
+        let r = self
+            .get(&format!(
+                "/api/v1/orgs/acme/projects/{}/runs/{}/jobs/{job}/log?offset={offset}",
+                run.project, run.number
+            ))
+            .await;
+        assert_eq!(r.status(), 200);
+        let next = r.headers()["kiln-log-next-offset"]
+            .to_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        let complete = r.headers()["kiln-log-complete"] == "true";
+        (r.text().await.unwrap(), next, complete)
+    }
+
+    async fn cancel(&self, run: &Run) {
+        let r = self
+            .http
+            .post(format!(
+                "{}/api/v1/orgs/acme/projects/{}/runs/{}/cancel",
+                self.s.url, run.project, run.number
+            ))
+            .bearer_auth(TEST_TOKEN)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 200);
+    }
+}
+
+fn status(run: &Run, job: &str) -> JobStatus {
+    run.jobs.iter().find(|j| j.name == job).unwrap().status
+}
+
+#[tokio::test]
+async fn registration_and_credentials() {
+    let Some(f) = Fixture::new("runners-register").await else {
+        return;
+    };
+    let err = client(&f.s, None)
+        .register_runner(ir::RegisterRunnerRequest {
+            registration_token: "wrong".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::Unauthenticated);
+
+    let err = client(&f.s, Some("not-a-credential"))
+        .sync(ir::SyncRequest::default())
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::Unauthenticated);
+
+    let r = Runner::register(&f.s, &["linux"]).await;
+    // A runner can't sync as another one.
+    let err =
+        r.c.sync(ir::SyncRequest {
+            runner_id: uuid::Uuid::now_v7().to_string(),
+            ..Default::default()
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::InvalidArgument);
+}
+
+#[tokio::test]
+async fn a_run_goes_through_a_runner_with_its_log() {
+    let Some(f) = Fixture::new("runners-run").await else {
+        return;
+    };
+    let run = f.trigger().await;
+    let r = Runner::register(&f.s, &["linux"]).await;
+
+    // Only build can run: test needs it, and gpu needs a label r lacks.
+    let a = r.take().await;
+    assert_eq!((a.job_name.as_str(), a.attempt), ("build", 1));
+    assert!(a.source.clone_url.starts_with("file://"));
+    assert_eq!(a.pipeline.jobs.len(), 3);
+    let now = f.run(&run).await;
+    assert_eq!(now.status, RunStatus::Running);
+    assert_eq!(status(&now, "build"), JobStatus::Assigned);
+
+    // Events: the job is running, the log builds up, retries change nothing.
+    let started = |seq, step| {
+        event(
+            seq,
+            ir::StepStarted {
+                step,
+                ..Default::default()
+            }
+            .into(),
+        )
+    };
+    let batch = vec![
+        log(1, 0, 0, "kiln: setup\n"),
+        started(2, 0),
+        log(3, 0, 12, "compiling\n"),
+    ];
+    let reply = r.push(&a, batch.clone()).await.unwrap();
+    assert_eq!((reply.stored_seq, reply.cancel), (3, false));
+    r.push(&a, batch).await.unwrap();
+    assert_eq!(
+        status(&f.run(&run).await, "build"),
+        JobStatus::Running,
+        "a job is running once its runner reports it"
+    );
+    assert_eq!(
+        f.log(&run, "build", 0).await,
+        ("kiln: setup\ncompiling\n".into(), 22, false)
+    );
+    assert_eq!(
+        f.log(&run, "build", 12).await,
+        ("compiling\n".into(), 22, false)
+    );
+
+    r.complete(&a, "success").await.unwrap();
+    // A retried CompleteJob succeeds; a different result is refused.
+    r.complete(&a, "success").await.unwrap();
+    let err = r.complete(&a, "failure").await.unwrap_err();
+    assert_eq!(err.code, ErrorCode::FailedPrecondition);
+    // Events for a job that ended are refused.
+    let err = r.push(&a, vec![log(4, 0, 22, "late\n")]).await.unwrap_err();
+    assert_eq!(err.code, ErrorCode::FailedPrecondition);
+
+    // The log is now complete, from blob storage.
+    assert_eq!(
+        f.log(&run, "build", 0).await,
+        ("kiln: setup\ncompiling\n".into(), 22, true)
+    );
+    let now = f.run(&run).await;
+    assert_eq!(status(&now, "build"), JobStatus::Succeeded);
+    assert_eq!(status(&now, "test"), JobStatus::Queued);
+
+    // test is next, and knows how build ended.
+    let b = r.take().await;
+    assert_eq!(b.job_name, "test");
+    assert_eq!(b.needs["build"].result, "success");
+    r.complete(&b, "failure").await.unwrap();
+    let now = f.run(&run).await;
+    assert_eq!(status(&now, "test"), JobStatus::Failed);
+    assert_eq!(now.status, RunStatus::Running, "gpu hasn't run yet");
+
+    // A runner with the gpu label takes the last one.
+    let g = Runner::register(&f.s, &["linux", "gpu"]).await;
+    let c = g.take().await;
+    assert_eq!(c.job_name, "gpu");
+    g.complete(&c, "success").await.unwrap();
+    let now = f.run(&run).await;
+    assert_eq!(now.status, RunStatus::Failed);
+    // A job that never ran has an empty, complete log.
+    assert_eq!(f.log(&run, "build", 99).await, (String::new(), 99, true));
+}
+
+#[tokio::test]
+async fn long_polls_wake_up_when_a_job_is_queued() {
+    let Some(f) = Fixture::new("runners-wake").await else {
+        return;
+    };
+    let r = Runner::register(&f.s, &["linux"]).await;
+    // Nothing to do: the call is held for the whole long poll (2 s).
+    let t = Instant::now();
+    assert!(r.sync(&[], 1).await.actions.is_empty());
+    assert!(
+        t.elapsed() >= Duration::from_millis(1800),
+        "{:?}",
+        t.elapsed()
+    );
+
+    // A sync waiting when a run is triggered gets its job at once.
+    let waiting = tokio::spawn(async move {
+        let t = Instant::now();
+        let reply = r.sync(&[], 1).await;
+        (assigned(&reply), t.elapsed())
+    });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    f.trigger().await;
+    let (jobs, took) = waiting.await.unwrap();
+    assert_eq!(jobs.len(), 1);
+    assert!(took < Duration::from_millis(1500), "woken after {took:?}");
+}
+
+#[tokio::test]
+async fn cancelling_a_run_reaches_its_runner() {
+    let Some(f) = Fixture::new("runners-cancel").await else {
+        return;
+    };
+    let run = f.trigger().await;
+    let r = Runner::register(&f.s, &["linux"]).await;
+    let a = r.take().await;
+    f.cancel(&run).await;
+
+    let reply = r.push(&a, vec![log(1, 0, 0, "x\n")]).await.unwrap();
+    assert!(reply.cancel, "PushJobEvents tells the runner to stop");
+    let reply = r.sync(&[(&a.job_id, &a.lease_id)], 0).await;
+    assert_eq!(cancels(&reply), std::slice::from_ref(&a.job_id));
+
+    r.complete(&a, "cancelled").await.unwrap();
+    let now = f.run(&run).await;
+    assert_eq!(now.status, RunStatus::Cancelled);
+    assert!(
+        now.jobs.iter().all(|j| j.status == JobStatus::Cancelled),
+        "{:?}",
+        now.jobs
+    );
+}
+
+#[tokio::test]
+async fn lost_replies_and_expired_leases_requeue_jobs() {
+    let Some(f) = Fixture::new("runners-leases").await else {
+        return;
+    };
+    let run = f.trigger().await;
+    let r = Runner::register(&f.s, &["linux"]).await;
+
+    // The runner never got its assignment: its next Sync doesn't list the
+    // job, which goes straight back to the queue, and to it.
+    let first = r.take().await;
+    let again = r.take().await;
+    assert_eq!(again.job_id, first.job_id);
+    assert_eq!(again.attempt, 2);
+    // The old lease is fenced off.
+    let err = r.complete(&first, "success").await.unwrap_err();
+    assert_eq!(err.code, ErrorCode::FailedPrecondition);
+    let reply = r.sync(&[(&first.job_id, &first.lease_id)], 0).await;
+    assert_eq!(
+        cancels(&reply),
+        std::slice::from_ref(&first.job_id),
+        "a stale lease"
+    );
+    // Listing it with its current lease keeps it.
+    let reply = r.sync(&[(&again.job_id, &again.lease_id)], 0).await;
+    assert!(reply.actions.is_empty());
+
+    // The runner goes quiet: the lease (3 s) expires, and the watcher
+    // requeues the job for a third and last attempt.
+    let other = Runner::register(&f.s, &["linux"]).await;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let third = loop {
+        let reply = other.sync(&[], 1).await;
+        if let Some(a) = assigned(&reply).into_iter().next() {
+            break a;
+        }
+        assert!(Instant::now() < deadline, "the lease never expired");
+    };
+    assert_eq!(
+        (third.job_id.as_str(), third.attempt),
+        (first.job_id.as_str(), 3)
+    );
+
+    // It goes quiet too: with no attempts left, the job is lost.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let now = f.run(&run).await;
+        if status(&now, "build") == JobStatus::Lost {
+            assert_eq!(status(&now, "test"), JobStatus::Skipped);
+            break;
+        }
+        assert!(Instant::now() < deadline, "the job was never lost");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
+#[tokio::test]
+async fn outputs_must_be_the_jobs_own_uploads() {
+    let Some(f) = Fixture::new("runners-outputs").await else {
+        return;
+    };
+    let run = f.trigger().await;
+    let r = Runner::register(&f.s, &["linux"]).await;
+    let a = r.take().await;
+
+    let up =
+        r.c.prepare_upload(ir::PrepareUploadRequest {
+            job_id: a.job_id.clone(),
+            kind: ir::BlobKind::BLOB_KIND_OUTPUTS.into(),
+            size: 5,
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .into_owned();
+    let put = f.http.put(&up.url).body("hello").send().await.unwrap();
+    assert_eq!(put.status(), 201);
+
+    let complete = |key: &str| ir::CompleteJobRequest {
+        job_id: a.job_id.clone(),
+        lease_id: a.lease_id.clone(),
+        result: "success".into(),
+        outputs: MessageField::some(ir::JobOutputs {
+            archives: vec![ir::Blob {
+                key: key.into(),
+                size: 5,
+                sha256: "x".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let err =
+        r.c.complete_job(complete("someone/else.tar.gz"))
+            .await
+            .unwrap_err();
+    assert_eq!(err.code, ErrorCode::InvalidArgument);
+    r.c.complete_job(complete(&up.key)).await.unwrap();
+
+    // The job that needs it gets a URL to download it.
+    let b = r.take().await;
+    assert_eq!(b.job_name, "test");
+    let blob = &b.inputs["build"].archives[0];
+    assert_eq!(blob.key, up.key);
+    let got = f.http.get(&blob.url).send().await.unwrap();
+    assert_eq!(got.text().await.unwrap(), "hello");
+    let _ = run;
+}
