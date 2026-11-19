@@ -36,6 +36,8 @@ Kiln is early, and its output will change: the pipeline format, diagnostics and 
 
 `just test` runs the suite with [cargo-nextest](https://nexte.st/) (pinned, installed by `just tools`), then the doc tests, which nextest doesn't run. `.config/nextest.toml` reports tests slower than 60 s and kills any test still running after 10 minutes, so a deadlock in a long poll or a lease can't hang the suite. Tests that must run alone go in the `serial` test group, and the `ci` profile (`--profile ci`) writes JUnit to `target/nextest/ci/junit.xml`. Arguments narrow a run down: `just test -E 'test(runner)'`.
 
+Each crate's integration tests are one test binary, `tests/it/main.rs` with a module per area (as in uv), because every test binary links the crate's whole dependency tree. Add a module there rather than a new file in `tests/`. Debug builds keep only line tables (`[profile.dev]` in `Cargo.toml`), so binaries stay small; set `CARGO_PROFILE_DEV_DEBUG=true` for a session in a debugger.
+
 Snapshot tests use [insta](https://insta.rs) with inline snapshots. When output changes, `just snapshots` runs the tests and opens `cargo insta review` (pinned, installed by `just tools`) to accept or reject each change after reading it.
 
 ## 5. Not yet

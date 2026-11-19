@@ -86,7 +86,9 @@ async fn bad_blob_urls_are_refused() {
     assert_eq!(c.get(&put).send().await.unwrap().status(), 403);
     assert_eq!(c.put(&get).body("y").send().await.unwrap().status(), 403);
     // Tampered signature, another key with the same signature.
-    let tampered = format!("{}0", &get[..get.len() - 1]);
+    // Change the signature's last hex digit (to another digit, always).
+    let last = if get.ends_with('0') { "1" } else { "0" };
+    let tampered = format!("{}{last}", &get[..get.len() - 1]);
     assert_eq!(c.get(&tampered).send().await.unwrap().status(), 403);
     let other = get.replace("a.txt", "b.txt");
     assert_eq!(c.get(&other).send().await.unwrap().status(), 403);

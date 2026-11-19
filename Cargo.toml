@@ -74,6 +74,12 @@ todo = "warn"
 # wasmtime's compiler is optimized in dev builds: unoptimized, Cranelift takes
 # over a minute to compile the CEL checker module (kiln-cel). Only these crates,
 # so clean builds stay fast (73 s vs 116 s with every dependency optimized).
+# Debug builds keep file and line numbers (backtraces, panics) but not
+# variable-level debug info: test binaries link wasmtime, sqlx and hyper, and
+# with full debug info each was about 600 MB.
+[profile.dev]
+debug = "line-tables-only"
+
 [profile.dev.package.cranelift-codegen]
 opt-level = 2
 [profile.dev.package.cranelift-assembler-x64]

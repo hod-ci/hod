@@ -15,7 +15,7 @@ Order (revised 2026-11-19): the shortest path to something useful comes first. R
 - [x] Supervisor ↔ job pipe protocol: length-prefixed protobuf in an internal proto package (not `kiln.v1`).
 - [x] `kiln runner job`: runs one job in a child process, sends events over the pipe, and asks the supervisor for cache and blob operations. SIGTERM cancels the job.
 
-**Demo:** a test supervisor sends an assignment and receives the job's events over the pipe. Done 2026-11-19: `crates/kiln/tests/runner_job.rs`.
+**Demo:** a test supervisor sends an assignment and receives the job's events over the pipe. Done 2026-11-19: `crates/kiln/tests/it/runner_job.rs`.
 
 ## Phase 2: `kiln-store` and an empty `kiln-server`
 - [x] Design doc `server-state.md`: tables, the state machines they hold (Run, Job, Step, Runner, lease), and the transactions that move them.
@@ -34,7 +34,7 @@ Order (revised 2026-11-19): the shortest path to something useful comes first. R
 - [x] Creates one org at startup.
 - [x] `Dockerfile` (non-root) and `compose.yaml` (Kiln + `postgres:18`), with a quick start in the README.
 
-**Demo:** `docker compose up` starts Kiln and Postgres; the server creates its org, answers `/readyz`, and stores and serves a blob through a signed URL. Done 2026-11-19: `compose.yaml`, and `crates/kiln-server/tests/server.rs` for blobs.
+**Demo:** `docker compose up` starts Kiln and Postgres; the server creates its org, answers `/readyz`, and stores and serves a blob through a signed URL. Done 2026-11-19: `compose.yaml`, and `crates/kiln-server/tests/it/server.rs` for blobs.
 
 ## Phase 3: Trigger and plan
 - [x] Design the public API: REST and JSON ([rest-api.md](rest-api.md), `api/openapi.json`), to trigger, get, list and cancel runs and to read a job's log from a byte offset (polled by `kiln logs -f`; streaming comes in phase 6). First built as Connect RPCs, then moved to REST before Phase 4.
@@ -47,7 +47,7 @@ Order (revised 2026-11-19): the shortest path to something useful comes first. R
 
 Decisions made along the way: a new `manual` event type, always allowed for now (`on.manual` and inputs come with scheduling.md); the project is created on the first trigger for a repository URL; the ref defaults to the remote's default branch; the server shells out to `git`, fenced in by `GIT_ALLOW_PROTOCOL` and `KILN_GIT_PROTOCOLS`.
 
-**Demo:** `kiln trigger` creates a run whose first jobs wait in the queue. Done 2026-11-19: `crates/kiln/tests/trigger.rs` triggers Kiln's own pipeline (`celcheck` and `protos` queued, the rest pending); `crates/kiln-server/tests/scheduler.rs` drives runs to their end.
+**Demo:** `kiln trigger` creates a run whose first jobs wait in the queue. Done 2026-11-19: `crates/kiln/tests/it/trigger.rs` triggers Kiln's own pipeline (`celcheck` and `protos` queued, the rest pending); `crates/kiln-server/tests/it/scheduler.rs` drives runs to their end.
 
 ## Phase 4: Runners run jobs, and you can watch them
 The fastest path to Kiln running its own pipeline on its own server, with the minimum needed to watch and stop a run. Cut down on 2026-11-19: the step cache, credential rotation, ephemeral runners and job tokens moved to phases 6 and 7.
@@ -83,7 +83,7 @@ Decisions made along the way:
 - **A cancelled job process reports its end only once Docker has removed its containers**, so the supervisor never deletes a workspace a container still uses.
 - Runner credentials last 30 days and aren't renewed yet; a runner whose credential is refused registers again. Runners speak plain `http` until phase 7.
 
-**Demo:** `kiln trigger` on Kiln's repository in the dev Forgejo; a `kiln runner` runs the whole pipeline; `kiln logs -f` follows it from another terminal; `kiln cancel` stops a second run within the grace period. Done 2026-11-19: by hand, Kiln's full pipeline (`protos`, `celcheck`, `lint`, `test`, `build`) succeeded on the dev server from the dev Forgejo, and cancelling run #1 stopped its running `protos` job; automated in `crates/kiln/tests/runner.rs` (a pipeline with outputs, `kiln logs -f`, `kiln cancel`, a killed runner) and `crates/kiln-server/tests/runners.rs` (the protocol with a fake runner).
+**Demo:** `kiln trigger` on Kiln's repository in the dev Forgejo; a `kiln runner` runs the whole pipeline; `kiln logs -f` follows it from another terminal; `kiln cancel` stops a second run within the grace period. Done 2026-11-19: by hand, Kiln's full pipeline (`protos`, `celcheck`, `lint`, `test`, `build`) succeeded on the dev server from the dev Forgejo, and cancelling run #1 stopped its running `protos` job; automated in `crates/kiln/tests/it/runner.rs` (a pipeline with outputs, `kiln logs -f`, `kiln cancel`, a killed runner) and `crates/kiln-server/tests/it/runners.rs` (the protocol with a fake runner).
 
 ## Phase 5: Kiln builds itself on every push
 - [ ] Docker inside jobs (`docker: true`, execution.md §10 "Not yet"), so Kiln's own pipeline can run the Docker and Postgres tests. It then sets `KILN_REQUIRE_DOCKER` and `KILN_REQUIRE_DB`, which make those tests fail instead of skip.

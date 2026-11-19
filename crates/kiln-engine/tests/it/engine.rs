@@ -1,5 +1,5 @@
 //! Engine semantics, using the host executor in place of Docker so the tests
-//! run anywhere and fast. tests/docker.rs covers containers.
+//! run anywhere and fast. docker.rs covers containers.
 
 use std::fs;
 use std::path::PathBuf;
