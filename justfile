@@ -9,6 +9,11 @@ buf := `go -C tools tool -n buf`
 # into tools/rust/bin by `just tools`
 buffa_version := "0.9.2"
 connect_version := "0.9.0"
+sqlx_version := "0.9.1"
+
+# The dev database started by `just db` (ADR-0008). With KILN_DOCKER_NETWORK=host
+# it uses the host network, for machines where Docker's bridge network fails.
+db_url := "postgres://postgres:kiln@127.0.0.1:54329/postgres"
 
 # List recipes
 default:
@@ -18,6 +23,7 @@ default:
 tools:
     cargo install --quiet --locked --root tools/rust protoc-gen-buffa@{{buffa_version}} protoc-gen-buffa-packaging@{{buffa_version}}
     cargo install --quiet --locked --root tools/rust connectrpc-codegen@{{connect_version}}
+    cargo install --quiet --locked --root tools/rust sqlx-cli@{{sqlx_version}} --no-default-features --features postgres,rustls
 
 # Generate Rust code and the descriptor image from proto/ into crates/kiln-proto
 gen: tools
@@ -35,6 +41,30 @@ gen-check: gen
 celcheck:
     mkdir -p target
     cd celcheck && GOOS=wasip1 GOARCH=wasm go build -buildmode=c-shared -trimpath -ldflags="-s -w" -o ../target/celcheck.wasm .
+
+# Start the dev Postgres (kiln-dev-postgres), apply migrations, print its URL
+db:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [ -z "$(docker ps -q --filter name=^kiln-dev-postgres$ --filter status=running)" ]; then
+        docker rm -f kiln-dev-postgres >/dev/null 2>&1 || true
+        if [ "${KILN_DOCKER_NETWORK:-}" = host ]; then
+            docker run -d --name kiln-dev-postgres --network host -e PGPORT=54329 -e POSTGRES_PASSWORD=kiln postgres:18 -c listen_addresses=127.0.0.1 >/dev/null
+        else
+            docker run -d --name kiln-dev-postgres -p 127.0.0.1:54329:5432 -e POSTGRES_PASSWORD=kiln postgres:18 >/dev/null
+        fi
+    fi
+    until docker exec kiln-dev-postgres pg_isready -U postgres >/dev/null 2>&1; do sleep 0.5; done
+    tools/rust/bin/sqlx migrate run --source crates/kiln-store/migrations --database-url {{db_url}} >/dev/null
+    echo "DATABASE_URL={{db_url}}"
+
+# Regenerate sqlx's offline query cache (.sqlx/) after changing queries or migrations
+sqlx-prepare: db
+    DATABASE_URL={{db_url}} PATH="$PWD/tools/rust/bin:$PATH" cargo sqlx prepare --workspace -- --all-targets
+
+# Fail if .sqlx/ is out of date with the queries or migrations
+sqlx-check: db
+    DATABASE_URL={{db_url}} PATH="$PWD/tools/rust/bin:$PATH" cargo sqlx prepare --workspace --check -- --all-targets
 
 # Format protos and Rust code
 fmt:
@@ -65,4 +95,4 @@ install:
     cargo install --locked --path crates/kiln
 
 # Full check; run before committing
-check: gen-check lint test build
+check: gen-check sqlx-check lint test build

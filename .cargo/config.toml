@@ -1,0 +1,5 @@
+[env]
+# sqlx's compile-time checked queries use the committed cache in .sqlx/, so
+# builds never need a database. After changing a query or migration, run
+# `just db` and `just sqlx-prepare` (ADR-0008).
+SQLX_OFFLINE = "true"
