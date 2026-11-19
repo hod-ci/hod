@@ -216,6 +216,7 @@ fn match_trigger(t: Option<&ir::Triggers>, ev: &ir::Event) -> (bool, String) {
                 .unwrap_or("");
             globs(&pr.branches, base, "on.pull_request.branches")
         }
+        "manual" => (true, "manual runs are always allowed".into()),
         other => (false, format!("event type {other:?} has no trigger")),
     }
 }

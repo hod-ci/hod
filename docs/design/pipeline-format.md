@@ -354,7 +354,7 @@ Kiln maintains popular components in a separate repo, outside the core:
 
 ## Open questions
 
-1. **Forge-neutral event schema.** One normalized `event` type for GitHub, GitLab, Gitea and Bitbucket. It becomes the CEL type definitions, so it's a public API. A v0 draft covering push, pull request and tag events is in [`proto/kiln/v1/event.proto`](../../proto/kiln/v1/event.proto); it still needs checking against each forge's webhook payloads.
+1. **Forge-neutral event schema.** One normalized `event` type for GitHub, GitLab, Gitea and Bitbucket. It becomes the CEL type definitions, so it's a public API. A v0 draft covering push, pull request, tag and manual events is in [`proto/kiln/v1/event.proto`](../../proto/kiln/v1/event.proto); it still needs checking against each forge's webhook payloads. Manual runs (`kiln trigger`) are always allowed for now, without an `on:` entry; `on.manual` with inputs comes with [scheduling.md](scheduling.md).
 2. **Cache correctness.** How to detect undeclared inputs (wrong cache hits), handle network access, and prevent fork PRs from poisoning shared caches.
 3. **PR trust model.** Which config a fork PR runs (its own or the base branch's), and what it can access.
 4. **Pipelines that grow at runtime.** Jobs that emit more IR (monorepos, test splitting). In v0 or later?

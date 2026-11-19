@@ -4,11 +4,13 @@
 /// Event is the forge-neutral trigger of a run. It is the type of the `event`
 /// variable in CEL expressions, so its field names are a public API.
 ///
-/// v0 covers push, pull request and tag events. Schedule, manual and API
-/// events (docs/design/scheduling.md) come later.
+/// v0 covers push, pull request, tag and manual events. Schedule and API
+/// events, and inputs for manual runs (docs/design/scheduling.md), come later.
 #[derive(Clone, Debug, Default)]
 pub struct EventView<'a> {
-    /// One of "push", "pull_request", "tag".
+    /// One of "push", "pull_request", "tag", "manual". A manual run (`kiln
+    /// trigger`) sets ref, sha, and branch or tag, like a push or tag event;
+    /// it has no before_sha, changed_files or commit_messages.
     ///
     /// Field 1: `type`
     pub r#type: &'a str,
@@ -542,7 +544,9 @@ impl EventOwnedView {
     pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
         self.0.into_bytes()
     }
-    /// One of "push", "pull_request", "tag".
+    /// One of "push", "pull_request", "tag", "manual". A manual run (`kiln
+    /// trigger`) sets ref, sha, and branch or tag, like a push or tag event;
+    /// it has no before_sha, changed_files or commit_messages.
     ///
     /// Field 1: `type`
     #[must_use]

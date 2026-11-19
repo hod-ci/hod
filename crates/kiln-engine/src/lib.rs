@@ -18,7 +18,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use kiln_executor::{Docker, Executor, Host, JobSpec, StepSpec, WORKSPACE};
-use kiln_pipeline::{Context, Pipeline, Tri, VarValues, ir};
+use kiln_pipeline::{Context, Decision, Pipeline, Tri, VarValues, ir};
 use sha2::{Digest, Sha256};
 
 mod files;
@@ -567,8 +567,7 @@ pub fn prune_runs(state_dir: &Path, keep: usize) {
 }
 
 /// Decides a job whose needs are done without running it, if it won't run:
-/// the run is cancelled, a needed job didn't succeed (unless the job's `if:`
-/// reads `jobs.*`, so it can react to failures), or its `if:` is false.
+/// the run is cancelled, or [`kiln_pipeline::decide_job`] skips or fails it.
 fn decide(
     pipeline: &Pipeline,
     job: &ir::Job,
@@ -580,30 +579,10 @@ fn decide(
     if ctx.opts.cancel.load(Ordering::SeqCst) {
         return Some((JobResult::Cancelled, "the run was cancelled".into()));
     }
-    let cond = job.condition.as_option();
-    let reads_jobs = cond
-        .and_then(|c| kiln_cel::references(&c.source))
-        .is_some_and(|r| !r.jobs.is_empty());
-    if !reads_jobs
-        && let Some(n) = job
-            .needs
-            .iter()
-            .find(|n| results.get(*n).is_none_or(|r| r.result != "success"))
-    {
-        let r = results.get(n).map_or("unknown", |r| r.result.as_str());
-        return Some((
-            JobResult::Skipped,
-            format!("needs {n}, which ended with {r}"),
-        ));
-    }
-    let context = pipeline.context(event, vars, Some(results));
-    match pipeline.condition(cond, &context) {
-        Ok(Tri::True) => None,
-        Ok(_) => Some((
-            JobResult::Skipped,
-            format!("if: {} is false", cond.map_or("", |c| c.source.as_str())),
-        )),
-        Err(e) => Some((JobResult::Failure, format!("if: {e}"))),
+    match kiln_pipeline::decide_job(pipeline, job, event, vars, results) {
+        Decision::Run => None,
+        Decision::Skip(reason) => Some((JobResult::Skipped, reason)),
+        Decision::Fail(reason) => Some((JobResult::Failure, reason)),
     }
 }
 

@@ -69,7 +69,8 @@ pub(crate) struct EventArgs {
     /// Event type
     #[arg(long, value_enum, default_value_t = EventType::Push)]
     event: EventType,
-    /// Branch or tag name, or a full ref [default: the current git branch]
+    /// Branch or tag name, or a full ref (manual: a tag needs refs/tags/)
+    /// [default: the current git branch]
     #[arg(long = "ref", value_name = "REF")]
     git_ref: Option<String>,
     /// pull_request: the base branch
@@ -90,6 +91,7 @@ enum EventType {
     Push,
     PullRequest,
     Tag,
+    Manual,
 }
 
 fn main() -> ExitCode {
@@ -247,6 +249,23 @@ fn event_from_flags(a: &EventArgs) -> Result<ir::Event> {
             ev.r#type = "tag".into();
             ev.r#ref = format!("refs/tags/{name}");
             ev.tag = name;
+        }
+        EventType::Manual => {
+            ev.r#type = "manual".into();
+            match a
+                .git_ref
+                .as_deref()
+                .and_then(|r| r.strip_prefix("refs/tags/"))
+            {
+                Some(tag) => {
+                    ev.r#ref = format!("refs/tags/{tag}");
+                    ev.tag = tag.to_string();
+                }
+                None => {
+                    ev.r#ref = format!("refs/heads/{name}");
+                    ev.branch = name;
+                }
+            }
         }
         EventType::PullRequest => {
             ev.r#type = "pull_request".into();

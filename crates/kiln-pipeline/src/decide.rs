@@ -1,0 +1,56 @@
+//! Whether a job runs, once the jobs it needs have ended. `kiln run` and the
+//! server's scheduler both decide with this, so a pipeline behaves the same
+//! locally and in CI (runner-protocol.md, section 4).
+
+use std::collections::HashMap;
+
+use crate::eval::{Pipeline, Tri, VarValues};
+use crate::ir;
+
+/// What happens to a job whose needs have all ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Decision {
+    /// The job runs.
+    Run,
+    /// The job is skipped, for this reason.
+    Skip(String),
+    /// The job fails without running: its `if:` couldn't be evaluated.
+    Fail(String),
+}
+
+/// Decides `job` from the results of the jobs it needs, which must all be in
+/// `results`:
+/// - a needed job that didn't succeed skips it, unless its `if:` reads
+///   `jobs.*`, so it can react to failures;
+/// - an `if:` that is false skips it;
+/// - an `if:` that fails to evaluate fails it.
+pub fn decide_job(
+    pipeline: &Pipeline,
+    job: &ir::Job,
+    event: &ir::Event,
+    vars: &VarValues,
+    results: &HashMap<String, ir::JobResult>,
+) -> Decision {
+    let cond = job.condition.as_option();
+    let reads_jobs = cond
+        .and_then(|c| kiln_cel::references(&c.source))
+        .is_some_and(|r| !r.jobs.is_empty());
+    if !reads_jobs
+        && let Some(n) = job
+            .needs
+            .iter()
+            .find(|n| results.get(*n).is_none_or(|r| r.result != "success"))
+    {
+        let r = results.get(n).map_or("unknown", |r| r.result.as_str());
+        return Decision::Skip(format!("needs {n}, which ended with {r}"));
+    }
+    let context = pipeline.context(event, vars, Some(results));
+    match pipeline.condition(cond, &context) {
+        Ok(Tri::True) => Decision::Run,
+        Ok(_) => Decision::Skip(format!(
+            "if: {} is false",
+            cond.map_or("", |c| c.source.as_str())
+        )),
+        Err(e) => Decision::Fail(format!("if: {e}")),
+    }
+}

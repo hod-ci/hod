@@ -141,3 +141,80 @@ fn evaluation_errors_name_the_expression() {
         "{err}"
     );
 }
+
+#[test]
+fn manual_runs_ignore_on_filters() {
+    // Kiln's own pipeline only runs on pushes to master, but a manual run of
+    // any branch is planned.
+    let p = kiln_pipeline();
+    let ev = ir::Event {
+        r#type: "manual".into(),
+        branch: "feature".into(),
+        r#ref: "refs/heads/feature".into(),
+        sha: "abcdef0123".into(),
+        ..Default::default()
+    };
+    let plan = plan(&p, &ev).unwrap();
+    assert!(plan.triggered, "{}", plan.trigger_reason);
+    assert_eq!(plan.trigger_reason, "manual runs are always allowed");
+    assert_eq!(statuses(&plan)["lint"], Status::Run);
+}
+
+fn results(rs: &[(&str, &str)]) -> HashMap<String, ir::JobResult> {
+    rs.iter()
+        .map(|(n, r)| {
+            (
+                n.to_string(),
+                ir::JobResult {
+                    result: r.to_string(),
+                    ..Default::default()
+                },
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn decide_job_follows_needs_and_if() {
+    use kiln_pipeline::{Decision, decide_job};
+    let src = "version: 0\non: [push]\njobs:
+  a:
+    steps: [{run: x}]
+  b:
+    needs: [a]
+    steps: [{run: x}]
+  cleanup:
+    needs: [a]
+    if: jobs.a.result == \"failure\"
+    steps: [{run: x}]
+  never:
+    if: event.branch == \"nope\"
+    steps: [{run: x}]
+  broken:
+    if: event.pull_request.draft
+    steps: [{run: x}]
+";
+    let p = compile("p.yaml", src, &mut checker()).unwrap_or_else(|d| panic!("{d}"));
+    let ev = push("main");
+    let vars = p.eval_vars(&ev).unwrap();
+    let job = |n: &str| p.ir.jobs.iter().find(|j| j.name == n).unwrap();
+    let decide = |n: &str, rs: &[(&str, &str)]| decide_job(&p, job(n), &ev, &vars, &results(rs));
+
+    assert_eq!(decide("a", &[]), Decision::Run);
+    assert_eq!(decide("b", &[("a", "success")]), Decision::Run);
+    assert_eq!(
+        decide("b", &[("a", "failure")]),
+        Decision::Skip("needs a, which ended with failure".into())
+    );
+    // An if: that reads jobs.* decides for itself.
+    assert_eq!(decide("cleanup", &[("a", "failure")]), Decision::Run);
+    assert!(matches!(
+        decide("cleanup", &[("a", "success")]),
+        Decision::Skip(_)
+    ));
+    assert_eq!(
+        decide("never", &[]),
+        Decision::Skip("if: event.branch == \"nope\" is false".into())
+    );
+    assert!(matches!(decide("broken", &[]), Decision::Fail(r) if r.starts_with("if: ")));
+}
