@@ -29,7 +29,15 @@ export KILN_TOKEN=<the admin token>
 kiln trigger --repo https://github.com/acme/app --sha <full SHA> [--ref main]
 ```
 
-`kiln trigger` asks the server for a manual run: it fetches `.kiln/pipeline.yaml` at that commit, compiles it, and stores the run with its jobs. Jobs with nothing to wait for are queued; the rest wait for the jobs they need. `KILN_SERVER` (default `http://localhost:8080`) points the CLI elsewhere. The project is created on the first trigger for a repository URL, and the ref defaults to the repository's default branch.
+`kiln trigger` asks the server for a manual run: it fetches `.kiln/pipeline.yaml` at that commit, compiles it, and stores the run with its jobs. Jobs with nothing to wait for are queued; the rest wait for the jobs they need. `KILN_SERVER` (default `http://localhost:8080`) points the CLI elsewhere.
+
+The CLI uses the server's REST API, which scripts can call too ([docs/design/rest-api.md](docs/design/rest-api.md); the OpenAPI document is in `api/openapi.json` and at `/api/v1/openapi.json`):
+
+```
+curl -H "Authorization: Bearer $KILN_TOKEN" localhost:8080/api/v1/orgs/default/runs
+curl -H "Authorization: Bearer $KILN_TOKEN" localhost:8080/api/v1/orgs/default/projects/app/runs/1
+curl -X POST -H "Authorization: Bearer $KILN_TOKEN" localhost:8080/api/v1/orgs/default/projects/app/runs/1/cancel
+``` The project is created on the first trigger for a repository URL, and the ref defaults to the repository's default branch.
 
 The server is configured with environment variables or a TOML file (`kiln-server --config FILE`): `DATABASE_URL` (required), `KILN_ADMIN_TOKEN` (required, 32+ characters), `KILN_LISTEN` (`0.0.0.0:8080`), `KILN_PUBLIC_URL`, `KILN_STORAGE` (`file:///var/lib/kiln/blobs` or `s3://bucket/prefix`), `KILN_ORG` (`default`) and `KILN_GIT_PROTOCOLS` (URL schemes it may fetch repositories with: `https`; `http` and `file` only for trusted setups and tests). `RUST_LOG` sets the log level and `KILN_LOG_FORMAT=json` logs JSON. It runs jobs once the runner arrives (docs/design/walking-skeleton.md).
 

@@ -37,7 +37,7 @@ Order: the shortest path to Kiln running its own pipeline on its own server come
 **Demo:** `docker compose up` starts Kiln and Postgres; the server creates its org, answers `/readyz`, and stores and serves a blob through a signed URL. Done 2026-11-19: `compose.yaml`, and `crates/kiln-server/tests/server.rs` for blobs.
 
 ## Phase 3: Trigger and plan
-- [x] Design the public API (`proto/kiln/v1/api.proto`): `TriggerRun`, `GetRun`, `ListRuns`, `CancelRun`, and `GetLogs` (a job's log from a byte offset, polled by `kiln logs -f`; streaming comes in phase 6).
+- [x] Design the public API: REST and JSON ([rest-api.md](rest-api.md), `api/openapi.json`), to trigger, get, list and cancel runs and to read a job's log from a byte offset (polled by `kiln logs -f`; streaming comes in phase 6). First built as Connect RPCs, then moved to REST before Phase 4.
 - [x] The server fetches `.kiln/pipeline.yaml` at the commit with a shallow `git fetch`, compiles it in `spawn_blocking`, and stores the Run with its IR snapshot and its Jobs.
 - [x] Scheduler (no background loop: it runs inside every transaction that changes a job, server-state.md §4):
   - [x] queues jobs whose `needs` are done;
@@ -69,8 +69,9 @@ The fastest path to Kiln running its own pipeline on its own server, including t
   - [ ] one server only; fan-out across servers is phase 6.
 - [ ] CLI:
   - [ ] `kiln runs`;
-  - [ ] `kiln logs <run> [-f]`: `-f` polls with byte offsets until the run ends;
-  - [ ] `kiln cancel <run>`.
+  - [ ] `kiln logs <project>#<number> [-f]`: `-f` polls the log endpoint with byte offsets until the run ends;
+  - [ ] `kiln cancel <project>#<number>`;
+  - all on the REST API ([rest-api.md](rest-api.md)).
 - [ ] `compose.yaml` gains a `kiln runner`.
 
 **Demo:** `kiln trigger` on Kiln's own repository; a `kiln runner` runs the whole pipeline; `kiln logs -f` follows it from another terminal; `kiln cancel` stops a second run within the grace period.
@@ -91,7 +92,7 @@ The fastest path to Kiln running its own pipeline on its own server, including t
 ## Phase 6: The real log hub (can move into milestone 2)
 - [ ] Logs survive a server restart: chunks are flushed to blob storage as segments while the job runs, not only at the end.
 - [ ] Several servers: chunks fan out with `LISTEN/NOTIFY`, so a viewer on any server sees a job running on any other.
-- [ ] `FollowLogs` streams instead of polling; `kiln logs -f` uses it.
+- [ ] Logs stream (Server-Sent Events) instead of polling; `kiln logs -f` uses it.
 
 **Done when:** a run can be followed live through any server, and its logs survive restarts. Next is milestone 2: the GitHub App, and Kiln building itself on every push.
 

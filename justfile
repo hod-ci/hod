@@ -4,6 +4,8 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 # pinned in tools/go.mod (`go tool -n` prints the cached binary's path), and
 # builds the CEL checker module in celcheck/ (kiln-cel's build.rs runs it).
 buf := `go -C tools tool -n buf`
+# OpenAPI breaking-change checks for the REST API (docs/design/rest-api.md)
+oasdiff := `go -C tools tool -n oasdiff`
 
 # protoc plugins for Rust (buffa messages, connect-rust services), installed
 # into tools/rust/bin by `just tools`
@@ -82,9 +84,14 @@ lint:
     cargo fmt --all --check
     cargo clippy --workspace --all-targets -- -D warnings
 
-# Check protos for breaking changes against a git branch
+# Check protos and the REST API (api/openapi.json) for breaking changes
+# against a git branch
 breaking against="master":
     {{buf}} breaking --against '.git#branch={{against}}'
+    if git cat-file -e '{{against}}:api/openapi.json' 2>/dev/null; then \
+        mkdir -p target && git show '{{against}}:api/openapi.json' > target/openapi-base.json && \
+        {{oasdiff}} breaking target/openapi-base.json api/openapi.json --fail-on ERR; \
+    else echo "{{against}} has no api/openapi.json: nothing to compare"; fi
 
 # Run tests. Docker and Postgres tests must run here, not skip: they fail
 # if either is missing (KILN_REQUIRE_DOCKER, KILN_REQUIRE_DB).

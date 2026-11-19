@@ -1,6 +1,6 @@
 # Kiln — Architecture
 
-Status: **draft v0**; development started 2026-11-18. This covers the decisions that are hard to reverse. Detailed API specs live in `proto/` once they exist. Each major choice gets an ADR in [`docs/adr/`](docs/adr/), and longer designs live in [`docs/design/`](docs/design/).
+Status: **draft v0**; development started 2026-11-18. This covers the decisions that are hard to reverse. Detailed API specs live in `proto/` (IR and runner protocol) and `api/openapi.json` (the public REST API). Each major choice gets an ADR in [`docs/adr/`](docs/adr/), and longer designs live in [`docs/design/`](docs/design/).
 
 ## Overview
 
@@ -10,7 +10,7 @@ Status: **draft v0**; development started 2026-11-18. This covers the decisions 
   (webhooks)      │                                              │
                   │  ┌──────────┐ ┌───────────┐ ┌─────────────┐  │
   Browser ◄──────►│  │ HTTP/API │ │  Engine   │ │  Log hub    │  │
-  (web UI)        │  │ Connect  │ │ scheduler │ │ ingest +    │  │
+  (web UI)        │  │ REST     │ │ scheduler │ │ ingest +    │  │
                   │  │ + SSE    │ │ + state   │ │ fan-out     │  │
   kiln CLI ◄─────►│  └──────────┘ └───────────┘ └─────────────┘  │
                   │  ┌──────────┐ ┌───────────┐ ┌─────────────┐  │
@@ -39,7 +39,7 @@ Status: **draft v0**; development started 2026-11-18. This covers the decisions 
 ### kiln-server (control plane)
 One Rust binary. Every subsystem runs in-process so a single node works with no other services. Subsystems talk through interfaces, so they can be split out later.
 
-- **API.** ConnectRPC (gRPC-compatible plus JSON over HTTP) for the CLI, runners and UI. Server-Sent Events for live UI updates.
+- **API.** REST and JSON for the CLI, UI and scripts ([docs/design/rest-api.md](docs/design/rest-api.md)), with an OpenAPI document generated from the code. ConnectRPC for runners (protobuf, unary). Server-Sent Events for live UI updates.
 - **Engine.** Turns a trigger into a Run, plans Jobs from the pipeline IR, schedules them onto runners, and drives the state machine. All state transitions are transactional writes to the database. The database is the source of truth and there is no in-memory-only state.
 - **Log hub.** Receives log chunks from runners, fans them out to live viewers, and flushes them to object storage.
 - **Forge adapters.** GitHub first (GitHub App), Gitea second, GitLab later. They handle webhooks in, commit statuses and checks out, and short-lived clone tokens.
@@ -209,7 +209,8 @@ To run multiple servers, scheduling uses DB-level locking (`SELECT … FOR UPDAT
 | Concern | Choice |
 |---|---|
 | Language | Rust, one Cargo workspace; `tokio` in the server and the runner supervisor, threads in the engine ([ADR-0010](docs/adr/0010-sync-engine-async-edges.md)); two binaries: `kiln-server` and `kiln` (CLI + runner). Go only as a build tool ([ADR-0007](docs/adr/0007-rust.md)) |
-| RPC | ConnectRPC (`connectrpc` for Rust, `connect-es`) over protobuf; protobuf in Rust via `buffa` |
+| Public API | REST/JSON on axum; OpenAPI from `utoipa`; RFC 9457 errors; `oasdiff` for breaking changes |
+| Runner RPC | ConnectRPC (`connectrpc`) over protobuf; protobuf in Rust via `buffa` |
 | Schema tooling | Buf CLI with local plugins (no Buf Schema Registry), pinned in `tools/go.mod`; CI runs `buf lint`, `buf format`, `buf breaking` |
 | Validation | protovalidate (rules written in CEL); Rust implementation not chosen yet ([ADR-0001](docs/adr/0001-protobuf-ir.md)) |
 | Expressions | CEL: cel-go's checker compiled to WebAssembly, run in `wasmtime`, for type checks and cost estimates; `cel` (cel-rust) for evaluation ([ADR-0002](docs/adr/0002-cel-expressions.md)) |
@@ -230,7 +231,7 @@ crates/
   kiln-server/         # binary
   kiln/                # CLI and runner binary (`kiln runner`)
   kiln-proto/          # code generated from proto/ (buffa + connect-rust), committed
-  kiln-api/            # Connect handlers
+  kiln-api/            # REST API types (serde, utoipa), shared by the server and CLI
   kiln-engine/         # runs pipelines: job DAG, workspaces, outputs, step cache, run events
   kiln-store/          # sqlx queries, migrations
   kiln-cel/            # CEL: cel-go checker in wasmtime, cel-rust evaluation, proto → CEL values
@@ -241,7 +242,8 @@ crates/
   kiln-forge/          # github, gitea
   kiln-ai/
 celcheck/              # Go: cel-go's checker, compiled to celcheck.wasm (ADR-0002)
-proto/                 # kiln/v1 API + runner protocol (buf.yaml, buf.gen.yaml at repo root)
+proto/                 # kiln/v1 IR, event and runner protocol (buf.yaml, buf.gen.yaml at repo root)
+api/openapi.json       # the REST API's contract, generated (`just openapi`)
 tools/                 # go.mod pinning buf (run through `go tool`); `just tools` installs the pinned protoc plugins into tools/rust/
 web/                   # UI
 docs/

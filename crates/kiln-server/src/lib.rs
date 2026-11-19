@@ -1,6 +1,7 @@
-//! The Kiln server (ARCHITECTURE.md, kiln-server): for now it starts, owns
-//! its org, answers health checks and `ServerService`, and serves blobs
-//! (docs/design/walking-skeleton.md, phase 2).
+//! The Kiln server (ARCHITECTURE.md, kiln-server): it owns its org, answers
+//! health checks, serves blobs and the REST API (api.rs,
+//! docs/design/rest-api.md), and plans runs (docs/design/walking-skeleton.md,
+//! phases 2 and 3).
 
 use std::future::Future;
 use std::sync::Arc;

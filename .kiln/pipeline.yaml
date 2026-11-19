@@ -24,6 +24,16 @@ jobs:
         run: go -C tools tool buf breaking .. --against "../.git#branch=$BASE"
         env:
           BASE: ${{ event.pull_request.base_branch }}
+      - name: REST API breaking changes
+        if: has(event.pull_request) && event.changed_files.exists(f, f == "api/openapi.json")
+        run: |
+          if git show "$BASE:api/openapi.json" > /tmp/openapi-base.json 2>/dev/null; then
+            go -C tools tool oasdiff breaking /tmp/openapi-base.json ../api/openapi.json --fail-on ERR
+          else
+            echo "$BASE has no api/openapi.json: nothing to compare"
+          fi
+        env:
+          BASE: ${{ event.pull_request.base_branch }}
 
   celcheck:
     image: golang:1.27
