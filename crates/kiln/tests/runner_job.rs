@@ -1,6 +1,7 @@
 //! `kiln runner job` driven by a fake supervisor over its pipe (ADR-0010):
 //! the test sends the job, serves storage requests from a directory, and
-//! checks the events. Skipped when Docker isn't available.
+//! checks the events. Skipped when Docker isn't available, unless
+//! `KILN_REQUIRE_DOCKER` is set.
 
 use std::collections::HashMap;
 use std::fs;
@@ -67,8 +68,7 @@ struct Fixture {
 
 impl Fixture {
     fn new(name: &str) -> Option<Fixture> {
-        if !Docker::new().available() {
-            eprintln!("skipping: Docker isn't available");
+        if !Docker::available_for_tests() {
             return None;
         }
         let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("runner-job-{name}"));

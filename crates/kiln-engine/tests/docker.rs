@@ -1,4 +1,5 @@
-//! The engine with real containers. Skipped when Docker isn't available.
+//! The engine with real containers. Skipped when Docker isn't available,
+//! unless `KILN_REQUIRE_DOCKER` is set.
 
 use std::fs;
 use std::sync::{Arc, Mutex};
@@ -25,8 +26,7 @@ fn run_in_docker(
     pipeline: &str,
     with_git: bool,
 ) -> Option<(RunReport, Vec<(String, String)>)> {
-    if !Docker::new().available() {
-        eprintln!("skipping: Docker isn't available");
+    if !Docker::available_for_tests() {
         return None;
     }
     let dir = std::env::temp_dir().join(format!("kiln-docker-{name}-{}", std::process::id()));

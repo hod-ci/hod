@@ -4,7 +4,9 @@
 //! it is set. Otherwise it starts, or reuses, one Postgres container named
 //! `kiln-test-postgres` through the docker CLI. Each call creates a fresh
 //! database with the migrations applied. Returns `None` when neither is
-//! available, so tests can skip, as the Docker tests do.
+//! available, so tests can skip, as the Docker tests do; with
+//! `KILN_REQUIRE_DB` set it panics instead, so CI can't pass on tests that
+//! never ran.
 //!
 //! With `KILN_DOCKER_NETWORK=host`, the container uses the host's network on
 //! port 54330 instead of a published port, for machines where Docker's
@@ -33,6 +35,9 @@ pub async fn database() -> Option<Store> {
         _ => match container_url() {
             Some(url) => url,
             None => {
+                if std::env::var_os("KILN_REQUIRE_DB").is_some_and(|v| !v.is_empty()) {
+                    panic!("KILN_REQUIRE_DB is set, but there is no Postgres for tests");
+                }
                 eprintln!("skipping: no Postgres (set KILN_TEST_DATABASE_URL or start Docker)");
                 return None;
             }

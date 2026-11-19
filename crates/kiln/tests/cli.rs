@@ -102,13 +102,6 @@ fn missing_file() {
     assert!(text(&out.stderr).starts_with("kiln: nope.yaml:"));
 }
 
-fn docker_available() -> bool {
-    Command::new("docker")
-        .args(["version"])
-        .output()
-        .is_ok_and(|o| o.status.success())
-}
-
 /// A pipeline in its own directory (not a git repository), run with its own cache.
 fn run_pipeline(name: &str, pipeline: &str, extra: &[&str]) -> Output {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("run-{name}"));
@@ -130,8 +123,7 @@ fn run_pipeline(name: &str, pipeline: &str, extra: &[&str]) -> Output {
 
 #[test]
 fn run_succeeds_and_uses_the_cache() {
-    if !docker_available() {
-        eprintln!("skipping: Docker isn't available");
+    if !kiln_executor::Docker::available_for_tests() {
         return;
     }
     let pipeline = "version: 0\non: [push]\njobs:\n  a:\n    image: alpine:3.22\n    steps:\n      - run: cat input.txt\n        cache:\n          inputs: [input.txt]\n";
@@ -165,8 +157,7 @@ fn run_pipeline_again(name: &str, extra: &[&str]) -> Output {
 
 #[test]
 fn run_failure_exits_1_with_summary() {
-    if !docker_available() {
-        eprintln!("skipping: Docker isn't available");
+    if !kiln_executor::Docker::available_for_tests() {
         return;
     }
     let pipeline = "version: 0\non: [push]\njobs:\n  a:\n    image: alpine:3.22\n    steps: [{run: exit 4}]\n  b:\n    needs: [a]\n    image: alpine:3.22\n    steps: [{run: 'true'}]\n";

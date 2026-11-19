@@ -48,6 +48,20 @@ impl Docker {
         }
     }
 
+    /// For tests that need Docker: whether it answers. When it doesn't,
+    /// prints a skip note, or panics if `KILN_REQUIRE_DOCKER` is set, so CI
+    /// can't pass on tests that never ran.
+    pub fn available_for_tests() -> bool {
+        if Docker::new().available() {
+            return true;
+        }
+        if std::env::var_os("KILN_REQUIRE_DOCKER").is_some_and(|v| !v.is_empty()) {
+            panic!("KILN_REQUIRE_DOCKER is set, but Docker isn't available");
+        }
+        eprintln!("skipping: Docker isn't available");
+        false
+    }
+
     /// Whether the Docker daemon answers.
     pub fn available(&self) -> bool {
         Command::new(&self.program)

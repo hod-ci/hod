@@ -82,9 +82,10 @@ lint:
 breaking against="master":
     {{buf}} breaking --against '.git#branch={{against}}'
 
-# Run tests
+# Run tests. Docker and Postgres tests must run here, not skip: they fail
+# if either is missing (KILN_REQUIRE_DOCKER, KILN_REQUIRE_DB).
 test:
-    cargo test --workspace
+    KILN_REQUIRE_DOCKER=1 KILN_REQUIRE_DB=1 cargo test --workspace
 
 # Build everything
 build:
