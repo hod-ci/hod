@@ -28,7 +28,7 @@ Status: **draft v0**; development started 2026-11-18. This covers the decisions 
                          ▲ pull jobs        │ upload / download
                          │ (outbound only)  │ (presigned URLs)
                   ┌──────┴──────────────────┴──┐
-                  │ kiln-runner (N instances)  │
+                  │ kiln runner (N instances)  │
                   │  executor: container       │
                   │  (later: microVM, k8s pod) │
                   └────────────────────────────┘
@@ -46,7 +46,9 @@ One Rust binary. Every subsystem runs in-process so a single node works with no 
 - **Cache index.** Maps step cache keys to stored outputs.
 - **AI layer.** Failure triage, migration and an MCP server. It is optional and has no effect on correctness when disabled.
 
-### kiln-runner (agent)
+### kiln runner (agent)
+A subcommand of the `kiln` binary, not a separate program ([ADR-0007](docs/adr/0007-rust.md)); it runs jobs with the same engine and executors as `kiln run`.
+
 - Connects **outbound** to the server. It needs no inbound ports, so it works behind NAT and firewalls.
 - Registers with labels (`linux`, `amd64`, `gpu`, `large`, …) and pulls jobs that match. Runners belong to **pools** declared in the org config repo; each pool declares its executor, so pipelines choose runners by `runs-on` labels and never name an executor.
 - Runs each step through an **Executor** interface:
@@ -199,7 +201,7 @@ To run multiple servers, scheduling uses DB-level locking (`SELECT … FOR UPDAT
 
 | Concern | Choice |
 |---|---|
-| Language | Rust, one Cargo workspace (server, runner, CLI), `tokio`. Go only as a build tool ([ADR-0007](docs/adr/0007-rust.md)) |
+| Language | Rust, one Cargo workspace, `tokio`; two binaries: `kiln-server` and `kiln` (CLI + runner). Go only as a build tool ([ADR-0007](docs/adr/0007-rust.md)) |
 | RPC | ConnectRPC (`connectrpc` for Rust, `connect-es`) over protobuf; protobuf in Rust via `buffa` |
 | Schema tooling | Buf CLI with local plugins (no Buf Schema Registry), pinned in `tools/go.mod`; CI runs `buf lint`, `buf format`, `buf breaking` |
 | Validation | protovalidate (rules written in CEL); Rust implementation not chosen yet ([ADR-0001](docs/adr/0001-protobuf-ir.md)) |
@@ -219,8 +221,7 @@ To run multiple servers, scheduling uses DB-level locking (`SELECT … FOR UPDAT
 Cargo.toml             # workspace
 crates/
   kiln-server/         # binary
-  kiln-runner/         # binary
-  kiln/                # CLI binary
+  kiln/                # CLI and runner binary (`kiln runner`)
   kiln-proto/          # code generated from proto/ (buffa + connect-rust), committed
   kiln-api/            # Connect handlers
   kiln-engine/         # runs pipelines: job DAG, workspaces, outputs, step cache, run events

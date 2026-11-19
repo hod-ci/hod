@@ -193,7 +193,7 @@ Research for Kiln's architecture. Each project below was shallow-cloned and read
 | **Live logs** | Lossy stream (GitHub), Redis buffer (GitLab, Semaphore) | Lossy live fan-out; **no Redis by default** (in-memory per server plus `LISTEN/NOTIFY`), with Redis or NATS optional at scale |
 | **Durable logs** | Object storage (GitLab, Semaphore); Postgres is a mistake (Concourse) | Chunks with **sequence + offset** (Buildkite) sent to object storage; server-controlled update interval (GitLab) |
 | **Step status** | Separate "timeline" stream (GitHub) | Step events are a separate channel from log bytes |
-| **Agent process model** | Listener + per-job worker process (GitHub) | `kiln-runner` supervisor + one child process per job |
+| **Agent process model** | Listener + per-job worker process (GitHub) | `kiln runner` supervisor + one child process per job |
 | **Executors** | Pluggable backends (Woodpecker, GitLab); container hooks (GitHub); entrypoint wrapper (Tekton) | Executor interface (docker, kubernetes, microVM); Kubernetes via the **Tekton entrypoint trick**; container hooks for custom executors |
 | **Job security** | Encrypted job payloads (GitHub), signed pipelines (Buildkite), job-scoped tokens (all) | All three: runner key pair, job payloads encrypted to it, pipeline IR signed, tokens that expire with the job |
 | **Caching** | Memoization (Argo), content-addressed lazy graph (Dagger) | Step cache keyed by content (as planned); consider a **REAPI-compatible** cache store later |
