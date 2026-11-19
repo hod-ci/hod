@@ -405,6 +405,26 @@ pub struct RegisterRunnerRequest {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u32"
     )]
     pub slots: u32,
+    /// Features the runner supports, for example "docker", "host". The server
+    /// assigns only jobs whose needs these cover.
+    ///
+    /// Field 8: `capabilities`
+    #[serde(
+        rename = "capabilities",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub capabilities: ::buffa::alloc::vec::Vec<::buffa::alloc::string::String>,
+    /// True for a runner that takes one job and exits. The server deregisters it
+    /// when that job ends.
+    ///
+    /// Field 9: `ephemeral`
+    #[serde(
+        rename = "ephemeral",
+        with = "::buffa::json_helpers::proto_bool",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
+    )]
+    pub ephemeral: bool,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -419,6 +439,8 @@ impl ::core::fmt::Debug for RegisterRunnerRequest {
             .field("arch", &self.arch)
             .field("version", &self.version)
             .field("slots", &self.slots)
+            .field("capabilities", &self.capabilities)
+            .field("ephemeral", &self.ephemeral)
             .finish()
     }
 }
@@ -473,6 +495,12 @@ impl ::buffa::Message for RegisterRunnerRequest {
         if self.slots != 0u32 {
             size += 1u64 + ::buffa::types::uint32_encoded_len(self.slots) as u64;
         }
+        for v in &self.capabilities {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
+        if self.ephemeral {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -503,6 +531,12 @@ impl ::buffa::Message for RegisterRunnerRequest {
         }
         if self.slots != 0u32 {
             ::buffa::types::put_uint32_field(7u32, self.slots, buf);
+        }
+        for v in &self.capabilities {
+            ::buffa::types::put_string_field(8u32, v, buf);
+        }
+        if self.ephemeral {
+            ::buffa::types::put_bool_field(9u32, self.ephemeral, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -570,6 +604,24 @@ impl ::buffa::Message for RegisterRunnerRequest {
                 )?;
                 self.slots = ::buffa::types::decode_uint32(buf)?;
             }
+            8u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __elem = ::buffa::types::decode_string(buf)?;
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&__elem),
+                )?;
+                self.capabilities.push(__elem);
+            }
+            9u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.ephemeral = ::buffa::types::decode_bool(buf)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -585,6 +637,8 @@ impl ::buffa::Message for RegisterRunnerRequest {
         self.arch.clear();
         self.version.clear();
         self.slots = 0u32;
+        self.capabilities.clear();
+        self.ephemeral = false;
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -1320,6 +1374,18 @@ pub struct SyncResponse {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub credential: ::buffa::MessageField<Credential, ::buffa::Inline<Credential>>,
+    /// Milliseconds the leases of the jobs listed in the request are renewed
+    /// for, counted by the runner from when it sent the request. A runner that
+    /// can't sync again before then cancels those jobs itself.
+    ///
+    /// Field 4: `lease_ttl_ms`
+    #[serde(
+        rename = "leaseTtlMs",
+        alias = "lease_ttl_ms",
+        with = "::buffa::json_helpers::uint32",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u32"
+    )]
+    pub lease_ttl_ms: u32,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -1330,6 +1396,7 @@ impl ::core::fmt::Debug for SyncResponse {
             .field("actions", &self.actions)
             .field("next_sync_ms", &self.next_sync_ms)
             .field("credential", &self.credential)
+            .field("lease_ttl_ms", &self.lease_ttl_ms)
             .finish()
     }
 }
@@ -1379,6 +1446,9 @@ impl ::buffa::Message for SyncResponse {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if self.lease_ttl_ms != 0u32 {
+            size += 1u64 + ::buffa::types::uint32_encoded_len(self.lease_ttl_ms) as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -1407,6 +1477,9 @@ impl ::buffa::Message for SyncResponse {
                 buf,
             );
             self.credential.write_to(__cache, buf);
+        }
+        if self.lease_ttl_ms != 0u32 {
+            ::buffa::types::put_uint32_field(4u32, self.lease_ttl_ms, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -1451,6 +1524,13 @@ impl ::buffa::Message for SyncResponse {
                     ctx,
                 )?;
             }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.lease_ttl_ms = ::buffa::types::decode_uint32(buf)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -1462,6 +1542,7 @@ impl ::buffa::Message for SyncResponse {
         self.actions.clear();
         self.next_sync_ms = 0u32;
         self.credential = ::buffa::MessageField::none();
+        self.lease_ttl_ms = 0u32;
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -2129,7 +2210,8 @@ pub struct JobAssignment {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
     )]
     pub job_id: ::buffa::alloc::string::String,
-    /// Lease ID; renewed by every Sync that lists the job.
+    /// Lease ID, increasing with every grant for this job; renewed by every
+    /// Sync that lists the job.
     ///
     /// Field 2: `lease_id`
     #[serde(
@@ -2210,7 +2292,8 @@ pub struct JobAssignment {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
     )]
     pub default_image: ::buffa::alloc::string::String,
-    /// Token valid only for this job, until it ends. Authenticates the clone.
+    /// Token valid only for this job, until it ends. Authenticates the clone
+    /// and, instead of the runner credential, the job's own RPCs.
     ///
     /// Field 11: `job_token`
     #[serde(
@@ -2220,6 +2303,16 @@ pub struct JobAssignment {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
     )]
     pub job_token: ::buffa::alloc::string::String,
+    /// Milliseconds between SIGTERM and SIGKILL when the job is cancelled.
+    ///
+    /// Field 12: `cancel_grace_ms`
+    #[serde(
+        rename = "cancelGraceMs",
+        alias = "cancel_grace_ms",
+        with = "::buffa::json_helpers::uint32",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u32"
+    )]
+    pub cancel_grace_ms: u32,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -2238,6 +2331,7 @@ impl ::core::fmt::Debug for JobAssignment {
             .field("inputs", &self.inputs)
             .field("default_image", &self.default_image)
             .field("job_token", &self.job_token)
+            .field("cancel_grace_ms", &self.cancel_grace_ms)
             .finish()
     }
 }
@@ -2323,6 +2417,11 @@ impl ::buffa::Message for JobAssignment {
         if !self.job_token.is_empty() {
             size += 1u64 + ::buffa::types::string_encoded_len(&self.job_token) as u64;
         }
+        if self.cancel_grace_ms != 0u32 {
+            size
+                += 1u64
+                    + ::buffa::types::uint32_encoded_len(self.cancel_grace_ms) as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -2384,6 +2483,9 @@ impl ::buffa::Message for JobAssignment {
         }
         if !self.job_token.is_empty() {
             ::buffa::types::put_string_field(11u32, &self.job_token, buf);
+        }
+        if self.cancel_grace_ms != 0u32 {
+            ::buffa::types::put_uint32_field(12u32, self.cancel_grace_ms, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -2495,6 +2597,13 @@ impl ::buffa::Message for JobAssignment {
                 )?;
                 ::buffa::types::merge_string(&mut self.job_token, buf)?;
             }
+            12u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.cancel_grace_ms = ::buffa::types::decode_uint32(buf)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -2514,6 +2623,7 @@ impl ::buffa::Message for JobAssignment {
         self.inputs.clear();
         self.default_image.clear();
         self.job_token.clear();
+        self.cancel_grace_ms = 0u32;
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -4004,13 +4114,12 @@ pub const __STEP_FINISHED_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buf
     from_json: ::buffa::type_registry::any_from_json::<StepFinished>,
     is_wkt: false,
 };
-/// LogChunk is a piece of a step's log.
+/// LogChunk is a piece of a step's log, or of the job's setup log.
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
 pub struct LogChunk {
-    /// Step index in the job. Setup output (image pulls, checkout) uses the
-    /// index past the last step.
+    /// Step index in the job. Ignored when `setup` is true.
     ///
     /// Field 1: `step`
     #[serde(
@@ -4019,7 +4128,7 @@ pub struct LogChunk {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u32"
     )]
     pub step: u32,
-    /// Byte offset of `data` in the step's log.
+    /// Byte offset of `data` in the log.
     ///
     /// Field 2: `offset`
     #[serde(
@@ -4037,6 +4146,15 @@ pub struct LogChunk {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_bytes"
     )]
     pub data: ::buffa::alloc::vec::Vec<u8>,
+    /// True for the job's setup log (image pulls, checkout).
+    ///
+    /// Field 4: `setup`
+    #[serde(
+        rename = "setup",
+        with = "::buffa::json_helpers::proto_bool",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
+    )]
+    pub setup: bool,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -4047,6 +4165,7 @@ impl ::core::fmt::Debug for LogChunk {
             .field("step", &self.step)
             .field("offset", &self.offset)
             .field("data", &self.data)
+            .field("setup", &self.setup)
             .finish()
     }
 }
@@ -4086,6 +4205,9 @@ impl ::buffa::Message for LogChunk {
         if !self.data.is_empty() {
             size += 1u64 + ::buffa::types::bytes_encoded_len(&self.data) as u64;
         }
+        if self.setup {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -4104,6 +4226,9 @@ impl ::buffa::Message for LogChunk {
         }
         if !self.data.is_empty() {
             ::buffa::types::put_shared_bytes_field(3u32, &self.data, buf);
+        }
+        if self.setup {
+            ::buffa::types::put_bool_field(4u32, self.setup, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -4139,6 +4264,13 @@ impl ::buffa::Message for LogChunk {
                 )?;
                 ::buffa::types::merge_bytes(&mut self.data, buf)?;
             }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.setup = ::buffa::types::decode_bool(buf)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -4150,6 +4282,7 @@ impl ::buffa::Message for LogChunk {
         self.step = 0u32;
         self.offset = 0u64;
         self.data.clear();
+        self.setup = false;
         self.__buffa_unknown_fields.clear();
     }
 }

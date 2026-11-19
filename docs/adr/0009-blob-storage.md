@@ -1,0 +1,23 @@
+# 0009. Blob storage: HTTP for runners, native backends on the server
+
+**Status:** Accepted · **Date:** 2026-11-19
+
+## Context
+Logs, job outputs and step-cache entries are blobs. They don't belong in Postgres ([ADR-0008](0008-postgres.md); Concourse's logs in Postgres are the cautionary example in [prior art](../research/prior-art.md)). The single-node setup has only a local disk, while production setups use S3, GCS, Azure Blob or something S3-compatible (R2, Ceph, SeaweedFS). Other CI systems support several native backends behind one interface (GitLab: S3, GCS, Azure, local; Buildkite: S3, GCS, Azure, Artifactory; Argo: S3, GCS, Azure, OSS, HDFS, HTTP), and runners increasingly upload straight to storage instead of through the server. MinIO, the usual bundled S3 server, stopped active development in December 2025.
+
+## Decision
+- **Runners only do HTTP `GET` and `PUT` on short-lived URLs the server hands out** (docs/design/runner-protocol.md). They never hold storage credentials and can't tell which backend is behind a URL.
+- **The server reaches storage through the `object_store` crate**, configured by URL: `file:///var/lib/kiln`, `s3://bucket/prefix` (also R2, Ceph, SeaweedFS), `gs://…`, `az://…`, and in-memory for tests. Each backend uses its native API.
+- **Cloud backends** hand out their own presigned URLs (`object_store`'s `Signer`). **The local backend** gets URLs signed by the server itself (HMAC with an expiry) for a `/blobs/…` endpoint that streams to and from disk.
+- **Switching backends has no side effects:**
+  - the database stores object keys, never URLs or file paths;
+  - every backend uses the same key layout;
+  - blobs are content-addressed and immutable, so `kiln-server storage copy --to <url>` can copy them while Kiln runs, followed by a config change;
+  - retention and garbage collection are Kiln's own loops, not backend lifecycle rules.
+- Kiln doesn't bundle an object storage server.
+
+## Consequences
+- Runners and the protocol are identical for every backend, and the backend can be swapped without touching runners.
+- A local directory belongs to one machine, so `file://` storage means one server (or a shared filesystem mounted on every server). That matches the single-node setup of ADR-0008. Several servers need real object storage.
+- In local mode, blob traffic goes through the server. That's fine at single-node scale.
+- Later, the step cache could also speak Bazel's remote cache API, so build tools inside steps share Kiln's cache.

@@ -1,90 +1,173 @@
 # Runner protocol
 
-How `kiln runner` and `kiln-server` talk: registration, getting work, leases, events and logs, cancellation, outputs and the step cache. The messages are in [`proto/kiln/v1/runner.proto`](../../proto/kiln/v1/runner.proto). Background: [prior art](../research/prior-art.md) (Semaphore's sync endpoint, Woodpecker's `Extend`, Buildkite's chunked logs, GitHub's job tokens).
+How `kiln runner` and `kiln-server` talk: registration, getting work, leases, events and logs, cancellation, outputs and the step cache. The messages are in [`proto/kiln/v1/runner.proto`](../../proto/kiln/v1/runner.proto). Background: [prior art](../research/prior-art.md) (Semaphore's sync endpoint, Woodpecker's `Extend`, Buildkite's chunked logs, GitLab's long polling, GitHub's job tokens and just-in-time runners).
 
 ## 1. Shape
 
 - **The runner always calls the server.** It needs no inbound port, so it works behind NAT and firewalls.
 - **Every call is unary** ConnectRPC over HTTP/1.1 or HTTP/2. There are no long-lived streams to break in corporate proxies, and every call can be retried safely: each carries an ID or a sequence number.
-- **The server is in charge.** The runner reports what it is doing, and the server answers with what to do next (Semaphore's sync design). All scheduling decisions stay in the server's database.
+- **The server is in charge.** The runner reports what it is doing, and the server answers with what to do next (Semaphore's sync design). All scheduling decisions stay in the server's database ([ADR-0008](../adr/0008-postgres.md)).
 
 | RPC | When | Purpose |
 |---|---|---|
 | `RegisterRunner` | once per runner start | Registration token → runner ID and credential |
 | `Sync` | in a loop | Report state, renew leases, receive actions (run, cancel, stop) |
 | `PushJobEvents` | while a job runs, about every 500 ms | Step events and log chunks, in order; the reply can cancel the job |
-| `CompleteJob` | when a job ends | Final result, step results and the outputs manifest |
-| `LookupCache` / `CommitCache` | per cached step | Check and fill the step cache in object storage |
-| `PrepareUpload` | per output or cache entry | Get a presigned URL to upload a blob |
+| `CompleteJob` | when a job ends | Final result and the outputs manifest |
+| `LookupCache` / `CommitCache` | per cached step | Check and fill the step cache |
+| `PrepareUpload` | per output or cache entry | Get a URL to upload a blob to |
 
 ## 2. Registration and credentials
 
-- An admin creates a **registration token** for a pool (pools come from the org config repo, [ADR-0003](../adr/0003-explicit-environments-and-runner-pools.md)). `kiln runner --server URL --token TOKEN` calls `RegisterRunner` with its name, labels, OS, architecture, version and number of job slots.
-- The server returns a runner ID and a **runner credential** that expires (about 1 h). `Sync` hands out a fresh one before it expires. A runner that can't renew registers again.
-- The server can refuse a version (`RegisterRunner` fails, or `Sync` answers `stop` with a reason), so old runners are upgraded instead of running jobs they don't understand.
-- Every RPC except `RegisterRunner` sends the runner credential as a bearer token.
+- An admin creates a **registration token** for a pool. Pools and tokens belong to one org ([ADR-0011](../adr/0011-multi-org.md)), and pools are declared in the org config repo ([ADR-0003](../adr/0003-explicit-environments-and-runner-pools.md)).
+- `kiln runner --server URL --token TOKEN` calls `RegisterRunner` with:
+  - its name, labels, OS and architecture;
+  - its version and **capabilities**, the features it supports (for example `docker`, `host`, `outputs-v1`);
+  - its number of job slots;
+  - whether it is **ephemeral**.
+- The server returns a runner ID and a **runner credential** that expires (about 1 h). `Sync` hands out a fresh one before it expires, and a runner that can't renew registers again.
+- Every RPC except `RegisterRunner` sends a bearer token. `PushJobEvents`, `CompleteJob`, `LookupCache`, `CommitCache` and `PrepareUpload` also accept the job's **job token** (section 4), so a long job can finish even if the runner credential lapsed.
+- **Ephemeral runners** take one job and exit. The server deregisters them when that job ends. A **one-time registration token** can be created for one specific job. An autoscaler (or the Kubernetes executor, later) creates the token, starts a runner with it, and no long-lived token ever sits on the machine (GitHub's just-in-time runners). This is the default for untrusted pull requests and autoscaled pools.
+- **Capabilities, not version checks.** The server assigns a job only to a runner whose capabilities cover what the job needs. Old runners keep running the jobs they can. The server can still refuse a runner outright: `RegisterRunner` fails, or `Sync` answers `stop`.
 
 ## 3. Getting work: `Sync`
 
-The runner sends its full state: runner ID, free slots, and every job it is running with its lease ID. The server answers with a list of actions and the time of the next sync:
+The runner sends its full state: runner ID, free slots, and every job it is running with its lease ID. The server answers with:
+- a list of actions:
+  - `run_job`: a job assignment (section 4) with a new lease;
+  - `cancel_job`: stop this job (section 7);
+  - `stop`: drain and exit, for example on deregistration;
+- the lease TTL granted to the listed jobs (section 5);
+- the time of the next sync.
 
-- `run_job`: a job assignment (section 4) with a new lease.
-- `cancel_job`: stop this job (section 7).
-- `stop`: drain and exit, for example on deregistration or a refused version.
+**Long poll.**
+- When the runner has free slots and the server has no work for it, the server holds the call up to 30 s.
+- 30 s stays under the common load-balancer and proxy idle timeouts (60 s on AWS ALB and nginx by default).
+- A busy runner with no free slots syncs at the heartbeat interval instead: 15 s by default, chosen by the server.
 
-**Long poll.** When the runner has free slots and the server has no work for it, the server holds the call up to 30 s and answers as soon as a matching job is queued. A busy runner with no free slots syncs at the heartbeat interval instead (default 10 s, chosen by the server).
+**Waking held calls.**
+- When a job is queued, the server sends `NOTIFY` on the pool's channel.
+- A server holding calls for that pool rechecks only those runners whose labels match the job.
+- Every server holds calls only for the runners connected to it, so one `LISTEN` per server per pool is enough. This is GitLab's long-polling design, with Postgres in place of Redis.
 
-**Dispatch** is one transaction: pick the oldest queued job whose `runs-on` labels the runner has, using `SELECT … FOR UPDATE SKIP LOCKED` ([ADR-0008](../adr/0008-postgres.md)), and move it to `assigned` with a lease. Several servers can dispatch at once.
+**Dispatch** is one transaction:
+- pick the oldest queued job of the runner's org and pool whose `runs-on` labels and required capabilities the runner has, using `SELECT … FOR UPDATE SKIP LOCKED`;
+- move it to `assigned` with a lease.
 
-**Lost replies.** If a `run_job` reply never reaches the runner, the runner's next `Sync` doesn't list the job. The server then requeues it at once, without waiting for the lease to expire. A job moves from `assigned` to `running` when a `Sync` or `PushJobEvents` first mentions it.
+Several servers can dispatch at once. Fairness between projects (so one busy project can't starve the rest) is a server policy and doesn't affect the protocol.
+
+**Lost replies.**
+- If a `run_job` reply never reaches the runner, the runner's next `Sync` doesn't list the job, and the server requeues it at once without waiting for the lease.
+- A job moves from `assigned` to `running` when a `Sync` or `PushJobEvents` first mentions it.
 
 ## 4. The job assignment
 
-The runner runs one job with the same engine as `kiln run` (`crates/kiln-engine`). The assignment carries what the engine needs:
-
+The runner runs one job with the same engine as `kiln run` ([ADR-0010](../adr/0010-sync-engine-async-edges.md)). The assignment carries:
 - job ID, attempt number and lease;
-- the run's **pipeline IR snapshot** (`kiln.v1.Pipeline`), the event (`kiln.v1.Event`) and the job name;
+- the run's **pipeline IR snapshot** (`kiln.v1.Pipeline`), the event (`kiln.v1.Event`) and the job name. The whole IR is sent, including other jobs' scripts, so the engine can evaluate vars exactly as it does locally. Scripts contain no secrets (secrets arrive separately, later), so this is acceptable.
 - the results of the jobs it needs, for `jobs.*` in CEL;
-- where to get the source: clone URL and commit SHA. Git authenticates with the job token;
-- the outputs of the jobs it needs, as presigned download URLs;
-- the pool's default image;
-- a **job token**: valid only for this job, it expires when the job ends. It is used for the clone and, later, OIDC tokens and artifact uploads.
+- where to get the source: clone URL and commit SHA. Git authenticates with the job token.
+- the outputs of the jobs it needs, as download URLs;
+- the pool's default image and the **cancel grace period** (section 7);
+- a **job token**: valid only for this job, it expires when the job ends. It authenticates the clone, the job's RPCs and, later, OIDC token requests.
 
-**Who evaluates what.** The server decides whether a job runs (its `if:` and the `needs` results) and only assigns jobs that run. The runner evaluates everything inside the job, as `kiln run` does: `image`, `env`, step `if:` and step `env`. Vars are evaluated from the IR and event on both sides; they are deterministic.
+**Who evaluates what.**
+- The server decides whether a job runs (its `if:` and the `needs` results) and only assigns jobs that run.
+- The runner evaluates everything inside the job, as `kiln run` does: `image`, `env`, step `if:` and step `env`.
+- Vars are evaluated from the IR and event on both sides; they are deterministic.
 
-Later: secrets (sent to the runner encrypted to its key pair), and the job payload signed by the server.
+Later: secrets (sent encrypted to the runner's key pair), and the job payload signed by the server.
 
-## 5. Leases
+## 5. Leases and lost runners
 
-- Each assignment has a lease that expires after 3 × the heartbeat interval. Each `Sync` that lists the job renews it.
-- If a lease expires, the server's watcher (a background loop guarded by an advisory lock) requeues the job with `attempt + 1`, up to `max_attempts`. After that the job ends as `lost`.
-- A runner that reports a job whose lease is gone gets `cancel_job` and drops it. `PushJobEvents` and `CompleteJob` with a stale lease fail with `FAILED_PRECONDITION`, so a job that was requeued can't be completed twice.
+**Lease IDs.**
+- Each assignment gets a lease ID, made from the attempt number and a counter that only goes up.
+- Later, the lease can be passed to jobs as a fencing token for systems that check one, such as deploy locks.
+
+**Renewal.**
+- Each `Sync` that lists a job renews its lease for the TTL in the reply: by default 4 × the heartbeat interval, 60 s.
+- The runner counts the TTL from when it **sent** the `Sync`, so its deadline is always a little earlier than the server's.
+
+**The runner fences itself.**
+- A lease expiring on the server doesn't stop a runner that can't reach the server. Its job keeps running, and if the server requeued it, two copies would run at once (Kleppmann's argument against leases without fencing).
+- So the runner cancels its own job when its local deadline passes without a successful `Sync`. It does this before the server can requeue the job, which keeps the two copies from overlapping.
+- A job cancelled this way never completes; the server decides its fate.
+
+**What the server does with expired leases.**
+- A background watcher, guarded by an advisory lock, looks for expired leases.
+- A job that never reached `running` is requeued with `attempt + 1`.
+- A job that was `running` is requeued only if the job allows it, which is the default for ordinary jobs. Jobs in a deploy or concurrency group ([scheduling.md](scheduling.md)) are never retried automatically unless the pipeline opts in. They end as `lost`.
+- After `max_attempts`, every job ends as `lost`.
+
+**Stale leases.**
+- A runner that reports a job whose lease is gone gets `cancel_job`.
+- `PushJobEvents` and `CompleteJob` with a stale lease fail with `FAILED_PRECONDITION`.
 
 ## 6. Events and logs: `PushJobEvents`
 
-- The runner buffers the job's events and sends them in batches every 500 ms or 64 KB, whichever comes first (the server can change both in the reply).
-- Every event in a job has a **sequence number**, and log chunks carry the step index and the byte offset in that step's log. The server stores events in order and ignores sequence numbers it already has, so a retried batch is harmless. The reply says the last sequence number stored.
-- Event kinds: step started, step finished (outcome, exit code, cache hit, duration) and a log chunk (raw bytes, ANSI codes kept). Secrets are masked on the runner before anything is sent.
-- The server appends log chunks to a hot buffer, fans them out to live viewers and flushes complete logs to object storage (ARCHITECTURE.md, Logs).
+- The runner buffers the job's events and sends them in batches every 500 ms or 64 KB, whichever comes first. The server can change the interval in the reply.
+- Every event in a job has a **sequence number**. Log chunks also carry the step index, or the setup log flag for image pulls and checkout, plus the byte offset in that log.
+- The server stores events in order and ignores sequence numbers it already has, so a retried batch is harmless. The reply says the last sequence number stored.
+- Event kinds:
+  - step started;
+  - step finished: outcome, exit code, duration;
+  - log chunk: raw bytes, ANSI codes kept.
+- Secrets are masked on the runner before anything is sent.
+- The server appends log chunks to a hot buffer, fans them out to live viewers (with `LISTEN/NOTIFY` across servers), and flushes complete logs to blob storage (ARCHITECTURE.md, Logs).
 
 ## 7. Cancellation
 
-The server cancels a job through the reply to `PushJobEvents` (within about 500 ms while the job runs) or through `cancel_job` in `Sync`. The runner stops the job as Ctrl-C does locally ([execution.md](execution.md), section 8): running steps are interrupted, containers are removed, and the job is completed as `cancelled`.
+- The server cancels a job in the reply to `PushJobEvents` (within about 500 ms while the job runs) or with `cancel_job` in `Sync`.
+- The runner stops the job as Ctrl-C does locally ([execution.md](execution.md), section 8):
+  - running steps get SIGTERM;
+  - after the grace period from the assignment (default 10 s, Buildkite's default too) they get SIGKILL;
+  - containers are removed;
+  - the job is completed as `cancelled`.
 
 ## 8. Outputs and the step cache
 
-Blobs never go through the server. They go straight to object storage with presigned URLs.
+Blobs never go through the server's RPCs. They go to blob storage with short-lived URLs ([ADR-0009](../adr/0009-blob-storage.md)):
+- with a cloud backend, these are the backend's presigned URLs;
+- with local disk, they are URLs signed by the server for its own `/blobs/…` endpoint.
 
-- **Outputs.** When the job succeeds, the runner packs each step's declared outputs into a tar archive, asks `PrepareUpload` for a URL, uploads it, and lists the archives in `CompleteJob`. Jobs that need this one receive download URLs in their assignment.
-- **Step cache.** For a step with `cache:`, the runner computes the cache key as the engine does today and calls `LookupCache`. On a hit the reply has a download URL for the stored outputs, and the step is skipped. On a miss the runner runs the step, uploads its outputs, and calls `CommitCache`. Committing is first writer wins, so racing runners are harmless.
+The runner can't tell the difference.
 
-## 9. The runner process
+**Outputs.**
+- When the job succeeds, the runner packs each step's declared outputs into a tar archive.
+- It asks `PrepareUpload` for a URL, uploads the archive, and lists the archives in `CompleteJob`.
+- Jobs that need this one receive download URLs in their assignment.
 
-`kiln runner` is a supervisor. It runs the `RegisterRunner` and `Sync` loop and starts one child process per job (`kiln runner job`). A job that crashes or hangs can't take down the loop that renews other jobs' leases. The runner keeps no state between jobs: workspaces are deleted when a job ends, and a killed runner's jobs come back through lease expiry.
+**Step cache.**
+- For a step with `cache:`, the runner computes the cache key as the engine does today and calls `LookupCache`.
+- On a hit, the reply has a download URL for the stored outputs, and the step is skipped.
+- On a miss, the runner runs the step, uploads its outputs and calls `CommitCache`.
+- The first commit for a key wins, so runners racing on the same key are harmless.
 
-## 10. Not yet
+**Cache scopes stop cache poisoning.** A pull request must not be able to plant a cache entry that a release build later restores (the GitHub Actions cache-poisoning attacks). The server, not the runner, picks a job's scopes from its run:
+- **Write:** a job writes only to its own ref's scope, for example `refs/pull/42` or `refs/heads/feature-x`.
+- **Read:** a job reads its own scope first, then the default branch's scope.
+- **Default branch scope:** only runs on the default branch write to it, never pull requests, and never runs from untrusted triggers.
+- **Fork pull requests** read the default branch scope and write only to their own.
+
+Scopes live inside an org and project ([ADR-0011](../adr/0011-multi-org.md)).
+
+## 9. Completing a job
+
+- `CompleteJob` carries the result, the reason, the outputs manifest and the last event sequence number sent, so the server knows the log is complete.
+- It is idempotent. A retry after a lost reply returns OK if this lease already completed the job with the same result. A different result, or a stale lease, fails with `FAILED_PRECONDITION`.
+
+## 10. The runner process
+
+- `kiln runner` is an async supervisor. It runs the `RegisterRunner` and `Sync` loop, makes every network call and holds the credentials.
+- Each job runs in a child process, `kiln runner job`, using the synchronous engine ([ADR-0010](../adr/0010-sync-engine-async-edges.md)). The child has no network access and no credentials. It talks to the supervisor over a pipe with length-prefixed protobuf: it sends events, and asks for cache lookups and blob transfers.
+- A job that crashes or hangs can't take down the loop that renews other jobs' leases.
+- The supervisor cancels a job by sending SIGTERM to its process.
+- The runner keeps no state between jobs: workspaces are deleted when a job ends, and a killed runner's jobs come back through lease expiry.
+
+## 11. Not yet
 
 - Secrets and encrypted job payloads; signed pipeline IR.
-- Runner autoscaling (Kubernetes executor) and pools that don't take new work while draining.
-- Streaming dispatch over a server stream as an optimisation over long polling.
+- Runner autoscaling (the Kubernetes executor); pools that stop taking new work while draining.
+- Streaming dispatch over a server stream, as an optimisation over long polling.
 - Debug sessions (`kiln debug <step>`) through the runner.
+- A step cache that also speaks Bazel's remote cache API.

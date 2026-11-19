@@ -21,12 +21,12 @@ Status: **draft v0**; development started 2026-11-18. This covers the decisions 
                          │                  │
                 ┌────────▼──────┐   ┌───────▼────────────┐
                 │ Postgres      │   │ Object storage     │
-                │               │   │ (S3/MinIO/R2/disk) │
+                │               │   │ (S3/GCS/Azure/disk)│
                 │ state, index  │   │ logs, artifacts,   │
                 └───────────────┘   │ cache blobs        │
                                     └───────▲────────────┘
                          ▲ pull jobs        │ upload / download
-                         │ (outbound only)  │ (presigned URLs)
+                         │ (outbound only)  │ (signed URLs)
                   ┌──────┴──────────────────┴──┐
                   │ kiln runner (N instances)  │
                   │  executor: container       │
@@ -57,8 +57,10 @@ A subcommand of the `kiln` binary, not a separate program ([ADR-0007](docs/adr/0
   - `microvm`: Firecracker (later, for untrusted PR builds)
   - `vm`: macOS VMs via Tart, with VM images pulled from OCI registries (later, for macOS)
   - `host`: runs directly on the machine with a per-job sandboxed tool prefix (later; fallback for macOS and Windows machines without images)
-- Streams logs and step events back to the server. Uploads artifacts and cache blobs straight to object storage using presigned URLs.
-- Stateless: a runner can be killed at any time. A lost runner's jobs are detected by lease expiry and requeued.
+- Streams logs and step events back to the server. Uploads outputs and cache blobs straight to blob storage, using short-lived URLs from the server ([ADR-0009](docs/adr/0009-blob-storage.md)).
+- An async supervisor does all network calls; each job runs in a child process with the synchronous engine, no network access and no credentials ([ADR-0010](docs/adr/0010-sync-engine-async-edges.md)).
+- Cancels its own jobs when it can't renew their leases, so a cut-off runner and a requeued job never run at once. Ephemeral runners take one job and exit.
+- Stateless: a runner can be killed at any time. A lost runner's jobs are detected by lease expiry and requeued (except deploy and concurrency-group jobs, which end as `lost` unless the pipeline opts in). Details: [docs/design/runner-protocol.md](docs/design/runner-protocol.md).
 
 ### kiln CLI
 - `kiln run`: compiles and runs a pipeline locally with the same engine, executor and IR (no server needed); see [docs/design/execution.md](docs/design/execution.md).
@@ -79,8 +81,10 @@ Org ─┬─ Project (one repo) ─┬─ Pipeline (definition, versioned by co
      ├─ Runner (labels, last_seen, lease)
      ├─ Secret / Identity binding (OIDC)
      └─ Member / Role
-CacheEntry (key → blob, global within an org, scoped per project by default)
+CacheEntry (key → blob, scoped by org, project and ref; see runner-protocol.md §8)
 ```
+
+Every table carries `org_id`, and every query filters by it ([ADR-0011](docs/adr/0011-multi-org.md)).
 
 | Entity | Key fields |
 |---|---|
@@ -204,7 +208,7 @@ To run multiple servers, scheduling uses DB-level locking (`SELECT … FOR UPDAT
 
 | Concern | Choice |
 |---|---|
-| Language | Rust, one Cargo workspace, `tokio`; two binaries: `kiln-server` and `kiln` (CLI + runner). Go only as a build tool ([ADR-0007](docs/adr/0007-rust.md)) |
+| Language | Rust, one Cargo workspace; `tokio` in the server and the runner supervisor, threads in the engine ([ADR-0010](docs/adr/0010-sync-engine-async-edges.md)); two binaries: `kiln-server` and `kiln` (CLI + runner). Go only as a build tool ([ADR-0007](docs/adr/0007-rust.md)) |
 | RPC | ConnectRPC (`connectrpc` for Rust, `connect-es`) over protobuf; protobuf in Rust via `buffa` |
 | Schema tooling | Buf CLI with local plugins (no Buf Schema Registry), pinned in `tools/go.mod`; CI runs `buf lint`, `buf format`, `buf breaking` |
 | Validation | protovalidate (rules written in CEL); Rust implementation not chosen yet ([ADR-0001](docs/adr/0001-protobuf-ir.md)) |
@@ -212,7 +216,7 @@ To run multiple servers, scheduling uses DB-level locking (`SELECT … FOR UPDAT
 | Pipeline YAML | `yaml-rust2` parser events, for line and column in every diagnostic |
 | TypeScript types | protobuf-es (`@bufbuild/protobuf`) for the SDK and UI |
 | DB | Postgres only, embedded for single node; `sqlx` (compile-time checked queries, migrations) ([ADR-0008](docs/adr/0008-postgres.md)) |
-| Object storage | S3 API (MinIO for dev), local disk driver |
+| Blob storage | `object_store`: local disk, S3 and S3-compatible (R2, Ceph, SeaweedFS), GCS, Azure Blob; runners use only HTTP to signed URLs ([ADR-0009](docs/adr/0009-blob-storage.md)) |
 | Containers | `docker` CLI in v0 (honours Docker contexts and rootless setups), Engine API via `bollard` or containerd for runners later; `kube` for the Kubernetes executor |
 | UI | React, TanStack Router + Query, Vite, Tailwind |
 | Sandboxed extensions (later) | WASM via `wasmtime`, the runtime that already runs the CEL checker |
@@ -249,16 +253,17 @@ docs/
 
 ## Milestones
 
-1. **Walking skeleton:** GitHub webhook → Run → runner executes container steps → live logs in the UI. Embedded Postgres and local disk only.
-2. **Dogfood (v0.1):** Kiln builds itself. Adds the CLI with `kiln run` locally and commit statuses.
+1. **Walking skeleton:** manual trigger through the API (`kiln trigger`: repo URL + SHA) → the server fetches the pipeline with git, compiles it and creates a Run → `kiln runner` executes container steps → `kiln logs -f` follows live logs. One org, one admin token, embedded Postgres and local disk only. No web UI.
+2. **Dogfood (v0.1):** Kiln builds itself on its own server. Adds the GitHub App (webhooks, commit statuses). `kiln run` already builds Kiln locally (2026-11-19).
 3. **Differentiators:** step caching, AI failure triage, first-party setup and auth components in `kiln-components`.
 4. **Production (v0.5):** Postgres, S3, auth/RBAC, OIDC secrets, multiple servers.
 5. **v1.0:** Kubernetes executor + Helm, SLSA/Sigstore, test analytics, MCP server, policies.
 
 ## Open questions
 
-- Should cache scope be per project or shared within an org with poisoning protection?
 - Pipeline-format questions (event schema, cache correctness, PR trust model, dynamic pipelines) are tracked in [docs/design/pipeline-format.md](docs/design/pipeline-format.md).
+
+Resolved (2026-11-19): step-cache entries are scoped by org, project and ref; pull requests read the default branch's scope but never write it (runner-protocol.md §8).
 
 Resolved (2026-11-18): the IR is protobuf, because CEL type-checks against proto types. There is no GitHub Actions compatibility and no workflow converter.
 - How should forks' PRs be isolated before microVMs are ready?

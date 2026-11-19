@@ -17,7 +17,8 @@ service RunnerService {
   rpc Sync(SyncRequest) returns (SyncResponse);
   // PushJobEvents sends a batch of a job's step events and log chunks.
   rpc PushJobEvents(PushJobEventsRequest) returns (PushJobEventsResponse);
-  // CompleteJob reports how a job ended. Its lease ends with it.
+  // CompleteJob reports how a job ended. Its lease ends with it. Idempotent:
+  // a retry with the same lease and result succeeds.
   rpc CompleteJob(CompleteJobRequest) returns (CompleteJobResponse);
   // LookupCache checks the step cache for a key.
   rpc LookupCache(LookupCacheRequest) returns (LookupCacheResponse);
@@ -45,6 +46,12 @@ message RegisterRunnerRequest {
   string version = 6;
   // How many jobs the runner runs at once.
   uint32 slots = 7;
+  // Features the runner supports, for example "docker", "host". The server
+  // assigns only jobs whose needs these cover.
+  repeated string capabilities = 8;
+  // True for a runner that takes one job and exits. The server deregisters it
+  // when that job ends.
+  bool ephemeral = 9;
 }
 
 // RegisterRunnerResponse identifies the runner from now on.
@@ -90,6 +97,10 @@ message SyncResponse {
   uint32 next_sync_ms = 2;
   // A fresh credential when the current one is about to expire.
   Credential credential = 3;
+  // Milliseconds the leases of the jobs listed in the request are renewed
+  // for, counted by the runner from when it sent the request. A runner that
+  // can't sync again before then cancels those jobs itself.
+  uint32 lease_ttl_ms = 4;
 }
 
 // RunnerAction is one thing the server asks the runner to do.
@@ -123,7 +134,8 @@ message StopRunner {
 message JobAssignment {
   // Job ID.
   string job_id = 1;
-  // Lease ID; renewed by every Sync that lists the job.
+  // Lease ID, increasing with every grant for this job; renewed by every
+  // Sync that lists the job.
   string lease_id = 2;
   // Attempt number, from 1.
   uint32 attempt = 3;
@@ -141,8 +153,11 @@ message JobAssignment {
   map<string, JobOutputs> inputs = 9;
   // Image for a job without `image:`.
   string default_image = 10;
-  // Token valid only for this job, until it ends. Authenticates the clone.
+  // Token valid only for this job, until it ends. Authenticates the clone
+  // and, instead of the runner credential, the job's own RPCs.
   string job_token = 11;
+  // Milliseconds between SIGTERM and SIGKILL when the job is cancelled.
+  uint32 cancel_grace_ms = 12;
 }
 
 // SourceRef is the commit to check out.
@@ -233,15 +248,16 @@ enum StepOutcome {
   STEP_OUTCOME_CANCELLED = 5;
 }
 
-// LogChunk is a piece of a step's log.
+// LogChunk is a piece of a step's log, or of the job's setup log.
 message LogChunk {
-  // Step index in the job. Setup output (image pulls, checkout) uses the
-  // index past the last step.
+  // Step index in the job. Ignored when `setup` is true.
   uint32 step = 1;
-  // Byte offset of `data` in the step's log.
+  // Byte offset of `data` in the log.
   uint64 offset = 2;
   // Raw bytes, ANSI codes kept, secrets already masked.
   bytes data = 3;
+  // True for the job's setup log (image pulls, checkout).
+  bool setup = 4;
 }
 
 // PushJobEventsResponse acknowledges a batch.

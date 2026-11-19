@@ -460,7 +460,8 @@ pub trait RunnerService: Send + Sync + 'static {
             > + Send + use<'a, Self>,
         >,
     > + Send;
-    /// CompleteJob reports how a job ended. Its lease ends with it.
+    /// CompleteJob reports how a job ended. Its lease ends with it. Idempotent:
+    /// a retry with the same lease and result succeeds.
     ///
     /// `'a` lets the response body borrow from `&self` (e.g. server-resident state).
     ///

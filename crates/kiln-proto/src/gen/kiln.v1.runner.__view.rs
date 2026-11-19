@@ -32,6 +32,16 @@ pub struct RegisterRunnerRequestView<'a> {
     ///
     /// Field 7: `slots`
     pub slots: u32,
+    /// Features the runner supports, for example "docker", "host". The server
+    /// assigns only jobs whose needs these cover.
+    ///
+    /// Field 8: `capabilities`
+    pub capabilities: ::buffa::RepeatedView<'a, &'a str>,
+    /// True for a runner that takes one job and exits. The server deregisters it
+    /// when that job ends.
+    ///
+    /// Field 9: `ephemeral`
+    pub ephemeral: bool,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for RegisterRunnerRequestView<'a> {
@@ -106,6 +116,13 @@ impl<'a> ::buffa::MessageView<'a> for RegisterRunnerRequestView<'a> {
                 )?;
                 view.slots = ::buffa::types::decode_uint32(&mut cur)?;
             }
+            9u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.ephemeral = ::buffa::types::decode_bool(&mut cur)?;
+            }
             3u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
@@ -116,6 +133,17 @@ impl<'a> ::buffa::MessageView<'a> for RegisterRunnerRequestView<'a> {
                     ::buffa::__private::element_footprint(&__elem),
                 )?;
                 view.labels.push(__elem);
+            }
+            8u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __elem = ::buffa::types::borrow_str(&mut cur)?;
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&__elem),
+                )?;
+                view.capabilities.push(__elem);
             }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
@@ -152,6 +180,8 @@ impl<'a> ::buffa::MessageView<'a> for RegisterRunnerRequestView<'a> {
             arch: self.arch.to_string(),
             version: self.version.to_string(),
             slots: self.slots,
+            capabilities: self.capabilities.iter().map(|s| s.to_string()).collect(),
+            ephemeral: self.ephemeral,
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -187,6 +217,12 @@ impl<'a> ::buffa::ViewEncode<'a> for RegisterRunnerRequestView<'a> {
         if self.slots != 0u32 {
             size += 1u64 + ::buffa::types::uint32_encoded_len(self.slots) as u64;
         }
+        for v in &self.capabilities {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
+        if self.ephemeral {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -218,6 +254,12 @@ impl<'a> ::buffa::ViewEncode<'a> for RegisterRunnerRequestView<'a> {
         }
         if self.slots != 0u32 {
             ::buffa::types::put_uint32_field(7u32, self.slots, buf);
+        }
+        for v in &self.capabilities {
+            ::buffa::types::put_string_field(8u32, v, buf);
+        }
+        if self.ephemeral {
+            ::buffa::types::put_bool_field(9u32, self.ephemeral, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -264,6 +306,12 @@ impl<'__a> ::serde::Serialize for RegisterRunnerRequestView<'__a> {
                     "slots",
                     &::buffa::json_helpers::ProtoJson(&self.slots),
                 )?;
+        }
+        if !self.capabilities.is_empty() {
+            __map.serialize_entry("capabilities", &*self.capabilities)?;
+        }
+        if self.ephemeral {
+            __map.serialize_entry("ephemeral", &self.ephemeral)?;
         }
         __map.end()
     }
@@ -408,6 +456,22 @@ impl RegisterRunnerRequestOwnedView {
     #[must_use]
     pub fn slots(&self) -> u32 {
         self.0.reborrow().slots
+    }
+    /// Features the runner supports, for example "docker", "host". The server
+    /// assigns only jobs whose needs these cover.
+    ///
+    /// Field 8: `capabilities`
+    #[must_use]
+    pub fn capabilities(&self) -> &::buffa::RepeatedView<'_, &'_ str> {
+        &self.0.reborrow().capabilities
+    }
+    /// True for a runner that takes one job and exits. The server deregisters it
+    /// when that job ends.
+    ///
+    /// Field 9: `ephemeral`
+    #[must_use]
+    pub fn ephemeral(&self) -> bool {
+        self.0.reborrow().ephemeral
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<RegisterRunnerRequestView<'static>>>
@@ -1687,6 +1751,12 @@ pub struct SyncResponseView<'a> {
     pub credential: ::buffa::MessageFieldView<
         super::super::__buffa::view::CredentialView<'a>,
     >,
+    /// Milliseconds the leases of the jobs listed in the request are renewed
+    /// for, counted by the runner from when it sent the request. A runner that
+    /// can't sync again before then cancels those jobs itself.
+    ///
+    /// Field 4: `lease_ttl_ms`
+    pub lease_ttl_ms: u32,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for SyncResponseView<'a> {
@@ -1747,6 +1817,13 @@ impl<'a> ::buffa::MessageView<'a> for SyncResponseView<'a> {
                     }
                 }
             }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.lease_ttl_ms = ::buffa::types::decode_uint32(&mut cur)?;
+            }
             1u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
@@ -1804,6 +1881,7 @@ impl<'a> ::buffa::MessageView<'a> for SyncResponseView<'a> {
                 }
                 None => ::buffa::MessageField::none(),
             },
+            lease_ttl_ms: self.lease_ttl_ms,
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -1834,6 +1912,9 @@ impl<'a> ::buffa::ViewEncode<'a> for SyncResponseView<'a> {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if self.lease_ttl_ms != 0u32 {
+            size += 1u64 + ::buffa::types::uint32_encoded_len(self.lease_ttl_ms) as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -1863,6 +1944,9 @@ impl<'a> ::buffa::ViewEncode<'a> for SyncResponseView<'a> {
                 buf,
             );
             self.credential.write_to(__cache, buf);
+        }
+        if self.lease_ttl_ms != 0u32 {
+            ::buffa::types::put_uint32_field(4u32, self.lease_ttl_ms, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -1899,6 +1983,13 @@ impl<'__a> ::serde::Serialize for SyncResponseView<'__a> {
             if let ::core::option::Option::Some(__v) = self.credential.as_option() {
                 __map.serialize_entry("credential", __v)?;
             }
+        }
+        if !::buffa::json_helpers::skip_if::is_zero_u32(&self.lease_ttl_ms) {
+            __map
+                .serialize_entry(
+                    "leaseTtlMs",
+                    &::buffa::json_helpers::ProtoJson(&self.lease_ttl_ms),
+                )?;
         }
         __map.end()
     }
@@ -2016,6 +2107,15 @@ impl SyncResponseOwnedView {
         &self,
     ) -> &::buffa::MessageFieldView<super::super::__buffa::view::CredentialView<'_>> {
         &self.0.reborrow().credential
+    }
+    /// Milliseconds the leases of the jobs listed in the request are renewed
+    /// for, counted by the runner from when it sent the request. A runner that
+    /// can't sync again before then cancels those jobs itself.
+    ///
+    /// Field 4: `lease_ttl_ms`
+    #[must_use]
+    pub fn lease_ttl_ms(&self) -> u32 {
+        self.0.reborrow().lease_ttl_ms
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<SyncResponseView<'static>>>
@@ -3021,7 +3121,8 @@ pub struct JobAssignmentView<'a> {
     ///
     /// Field 1: `job_id`
     pub job_id: &'a str,
-    /// Lease ID; renewed by every Sync that lists the job.
+    /// Lease ID, increasing with every grant for this job; renewed by every
+    /// Sync that lists the job.
     ///
     /// Field 2: `lease_id`
     pub lease_id: &'a str,
@@ -3069,10 +3170,15 @@ pub struct JobAssignmentView<'a> {
     ///
     /// Field 10: `default_image`
     pub default_image: &'a str,
-    /// Token valid only for this job, until it ends. Authenticates the clone.
+    /// Token valid only for this job, until it ends. Authenticates the clone
+    /// and, instead of the runner credential, the job's own RPCs.
     ///
     /// Field 11: `job_token`
     pub job_token: &'a str,
+    /// Milliseconds between SIGTERM and SIGKILL when the job is cancelled.
+    ///
+    /// Field 12: `cancel_grace_ms`
+    pub cancel_grace_ms: u32,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for JobAssignmentView<'a> {
@@ -3209,6 +3315,13 @@ impl<'a> ::buffa::MessageView<'a> for JobAssignmentView<'a> {
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
                 view.job_token = ::buffa::types::borrow_str(&mut cur)?;
+            }
+            12u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.cancel_grace_ms = ::buffa::types::decode_uint32(&mut cur)?;
             }
             7u32 => {
                 ::buffa::encoding::check_wire_type(
@@ -3379,6 +3492,7 @@ impl<'a> ::buffa::MessageView<'a> for JobAssignmentView<'a> {
                 .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
             default_image: self.default_image.to_string(),
             job_token: self.job_token.to_string(),
+            cancel_grace_ms: self.cancel_grace_ms,
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -3456,6 +3570,11 @@ impl<'a> ::buffa::ViewEncode<'a> for JobAssignmentView<'a> {
         }
         if !self.job_token.is_empty() {
             size += 1u64 + ::buffa::types::string_encoded_len(&self.job_token) as u64;
+        }
+        if self.cancel_grace_ms != 0u32 {
+            size
+                += 1u64
+                    + ::buffa::types::uint32_encoded_len(self.cancel_grace_ms) as u64;
         }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
@@ -3561,6 +3680,9 @@ impl<'a> ::buffa::ViewEncode<'a> for JobAssignmentView<'a> {
         }
         if !self.job_token.is_empty() {
             ::buffa::types::put_string_field(11u32, &self.job_token, buf);
+        }
+        if self.cancel_grace_ms != 0u32 {
+            ::buffa::types::put_uint32_field(12u32, self.cancel_grace_ms, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -3668,6 +3790,13 @@ impl<'__a> ::serde::Serialize for JobAssignmentView<'__a> {
         if !::buffa::json_helpers::skip_if::is_empty_str(self.job_token) {
             __map.serialize_entry("jobToken", self.job_token)?;
         }
+        if !::buffa::json_helpers::skip_if::is_zero_u32(&self.cancel_grace_ms) {
+            __map
+                .serialize_entry(
+                    "cancelGraceMs",
+                    &::buffa::json_helpers::ProtoJson(&self.cancel_grace_ms),
+                )?;
+        }
         __map.end()
     }
 }
@@ -3766,7 +3895,8 @@ impl JobAssignmentOwnedView {
     pub fn job_id(&self) -> &'_ str {
         self.0.reborrow().job_id
     }
-    /// Lease ID; renewed by every Sync that lists the job.
+    /// Lease ID, increasing with every grant for this job; renewed by every
+    /// Sync that lists the job.
     ///
     /// Field 2: `lease_id`
     #[must_use]
@@ -3843,12 +3973,20 @@ impl JobAssignmentOwnedView {
     pub fn default_image(&self) -> &'_ str {
         self.0.reborrow().default_image
     }
-    /// Token valid only for this job, until it ends. Authenticates the clone.
+    /// Token valid only for this job, until it ends. Authenticates the clone
+    /// and, instead of the runner credential, the job's own RPCs.
     ///
     /// Field 11: `job_token`
     #[must_use]
     pub fn job_token(&self) -> &'_ str {
         self.0.reborrow().job_token
+    }
+    /// Milliseconds between SIGTERM and SIGKILL when the job is cancelled.
+    ///
+    /// Field 12: `cancel_grace_ms`
+    #[must_use]
+    pub fn cancel_grace_ms(&self) -> u32 {
+        self.0.reborrow().cancel_grace_ms
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<JobAssignmentView<'static>>>
@@ -6207,15 +6345,14 @@ impl ::serde::Serialize for StepFinishedOwnedView {
         ::serde::Serialize::serialize(&self.0, __s)
     }
 }
-/// LogChunk is a piece of a step's log.
+/// LogChunk is a piece of a step's log, or of the job's setup log.
 #[derive(Clone, Debug, Default)]
 pub struct LogChunkView<'a> {
-    /// Step index in the job. Setup output (image pulls, checkout) uses the
-    /// index past the last step.
+    /// Step index in the job. Ignored when `setup` is true.
     ///
     /// Field 1: `step`
     pub step: u32,
-    /// Byte offset of `data` in the step's log.
+    /// Byte offset of `data` in the log.
     ///
     /// Field 2: `offset`
     pub offset: u64,
@@ -6223,6 +6360,10 @@ pub struct LogChunkView<'a> {
     ///
     /// Field 3: `data`
     pub data: &'a [u8],
+    /// True for the job's setup log (image pulls, checkout).
+    ///
+    /// Field 4: `setup`
+    pub setup: bool,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for LogChunkView<'a> {
@@ -6276,6 +6417,13 @@ impl<'a> ::buffa::MessageView<'a> for LogChunkView<'a> {
                 )?;
                 view.data = ::buffa::types::borrow_bytes(&mut cur)?;
             }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.setup = ::buffa::types::decode_bool(&mut cur)?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
                 let span_len = before_tag.len() - cur.len();
@@ -6301,6 +6449,7 @@ impl<'a> ::buffa::MessageView<'a> for LogChunkView<'a> {
             step: self.step,
             offset: self.offset,
             data: (self.data).to_vec(),
+            setup: self.setup,
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -6321,6 +6470,9 @@ impl<'a> ::buffa::ViewEncode<'a> for LogChunkView<'a> {
         if !self.data.is_empty() {
             size += 1u64 + ::buffa::types::bytes_encoded_len(&self.data) as u64;
         }
+        if self.setup {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -6340,6 +6492,9 @@ impl<'a> ::buffa::ViewEncode<'a> for LogChunkView<'a> {
         }
         if !self.data.is_empty() {
             ::buffa::types::put_shared_bytes_field(3u32, &self.data, buf);
+        }
+        if self.setup {
+            ::buffa::types::put_bool_field(4u32, self.setup, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -6375,6 +6530,9 @@ impl<'__a> ::serde::Serialize for LogChunkView<'__a> {
         }
         if !::buffa::json_helpers::skip_if::is_empty_bytes(self.data) {
             __map.serialize_entry("data", &::buffa::json_helpers::BytesJson(self.data))?;
+        }
+        if self.setup {
+            __map.serialize_entry("setup", &self.setup)?;
         }
         __map.end()
     }
@@ -6465,15 +6623,14 @@ impl LogChunkOwnedView {
     pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
         self.0.into_bytes()
     }
-    /// Step index in the job. Setup output (image pulls, checkout) uses the
-    /// index past the last step.
+    /// Step index in the job. Ignored when `setup` is true.
     ///
     /// Field 1: `step`
     #[must_use]
     pub fn step(&self) -> u32 {
         self.0.reborrow().step
     }
-    /// Byte offset of `data` in the step's log.
+    /// Byte offset of `data` in the log.
     ///
     /// Field 2: `offset`
     #[must_use]
@@ -6486,6 +6643,13 @@ impl LogChunkOwnedView {
     #[must_use]
     pub fn data(&self) -> &'_ [u8] {
         self.0.reborrow().data
+    }
+    /// True for the job's setup log (image pulls, checkout).
+    ///
+    /// Field 4: `setup`
+    #[must_use]
+    pub fn setup(&self) -> bool {
+        self.0.reborrow().setup
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<LogChunkView<'static>>>
