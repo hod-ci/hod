@@ -82,7 +82,7 @@ A step with `cache.inputs` is skipped when a step with the same key already succ
 
 Correctness rests on the inputs being complete: a step that reads a file it doesn't declare can be wrongly skipped. Declare generously. `kiln run --no-cache` runs every step.
 
-Locally, entries are stored in `~/.cache/kiln/steps/<key>/` (`$KILN_CACHE_DIR` overrides), and an entry becomes visible atomically, by renaming it into place. On the server, the same keys will index object storage (ARCHITECTURE.md, Caching).
+Locally, entries are stored in `~/.cache/kiln/steps/<key>/` (`$KILN_CACHE_DIR` overrides), and an entry becomes visible atomically, by renaming it into place. On the server, the same keys will index blob storage, scoped by ref ([runner-protocol.md](runner-protocol.md), section 8).
 
 ## 7. Logs and run state
 
@@ -92,9 +92,22 @@ Run events (job started, step started, log line, step finished, job finished) go
 
 ## 8. Cancellation
 
-The first Ctrl-C cancels: running steps receive the interrupt, no new steps or jobs start, unfinished jobs end as `cancelled`, and containers are removed. A second Ctrl-C exits immediately and may leave containers behind; remove them with `docker rm -f $(docker ps -aq --filter label=dev.kiln.job=true)`.
+The first Ctrl-C (or SIGTERM) cancels: running steps receive the interrupt, no new steps or jobs start, unfinished jobs end as `cancelled`, and containers are removed. A second Ctrl-C exits immediately and may leave containers behind; remove them with `docker rm -f $(docker ps -aq --filter label=dev.kiln.job=true)`.
 
-## 9. Not yet
+## 9. One job at a time: the runner
+
+The runner doesn't run whole pipelines: the server decides which jobs run and in what order, and each runner runs one job at a time with `kiln_engine::run_job` ([ADR-0010](../adr/0010-sync-engine-async-edges.md)). It gets the job's IR snapshot, the event and the results of the jobs it needs, and doesn't re-decide the job's `if:`.
+
+Job outputs and step-cache entries go through the engine's `Storage` trait. Every operation exchanges directories: the engine stages what it stores, and reads what it gets back from a directory the storage provides. `kiln run` uses `LocalStorage`, the layout described in sections 5 and 6.
+
+On a runner, each job runs in its own process, `kiln runner job`:
+
+- The supervisor writes a `JobStart` (the assignment, a checked-out source directory, a work directory) to its stdin, framed as in `proto/kiln/internal/v1/job_process.proto`.
+- The job writes `kiln.v1.JobEvent`s to stdout: steps started and finished, and log chunks with byte offsets per step log and the setup log.
+- Storage operations are requests to the supervisor, which moves the directories to and from blob storage. The job process holds no credentials.
+- `JobDone` is the last message. SIGTERM, or the supervisor closing the pipe, cancels the job as Ctrl-C does.
+
+## 10. Not yet
 
 - `checkout: false`, services, `docker: true`, timeouts, retries and `post:` steps.
 - Step outputs from cached steps of earlier jobs being reused across machines (needs the server's cache index).

@@ -7,13 +7,13 @@ Decisions this builds on: [ADR-0008](../adr/0008-postgres.md) (Postgres), [ADR-0
 Each phase ends with something that runs. After every phase, `kiln run` on Kiln's own pipeline must still pass.
 
 ## Phase 1: Engine ready for the runner (no server)
-- [ ] Engine entry point that runs **one job** from an assignment (IR, event, job name, needed jobs' results and outputs).
-- [ ] Storage trait for step-cache entries and outputs. The local implementation is today's disk store.
-- [ ] `kiln run` rebuilt on the one-job entry point and the storage trait, with its behaviour unchanged.
-- [ ] Supervisor ↔ job pipe protocol: length-prefixed protobuf in an internal proto package (not `kiln.v1`).
-- [ ] `kiln runner job`: runs one job in a child process, sends events over the pipe, and asks the supervisor for cache and blob operations. SIGTERM cancels the job.
+- [x] Engine entry point that runs **one job** from an assignment (IR, event, job name, needed jobs' results and outputs).
+- [x] Storage trait for step-cache entries and outputs. The local implementation is today's disk store.
+- [x] `kiln run` rebuilt on the one-job entry point and the storage trait, with its behaviour unchanged.
+- [x] Supervisor ↔ job pipe protocol: length-prefixed protobuf in an internal proto package (not `kiln.v1`).
+- [x] `kiln runner job`: runs one job in a child process, sends events over the pipe, and asks the supervisor for cache and blob operations. SIGTERM cancels the job.
 
-**Demo:** a test supervisor feeds an assignment from a file and receives the job's events over the pipe.
+**Demo:** a test supervisor sends an assignment and receives the job's events over the pipe. Done 2026-11-19: `crates/kiln/tests/runner_job.rs`.
 
 ## Phase 2: `kiln-store` and an empty `kiln-server`
 - [ ] Design doc `server-state.md`: tables, the state machines they hold (Run, Job, Step, Runner, lease), and the transactions that move them.
@@ -73,6 +73,6 @@ Each phase ends with something that runs. After every phase, `kiln run` on Kiln'
   - [ ] duplicate and late `CompleteJob` and `PushJobEvents` calls;
   - [ ] two runners racing on one cache key;
   - [ ] a fork pull request trying to write the default branch's cache scope.
-- [ ] End-to-end suite run by Kiln's own pipeline. It needs Docker inside a job (`docker: true` in execution.md §9 "Not yet"), so that may move earlier.
+- [ ] End-to-end suite run by Kiln's own pipeline. It needs Docker inside a job (`docker: true` in execution.md §10 "Not yet"), so that may move earlier.
 
 **Done when:** every item above is checked and Kiln's pipeline runs on its own server. Next is milestone 2: the GitHub App, and Kiln building itself on every push.
