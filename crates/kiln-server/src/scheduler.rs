@@ -254,9 +254,9 @@ mod tests {
             status: status.into(),
             reason: String::new(),
             attempt,
-            queued_at_ms: 0,
-            started_at_ms: 0,
-            finished_at_ms: 0,
+            queued_at: None,
+            started_at: None,
+            finished_at: None,
         }
     }
 

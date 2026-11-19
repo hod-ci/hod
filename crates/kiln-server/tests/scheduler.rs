@@ -143,7 +143,7 @@ async fn plans_and_advances_a_run() {
     finish(&store, org, run, "on-failure", "succeeded").await;
     let (r, _) = store.get_run(org, run).await.unwrap().unwrap();
     assert_eq!(r.status, "failed");
-    assert!(r.finished_at_ms > 0 && r.started_at_ms > 0);
+    assert!(r.finished_at.is_some() && r.started_at.is_some());
 }
 
 #[tokio::test]

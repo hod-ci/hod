@@ -72,12 +72,12 @@ pub struct Run {
     pub sha: String,
     /// Full git ref.
     pub git_ref: String,
-    /// When it was created, in Unix milliseconds.
-    pub created_at_ms: i64,
-    /// When its first job was assigned, in Unix milliseconds, or 0.
-    pub started_at_ms: i64,
-    /// When its last job ended, in Unix milliseconds, or 0.
-    pub finished_at_ms: i64,
+    /// When it was created.
+    pub created_at: OffsetDateTime,
+    /// When its first job was assigned.
+    pub started_at: Option<OffsetDateTime>,
+    /// When its last job ended.
+    pub finished_at: Option<OffsetDateTime>,
     /// Whether it was cancelled.
     pub cancelled: bool,
 }
@@ -97,12 +97,12 @@ pub struct Job {
     pub reason: String,
     /// Attempt number.
     pub attempt: i32,
-    /// When it was queued, in Unix milliseconds, or 0.
-    pub queued_at_ms: i64,
-    /// When it started, in Unix milliseconds, or 0.
-    pub started_at_ms: i64,
-    /// When it ended, in Unix milliseconds, or 0.
-    pub finished_at_ms: i64,
+    /// When it was queued.
+    pub queued_at: Option<OffsetDateTime>,
+    /// When it started.
+    pub started_at: Option<OffsetDateTime>,
+    /// When it ended.
+    pub finished_at: Option<OffsetDateTime>,
 }
 
 /// What the scheduler needs of a run it has locked.
@@ -124,10 +124,6 @@ pub const TERMINAL: [&str; 5] = ["succeeded", "failed", "cancelled", "skipped", 
 /// Whether a job status is final.
 pub fn is_terminal(status: &str) -> bool {
     TERMINAL.contains(&status)
-}
-
-fn ms(t: Option<OffsetDateTime>) -> i64 {
-    t.map_or(0, |t| (t.unix_timestamp_nanos() / 1_000_000) as i64)
 }
 
 impl Store {
@@ -199,6 +195,40 @@ impl Store {
         Ok(Some((run, jobs)))
     }
 
+    /// A run and its jobs, by project name and run number.
+    pub async fn get_run_by_number(
+        &self,
+        org: OrgId,
+        project: &str,
+        number: i64,
+    ) -> Result<Option<(Run, Vec<Job>)>> {
+        let id = sqlx::query_scalar!(
+            r#"SELECT r.id FROM runs r
+               JOIN projects p ON p.org_id = r.org_id AND p.id = r.project_id
+               WHERE r.org_id = $1 AND p.name = $2 AND r.number = $3"#,
+            org.0,
+            project,
+            number
+        )
+        .fetch_optional(&self.pool)
+        .await?;
+        match id {
+            Some(id) => self.get_run(org, id).await,
+            None => Ok(None),
+        }
+    }
+
+    /// Whether a project named `name` exists in `org`.
+    pub async fn project_exists(&self, org: OrgId, name: &str) -> Result<bool> {
+        Ok(sqlx::query_scalar!(
+            r#"SELECT EXISTS (SELECT 1 FROM projects WHERE org_id = $1 AND name = $2) AS "e!""#,
+            org.0,
+            name
+        )
+        .fetch_one(&self.pool)
+        .await?)
+    }
+
     /// Up to `limit` runs, newest first, optionally of one project, older
     /// than `before` when it is given.
     pub async fn list_runs(
@@ -248,9 +278,9 @@ impl Store {
                 trigger: r.trigger,
                 sha: r.sha,
                 git_ref: r.r#ref,
-                created_at_ms: ms(Some(r.created_at)),
-                started_at_ms: ms(r.started_at),
-                finished_at_ms: ms(r.finished_at),
+                created_at: r.created_at,
+                started_at: r.started_at,
+                finished_at: r.finished_at,
                 cancelled: r.cancelled_at.is_some(),
             })
             .collect())
@@ -286,9 +316,9 @@ async fn jobs(conn: &mut sqlx::PgConnection, org: OrgId, run: Uuid) -> Result<Ve
             status: r.status,
             reason: r.reason,
             attempt: r.attempt,
-            queued_at_ms: ms(r.queued_at),
-            started_at_ms: ms(r.started_at),
-            finished_at_ms: ms(r.finished_at),
+            queued_at: r.queued_at,
+            started_at: r.started_at,
+            finished_at: r.finished_at,
         })
         .collect())
 }

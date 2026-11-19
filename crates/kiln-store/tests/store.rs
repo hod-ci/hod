@@ -157,6 +157,29 @@ async fn runs_are_numbered_listed_and_org_scoped() {
         .collect();
     assert_eq!(names, [("a", "pending"), ("b", "pending")]);
 
+    let (by_number, _) = store
+        .get_run_by_number(org, "app", 2)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(by_number.id, ids[1]);
+    assert!(
+        store
+            .get_run_by_number(org, "app", 9)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        store
+            .get_run_by_number(other, "app", 2)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(store.project_exists(org, "app").await.unwrap());
+    assert!(!store.project_exists(other, "app").await.unwrap());
+
     let page = store.list_runs(org, None, None, 2).await.unwrap();
     assert_eq!(page.iter().map(|r| r.number).collect::<Vec<_>>(), [3, 2]);
     let next = store
@@ -219,9 +242,9 @@ async fn job_and_run_transitions_stamp_times() {
     tx.commit().await.unwrap();
 
     let (r, jobs) = store.get_run(org, run).await.unwrap().unwrap();
-    assert!(r.cancelled && r.finished_at_ms > 0 && r.started_at_ms == 0);
+    assert!(r.cancelled && r.finished_at.is_some() && r.started_at.is_none());
     assert_eq!(r.status, "cancelled");
     let j = &jobs[0];
-    assert!(j.queued_at_ms > 0 && j.finished_at_ms > 0, "{j:?}");
+    assert!(j.queued_at.is_some() && j.finished_at.is_some(), "{j:?}");
     assert_eq!(j.reason, "the run was cancelled");
 }

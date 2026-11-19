@@ -42,9 +42,9 @@ impl Runs {
                 status: j.status,
                 reason: j.reason,
                 attempt: j.attempt,
-                queued_at_ms: j.queued_at_ms,
-                started_at_ms: j.started_at_ms,
-                finished_at_ms: j.finished_at_ms,
+                queued_at_ms: ms(j.queued_at),
+                started_at_ms: ms(j.started_at),
+                finished_at_ms: ms(j.finished_at),
                 ..Default::default()
             })
             .collect();
@@ -198,9 +198,9 @@ fn to_api(r: kiln_store::Run) -> Run {
         trigger: r.trigger,
         sha: r.sha,
         r#ref: r.git_ref,
-        created_at_ms: r.created_at_ms,
-        started_at_ms: r.started_at_ms,
-        finished_at_ms: r.finished_at_ms,
+        created_at_ms: ms(Some(r.created_at)),
+        started_at_ms: ms(r.started_at),
+        finished_at_ms: ms(r.finished_at),
         repo_url: r.repo_url,
         ..Default::default()
     }
@@ -211,4 +211,8 @@ fn to_api(r: kiln_store::Run) -> Run {
 fn internal(e: impl std::fmt::Display) -> ConnectError {
     tracing::error!(error = %e, "request failed");
     ConnectError::internal("internal error; see the server log")
+}
+
+fn ms(t: Option<time::OffsetDateTime>) -> i64 {
+    t.map_or(0, |t| (t.unix_timestamp_nanos() / 1_000_000) as i64)
 }
