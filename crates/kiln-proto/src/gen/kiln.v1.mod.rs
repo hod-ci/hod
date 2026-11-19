@@ -3,6 +3,7 @@
 include!("kiln.v1.event.rs");
 include!("kiln.v1.pipeline.rs");
 include!("kiln.v1.runner.rs");
+include!("kiln.v1.server.rs");
 #[allow(
     non_camel_case_types,
     dead_code,
@@ -23,6 +24,7 @@ pub mod __buffa {
         include!("kiln.v1.event.__view.rs");
         include!("kiln.v1.pipeline.__view.rs");
         include!("kiln.v1.runner.__view.rs");
+        include!("kiln.v1.server.__view.rs");
         pub mod oneof {
             #[allow(unused_imports)]
             use super::*;
@@ -82,6 +84,8 @@ pub mod __buffa {
         reg.register_json_any(super::__COMMIT_CACHE_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__PREPARE_UPLOAD_REQUEST_JSON_ANY);
         reg.register_json_any(super::__PREPARE_UPLOAD_RESPONSE_JSON_ANY);
+        reg.register_json_any(super::__GET_SERVER_INFO_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__GET_SERVER_INFO_RESPONSE_JSON_ANY);
     }
 }
 #[doc(inline)]
@@ -260,5 +264,13 @@ pub use self::__buffa::view::PrepareUploadRequestOwnedView;
 pub use self::__buffa::view::PrepareUploadResponseView;
 #[doc(inline)]
 pub use self::__buffa::view::PrepareUploadResponseOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::GetServerInfoRequestView;
+#[doc(inline)]
+pub use self::__buffa::view::GetServerInfoRequestOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::GetServerInfoResponseView;
+#[doc(inline)]
+pub use self::__buffa::view::GetServerInfoResponseOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

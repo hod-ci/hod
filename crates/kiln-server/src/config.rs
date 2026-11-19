@@ -1,0 +1,167 @@
+//! Configuration: a TOML file plus environment variables, which win.
+
+use std::net::SocketAddr;
+use std::path::Path;
+
+use serde::Deserialize;
+
+/// Where the quick start lives, for error messages.
+const QUICK_START: &str = "see the quick start in README.md (docker compose up)";
+
+/// The server's configuration.
+#[derive(Debug, Clone)]
+pub struct Config {
+    /// Address to listen on.
+    pub listen: SocketAddr,
+    /// The server's URL as runners and clients reach it, for signed blob
+    /// URLs. No trailing slash.
+    pub public_url: String,
+    /// Postgres URL (ADR-0008).
+    pub database_url: String,
+    /// The admin token: at least 32 characters.
+    pub admin_token: String,
+    /// Blob storage URL (ADR-0009): `file:///path` or `s3://bucket/prefix`.
+    pub storage: String,
+    /// Name of the server's org (ADR-0011).
+    pub org: String,
+}
+
+/// The file's shape. Every field is optional; defaults and the environment
+/// fill the rest.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct File {
+    listen: Option<SocketAddr>,
+    public_url: Option<String>,
+    database_url: Option<String>,
+    admin_token: Option<String>,
+    storage: Option<String>,
+    org: Option<String>,
+}
+
+impl Config {
+    /// Reads `file` (if given), then applies the environment as read by
+    /// `env`: `KILN_LISTEN`, `KILN_PUBLIC_URL`, `DATABASE_URL`,
+    /// `KILN_ADMIN_TOKEN`, `KILN_STORAGE`, `KILN_ORG`.
+    pub fn load(
+        file: Option<&Path>,
+        env: impl Fn(&str) -> Option<String>,
+    ) -> Result<Config, String> {
+        let f: File = match file {
+            Some(path) => {
+                let text = std::fs::read_to_string(path)
+                    .map_err(|e| format!("{}: {e}", path.display()))?;
+                toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?
+            }
+            None => File::default(),
+        };
+        let env = |k: &str| env(k).filter(|v| !v.is_empty());
+
+        let listen = match env("KILN_LISTEN") {
+            Some(v) => v.parse().map_err(|e| format!("KILN_LISTEN={v}: {e}"))?,
+            None => f
+                .listen
+                .unwrap_or_else(|| "0.0.0.0:8080".parse().expect("valid")),
+        };
+        let public_url = env("KILN_PUBLIC_URL")
+            .or(f.public_url)
+            .unwrap_or_else(|| {
+                let host = if listen.ip().is_unspecified() {
+                    "localhost".to_string()
+                } else {
+                    listen.ip().to_string()
+                };
+                format!("http://{host}:{}", listen.port())
+            })
+            .trim_end_matches('/')
+            .to_string();
+        let database_url = env("DATABASE_URL").or(f.database_url).ok_or_else(|| {
+            format!("no database: set DATABASE_URL or database_url (Postgres 16+); {QUICK_START}")
+        })?;
+        let admin_token = env("KILN_ADMIN_TOKEN").or(f.admin_token).ok_or_else(|| {
+            format!("no admin token: set KILN_ADMIN_TOKEN or admin_token; {QUICK_START}")
+        })?;
+        if admin_token.len() < 32 {
+            return Err("the admin token must be at least 32 characters".into());
+        }
+        let storage = env("KILN_STORAGE")
+            .or(f.storage)
+            .unwrap_or_else(|| "file:///var/lib/kiln/blobs".into());
+        let org = env("KILN_ORG")
+            .or(f.org)
+            .unwrap_or_else(|| "default".into());
+        Ok(Config {
+            listen,
+            public_url,
+            database_url,
+            admin_token,
+            storage,
+            org,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn env<'a>(vars: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
+        move |k| {
+            vars.iter()
+                .find(|(n, _)| *n == k)
+                .map(|(_, v)| v.to_string())
+        }
+    }
+
+    const TOKEN: &str = "0123456789abcdef0123456789abcdef";
+
+    #[test]
+    fn defaults_and_environment() {
+        let c = Config::load(
+            None,
+            env(&[
+                ("DATABASE_URL", "postgres://db"),
+                ("KILN_ADMIN_TOKEN", TOKEN),
+            ]),
+        )
+        .unwrap();
+        assert_eq!(c.listen.to_string(), "0.0.0.0:8080");
+        assert_eq!(c.public_url, "http://localhost:8080");
+        assert_eq!(c.storage, "file:///var/lib/kiln/blobs");
+        assert_eq!(c.org, "default");
+    }
+
+    #[test]
+    fn environment_wins_over_the_file() {
+        let dir = std::env::temp_dir().join(format!("kiln-config-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("kiln-server.toml");
+        std::fs::write(
+            &file,
+            format!("database_url = \"postgres://file\"\nadmin_token = \"{TOKEN}\"\norg = \"acme\"\npublic_url = \"https://ci.example.com/\"\n"),
+        )
+        .unwrap();
+        let c = Config::load(Some(&file), env(&[("DATABASE_URL", "postgres://env")])).unwrap();
+        assert_eq!(c.database_url, "postgres://env");
+        assert_eq!(c.org, "acme");
+        assert_eq!(c.public_url, "https://ci.example.com");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn missing_or_weak_secrets_are_errors() {
+        let e = Config::load(None, env(&[("KILN_ADMIN_TOKEN", TOKEN)])).unwrap_err();
+        assert!(
+            e.contains("DATABASE_URL") && e.contains("docker compose"),
+            "{e}"
+        );
+        let e = Config::load(None, env(&[("DATABASE_URL", "postgres://db")])).unwrap_err();
+        assert!(e.contains("KILN_ADMIN_TOKEN"), "{e}");
+        let e = Config::load(
+            None,
+            env(&[("DATABASE_URL", "x"), ("KILN_ADMIN_TOKEN", "short")]),
+        )
+        .unwrap_err();
+        assert!(e.contains("32 characters"), "{e}");
+    }
+}

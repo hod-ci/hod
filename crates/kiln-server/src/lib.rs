@@ -1,0 +1,102 @@
+//! The Kiln server (ARCHITECTURE.md, kiln-server): for now it starts, owns
+//! its org, answers health checks and `ServerService`, and serves blobs
+//! (docs/design/walking-skeleton.md, phase 2).
+
+use std::future::Future;
+use std::sync::Arc;
+
+use axum::Router;
+use axum::extract::State;
+use axum::http::{Request, StatusCode};
+use axum::routing::get;
+use kiln_store::{OrgId, Store};
+use tokio::net::TcpListener;
+use tower_http::trace::TraceLayer;
+
+pub mod auth;
+pub mod config;
+mod service;
+
+pub use config::Config;
+
+/// Kiln's version, from KILN_VERSION at build time.
+pub const VERSION: &str = match option_env!("KILN_VERSION") {
+    Some(v) => v,
+    None => env!("CARGO_PKG_VERSION"),
+};
+
+/// What every request handler shares.
+pub struct App {
+    /// The database.
+    pub store: Store,
+    /// The server's org.
+    pub org: OrgId,
+    /// The org's name.
+    pub org_name: String,
+    /// Admin token check.
+    pub admin: auth::AdminAuth,
+}
+
+impl App {
+    /// Connects to the database in `config`, then starts as [`App::new`].
+    pub async fn start(config: &Config) -> Result<App, Error> {
+        let store = Store::connect(&config.database_url)
+            .await
+            .map_err(|e| format!("connecting to Postgres: {e}"))?;
+        App::new(store, config).await
+    }
+
+    /// Migrates the database and ensures the org.
+    pub async fn new(store: Store, config: &Config) -> Result<App, Error> {
+        store.migrate().await?;
+        let org = store.ensure_org(&config.org).await?;
+        tracing::info!(org = %config.org, org_id = %org, "org ready");
+        Ok(App {
+            store,
+            org,
+            org_name: config.org.clone(),
+            admin: auth::AdminAuth::new(&config.admin_token),
+        })
+    }
+}
+
+/// A startup error.
+pub type Error = Box<dyn std::error::Error + Send + Sync>;
+
+/// The HTTP routes: health checks, then Connect services for everything else.
+pub fn router(app: Arc<App>) -> Router {
+    let connect = connectrpc::Router::new().add_service(Arc::new(service::Server(app.clone())));
+    Router::new()
+        .route("/healthz", get(|| async { "ok" }))
+        .route("/readyz", get(ready))
+        .with_state(app)
+        .fallback_service(connect.into_axum_service())
+        // Only the method and path are logged: query strings carry blob URL
+        // signatures, and headers carry tokens.
+        .layer(TraceLayer::new_for_http().make_span_with(|req: &Request<_>| {
+            tracing::info_span!("request", method = %req.method(), path = %req.uri().path())
+        }))
+}
+
+async fn ready(State(app): State<Arc<App>>) -> (StatusCode, &'static str) {
+    match app.store.ping().await {
+        Ok(()) => (StatusCode::OK, "ok"),
+        Err(e) => {
+            tracing::warn!(error = %e, "database not ready");
+            (StatusCode::SERVICE_UNAVAILABLE, "database unavailable")
+        }
+    }
+}
+
+/// Serves `app` on `listener` until `shutdown` completes, then finishes the
+/// requests in flight.
+pub async fn serve(
+    app: Arc<App>,
+    listener: TcpListener,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+) -> std::io::Result<()> {
+    tracing::info!(addr = %listener.local_addr()?, version = VERSION, "kiln-server listening");
+    axum::serve(listener, router(app))
+        .with_graceful_shutdown(shutdown)
+        .await
+}

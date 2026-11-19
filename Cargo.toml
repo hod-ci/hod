@@ -16,21 +16,35 @@ kiln = { path = "crates/kiln" }
 kiln-executor = { path = "crates/kiln-executor" }
 kiln-engine = { path = "crates/kiln-engine" }
 kiln-store = { path = "crates/kiln-store" }
+kiln-server = { path = "crates/kiln-server" }
+axum = "0.8.9"
 base64 = "0.23.1"
+bytes = "1.12"
 buffa = { version = "0.9.2", features = ["json"] }
 cel = "0.16.0"
 clap = { version = "4", features = ["derive"] }
 connectrpc = "0.9.1"
 # termination: SIGTERM and SIGHUP too, for `kiln runner job` (ADR-0010).
 ctrlc = { version = "=3.5.2", features = ["termination"] }
+futures-util = "0.3.34"
 getrandom = "0.3"
 globset = "0.4.21"
+hex = "0.4.3"
+hmac = "0.13.0"
+object_store = { version = "0.14.2", features = ["aws"] }
 prost-reflect = "0.16.5"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11.1"
+subtle = "2.6.1"
 sqlx = { version = "0.9.1", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls", "macros", "migrate", "uuid", "time"] }
 tokio = { version = "1.54", features = ["macros", "rt-multi-thread", "signal", "net", "time", "fs"] }
+toml = "1.2.1"
+tower-http = { version = "0.7.1", features = ["trace"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
+url = "2"
 uuid = { version = "1", features = ["v7"] }
 wasmtime = { version = "50.0.2", default-features = false, features = ["cranelift", "runtime", "std", "parallel-compilation"] }
 wasmtime-wasi = "50.0.2"

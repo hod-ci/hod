@@ -1,0 +1,20 @@
+syntax = "proto3";
+
+package kiln.v1;
+
+// ServerService describes the server itself. It needs the admin token.
+service ServerService {
+  // GetServerInfo returns the server's version and org.
+  rpc GetServerInfo(GetServerInfoRequest) returns (GetServerInfoResponse);
+}
+
+// GetServerInfoRequest is empty.
+message GetServerInfoRequest {}
+
+// GetServerInfoResponse describes the server.
+message GetServerInfoResponse {
+  // Kiln version of the server.
+  string version = 1;
+  // Name of the server's org.
+  string org = 2;
+}
