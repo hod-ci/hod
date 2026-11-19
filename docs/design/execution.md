@@ -99,4 +99,5 @@ The first Ctrl-C cancels: running steps receive the interrupt, no new steps or j
 - `checkout: false`, services, `docker: true`, timeouts, retries and `post:` steps.
 - Step outputs from cached steps of earlier jobs being reused across machines (needs the server's cache index).
 - Resource limits on containers.
+- Dependency caches kept between runs (Cargo registry, Go module cache): steps without a step-cache hit download their dependencies every run. Kiln's own pipeline spends most of `protos`, `lint` and `build` on this.
 - Secrets.
