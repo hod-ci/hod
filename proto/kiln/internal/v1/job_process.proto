@@ -30,6 +30,10 @@ message JobStart {
   string source_dir = 2;
   // A directory for the job's workspace, logs and staged files.
   string work_dir = 3;
+  // Docker network for the job's containers (`docker run --network`), such
+  // as `host` where the default bridge network has no outside access. Empty
+  // for Docker's default.
+  string network = 4;
 }
 
 // StorageReply answers one StorageRequest.

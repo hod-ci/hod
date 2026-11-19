@@ -13,6 +13,7 @@ buffa_version := "0.9.2"
 connect_version := "0.9.0"
 sqlx_version := "0.9.1"
 nextest_version := "0.9.152"
+insta_version := "1.49.0"
 
 # The dev database started by `just db` (ADR-0008). With KILN_DOCKER_NETWORK=host
 # it uses the host network, for machines where Docker's bridge network fails.
@@ -28,6 +29,7 @@ tools:
     cargo install --quiet --locked --root tools/rust connectrpc-codegen@{{connect_version}}
     cargo install --quiet --locked --root tools/rust sqlx-cli@{{sqlx_version}} --no-default-features --features postgres,rustls
     cargo install --quiet --locked --root tools/rust --target-dir target/tools cargo-nextest@{{nextest_version}}
+    cargo install --quiet --locked --root tools/rust --target-dir target/tools cargo-insta@{{insta_version}}
 
 # Generate Rust code and the descriptor image from proto/ into crates/kiln-proto
 gen: tools
@@ -116,6 +118,12 @@ breaking against="master":
 test *args: tools
     KILN_REQUIRE_DOCKER=1 KILN_REQUIRE_DB=1 PATH="$PWD/tools/rust/bin:$PATH" cargo nextest run --workspace {{args}}
     KILN_REQUIRE_DOCKER=1 KILN_REQUIRE_DB=1 cargo test --workspace --doc
+
+# Run the tests, then review changed snapshots one by one (cargo-insta).
+# Accept a change only when it is intended (docs/design/testing.md, section 2).
+snapshots: tools
+    KILN_REQUIRE_DOCKER=1 KILN_REQUIRE_DB=1 PATH="$PWD/tools/rust/bin:$PATH" cargo insta test --workspace --test-runner nextest || true
+    PATH="$PWD/tools/rust/bin:$PATH" cargo insta review
 
 # Build everything
 build:

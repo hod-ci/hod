@@ -414,6 +414,12 @@ pub struct JobStartView<'a> {
     ///
     /// Field 3: `work_dir`
     pub work_dir: &'a str,
+    /// Docker network for the job's containers (`docker run --network`), such
+    /// as `host` where the default bridge network has no outside access. Empty
+    /// for Docker's default.
+    ///
+    /// Field 4: `network`
+    pub network: &'a str,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for JobStartView<'a> {
@@ -481,6 +487,13 @@ impl<'a> ::buffa::MessageView<'a> for JobStartView<'a> {
                 )?;
                 view.work_dir = ::buffa::types::borrow_str(&mut cur)?;
             }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.network = ::buffa::types::borrow_str(&mut cur)?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
                 let span_len = before_tag.len() - cur.len();
@@ -514,6 +527,7 @@ impl<'a> ::buffa::MessageView<'a> for JobStartView<'a> {
             },
             source_dir: self.source_dir.to_string(),
             work_dir: self.work_dir.to_string(),
+            network: self.network.to_string(),
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -539,6 +553,9 @@ impl<'a> ::buffa::ViewEncode<'a> for JobStartView<'a> {
         if !self.work_dir.is_empty() {
             size += 1u64 + ::buffa::types::string_encoded_len(&self.work_dir) as u64;
         }
+        if !self.network.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.network) as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -563,6 +580,9 @@ impl<'a> ::buffa::ViewEncode<'a> for JobStartView<'a> {
         }
         if !self.work_dir.is_empty() {
             ::buffa::types::put_string_field(3u32, &self.work_dir, buf);
+        }
+        if !self.network.is_empty() {
+            ::buffa::types::put_string_field(4u32, &self.network, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -595,6 +615,9 @@ impl<'__a> ::serde::Serialize for JobStartView<'__a> {
         }
         if !::buffa::json_helpers::skip_if::is_empty_str(self.work_dir) {
             __map.serialize_entry("workDir", self.work_dir)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.network) {
+            __map.serialize_entry("network", self.network)?;
         }
         __map.end()
     }
@@ -710,6 +733,15 @@ impl JobStartOwnedView {
     #[must_use]
     pub fn work_dir(&self) -> &'_ str {
         self.0.reborrow().work_dir
+    }
+    /// Docker network for the job's containers (`docker run --network`), such
+    /// as `host` where the default bridge network has no outside access. Empty
+    /// for Docker's default.
+    ///
+    /// Field 4: `network`
+    #[must_use]
+    pub fn network(&self) -> &'_ str {
+        self.0.reborrow().network
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<JobStartView<'static>>>

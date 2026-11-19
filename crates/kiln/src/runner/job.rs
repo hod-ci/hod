@@ -37,7 +37,7 @@ pub(crate) fn run() -> Result<ExitCode> {
     let out = Arc::new(Pipe::new(io::stdout()));
 
     let cancel = Arc::new(AtomicBool::new(false));
-    let docker = Docker::new();
+    let docker = Docker::new().with_network(Some(start.network.clone()));
     crate::cancel::on_interrupt(cancel.clone(), docker.clone(), false)?;
     {
         // Replies arrive on stdin. When the supervisor goes away, the job

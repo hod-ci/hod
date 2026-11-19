@@ -1,14 +1,20 @@
 //! Commands that talk to a Kiln server's REST API (docs/design/rest-api.md):
-//! `kiln trigger`. They need the server's URL (`--server` or `KILN_SERVER`)
-//! and the admin token (`KILN_TOKEN`; never a flag, so it doesn't show up in
-//! `ps`).
+//! `kiln trigger`, `kiln runs`, `kiln logs` and `kiln cancel`. They need the
+//! server's URL (`--server` or `KILN_SERVER`) and the admin token
+//! (`KILN_TOKEN`; never a flag, so it doesn't show up in `ps`).
 
+use std::collections::HashMap;
+use std::io::Write;
 use std::process::ExitCode;
 use std::time::Duration;
 
 use clap::Args;
-use kiln_api::{PREFIX, Problem, Run, ServerInfo, TriggerRun};
+use kiln_api::{
+    JobStatus, LOG_COMPLETE, LOG_NEXT_OFFSET, PREFIX, Problem, Run, RunPage, RunStatus, ServerInfo,
+    TriggerRun,
+};
 use reqwest::blocking::{Client, RequestBuilder, Response};
+use time::OffsetDateTime;
 
 use crate::Result;
 
@@ -51,6 +57,265 @@ pub(crate) fn trigger(args: TriggerArgs) -> Result<ExitCode> {
     }))?;
     print!("{}", show_run(&run));
     Ok(ExitCode::SUCCESS)
+}
+
+/// `kiln runs`.
+#[derive(Args)]
+pub(crate) struct RunsArgs {
+    #[command(flatten)]
+    server: ServerArgs,
+    /// Only this project's runs
+    #[arg(long)]
+    project: Option<String>,
+    /// How many runs to show, newest first
+    #[arg(long, default_value_t = 20)]
+    limit: u32,
+}
+
+/// Lists recent runs.
+pub(crate) fn runs(args: RunsArgs) -> Result<ExitCode> {
+    let api = Api::new(&args.server)?;
+    let org = api.org(&args.server)?;
+    let path = match &args.project {
+        Some(p) => format!("/orgs/{org}/projects/{p}/runs?limit={}", args.limit),
+        None => format!("/orgs/{org}/runs?limit={}", args.limit),
+    };
+    let page: RunPage = api.send(api.get(&path))?;
+    print!("{}", show_runs(&page.runs, OffsetDateTime::now_utc()));
+    Ok(ExitCode::SUCCESS)
+}
+
+/// A run named on the command line: `<project>#<number>`.
+#[derive(Args)]
+pub(crate) struct RunArg {
+    #[command(flatten)]
+    server: ServerArgs,
+    /// The run, as <project>#<number>, for example kiln#12
+    #[arg(value_name = "PROJECT#NUMBER", value_parser = parse_run)]
+    run: (String, i64),
+}
+
+fn parse_run(s: &str) -> std::result::Result<(String, i64), String> {
+    let (project, number) = s
+        .rsplit_once('#')
+        .ok_or_else(|| format!("{s:?}: want <project>#<number>, for example kiln#12"))?;
+    let number = number
+        .parse()
+        .map_err(|_| format!("{s:?}: {number:?} is not a run number"))?;
+    if !kiln_api::is_valid_name(project) {
+        return Err(format!("{s:?}: {project:?} is not a project name"));
+    }
+    Ok((project.to_string(), number))
+}
+
+/// `kiln logs`.
+#[derive(Args)]
+pub(crate) struct LogsArgs {
+    #[command(flatten)]
+    run: RunArg,
+    /// Only this job's log
+    #[arg(long)]
+    job: Option<String>,
+    /// Keep following until the run ends
+    #[arg(short, long)]
+    follow: bool,
+}
+
+/// Prints a run's job logs, each line prefixed with its job; with
+/// `--follow`, polls until the run has ended and every log is complete.
+/// Exits non-zero when a followed run didn't succeed.
+pub(crate) fn logs(args: LogsArgs) -> Result<ExitCode> {
+    let api = Api::new(&args.run.server)?;
+    let org = api.org(&args.run.server)?;
+    let (project, number) = &args.run.run;
+    let run_path = format!("/orgs/{org}/projects/{project}/runs/{number}");
+    let mut follow = Follow::default();
+    let mut out = std::io::stdout().lock();
+    loop {
+        let run: Run = api.send(api.get(&run_path))?;
+        if let Some(j) = &args.job
+            && !run.jobs.iter().any(|x| &x.name == j)
+        {
+            return Err(format!("run {project}#{number} has no job {j:?}").into());
+        }
+        let width = run.jobs.iter().map(|j| j.name.len()).max().unwrap_or(0);
+        let mut all_complete = true;
+        for job in &run.jobs {
+            if args.job.as_ref().is_some_and(|j| j != &job.name) {
+                continue;
+            }
+            if matches!(job.status, JobStatus::Pending | JobStatus::Queued) {
+                all_complete = false;
+                continue;
+            }
+            let log = follow.jobs.entry(job.name.clone()).or_default();
+            if log.attempt != job.attempt {
+                *log = JobLog {
+                    attempt: job.attempt,
+                    ..Default::default()
+                };
+                if job.attempt > 1 {
+                    let line = format!("--- attempt {} ---\n", job.attempt);
+                    out.write_all(prefix(&job.name, width, &line, &mut String::new()).as_bytes())?;
+                }
+            }
+            if log.complete {
+                continue;
+            }
+            let resp = api
+                .get(&format!(
+                    "{run_path}/jobs/{}/log?offset={}",
+                    job.name, log.offset
+                ))
+                .send()
+                .map_err(|e| format!("{}: {e}", api.base))?;
+            if !resp.status().is_success() {
+                return Err(error(resp).into());
+            }
+            let header = |name: &str| {
+                resp.headers()
+                    .get(name)
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::to_string)
+            };
+            let next = header(LOG_NEXT_OFFSET).and_then(|v| v.parse().ok());
+            let complete = header(LOG_COMPLETE).as_deref() == Some("true");
+            let body = resp.bytes()?;
+            let text = String::from_utf8_lossy(&body);
+            out.write_all(prefix(&job.name, width, &text, &mut log.partial).as_bytes())?;
+            log.offset = next.unwrap_or(log.offset + body.len() as u64);
+            if complete {
+                log.complete = true;
+                if !log.partial.is_empty() {
+                    let rest = std::mem::take(&mut log.partial) + "\n";
+                    out.write_all(prefix(&job.name, width, &rest, &mut String::new()).as_bytes())?;
+                }
+            } else {
+                all_complete = false;
+            }
+        }
+        out.flush()?;
+        let ended = matches!(
+            run.status,
+            RunStatus::Succeeded | RunStatus::Failed | RunStatus::Cancelled
+        );
+        if !args.follow {
+            return Ok(ExitCode::SUCCESS);
+        }
+        if ended && all_complete {
+            eprintln!("run {project}#{number} {}", run.status);
+            return Ok(if run.status == RunStatus::Succeeded {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            });
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
+/// What `kiln logs` has printed of each job's log.
+#[derive(Default)]
+struct Follow {
+    jobs: HashMap<String, JobLog>,
+}
+
+#[derive(Default)]
+struct JobLog {
+    attempt: i32,
+    offset: u64,
+    /// The start of a line whose end hasn't arrived yet.
+    partial: String,
+    complete: bool,
+}
+
+/// Complete lines of `text`, after what is left in `partial`, each prefixed
+/// with the job's name padded to `width`. An unfinished last line stays in
+/// `partial`.
+fn prefix(job: &str, width: usize, text: &str, partial: &mut String) -> String {
+    partial.push_str(text);
+    let mut out = String::new();
+    while let Some(end) = partial.find('\n') {
+        let line: String = partial.drain(..=end).collect();
+        out.push_str(&format!("{job:width$} | {line}"));
+    }
+    out
+}
+
+/// `kiln cancel`.
+pub(crate) fn cancel(args: RunArg) -> Result<ExitCode> {
+    let api = Api::new(&args.server)?;
+    let org = api.org(&args.server)?;
+    let (project, number) = &args.run;
+    let run: Run = api.send(api.post(&format!(
+        "/orgs/{org}/projects/{project}/runs/{number}/cancel"
+    )))?;
+    print!("{}", show_run(&run));
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Runs as a table, for people. `now` is for the ages.
+fn show_runs(runs: &[Run], now: OffsetDateTime) -> String {
+    if runs.is_empty() {
+        return "no runs\n".into();
+    }
+    let rows: Vec<[String; 6]> = runs
+        .iter()
+        .map(|r| {
+            let git_ref = r
+                .git_ref
+                .strip_prefix("refs/heads/")
+                .or_else(|| r.git_ref.strip_prefix("refs/tags/"))
+                .unwrap_or(&r.git_ref);
+            let took = match (r.started_at, r.finished_at) {
+                (Some(s), Some(f)) => duration(f - s),
+                (Some(s), None) => format!("{}…", duration(now - s)),
+                _ => "-".into(),
+            };
+            [
+                format!("{}#{}", r.project, r.number),
+                r.status.to_string(),
+                git_ref.to_string(),
+                r.sha[..r.sha.len().min(12)].to_string(),
+                format!("{} ago", duration(now - r.created_at)),
+                took,
+            ]
+        })
+        .collect();
+    let head = ["RUN", "STATUS", "REF", "COMMIT", "CREATED", "TOOK"];
+    let mut widths = head.map(str::len);
+    for row in &rows {
+        for (w, c) in widths.iter_mut().zip(row) {
+            *w = (*w).max(c.chars().count());
+        }
+    }
+    let line = |cells: &[&str]| {
+        let mut s = String::new();
+        for (i, (c, w)) in cells.iter().zip(widths).enumerate() {
+            if i + 1 == cells.len() {
+                s.push_str(c);
+            } else {
+                s.push_str(&format!("{c:w$}  "));
+            }
+        }
+        s.trim_end().to_string() + "\n"
+    };
+    let mut out = line(&head);
+    for row in &rows {
+        out.push_str(&line(&row.each_ref().map(String::as_str)));
+    }
+    out
+}
+
+/// A duration, short: 42s, 3m12s, 2h05m, 4d.
+fn duration(d: time::Duration) -> String {
+    let s = d.whole_seconds().max(0);
+    match s {
+        0..60 => format!("{s}s"),
+        60..3600 => format!("{}m{:02}s", s / 60, s % 60),
+        3600..86400 => format!("{}h{:02}m", s / 3600, s % 3600 / 60),
+        _ => format!("{}d", s / 86400),
+    }
 }
 
 /// A run and its jobs, for people.
@@ -181,6 +446,81 @@ mod tests {
         assert_eq!(
             show_run(&run),
             "run app #7 queued: refs/heads/main at 0123456789ab (manual)\n  id 0193\n  build  queued\n  docs   skipped   if: false is false\n"
+        );
+    }
+
+    fn run(project: &str, number: i64, status: RunStatus, age: i64, took: Option<i64>) -> Run {
+        let now = OffsetDateTime::UNIX_EPOCH + time::Duration::days(1);
+        let created = now - time::Duration::seconds(age);
+        Run {
+            id: String::new(),
+            org: "default".into(),
+            project: project.into(),
+            number,
+            repo_url: String::new(),
+            status,
+            trigger: "manual".into(),
+            sha: "0123456789abcdef0123456789abcdef01234567".into(),
+            git_ref: "refs/heads/main".into(),
+            created_at: created,
+            started_at: took.map(|_| created + time::Duration::seconds(2)),
+            finished_at: took
+                .filter(|t| *t >= 0)
+                .map(|t| created + time::Duration::seconds(2 + t)),
+            jobs: vec![],
+        }
+    }
+
+    // Snapshots record today's output, not a promise (docs/design/testing.md,
+    // section 2): when a change to it is intended, accept the new snapshot.
+    #[test]
+    fn runs_table() {
+        let now = OffsetDateTime::UNIX_EPOCH + time::Duration::days(1);
+        let runs = [
+            run("kiln", 12, RunStatus::Running, 75, Some(-1)),
+            run("kiln", 11, RunStatus::Succeeded, 7300, Some(312)),
+            run("web-app", 3, RunStatus::Queued, 5, None),
+        ];
+        insta::assert_snapshot!(show_runs(&runs, now), @"
+        RUN        STATUS     REF   COMMIT        CREATED    TOOK
+        kiln#12    running    main  0123456789ab  1m15s ago  1m13s…
+        kiln#11    succeeded  main  0123456789ab  2h01m ago  5m12s
+        web-app#3  queued     main  0123456789ab  5s ago     -
+        ");
+        assert_eq!(show_runs(&[], now), "no runs\n");
+    }
+
+    #[test]
+    fn log_lines_get_their_job() {
+        let mut partial = String::new();
+        let mut out = prefix("build", 8, "compiling\nlinking", &mut partial);
+        assert_eq!(partial, "linking", "half a line waits for the rest");
+        out += &prefix("build", 8, " done\n", &mut partial);
+        out += &prefix("test", 8, "ok\n\n", &mut String::new());
+        insta::assert_snapshot!(out, @"
+        build    | compiling
+        build    | linking done
+        test     | ok
+        test     |
+        ");
+    }
+
+    #[test]
+    fn run_names() {
+        assert_eq!(parse_run("kiln#12"), Ok(("kiln".into(), 12)));
+        assert_eq!(
+            parse_run("a#b#3"),
+            Err("\"a#b#3\": \"a#b\" is not a project name".into())
+        );
+        assert!(
+            parse_run("kiln")
+                .unwrap_err()
+                .contains("<project>#<number>")
+        );
+        assert!(
+            parse_run("kiln#x")
+                .unwrap_err()
+                .contains("not a run number")
         );
     }
 }

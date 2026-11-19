@@ -1,0 +1,532 @@
+//! One job on the runner (runner-protocol.md, sections 4–9): check out its
+//! source, start `kiln runner job` in its own process, pass its events to
+//! the server in batches, carry out its storage requests, then complete it.
+//!
+//! The supervisor can tell a task to stop its job in two ways:
+//! - [`Control::Cancel`]: the server cancelled it; the job is stopped like
+//!   Ctrl-C (SIGTERM, SIGKILL after the grace period) and completed as
+//!   cancelled;
+//! - [`Control::Abandon`]: the runner lost its lease, or is shutting down
+//!   hard; the job is stopped and never completed, and the server decides
+//!   what happens to it (it is requeued when the lease expires).
+
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::Arc;
+use std::time::Duration;
+
+use buffa::{Message, MessageField};
+use connectrpc::ErrorCode;
+use connectrpc::client::CallOptions;
+use kiln_pipeline::ir;
+use kiln_proto::kiln::internal::v1 as pipe;
+use pipe::__buffa::oneof::{job_message, storage_reply, storage_request, supervisor_message};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+use tokio::sync::{mpsc, watch};
+
+use super::supervisor::Shared;
+use super::{archive, source};
+
+/// Events are sent at least this often while a job runs.
+const FLUSH_EVERY: Duration = Duration::from_millis(500);
+/// ... or as soon as this many bytes of events are waiting.
+const FLUSH_BYTES: usize = 64 << 10;
+/// Pipe messages larger than this are refused.
+const MAX_MESSAGE: usize = 64 << 20;
+/// How long to keep retrying a call that fails for a reason other than the
+/// lease, such as the server restarting.
+const RETRY_FOR: Duration = Duration::from_secs(120);
+
+/// What the supervisor wants a job's task to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Control {
+    /// Keep going.
+    Run,
+    /// The server cancelled the job: stop it and complete it as cancelled.
+    Cancel,
+    /// Stop the job and don't complete it.
+    Abandon,
+}
+
+/// Runs one assigned job to its end. Never fails: problems end the job as
+/// failed, or abandon it when its lease is gone.
+pub(crate) async fn run(
+    shared: Arc<Shared>,
+    a: ir::JobAssignment,
+    control: watch::Receiver<Control>,
+) {
+    let job = a.job_id.clone();
+    let dir = shared.work_dir.join(format!("{job}-{}", a.attempt));
+    let mut t = Task {
+        shared,
+        a,
+        dir,
+        events: Vec::new(),
+        event_bytes: 0,
+        outputs: Vec::new(),
+        control,
+        cancelled: false,
+        abandoned: false,
+    };
+    t.run().await;
+    let _ = tokio::fs::remove_dir_all(&t.dir).await;
+}
+
+struct Task {
+    shared: Arc<Shared>,
+    a: ir::JobAssignment,
+    dir: PathBuf,
+    /// Events not yet accepted by the server, in order.
+    events: Vec<ir::JobEvent>,
+    event_bytes: usize,
+    /// Output archives uploaded, for `CompleteJob`.
+    outputs: Vec<ir::Blob>,
+    control: watch::Receiver<Control>,
+    /// The server asked to cancel the job.
+    cancelled: bool,
+    /// The job is abandoned: it must not be completed.
+    abandoned: bool,
+}
+
+/// What a storage request asked for, answered.
+type Reply = Result<Option<PathBuf>, String>;
+
+impl Task {
+    async fn run(&mut self) {
+        let name = format!("{} (attempt {})", self.a.job_name, self.a.attempt);
+        eprintln!("kiln runner: running {name}");
+        let src = self.dir.join("src");
+        let source = self.a.source.as_option().cloned().unwrap_or_default();
+        if let Err(e) = source::checkout(
+            &source.clone_url,
+            &source.sha,
+            &src,
+            &self.shared.git_protocols,
+        )
+        .await
+        {
+            // Nothing ran: the setup log says why.
+            let msg = format!("kiln: checking out {}: {e}\n", source.clone_url);
+            self.events.push(ir::JobEvent {
+                seq: 1,
+                time_ms: now_ms(),
+                event: Some(
+                    ir::LogChunk {
+                        setup: true,
+                        data: msg.into_bytes(),
+                        ..Default::default()
+                    }
+                    .into(),
+                ),
+                ..Default::default()
+            });
+            self.flush_all().await;
+            self.complete("failure", &format!("checkout failed: {e}"), 1)
+                .await;
+            return;
+        }
+
+        let (result, reason, last_seq) = match self.supervise(&src).await {
+            Ok(done) => (done.result, done.reason, done.last_seq),
+            Err(e) if self.cancelled => ("cancelled".into(), e, self.last_seq()),
+            Err(e) => ("failure".into(), e, self.last_seq()),
+        };
+        self.flush_all().await;
+        if self.abandoned {
+            eprintln!("kiln runner: stopped {name} without completing it");
+            return;
+        }
+        self.complete(&result, &reason, last_seq).await;
+        eprintln!("kiln runner: {name} ended: {result}");
+    }
+
+    fn last_seq(&self) -> u64 {
+        self.events.last().map_or(0, |e| e.seq)
+    }
+
+    /// Runs the job process until it reports `JobDone`.
+    async fn supervise(&mut self, src: &Path) -> Result<pipe::JobDone, String> {
+        let work = self.dir.join("job");
+        tokio::fs::create_dir_all(&work)
+            .await
+            .map_err(|e| format!("{}: {e}", work.display()))?;
+        let mut child = Command::new(&self.shared.exe)
+            .args(["runner", "job"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(|e| format!("starting the job process: {e}"))?;
+        let mut stdin = child.stdin.take().ok_or("no stdin")?;
+        let stdout = child.stdout.take().ok_or("no stdout")?;
+
+        let mut assignment = self.a.clone();
+        if assignment.default_image.is_empty() {
+            assignment.default_image = self.shared.default_image.clone();
+        }
+        let start = pipe::SupervisorMessage {
+            message: Some(
+                pipe::JobStart {
+                    assignment: MessageField::some(assignment),
+                    source_dir: src.to_string_lossy().into_owned(),
+                    work_dir: work.to_string_lossy().into_owned(),
+                    network: self.shared.network.clone(),
+                    ..Default::default()
+                }
+                .into(),
+            ),
+            ..Default::default()
+        };
+        write_frame(&mut stdin, &start)
+            .await
+            .map_err(|e| format!("starting the job: {e}"))?;
+
+        // Read the pipe in its own task: reading a frame isn't safe to
+        // interrupt, and the loop below waits on several things at once.
+        let (tx, mut rx) = mpsc::channel(256);
+        tokio::spawn(read_messages(stdout, tx));
+
+        let grace = Duration::from_millis(u64::from(self.a.cancel_grace_ms.max(1000)));
+        let mut flush = tokio::time::interval(FLUSH_EVERY);
+        let mut kill_at: Option<tokio::time::Instant> = None;
+        loop {
+            let kill = async {
+                match kill_at {
+                    Some(t) => tokio::time::sleep_until(t).await,
+                    None => std::future::pending().await,
+                }
+            };
+            tokio::select! {
+                msg = rx.recv() => match msg {
+                    Some(Ok(job_message::Message::Event(e))) => {
+                        self.event_bytes += e.encoded_len() as usize;
+                        self.events.push(*e);
+                        if self.event_bytes >= FLUSH_BYTES {
+                            self.flush().await;
+                        }
+                    }
+                    Some(Ok(job_message::Message::Request(r))) => {
+                        let reply = self.storage(*r).await;
+                        write_frame(&mut stdin, &reply)
+                            .await
+                            .map_err(|e| format!("answering the job: {e}"))?;
+                    }
+                    Some(Ok(job_message::Message::Done(done))) => {
+                        let _ = child.wait().await;
+                        return Ok(*done);
+                    }
+                    Some(Err(e)) => return Err(e),
+                    None => {
+                        let status = child.wait().await.map_err(|e| e.to_string())?;
+                        return Err(format!("the job process ended without a result ({status})"));
+                    }
+                },
+                _ = flush.tick() => self.flush().await,
+                Ok(()) = self.control.changed() => {
+                    let c = *self.control.borrow();
+                    if c != Control::Run && kill_at.is_none() {
+                        self.cancelled |= c == Control::Cancel;
+                        self.abandoned |= c == Control::Abandon;
+                        terminate(&child);
+                        kill_at = Some(tokio::time::Instant::now() + grace);
+                    }
+                }
+                () = kill => {
+                    let _ = child.start_kill();
+                    kill_at = None;
+                }
+            }
+            // The server's reply to a batch can cancel the job too.
+            if (self.cancelled || self.abandoned) && kill_at.is_none() && child.id().is_some() {
+                terminate(&child);
+                kill_at = Some(tokio::time::Instant::now() + grace);
+            }
+        }
+    }
+
+    /// Sends waiting events. A failure other than a stale lease leaves them
+    /// to be sent again with the same sequence numbers.
+    async fn flush(&mut self) {
+        if self.events.is_empty() || self.abandoned {
+            return;
+        }
+        let client = self.shared.client();
+        let req = ir::PushJobEventsRequest {
+            job_id: self.a.job_id.clone(),
+            lease_id: self.a.lease_id.clone(),
+            events: self.events.clone(),
+            ..Default::default()
+        };
+        match client
+            .push_job_events_with_options(
+                req,
+                CallOptions::default().with_timeout(Duration::from_secs(30)),
+            )
+            .await
+        {
+            Ok(r) => {
+                let r = r.into_owned();
+                self.events.retain(|e| e.seq > r.stored_seq);
+                self.event_bytes = self.events.iter().map(|e| e.encoded_len() as usize).sum();
+                if r.cancel && !self.cancelled {
+                    eprintln!("kiln runner: {} was cancelled", self.a.job_name);
+                    self.cancelled = true;
+                }
+            }
+            Err(e) if e.code == ErrorCode::FailedPrecondition => {
+                eprintln!(
+                    "kiln runner: {}: {}; stopping it",
+                    self.a.job_name,
+                    e.message.as_deref().unwrap_or("the lease is gone")
+                );
+                self.abandoned = true;
+            }
+            Err(e) => eprintln!("kiln runner: sending events: {e}; will retry"),
+        }
+    }
+
+    /// Sends every waiting event, retrying for a while.
+    async fn flush_all(&mut self) {
+        let deadline = tokio::time::Instant::now() + RETRY_FOR;
+        while !self.events.is_empty() && !self.abandoned {
+            self.flush().await;
+            if self.events.is_empty() || tokio::time::Instant::now() >= deadline {
+                return;
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    }
+
+    async fn complete(&mut self, result: &str, reason: &str, last_seq: u64) {
+        let req = ir::CompleteJobRequest {
+            job_id: self.a.job_id.clone(),
+            lease_id: self.a.lease_id.clone(),
+            result: result.into(),
+            reason: reason.into(),
+            outputs: MessageField::some(ir::JobOutputs {
+                archives: self.outputs.clone(),
+                ..Default::default()
+            }),
+            last_seq,
+            ..Default::default()
+        };
+        let deadline = tokio::time::Instant::now() + RETRY_FOR;
+        let mut wait = Duration::from_millis(500);
+        loop {
+            let client = self.shared.client();
+            match client
+                .complete_job_with_options(
+                    req.clone(),
+                    CallOptions::default().with_timeout(Duration::from_secs(60)),
+                )
+                .await
+            {
+                Ok(_) => return,
+                Err(e)
+                    if matches!(
+                        e.code,
+                        ErrorCode::FailedPrecondition | ErrorCode::InvalidArgument
+                    ) =>
+                {
+                    eprintln!("kiln runner: completing {}: {e}", self.a.job_name);
+                    return;
+                }
+                Err(e) if tokio::time::Instant::now() < deadline => {
+                    eprintln!(
+                        "kiln runner: completing {}: {e}; will retry",
+                        self.a.job_name
+                    );
+                    tokio::time::sleep(wait).await;
+                    wait = (wait * 2).min(Duration::from_secs(10));
+                }
+                Err(e) => {
+                    eprintln!("kiln runner: giving up completing {}: {e}", self.a.job_name);
+                    return;
+                }
+            }
+        }
+    }
+
+    /// Carries out one storage request from the job process.
+    async fn storage(&mut self, r: pipe::StorageRequest) -> pipe::SupervisorMessage {
+        let result: Reply = match r.request {
+            Some(storage_request::Request::GetOutputs(g)) => self.get_outputs(&g.job).await,
+            Some(storage_request::Request::PutOutputs(p)) => {
+                self.put_outputs(Path::new(&p.dir)).await.map(|()| None)
+            }
+            // The step cache on the server is phase 6: every lookup misses,
+            // and entries are thrown away.
+            Some(storage_request::Request::CacheGet(_)) => Ok(None),
+            Some(storage_request::Request::CachePut(p)) => {
+                let _ = tokio::fs::remove_dir_all(&p.dir).await;
+                Ok(None)
+            }
+            None => Err("empty storage request".into()),
+        };
+        let result = match result {
+            Ok(Some(dir)) => storage_reply::Result::Dir(dir.to_string_lossy().into_owned()),
+            Ok(None) => storage_reply::Result::Ok(true),
+            Err(e) => storage_reply::Result::Error(e),
+        };
+        pipe::SupervisorMessage {
+            message: Some(supervisor_message::Message::Reply(Box::new(
+                pipe::StorageReply {
+                    id: r.id,
+                    result: Some(result),
+                    ..Default::default()
+                },
+            ))),
+            ..Default::default()
+        }
+    }
+
+    /// Downloads and unpacks the outputs of `job`, one the job needs.
+    async fn get_outputs(&self, job: &str) -> Reply {
+        let Some(outputs) = self.a.inputs.get(job) else {
+            return Ok(None);
+        };
+        let dir = self.dir.join("inputs").join(job);
+        for (i, blob) in outputs.archives.iter().enumerate() {
+            let file = self.dir.join(format!("input-{job}-{i}.tar.gz"));
+            download(&self.shared.http, &blob.url, &file).await?;
+            let (f, d) = (file.clone(), dir.clone());
+            tokio::task::spawn_blocking(move || archive::unpack(&f, &d))
+                .await
+                .map_err(|e| e.to_string())?
+                .map_err(|e| format!("unpacking the outputs of {job}: {e}"))?;
+            let _ = tokio::fs::remove_file(&file).await;
+        }
+        Ok(Some(dir))
+    }
+
+    /// Packs and uploads this job's staged outputs.
+    async fn put_outputs(&mut self, staged: &Path) -> Result<(), String> {
+        let file = self
+            .dir
+            .join(format!("outputs-{}.tar.gz", self.outputs.len()));
+        let (s, f) = (staged.to_path_buf(), file.clone());
+        let packed = tokio::task::spawn_blocking(move || archive::pack(&s, &f))
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| format!("packing outputs: {e}"))?;
+        let up = self
+            .shared
+            .client()
+            .prepare_upload(ir::PrepareUploadRequest {
+                job_id: self.a.job_id.clone(),
+                kind: ir::BlobKind::BLOB_KIND_OUTPUTS.into(),
+                size: i64::try_from(packed.size).unwrap_or(i64::MAX),
+                sha256: packed.sha256.clone(),
+                ..Default::default()
+            })
+            .await
+            .map_err(|e| format!("preparing the upload: {e}"))?
+            .into_owned();
+        upload(&self.shared.http, &up.url, &file, packed.size).await?;
+        let _ = tokio::fs::remove_file(&file).await;
+        let _ = tokio::fs::remove_dir_all(staged).await;
+        self.outputs.push(ir::Blob {
+            key: up.key,
+            size: i64::try_from(packed.size).unwrap_or(i64::MAX),
+            sha256: packed.sha256,
+            ..Default::default()
+        });
+        Ok(())
+    }
+}
+
+/// Asks the job process to stop, as Ctrl-C does.
+fn terminate(child: &Child) {
+    if let Some(pid) = child.id().and_then(|p| i32::try_from(p).ok()) {
+        // SAFETY: kill(2) with a PID we started and haven't reaped yet.
+        unsafe {
+            libc::kill(pid, libc::SIGTERM);
+        }
+    }
+}
+
+async fn download(http: &reqwest::Client, url: &str, to: &Path) -> Result<(), String> {
+    let mut resp = http
+        .get(url)
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(|e| format!("downloading outputs: {e}"))?;
+    let mut file = tokio::fs::File::create(to)
+        .await
+        .map_err(|e| format!("{}: {e}", to.display()))?;
+    while let Some(chunk) = resp
+        .chunk()
+        .await
+        .map_err(|e| format!("downloading outputs: {e}"))?
+    {
+        file.write_all(&chunk)
+            .await
+            .map_err(|e| format!("{}: {e}", to.display()))?;
+    }
+    file.flush().await.map_err(|e| e.to_string())
+}
+
+async fn upload(http: &reqwest::Client, url: &str, from: &Path, size: u64) -> Result<(), String> {
+    let file = tokio::fs::File::open(from)
+        .await
+        .map_err(|e| format!("{}: {e}", from.display()))?;
+    let body = reqwest::Body::wrap_stream(tokio_util::io::ReaderStream::new(file));
+    http.put(url)
+        .header(reqwest::header::CONTENT_LENGTH, size)
+        .body(body)
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(|e| format!("uploading outputs: {e}"))?;
+    Ok(())
+}
+
+async fn write_frame(w: &mut ChildStdin, m: &impl Message) -> std::io::Result<()> {
+    let bytes = m.encode_to_vec();
+    let len = u32::try_from(bytes.len()).map_err(|_| std::io::Error::other("message too large"))?;
+    w.write_all(&len.to_be_bytes()).await?;
+    w.write_all(&bytes).await?;
+    w.flush().await
+}
+
+/// Forwards the job process's messages until its stdout closes.
+async fn read_messages(mut r: ChildStdout, tx: mpsc::Sender<Result<job_message::Message, String>>) {
+    loop {
+        let mut len = [0u8; 4];
+        if r.read_exact(&mut len).await.is_err() {
+            return;
+        }
+        let len = u32::from_be_bytes(len) as usize;
+        if len > MAX_MESSAGE {
+            let _ = tx
+                .send(Err(format!("job message of {len} bytes is too large")))
+                .await;
+            return;
+        }
+        let mut buf = vec![0u8; len];
+        if let Err(e) = r.read_exact(&mut buf).await {
+            let _ = tx.send(Err(format!("reading the job: {e}"))).await;
+            return;
+        }
+        let msg = match pipe::JobMessage::decode_from_slice(&buf) {
+            Ok(m) => m.message,
+            Err(e) => {
+                let _ = tx.send(Err(format!("bad job message: {e}"))).await;
+                return;
+            }
+        };
+        if let Some(m) = msg
+            && tx.send(Ok(m)).await.is_err()
+        {
+            return;
+        }
+    }
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}

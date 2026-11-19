@@ -1,6 +1,6 @@
 [package]
 name = "kiln"
-description = "The kiln binary: the Kiln CLI (validate, plan and run pipelines locally) and, later, the runner (kiln runner)"
+description = "The kiln binary: the Kiln CLI (validate, plan and run pipelines locally, talk to a server) and the runner (kiln runner)"
 edition.workspace = true
 version.workspace = true
 publish.workspace = true
@@ -12,21 +12,29 @@ path = "src/main.rs"
 [dependencies]
 buffa.workspace = true
 clap = { workspace = true, features = ["env"] }
+connectrpc = { workspace = true, features = ["client"] }
 ctrlc.workspace = true
+flate2.workspace = true
+hex.workspace = true
 kiln-api.workspace = true
 kiln-cel.workspace = true
 kiln-engine.workspace = true
 kiln-executor.workspace = true
 kiln-pipeline.workspace = true
-kiln-proto.workspace = true
+kiln-proto = { workspace = true, features = ["client"] }
+libc.workspace = true
 reqwest = { workspace = true, features = ["blocking", "json"] }
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
+tar.workspace = true
+tokio = { workspace = true, features = ["process", "sync"] }
+time.workspace = true
+tokio-util.workspace = true
 
 [dev-dependencies]
+insta.workspace = true
 kiln-server.workspace = true
-time.workspace = true
-tokio.workspace = true
 
 [lints]
 workspace = true

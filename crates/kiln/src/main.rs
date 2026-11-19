@@ -1,4 +1,4 @@
-//! The kiln binary: the Kiln CLI, and later the runner (`kiln runner`, ADR-0007).
+//! The kiln binary: the Kiln CLI and the runner (`kiln runner`, ADR-0007).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -41,8 +41,13 @@ enum Cmd {
     Compile(FileArg),
     /// Start a run on a Kiln server (needs KILN_TOKEN)
     Trigger(client::TriggerArgs),
-    /// Run jobs for a Kiln server
-    #[command(subcommand, hide = true)]
+    /// List a Kiln server's recent runs (needs KILN_TOKEN)
+    Runs(client::RunsArgs),
+    /// Print a run's job logs; -f follows them until the run ends (needs KILN_TOKEN)
+    Logs(client::LogsArgs),
+    /// Cancel a run (needs KILN_TOKEN)
+    Cancel(client::RunArg),
+    /// Run jobs for a Kiln server (needs KILN_RUNNER_TOKEN)
     Runner(runner::RunnerCmd),
     /// Print the version
     Version,
@@ -148,6 +153,9 @@ fn run(cmd: Cmd) -> Result<ExitCode> {
         }
         Cmd::Run(args) => run::run(args),
         Cmd::Trigger(args) => client::trigger(args),
+        Cmd::Runs(args) => client::runs(args),
+        Cmd::Logs(args) => client::logs(args),
+        Cmd::Cancel(args) => client::cancel(args),
         Cmd::Runner(cmd) => runner::run(cmd),
     }
 }
