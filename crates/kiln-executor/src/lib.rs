@@ -1,4 +1,4 @@
-//! Executors: where a job's steps run (ARCHITECTURE.md, kiln-runner).
+//! Executors: where a job's steps run (ARCHITECTURE.md, kiln runner).
 //!
 //! An [`Executor`] prepares an environment for one job ([`JobEnv`]) over a
 //! workspace directory on the local disk, then runs each step in it. The

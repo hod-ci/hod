@@ -1,6 +1,6 @@
 [package]
 name = "kiln"
-description = "The Kiln CLI: validate pipelines and plan what a run would do"
+description = "The kiln binary: the Kiln CLI (validate, plan and run pipelines locally) and, later, the runner (kiln runner)"
 edition.workspace = true
 version.workspace = true
 publish.workspace = true

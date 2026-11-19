@@ -1,4 +1,4 @@
-//! The Kiln CLI.
+//! The kiln binary: the Kiln CLI, and later the runner (`kiln runner`, ADR-0007).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
