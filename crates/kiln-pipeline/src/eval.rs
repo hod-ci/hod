@@ -76,6 +76,12 @@ pub struct Context {
 }
 
 impl Pipeline {
+    /// A pipeline from IR compiled earlier, such as the snapshot a runner
+    /// receives with a job. Expressions are trusted to be type-checked.
+    pub fn from_ir(ir: ir::Pipeline) -> Self {
+        Pipeline::new(ir)
+    }
+
     pub(crate) fn new(ir: ir::Pipeline) -> Self {
         let reflector =
             Reflector::new(kiln_proto::DESCRIPTOR_SET).expect("kiln-proto's descriptors are valid");

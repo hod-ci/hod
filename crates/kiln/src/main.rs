@@ -7,8 +7,10 @@ use buffa::MessageField;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use kiln_pipeline::{Pipeline, ir};
 
+mod cancel;
 mod console;
 mod run;
+mod runner;
 
 /// Version, from KILN_VERSION at build time (set by Kiln's own pipeline).
 const VERSION: &str = match option_env!("KILN_VERSION") {
@@ -36,6 +38,9 @@ enum Cmd {
     Run(run::RunArgs),
     /// Print the compiled pipeline IR (kiln.v1.Pipeline) as JSON
     Compile(FileArg),
+    /// Run jobs for a Kiln server
+    #[command(subcommand, hide = true)]
+    Runner(runner::RunnerCmd),
     /// Print the version
     Version,
 }
@@ -137,6 +142,7 @@ fn run(cmd: Cmd) -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         Cmd::Run(args) => run::run(args),
+        Cmd::Runner(cmd) => runner::run(cmd),
     }
 }
 

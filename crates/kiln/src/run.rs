@@ -3,7 +3,6 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use clap::Args;
 use kiln_engine::{Options, Source};
@@ -75,23 +74,7 @@ pub(crate) fn run(args: RunArgs) -> Result<ExitCode> {
             .into());
     }
 
-    let cancel = opts.cancel.clone();
-    let presses = AtomicUsize::new(0);
-    let docker = Docker::new();
-    ctrlc::set_handler(move || {
-        if presses.fetch_add(1, Ordering::SeqCst) == 0 {
-            cancel.store(true, Ordering::SeqCst);
-            // Steps in containers end when their container goes, even if the
-            // interrupt didn't reach the docker CLI (a signal sent to kiln alone).
-            let docker = docker.clone();
-            std::thread::spawn(move || docker.remove_own_containers());
-            eprintln!(
-                "\nkiln: cancelling; press Ctrl-C again to exit now (containers may be left running)"
-            );
-        } else {
-            std::process::exit(130);
-        }
-    })?;
+    crate::cancel::on_interrupt(opts.cancel.clone(), Docker::new(), true)?;
 
     let names: Vec<String> = pipeline.ir.jobs.iter().map(|j| j.name.clone()).collect();
     let console = Arc::new(Console::new(&names));

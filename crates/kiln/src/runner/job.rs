@@ -1,0 +1,282 @@
+//! `kiln runner job`: runs one job in its own process, for the runner
+//! supervisor (ADR-0010, docs/design/runner-protocol.md section 10). The job
+//! is read from stdin, events and storage requests go to stdout, and replies
+//! come back on stdin. The process holds no credentials and makes no network
+//! calls: the supervisor checks out the source and moves blobs.
+
+use std::collections::HashMap;
+use std::io::{self, Stdout};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use kiln_engine::{JobRequest, Options, Reporter, RunEvent, Source, StepOutcome, Storage};
+use kiln_executor::Docker;
+use kiln_pipeline::{Pipeline, ir};
+use kiln_proto::kiln::internal::v1 as pipe;
+use pipe::__buffa::oneof::{storage_request, supervisor_message};
+
+use super::pipe::{Pipe, read_frame};
+use crate::Result;
+
+type Out = Pipe<Stdout>;
+
+/// Runs the job the supervisor sends, then exits. The job's result travels
+/// in `JobDone`; the exit code is non-zero only when the pipe itself failed.
+pub(crate) fn run() -> Result<ExitCode> {
+    let mut stdin = io::stdin();
+    let start = match read_frame::<pipe::SupervisorMessage>(&mut stdin)? {
+        Some(pipe::SupervisorMessage {
+            message: Some(supervisor_message::Message::Start(start)),
+            ..
+        }) => *start,
+        _ => return Err("expected a JobStart message on stdin".into()),
+    };
+    let out = Arc::new(Pipe::new(io::stdout()));
+
+    let cancel = Arc::new(AtomicBool::new(false));
+    let docker = Docker::new();
+    crate::cancel::on_interrupt(cancel.clone(), docker.clone(), false)?;
+    {
+        // Replies arrive on stdin. When the supervisor goes away, the job
+        // stops: nobody would receive its results.
+        let (out, cancel, docker) = (out.clone(), cancel.clone(), docker.clone());
+        std::thread::spawn(move || {
+            out.serve_replies(stdin);
+            if !cancel.swap(true, Ordering::SeqCst) {
+                docker.remove_own_containers();
+            }
+        });
+    }
+
+    let reporter = Arc::new(Events::new(out.clone()));
+    let (result, reason) = match run_job(&start, cancel, docker, out.clone(), reporter.clone()) {
+        Ok(report) => (report.result.as_str().to_string(), report.reason),
+        Err(e) => ("failure".to_string(), e.to_string()),
+    };
+    out.send(
+        pipe::JobDone {
+            result,
+            reason,
+            last_seq: reporter.last_seq(),
+            ..Default::default()
+        }
+        .into(),
+    )?;
+    Ok(ExitCode::SUCCESS)
+}
+
+fn run_job(
+    start: &pipe::JobStart,
+    cancel: Arc<AtomicBool>,
+    docker: Docker,
+    out: Arc<Out>,
+    reporter: Arc<Events>,
+) -> Result<kiln_engine::JobReport> {
+    let a = start
+        .assignment
+        .as_option()
+        .ok_or("JobStart has no assignment")?;
+    let ir = a
+        .pipeline
+        .as_option()
+        .cloned()
+        .ok_or("the assignment has no pipeline")?;
+    let pipeline = Pipeline::from_ir(ir);
+    let event = a.event.as_option().cloned().unwrap_or_default();
+    let needs: HashMap<String, ir::JobResult> = a
+        .needs
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    let work_dir = PathBuf::from(&start.work_dir);
+    let source = Source::from_git(Path::new(&start.source_dir))?;
+
+    let mut opts = Options::new(source, work_dir.join("state"));
+    if !a.default_image.is_empty() {
+        opts.default_image = a.default_image.clone();
+    }
+    opts.docker = Arc::new(docker);
+    opts.cancel = cancel;
+    Ok(kiln_engine::run_job(
+        JobRequest {
+            pipeline: &pipeline,
+            event: &event,
+            job: &a.job_name,
+            needs: &needs,
+            run_id: &a.run_id,
+            run_dir: &work_dir.join("run"),
+            opts: &opts,
+        },
+        Arc::new(PipeStorage(out)),
+        reporter,
+    )?)
+}
+
+/// Storage carried out by the supervisor.
+struct PipeStorage(Arc<Out>);
+
+impl Storage for PipeStorage {
+    fn outputs(&self, job: &str) -> std::result::Result<Option<PathBuf>, String> {
+        self.0
+            .request(storage_request::Request::from(pipe::GetOutputs {
+                job: job.into(),
+                ..Default::default()
+            }))
+    }
+
+    fn put_outputs(&self, job: &str, staged: &Path) -> std::result::Result<(), String> {
+        self.0
+            .request(storage_request::Request::from(pipe::PutOutputs {
+                job: job.into(),
+                dir: staged.to_string_lossy().into_owned(),
+                ..Default::default()
+            }))
+            .map(drop)
+    }
+
+    fn cache_get(&self, key: &str) -> std::result::Result<Option<PathBuf>, String> {
+        self.0
+            .request(storage_request::Request::from(pipe::CacheGet {
+                key: key.into(),
+                ..Default::default()
+            }))
+    }
+
+    fn cache_put(&self, key: &str, staged: &Path) -> std::result::Result<(), String> {
+        self.0
+            .request(storage_request::Request::from(pipe::CachePut {
+                key: key.into(),
+                dir: staged.to_string_lossy().into_owned(),
+                ..Default::default()
+            }))
+            .map(drop)
+    }
+}
+
+/// Turns engine events into `kiln.v1.JobEvent`s with sequence numbers, and
+/// log lines into chunks with byte offsets per log.
+struct Events {
+    out: Arc<Out>,
+    state: Mutex<EventState>,
+}
+
+#[derive(Default)]
+struct EventState {
+    seq: u64,
+    /// Bytes sent so far per log: `None` is the setup log, `Some(i)` step i.
+    offsets: HashMap<Option<u32>, u64>,
+}
+
+impl Events {
+    fn new(out: Arc<Out>) -> Self {
+        Events {
+            out,
+            state: Mutex::new(EventState::default()),
+        }
+    }
+
+    fn last_seq(&self) -> u64 {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).seq
+    }
+
+    fn log(&self, step: Option<usize>, line: &str) {
+        let step = step.map(step_index);
+        let data = format!("{line}\n").into_bytes();
+        self.emit(|state| {
+            let offset = state.offsets.entry(step).or_default();
+            let chunk = ir::LogChunk {
+                step: step.unwrap_or_default(),
+                setup: step.is_none(),
+                offset: *offset,
+                data: data.clone(),
+                ..Default::default()
+            };
+            *offset += data.len() as u64;
+            chunk.into()
+        });
+    }
+
+    /// Sends one event; `make` builds it under the lock, so sequence numbers
+    /// and offsets go out in order.
+    fn emit(&self, make: impl FnOnce(&mut EventState) -> ir::__buffa::oneof::job_event::Event) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.seq += 1;
+        let event = ir::JobEvent {
+            seq: state.seq,
+            time_ms: now_ms(),
+            event: Some(make(&mut state)),
+            ..Default::default()
+        };
+        // A broken pipe means the supervisor is gone; the reader thread
+        // notices and cancels the job.
+        let _ = self.out.send(event.into());
+    }
+}
+
+impl Reporter for Events {
+    fn report(&self, event: RunEvent) {
+        match event {
+            RunEvent::JobStarted {
+                executor, image, ..
+            } => {
+                let on = if image.is_empty() {
+                    executor
+                } else {
+                    format!("{executor} ({image})")
+                };
+                self.log(None, &format!("kiln: running on {on}"));
+            }
+            RunEvent::Log { step, line, .. } => self.log(step, &line),
+            RunEvent::StepStarted { index, .. } => self.emit(|_| {
+                ir::StepStarted {
+                    step: step_index(index),
+                    ..Default::default()
+                }
+                .into()
+            }),
+            RunEvent::StepFinished {
+                index,
+                outcome,
+                duration,
+                ..
+            } => {
+                use ir::StepOutcome as O;
+                let (outcome, exit_code, reason) = match outcome {
+                    StepOutcome::Success => (O::STEP_OUTCOME_SUCCESS, 0, String::new()),
+                    StepOutcome::Cached => (O::STEP_OUTCOME_CACHED, 0, String::new()),
+                    StepOutcome::Failure(code) => (O::STEP_OUTCOME_FAILURE, code, String::new()),
+                    StepOutcome::Error(e) => (O::STEP_OUTCOME_FAILURE, 0, e),
+                    StepOutcome::Skipped(r) => (O::STEP_OUTCOME_SKIPPED, 0, r),
+                    StepOutcome::Cancelled => (O::STEP_OUTCOME_CANCELLED, 0, String::new()),
+                };
+                self.emit(|_| {
+                    ir::StepFinished {
+                        step: step_index(index),
+                        outcome: outcome.into(),
+                        exit_code,
+                        duration_ms: duration.as_millis() as u64,
+                        reason,
+                        ..Default::default()
+                    }
+                    .into()
+                });
+            }
+            // The job's end travels in JobDone; runs are the server's.
+            RunEvent::Started { .. } | RunEvent::JobFinished { .. } => {}
+        }
+    }
+}
+
+/// The engine numbers steps from 1; the protocol indexes them from 0.
+fn step_index(n: usize) -> u32 {
+    n.saturating_sub(1) as u32
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}

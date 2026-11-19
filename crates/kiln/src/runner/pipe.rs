@@ -1,0 +1,178 @@
+//! The pipe between the runner supervisor and a job's process
+//! (`kiln.internal.v1`, ADR-0010): each message is a 4-byte big-endian length
+//! followed by the encoded protobuf message.
+
+use std::collections::HashMap;
+use std::io::{self, Read, Write};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, mpsc};
+
+use buffa::Message;
+use kiln_proto::kiln::internal::v1 as pipe;
+use pipe::__buffa::oneof::{job_message, storage_reply, supervisor_message};
+
+/// Messages larger than this are refused, so a corrupt length can't make us
+/// allocate gigabytes.
+const MAX_MESSAGE: usize = 64 << 20;
+
+/// Writes one framed message.
+pub(crate) fn write_frame(w: &mut impl Write, m: &impl Message) -> io::Result<()> {
+    let bytes = m.encode_to_vec();
+    let len = u32::try_from(bytes.len()).map_err(|_| io::Error::other("message too large"))?;
+    w.write_all(&len.to_be_bytes())?;
+    w.write_all(&bytes)?;
+    w.flush()
+}
+
+/// Reads one framed message, or `None` at the end of the stream.
+pub(crate) fn read_frame<M: Message>(r: &mut impl Read) -> io::Result<Option<M>> {
+    let mut len = [0u8; 4];
+    match r.read_exact(&mut len) {
+        Ok(()) => {}
+        Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
+        Err(e) => return Err(e),
+    }
+    let len = u32::from_be_bytes(len) as usize;
+    if len > MAX_MESSAGE {
+        return Err(io::Error::other(format!(
+            "message of {len} bytes is too large"
+        )));
+    }
+    let mut buf = vec![0u8; len];
+    r.read_exact(&mut buf)?;
+    M::decode_from_slice(&buf)
+        .map(Some)
+        .map_err(|e| io::Error::other(format!("bad message: {e}")))
+}
+
+/// What a storage request returned: a directory, nothing, or an error.
+type Reply = Result<Option<PathBuf>, String>;
+
+/// The job process's end of the pipe: sends messages to the supervisor and
+/// waits for replies to storage requests. Shared by the engine's threads.
+pub(crate) struct Pipe<W: Write + Send> {
+    out: Mutex<W>,
+    next_id: AtomicU64,
+    waiting: Mutex<Option<HashMap<u64, mpsc::Sender<Reply>>>>,
+}
+
+impl<W: Write + Send> Pipe<W> {
+    pub(crate) fn new(out: W) -> Self {
+        Pipe {
+            out: Mutex::new(out),
+            next_id: AtomicU64::new(1),
+            waiting: Mutex::new(Some(HashMap::new())),
+        }
+    }
+
+    /// Sends a message to the supervisor.
+    pub(crate) fn send(&self, m: job_message::Message) -> io::Result<()> {
+        let msg = pipe::JobMessage {
+            message: Some(m),
+            ..Default::default()
+        };
+        let mut out = self.out.lock().unwrap_or_else(|e| e.into_inner());
+        write_frame(&mut *out, &msg)
+    }
+
+    /// Sends a storage request and waits for its reply.
+    pub(crate) fn request(&self, request: pipe::__buffa::oneof::storage_request::Request) -> Reply {
+        let id = self.next_id.fetch_add(1, Ordering::SeqCst);
+        let (tx, rx) = mpsc::channel();
+        match self
+            .waiting
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_mut()
+        {
+            Some(waiting) => {
+                waiting.insert(id, tx);
+            }
+            None => return Err("the runner closed the pipe".into()),
+        }
+        let req = pipe::StorageRequest {
+            id,
+            request: Some(request),
+            ..Default::default()
+        };
+        self.send(req.into())
+            .map_err(|e| format!("writing to the runner: {e}"))?;
+        rx.recv()
+            .unwrap_or_else(|_| Err("the runner closed the pipe".into()))
+    }
+
+    /// Reads the supervisor's messages until the pipe closes, routing replies
+    /// to the requests waiting for them. Then fails every waiting request.
+    pub(crate) fn serve_replies(&self, mut input: impl Read) {
+        while let Ok(Some(m)) = read_frame::<pipe::SupervisorMessage>(&mut input) {
+            let Some(supervisor_message::Message::Reply(reply)) = m.message else {
+                continue;
+            };
+            let result = match reply.result {
+                Some(storage_reply::Result::Dir(d)) => Ok(Some(PathBuf::from(d))),
+                Some(storage_reply::Result::Ok(_)) => Ok(None),
+                Some(storage_reply::Result::Error(e)) => Err(e),
+                None => Err("empty reply from the runner".into()),
+            };
+            let tx = self
+                .waiting
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_mut()
+                .and_then(|w| w.remove(&reply.id));
+            if let Some(tx) = tx {
+                let _ = tx.send(result);
+            }
+        }
+        // Dropping the senders wakes every waiting request with an error.
+        self.waiting
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frames_round_trip_and_end_cleanly() {
+        let msg = pipe::JobDone {
+            result: "success".into(),
+            last_seq: 7,
+            ..Default::default()
+        };
+        let mut buf = Vec::new();
+        write_frame(&mut buf, &msg).unwrap();
+        write_frame(&mut buf, &msg).unwrap();
+        let mut r = &buf[..];
+        assert_eq!(
+            read_frame::<pipe::JobDone>(&mut r).unwrap(),
+            Some(msg.clone())
+        );
+        assert_eq!(read_frame::<pipe::JobDone>(&mut r).unwrap(), Some(msg));
+        assert_eq!(read_frame::<pipe::JobDone>(&mut r).unwrap(), None);
+    }
+
+    #[test]
+    fn oversized_frames_are_refused() {
+        let mut r = &[0xff, 0xff, 0xff, 0xff][..];
+        assert!(read_frame::<pipe::JobDone>(&mut r).is_err());
+    }
+
+    #[test]
+    fn closing_the_pipe_fails_waiting_requests() {
+        let pipe = Pipe::new(Vec::new());
+        pipe.serve_replies(&[][..]);
+        let r = pipe.request(
+            pipe::CacheGet {
+                key: "k".into(),
+                ..Default::default()
+            }
+            .into(),
+        );
+        assert_eq!(r, Err("the runner closed the pipe".into()));
+    }
+}
