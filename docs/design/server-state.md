@@ -9,7 +9,7 @@ What `kiln-server` keeps in Postgres ([ADR-0008](../adr/0008-postgres.md)), the 
 - **Timestamps** are `timestamptz`. Durations are milliseconds in `bigint`.
 - **Protobuf in the database:** a run's event and pipeline IR are stored as encoded protobuf (`bytea`), the exact bytes the runner receives. Fields we filter or sort on (`sha`, `ref`, job names) are copied into columns.
 - **Status columns are `text` with a `CHECK`**, not Postgres enums: adding a state is then a plain migration.
-- **Optimistic concurrency:** rows that several servers update have a `version` (runs, jobs) and jobs have a `lease_seq`. An update names the version it read, and an update that matches no row lost a race (section 4).
+- **Concurrency:** changes to a run's jobs are serialized by locking the run's row (section 4), and jobs have a `lease_seq` that fences stale runners. Runs and jobs also have a `version`, a change counter that every update adds one to. Nothing compares it yet: it is there for live views (Phase 5 and the UI), which can ask "what changed since version N" and send only that.
 - **Secrets are stored as SHA-256 hashes** (runner credentials, registration tokens), never in plain text.
 - **No logs in the database.** Log chunks go to a hot buffer and then to blob storage ([ADR-0009](../adr/0009-blob-storage.md)); the database only knows where they are.
 
@@ -19,8 +19,9 @@ What `kiln-server` keeps in Postgres ([ADR-0008](../adr/0008-postgres.md)), the 
 |---|---|---|
 | `orgs` | `id` | `name` (unique) |
 | `projects` | `(org_id, id)` | `name` (unique per org), `repo_url` (unique per org), `default_branch`, `next_run_number` |
-| `runs` | `(org_id, id)` | `project_id`, `number` (unique per project), `status`, `trigger`, `sha`, `ref`, `event` (protobuf), `pipeline_ir` (protobuf), `created_at`, `started_at`, `finished_at`, `cancelled_at`, `version` |
-| `jobs` | `(org_id, id)` | `run_id`, `name` (unique per run), `needs[]`, `runs_on[]`, `capabilities[]`, `status`, `result`, `reason`, `attempt`, `max_attempts`, `retry_running`, `runner_id`, `lease_seq`, `lease_expires_at`, `queued_at`, `started_at`, `finished_at`, `version` |
+| `runs` | `(org_id, id)` | `project_id`, `number` (unique per project), `status`, `result`, `attempt`, `trigger`, `sha`, `ref`, `event` (protobuf), `pipeline_ir` (protobuf), `created_at`, `started_at`, `finished_at`, `cancelled_at`, `version` |
+| `jobs` | `(org_id, id)` | `run_id`, `name` (unique per run), `needs[]`, `runs_on[]`, `capabilities[]`, `status`, `result`, `reason_code`, `reason`, `attempt`, `run_attempt`, `max_attempts`, `retry_running`, `runner_id`, `lease_seq`, `lease_expires_at`, `queued_at`, `started_at`, `finished_at`, `version` |
+| `job_attempts` | `(org_id, job_id, attempt)` | `run_attempt`, `runner_id`, `lease_seq`, `assigned_at`, `started_at`, `finished_at`, `result`, `reason_code`, `reason`: one row per assignment, written when the job is assigned and never changed once the attempt has ended (Phase 4.5) |
 | `steps` | `(org_id, job_id, attempt, idx)` | `name`, `outcome`, `exit_code`, `reason`, `started_at`, `duration_ms`, `log_offset` (where the step starts in the job's log, Phase 4) |
 | `job_outputs` | `(org_id, job_id, blob_key)` | `size`, `sha256` |
 | `runners` | `(org_id, id)` | `pool`, `name`, `labels[]`, `capabilities[]`, `os`, `arch`, `version`, `slots`, `ephemeral`, `status`, `credential_hash`, `credential_expires_at`, `last_seen_at` |
@@ -30,38 +31,78 @@ What `kiln-server` keeps in Postgres ([ADR-0008](../adr/0008-postgres.md)), the 
 
 Indexes beyond the keys:
 - `jobs (org_id, queued_at) WHERE status = 'queued'`: dispatch reads the oldest queued jobs. A partial index stays small, because queued jobs are few compared with finished ones.
-- `jobs (lease_expires_at) WHERE status IN ('assigned', 'running')`: for the lease watcher.
+- `jobs (lease_expires_at) WHERE status IN ('assigned', 'running', 'canceling')`: for the lease watcher, and `jobs (org_id, runner_id)` with the same condition for a runner's `Sync`.
+- `jobs (queued_at) WHERE status = 'queued'`: the queue timeout, across orgs.
+- `runners (last_seen_at) WHERE status <> 'gone'`: marking runners gone.
 - `jobs (org_id, run_id)` and `runs (org_id, project_id, number DESC)`: for run pages and the CLI.
 
 ## 3. State machines
 
-**Job**, the unit of scheduling:
+A job's **status** says where it is; once it has ended, its **result** says how, and its **reason code** why ([GitHub's status/conclusion split, GitLab's `failure_reason`](../research/prior-art.md)). `reason` keeps the explanation for people.
+
+**Job status**, the unit of scheduling:
 
 ```
- pending ──(needs done, if: true)──► queued ──(Sync claims it)──► assigned ──(runner mentions it)──► running
-    │                                  ▲ │                           │                                  │
-    │                                  │ └── cancel ─► cancelled     │ reply lost / lease expired       ├─► succeeded
-    └─(a need failed, if: false)─► skipped                           │ before running: requeue          ├─► failed
-                                       └─────────────────────────────┘                                  ├─► cancelled
-                                       (lease expired while running, retry_running and attempts left)   └─► lost
+ pending ──(needs ended, if: true)──► queued ──(Sync claims it)──► assigned ──(runner renews it)──► running
+    │                                  ▲  │                          │  │                            │  │
+    │                                  │  │ no runner in time        │  └── lost, never started ─────┤  │
+    │                                  │  │                          │      (free, up to 10)         │  │
+    │                                  │  └── requeue ◄──────────────┴── lost after it started ◄─────┘  │
+    │                                  │       (retry_running, fewer than max_attempts started)         │
+    │                                  │                                                                │
+    │                               cancel: pending, queued ──► ended (cancelled)                       │
+    │                               cancel: assigned, running ──► canceling ──(runner stops it)──► ended
+    └──(decided without running)──► ended                                 completes, or loses it        ▲
+                                                                          (CompleteJob) ────────────────┘
 ```
 
 - `pending`: waiting for the jobs it needs.
+- `waiting`: reserved for waits other than needs: approvals, concurrency groups (later phases).
 - `queued`: ready to run; dispatch can claim it.
 - `assigned`: claimed by a runner with a lease, not yet confirmed.
-- `running`: the runner has reported it (`Sync` or `PushJobEvents`).
-- Terminal: `succeeded`, `failed`, `cancelled`, `skipped`, `lost`.
-- Requeueing increments `attempt`. A job past `max_attempts`, or a running job with `retry_running = false` (deploy and concurrency-group jobs), ends as `lost` when its lease expires.
+- `running`: the runner has renewed its lease (`Sync` or `PushJobEvents`): it has the job. Its attempt's `started_at` is stamped.
+- `canceling`: its run was cancelled while a runner had it; `Sync` and `PushJobEvents` tell the runner to stop it, and it ends when the runner completes it as `cancelled` or its lease expires.
+- `ended`: see the result.
 
-**Run**, derived from its jobs, never set directly:
+**Job result**, set when the job ends: `success`, `failure` (the pipeline's fault), `error` (Kiln's or the infrastructure's fault), `cancelled`, `skipped`, and `timed_out` (reserved for job timeouts). In CEL, `jobs.<name>.result` has four values: `error` and `timed_out` read as `failure`, so `if: jobs.deploy.result == "failure"` also catches infrastructure errors, and the pipeline format doesn't change.
+
+**Reason code**, set when a job ends without success. The code decides the result (`kiln_api::ReasonCode::result`), so the classification lives in one place; runners report `success`, `failure` or `cancelled` with a code, and the server derives `error` from the code.
+
+| Code | Result | Set by |
+|---|---|---|
+| `script` | failure | engine: a step failed |
+| `missing_output` | failure | engine: a declared output doesn't exist |
+| `expression` | failure | `decide_job` (`if:`), engine (`image`, `env`, a step's `if:` or `env`) |
+| `setup` | error | engine: image pull, container start, workspace, storing outputs |
+| `checkout` | error | runner: cloning the source failed |
+| `runner_error` | error | runner: the job process died without a result; server: assigned 10 times without starting |
+| `runner_lost` | error | lease watcher, lost reply: the runner stopped renewing a job it had started |
+| `no_runner` | error | queue timeout: no runner took the job (24 h by default) |
+| `condition` | skipped | `decide_job`: `if:` was false |
+| `dependency` | skipped | `decide_job`: a needed job didn't succeed |
+| `cancelled` | cancelled | cancel |
+
+**Attempts** ([Buildkite's jobs and retries](../research/prior-art.md)):
+- Every assignment is an attempt with its own `job_attempts` row, which is never changed once the attempt has ended. `jobs.attempt` counts assignments over the job's whole life, across reruns, so logs and steps (keyed by it) stay unique.
+- A job whose runner disappears is retried automatically: this is the only automatic retry. A failure of the pipeline's own (`failure`) is never retried, nor is an error the runner reports (`setup`, `checkout`, `runner_error`).
+- An attempt that never started (the reply with the assignment was lost, or the runner died before renewing the lease) costs nothing: the job goes back to the queue. After 10 such attempts in one run attempt, the job ends as `error` / `runner_error`, so a broken runner can't loop forever.
+- An attempt that started counts against `max_attempts` (3): the job is requeued until three attempts have started in this run attempt, then ends as `error` / `runner_lost`. A job with `retry_running = false` (deploy jobs, later) is never requeued once started.
+- A `canceling` job whose runner disappears ends `cancelled`, never requeued.
+
+**Run status**, derived from its jobs, never set directly:
 - `queued` while no job has started;
 - `running` once any job is `assigned` or later;
-- when every job is terminal: `succeeded` if all succeeded or were skipped, `cancelled` if the run was cancelled (`cancelled_at` is set), otherwise `failed`.
+- `canceling` once cancelled (`cancelled_at` is set), until every job has ended;
+- `ended` when every job has.
+
+**Run result**, once ended: `success` if every job succeeded or was skipped, `cancelled` if the run was cancelled, otherwise `failure` (a job ended with `failure` or `error`).
+
+**Run attempt**: `runs.attempt`, from 1. Rerunning an ended run's jobs starts its next attempt (GitHub's `run_attempt`): the jobs rerun get `run_attempt` set to it, and the engine passes it to steps as `KILN_RUN_ATTEMPT`. Jobs not rerun keep their results, outputs and `run_attempt`.
 
 **Runner**:
 - `online` after `RegisterRunner`;
 - `draining` after `stop` (no new jobs);
-- `gone` when it deregisters, its ephemeral job ends, or it hasn't synced for a long time.
+- `gone` when it hasn't been seen for 10 minutes (the lease watcher marks it), or, later, when it deregisters or its ephemeral job ends. A gone runner's credential stops working: it registers again. Its jobs are taken from it when their leases expire.
 
 ## 4. Transactions
 
@@ -71,23 +112,26 @@ Every transition is one transaction, and two servers racing on the same row can'
 - **Advance a run** (`kiln-server/src/scheduler.rs`, Phase 3):
   - lock the run's row (`SELECT … FOR UPDATE`), so changes to one run's jobs are decided one at a time;
   - decide each `pending` job whose needs are all terminal with `kiln_pipeline::decide_job`, the rules `kiln run` uses: queue it, skip it, or fail it (an `if:` that doesn't evaluate). Repeat until nothing changes, so skips cascade;
-  - in a cancelled run, cancel `pending` and `queued` jobs instead;
-  - recompute the run's status.
+  - in a cancelled run instead: end `pending` and `queued` jobs as `cancelled`, and move `assigned` and `running` ones to `canceling`;
+  - recompute the run's status and result.
 
   There is no background loop: advancing runs in the same transaction as whatever changed a job (planning, cancelling, a job's completion), so no change is missed.
-- **Cancel a run** (Phase 3): set `cancelled_at`, then advance. `assigned` and `running` jobs are left to their runners, which Phase 4 tells to stop.
+- **Cancel a run** (Phase 3): set `cancelled_at`, then advance. `canceling` jobs are left to their runners, which `Sync` and `PushJobEvents` tell to stop.
+- **Rerun a run** (Phase 4.5; `scheduler::rerun`): lock the run, which must have ended (otherwise 409); add one to `attempt` and clear `cancelled_at`; reset the chosen jobs to `pending` (clearing their result, reason, timestamps and `job_outputs`, with `run_attempt` set to the new attempt); advance. With `failed`, the chosen jobs are those whose result is `failure`, `error`, `cancelled` or `timed_out`, and every job that needs them, transitively; with `all`, every job. Jobs that succeeded keep their outputs, so the jobs that need them get them as before.
 - **Lock order.** Every transaction that changes a job's status locks the job's run first, then the job, as `advance` does. Two transactions then never wait on each other in a cycle. Renewing a lease and recording steps touch only the job's own rows and take no run lock.
-- **Dispatch** (`Sync`, Phase 4; `scheduler::dispatch`):
+- **Dispatch** (`Sync`, Phase 4; `scheduler::dispatch`), which also inserts the attempt's `job_attempts` row:
   - read the oldest queued jobs whose `runs-on` labels and capabilities the runner covers (`runs_on <@ $labels AND capabilities <@ $caps`), without locking them;
   - for each candidate, in its own transaction: lock its run with `FOR UPDATE SKIP LOCKED`, moving on to the next candidate if another transaction holds it; then `UPDATE jobs SET status = 'assigned', runner_id, lease_seq = lease_seq + 1, attempt = attempt + 1, lease_expires_at = now() + $ttl WHERE … AND status = 'queued'`, which matches nothing if another server took the job first; then advance the run (it is `running` from its first assignment).
 
   Several servers can dispatch at once without blocking each other or handing out the same job. A single `UPDATE … WHERE id = (SELECT … FOR UPDATE SKIP LOCKED)` would be one statement, but it locks the job before its run, the opposite of `advance`, and can deadlock against a concurrent cancel.
 - **Wake-ups:** a transaction that queues a job runs `pg_notify('kiln_jobs', <org ID>)`, which Postgres delivers at commit and drops on rollback. Each server `LISTEN`s and wakes the long polls it holds for that org.
-- **Renew a lease** (`Sync`): `UPDATE jobs SET lease_expires_at = … WHERE org_id = … AND id = … AND runner_id = … AND lease_seq = …`.
+- **Renew a lease** (`Sync`): `UPDATE jobs SET lease_expires_at = … WHERE org_id = … AND id = … AND runner_id = … AND lease_seq = …`; the first renewal moves `assigned` to `running` and stamps the attempt's `started_at`.
 - **Report and complete** (`PushJobEvents`, `CompleteJob`): every update carries the `lease_seq` from the assignment, so a stale runner's write matches no row and is refused with `FAILED_PRECONDITION`. This is the fencing from runner-protocol.md §5.
 - **Lease watcher:**
   - a background loop on one server at a time, guarded by `pg_try_advisory_xact_lock` in a transaction held for the sweep, so the lock goes when a dying server's connection does;
-  - for each expired lease: lock the run, then requeue the job or end it as `lost`, but only if the lease is still the one that expired (`… AND lease_seq = $seq`), so a sweep racing a `CompleteJob` changes nothing.
+  - for each expired lease: lock the run, close the attempt, then requeue the job or end it (the attempt rules in section 3), but only if the lease is still the one that expired (`… AND lease_seq = $seq`), so a sweep racing a `CompleteJob` changes nothing. A lost reply (a `Sync` that doesn't list a job leased to the runner) is handled the same way, at once;
+  - mark runners not seen for `runner_gone` (10 min) `gone`;
+  - end jobs queued for longer than `queue_timeout` (24 h) as `error` / `no_runner`. Until then, the API's job `reason` says when no online runner offers what a queued job needs.
 - **Migrations:** sqlx's Postgres migrator takes an advisory lock, so servers starting together apply migrations once.
 
 ## 5. Not yet

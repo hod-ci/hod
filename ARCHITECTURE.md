@@ -60,7 +60,7 @@ A subcommand of the `kiln` binary, not a separate program ([ADR-0007](docs/adr/0
 - Streams logs and step events back to the server. Uploads outputs and cache blobs straight to blob storage, using short-lived URLs from the server ([ADR-0009](docs/adr/0009-blob-storage.md)).
 - An async supervisor does all network calls; each job runs in a child process with the synchronous engine, no network access and no credentials ([ADR-0010](docs/adr/0010-sync-engine-async-edges.md)).
 - Cancels its own jobs when it can't renew their leases, so a cut-off runner and a requeued job never run at once. Ephemeral runners take one job and exit.
-- Stateless: a runner can be killed at any time. A lost runner's jobs are detected by lease expiry and requeued (except deploy and concurrency-group jobs, which end as `lost` unless the pipeline opts in). Details: [docs/design/runner-protocol.md](docs/design/runner-protocol.md).
+- Stateless: a runner can be killed at any time. A lost runner's jobs are detected by lease expiry and requeued (except deploy and concurrency-group jobs once started, which end as an `error` unless the pipeline opts in). Details: [docs/design/runner-protocol.md](docs/design/runner-protocol.md).
 
 ### kiln CLI
 - `kiln run`: compiles and runs a pipeline locally with the same engine, executor and IR (no server needed); see [docs/design/execution.md](docs/design/execution.md).
@@ -98,23 +98,24 @@ Each Run stores a **snapshot of the pipeline IR** it executed, so reruns and aud
 
 ## State machines
 
-**Job** (Runs and Steps follow the same shape):
+**Job**: a `status` says where it is; once `ended`, a `result` says how and a `reason_code` why:
 
 ```
-            ┌──────────── cancel ────────────┐
-            │                                ▼
- pending ─► queued ─► assigned ─► running ─► succeeded
-   │  (deps     │  (runner   │  (runner  ├─► failed
-   │   met)     │   leased)  │   ack)    ├─► cancelled
-   │            │            │           └─► lost (lease expired, no retry left)
-   │            ◄── lease expires / runner lost (attempt++) ──┘
-   └─► skipped (dependency failed or condition false)
+            ┌────────── cancel (not yet with a runner) ──────────────────┐
+            │                                                            ▼
+ pending ─► queued ─► assigned ─► running ──────────────────────────► ended: success
+   │  (deps     ▲  (runner   │  (runner  │                                   failure   (the pipeline's fault)
+   │   met)     │   leased)  │   ack)    │                                   error     (infrastructure's fault)
+   │            │            │           └─ cancel ─► canceling ─────►        cancelled
+   │            └── runner lost: free if it never started, else ──┘           skipped
+   │                counted, up to max_attempts started                       timed_out (reserved)
+   └─► ended: skipped (dependency failed or condition false)
 ```
 
 Rules:
 - Only the engine changes state, and every transition is a single DB transaction (details: [docs/design/server-state.md](docs/design/server-state.md)).
-- Runners hold a **lease** on a job and renew it with heartbeats. An expired lease requeues the job up to `max_attempts`.
-- A Run's status is derived from its Jobs and is never set directly.
+- Runners hold a **lease** on a job and renew it with heartbeats. Only infrastructure errors are retried automatically: an expired lease requeues the job, for free when it never started, and up to `max_attempts` started attempts otherwise. Every attempt keeps its own record.
+- A Run's status (`queued`, `running`, `canceling`, `ended`) and result are derived from its Jobs and never set directly. Rerunning a run's failed jobs starts its next attempt; jobs that succeeded keep their results and outputs.
 
 ## Pipeline definition and IR
 

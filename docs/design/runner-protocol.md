@@ -59,13 +59,14 @@ Jobs don't name a pool. A pool is runner-side configuration (executor, default i
 Several servers can dispatch at once. Fairness between projects (so one busy project can't starve the rest) is a server policy and doesn't affect the protocol.
 
 **Lost replies.**
-- If a `run_job` reply never reaches the runner, the runner's next `Sync` doesn't list the job, and the server requeues it at once without waiting for the lease.
-- A job moves from `assigned` to `running` when a `Sync` or `PushJobEvents` first mentions it.
+- If a `run_job` reply never reaches the runner, the runner's next `Sync` doesn't list the job, and the server requeues it at once without waiting for the lease. The attempt never started, so it costs no retry (section 5).
+- A job moves from `assigned` to `running` when a `Sync` or `PushJobEvents` first mentions it; that is when its attempt starts.
 
 ## 4. The job assignment
 
 The runner runs one job with the same engine as `kiln run` ([ADR-0010](../adr/0010-sync-engine-async-edges.md)). The assignment carries:
-- job ID, attempt number and lease;
+- job ID, attempt number and lease. The attempt counts every assignment of the job, across the run's attempts, so each attempt has its own log;
+- the **run attempt** (`run_attempt`, from 1): rerunning a run's failed jobs starts its next attempt. The engine passes it to steps as `KILN_RUN_ATTEMPT`;
 - the run's **pipeline IR snapshot** (`kiln.v1.Pipeline`), the event (`kiln.v1.Event`) and the job name. The whole IR is sent, including other jobs' scripts, so the engine can evaluate vars exactly as it does locally. Scripts contain no secrets (secrets arrive separately, later), so this is acceptable.
 - the results of the jobs it needs, for `jobs.*` in CEL;
 - where to get the source: clone URL and commit SHA. Git authenticates with the job token.
@@ -96,10 +97,12 @@ Later: secrets (sent encrypted to the runner's key pair), and the job payload si
 - A job cancelled this way never completes; the server decides its fate.
 
 **What the server does with expired leases.**
-- A background watcher, guarded by an advisory lock, looks for expired leases.
-- A job that never reached `running` is requeued with `attempt + 1`.
-- A job that was `running` is requeued only if the job allows it, which is the default for ordinary jobs. Jobs in a deploy or concurrency group ([scheduling.md](scheduling.md)) are never retried automatically unless the pipeline opts in. They end as `lost`.
-- After `max_attempts`, every job ends as `lost`.
+- A background watcher, guarded by an advisory lock, looks for expired leases. The attempt ends as `error` / `runner_lost`, and the job:
+  - goes back to the queue for free if the attempt never started (it never reached `running`), up to 10 times per run attempt, after which it ends as `error` / `runner_error`, so a broken runner can't loop forever;
+  - goes back to the queue if it had started, the job allows it (the default for ordinary jobs) and fewer than `max_attempts` (3) of its attempts have started in this run attempt; otherwise it ends as `error` / `runner_lost`. Jobs in a deploy or concurrency group ([scheduling.md](scheduling.md)) will never be retried automatically once started, unless the pipeline opts in;
+  - ends `cancelled` if it was `canceling`.
+- These are the only automatic retries ([Buildkite's automatic retry rules, GitLab's `retry: when`, Argo's `OnError`](../research/prior-art.md)): a job that fails, or that the runner reports as an error, is not retried. People rerun failed jobs through the API (`kiln rerun`; server-state.md, section 4).
+- The watcher also marks runners not seen for 10 minutes `gone`, and ends jobs no runner took within 24 hours as `error` / `no_runner`.
 
 **Stale leases.**
 - A runner that reports a job whose lease is gone gets `cancel_job`.
@@ -120,7 +123,7 @@ Later: secrets (sent encrypted to the runner's key pair), and the job payload si
 
 ## 7. Cancellation
 
-- The server cancels a job in the reply to `PushJobEvents` (within about 500 ms while the job runs) or with `cancel_job` in `Sync`.
+- Cancelling a run moves its assigned and running jobs to `canceling`. The server cancels each in the reply to `PushJobEvents` (within about 500 ms while the job runs) or with `cancel_job` in `Sync`.
 - The runner stops the job as Ctrl-C does locally ([execution.md](execution.md), section 8):
   - running steps get SIGTERM;
   - after the grace period from the assignment (default 10 s, Buildkite's default too) they get SIGKILL;
@@ -156,7 +159,13 @@ Scopes live inside an org and project ([ADR-0011](../adr/0011-multi-org.md)).
 
 ## 9. Completing a job
 
-- `CompleteJob` carries the result, the reason, the outputs manifest and the last event sequence number sent, so the server knows the log is complete.
+- `CompleteJob` carries the result, the reason code, the reason, the outputs manifest and the last event sequence number sent, so the server knows the log is complete.
+- The result is `success`, `failure` or `cancelled`. With `failure`, the **reason code** says why, and decides whether the job ends as a `failure` (the pipeline's fault) or an `error` (Kiln's or the infrastructure's):
+  - from the engine: `script`, `missing_output`, `expression` (failures), `setup` (an error: image pull, container start, workspace, storing outputs);
+  - from the supervisor: `checkout` and `runner_error` (the job process died without a result), both errors;
+  - a failure without a code is a `script` failure; a code that isn't a failure or an error is refused with `INVALID_ARGUMENT`.
+
+  The codes and their results are listed in server-state.md, section 3.
 - It is idempotent. A retry after a lost reply returns OK if this lease already completed the job with the same result. A different result, or a stale lease, fails with `FAILED_PRECONDITION`.
 
 ## 10. The runner process

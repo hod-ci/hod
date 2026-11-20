@@ -60,7 +60,7 @@ The fastest path to Kiln running its own pipeline on its own server, with the mi
   - [x] `PushJobEvents`: sequence numbers, retries ignored, cancel in the reply;
   - [x] `CompleteJob`: idempotent; stale leases rejected; outputs must be the job's own uploads;
   - [x] `PrepareUpload` for job outputs.
-- [x] Lease watcher (under an advisory lock): requeue, or `lost` for running jobs that don't allow a retry and after `max_attempts`.
+- [x] Lease watcher (under an advisory lock): requeue, or `lost` for running jobs that don't allow a retry and after `max_attempts` (Phase 4.5 replaced `lost` with an `error` result).
 - [x] `kiln runner` supervisor (`crates/kiln/src/runner/`):
   - [x] the register and sync loop;
   - [x] checks out the commit and starts `kiln runner job` processes;
@@ -84,6 +84,21 @@ Decisions made along the way:
 - Runner credentials last 30 days and aren't renewed yet; a runner whose credential is refused registers again. Runners speak plain `http` until phase 7.
 
 **Demo:** `kiln trigger` on Kiln's repository in the dev Forgejo; a `kiln runner` runs the whole pipeline; `kiln logs -f` follows it from another terminal; `kiln cancel` stops a second run within the grace period. Done 2026-11-19: by hand, Kiln's full pipeline (`protos`, `celcheck`, `lint`, `test`, `build`) succeeded on the dev server from the dev Forgejo, and cancelling run #1 stopped its running `protos` job; automated in `crates/kiln/tests/it/runner.rs` (a pipeline with outputs, `kiln logs -f`, `kiln cancel`, a killed runner) and `crates/kiln-server/tests/it/runners.rs` (the protocol with a fake runner).
+
+## Phase 4.5: The job model
+Phase 4 left jobs with one `status` that mixed where a job is with how it ended. After researching GitHub Actions, Buildkite, GitLab, Argo and Concourse, the model became (server-state.md, section 3):
+- [x] **Status split from outcome:** a small `status` (`pending`, `waiting` reserved, `queued`, `assigned`, `running`, `canceling`, `ended`), plus a `result` (`success`, `failure`, `error`, `cancelled`, `skipped`, `timed_out` reserved) and a `reason_code`. The code decides the result (`kiln_api::ReasonCode::result`): the engine and runners report codes, and the server derives `error` from them. Runs get `status`, `result` and `attempt`.
+- [x] **Every attempt kept:** `job_attempts` rows, never changed once ended; `GET …/jobs/{job}` shows them, and `…/log?attempt=` reads an earlier attempt's log.
+- [x] **Only infrastructure errors are retried automatically:** an assignment that never started costs no attempt (capped at 10, then `runner_error`); `max_attempts` counts started attempts; user failures are never retried.
+- [x] **Rerun failed jobs** as the run's next attempt (`POST …/rerun`, `kiln rerun`, `KILN_RUN_ATTEMPT`); jobs that succeeded keep their results and outputs.
+- [x] **In-between states:** `canceling` while runners stop a cancelled run's jobs; the `no_runner` hint on queued jobs and the 24 h queue timeout; runners not seen for 10 minutes marked `gone`.
+
+Decisions made along the way:
+- **`/api/v1` changed in place** rather than starting `/api/v2`: nothing outside this repository uses it yet. v1 may break until 0.1 (rest-api.md), and `just breaking` flagged this change once.
+- **CEL keeps four values** for `jobs.<name>.result`: `error` and `timed_out` read as `failure`, so the pipeline format didn't change.
+- The `version` columns stay, documented as change counters for live views.
+
+**Demo:** a failing job shows `ended failure` with its reason code; `kiln rerun` reruns only it and its dependents as attempt 2; a cancelled run shows `canceling`, then `cancelled`; a killed runner's job shows a `runner_lost` attempt and then succeeds on another runner. Automated in `crates/kiln/tests/it/runner.rs`, `crates/kiln-server/tests/it/{runners,scheduler,runs}.rs` and `crates/kiln-store/tests/it/`.
 
 ## Phase 5: Kiln builds itself on every push
 - [ ] Docker inside jobs (`docker: true`, execution.md §10 "Not yet"), so Kiln's own pipeline can run the Docker and Postgres tests. It then sets `KILN_REQUIRE_DOCKER` and `KILN_REQUIRE_DB`, which make those tests fail instead of skip.

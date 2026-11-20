@@ -32,6 +32,7 @@ kiln trigger --repo https://github.com/acme/app --sha <full SHA> [--ref main]
 kiln runs                     # recent runs
 kiln logs app#1 -f            # follow a run's job logs until it ends
 kiln cancel app#1
+kiln rerun app#1              # rerun its failed jobs as attempt 2 (--all: every job)
 ```
 
 `kiln trigger` asks the server for a manual run: it fetches `.kiln/pipeline.yaml` at that commit, compiles it, and stores the run with its jobs. Jobs with nothing to wait for are queued; the rest wait for the jobs they need. `KILN_SERVER` (default `http://localhost:8080`) points the CLI elsewhere.

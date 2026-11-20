@@ -11,11 +11,14 @@ The public API of `kiln-server`: what the `kiln` CLI, the web UI, scripts and in
 
 ## 1. Conventions
 
-- **Base path and versioning:** everything is under `/api/v1`. A breaking change means `/api/v2`, served alongside v1 for a while; additive changes (new fields, endpoints, enum values) stay in v1, so clients must ignore fields they don't know.
+- **Base path and versioning:** everything is under `/api/v1`. Additive changes (new fields, endpoints, enum values) stay in v1, so clients must ignore fields they don't know.
+  - **Until Kiln 0.1, v1 may break.** Nothing outside this repository calls the API yet, so a breaking change changes v1 in place, and `just breaking` is expected to flag it once (Phase 4.5's job model was the first).
+  - From 0.1, a breaking change means `/api/v2`, served alongside v1 for a while.
 - **Resources are named by people's names, not IDs:** `/orgs/{org}/projects/{project}/runs/{number}`, as Buildkite does. Runs still have UUIDs (`id`), but URLs use the project's run number. Org and project names are `[A-Za-z0-9._-]`, so they appear in paths unescaped.
 - **Auth:** `Authorization: Bearer <token>`. For now the only token is the admin token. Per-user and per-org tokens come later, without changing paths. `/healthz`, `/readyz`, `/api/v1/openapi.json` and signed blob URLs need no token.
 - **JSON:** snake_case field names; timestamps are RFC 3339 strings in UTC, `null` when unset; statuses are lowercase strings from a fixed set. Request bodies reject unknown fields, so typos fail loudly.
-- **Actions** that aren't plain create, read, update or delete are `POST` to a verb under the resource: `POST …/runs/{number}/cancel`.
+- **Actions** that aren't plain create, read, update or delete are `POST` to a verb under the resource: `POST …/runs/{number}/cancel`, `POST …/runs/{number}/rerun`.
+- **Status and result:** a run's and a job's `status` says where it is (`queued`, `running`, `canceling`, `ended`, ...); once `ended`, `result` says how it ended (`null` until then), and a job's `reason_code` why it didn't succeed ([server-state.md](server-state.md), section 3). `reason` is the same for people. Clients check `status == "ended"`, not a list of final statuses.
 - **Creating** returns `201 Created`, a `Location` header with the new resource's path, and the resource.
 
 ## 2. Errors
@@ -31,8 +34,9 @@ Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details, `
 | 400 | Malformed request: bad JSON, unknown or missing fields, bad values (SHA, ref, URL scheme, limit, cursor), a pipeline that doesn't compile |
 | 401 | No token (with `WWW-Authenticate: Bearer`) |
 | 403 | Wrong token |
-| 404 | Unknown org, project, run, job or route |
-| 422 | A well-formed request the server can't carry out: the repository, commit or pipeline file can't be fetched |
+| 404 | Unknown org, project, run, job, attempt or route |
+| 409 | The resource's state doesn't allow it: rerunning a run that hasn't ended |
+| 422 | A well-formed request the server can't carry out: the repository, commit or pipeline file can't be fetched; a rerun with nothing to rerun |
 | 500 | A server failure. The detail is generic, and the cause is in the server log |
 
 `type` stays `about:blank` until clients need to tell problems apart beyond the status; then we add problem type URIs.
@@ -53,15 +57,19 @@ Lists are paginated from the start, because adding pagination later breaks clien
 | `POST /orgs/{org}/runs` | Trigger a manual run: `{repo_url, sha, ref?}` → 201 with the run and its jobs. The project is created on the first trigger for a repository URL |
 | `GET /orgs/{org}/runs?project=&limit=&cursor=` | The org's runs, newest first, without jobs |
 | `GET /orgs/{org}/projects/{project}/runs?limit=&cursor=` | One project's runs |
-| `GET /orgs/{org}/projects/{project}/runs/{number}` | A run with its jobs |
-| `POST /orgs/{org}/projects/{project}/runs/{number}/cancel` | Cancel. Idempotent; returns the run |
-| `GET /orgs/{org}/projects/{project}/runs/{number}/jobs/{job}/log?offset=` | The job's log from a byte offset |
+| `GET /orgs/{org}/projects/{project}/runs/{number}` | A run with its jobs. A queued job that no online runner can take says so in its `reason` |
+| `POST /orgs/{org}/projects/{project}/runs/{number}/cancel` | Cancel. Idempotent; returns the run, `canceling` until its runners have stopped its jobs |
+| `POST /orgs/{org}/projects/{project}/runs/{number}/rerun` | Rerun an ended run as its next `attempt`: `{"jobs": "failed"}` (the default; an empty body works too) reruns the jobs that ended with `failure`, `error`, `cancelled` or `timed_out` and every job that needs them, keeping the others' results and outputs; `{"jobs": "all"}` reruns every job. Returns the run; 409 while it is still going, 422 when nothing failed |
+| `GET /orgs/{org}/projects/{project}/runs/{number}/jobs/{job}` | A job with its `attempts`: one per assignment, with its runner, `started_at` (`null` if the runner never confirmed it), result and reason code |
+| `GET /orgs/{org}/projects/{project}/runs/{number}/jobs/{job}/log?offset=&attempt=` | The job's log from a byte offset; the latest attempt's unless `attempt` names another |
 
 ## 5. Logs
 
 `GET …/jobs/{job}/log?offset=N` returns the log's bytes from `N` as `text/plain`, with ANSI codes kept, plus two headers:
 - `kiln-log-next-offset`: the offset to ask for next;
-- `kiln-log-complete`: `true` once the job has ended and the response reaches the end of its log.
+- `kiln-log-complete`: `true` once the attempt has ended and the response reaches the end of its log.
+
+Each attempt has its own log; `?attempt=` reads an earlier one.
 
 `kiln logs -f` polls with the returned offset until the log is complete. This is GitLab's job trace model. Phase 6 adds streaming (Server-Sent Events) for live viewers, and HTTP `Range` requests can be added for tools that expect them.
 
