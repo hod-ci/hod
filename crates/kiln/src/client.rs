@@ -1,5 +1,5 @@
 //! Commands that talk to a Kiln server's REST API (docs/design/rest-api.md):
-//! `kiln trigger`, `kiln runs`, `kiln logs` and `kiln cancel`. They need the
+//! `kiln trigger`, `kiln runs`, `kiln logs`, `kiln cancel` and `kiln rerun`. They need the
 //! server's URL (`--server` or `KILN_SERVER`) and the admin token
 //! (`KILN_TOKEN`; never a flag, so it doesn't show up in `ps`).
 
@@ -10,8 +10,8 @@ use std::time::Duration;
 
 use clap::Args;
 use kiln_api::{
-    JobStatus, LOG_COMPLETE, LOG_NEXT_OFFSET, PREFIX, Problem, Run, RunPage, RunStatus, ServerInfo,
-    TriggerRun,
+    Job, JobStatus, LOG_COMPLETE, LOG_NEXT_OFFSET, PREFIX, Problem, RerunJobs, RerunRequest, Run,
+    RunPage, RunResult, RunStatus, ServerInfo, TriggerRun,
 };
 use reqwest::blocking::{Client, RequestBuilder, Response};
 use time::OffsetDateTime;
@@ -144,7 +144,10 @@ pub(crate) fn logs(args: LogsArgs) -> Result<ExitCode> {
             if args.job.as_ref().is_some_and(|j| j != &job.name) {
                 continue;
             }
-            if matches!(job.status, JobStatus::Pending | JobStatus::Queued) {
+            if matches!(
+                job.status,
+                JobStatus::Pending | JobStatus::Waiting | JobStatus::Queued
+            ) {
                 all_complete = false;
                 continue;
             }
@@ -195,16 +198,13 @@ pub(crate) fn logs(args: LogsArgs) -> Result<ExitCode> {
             }
         }
         out.flush()?;
-        let ended = matches!(
-            run.status,
-            RunStatus::Succeeded | RunStatus::Failed | RunStatus::Cancelled
-        );
+        let ended = run.status == RunStatus::Ended;
         if !args.follow {
             return Ok(ExitCode::SUCCESS);
         }
         if ended && all_complete {
-            eprintln!("run {project}#{number} {}", run.status);
-            return Ok(if run.status == RunStatus::Succeeded {
+            eprintln!("run {project}#{number} {}", run_state(&run));
+            return Ok(if run.result == Some(RunResult::Success) {
                 ExitCode::SUCCESS
             } else {
                 ExitCode::FAILURE
@@ -254,6 +254,53 @@ pub(crate) fn cancel(args: RunArg) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
+/// `kiln rerun`.
+#[derive(Args)]
+pub(crate) struct RerunArgs {
+    #[command(flatten)]
+    run: RunArg,
+    /// Rerun every job, not only the ones that didn't succeed and the jobs
+    /// that need them
+    #[arg(long)]
+    all: bool,
+}
+
+/// Reruns an ended run's failed jobs (or all) and prints the run.
+pub(crate) fn rerun(args: RerunArgs) -> Result<ExitCode> {
+    let api = Api::new(&args.run.server)?;
+    let org = api.org(&args.run.server)?;
+    let (project, number) = &args.run.run;
+    let jobs = if args.all {
+        RerunJobs::All
+    } else {
+        RerunJobs::Failed
+    };
+    let run: Run = api.send(
+        api.post(&format!(
+            "/orgs/{org}/projects/{project}/runs/{number}/rerun"
+        ))
+        .json(&RerunRequest { jobs }),
+    )?;
+    print!("{}", show_run(&run));
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Where a run is, or how it ended once it has.
+fn run_state(r: &Run) -> String {
+    match (r.status, r.result) {
+        (RunStatus::Ended, Some(result)) => result.to_string(),
+        (status, _) => status.to_string(),
+    }
+}
+
+/// Where a job is, or how it ended once it has.
+fn job_state(j: &Job) -> String {
+    match (j.status, j.result) {
+        (JobStatus::Ended, Some(result)) => result.to_string(),
+        (status, _) => status.to_string(),
+    }
+}
+
 /// Runs as a table, for people. `now` is for the ages.
 fn show_runs(runs: &[Run], now: OffsetDateTime) -> String {
     if runs.is_empty() {
@@ -274,7 +321,7 @@ fn show_runs(runs: &[Run], now: OffsetDateTime) -> String {
             };
             [
                 format!("{}#{}", r.project, r.number),
-                r.status.to_string(),
+                run_state(r),
                 git_ref.to_string(),
                 r.sha[..r.sha.len().min(12)].to_string(),
                 format!("{} ago", duration(now - r.created_at)),
@@ -321,13 +368,28 @@ fn duration(d: time::Duration) -> String {
 /// A run and its jobs, for people.
 fn show_run(run: &Run) -> String {
     let short = &run.sha[..run.sha.len().min(12)];
+    let attempt = if run.attempt > 1 {
+        format!(", attempt {}", run.attempt)
+    } else {
+        String::new()
+    };
     let mut out = format!(
-        "run {} #{} {}: {} at {} ({})\n  id {}\n",
-        run.project, run.number, run.status, run.git_ref, short, run.trigger, run.id
+        "run {} #{} {}: {} at {} ({}{attempt})\n  id {}\n",
+        run.project,
+        run.number,
+        run_state(run),
+        run.git_ref,
+        short,
+        run.trigger,
+        run.id
     );
     let width = run.jobs.iter().map(|j| j.name.len()).max().unwrap_or(0);
     for j in &run.jobs {
-        let line = format!("  {:width$}  {:9} {}", j.name, j.status.as_str(), j.reason);
+        let why = match j.reason_code {
+            Some(code) => format!("{} ({code})", j.reason),
+            None => j.reason.clone(),
+        };
+        let line = format!("  {:width$}  {:9} {}", j.name, job_state(j), why.trim());
         out.push_str(line.trim_end());
         out.push('\n');
     }
@@ -408,22 +470,29 @@ fn error(resp: Response) -> String {
 
 #[cfg(test)]
 mod tests {
-    use kiln_api::{Job, JobStatus, RunStatus};
+    use kiln_api::{JobResult, ReasonCode};
 
     use super::*;
 
     #[test]
     fn shows_runs() {
-        let job = |name: &str, status: JobStatus, reason: &str| Job {
+        let job = |name: &str,
+                   status: JobStatus,
+                   end: Option<(JobResult, ReasonCode)>,
+                   reason: &str| Job {
             id: String::new(),
             name: name.into(),
             needs: vec![],
             status,
+            result: end.map(|e| e.0),
+            reason_code: end.map(|e| e.1),
             reason: reason.into(),
             attempt: 0,
+            run_attempt: 2,
             queued_at: None,
             started_at: None,
             finished_at: None,
+            attempts: vec![],
         };
         let run = Run {
             id: "0193".into(),
@@ -431,7 +500,9 @@ mod tests {
             project: "app".into(),
             number: 7,
             repo_url: String::new(),
-            status: RunStatus::Queued,
+            status: RunStatus::Running,
+            result: None,
+            attempt: 2,
             trigger: "manual".into(),
             sha: "0123456789abcdef0123".into(),
             git_ref: "refs/heads/main".into(),
@@ -439,17 +510,37 @@ mod tests {
             started_at: None,
             finished_at: None,
             jobs: vec![
-                job("build", JobStatus::Queued, ""),
-                job("docs", JobStatus::Skipped, "if: false is false"),
+                job("build", JobStatus::Queued, None, ""),
+                job(
+                    "docs",
+                    JobStatus::Ended,
+                    Some((JobResult::Skipped, ReasonCode::Condition)),
+                    "if: false is false",
+                ),
+                job(
+                    "test",
+                    JobStatus::Ended,
+                    Some((JobResult::Error, ReasonCode::Checkout)),
+                    "checkout failed: no such commit",
+                ),
             ],
         };
-        assert_eq!(
-            show_run(&run),
-            "run app #7 queued: refs/heads/main at 0123456789ab (manual)\n  id 0193\n  build  queued\n  docs   skipped   if: false is false\n"
-        );
+        insta::assert_snapshot!(show_run(&run), @"
+        run app #7 running: refs/heads/main at 0123456789ab (manual, attempt 2)
+          id 0193
+          build  queued
+          docs   skipped   if: false is false (condition)
+          test   error     checkout failed: no such commit (checkout)
+        ");
     }
 
-    fn run(project: &str, number: i64, status: RunStatus, age: i64, took: Option<i64>) -> Run {
+    fn run(
+        project: &str,
+        number: i64,
+        (status, result): (RunStatus, Option<RunResult>),
+        age: i64,
+        took: Option<i64>,
+    ) -> Run {
         let now = OffsetDateTime::UNIX_EPOCH + time::Duration::days(1);
         let created = now - time::Duration::seconds(age);
         Run {
@@ -459,6 +550,8 @@ mod tests {
             number,
             repo_url: String::new(),
             status,
+            result,
+            attempt: 1,
             trigger: "manual".into(),
             sha: "0123456789abcdef0123456789abcdef01234567".into(),
             git_ref: "refs/heads/main".into(),
@@ -477,14 +570,30 @@ mod tests {
     fn runs_table() {
         let now = OffsetDateTime::UNIX_EPOCH + time::Duration::days(1);
         let runs = [
-            run("kiln", 12, RunStatus::Running, 75, Some(-1)),
-            run("kiln", 11, RunStatus::Succeeded, 7300, Some(312)),
-            run("web-app", 3, RunStatus::Queued, 5, None),
+            run("kiln", 13, (RunStatus::Canceling, None), 80, Some(-1)),
+            run("kiln", 12, (RunStatus::Running, None), 75, Some(-1)),
+            run(
+                "kiln",
+                11,
+                (RunStatus::Ended, Some(RunResult::Success)),
+                7300,
+                Some(312),
+            ),
+            run(
+                "kiln",
+                10,
+                (RunStatus::Ended, Some(RunResult::Failure)),
+                9000,
+                Some(40),
+            ),
+            run("web-app", 3, (RunStatus::Queued, None), 5, None),
         ];
         insta::assert_snapshot!(show_runs(&runs, now), @"
         RUN        STATUS     REF   COMMIT        CREATED    TOOK
+        kiln#13    canceling  main  0123456789ab  1m20s ago  1m18s…
         kiln#12    running    main  0123456789ab  1m15s ago  1m13s…
-        kiln#11    succeeded  main  0123456789ab  2h01m ago  5m12s
+        kiln#11    success    main  0123456789ab  2h01m ago  5m12s
+        kiln#10    failure    main  0123456789ab  2h30m ago  40s
         web-app#3  queued     main  0123456789ab  5s ago     -
         ");
         assert_eq!(show_runs(&[], now), "no runs\n");

@@ -47,6 +47,9 @@ enum Cmd {
     Logs(client::LogsArgs),
     /// Cancel a run (needs KILN_TOKEN)
     Cancel(client::RunArg),
+    /// Rerun an ended run's failed jobs, or all of them, as its next attempt
+    /// (needs KILN_TOKEN)
+    Rerun(client::RerunArgs),
     /// Run jobs for a Kiln server (needs KILN_RUNNER_TOKEN)
     Runner(runner::RunnerCmd),
     /// Print the version
@@ -156,6 +159,7 @@ fn run(cmd: Cmd) -> Result<ExitCode> {
         Cmd::Runs(args) => client::runs(args),
         Cmd::Logs(args) => client::logs(args),
         Cmd::Cancel(args) => client::cancel(args),
+        Cmd::Rerun(args) => client::rerun(args),
         Cmd::Runner(cmd) => runner::run(cmd),
     }
 }

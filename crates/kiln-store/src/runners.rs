@@ -17,7 +17,12 @@ use sqlx::postgres::types::PgInterval;
 use sqlx::types::time::OffsetDateTime;
 use uuid::Uuid;
 
-use crate::{OrgId, Result, RunTx, Store};
+use crate::{Ending, OrgId, Result, RunTx, Store};
+
+/// How many times a job may be assigned without starting in one run attempt
+/// before it ends as an error: a runner that takes jobs and never starts
+/// them mustn't loop forever.
+pub const MAX_UNSTARTED: i64 = 10;
 
 /// A runner, as its credential identifies it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,6 +78,8 @@ pub struct Lease {
     pub seq: i64,
     /// Attempt number, from 1.
     pub attempt: i32,
+    /// The run's attempt.
+    pub run_attempt: i32,
 }
 
 /// One of a runner's leased jobs.
@@ -82,7 +89,7 @@ pub struct LeasedJob {
     pub job: Uuid,
     /// Its run.
     pub run: Uuid,
-    /// `assigned` or `running`.
+    /// `assigned`, `running` or `canceling`.
     pub status: String,
     /// The current lease.
     pub lease_seq: i64,
@@ -93,7 +100,7 @@ pub struct LeasedJob {
 pub struct Renewed {
     /// Job ID.
     pub job: Uuid,
-    /// Whether its run was cancelled, so the runner should stop it.
+    /// Whether the job is being cancelled, so the runner should stop it.
     pub cancelled: bool,
 }
 
@@ -110,16 +117,50 @@ pub struct Expired {
     pub lease_seq: i64,
 }
 
-/// What happens to a job that lost its runner.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What happens to a job that lost its runner (server-state.md, section 3).
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Released {
     /// Back in the queue for another attempt.
     Requeued,
-    /// Ended as `lost`: no attempts left, or a running job that mustn't be
-    /// retried.
-    Lost,
+    /// Ended: no attempts left, a running job that mustn't be retried, or
+    /// a job being cancelled.
+    Ended(Ending),
     /// Nothing to do: the lease had already changed.
     Stale,
+}
+
+/// One assignment of a job, from `job_attempts`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Attempt {
+    /// Attempt number, from 1.
+    pub attempt: i32,
+    /// The run attempt it belongs to.
+    pub run_attempt: i32,
+    /// The runner it was assigned to.
+    pub runner_id: Option<Uuid>,
+    /// When it was assigned.
+    pub assigned_at: OffsetDateTime,
+    /// When the runner confirmed it had it; `None` if it never did.
+    pub started_at: Option<OffsetDateTime>,
+    /// When it ended.
+    pub finished_at: Option<OffsetDateTime>,
+    /// How it ended; `None` while it is going.
+    pub result: Option<String>,
+    /// Why, for programs.
+    pub reason_code: Option<String>,
+    /// Why, for people.
+    pub reason: String,
+}
+
+/// A job that has waited in the queue too long, found by the queue sweep.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stuck {
+    /// The job's org.
+    pub org: OrgId,
+    /// Job ID.
+    pub job: Uuid,
+    /// Its run.
+    pub run: Uuid,
 }
 
 /// An output archive of a finished job.
@@ -138,8 +179,8 @@ pub struct Output {
 pub struct Need {
     /// Job name.
     pub name: String,
-    /// Its final status.
-    pub status: String,
+    /// Its result, once ended.
+    pub result: Option<String>,
     /// Its output archives.
     pub outputs: Vec<Output>,
 }
@@ -170,12 +211,26 @@ pub struct JobLease {
     pub run: Uuid,
     /// Its status.
     pub status: String,
+    /// Its result, once ended.
+    pub result: Option<String>,
     /// The runner it is leased to, if any.
     pub runner: Option<Uuid>,
     /// The current lease.
     pub lease_seq: i64,
     /// Attempt number.
     pub attempt: i32,
+}
+
+/// A duration for people: `90s`, `10m`, `24h`.
+fn human(d: Duration) -> String {
+    let s = d.as_secs();
+    if s >= 3600 && s.is_multiple_of(3600) {
+        format!("{}h", s / 3600)
+    } else if s >= 60 && s.is_multiple_of(60) {
+        format!("{}m", s / 60)
+    } else {
+        format!("{s}s")
+    }
 }
 
 fn interval(d: Duration) -> PgInterval {
@@ -332,7 +387,8 @@ impl Store {
     pub async fn leased_jobs(&self, org: OrgId, runner: Uuid) -> Result<Vec<LeasedJob>> {
         let rows = sqlx::query!(
             r#"SELECT id, run_id, status, lease_seq FROM jobs
-               WHERE org_id = $1 AND runner_id = $2 AND status IN ('assigned', 'running')"#,
+               WHERE org_id = $1 AND runner_id = $2
+                 AND status IN ('assigned', 'running', 'canceling')"#,
             org.0,
             runner
         )
@@ -350,8 +406,9 @@ impl Store {
     }
 
     /// Renews the lease of `job` for `ttl` if `runner` still holds lease
-    /// `lease_seq`, moving it from `assigned` to `running` (the runner has
-    /// it). `None` when the lease is stale.
+    /// `lease_seq`, moving it from `assigned` to `running` and stamping its
+    /// attempt's `started_at` (the runner has it). `None` when the lease is
+    /// stale.
     pub async fn renew_lease(
         &self,
         org: OrgId,
@@ -361,15 +418,19 @@ impl Store {
         ttl: Duration,
     ) -> Result<Option<Renewed>> {
         let row = sqlx::query!(
-            r#"UPDATE jobs j SET lease_expires_at = now() + $5,
-                   status = 'running',
-                   started_at = coalesce(j.started_at, now()),
-                   version = j.version + (CASE WHEN j.status = 'assigned' THEN 1 ELSE 0 END)
-               FROM runs r
-               WHERE j.org_id = $1 AND j.id = $3 AND j.runner_id = $2 AND j.lease_seq = $4
-                 AND j.status IN ('assigned', 'running')
-                 AND r.org_id = j.org_id AND r.id = j.run_id
-               RETURNING j.id, r.cancelled_at IS NOT NULL AS "cancelled!""#,
+            r#"WITH j AS (
+                   UPDATE jobs j SET lease_expires_at = now() + $5,
+                       status = CASE WHEN j.status = 'assigned' THEN 'running' ELSE j.status END,
+                       started_at = coalesce(j.started_at, now()),
+                       version = j.version + (CASE WHEN j.status = 'assigned' THEN 1 ELSE 0 END)
+                   WHERE j.org_id = $1 AND j.id = $3 AND j.runner_id = $2 AND j.lease_seq = $4
+                     AND j.status IN ('assigned', 'running', 'canceling')
+                   RETURNING j.id, j.attempt, j.status
+               ), a AS (
+                   UPDATE job_attempts a SET started_at = coalesce(a.started_at, now())
+                   FROM j WHERE a.org_id = $1 AND a.job_id = j.id AND a.attempt = j.attempt
+               )
+               SELECT j.id AS "id!", j.status = 'canceling' AS "cancelled!" FROM j"#,
             org.0,
             runner,
             job,
@@ -387,7 +448,7 @@ impl Store {
     /// A job's lease state, if it exists in `org`.
     pub async fn job_lease(&self, org: OrgId, job: Uuid) -> Result<Option<JobLease>> {
         let row = sqlx::query!(
-            r#"SELECT run_id, status, runner_id, lease_seq, attempt FROM jobs
+            r#"SELECT run_id, status, result, runner_id, lease_seq, attempt FROM jobs
                WHERE org_id = $1 AND id = $2"#,
             org.0,
             job
@@ -397,6 +458,7 @@ impl Store {
         Ok(row.map(|r| JobLease {
             run: r.run_id,
             status: r.status,
+            result: r.result,
             runner: r.runner_id,
             lease_seq: r.lease_seq,
             attempt: r.attempt,
@@ -420,7 +482,7 @@ impl Store {
     pub async fn expired_leases(&self, limit: i64) -> Result<Vec<Expired>> {
         let rows = sqlx::query!(
             r#"SELECT org_id, id, run_id, lease_seq FROM jobs
-               WHERE status IN ('assigned', 'running') AND lease_expires_at < now()
+               WHERE status IN ('assigned', 'running', 'canceling') AND lease_expires_at < now()
                ORDER BY lease_expires_at
                LIMIT $1"#,
             limit
@@ -456,7 +518,7 @@ impl Store {
             return Ok(None);
         };
         let needed = sqlx::query!(
-            r#"SELECT j.name, j.status, o.blob_key AS "blob_key?", o.size AS "size?",
+            r#"SELECT j.name, j.result, o.blob_key AS "blob_key?", o.size AS "size?",
                       o.sha256 AS "sha256?"
                FROM jobs j
                LEFT JOIN job_outputs o ON o.org_id = j.org_id AND o.job_id = j.id
@@ -473,7 +535,7 @@ impl Store {
             if needs.last().is_none_or(|last| last.name != n.name) {
                 needs.push(Need {
                     name: n.name.clone(),
-                    status: n.status.clone(),
+                    result: n.result.clone(),
                     outputs: Vec::new(),
                 });
             }
@@ -496,6 +558,77 @@ impl Store {
             sha: row.sha,
             needs,
         }))
+    }
+
+    /// Marks runners not seen for `older_than` as `gone`; returns how many.
+    /// Their jobs are taken from them when their leases expire.
+    pub async fn mark_gone_runners(&self, older_than: Duration) -> Result<u64> {
+        Ok(sqlx::query!(
+            r#"UPDATE runners SET status = 'gone'
+               WHERE status <> 'gone' AND last_seen_at < now() - $1::interval"#,
+            interval(older_than)
+        )
+        .execute(&self.pool)
+        .await?
+        .rows_affected())
+    }
+
+    /// Up to `limit` jobs queued for longer than `older_than`, in every org.
+    /// Nothing is locked: [`RunTx::expire_queued_job`] rechecks.
+    pub async fn expired_queued(&self, older_than: Duration, limit: i64) -> Result<Vec<Stuck>> {
+        let rows = sqlx::query!(
+            r#"SELECT org_id, id, run_id FROM jobs
+               WHERE status = 'queued' AND queued_at < now() - $1::interval
+               ORDER BY queued_at
+               LIMIT $2"#,
+            interval(older_than),
+            limit
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|r| Stuck {
+                org: OrgId(r.org_id),
+                job: r.id,
+                run: r.run_id,
+            })
+            .collect())
+    }
+
+    /// Whether an online runner in `org` offers `labels` and `capabilities`,
+    /// so a queued job that needs them can be taken.
+    pub async fn online_runner_covers(
+        &self,
+        org: OrgId,
+        labels: &[String],
+        capabilities: &[String],
+    ) -> Result<bool> {
+        Ok(sqlx::query_scalar!(
+            r#"SELECT EXISTS (
+                   SELECT 1 FROM runners
+                   WHERE org_id = $1 AND status = 'online'
+                     AND labels @> $2 AND capabilities @> $3) AS "e!""#,
+            org.0,
+            labels,
+            capabilities
+        )
+        .fetch_one(&self.pool)
+        .await?)
+    }
+
+    /// A job's attempts, oldest first.
+    pub async fn job_attempts(&self, org: OrgId, job: Uuid) -> Result<Vec<Attempt>> {
+        Ok(sqlx::query_as!(
+            Attempt,
+            r#"SELECT attempt, run_attempt, runner_id, assigned_at, started_at, finished_at,
+                      result, reason_code, reason
+               FROM job_attempts WHERE org_id = $1 AND job_id = $2 ORDER BY attempt"#,
+            org.0,
+            job
+        )
+        .fetch_all(&self.pool)
+        .await?)
     }
 
     /// Records that step `idx` of `job`'s attempt started, at `log_offset`
@@ -581,7 +714,8 @@ impl RunTx {
     }
 
     /// Leases `job` to `runner` for `ttl` if it is still queued: `assigned`,
-    /// with the next lease and attempt. Lock its run first.
+    /// with the next lease and attempt, and a row in `job_attempts`. Lock its
+    /// run first.
     pub async fn assign_job(
         &mut self,
         job: Uuid,
@@ -592,7 +726,7 @@ impl RunTx {
             r#"UPDATE jobs SET status = 'assigned', runner_id = $3, lease_seq = lease_seq + 1,
                    lease_expires_at = now() + $4, attempt = attempt + 1, version = version + 1
                WHERE org_id = $1 AND id = $2 AND status = 'queued'
-               RETURNING lease_seq, attempt"#,
+               RETURNING lease_seq, attempt, run_attempt"#,
             self.org.0,
             job,
             runner,
@@ -600,76 +734,206 @@ impl RunTx {
         )
         .fetch_optional(&mut *self.tx)
         .await?;
-        Ok(row.map(|r| Lease {
-            seq: r.lease_seq,
-            attempt: r.attempt,
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        sqlx::query!(
+            r#"INSERT INTO job_attempts (org_id, job_id, attempt, run_attempt, runner_id,
+                                        lease_seq)
+               VALUES ($1, $2, $3, $4, $5, $6)"#,
+            self.org.0,
+            job,
+            row.attempt,
+            row.run_attempt,
+            runner,
+            row.lease_seq
+        )
+        .execute(&mut *self.tx)
+        .await?;
+        Ok(Some(Lease {
+            seq: row.lease_seq,
+            attempt: row.attempt,
+            run_attempt: row.run_attempt,
         }))
     }
 
-    /// Ends a leased job with a final `status`, if `runner` still holds lease
-    /// `lease_seq` (the fencing in runner-protocol.md, section 5). Returns
-    /// `false` when the lease is stale. Lock its run first.
+    /// Ends a leased job as `end` says, if `runner` still holds lease
+    /// `lease_seq` (the fencing in runner-protocol.md, section 5), and
+    /// closes its attempt. Returns `false` when the lease is stale. Lock its
+    /// run first.
     pub async fn finish_leased_job(
         &mut self,
         job: Uuid,
         runner: Uuid,
         lease_seq: i64,
-        status: &str,
-        reason: &str,
+        end: &Ending,
     ) -> Result<bool> {
-        let done = sqlx::query!(
-            r#"UPDATE jobs SET status = $5, reason = $6, finished_at = now(),
-                   lease_expires_at = NULL, version = version + 1
+        let attempt = sqlx::query_scalar!(
+            r#"UPDATE jobs SET status = 'ended', result = $5, reason_code = $6, reason = $7,
+                   finished_at = now(), lease_expires_at = NULL, version = version + 1
                WHERE org_id = $1 AND id = $2 AND runner_id = $3 AND lease_seq = $4
-                 AND status IN ('assigned', 'running')"#,
+                 AND status IN ('assigned', 'running', 'canceling')
+               RETURNING attempt"#,
             self.org.0,
             job,
             runner,
             lease_seq,
-            status,
-            reason
+            end.result,
+            end.code,
+            end.reason
+        )
+        .fetch_optional(&mut *self.tx)
+        .await?;
+        let Some(attempt) = attempt else {
+            return Ok(false);
+        };
+        self.close_attempt(job, attempt, end).await?;
+        Ok(true)
+    }
+
+    /// Ends an attempt. An attempt row is never changed after this.
+    async fn close_attempt(&mut self, job: Uuid, attempt: i32, end: &Ending) -> Result<()> {
+        sqlx::query!(
+            r#"UPDATE job_attempts SET finished_at = now(), result = $4, reason_code = $5,
+                   reason = $6
+               WHERE org_id = $1 AND job_id = $2 AND attempt = $3 AND finished_at IS NULL"#,
+            self.org.0,
+            job,
+            attempt,
+            end.result,
+            end.code,
+            end.reason
+        )
+        .execute(&mut *self.tx)
+        .await?;
+        Ok(())
+    }
+
+    /// Takes a job away from its runner if it still holds lease `lease_seq`
+    /// (server-state.md, section 3). The attempt ends as an `error`
+    /// (`runner_lost`), or `cancelled` if the job was being cancelled, and
+    /// the job:
+    /// - ends `cancelled` if it was being cancelled;
+    /// - goes back to the queue for free if the attempt never started,
+    ///   unless that happened [`MAX_UNSTARTED`] times in this run attempt
+    ///   (then it ends as an error, `runner_error`);
+    /// - goes back to the queue if it started, has started fewer than
+    ///   `max_attempts` times in this run attempt and may be retried while
+    ///   running (`retry_running`); otherwise it ends with the attempt's
+    ///   error.
+    ///
+    /// Lock its run first.
+    pub async fn release_job(&mut self, job: Uuid, lease_seq: i64, why: &str) -> Result<Released> {
+        let row = sqlx::query!(
+            r#"SELECT j.status, j.attempt, j.run_attempt, j.max_attempts, j.retry_running,
+                      a.started_at AS "started_at?",
+                      (SELECT count(*) FROM job_attempts s
+                       WHERE s.org_id = j.org_id AND s.job_id = j.id
+                         AND s.run_attempt = j.run_attempt AND s.started_at IS NOT NULL)
+                          AS "started!",
+                      (SELECT count(*) FROM job_attempts s
+                       WHERE s.org_id = j.org_id AND s.job_id = j.id
+                         AND s.run_attempt = j.run_attempt AND s.started_at IS NULL)
+                          AS "unstarted!"
+               FROM jobs j
+               LEFT JOIN job_attempts a
+                 ON a.org_id = j.org_id AND a.job_id = j.id AND a.attempt = j.attempt
+               WHERE j.org_id = $1 AND j.id = $2 AND j.lease_seq = $3
+                 AND j.status IN ('assigned', 'running', 'canceling')
+               FOR UPDATE OF j"#,
+            self.org.0,
+            job,
+            lease_seq
+        )
+        .fetch_optional(&mut *self.tx)
+        .await?;
+        let Some(row) = row else {
+            return Ok(Released::Stale);
+        };
+        let lost = Ending::new("error", "runner_lost", why);
+        let started = row.started_at.is_some();
+        let end = if row.status == "canceling" {
+            let cancelled = Ending::new(
+                "cancelled",
+                "cancelled",
+                format!("the run was cancelled; {why}"),
+            );
+            self.close_attempt(job, row.attempt, &cancelled).await?;
+            Some(cancelled)
+        } else {
+            self.close_attempt(job, row.attempt, &lost).await?;
+            None
+        };
+        let end = if end.is_some() {
+            end
+        } else if !started && row.unstarted >= MAX_UNSTARTED {
+            Some(Ending::new(
+                "error",
+                "runner_error",
+                format!("assigned {} times without starting; {why}", row.unstarted),
+            ))
+        } else if !started {
+            None
+        } else if !row.retry_running {
+            Some(lost)
+        } else if row.started >= i64::from(row.max_attempts) {
+            Some(Ending::new(
+                "error",
+                "runner_lost",
+                format!("{why}, {} times", row.started),
+            ))
+        } else {
+            None
+        };
+        match end {
+            Some(end) => {
+                sqlx::query!(
+                    r#"UPDATE jobs SET status = 'ended', result = $3, reason_code = $4,
+                           reason = $5, finished_at = now(), lease_expires_at = NULL,
+                           version = version + 1
+                       WHERE org_id = $1 AND id = $2"#,
+                    self.org.0,
+                    job,
+                    end.result,
+                    end.code,
+                    end.reason
+                )
+                .execute(&mut *self.tx)
+                .await?;
+                Ok(Released::Ended(end))
+            }
+            None => {
+                sqlx::query!(
+                    r#"UPDATE jobs SET status = 'queued', queued_at = now(), started_at = NULL,
+                           lease_expires_at = NULL, version = version + 1
+                       WHERE org_id = $1 AND id = $2"#,
+                    self.org.0,
+                    job
+                )
+                .execute(&mut *self.tx)
+                .await?;
+                Ok(Released::Requeued)
+            }
+        }
+    }
+
+    /// Ends a job queued for longer than `older_than` as an error
+    /// (`no_runner`), if it is still queued. Lock its run first.
+    pub async fn expire_queued_job(&mut self, job: Uuid, older_than: Duration) -> Result<bool> {
+        let done = sqlx::query!(
+            r#"UPDATE jobs SET status = 'ended', result = 'error', reason_code = 'no_runner',
+                   reason = 'no runner took the job within ' || $3::text,
+                   finished_at = now(), version = version + 1
+               WHERE org_id = $1 AND id = $2 AND status = 'queued'
+                 AND queued_at < now() - $4::interval"#,
+            self.org.0,
+            job,
+            human(older_than),
+            interval(older_than)
         )
         .execute(&mut *self.tx)
         .await?;
         Ok(done.rows_affected() == 1)
-    }
-
-    /// Takes a job away from its runner if it still holds lease `lease_seq`:
-    /// back to `queued` for another attempt, or `lost` when it has no
-    /// attempts left or was running and mustn't be retried (deploy and
-    /// concurrency-group jobs, runner-protocol.md section 5). Lock its run
-    /// first.
-    pub async fn release_job(&mut self, job: Uuid, lease_seq: i64, why: &str) -> Result<Released> {
-        let row = sqlx::query!(
-            r#"UPDATE jobs SET
-                   status = CASE
-                       WHEN attempt < max_attempts AND (status = 'assigned' OR retry_running)
-                       THEN 'queued' ELSE 'lost' END,
-                   reason = CASE
-                       WHEN attempt < max_attempts AND (status = 'assigned' OR retry_running)
-                       THEN '' ELSE $4 END,
-                   queued_at = CASE
-                       WHEN attempt < max_attempts AND (status = 'assigned' OR retry_running)
-                       THEN now() ELSE queued_at END,
-                   finished_at = CASE
-                       WHEN attempt < max_attempts AND (status = 'assigned' OR retry_running)
-                       THEN NULL ELSE now() END,
-                   lease_expires_at = NULL, version = version + 1
-               WHERE org_id = $1 AND id = $2 AND lease_seq = $3
-                 AND status IN ('assigned', 'running')
-               RETURNING status"#,
-            self.org.0,
-            job,
-            lease_seq,
-            why
-        )
-        .fetch_optional(&mut *self.tx)
-        .await?;
-        Ok(match row.map(|r| r.status).as_deref() {
-            Some("queued") => Released::Requeued,
-            Some(_) => Released::Lost,
-            None => Released::Stale,
-        })
     }
 
     /// Records a finished job's output archives.

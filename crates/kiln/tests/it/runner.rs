@@ -1,15 +1,15 @@
 //! End to end: an in-process kiln-server, a local git repository, and real
 //! `kiln runner` processes running jobs in Docker; the CLI watches and
 //! cancels them. Covers a run with outputs passed between jobs, `kiln logs`,
-//! `kiln cancel`, and a runner killed mid-job (its job is requeued and
-//! finished by another runner). Skipped without Docker or Postgres, unless
+//! `kiln cancel`, `kiln rerun`, reason codes of real failures, and a runner
+//! killed mid-job (its job is requeued and finished by another runner). Skipped without Docker or Postgres, unless
 //! `KILN_REQUIRE_DOCKER` / `KILN_REQUIRE_DB` are set.
 
 use std::path::PathBuf;
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
-use kiln_api::{JobStatus, Run, RunStatus};
+use kiln_api::{Job, JobResult, JobStatus, ReasonCode, Run, RunResult, RunStatus};
 use kiln_executor::Docker;
 use kiln_server::testing::{GitRepo, TEST_RUNNER_TOKEN, TEST_TOKEN, TestServer};
 
@@ -27,6 +27,27 @@ jobs:
     image: alpine:3.22
     steps:
       - run: cat out/a.txt
+"#;
+
+/// `flaky` fails on the run's first attempt, and reads `make`'s output.
+const FLAKY: &str = r#"version: 0
+on: [push]
+jobs:
+  make:
+    image: alpine:3.22
+    steps:
+      - run: mkdir -p out && echo "made on attempt $KILN_RUN_ATTEMPT" > out/a.txt
+        outputs: [out/]
+  flaky:
+    needs: [make]
+    image: alpine:3.22
+    steps:
+      - run: cat out/a.txt && test "$KILN_RUN_ATTEMPT" != 1
+  after:
+    needs: [flaky]
+    image: alpine:3.22
+    steps:
+      - run: echo after
 "#;
 
 const SLOW: &str = r#"version: 0
@@ -164,6 +185,26 @@ fn job<'a>(run: &'a Run, name: &str) -> &'a kiln_api::Job {
     run.jobs.iter().find(|j| j.name == name).unwrap()
 }
 
+fn ended(r: &Run) -> bool {
+    r.status == RunStatus::Ended
+}
+
+/// A job with its attempts.
+async fn get_job(s: &TestServer, run: &Run, name: &str) -> Job {
+    reqwest::Client::new()
+        .get(format!(
+            "{}/api/v1/orgs/acme/projects/{}/runs/{}/jobs/{name}",
+            s.url, run.project, run.number
+        ))
+        .bearer_auth(TEST_TOKEN)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap()
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_runner_runs_a_pipeline_and_logs_follow_it() {
     let Some((s, repo)) = setup("e2e-run", PIPELINE).await else {
@@ -182,16 +223,19 @@ async fn a_runner_runs_a_pipeline_and_logs_follow_it() {
         log.contains("use  | made by make"),
         "the output reached the job that needs it:\n{log}"
     );
-    assert!(log.contains(&format!("run {name} succeeded")), "{log}");
+    assert!(log.contains(&format!("run {name} success")), "{log}");
 
     let done = get_run(&s, &run).await;
-    assert_eq!(done.status, RunStatus::Succeeded);
+    assert_eq!(
+        (done.status, done.result),
+        (RunStatus::Ended, Some(RunResult::Success))
+    );
     assert!(done.jobs.iter().all(|j| j.attempt == 1), "{:?}", done.jobs);
 
     // kiln runs lists it.
     let out = kiln(&s, &["runs"]).await;
     assert!(
-        text(&out).contains(&format!("{name}  succeeded")),
+        text(&out).contains(&format!("{name}  success")),
         "{}",
         text(&out)
     );
@@ -216,10 +260,8 @@ async fn kiln_cancel_stops_a_running_job() {
     let t = Instant::now();
     let out = kiln(&s, &["cancel", &name]).await;
     assert!(out.status.success(), "{}", text(&out));
-    let done = wait_for(&s, &run, Duration::from_secs(20), |r| {
-        r.status == RunStatus::Cancelled
-    })
-    .await;
+    let done = wait_for(&s, &run, Duration::from_secs(20), ended).await;
+    assert_eq!(done.result, Some(RunResult::Cancelled));
     // Well before the step would have finished by itself (8 s), within the
     // 2 s grace period plus a heartbeat or two.
     assert!(
@@ -227,7 +269,8 @@ async fn kiln_cancel_stops_a_running_job() {
         "took {:?}",
         t.elapsed()
     );
-    assert_eq!(job(&done, "slow").status, JobStatus::Cancelled);
+    assert_eq!(job(&done, "slow").result, Some(JobResult::Cancelled));
+    assert_eq!(job(&done, "slow").reason_code, Some(ReasonCode::Cancelled));
     let out = kiln(&s, &["logs", &name, "--job", "slow"]).await;
     assert!(text(&out).contains("slow | started"), "{}", text(&out));
     assert!(!text(&out).contains("finished"), "{}", text(&out));
@@ -249,9 +292,102 @@ async fn a_killed_runners_job_is_requeued_and_finished_elsewhere() {
     let _second = Runner::start(&s, "e2e-kill-2");
     // The lease (3 s in tests) expires, the job is queued again, and the
     // second runner runs it from the start.
-    let done = wait_for(&s, &run, Duration::from_secs(60), |r| {
-        r.status == RunStatus::Succeeded
-    })
-    .await;
-    assert_eq!(job(&done, "slow").attempt, 2);
+    let done = wait_for(&s, &run, Duration::from_secs(60), ended).await;
+    assert_eq!(done.result, Some(RunResult::Success));
+    let slow = get_job(&s, &run, "slow").await;
+    assert_eq!(slow.attempt, 2);
+    assert_eq!(
+        slow.attempts
+            .iter()
+            .map(|a| (a.result, a.reason_code))
+            .collect::<Vec<_>>(),
+        [
+            (Some(JobResult::Error), Some(ReasonCode::RunnerLost)),
+            (Some(JobResult::Success), None)
+        ]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn kiln_rerun_reruns_only_the_failed_job_and_its_dependents() {
+    let Some((s, repo)) = setup("e2e-rerun", FLAKY).await else {
+        return;
+    };
+    let _runner = Runner::start(&s, "e2e-rerun");
+    let run = trigger(&s, &repo).await;
+    let name = format!("{}#{}", run.project, run.number);
+    let first = wait_for(&s, &run, Duration::from_secs(90), ended).await;
+    assert_eq!(first.result, Some(RunResult::Failure));
+    assert_eq!(job(&first, "flaky").reason_code, Some(ReasonCode::Script));
+    assert_eq!(
+        job(&first, "after").reason_code,
+        Some(ReasonCode::Dependency)
+    );
+
+    // A run that has ended can be rerun; only flaky and after run again.
+    let out = kiln(&s, &["rerun", &name]).await;
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(text(&out).contains("attempt 2"), "{}", text(&out));
+    let second = wait_for(&s, &run, Duration::from_secs(90), ended).await;
+    assert_eq!(
+        (second.result, second.attempt),
+        (Some(RunResult::Success), 2)
+    );
+    let (make, flaky, after) = (
+        job(&second, "make"),
+        job(&second, "flaky"),
+        job(&second, "after"),
+    );
+    assert_eq!(
+        (make.attempt, make.run_attempt),
+        (1, 1),
+        "make didn't run again"
+    );
+    assert_eq!((flaky.attempt, flaky.run_attempt), (2, 2));
+    assert_eq!((after.attempt, after.run_attempt), (1, 2));
+
+    // make's output from attempt 1 still reached flaky; each attempt keeps
+    // its own log.
+    let out = kiln(&s, &["logs", &name, "--job", "flaky"]).await;
+    assert!(
+        text(&out).contains("flaky | made on attempt 1"),
+        "{}",
+        text(&out)
+    );
+    let log = reqwest::Client::new()
+        .get(format!(
+            "{}/api/v1/orgs/acme/projects/{}/runs/{}/jobs/flaky/log?attempt=1",
+            s.url, run.project, run.number
+        ))
+        .bearer_auth(TEST_TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(log.headers()["kiln-log-complete"], "true");
+    assert!(log.text().await.unwrap().contains("made on attempt 1"));
+
+    // Nothing failed any more.
+    let out = kiln(&s, &["rerun", &name]).await;
+    assert!(!out.status.success());
+    assert!(text(&out).contains("nothing to rerun"), "{}", text(&out));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_checkout_is_an_error() {
+    let Some((s, repo)) = setup("e2e-checkout", SLOW).await else {
+        return;
+    };
+    let run = trigger(&s, &repo).await;
+    // The server fetched the pipeline; the repository goes away before a
+    // runner can clone it.
+    std::fs::remove_dir_all(repo.path()).unwrap();
+    let _runner = Runner::start(&s, "e2e-checkout");
+    let done = wait_for(&s, &run, Duration::from_secs(60), ended).await;
+    assert_eq!(done.result, Some(RunResult::Failure));
+    let slow = job(&done, "slow");
+    assert_eq!(
+        (slow.result, slow.reason_code),
+        (Some(JobResult::Error), Some(ReasonCode::Checkout))
+    );
+    assert_eq!(slow.attempt, 1, "a runner's error isn't retried");
 }

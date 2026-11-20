@@ -14,8 +14,8 @@ use axum::http::{HeaderName, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
 use kiln_api::{
-    Job, JobStatus, LOG_COMPLETE, LOG_NEXT_OFFSET, PROBLEM_JSON, Problem, Run, RunPage, RunStatus,
-    ServerInfo, TriggerRun,
+    Job, JobAttempt, LOG_COMPLETE, LOG_NEXT_OFFSET, PROBLEM_JSON, Problem, RerunJobs, RerunRequest,
+    Run, RunPage, RunStatus, ServerInfo, TriggerRun,
 };
 use kiln_store::OrgId;
 use serde::Deserialize;
@@ -38,7 +38,7 @@ const MAX_LIMIT: u32 = 500;
 #[openapi(
     info(
         title = "Kiln API",
-        description = "The public API of a Kiln server: trigger, read, list and cancel runs, and read job logs. Conventions: docs/design/rest-api.md.",
+        description = "The public API of a Kiln server: trigger, read, list, cancel and rerun runs, and read jobs and their logs. Conventions: docs/design/rest-api.md. Until Kiln 0.1, v1 may change in ways that break clients.",
     ),
     modifiers(&AdminToken),
     security(("admin_token" = [])),
@@ -67,6 +67,8 @@ fn routes() -> OpenApiRouter<Arc<App>> {
         .routes(routes!(list_project_runs))
         .routes(routes!(get_run))
         .routes(routes!(cancel_run))
+        .routes(routes!(rerun_run))
+        .routes(routes!(get_job))
         .routes(routes!(get_log));
     OpenApiRouter::with_openapi(ApiDoc::openapi()).nest(kiln_api::PREFIX, v1)
 }
@@ -127,6 +129,15 @@ impl ApiError {
 
     fn not_found(detail: impl Into<String>) -> Self {
         Self::new(StatusCode::NOT_FOUND, detail)
+    }
+
+    fn from_scheduler(e: scheduler::Error) -> Self {
+        match e {
+            scheduler::Error::NotFound => ApiError::not_found("the run is gone"),
+            scheduler::Error::Conflict(m) => Self::new(StatusCode::CONFLICT, m),
+            scheduler::Error::Nothing(m) => Self::new(StatusCode::UNPROCESSABLE_ENTITY, m),
+            e => ApiError::internal(e),
+        }
     }
 
     /// Logs a server-side failure and returns a generic error, so database
@@ -296,7 +307,7 @@ async fn trigger_run(
         .get_run(org_id, id)
         .await?
         .ok_or_else(|| ApiError::internal(format!("run {id} vanished")))?;
-    let run = to_api(&org, run, jobs)?;
+    let run = to_api(&org, run, with_hints(&app, org_id, jobs).await?)?;
     let location = kiln_api::run_path(&org, &run.project, run.number);
     Ok((
         StatusCode::CREATED,
@@ -412,7 +423,11 @@ async fn get_run(
 ) -> Result<Json<Run>, ApiError> {
     let org_id = org_id(&app, &org).await?;
     let (run, jobs) = find_run(&app, org_id, &project, number).await?;
-    Ok(Json(to_api(&org, run, jobs)?))
+    Ok(Json(to_api(
+        &org,
+        run,
+        with_hints(&app, org_id, jobs).await?,
+    )?))
 }
 
 /// Cancel a run.
@@ -442,13 +457,113 @@ async fn cancel_run(
     let (run, _) = find_run(&app, org_id, &project, number).await?;
     scheduler::cancel_run(&app.store, org_id, run.id)
         .await
-        .map_err(|e| match e {
-            scheduler::Error::NotFound => ApiError::not_found("the run is gone"),
-            e => ApiError::internal(e),
-        })?;
+        .map_err(ApiError::from_scheduler)?;
     tracing::info!(run = %run.id, "run cancelled");
     let (run, jobs) = find_run(&app, org_id, &project, number).await?;
     Ok(Json(to_api(&org, run, jobs)?))
+}
+
+/// Rerun an ended run's failed jobs, or all of its jobs.
+///
+/// Starts the run's next attempt (`attempt` goes up by one). With
+/// `{"jobs": "failed"}`, the default (an empty body works too), the jobs
+/// that ended with `failure`, `error`, `cancelled` or `timed_out` run again,
+/// with every job that needs them; jobs that succeeded keep their results
+/// and outputs. With `{"jobs": "all"}`, every job runs again.
+#[utoipa::path(
+    post,
+    path = "/orgs/{org}/projects/{project}/runs/{number}/rerun",
+    tag = "runs",
+    params(
+        ("org" = String, Path, description = "Org name"),
+        ("project" = String, Path, description = "Project name"),
+        ("number" = i64, Path, description = "Run number within the project"),
+    ),
+    request_body(content = Option<RerunRequest>, description = "Which jobs; `failed` when absent"),
+    responses(
+        (status = OK, body = Run, description = "The run, in its new attempt"),
+        (status = BAD_REQUEST, body = Problem, content_type = "application/problem+json", description = "Malformed body"),
+        (status = NOT_FOUND, body = Problem, content_type = "application/problem+json", description = "No such org, project or run"),
+        (status = CONFLICT, body = Problem, content_type = "application/problem+json", description = "The run hasn't ended"),
+        (status = UNPROCESSABLE_ENTITY, body = Problem, content_type = "application/problem+json", description = "No job failed: nothing to rerun"),
+    )
+)]
+async fn rerun_run(
+    State(app): State<Arc<App>>,
+    _: Admin,
+    ApiPath((org, project, number)): ApiPath<(String, String, i64)>,
+    body: axum::body::Bytes,
+) -> Result<Json<Run>, ApiError> {
+    let req: RerunRequest = if body.iter().all(u8::is_ascii_whitespace) {
+        RerunRequest::default()
+    } else {
+        serde_json::from_slice(&body).map_err(|e| ApiError::bad_request(e.to_string()))?
+    };
+    let org_id = org_id(&app, &org).await?;
+    let (run, _) = find_run(&app, org_id, &project, number).await?;
+    let which = match req.jobs {
+        RerunJobs::Failed => scheduler::Rerun::Failed,
+        RerunJobs::All => scheduler::Rerun::All,
+    };
+    let attempt = scheduler::rerun(&app.store, org_id, run.id, which)
+        .await
+        .map_err(ApiError::from_scheduler)?;
+    tracing::info!(run = %run.id, attempt, ?which, "run rerun");
+    let (run, jobs) = find_run(&app, org_id, &project, number).await?;
+    Ok(Json(to_api(
+        &org,
+        run,
+        with_hints(&app, org_id, jobs).await?,
+    )?))
+}
+
+/// Get a job of a run, with its attempts.
+#[utoipa::path(
+    get,
+    path = "/orgs/{org}/projects/{project}/runs/{number}/jobs/{job}",
+    tag = "runs",
+    params(
+        ("org" = String, Path, description = "Org name"),
+        ("project" = String, Path, description = "Project name"),
+        ("number" = i64, Path, description = "Run number within the project"),
+        ("job" = String, Path, description = "Job name"),
+    ),
+    responses(
+        (status = OK, body = Job),
+        (status = NOT_FOUND, body = Problem, content_type = "application/problem+json", description = "No such org, project, run or job"),
+    )
+)]
+async fn get_job(
+    State(app): State<Arc<App>>,
+    _: Admin,
+    ApiPath((org, project, number, job)): ApiPath<(String, String, i64, String)>,
+) -> Result<Json<Job>, ApiError> {
+    let org_id = org_id(&app, &org).await?;
+    let (_, jobs) = find_run(&app, org_id, &project, number).await?;
+    let job = jobs
+        .into_iter()
+        .find(|j| j.name == job)
+        .ok_or_else(|| ApiError::not_found(format!("run {project}#{number} has no job {job:?}")))?;
+    let attempts = app.store.job_attempts(org_id, job.id).await?;
+    let job = with_hints(&app, org_id, vec![job]).await?.remove(0);
+    let mut api = job_to_api(job)?;
+    api.attempts = attempts
+        .into_iter()
+        .map(|a| {
+            Ok(JobAttempt {
+                attempt: a.attempt,
+                run_attempt: a.run_attempt,
+                runner_id: a.runner_id.map(|r| r.to_string()),
+                assigned_at: a.assigned_at,
+                started_at: a.started_at,
+                finished_at: a.finished_at,
+                result: parse_opt(a.result)?,
+                reason_code: parse_opt(a.reason_code)?,
+                reason: a.reason,
+            })
+        })
+        .collect::<Result<_, ApiError>>()?;
+    Ok(Json(api))
 }
 
 /// Where to read a job's log from.
@@ -458,12 +573,15 @@ async fn cancel_run(
 struct LogQuery {
     /// Byte offset to read from; 0 by default.
     offset: Option<u64>,
+    /// Which attempt's log: the latest by default.
+    attempt: Option<i32>,
 }
 
 /// Read a job's log from a byte offset.
 ///
 /// Poll with the offset from the `kiln-log-next-offset` header to follow a
-/// running job, until `kiln-log-complete` is `true`.
+/// running job, until `kiln-log-complete` is `true`. Each attempt has its
+/// own log; `attempt` picks an earlier one.
 #[utoipa::path(
     get,
     path = "/orgs/{org}/projects/{project}/runs/{number}/jobs/{job}/log",
@@ -480,9 +598,9 @@ struct LogQuery {
          description = "Log bytes from the offset, ANSI codes kept; may be empty",
          headers(
              ("kiln-log-next-offset" = u64, description = "Offset to read from next"),
-             ("kiln-log-complete" = bool, description = "True when the job has ended and this response reaches the end of its log"),
+             ("kiln-log-complete" = bool, description = "True when the attempt has ended and this response reaches the end of its log"),
          )),
-        (status = NOT_FOUND, body = Problem, content_type = "application/problem+json", description = "No such org, project, run or job"),
+        (status = NOT_FOUND, body = Problem, content_type = "application/problem+json", description = "No such org, project, run, job or attempt"),
     )
 )]
 async fn get_log(
@@ -498,12 +616,22 @@ async fn get_log(
         .find(|j| j.name == job)
         .ok_or_else(|| ApiError::not_found(format!("run {project}#{number} has no job {job:?}")))?;
     let offset = q.offset.unwrap_or(0);
-    let ended = job
-        .status
-        .parse::<JobStatus>()
-        .is_ok_and(JobStatus::is_terminal);
-    // While the job runs, its log is in memory; once it has ended, in blob
-    // storage (logs.rs). A job that never ran has an empty log.
+    let attempt = match q.attempt {
+        None => job.attempt,
+        Some(a) if (1..=job.attempt).contains(&a) => a,
+        Some(a) => {
+            return Err(ApiError::not_found(format!(
+                "job {:?} has no attempt {a} (it has {})",
+                job.name, job.attempt
+            )));
+        }
+    };
+    // An earlier attempt has ended; the latest one once the job has. (A
+    // job back in the queue will have a new attempt: followers keep
+    // following.)
+    let ended = attempt < job.attempt || job.status == "ended";
+    // While an attempt runs, its log is in memory; once it has ended, in
+    // blob storage (logs.rs). A job that never ran has an empty log.
     let in_memory = if ended {
         None
     } else {
@@ -513,8 +641,7 @@ async fn get_log(
         Some(data) => (data, false),
         None if !ended => (Vec::new(), false),
         None => {
-            let key =
-                crate::logs::blob_key(org_id, job.id, job.attempt).map_err(ApiError::internal)?;
+            let key = crate::logs::blob_key(org_id, job.id, attempt).map_err(ApiError::internal)?;
             let stored = app.blobs.read(&key).await.map_err(ApiError::internal)?;
             let stored = stored.unwrap_or_default();
             let start = usize::try_from(offset)
@@ -591,22 +718,58 @@ async fn page(
     Ok(Json(RunPage { runs, next_cursor }))
 }
 
+/// Explains why queued jobs may be waiting: no online runner offers what
+/// they need (the `no_runner` hint; they end that way after the queue
+/// timeout).
+async fn with_hints(
+    app: &App,
+    org: OrgId,
+    mut jobs: Vec<kiln_store::Job>,
+) -> Result<Vec<kiln_store::Job>, ApiError> {
+    for j in jobs.iter_mut().filter(|j| j.status == "queued") {
+        if !app
+            .store
+            .online_runner_covers(org, &j.runs_on, &j.capabilities)
+            .await?
+        {
+            let mut wants: Vec<String> = j.runs_on.clone();
+            wants.extend(j.capabilities.iter().map(|c| format!("capability {c}")));
+            j.reason = if wants.is_empty() {
+                "no runner is online".into()
+            } else {
+                format!("no online runner offers {}", wants.join(", "))
+            };
+        }
+    }
+    Ok(jobs)
+}
+
+fn parse_opt<T: std::str::FromStr<Err = String>>(s: Option<String>) -> Result<Option<T>, ApiError> {
+    s.map(|s| s.parse().map_err(ApiError::internal)).transpose()
+}
+
+fn job_to_api(j: kiln_store::Job) -> Result<Job, ApiError> {
+    Ok(Job {
+        id: j.id.to_string(),
+        name: j.name,
+        needs: j.needs,
+        status: j.status.parse().map_err(ApiError::internal)?,
+        result: parse_opt(j.result)?,
+        reason_code: parse_opt(j.reason_code)?,
+        reason: j.reason,
+        attempt: j.attempt,
+        run_attempt: j.run_attempt,
+        queued_at: j.queued_at,
+        started_at: j.started_at,
+        finished_at: j.finished_at,
+        attempts: Vec::new(),
+    })
+}
+
 fn to_api(org: &str, r: kiln_store::Run, jobs: Vec<kiln_store::Job>) -> Result<Run, ApiError> {
     let jobs = jobs
         .into_iter()
-        .map(|j| {
-            Ok(Job {
-                id: j.id.to_string(),
-                name: j.name,
-                needs: j.needs,
-                status: j.status.parse().map_err(ApiError::internal)?,
-                reason: j.reason,
-                attempt: j.attempt,
-                queued_at: j.queued_at,
-                started_at: j.started_at,
-                finished_at: j.finished_at,
-            })
-        })
+        .map(job_to_api)
         .collect::<Result<_, ApiError>>()?;
     Ok(Run {
         id: r.id.to_string(),
@@ -615,6 +778,8 @@ fn to_api(org: &str, r: kiln_store::Run, jobs: Vec<kiln_store::Job>) -> Result<R
         number: r.number,
         repo_url: r.repo_url,
         status: r.status.parse::<RunStatus>().map_err(ApiError::internal)?,
+        result: parse_opt(r.result)?,
+        attempt: r.attempt,
         trigger: r.trigger,
         sha: r.sha,
         git_ref: r.git_ref,

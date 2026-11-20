@@ -68,6 +68,10 @@ pub struct Run {
     pub repo_url: String,
     /// Derived from the jobs (docs/design/server-state.md, section 3).
     pub status: RunStatus,
+    /// How it ended; `null` until it has.
+    pub result: Option<RunResult>,
+    /// The run's attempt, from 1: rerunning its failed jobs starts the next.
+    pub attempt: i32,
     /// What started the run: `manual` for now.
     pub trigger: String,
     /// Commit the run builds.
@@ -104,10 +108,19 @@ pub struct Job {
     pub needs: Vec<String>,
     /// Where it is in its life (docs/design/server-state.md, section 3).
     pub status: JobStatus,
-    /// Why it was skipped, failed, cancelled or lost; empty otherwise.
+    /// How it ended; `null` until it has.
+    pub result: Option<JobResult>,
+    /// Why it didn't succeed, for programs; `null` on success and until it
+    /// has ended.
+    pub reason_code: Option<ReasonCode>,
+    /// Why it didn't succeed, for people; for a queued job, why it may be
+    /// waiting (no online runner can take it); empty otherwise.
     pub reason: String,
-    /// Attempt number: 0 before the first assignment.
+    /// Assignments so far, over all of the run's attempts: 0 before the
+    /// first. Logs are kept per attempt.
     pub attempt: i32,
+    /// The run attempt its state belongs to.
+    pub run_attempt: i32,
     /// When it was queued.
     #[serde(with = "time::serde::rfc3339::option")]
     #[cfg_attr(feature = "openapi", schema(value_type = Option<String>, format = DateTime))]
@@ -120,6 +133,65 @@ pub struct Job {
     #[serde(with = "time::serde::rfc3339::option")]
     #[cfg_attr(feature = "openapi", schema(value_type = Option<String>, format = DateTime))]
     pub finished_at: Option<OffsetDateTime>,
+    /// Its attempts, oldest first. Only in the job endpoint.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attempts: Vec<JobAttempt>,
+}
+
+/// One assignment of a job to a runner. Never changes once ended.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct JobAttempt {
+    /// Attempt number, from 1.
+    pub attempt: i32,
+    /// The run attempt it belongs to.
+    pub run_attempt: i32,
+    /// The runner it was assigned to (a UUID).
+    pub runner_id: Option<String>,
+    /// When it was assigned.
+    #[serde(with = "time::serde::rfc3339")]
+    #[cfg_attr(feature = "openapi", schema(value_type = String, format = DateTime))]
+    pub assigned_at: OffsetDateTime,
+    /// When the runner confirmed it had the job; `null` if it never did.
+    /// Attempts that never started don't count against the retry limit.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>, format = DateTime))]
+    pub started_at: Option<OffsetDateTime>,
+    /// When it ended.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>, format = DateTime))]
+    pub finished_at: Option<OffsetDateTime>,
+    /// How it ended; `null` while it is going.
+    pub result: Option<JobResult>,
+    /// Why, for programs.
+    pub reason_code: Option<ReasonCode>,
+    /// Why, for people.
+    pub reason: String,
+}
+
+/// `POST …/runs/{number}/rerun`: run some of an ended run's jobs again, as
+/// the run's next attempt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct RerunRequest {
+    /// Which jobs: `failed` (the default) reruns the jobs that ended with
+    /// `failure`, `error`, `cancelled` or `timed_out` and every job that
+    /// needs them; `all` reruns every job.
+    #[serde(default)]
+    pub jobs: RerunJobs,
+}
+
+/// Which jobs a rerun runs again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum RerunJobs {
+    /// The jobs that didn't succeed, and their dependents.
+    #[default]
+    Failed,
+    /// Every job.
+    All,
 }
 
 /// A page of runs, newest first.
@@ -186,56 +258,49 @@ macro_rules! status_enum {
 }
 
 status_enum! {
-    /// A run's status.
+    /// Where a run is (docs/design/server-state.md, section 3).
     RunStatus {
         /// No job has started.
         Queued = "queued",
         /// A job has been assigned.
         Running = "running",
+        /// Cancelled; its jobs' runners are stopping them.
+        Canceling = "canceling",
+        /// Every job has ended: see the result.
+        Ended = "ended",
+    }
+}
+
+status_enum! {
+    /// How a run ended.
+    RunResult {
         /// Every job succeeded or was skipped.
-        Succeeded = "succeeded",
-        /// A job failed or was lost.
-        Failed = "failed",
+        Success = "success",
+        /// A job ended with a failure or an error.
+        Failure = "failure",
         /// The run was cancelled.
         Cancelled = "cancelled",
     }
 }
 
 status_enum! {
-    /// A job's status.
+    /// Where a job is in its life (docs/design/server-state.md, section 3).
     JobStatus {
         /// Waiting for the jobs it needs.
         Pending = "pending",
+        /// Waiting for something other than its needs, such as an approval
+        /// or a concurrency group. Reserved.
+        Waiting = "waiting",
         /// Ready to run, waiting for a runner.
         Queued = "queued",
         /// Claimed by a runner, not confirmed yet.
         Assigned = "assigned",
         /// Running.
         Running = "running",
-        /// Ended successfully.
-        Succeeded = "succeeded",
-        /// Ended with a failure.
-        Failed = "failed",
-        /// Cancelled.
-        Cancelled = "cancelled",
-        /// Didn't run: its `if:` was false or a job it needs didn't succeed.
-        Skipped = "skipped",
-        /// Its runner disappeared and it can't be retried.
-        Lost = "lost",
-    }
-}
-
-impl JobStatus {
-    /// Whether the job has ended.
-    pub fn is_terminal(self) -> bool {
-        matches!(
-            self,
-            JobStatus::Succeeded
-                | JobStatus::Failed
-                | JobStatus::Cancelled
-                | JobStatus::Skipped
-                | JobStatus::Lost
-        )
+        /// Cancelled; its runner is stopping it.
+        Canceling = "canceling",
+        /// Ended: see the result.
+        Ended = "ended",
     }
 }
 
@@ -344,6 +409,8 @@ mod tests {
             number: 3,
             repo_url: "https://x.test/app".into(),
             status: RunStatus::Queued,
+            result: None,
+            attempt: 1,
             trigger: "manual".into(),
             sha: "abc".into(),
             git_ref: "refs/heads/main".into(),
@@ -373,8 +440,15 @@ mod tests {
 
     #[test]
     fn statuses_and_names() {
-        assert_eq!("lost".parse::<JobStatus>(), Ok(JobStatus::Lost));
-        assert!(JobStatus::Skipped.is_terminal() && !JobStatus::Assigned.is_terminal());
+        assert_eq!("canceling".parse::<JobStatus>(), Ok(JobStatus::Canceling));
+        assert_eq!(ReasonCode::Checkout.result(), JobResult::Error);
+        assert_eq!(ReasonCode::Expression.result(), JobResult::Failure);
+        assert_eq!(ReasonCode::Dependency.result(), JobResult::Skipped);
+        assert_eq!(JobResult::Error.cel(), "failure");
+        let r: RerunRequest = serde_json::from_str("{}").unwrap();
+        assert_eq!(r.jobs, RerunJobs::Failed);
+        let r: RerunRequest = serde_json::from_str(r#"{"jobs":"all"}"#).unwrap();
+        assert_eq!(r.jobs, RerunJobs::All);
         assert!("nope".parse::<RunStatus>().is_err());
         assert!(is_valid_name("modern-jenkins") && is_valid_name("app_2.x"));
         for bad in ["", ".git", "-x", "a/b", "a b", "ü"] {

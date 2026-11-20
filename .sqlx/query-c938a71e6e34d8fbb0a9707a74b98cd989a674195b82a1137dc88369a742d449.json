@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, name, needs, status, reason, attempt, queued_at, started_at, finished_at\n           FROM jobs WHERE org_id = $1 AND run_id = $2 ORDER BY name",
+  "query": "SELECT id, name, needs, runs_on, capabilities, status, result, reason_code, reason,\n                  attempt, run_attempt, queued_at, started_at, finished_at\n           FROM jobs WHERE org_id = $1 AND run_id = $2 ORDER BY name",
   "describe": {
     "columns": [
       {
@@ -38,6 +38,28 @@
       },
       {
         "ordinal": 3,
+        "name": "runs_on",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "runs_on"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "capabilities",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "capabilities"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
         "name": "status",
         "type_info": "Text",
         "origin": {
@@ -48,7 +70,29 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 6,
+        "name": "result",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "result"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "reason_code",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "reason_code"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
         "name": "reason",
         "type_info": "Text",
         "origin": {
@@ -59,7 +103,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 9,
         "name": "attempt",
         "type_info": "Int4",
         "origin": {
@@ -70,7 +114,18 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 10,
+        "name": "run_attempt",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "run_attempt"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
         "name": "queued_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -81,7 +136,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 12,
         "name": "started_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -92,7 +147,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 13,
         "name": "finished_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -118,8 +173,13 @@
       false,
       true,
       true,
+      false,
+      false,
+      false,
+      true,
+      true,
       true
     ]
   },
-  "hash": "f0e9e6e2a825f46df1933741a1827ee2e03024640324a309b30f4bc27966d89a"
+  "hash": "c938a71e6e34d8fbb0a9707a74b98cd989a674195b82a1137dc88369a742d449"
 }

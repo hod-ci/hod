@@ -1,0 +1,34 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE jobs SET status = 'ended', result = $5, reason_code = $6, reason = $7,\n                   finished_at = now(), lease_expires_at = NULL, version = version + 1\n               WHERE org_id = $1 AND id = $2 AND runner_id = $3 AND lease_seq = $4\n                 AND status IN ('assigned', 'running', 'canceling')\n               RETURNING attempt",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "attempt",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "attempt"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Int8",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "6f70ee3f582a9f900ab6fec64fb25231f4028d69f06d4cf4036b92e578610a5e"
+}

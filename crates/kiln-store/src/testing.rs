@@ -30,6 +30,26 @@ const HOST_PORT: u16 = 54330;
 /// A fresh, migrated database, or `None` (with a note on stderr) when no
 /// Postgres is available.
 pub async fn database() -> Option<Store> {
+    let store = empty_database().await?;
+    store.migrate().await.expect("migrating the test database");
+    Some(store)
+}
+
+/// A fresh database with only the first `n` migrations applied, for testing
+/// what a later migration does to existing rows. [`Store::migrate`] applies
+/// the rest.
+pub async fn database_migrated_to(n: usize) -> Option<Store> {
+    let store = empty_database().await?;
+    let mut first = sqlx::migrate::Migrator::DEFAULT;
+    first.migrations = crate::MIGRATOR.migrations[..n].to_vec().into();
+    first
+        .run(store.pool())
+        .await
+        .expect("migrating the test database");
+    Some(store)
+}
+
+async fn empty_database() -> Option<Store> {
     let admin = match std::env::var("KILN_TEST_DATABASE_URL") {
         Ok(url) if !url.is_empty() => url,
         _ => match container_url() {
@@ -54,7 +74,6 @@ pub async fn database() -> Option<Store> {
     let store = Store::connect(&url)
         .await
         .expect("connecting to the test database");
-    store.migrate().await.expect("migrating the test database");
     Some(store)
 }
 

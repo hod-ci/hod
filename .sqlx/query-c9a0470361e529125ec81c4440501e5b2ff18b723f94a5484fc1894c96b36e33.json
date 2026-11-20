@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE jobs SET status = 'pending', result = NULL, reason_code = NULL, reason = '',\n                   run_attempt = $3, runner_id = NULL, lease_expires_at = NULL,\n                   queued_at = NULL, started_at = NULL, finished_at = NULL,\n                   version = version + 1\n               WHERE org_id = $1 AND id = $2 AND status = 'ended'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c9a0470361e529125ec81c4440501e5b2ff18b723f94a5484fc1894c96b36e33"
+}

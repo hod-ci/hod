@@ -1,0 +1,104 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT j.status, j.attempt, j.run_attempt, j.max_attempts, j.retry_running,\n                      a.started_at AS \"started_at?\",\n                      (SELECT count(*) FROM job_attempts s\n                       WHERE s.org_id = j.org_id AND s.job_id = j.id\n                         AND s.run_attempt = j.run_attempt AND s.started_at IS NOT NULL)\n                          AS \"started!\",\n                      (SELECT count(*) FROM job_attempts s\n                       WHERE s.org_id = j.org_id AND s.job_id = j.id\n                         AND s.run_attempt = j.run_attempt AND s.started_at IS NULL)\n                          AS \"unstarted!\"\n               FROM jobs j\n               LEFT JOIN job_attempts a\n                 ON a.org_id = j.org_id AND a.job_id = j.id AND a.attempt = j.attempt\n               WHERE j.org_id = $1 AND j.id = $2 AND j.lease_seq = $3\n                 AND j.status IN ('assigned', 'running', 'canceling')\n               FOR UPDATE OF j",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "attempt",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "attempt"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "run_attempt",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "run_attempt"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "max_attempts",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "max_attempts"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "retry_running",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "retry_running"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "started_at?",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "job_attempts",
+            "name": "started_at"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "started!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "unstarted!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      null,
+      null
+    ]
+  },
+  "hash": "3eff2de764b80312f9e552443a43eb4f87f8a7a656322ede9ca59a229d86e93c"
+}

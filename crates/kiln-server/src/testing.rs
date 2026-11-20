@@ -115,6 +115,7 @@ impl TestServer {
             lease_ttl: Duration::from_secs(3),
             lease_check: Duration::from_millis(200),
             cancel_grace: Duration::from_secs(2),
+            ..Default::default()
         }
     }
 

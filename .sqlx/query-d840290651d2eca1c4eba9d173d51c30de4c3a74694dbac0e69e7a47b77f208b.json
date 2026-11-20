@@ -1,21 +1,10 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT org_id, id, run_id, lease_seq FROM jobs\n               WHERE status IN ('assigned', 'running') AND lease_expires_at < now()\n               ORDER BY lease_expires_at\n               LIMIT $1",
+  "query": "SELECT id, run_id, status, lease_seq FROM jobs\n               WHERE org_id = $1 AND runner_id = $2\n                 AND status IN ('assigned', 'running', 'canceling')",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "org_id",
-        "type_info": "Uuid",
-        "origin": {
-          "Table": {
-            "table": "jobs",
-            "name": "org_id"
-          }
-        }
-      },
-      {
-        "ordinal": 1,
         "name": "id",
         "type_info": "Uuid",
         "origin": {
@@ -26,13 +15,24 @@
         }
       },
       {
-        "ordinal": 2,
+        "ordinal": 1,
         "name": "run_id",
         "type_info": "Uuid",
         "origin": {
           "Table": {
             "table": "jobs",
             "name": "run_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "status"
           }
         }
       },
@@ -50,7 +50,8 @@
     ],
     "parameters": {
       "Left": [
-        "Int8"
+        "Uuid",
+        "Uuid"
       ]
     },
     "nullable": [
@@ -60,5 +61,5 @@
       false
     ]
   },
-  "hash": "3ab56e20fb24f16e811da0ad791ff7bd0d79182b55306aa6e343efb37c32aa00"
+  "hash": "d840290651d2eca1c4eba9d173d51c30de4c3a74694dbac0e69e7a47b77f208b"
 }

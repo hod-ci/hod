@@ -4,9 +4,9 @@
 
 use std::time::Duration;
 
-use kiln_store::runners::{Output, Released};
+use kiln_store::runners::{MAX_UNSTARTED, Output, Released};
 use kiln_store::testing::database;
-use kiln_store::{NewJob, NewRun, NewRunner, OrgId, Store};
+use kiln_store::{Ending, NewJob, NewRun, NewRunner, OrgId, Store};
 use uuid::Uuid;
 
 const TTL: Duration = Duration::from_secs(60);
@@ -60,7 +60,7 @@ async fn setup(store: &Store, jobs: &[(&str, &[&str])]) -> (OrgId, Uuid, Vec<Uui
         .unwrap();
     let ids: Vec<Uuid> = tx.jobs(run).await.unwrap().iter().map(|j| j.id).collect();
     for id in &ids {
-        tx.set_job_status(*id, "queued", "").await.unwrap();
+        tx.set_job_status(*id, "queued").await.unwrap();
     }
     tx.commit().await.unwrap();
     (org, run, ids)
@@ -214,12 +214,12 @@ async fn renewing_starts_the_job_and_stale_leases_are_fenced() {
     let mut tx = store.begin(org).await.unwrap();
     tx.lock_run(run).await.unwrap();
     assert!(
-        !tx.finish_leased_job(job, r, lease + 1, "succeeded", "")
+        !tx.finish_leased_job(job, r, lease + 1, &Ending::success())
             .await
             .unwrap()
     );
     assert!(
-        tx.finish_leased_job(job, r, lease, "succeeded", "")
+        tx.finish_leased_job(job, r, lease, &Ending::success())
             .await
             .unwrap()
     );
@@ -235,7 +235,19 @@ async fn renewing_starts_the_job_and_stale_leases_are_fenced() {
     .unwrap();
     tx.commit().await.unwrap();
     let l = store.job_lease(org, job).await.unwrap().unwrap();
-    assert_eq!(l.status, "succeeded");
+    assert_eq!(
+        (l.status.as_str(), l.result.as_deref()),
+        ("ended", Some("success"))
+    );
+    // The attempt was recorded, started and closed.
+    let attempts = store.job_attempts(org, job).await.unwrap();
+    assert_eq!(attempts.len(), 1);
+    let a = &attempts[0];
+    assert_eq!(
+        (a.attempt, a.run_attempt, a.runner_id, a.result.as_deref()),
+        (1, 1, Some(r), Some("success"))
+    );
+    assert!(a.started_at.is_some() && a.finished_at.is_some());
     assert!(
         store
             .renew_lease(org, r, job, lease, TTL)
@@ -246,8 +258,30 @@ async fn renewing_starts_the_job_and_stale_leases_are_fenced() {
     );
 }
 
+/// Dispatches the job, optionally starts it (a renewal), then releases it.
+async fn lose(store: &Store, org: OrgId, run: Uuid, r: Uuid, start: bool) -> (Uuid, Released) {
+    let (job, _, lease) = dispatch(store, org, r, &[]).await.unwrap();
+    if start {
+        store
+            .renew_lease(org, r, job, lease, TTL)
+            .await
+            .unwrap()
+            .unwrap();
+    }
+    let mut tx = store.begin(org).await.unwrap();
+    tx.lock_run(run).await.unwrap();
+    // A stale lease releases nothing.
+    assert_eq!(
+        tx.release_job(job, lease - 1, "gone").await.unwrap(),
+        Released::Stale
+    );
+    let released = tx.release_job(job, lease, "gone").await.unwrap();
+    tx.commit().await.unwrap();
+    (job, released)
+}
+
 #[tokio::test]
-async fn released_jobs_are_requeued_until_attempts_run_out() {
+async fn started_attempts_count_against_the_retry_limit() {
     let Some(store) = database().await else {
         return;
     };
@@ -257,29 +291,188 @@ async fn released_jobs_are_requeued_until_attempts_run_out() {
         .await
         .unwrap()
         .unwrap();
-    // max_attempts is 3: two releases requeue, the third ends it as lost.
-    for attempt in 1..=3 {
-        let (job, _, lease) = dispatch(&store, org, r, &[]).await.unwrap();
-        assert_eq!(
-            store.job_lease(org, job).await.unwrap().unwrap().attempt,
-            attempt
-        );
-        let mut tx = store.begin(org).await.unwrap();
-        tx.lock_run(run).await.unwrap();
-        // A stale lease releases nothing.
-        assert_eq!(
-            tx.release_job(job, lease - 1, "gone").await.unwrap(),
-            Released::Stale
-        );
-        let want = if attempt < 3 {
-            Released::Requeued
+    // An assignment that never started is free: it doesn't count.
+    let (job, released) = lose(&store, org, run, r, false).await;
+    assert_eq!(released, Released::Requeued);
+    // max_attempts is 3: two started attempts requeue, the third ends it.
+    for n in 1..=3 {
+        let (_, released) = lose(&store, org, run, r, true).await;
+        if n < 3 {
+            assert_eq!(released, Released::Requeued);
         } else {
-            Released::Lost
-        };
-        assert_eq!(tx.release_job(job, lease, "gone").await.unwrap(), want);
-        tx.commit().await.unwrap();
+            assert_eq!(
+                released,
+                Released::Ended(Ending::new("error", "runner_lost", "gone, 3 times"))
+            );
+        }
     }
     assert!(dispatch(&store, org, r, &[]).await.is_none());
+    let l = store.job_lease(org, job).await.unwrap().unwrap();
+    assert_eq!((l.attempt, l.result.as_deref()), (4, Some("error")));
+    // Every attempt kept its row, each ended as lost.
+    let attempts = store.job_attempts(org, job).await.unwrap();
+    let started: Vec<bool> = attempts.iter().map(|a| a.started_at.is_some()).collect();
+    assert_eq!(started, [false, true, true, true]);
+    assert!(
+        attempts
+            .iter()
+            .all(|a| a.reason_code.as_deref() == Some("runner_lost") && a.finished_at.is_some())
+    );
+}
+
+#[tokio::test]
+async fn assignments_that_never_start_are_capped() {
+    let Some(store) = database().await else {
+        return;
+    };
+    let (org, run, _) = setup(&store, &[("a", &[])]).await;
+    let (_, r) = store
+        .register_runner(b"token", runner("r", &[], b"c1"))
+        .await
+        .unwrap()
+        .unwrap();
+    for n in 1..=MAX_UNSTARTED {
+        let (_, released) = lose(&store, org, run, r, false).await;
+        if n < MAX_UNSTARTED {
+            assert_eq!(released, Released::Requeued, "assignment {n}");
+        } else {
+            let Released::Ended(end) = released else {
+                panic!("{released:?}")
+            };
+            assert_eq!(
+                (end.result.as_str(), end.code.as_deref()),
+                ("error", Some("runner_error"))
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_canceling_job_that_loses_its_runner_ends_cancelled() {
+    let Some(store) = database().await else {
+        return;
+    };
+    let (org, run, _) = setup(&store, &[("a", &[])]).await;
+    let (_, r) = store
+        .register_runner(b"token", runner("r", &[], b"c1"))
+        .await
+        .unwrap()
+        .unwrap();
+    let (job, _, lease) = dispatch(&store, org, r, &[]).await.unwrap();
+    let mut tx = store.begin(org).await.unwrap();
+    tx.lock_run(run).await.unwrap();
+    tx.set_job_status(job, "canceling").await.unwrap();
+    tx.commit().await.unwrap();
+    // A canceling job's renewals tell the runner to stop it.
+    let renewed = store
+        .renew_lease(org, r, job, lease, TTL)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(renewed.cancelled);
+    assert_eq!(
+        store.leased_jobs(org, r).await.unwrap()[0].status,
+        "canceling"
+    );
+
+    let mut tx = store.begin(org).await.unwrap();
+    tx.lock_run(run).await.unwrap();
+    let Released::Ended(end) = tx.release_job(job, lease, "gone").await.unwrap() else {
+        panic!("a canceling job is never requeued")
+    };
+    tx.commit().await.unwrap();
+    assert_eq!(
+        (end.result.as_str(), end.code.as_deref()),
+        ("cancelled", Some("cancelled"))
+    );
+    let a = store.job_attempts(org, job).await.unwrap();
+    assert_eq!(a[0].result.as_deref(), Some("cancelled"));
+}
+
+#[tokio::test]
+async fn unseen_runners_are_gone_and_stuck_jobs_expire() {
+    let Some(store) = database().await else {
+        return;
+    };
+    let (org, run, jobs) = setup(&store, &[("gpu", &["gpu"])]).await;
+    let (_, r) = store
+        .register_runner(b"token", runner("r", &["linux"], b"c1"))
+        .await
+        .unwrap()
+        .unwrap();
+    let want = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert!(
+        store
+            .online_runner_covers(org, &want(&["linux"]), &[])
+            .await
+            .unwrap()
+    );
+    assert!(
+        !store
+            .online_runner_covers(org, &want(&["gpu"]), &[])
+            .await
+            .unwrap()
+    );
+
+    // Seen just now: not gone. Seen "an hour ago": gone.
+    assert_eq!(
+        store
+            .mark_gone_runners(Duration::from_secs(3600))
+            .await
+            .unwrap(),
+        0
+    );
+    sqlx::query("UPDATE runners SET last_seen_at = now() - interval '2 hours' WHERE id = $1")
+        .bind(r)
+        .execute(store.pool())
+        .await
+        .unwrap();
+    assert_eq!(
+        store
+            .mark_gone_runners(Duration::from_secs(3600))
+            .await
+            .unwrap(),
+        1
+    );
+    assert!(store.runner_by_credential(b"c1").await.unwrap().is_none());
+    assert!(
+        !store
+            .online_runner_covers(org, &want(&["linux"]), &[])
+            .await
+            .unwrap()
+    );
+
+    // The gpu job waits; once past the queue timeout, it ends as no_runner.
+    let timeout = Duration::from_secs(3600);
+    assert!(store.expired_queued(timeout, 10).await.unwrap().is_empty());
+    sqlx::query("UPDATE jobs SET queued_at = now() - interval '2 hours' WHERE id = $1")
+        .bind(jobs[0])
+        .execute(store.pool())
+        .await
+        .unwrap();
+    let stuck = store.expired_queued(timeout, 10).await.unwrap();
+    assert_eq!(stuck.len(), 1);
+    assert_eq!((stuck[0].job, stuck[0].run), (jobs[0], run));
+    let mut tx = store.begin(org).await.unwrap();
+    tx.lock_run(run).await.unwrap();
+    assert!(tx.expire_queued_job(jobs[0], timeout).await.unwrap());
+    assert!(!tx.expire_queued_job(jobs[0], timeout).await.unwrap());
+    tx.commit().await.unwrap();
+    let (_, js) = store.get_run(org, run).await.unwrap().unwrap();
+    assert_eq!(
+        (
+            js[0].status.as_str(),
+            js[0].result.as_deref(),
+            js[0].reason_code.as_deref(),
+            js[0].reason.as_str()
+        ),
+        (
+            "ended",
+            Some("error"),
+            Some("no_runner"),
+            "no runner took the job within 1h"
+        )
+    );
 }
 
 #[tokio::test]

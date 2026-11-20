@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Kiln API",
-    "description": "The public API of a Kiln server: trigger, read, list and cancel runs, and read job logs. Conventions: docs/design/rest-api.md.",
+    "description": "The public API of a Kiln server: trigger, read, list, cancel and rerun runs, and read jobs and their logs. Conventions: docs/design/rest-api.md. Until Kiln 0.1, v1 may change in ways that break clients.",
     "version": "v1"
   },
   "paths": {
@@ -208,13 +208,82 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/projects/{project}/runs/{number}/jobs/{job}": {
+      "get": {
+        "tags": [
+          "runs"
+        ],
+        "summary": "Get a job of a run, with its attempts.",
+        "operationId": "get_job",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Org name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "description": "Project name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "description": "Run number within the project",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "job",
+            "in": "path",
+            "description": "Job name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such org, project, run or job",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{org}/projects/{project}/runs/{number}/jobs/{job}/log": {
       "get": {
         "tags": [
           "runs"
         ],
         "summary": "Read a job's log from a byte offset.",
-        "description": "Poll with the offset from the `kiln-log-next-offset` header to follow a\nrunning job, until `kiln-log-complete` is `true`.",
+        "description": "Poll with the offset from the `kiln-log-next-offset` header to follow a\nrunning job, until `kiln-log-complete` is `true`. Each attempt has its\nown log; `attempt` picks an earlier one.",
         "operationId": "get_log",
         "parameters": [
           {
@@ -264,6 +333,16 @@
               "format": "int64",
               "minimum": 0
             }
+          },
+          {
+            "name": "attempt",
+            "in": "query",
+            "description": "Which attempt's log: the latest by default.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
           }
         ],
         "responses": {
@@ -274,7 +353,7 @@
                 "schema": {
                   "type": "boolean"
                 },
-                "description": "True when the job has ended and this response reaches the end of its log"
+                "description": "True when the attempt has ended and this response reaches the end of its log"
               },
               "kiln-log-next-offset": {
                 "schema": {
@@ -294,7 +373,116 @@
             }
           },
           "404": {
-            "description": "No such org, project, run or job",
+            "description": "No such org, project, run, job or attempt",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/runs/{number}/rerun": {
+      "post": {
+        "tags": [
+          "runs"
+        ],
+        "summary": "Rerun an ended run's failed jobs, or all of its jobs.",
+        "description": "Starts the run's next attempt (`attempt` goes up by one). With\n`{\"jobs\": \"failed\"}`, the default (an empty body works too), the jobs\nthat ended with `failure`, `error`, `cancelled` or `timed_out` run again,\nwith every job that needs them; jobs that succeeded keep their results\nand outputs. With `{\"jobs\": \"all\"}`, every job runs again.",
+        "operationId": "rerun_run",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Org name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "description": "Project name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "description": "Run number within the project",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "Which jobs; `failed` when absent",
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/RerunRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The run, in its new attempt",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Run"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed body",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such org, project or run",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The run hasn't ended",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "No job failed: nothing to rerun",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -517,13 +705,21 @@
           "needs",
           "status",
           "reason",
-          "attempt"
+          "attempt",
+          "run_attempt"
         ],
         "properties": {
           "attempt": {
             "type": "integer",
             "format": "int32",
-            "description": "Attempt number: 0 before the first assignment."
+            "description": "Assignments so far, over all of the run's attempts: 0 before the\nfirst. Logs are kept per attempt."
+          },
+          "attempts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/JobAttempt"
+            },
+            "description": "Its attempts, oldest first. Only in the job endpoint."
           },
           "finished_at": {
             "type": [
@@ -558,7 +754,34 @@
           },
           "reason": {
             "type": "string",
-            "description": "Why it was skipped, failed, cancelled or lost; empty otherwise."
+            "description": "Why it didn't succeed, for people; for a queued job, why it may be\nwaiting (no online runner can take it); empty otherwise."
+          },
+          "reason_code": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReasonCode",
+                "description": "Why it didn't succeed, for programs; `null` on success and until it\nhas ended."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "result": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/JobResult",
+                "description": "How it ended; `null` until it has."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "run_attempt": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The run attempt its state belongs to."
           },
           "started_at": {
             "type": [
@@ -574,19 +797,105 @@
           }
         }
       },
+      "JobAttempt": {
+        "type": "object",
+        "description": "One assignment of a job to a runner. Never changes once ended.",
+        "required": [
+          "attempt",
+          "run_attempt",
+          "assigned_at",
+          "reason"
+        ],
+        "properties": {
+          "assigned_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it was assigned."
+          },
+          "attempt": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Attempt number, from 1."
+          },
+          "finished_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it ended."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why, for people."
+          },
+          "reason_code": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReasonCode",
+                "description": "Why, for programs."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "result": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/JobResult",
+                "description": "How it ended; `null` while it is going."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "run_attempt": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The run attempt it belongs to."
+          },
+          "runner_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The runner it was assigned to (a UUID)."
+          },
+          "started_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the runner confirmed it had the job; `null` if it never did.\nAttempts that never started don't count against the retry limit."
+          }
+        }
+      },
+      "JobResult": {
+        "type": "string",
+        "description": "How a job ended (docs/design/server-state.md, section 3).",
+        "enum": [
+          "success",
+          "failure",
+          "error",
+          "cancelled",
+          "skipped",
+          "timed_out"
+        ]
+      },
       "JobStatus": {
         "type": "string",
-        "description": "A job's status.",
+        "description": "Where a job is in its life (docs/design/server-state.md, section 3).",
         "enum": [
           "pending",
+          "waiting",
           "queued",
           "assigned",
           "running",
-          "succeeded",
-          "failed",
-          "cancelled",
-          "skipped",
-          "lost"
+          "canceling",
+          "ended"
         ]
       },
       "Problem": {
@@ -619,6 +928,42 @@
           }
         }
       },
+      "ReasonCode": {
+        "type": "string",
+        "description": "Why a job didn't succeed, for programs; `reason` says it for people.\nThe code decides the job's result ([`ReasonCode::result`]).",
+        "enum": [
+          "script",
+          "missing_output",
+          "expression",
+          "setup",
+          "checkout",
+          "runner_error",
+          "runner_lost",
+          "no_runner",
+          "condition",
+          "dependency",
+          "cancelled"
+        ]
+      },
+      "RerunJobs": {
+        "type": "string",
+        "description": "Which jobs a rerun runs again.",
+        "enum": [
+          "failed",
+          "all"
+        ]
+      },
+      "RerunRequest": {
+        "type": "object",
+        "description": "`POST …/runs/{number}/rerun`: run some of an ended run's jobs again, as\nthe run's next attempt.",
+        "properties": {
+          "jobs": {
+            "$ref": "#/components/schemas/RerunJobs",
+            "description": "Which jobs: `failed` (the default) reruns the jobs that ended with\n`failure`, `error`, `cancelled` or `timed_out` and every job that\nneeds them; `all` reruns every job."
+          }
+        },
+        "additionalProperties": false
+      },
       "Run": {
         "type": "object",
         "description": "A run: one execution of a project's pipeline for an event.",
@@ -629,12 +974,18 @@
           "number",
           "repo_url",
           "status",
+          "attempt",
           "trigger",
           "sha",
           "ref",
           "created_at"
         ],
         "properties": {
+          "attempt": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The run's attempt, from 1: rerunning its failed jobs starts the next."
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -679,6 +1030,17 @@
           "repo_url": {
             "type": "string",
             "description": "Repository URL of the project."
+          },
+          "result": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RunResult",
+                "description": "How it ended; `null` until it has."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "sha": {
             "type": "string",
@@ -725,15 +1087,23 @@
           }
         }
       },
+      "RunResult": {
+        "type": "string",
+        "description": "How a run ended.",
+        "enum": [
+          "success",
+          "failure",
+          "cancelled"
+        ]
+      },
       "RunStatus": {
         "type": "string",
-        "description": "A run's status.",
+        "description": "Where a run is (docs/design/server-state.md, section 3).",
         "enum": [
           "queued",
           "running",
-          "succeeded",
-          "failed",
-          "cancelled"
+          "canceling",
+          "ended"
         ]
       },
       "ServerInfo": {

@@ -2,7 +2,7 @@
 //! reading, listing and cancelling them, logs, and problem-details errors.
 //! Skipped when no Postgres is available.
 
-use kiln_api::{JobStatus, Problem, Run, RunPage, RunStatus, ServerInfo};
+use kiln_api::{JobStatus, Problem, ReasonCode, Run, RunPage, RunResult, RunStatus, ServerInfo};
 use kiln_server::testing::{GitRepo, TEST_TOKEN, TestServer};
 use reqwest::{Method, RequestBuilder, StatusCode};
 use serde_json::json;
@@ -73,8 +73,22 @@ async fn problem(r: reqwest::Response, status: StatusCode) -> Problem {
     p
 }
 
-fn statuses(r: &Run) -> Vec<(&str, JobStatus)> {
-    r.jobs.iter().map(|j| (j.name.as_str(), j.status)).collect()
+/// Each job's status, or its result once it has ended.
+fn statuses(r: &Run) -> Vec<(&str, String)> {
+    r.jobs
+        .iter()
+        .map(|j| {
+            let s = match (j.status, j.result) {
+                (JobStatus::Ended, Some(res)) => res.to_string(),
+                (st, _) => st.to_string(),
+            };
+            (j.name.as_str(), s)
+        })
+        .collect()
+}
+
+fn want<'a>(pairs: &[(&'a str, &str)]) -> Vec<(&'a str, String)> {
+    pairs.iter().map(|(a, b)| (*a, b.to_string())).collect()
 }
 
 #[tokio::test]
@@ -107,12 +121,19 @@ async fn trigger_get_cancel_and_logs() {
     assert_eq!(run.trigger, "manual");
     assert_eq!(run.git_ref, "refs/heads/trunk");
     assert!(run.started_at.is_none() && run.finished_at.is_none());
-    use JobStatus::*;
+    assert_eq!((run.result, run.attempt), (None, 1));
     assert_eq!(
         statuses(&run),
-        [("build", Queued), ("docs", Skipped), ("test", Pending)]
+        want(&[
+            ("build", "queued"),
+            ("docs", "skipped"),
+            ("test", "pending")
+        ])
     );
     assert_eq!(run.jobs[1].reason, "if: event.branch == \"docs\" is false");
+    assert_eq!(run.jobs[1].reason_code, Some(ReasonCode::Condition));
+    // No runner is online: the queued job says so.
+    assert_eq!(run.jobs[0].reason, "no runner is online");
     assert!(run.jobs[0].queued_at.is_some());
 
     // The event is the run's: on branch docs, the docs job is queued.
@@ -120,7 +141,7 @@ async fn trigger_get_cancel_and_logs() {
     assert_eq!((run2.number, run2.git_ref.as_str()), (2, "refs/heads/docs"));
     assert_eq!(
         statuses(&run2),
-        [("build", Queued), ("docs", Queued), ("test", Pending)]
+        want(&[("build", "queued"), ("docs", "queued"), ("test", "pending")])
     );
 
     let got: Run = api.get(&location).await;
@@ -159,13 +180,70 @@ async fn trigger_get_cancel_and_logs() {
             .unwrap();
         assert_eq!(r.status(), StatusCode::OK);
         let run: Run = r.json().await.unwrap();
-        assert_eq!(run.status, RunStatus::Cancelled);
+        assert_eq!(
+            (run.status, run.result),
+            (RunStatus::Ended, Some(RunResult::Cancelled))
+        );
         assert!(run.finished_at.is_some());
         assert_eq!(
             statuses(&run),
-            [("build", Cancelled), ("docs", Skipped), ("test", Cancelled)]
+            want(&[
+                ("build", "cancelled"),
+                ("docs", "skipped"),
+                ("test", "cancelled")
+            ])
         );
     }
+
+    // The job endpoint: the job with its attempts (none: it never ran).
+    let job: kiln_api::Job = api.get(&format!("{location}/jobs/build")).await;
+    assert_eq!(job.reason_code, Some(ReasonCode::Cancelled));
+    assert!(job.attempts.is_empty());
+    problem(
+        api.req(Method::GET, &format!("{location}/jobs/nope"))
+            .send()
+            .await
+            .unwrap(),
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    // A log attempt the job doesn't have.
+    problem(
+        log("build", "?attempt=1").await.unwrap(),
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+
+    // Rerun: the cancelled jobs run again as attempt 2; a bad body is 400.
+    let rerun = |body: &'static str| {
+        api.req(Method::POST, &format!("{location}/rerun"))
+            .header("content-type", "application/json")
+            .body(body)
+            .send()
+    };
+    problem(
+        rerun(r#"{"jobs":"some"}"#).await.unwrap(),
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    let r = rerun("").await.unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    let again: Run = r.json().await.unwrap();
+    assert_eq!((again.status, again.attempt), (RunStatus::Queued, 2));
+    assert_eq!(
+        statuses(&again),
+        want(&[
+            ("build", "queued"),
+            ("docs", "skipped"),
+            ("test", "pending")
+        ])
+    );
+    // Still going: a second rerun conflicts.
+    problem(rerun("{}").await.unwrap(), StatusCode::CONFLICT).await;
+    api.req(Method::POST, &format!("{location}/cancel"))
+        .send()
+        .await
+        .unwrap();
 
     // Unknown runs, projects and orgs.
     let p = format!("/api/v1/orgs/acme/projects/{}/runs/9", run.project);

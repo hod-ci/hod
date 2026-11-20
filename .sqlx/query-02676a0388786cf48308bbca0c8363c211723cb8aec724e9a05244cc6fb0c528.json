@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT status, event, pipeline_ir, cancelled_at FROM runs\n               WHERE org_id = $1 AND id = $2 FOR UPDATE",
+  "query": "SELECT status, result, attempt, event, pipeline_ir, cancelled_at FROM runs\n               WHERE org_id = $1 AND id = $2 FOR UPDATE",
   "describe": {
     "columns": [
       {
@@ -16,6 +16,28 @@
       },
       {
         "ordinal": 1,
+        "name": "result",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "result"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "attempt",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "attempt"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
         "name": "event",
         "type_info": "Bytea",
         "origin": {
@@ -26,7 +48,7 @@
         }
       },
       {
-        "ordinal": 2,
+        "ordinal": 4,
         "name": "pipeline_ir",
         "type_info": "Bytea",
         "origin": {
@@ -37,7 +59,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 5,
         "name": "cancelled_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -56,10 +78,12 @@
     },
     "nullable": [
       false,
+      true,
+      false,
       false,
       false,
       true
     ]
   },
-  "hash": "b523cac59cc22a5d1160953b42bf16b9685d6f3645cbb23ece4f613194d22283"
+  "hash": "02676a0388786cf48308bbca0c8363c211723cb8aec724e9a05244cc6fb0c528"
 }

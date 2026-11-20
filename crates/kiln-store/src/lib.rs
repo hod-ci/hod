@@ -16,7 +16,7 @@ pub mod runs;
 pub mod testing;
 
 pub use runners::{NewRunner, Runner};
-pub use runs::{Job, LockedRun, NewJob, NewRun, Project, Run, RunTx};
+pub use runs::{Ending, Job, LockedRun, NewJob, NewRun, Project, Run, RunTx};
 
 /// The schema's migrations, applied by [`Store::migrate`].
 pub static MIGRATOR: Migrator = sqlx::migrate!();

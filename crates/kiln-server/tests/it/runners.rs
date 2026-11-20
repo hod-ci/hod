@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use buffa::MessageField;
 use connectrpc::client::{ClientConfig, HttpClient};
 use connectrpc::{ConnectError, ErrorCode};
-use kiln_api::{JobStatus, Run, RunStatus};
+use kiln_api::{Job, JobResult, JobStatus, ReasonCode, Run, RunResult, RunStatus};
 use kiln_pipeline::ir;
 use kiln_proto::connect::kiln::v1::RunnerServiceClient;
 use kiln_server::testing::{GitRepo, TEST_RUNNER_TOKEN, TEST_TOKEN, TestServer};
@@ -111,11 +111,22 @@ impl Runner {
     }
 
     async fn complete(&self, a: &ir::JobAssignment, result: &str) -> Result<(), ConnectError> {
+        self.complete_with(a, result, "").await
+    }
+
+    async fn complete_with(
+        &self,
+        a: &ir::JobAssignment,
+        result: &str,
+        code: &str,
+    ) -> Result<(), ConnectError> {
         self.c
             .complete_job(ir::CompleteJobRequest {
                 job_id: a.job_id.clone(),
                 lease_id: a.lease_id.clone(),
                 result: result.into(),
+                reason_code: code.into(),
+                reason: "it broke".into(),
                 ..Default::default()
             })
             .await
@@ -208,6 +219,18 @@ impl Fixture {
         .unwrap()
     }
 
+    /// A job with its attempts.
+    async fn job(&self, run: &Run, job: &str) -> Job {
+        self.get(&format!(
+            "/api/v1/orgs/acme/projects/{}/runs/{}/jobs/{job}",
+            run.project, run.number
+        ))
+        .await
+        .json()
+        .await
+        .unwrap()
+    }
+
     async fn get(&self, path: &str) -> reqwest::Response {
         self.http
             .get(format!("{}{path}", self.s.url))
@@ -254,6 +277,12 @@ fn status(run: &Run, job: &str) -> JobStatus {
     run.jobs.iter().find(|j| j.name == job).unwrap().status
 }
 
+/// A job's result, once it has ended.
+fn result(run: &Run, job: &str) -> Option<(JobResult, Option<ReasonCode>)> {
+    let j = run.jobs.iter().find(|j| j.name == job).unwrap();
+    (j.status == JobStatus::Ended).then(|| (j.result.unwrap(), j.reason_code))
+}
+
 #[tokio::test]
 async fn registration_and_credentials() {
     let Some(f) = Fixture::new("runners-register").await else {
@@ -296,7 +325,10 @@ async fn a_run_goes_through_a_runner_with_its_log() {
 
     // Only build can run: test needs it, and gpu needs a label r lacks.
     let a = r.take().await;
-    assert_eq!((a.job_name.as_str(), a.attempt), ("build", 1));
+    assert_eq!(
+        (a.job_name.as_str(), a.attempt, a.run_attempt),
+        ("build", 1, 1)
+    );
     assert!(a.source.clone_url.starts_with("file://"));
     assert_eq!(a.pipeline.jobs.len(), 3);
     let now = f.run(&run).await;
@@ -351,16 +383,26 @@ async fn a_run_goes_through_a_runner_with_its_log() {
         ("kiln: setup\ncompiling\n".into(), 22, true)
     );
     let now = f.run(&run).await;
-    assert_eq!(status(&now, "build"), JobStatus::Succeeded);
+    assert_eq!(result(&now, "build"), Some((JobResult::Success, None)));
     assert_eq!(status(&now, "test"), JobStatus::Queued);
 
     // test is next, and knows how build ended.
     let b = r.take().await;
     assert_eq!(b.job_name, "test");
     assert_eq!(b.needs["build"].result, "success");
-    r.complete(&b, "failure").await.unwrap();
+    // A failure with a code the protocol doesn't know is refused; a
+    // checkout failure is an error (the code decides).
+    let err = r
+        .complete_with(&b, "failure", "gremlins")
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::InvalidArgument);
+    r.complete_with(&b, "failure", "checkout").await.unwrap();
     let now = f.run(&run).await;
-    assert_eq!(status(&now, "test"), JobStatus::Failed);
+    assert_eq!(
+        result(&now, "test"),
+        Some((JobResult::Error, Some(ReasonCode::Checkout)))
+    );
     assert_eq!(now.status, RunStatus::Running, "gpu hasn't run yet");
 
     // A runner with the gpu label takes the last one.
@@ -369,7 +411,10 @@ async fn a_run_goes_through_a_runner_with_its_log() {
     assert_eq!(c.job_name, "gpu");
     g.complete(&c, "success").await.unwrap();
     let now = f.run(&run).await;
-    assert_eq!(now.status, RunStatus::Failed);
+    assert_eq!(
+        (now.status, now.result),
+        (RunStatus::Ended, Some(RunResult::Failure))
+    );
     // A job that never ran has an empty, complete log.
     assert_eq!(f.log(&run, "build", 99).await, (String::new(), 99, true));
 }
@@ -411,17 +456,30 @@ async fn cancelling_a_run_reaches_its_runner() {
     let r = Runner::register(&f.s, &["linux"]).await;
     let a = r.take().await;
     f.cancel(&run).await;
+    // The run is canceling while its runner winds the job down.
+    let now = f.run(&run).await;
+    assert_eq!(now.status, RunStatus::Canceling);
+    assert_eq!(status(&now, "build"), JobStatus::Canceling);
+    assert_eq!(
+        result(&now, "test"),
+        Some((JobResult::Cancelled, Some(ReasonCode::Cancelled)))
+    );
 
     let reply = r.push(&a, vec![log(1, 0, 0, "x\n")]).await.unwrap();
     assert!(reply.cancel, "PushJobEvents tells the runner to stop");
     let reply = r.sync(&[(&a.job_id, &a.lease_id)], 0).await;
     assert_eq!(cancels(&reply), std::slice::from_ref(&a.job_id));
 
-    r.complete(&a, "cancelled").await.unwrap();
+    r.complete_with(&a, "cancelled", "cancelled").await.unwrap();
     let now = f.run(&run).await;
-    assert_eq!(now.status, RunStatus::Cancelled);
+    assert_eq!(
+        (now.status, now.result),
+        (RunStatus::Ended, Some(RunResult::Cancelled))
+    );
     assert!(
-        now.jobs.iter().all(|j| j.status == JobStatus::Cancelled),
+        now.jobs
+            .iter()
+            .all(|j| j.result == Some(JobResult::Cancelled)),
         "{:?}",
         now.jobs
     );
@@ -454,33 +512,55 @@ async fn lost_replies_and_expired_leases_requeue_jobs() {
     let reply = r.sync(&[(&again.job_id, &again.lease_id)], 0).await;
     assert!(reply.actions.is_empty());
 
-    // The runner goes quiet: the lease (3 s) expires, and the watcher
-    // requeues the job for a third and last attempt.
-    let other = Runner::register(&f.s, &["linux"]).await;
-    let deadline = Instant::now() + Duration::from_secs(10);
-    let third = loop {
-        let reply = other.sync(&[], 1).await;
-        if let Some(a) = assigned(&reply).into_iter().next() {
-            break a;
-        }
-        assert!(Instant::now() < deadline, "the lease never expired");
-    };
-    assert_eq!(
-        (third.job_id.as_str(), third.attempt),
-        (first.job_id.as_str(), 3)
-    );
+    // The lost reply cost nothing: attempt 1 never started.
+    let job = f.job(&run, "build").await;
+    let started: Vec<bool> = job
+        .attempts
+        .iter()
+        .map(|a| a.started_at.is_some())
+        .collect();
+    assert_eq!(started, [false, true]);
+    assert_eq!(job.attempts[0].reason_code, Some(ReasonCode::RunnerLost));
 
-    // It goes quiet too: with no attempts left, the job is lost.
+    // Its runner goes quiet: the lease (3 s) expires, and the watcher
+    // requeues the job. Each runner after it starts the job and goes quiet
+    // too, until three attempts have started: then the job ends as an
+    // error.
+    for n in 3..=4 {
+        let other = Runner::register(&f.s, &["linux"]).await;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let next = loop {
+            let reply = other.sync(&[], 1).await;
+            if let Some(a) = assigned(&reply).into_iter().next() {
+                break a;
+            }
+            assert!(Instant::now() < deadline, "the lease never expired");
+        };
+        assert_eq!(
+            (next.job_id.as_str(), next.attempt),
+            (first.job_id.as_str(), n)
+        );
+        other.sync(&[(&next.job_id, &next.lease_id)], 0).await;
+    }
+
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         let now = f.run(&run).await;
-        if status(&now, "build") == JobStatus::Lost {
-            assert_eq!(status(&now, "test"), JobStatus::Skipped);
+        if status(&now, "build") == JobStatus::Ended {
+            assert_eq!(
+                result(&now, "build"),
+                Some((JobResult::Error, Some(ReasonCode::RunnerLost)))
+            );
+            assert_eq!(
+                result(&now, "test"),
+                Some((JobResult::Skipped, Some(ReasonCode::Dependency)))
+            );
             break;
         }
-        assert!(Instant::now() < deadline, "the job was never lost");
+        assert!(Instant::now() < deadline, "the job never ended");
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
+    assert_eq!(f.job(&run, "build").await.attempts.len(), 4);
 }
 
 #[tokio::test]

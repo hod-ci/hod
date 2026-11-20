@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE jobs SET status = 'queued', queued_at = now(), started_at = NULL,\n                           lease_expires_at = NULL, version = version + 1\n                       WHERE org_id = $1 AND id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "83251bacd84f92e12729ca5cea4d164eff1048b0fc4edf75acffb8c2925f69ba"
+}

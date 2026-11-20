@@ -11,10 +11,11 @@ use std::time::{Duration, Instant};
 use axum::http::Method;
 use buffa::{EnumValue, Message, MessageField};
 use connectrpc::{ConnectError, RequestContext, Response, ServiceRequest, ServiceResult};
+use kiln_api::{JobResult, ReasonCode};
 use kiln_pipeline::ir;
 use kiln_proto::connect::kiln::v1::RunnerService;
 use kiln_store::runners::{Output, Released};
-use kiln_store::{NewRunner, OrgId, Runner};
+use kiln_store::{Ending, NewRunner, OrgId, Runner};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
@@ -45,6 +46,11 @@ pub struct RunnerSettings {
     pub lease_check: Duration,
     /// Time between SIGTERM and SIGKILL when a job is cancelled.
     pub cancel_grace: Duration,
+    /// How long a runner may go unseen before it is marked `gone`.
+    pub runner_gone: Duration,
+    /// How long a job may wait in the queue before it ends as an error
+    /// (`no_runner`).
+    pub queue_timeout: Duration,
 }
 
 impl Default for RunnerSettings {
@@ -57,6 +63,8 @@ impl Default for RunnerSettings {
             lease_check: Duration::from_secs(5),
             // Buildkite's default too.
             cancel_grace: Duration::from_secs(10),
+            runner_gone: Duration::from_secs(10 * 60),
+            queue_timeout: Duration::from_secs(24 * 3600),
         }
     }
 }
@@ -91,15 +99,30 @@ fn parse_lease(s: &str) -> Result<i64, ConnectError> {
         .map_err(|_| ConnectError::invalid_argument(format!("lease {s:?} is not a lease ID")))
 }
 
-/// The job statuses a runner reports, as stored.
-fn job_status(result: &str) -> Result<&'static str, ConnectError> {
-    match result {
-        "success" => Ok("succeeded"),
-        "failure" => Ok("failed"),
-        "cancelled" => Ok("cancelled"),
-        other => Err(ConnectError::invalid_argument(format!(
+/// How a job ended, from what its runner reports: `success`, `failure` or
+/// `cancelled`, and a reason code. The code decides between `failure` and
+/// `error` (runner-protocol.md, section 6); a failure without one is a
+/// `script` failure.
+fn reported_ending(result: &str, code: &str, reason: &str) -> Result<Ending, ConnectError> {
+    let bad = |why: String| Err(ConnectError::invalid_argument(why));
+    let code = match code {
+        "" => None,
+        c => match c.parse::<ReasonCode>() {
+            Ok(c) => Some(c),
+            Err(e) => return bad(e),
+        },
+    };
+    match (result, code) {
+        ("success", _) => Ok(Ending::success()),
+        ("failure", None) => Ok(scheduler::ending(ReasonCode::Script, reason)),
+        ("failure", Some(c)) if matches!(c.result(), JobResult::Failure | JobResult::Error) => {
+            Ok(scheduler::ending(c, reason))
+        }
+        ("cancelled", _) => Ok(scheduler::ending(ReasonCode::Cancelled, reason)),
+        ("failure", Some(c)) => bad(format!("reason code {c} isn't a failure")),
+        (other, _) => bad(format!(
             "result {other:?}: want success, failure or cancelled"
-        ))),
+        )),
     }
 }
 
@@ -199,7 +222,7 @@ impl Runners {
         let mut needs = Vec::new();
         let mut inputs = Vec::new();
         for n in data.needs {
-            if let Some(result) = scheduler::job_result(&n.status) {
+            if let Some(result) = scheduler::job_result("ended", n.result.as_deref()) {
                 needs.push((
                     n.name.clone(),
                     ir::JobResult {
@@ -249,6 +272,7 @@ impl Runners {
             inputs: inputs.into_iter().collect(),
             cancel_grace_ms: millis(app.runner.cancel_grace),
             run_id: data.run.to_string(),
+            run_attempt: u32::try_from(lease.run_attempt).unwrap_or(1),
             ..Default::default()
         })
     }
@@ -365,7 +389,7 @@ impl RunnerService for Runners {
         let mut actions = Vec::new();
 
         // Renew the leases of the jobs the runner reports; tell it to stop
-        // the ones it no longer holds, or whose run was cancelled.
+        // the ones it no longer holds, or that are being cancelled.
         let mut listed = HashSet::new();
         for r in &req.running {
             let job = parse_uuid("job", &r.job_id)?;
@@ -451,7 +475,7 @@ impl RunnerService for Runners {
             .leased(org, &runner, &req.job_id, &req.lease_id)
             .await?;
         let app = self.app();
-        if !matches!(state.status.as_str(), "assigned" | "running") {
+        if !matches!(state.status.as_str(), "assigned" | "running" | "canceling") {
             return Err(ConnectError::failed_precondition(format!(
                 "the job has ended ({})",
                 state.status
@@ -525,7 +549,7 @@ impl RunnerService for Runners {
         let req = request.to_owned_message();
         let job = parse_uuid("job", &req.job_id)?;
         let lease = parse_lease(&req.lease_id)?;
-        let status = job_status(&req.result)?;
+        let end = reported_ending(&req.result, &req.reason_code, &req.reason)?;
         let app = self.app();
         let state = app
             .store
@@ -565,21 +589,14 @@ impl RunnerService for Runners {
             app.blobs.put(&key, log).await.map_err(internal)?;
         }
         let done = scheduler::complete_job(
-            &app.store,
-            org,
-            state.run,
-            job,
-            runner.id,
-            lease,
-            status,
-            &req.reason,
-            &outputs,
+            &app.store, org, state.run, job, runner.id, lease, &end, &outputs,
         )
         .await
         .map_err(internal)?;
         match done {
             Completed::Done => {
-                tracing::info!(%job, runner = %runner.id, status, "job completed");
+                tracing::info!(%job, runner = %runner.id, result = %end.result,
+                    code = ?end.code, "job completed");
                 Response::ok(ir::CompleteJobResponse::default())
             }
             Completed::Again => Response::ok(ir::CompleteJobResponse::default()),
@@ -631,7 +648,7 @@ impl RunnerService for Runners {
             .map_err(internal)?
             .ok_or_else(|| ConnectError::not_found(format!("no job {job}")))?;
         if state.runner != Some(runner.id)
-            || !matches!(state.status.as_str(), "assigned" | "running")
+            || !matches!(state.status.as_str(), "assigned" | "running" | "canceling")
         {
             return Err(ConnectError::failed_precondition(
                 "the job isn't leased to this runner",
@@ -711,8 +728,9 @@ pub async fn listen(app: Arc<App>) {
 }
 
 /// The lease watcher (runner-protocol.md, section 5): every `lease_check`,
-/// one server takes the jobs whose leases expired from their runners. Runs
-/// for as long as the server runs.
+/// one server takes the jobs whose leases expired from their runners, marks
+/// runners not seen for `runner_gone` as gone, and ends jobs queued for
+/// longer than `queue_timeout`. Runs for as long as the server runs.
 pub async fn watch_leases(app: Arc<App>) {
     let mut tick = tokio::time::interval(app.runner.lease_check);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -740,6 +758,16 @@ async fn sweep(app: &App) -> Result<(), crate::Error> {
         .await?;
         if released != Released::Stale {
             tracing::info!(job = %e.job, ?released, "lease expired");
+        }
+    }
+    let gone = app.store.mark_gone_runners(app.runner.runner_gone).await?;
+    if gone > 0 {
+        tracing::info!(runners = gone, "runners not seen for a while marked gone");
+    }
+    let timeout = app.runner.queue_timeout;
+    for s in app.store.expired_queued(timeout, 100).await? {
+        if scheduler::expire_queued(&app.store, s.org, s.run, s.job, timeout).await? {
+            tracing::info!(job = %s.job, "no runner took the job; it ended");
         }
     }
     lock.release().await?;

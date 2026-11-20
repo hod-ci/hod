@@ -1,7 +1,8 @@
 //! The store against a real Postgres (kiln_store::testing). Skipped when no
 //! Postgres is available.
 
-use kiln_store::testing::database;
+use kiln_store::Ending;
+use kiln_store::testing::{database, database_migrated_to};
 
 #[tokio::test]
 async fn migrations_are_idempotent() {
@@ -231,20 +232,165 @@ async fn job_and_run_transitions_stamp_times() {
         (vec![1, 2, 3], vec![4, 5], false)
     );
     let job = tx.jobs(run).await.unwrap()[0].id;
-    tx.set_job_status(job, "queued", "").await.unwrap();
-    tx.set_job_status(job, "cancelled", "the run was cancelled")
-        .await
-        .unwrap();
+    tx.set_job_status(job, "queued").await.unwrap();
+    tx.end_job(
+        job,
+        &Ending::new("cancelled", "cancelled", "the run was cancelled"),
+    )
+    .await
+    .unwrap();
     tx.mark_cancelled(run).await.unwrap();
-    tx.set_run_status(run, "cancelled", false, true)
+    tx.set_run_status(run, "ended", Some("cancelled"), false)
         .await
         .unwrap();
     tx.commit().await.unwrap();
 
     let (r, jobs) = store.get_run(org, run).await.unwrap().unwrap();
     assert!(r.cancelled && r.finished_at.is_some() && r.started_at.is_none());
-    assert_eq!(r.status, "cancelled");
+    assert_eq!(
+        (r.status.as_str(), r.result.as_deref(), r.attempt),
+        ("ended", Some("cancelled"), 1)
+    );
     let j = &jobs[0];
     assert!(j.queued_at.is_some() && j.finished_at.is_some(), "{j:?}");
+    assert_eq!(
+        (
+            j.status.as_str(),
+            j.result.as_deref(),
+            j.reason_code.as_deref()
+        ),
+        ("ended", Some("cancelled"), Some("cancelled"))
+    );
     assert_eq!(j.reason, "the run was cancelled");
+
+    // A rerun: the run's next attempt, and the job back to pending.
+    let mut tx = store.begin(org).await.unwrap();
+    tx.lock_run(run).await.unwrap();
+    assert_eq!(tx.next_run_attempt(run).await.unwrap(), 2);
+    tx.reset_job(job, 2).await.unwrap();
+    tx.set_run_status(run, "queued", None, false).await.unwrap();
+    tx.commit().await.unwrap();
+    let (r, jobs) = store.get_run(org, run).await.unwrap().unwrap();
+    assert!(!r.cancelled && r.finished_at.is_none());
+    assert_eq!((r.status.as_str(), r.attempt), ("queued", 2));
+    let j = &jobs[0];
+    assert_eq!(
+        (j.status.as_str(), j.result.as_deref(), j.run_attempt),
+        ("pending", None, 2)
+    );
+    assert!(j.reason.is_empty() && j.finished_at.is_none() && j.queued_at.is_none());
+}
+
+/// The job model migration rewrites rows written with the old statuses.
+#[tokio::test]
+async fn old_statuses_become_status_result_and_code() {
+    let Some(store) = database_migrated_to(3).await else {
+        return;
+    };
+    let pool = store.pool();
+    let org = store.ensure_org("acme").await.unwrap();
+    let p = store
+        .ensure_project(org, "https://x.test/app", "app", "main")
+        .await
+        .unwrap();
+    let run = |n: i64, status: &str, cancelled: bool| {
+        sqlx::query(
+            "INSERT INTO runs (org_id, id, project_id, number, status, trigger, sha, ref, event,
+                               pipeline_ir, cancelled_at)
+             VALUES ($1, $2, $3, $4, $5, 'manual', 'a', 'refs/heads/main', '', '',
+                     CASE WHEN $6 THEN now() END)
+             RETURNING id",
+        )
+        .bind(org.as_uuid())
+        .bind(uuid::Uuid::now_v7())
+        .bind(p.id)
+        .bind(n)
+        .bind(status.to_string())
+        .bind(cancelled)
+    };
+    let failed: uuid::Uuid =
+        sqlx::Row::get(&run(1, "failed", false).fetch_one(pool).await.unwrap(), 0);
+    let winding: uuid::Uuid =
+        sqlx::Row::get(&run(2, "running", true).fetch_one(pool).await.unwrap(), 0);
+    for (run, name, status, reason, attempt) in [
+        (failed, "ok", "succeeded", "", 1),
+        (
+            failed,
+            "script",
+            "failed",
+            "step 1 (x) failed with exit code 1",
+            1,
+        ),
+        (failed, "cond", "failed", "if: no such key", 0),
+        (failed, "checkout", "failed", "checkout failed: nope", 1),
+        (
+            failed,
+            "dep",
+            "skipped",
+            "needs script, which ended with failure",
+            0,
+        ),
+        (
+            failed,
+            "lost",
+            "lost",
+            "its runner stopped renewing the lease",
+            3,
+        ),
+        (winding, "busy", "running", "", 1),
+    ] {
+        sqlx::query(
+            "INSERT INTO jobs (org_id, id, run_id, name, needs, runs_on, capabilities, status,
+                               reason, attempt, started_at, finished_at)
+             VALUES ($1, $2, $3, $4, '{}', '{}', '{}', $5, $6, $7,
+                     CASE WHEN $7 > 0 THEN now() END,
+                     CASE WHEN $5 NOT IN ('running') THEN now() END)",
+        )
+        .bind(org.as_uuid())
+        .bind(uuid::Uuid::now_v7())
+        .bind(run)
+        .bind(name)
+        .bind(status)
+        .bind(reason)
+        .bind(attempt)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+    store.migrate().await.unwrap();
+
+    let (r, jobs) = store.get_run(org, failed).await.unwrap().unwrap();
+    assert_eq!(
+        (r.status.as_str(), r.result.as_deref(), r.attempt),
+        ("ended", Some("failure"), 1)
+    );
+    let got: Vec<(String, String, Option<String>, Option<String>)> = jobs
+        .into_iter()
+        .map(|j| (j.name, j.status, j.result, j.reason_code))
+        .collect();
+    let s = |v: &str| Some(v.to_string());
+    let want = [
+        ("checkout", "ended", s("error"), s("checkout")),
+        ("cond", "ended", s("failure"), s("expression")),
+        ("dep", "ended", s("skipped"), s("dependency")),
+        ("lost", "ended", s("error"), s("runner_lost")),
+        ("ok", "ended", s("success"), None),
+        ("script", "ended", s("failure"), s("script")),
+    ];
+    assert_eq!(
+        got,
+        want.map(|(a, b, c, d)| (a.to_string(), b.to_string(), c, d))
+    );
+    let (r, jobs) = store.get_run(org, winding).await.unwrap().unwrap();
+    assert_eq!(r.status, "canceling");
+    assert_eq!(jobs[0].status, "canceling");
+    // Jobs that had been assigned get a row for their latest attempt.
+    let lost = store.get_run(org, failed).await.unwrap().unwrap().1;
+    let lost = lost.iter().find(|j| j.name == "lost").unwrap();
+    let attempts = store.job_attempts(org, lost.id).await.unwrap();
+    assert_eq!(attempts.len(), 1);
+    assert_eq!(
+        (attempts[0].attempt, attempts[0].reason_code.as_deref()),
+        (3, Some("runner_lost"))
+    );
 }

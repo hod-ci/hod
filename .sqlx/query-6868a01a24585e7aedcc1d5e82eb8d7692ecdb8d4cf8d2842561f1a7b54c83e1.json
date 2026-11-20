@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE jobs SET status = 'assigned', runner_id = $3, lease_seq = lease_seq + 1,\n                   lease_expires_at = now() + $4, attempt = attempt + 1, version = version + 1\n               WHERE org_id = $1 AND id = $2 AND status = 'queued'\n               RETURNING lease_seq, attempt",
+  "query": "UPDATE jobs SET status = 'assigned', runner_id = $3, lease_seq = lease_seq + 1,\n                   lease_expires_at = now() + $4, attempt = attempt + 1, version = version + 1\n               WHERE org_id = $1 AND id = $2 AND status = 'queued'\n               RETURNING lease_seq, attempt, run_attempt",
   "describe": {
     "columns": [
       {
@@ -24,6 +24,17 @@
             "name": "attempt"
           }
         }
+      },
+      {
+        "ordinal": 2,
+        "name": "run_attempt",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "run_attempt"
+          }
+        }
       }
     ],
     "parameters": {
@@ -36,8 +47,9 @@
     },
     "nullable": [
       false,
+      false,
       false
     ]
   },
-  "hash": "c16a35a7348c9c8217e65d450191db7927b620b6ef66a2107cdaae36be67b348"
+  "hash": "6868a01a24585e7aedcc1d5e82eb8d7692ecdb8d4cf8d2842561f1a7b54c83e1"
 }

@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE job_attempts SET finished_at = now(), result = $4, reason_code = $5,\n                   reason = $6\n               WHERE org_id = $1 AND job_id = $2 AND attempt = $3 AND finished_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int4",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4324420cbebd66d93d1df9a20912aefc45ef2f35dc2a7f8b91bf0e85f37be2cf"
+}

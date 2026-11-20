@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT r.id, p.name AS project, p.repo_url, r.number, r.status, r.trigger,\n                      r.sha, r.ref, r.created_at, r.started_at, r.finished_at, r.cancelled_at\n               FROM runs r JOIN projects p ON p.org_id = r.org_id AND p.id = r.project_id\n               WHERE r.org_id = $1\n                 AND ($2::text IS NULL OR p.name = $2)\n                 AND ($3::uuid IS NULL OR r.id = $3)\n                 AND ($4::uuid IS NULL OR r.id < $4)\n               ORDER BY r.id DESC\n               LIMIT $5",
+  "query": "SELECT r.id, p.name AS project, p.repo_url, r.number, r.status, r.result,\n                      r.attempt, r.trigger,\n                      r.sha, r.ref, r.created_at, r.started_at, r.finished_at, r.cancelled_at\n               FROM runs r JOIN projects p ON p.org_id = r.org_id AND p.id = r.project_id\n               WHERE r.org_id = $1\n                 AND ($2::text IS NULL OR p.name = $2)\n                 AND ($3::uuid IS NULL OR r.id = $3)\n                 AND ($4::uuid IS NULL OR r.id < $4)\n               ORDER BY r.id DESC\n               LIMIT $5",
   "describe": {
     "columns": [
       {
@@ -60,6 +60,28 @@
       },
       {
         "ordinal": 5,
+        "name": "result",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "result"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "attempt",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "attempt"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
         "name": "trigger",
         "type_info": "Text",
         "origin": {
@@ -70,7 +92,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 8,
         "name": "sha",
         "type_info": "Text",
         "origin": {
@@ -81,7 +103,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 9,
         "name": "ref",
         "type_info": "Text",
         "origin": {
@@ -92,7 +114,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 10,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -103,7 +125,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 11,
         "name": "started_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -114,7 +136,7 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 12,
         "name": "finished_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -125,7 +147,7 @@
         }
       },
       {
-        "ordinal": 11,
+        "ordinal": 13,
         "name": "cancelled_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -151,6 +173,8 @@
       false,
       false,
       false,
+      true,
+      false,
       false,
       false,
       false,
@@ -160,5 +184,5 @@
       true
     ]
   },
-  "hash": "458b0e7fa8e827d9ad5f99de2cdc7d1d9a56d360be4f38e9e885da1af9843460"
+  "hash": "f63c2ac2d8a4e6c7fa6733f34f6567f8e45021ab491bc3186fe6345663d44e40"
 }

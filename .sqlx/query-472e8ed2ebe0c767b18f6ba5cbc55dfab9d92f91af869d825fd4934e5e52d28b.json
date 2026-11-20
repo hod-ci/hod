@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO job_attempts (org_id, job_id, attempt, run_attempt, runner_id,\n                                        lease_seq)\n               VALUES ($1, $2, $3, $4, $5, $6)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int4",
+        "Int4",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "472e8ed2ebe0c767b18f6ba5cbc55dfab9d92f91af869d825fd4934e5e52d28b"
+}

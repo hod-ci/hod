@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT run_id, status, runner_id, lease_seq, attempt FROM jobs\n               WHERE org_id = $1 AND id = $2",
+  "query": "SELECT run_id, status, result, runner_id, lease_seq, attempt FROM jobs\n               WHERE org_id = $1 AND id = $2",
   "describe": {
     "columns": [
       {
@@ -27,6 +27,17 @@
       },
       {
         "ordinal": 2,
+        "name": "result",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "result"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
         "name": "runner_id",
         "type_info": "Uuid",
         "origin": {
@@ -37,7 +48,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 4,
         "name": "lease_seq",
         "type_info": "Int8",
         "origin": {
@@ -48,7 +59,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "attempt",
         "type_info": "Int4",
         "origin": {
@@ -69,9 +80,10 @@
       false,
       false,
       true,
+      true,
       false,
       false
     ]
   },
-  "hash": "3b4aa3b5407d7b57ca33fd29ac20759bc81665e7815ab3724eca124bbfbdb8d2"
+  "hash": "28c62ef993d43cac9bed2e31754175186afa5d8fb411453b3190dffe83d8e94b"
 }

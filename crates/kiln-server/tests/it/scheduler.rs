@@ -1,13 +1,16 @@
 //! The scheduler against a test database (kiln_store::testing): planning,
-//! advancing on job results, and cancelling. Skipped when no Postgres is
+//! advancing on job results, cancelling, reruns and the queue timeout. Skipped when no Postgres is
 //! available.
 
 use std::collections::HashMap;
+use std::time::Duration;
 
 use buffa::Message;
+use kiln_api::ReasonCode;
 use kiln_pipeline::ir;
-use kiln_server::scheduler::{self, Error};
-use kiln_store::{NewJob, NewRun, OrgId, Store};
+use kiln_server::scheduler::{self, Completed, Error, Rerun};
+use kiln_store::runners::Output;
+use kiln_store::{Ending, NewJob, NewRun, NewRunner, OrgId, Store};
 use uuid::Uuid;
 
 const PIPELINE: &str = r#"version: 0
@@ -77,21 +80,117 @@ async fn plan(store: &Store, org: OrgId, branch: &str) -> Uuid {
     scheduler::plan_run(store, org, run).await.unwrap()
 }
 
-/// The run's status and each job's status.
+/// Where something is, or how it ended once it has.
+fn shown(status: String, result: Option<String>) -> String {
+    match result {
+        Some(r) if status == "ended" => r,
+        _ => status,
+    }
+}
+
+/// The run's state and each job's (`shown`).
 async fn state(store: &Store, org: OrgId, run: Uuid) -> (String, HashMap<String, String>) {
     let (r, jobs) = store.get_run(org, run).await.unwrap().unwrap();
     (
-        r.status,
-        jobs.into_iter().map(|j| (j.name, j.status)).collect(),
+        shown(r.status, r.result),
+        jobs.into_iter()
+            .map(|j| (j.name, shown(j.status, j.result)))
+            .collect(),
     )
 }
 
-async fn finish(store: &Store, org: OrgId, run: Uuid, job: &str, status: &str) {
-    let (_, jobs) = store.get_run(org, run).await.unwrap().unwrap();
-    let id = jobs.iter().find(|j| j.name == job).unwrap().id;
-    scheduler::finish_job(store, org, id, status, "")
+const TTL: Duration = Duration::from_secs(60);
+
+/// A registered runner in `org`.
+async fn runner(store: &Store, org: OrgId) -> Uuid {
+    store
+        .set_registration_token(org, "default", b"token")
         .await
         .unwrap();
+    let (_, id) = store
+        .register_runner(
+            b"token",
+            NewRunner {
+                name: "r".into(),
+                labels: vec![],
+                capabilities: vec![],
+                os: "linux".into(),
+                arch: "amd64".into(),
+                version: "0".into(),
+                slots: 1,
+                credential_hash: Uuid::now_v7().as_bytes().to_vec(),
+                credential_ttl: TTL,
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    id
+}
+
+async fn job_id(store: &Store, org: OrgId, run: Uuid, job: &str) -> Uuid {
+    let (_, jobs) = store.get_run(org, run).await.unwrap().unwrap();
+    jobs.iter().find(|j| j.name == job).unwrap().id
+}
+
+/// Leases a queued job to `runner` and starts it; returns the lease.
+async fn start(store: &Store, org: OrgId, run: Uuid, runner: Uuid, job: &str) -> i64 {
+    let id = job_id(store, org, run, job).await;
+    let mut tx = store.begin(org).await.unwrap();
+    tx.lock_run(run).await.unwrap();
+    let lease = tx
+        .assign_job(id, runner, TTL)
+        .await
+        .unwrap()
+        .expect("queued");
+    scheduler::advance(&mut tx, run).await.unwrap();
+    tx.commit().await.unwrap();
+    store
+        .renew_lease(org, runner, id, lease.seq, TTL)
+        .await
+        .unwrap()
+        .unwrap();
+    lease.seq
+}
+
+/// Runs a queued job on `runner` and completes it with `code` (`None`: it
+/// succeeds), with one output archive named after it.
+async fn finish(
+    store: &Store,
+    org: OrgId,
+    run: Uuid,
+    runner: Uuid,
+    job: &str,
+    code: Option<ReasonCode>,
+) {
+    let lease = start(store, org, run, runner, job).await;
+    let id = job_id(store, org, run, job).await;
+    let end = code.map_or_else(Ending::success, |c| scheduler::ending(c, "it broke"));
+    let outputs = [Output {
+        blob_key: format!("{job}-out"),
+        size: 1,
+        sha256: "x".into(),
+    }];
+    let done = scheduler::complete_job(store, org, run, id, runner, lease, &end, &outputs)
+        .await
+        .unwrap();
+    assert_eq!(done, Completed::Done);
+    // A retry of the same completion is accepted; another result isn't.
+    let again = scheduler::complete_job(store, org, run, id, runner, lease, &end, &outputs)
+        .await
+        .unwrap();
+    assert_eq!(again, Completed::Again);
+    let other = if code.is_some() {
+        Ending::success()
+    } else {
+        scheduler::ending(ReasonCode::Script, "x")
+    };
+    assert_eq!(
+        scheduler::complete_job(store, org, run, id, runner, lease, &other, &[])
+            .await
+            .unwrap(),
+        Completed::Stale
+    );
 }
 
 fn expect(pairs: &[(&str, &str)]) -> HashMap<String, String> {
@@ -107,6 +206,7 @@ async fn plans_and_advances_a_run() {
         return;
     };
     let org = store.ensure_org("acme").await.unwrap();
+    let r = runner(&store, org).await;
     let run = plan(&store, org, "main").await;
     let (status, jobs) = state(&store, org, run).await;
     assert_eq!(status, "queued");
@@ -122,27 +222,35 @@ async fn plans_and_advances_a_run() {
         ])
     );
 
-    finish(&store, org, run, "build", "succeeded").await;
-    finish(&store, org, run, "lint", "succeeded").await;
+    finish(&store, org, run, r, "build", None).await;
+    finish(&store, org, run, r, "lint", None).await;
     let (status, jobs) = state(&store, org, run).await;
     assert_eq!(status, "running");
     assert_eq!(jobs["test"], "queued");
     assert_eq!(jobs["deploy"], "pending");
 
-    // test fails: deploy is skipped, and so is notify after it; on-failure
-    // reads jobs.test, so it runs.
-    finish(&store, org, run, "test", "failed").await;
+    // test errors (an infrastructure failure): deploy is skipped, and so is
+    // notify after it; on-failure reads jobs.test, which is "failure" in
+    // CEL, so it runs.
+    finish(&store, org, run, r, "test", Some(ReasonCode::Setup)).await;
     let (_, jobs) = state(&store, org, run).await;
+    assert_eq!(jobs["test"], "error");
     assert_eq!(jobs["deploy"], "skipped");
     assert_eq!(jobs["notify"], "skipped");
     assert_eq!(jobs["on-failure"], "queued");
     let (_, rows) = store.get_run(org, run).await.unwrap().unwrap();
     let deploy = rows.iter().find(|j| j.name == "deploy").unwrap();
     assert_eq!(deploy.reason, "needs test, which ended with failure");
+    assert_eq!(deploy.reason_code.as_deref(), Some("dependency"));
+    let test = rows.iter().find(|j| j.name == "test").unwrap();
+    assert_eq!(test.reason_code.as_deref(), Some("setup"));
 
-    finish(&store, org, run, "on-failure", "succeeded").await;
+    finish(&store, org, run, r, "on-failure", None).await;
     let (r, _) = store.get_run(org, run).await.unwrap().unwrap();
-    assert_eq!(r.status, "failed");
+    assert_eq!(
+        (r.status.as_str(), r.result.as_deref()),
+        ("ended", Some("failure"))
+    );
     assert!(r.finished_at.is_some() && r.started_at.is_some());
 }
 
@@ -152,9 +260,10 @@ async fn false_conditions_skip_and_runs_can_succeed() {
         return;
     };
     let org = store.ensure_org("acme").await.unwrap();
+    let r = runner(&store, org).await;
     let run = plan(&store, org, "feature").await;
     for job in ["build", "lint", "test"] {
-        finish(&store, org, run, job, "succeeded").await;
+        finish(&store, org, run, r, job, None).await;
     }
     let (status, jobs) = state(&store, org, run).await;
     // vars.deploy is false off main; the skip cascades to notify, and
@@ -162,18 +271,51 @@ async fn false_conditions_skip_and_runs_can_succeed() {
     assert_eq!(jobs["deploy"], "skipped");
     assert_eq!(jobs["notify"], "skipped");
     assert_eq!(jobs["on-failure"], "skipped");
-    assert_eq!(status, "succeeded");
+    assert_eq!(status, "success");
+    let (_, rows) = store.get_run(org, run).await.unwrap().unwrap();
+    let codes: HashMap<&str, Option<&str>> = rows
+        .iter()
+        .map(|j| (j.name.as_str(), j.reason_code.as_deref()))
+        .collect();
+    assert_eq!(codes["deploy"], Some("condition"));
+    assert_eq!(codes["notify"], Some("dependency"));
+    assert_eq!(codes["build"], None);
 }
 
 #[tokio::test]
-async fn cancelling_stops_unstarted_jobs() {
+async fn cancelling_ends_unstarted_jobs_and_winds_down_running_ones() {
     let Some(store) = kiln_store::testing::database().await else {
         return;
     };
     let org = store.ensure_org("acme").await.unwrap();
+    let r = runner(&store, org).await;
     let run = plan(&store, org, "main").await;
+    let lease = start(&store, org, run, r, "build").await;
     scheduler::cancel_run(&store, org, run).await.unwrap();
     scheduler::cancel_run(&store, org, run).await.unwrap();
+    let (status, jobs) = state(&store, org, run).await;
+    assert_eq!(status, "canceling");
+    assert_eq!(jobs["build"], "canceling");
+    assert!(
+        jobs.iter()
+            .filter(|(n, _)| *n != "build")
+            .all(|(_, s)| s == "cancelled"),
+        "{jobs:?}"
+    );
+    // The runner is told to stop it, and reports it cancelled.
+    let build = job_id(&store, org, run, "build").await;
+    assert!(
+        store
+            .renew_lease(org, r, build, lease, TTL)
+            .await
+            .unwrap()
+            .unwrap()
+            .cancelled
+    );
+    let end = scheduler::ending(ReasonCode::Cancelled, "the run was cancelled");
+    scheduler::complete_job(&store, org, run, build, r, lease, &end, &[])
+        .await
+        .unwrap();
     let (status, jobs) = state(&store, org, run).await;
     assert_eq!(status, "cancelled");
     assert!(jobs.values().all(|s| s == "cancelled"), "{jobs:?}");
@@ -184,4 +326,136 @@ async fn cancelling_stops_unstarted_jobs() {
         scheduler::cancel_run(&store, other, run).await,
         Err(Error::NotFound)
     ));
+}
+
+#[tokio::test]
+async fn rerun_resets_failures_and_dependents_and_keeps_successes() {
+    let Some(store) = kiln_store::testing::database().await else {
+        return;
+    };
+    let org = store.ensure_org("acme").await.unwrap();
+    let r = runner(&store, org).await;
+    let run = plan(&store, org, "main").await;
+    finish(&store, org, run, r, "build", None).await;
+    // A run that hasn't ended can't be rerun.
+    assert!(matches!(
+        scheduler::rerun(&store, org, run, Rerun::Failed).await,
+        Err(Error::Conflict(_))
+    ));
+    finish(&store, org, run, r, "lint", None).await;
+    finish(&store, org, run, r, "test", Some(ReasonCode::Script)).await;
+    finish(&store, org, run, r, "on-failure", None).await;
+    let (status, _) = state(&store, org, run).await;
+    assert_eq!(status, "failure");
+
+    assert_eq!(
+        scheduler::rerun(&store, org, run, Rerun::Failed)
+            .await
+            .unwrap(),
+        2
+    );
+    let (r_row, rows) = store.get_run(org, run).await.unwrap().unwrap();
+    assert_eq!((r_row.status.as_str(), r_row.attempt), ("running", 2));
+    let (_, jobs) = state(&store, org, run).await;
+    // test failed, so it runs again, with the jobs after it (deploy and
+    // notify were skipped because of it, and on-failure reads it). build
+    // and lint keep their results.
+    assert_eq!(
+        jobs,
+        expect(&[
+            ("build", "success"),
+            ("lint", "success"),
+            ("test", "queued"),
+            ("deploy", "pending"),
+            ("notify", "pending"),
+            ("on-failure", "pending"),
+        ])
+    );
+    let row = |name: &str| rows.iter().find(|j| j.name == name).unwrap().clone();
+    assert_eq!((row("test").run_attempt, row("test").attempt), (2, 1));
+    assert_eq!(row("build").run_attempt, 1);
+
+    // build's outputs still reach test; test's own are gone.
+    let test = row("test").id;
+    let data = store.assignment_data(org, test).await.unwrap().unwrap();
+    let build = data.needs.iter().find(|n| n.name == "build").unwrap();
+    assert_eq!(build.outputs.len(), 1);
+    assert_eq!(build.result.as_deref(), Some("success"));
+
+    // The rerun's attempt numbers keep counting.
+    let lease = start(&store, org, run, r, "test").await;
+    let a = store.job_attempts(org, test).await.unwrap();
+    assert_eq!(
+        a.iter()
+            .map(|a| (a.attempt, a.run_attempt))
+            .collect::<Vec<_>>(),
+        [(1, 1), (2, 2)]
+    );
+    scheduler::complete_job(&store, org, run, test, r, lease, &Ending::success(), &[])
+        .await
+        .unwrap();
+    for job in ["deploy", "notify"] {
+        finish(&store, org, run, r, job, None).await;
+    }
+    let (status, jobs) = state(&store, org, run).await;
+    assert_eq!(jobs["on-failure"], "skipped");
+    assert_eq!(status, "success");
+
+    // Nothing failed now: nothing to rerun, unless every job is asked for.
+    assert!(matches!(
+        scheduler::rerun(&store, org, run, Rerun::Failed).await,
+        Err(Error::Nothing(_))
+    ));
+    assert_eq!(
+        scheduler::rerun(&store, org, run, Rerun::All)
+            .await
+            .unwrap(),
+        3
+    );
+    let (_, jobs) = state(&store, org, run).await;
+    assert_eq!(jobs["build"], "queued");
+    assert_eq!(jobs["test"], "pending");
+}
+
+#[tokio::test]
+async fn a_cancelled_run_can_be_rerun() {
+    let Some(store) = kiln_store::testing::database().await else {
+        return;
+    };
+    let org = store.ensure_org("acme").await.unwrap();
+    let run = plan(&store, org, "main").await;
+    scheduler::cancel_run(&store, org, run).await.unwrap();
+    scheduler::rerun(&store, org, run, Rerun::Failed)
+        .await
+        .unwrap();
+    let (r, _) = store.get_run(org, run).await.unwrap().unwrap();
+    assert!(!r.cancelled);
+    let (status, jobs) = state(&store, org, run).await;
+    assert_eq!(status, "queued");
+    assert_eq!(jobs["build"], "queued");
+}
+
+#[tokio::test]
+async fn jobs_no_runner_takes_expire() {
+    let Some(store) = kiln_store::testing::database().await else {
+        return;
+    };
+    let org = store.ensure_org("acme").await.unwrap();
+    let run = plan(&store, org, "main").await;
+    let build = job_id(&store, org, run, "build").await;
+    sqlx::query("UPDATE jobs SET queued_at = now() - interval '2 days' WHERE id = $1")
+        .bind(build)
+        .execute(store.pool())
+        .await
+        .unwrap();
+    let day = Duration::from_secs(24 * 3600);
+    assert!(
+        scheduler::expire_queued(&store, org, run, build, day)
+            .await
+            .unwrap()
+    );
+    let (_, jobs) = state(&store, org, run).await;
+    assert_eq!(jobs["build"], "error");
+    assert_eq!(jobs["test"], "skipped");
+    assert_eq!(jobs["lint"], "queued");
 }

@@ -64,8 +64,12 @@ pub struct Run {
     pub repo_url: String,
     /// Number within the project.
     pub number: i64,
-    /// Derived status.
+    /// Derived status: `queued`, `running`, `canceling`, `ended`.
     pub status: String,
+    /// Once ended: `success`, `failure`, `cancelled`.
+    pub result: Option<String>,
+    /// The run's attempt, from 1: each rerun adds one.
+    pub attempt: i32,
     /// What started it.
     pub trigger: String,
     /// Commit.
@@ -91,12 +95,22 @@ pub struct Job {
     pub name: String,
     /// Names of the jobs it needs.
     pub needs: Vec<String>,
+    /// Runner labels it needs.
+    pub runs_on: Vec<String>,
+    /// Runner capabilities it needs.
+    pub capabilities: Vec<String>,
     /// Status (server-state.md, section 3).
     pub status: String,
-    /// Why it ended as it did.
+    /// How it ended, once `ended`.
+    pub result: Option<String>,
+    /// Why it ended as it did, for programs; `None` on success.
+    pub reason_code: Option<String>,
+    /// Why it ended as it did, for people.
     pub reason: String,
-    /// Attempt number.
+    /// Assignments so far, over all of the run's attempts.
     pub attempt: i32,
+    /// The run attempt its current state belongs to.
+    pub run_attempt: i32,
     /// When it was queued.
     pub queued_at: Option<OffsetDateTime>,
     /// When it started.
@@ -110,6 +124,10 @@ pub struct Job {
 pub struct LockedRun {
     /// Current status.
     pub status: String,
+    /// Current result.
+    pub result: Option<String>,
+    /// Current attempt.
+    pub attempt: i32,
     /// The event, as encoded `kiln.v1.Event`.
     pub event: Vec<u8>,
     /// The pipeline IR snapshot, as encoded `kiln.v1.Pipeline`.
@@ -118,12 +136,35 @@ pub struct LockedRun {
     pub cancelled: bool,
 }
 
-/// Job statuses that are final.
-pub const TERMINAL: [&str; 5] = ["succeeded", "failed", "cancelled", "skipped", "lost"];
+/// How a job (or one attempt of it) ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ending {
+    /// `success`, `failure`, `error`, `cancelled`, `skipped`, `timed_out`.
+    pub result: String,
+    /// Reason code; `None` on success.
+    pub code: Option<String>,
+    /// Why, for people; empty on success.
+    pub reason: String,
+}
 
-/// Whether a job status is final.
-pub fn is_terminal(status: &str) -> bool {
-    TERMINAL.contains(&status)
+impl Ending {
+    /// A success.
+    pub fn success() -> Ending {
+        Ending {
+            result: "success".into(),
+            code: None,
+            reason: String::new(),
+        }
+    }
+
+    /// An ending with a reason code.
+    pub fn new(result: &str, code: &str, reason: impl Into<String>) -> Ending {
+        Ending {
+            result: result.into(),
+            code: Some(code.into()),
+            reason: reason.into(),
+        }
+    }
 }
 
 impl Store {
@@ -250,7 +291,8 @@ impl Store {
         limit: i64,
     ) -> Result<Vec<Run>> {
         let rows = sqlx::query!(
-            r#"SELECT r.id, p.name AS project, p.repo_url, r.number, r.status, r.trigger,
+            r#"SELECT r.id, p.name AS project, p.repo_url, r.number, r.status, r.result,
+                      r.attempt, r.trigger,
                       r.sha, r.ref, r.created_at, r.started_at, r.finished_at, r.cancelled_at
                FROM runs r JOIN projects p ON p.org_id = r.org_id AND p.id = r.project_id
                WHERE r.org_id = $1
@@ -275,6 +317,8 @@ impl Store {
                 repo_url: r.repo_url,
                 number: r.number,
                 status: r.status,
+                result: r.result,
+                attempt: r.attempt,
                 trigger: r.trigger,
                 sha: r.sha,
                 git_ref: r.r#ref,
@@ -300,7 +344,8 @@ impl Store {
 
 async fn jobs(conn: &mut sqlx::PgConnection, org: OrgId, run: Uuid) -> Result<Vec<Job>> {
     let rows = sqlx::query!(
-        r#"SELECT id, name, needs, status, reason, attempt, queued_at, started_at, finished_at
+        r#"SELECT id, name, needs, runs_on, capabilities, status, result, reason_code, reason,
+                  attempt, run_attempt, queued_at, started_at, finished_at
            FROM jobs WHERE org_id = $1 AND run_id = $2 ORDER BY name"#,
         org.0,
         run
@@ -313,9 +358,14 @@ async fn jobs(conn: &mut sqlx::PgConnection, org: OrgId, run: Uuid) -> Result<Ve
             id: r.id,
             name: r.name,
             needs: r.needs,
+            runs_on: r.runs_on,
+            capabilities: r.capabilities,
             status: r.status,
+            result: r.result,
+            reason_code: r.reason_code,
             reason: r.reason,
             attempt: r.attempt,
+            run_attempt: r.run_attempt,
             queued_at: r.queued_at,
             started_at: r.started_at,
             finished_at: r.finished_at,
@@ -383,7 +433,7 @@ impl RunTx {
     /// decided one at a time. `None` if it doesn't exist in this org.
     pub async fn lock_run(&mut self, run: Uuid) -> Result<Option<LockedRun>> {
         let row = sqlx::query!(
-            r#"SELECT status, event, pipeline_ir, cancelled_at FROM runs
+            r#"SELECT status, result, attempt, event, pipeline_ir, cancelled_at FROM runs
                WHERE org_id = $1 AND id = $2 FOR UPDATE"#,
             self.org.0,
             run
@@ -392,6 +442,8 @@ impl RunTx {
         .await?;
         Ok(row.map(|r| LockedRun {
             status: r.status,
+            result: r.result,
+            attempt: r.attempt,
             event: r.event,
             pipeline_ir: r.pipeline_ir,
             cancelled: r.cancelled_at.is_some(),
@@ -403,47 +455,103 @@ impl RunTx {
         jobs(&mut self.tx, self.org, run).await
     }
 
-    /// Moves a job to `status` with `reason`, stamping `queued_at` when it is
-    /// queued and `finished_at` when the status is final.
-    pub async fn set_job_status(&mut self, job: Uuid, status: &str, reason: &str) -> Result<()> {
-        let terminal = is_terminal(status);
+    /// Moves a job that hasn't ended to `status` (`queued`, `canceling`),
+    /// stamping `queued_at` when it is queued.
+    pub async fn set_job_status(&mut self, job: Uuid, status: &str) -> Result<()> {
+        debug_assert!(status != "ended", "end jobs with end_job");
         sqlx::query!(
-            r#"UPDATE jobs SET status = $3, reason = $4,
+            r#"UPDATE jobs SET status = $3,
                    queued_at = CASE WHEN $3 = 'queued' THEN now() ELSE queued_at END,
-                   finished_at = CASE WHEN $5 THEN now() ELSE finished_at END,
                    version = version + 1
-               WHERE org_id = $1 AND id = $2"#,
+               WHERE org_id = $1 AND id = $2 AND status <> 'ended'"#,
             self.org.0,
             job,
-            status,
-            reason,
-            terminal
+            status
         )
         .execute(&mut *self.tx)
         .await?;
         Ok(())
     }
 
-    /// Sets a run's status. `started_at` is stamped the first time `started`
-    /// is true, and `finished_at` when `finished` is true.
+    /// Ends a job that isn't leased (decided without running, or cancelled
+    /// before it was assigned).
+    pub async fn end_job(&mut self, job: Uuid, end: &Ending) -> Result<()> {
+        sqlx::query!(
+            r#"UPDATE jobs SET status = 'ended', result = $3, reason_code = $4, reason = $5,
+                   finished_at = now(), lease_expires_at = NULL, version = version + 1
+               WHERE org_id = $1 AND id = $2 AND status <> 'ended'"#,
+            self.org.0,
+            job,
+            end.result,
+            end.code,
+            end.reason
+        )
+        .execute(&mut *self.tx)
+        .await?;
+        Ok(())
+    }
+
+    /// Sets a run's status and result. `started_at` is stamped the first
+    /// time `started` is true, and `finished_at` when the run has ended.
     pub async fn set_run_status(
         &mut self,
         run: Uuid,
         status: &str,
+        result: Option<&str>,
         started: bool,
-        finished: bool,
     ) -> Result<()> {
         sqlx::query!(
-            r#"UPDATE runs SET status = $3,
-                   started_at = CASE WHEN $4 THEN coalesce(started_at, now()) ELSE started_at END,
-                   finished_at = CASE WHEN $5 THEN coalesce(finished_at, now()) ELSE NULL END,
+            r#"UPDATE runs SET status = $3, result = $4,
+                   started_at = CASE WHEN $5 THEN coalesce(started_at, now()) ELSE started_at END,
+                   finished_at = CASE WHEN $3 = 'ended' THEN coalesce(finished_at, now())
+                                      ELSE NULL END,
                    version = version + 1
                WHERE org_id = $1 AND id = $2"#,
             self.org.0,
             run,
             status,
-            started,
-            finished
+            result,
+            started
+        )
+        .execute(&mut *self.tx)
+        .await?;
+        Ok(())
+    }
+
+    /// Starts the run's next attempt, for a rerun: the attempt goes up by
+    /// one and the run is no longer cancelled. Returns the new attempt.
+    pub async fn next_run_attempt(&mut self, run: Uuid) -> Result<i32> {
+        Ok(sqlx::query_scalar!(
+            r#"UPDATE runs SET attempt = attempt + 1, cancelled_at = NULL, version = version + 1
+               WHERE org_id = $1 AND id = $2
+               RETURNING attempt"#,
+            self.org.0,
+            run
+        )
+        .fetch_one(&mut *self.tx)
+        .await?)
+    }
+
+    /// Puts an ended job back to `pending` for run attempt `run_attempt`:
+    /// its result, reason, timestamps and outputs are cleared. Its attempt
+    /// count, attempt rows, steps and logs stay.
+    pub async fn reset_job(&mut self, job: Uuid, run_attempt: i32) -> Result<()> {
+        sqlx::query!(
+            "DELETE FROM job_outputs WHERE org_id = $1 AND job_id = $2",
+            self.org.0,
+            job
+        )
+        .execute(&mut *self.tx)
+        .await?;
+        sqlx::query!(
+            r#"UPDATE jobs SET status = 'pending', result = NULL, reason_code = NULL, reason = '',
+                   run_attempt = $3, runner_id = NULL, lease_expires_at = NULL,
+                   queued_at = NULL, started_at = NULL, finished_at = NULL,
+                   version = version + 1
+               WHERE org_id = $1 AND id = $2 AND status = 'ended'"#,
+            self.org.0,
+            job,
+            run_attempt
         )
         .execute(&mut *self.tx)
         .await?;
