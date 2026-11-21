@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 mod docker;
 mod host;
 
-pub use docker::Docker;
+pub use docker::{DIND_IMAGE, DOCKER_HOST, Docker};
 pub use host::Host;
 
 /// Where the workspace is mounted inside containers.
@@ -39,6 +39,9 @@ pub struct JobSpec {
     pub workspace: PathBuf,
     /// A git directory to expose read-only at `<workspace>/.git`, if any.
     pub git_dir: Option<PathBuf>,
+    /// Give the job its own Docker daemon and the `docker` CLI
+    /// (`docker: true`). Only [`Docker`] supports it.
+    pub docker: bool,
 }
 
 /// One step to run.

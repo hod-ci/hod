@@ -17,6 +17,7 @@ One file per decision, numbered. Longer reasoning lives in [`docs/design/`](../d
 | [0009](0009-blob-storage.md) | Blob storage: HTTP for runners, native backends on the server | Accepted | 2026-11-19 |
 | [0010](0010-sync-engine-async-edges.md) | The engine stays on threads; async lives at the network edges | Accepted | 2026-11-19 |
 | [0011](0011-multi-org.md) | Every server is multi-org from the start | Accepted | 2026-11-19 |
+| [0012](0012-docker-in-jobs.md) | Docker in jobs: a daemon per job | Accepted | 2026-11-21 |
 
 ## Template
 

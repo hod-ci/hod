@@ -39,6 +39,9 @@ pub(crate) struct RunArgs {
     /// default bridge network can't reach the internet
     #[arg(long, value_name = "NAME")]
     network: Option<String>,
+    /// Image of the Docker daemon that `docker: true` jobs get
+    #[arg(long, value_name = "IMAGE", default_value = kiln_executor::DIND_IMAGE)]
+    dind_image: String,
 }
 
 pub(crate) fn run(args: RunArgs) -> Result<ExitCode> {
@@ -53,7 +56,11 @@ pub(crate) fn run(args: RunArgs) -> Result<ExitCode> {
     let state = kiln_cel::cache_dir().ok_or("no cache directory: set KILN_CACHE_DIR")?;
     let mut opts = Options::new(source, state.clone());
     opts.default_image = args.default_image;
-    opts.docker = Arc::new(Docker::new().with_network(args.network));
+    opts.docker = Arc::new(
+        Docker::new()
+            .with_network(args.network)
+            .with_dind_image(Some(args.dind_image)),
+    );
     opts.use_cache = !args.no_cache;
     opts.keep_workspaces = args.keep_workspaces;
     if let Some(n) = args.parallel {

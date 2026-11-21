@@ -23,6 +23,10 @@ pub const LOG_COMPLETE: &str = "kiln-log-complete";
 /// The media type of error responses (RFC 9457).
 pub const PROBLEM_JSON: &str = "application/problem+json";
 
+/// The runner capability `docker: true` jobs need: the runner starts a Docker
+/// daemon per job (`kiln runner --allow-docker`, ADR-0012).
+pub const CAPABILITY_DIND: &str = "dind";
+
 /// `GET /api/v1/server`: what the server is.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]

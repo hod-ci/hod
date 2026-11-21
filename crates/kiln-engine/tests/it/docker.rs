@@ -11,6 +11,8 @@ use kiln_executor::Docker;
 use kiln_pipeline::ir;
 
 const IMAGE: &str = "alpine:3.22";
+/// A small web server, for a port published inside a job's own daemon.
+const WEB: &str = "nginx:1.29-alpine";
 
 #[derive(Default)]
 struct Collect(Mutex<Vec<(String, String)>>);
@@ -146,4 +148,66 @@ jobs:
         "{}",
         noimage.reason
     );
+}
+
+/// Docker resources this test process created that are still there.
+fn leftovers() -> Vec<String> {
+    let own = format!("label=dev.kiln.pid={}", std::process::id());
+    let mut left = Vec::new();
+    for args in [
+        vec!["ps", "--all", "--quiet", "--filter", own.as_str()],
+        vec!["volume", "ls", "--quiet", "--filter", own.as_str()],
+        vec!["network", "ls", "--quiet", "--filter", own.as_str()],
+    ] {
+        let out = std::process::Command::new("docker")
+            .args(&args)
+            .output()
+            .unwrap();
+        let out = String::from_utf8_lossy(&out.stdout).into_owned();
+        left.extend(out.split_whitespace().map(|id| format!("{} {id}", args[0])));
+    }
+    left
+}
+
+#[test]
+fn docker_jobs_get_their_own_daemon() {
+    // What the job starts through its daemon sees the job's workspace and
+    // /tmp at the same paths, and publishes ports on the job's 127.0.0.1.
+    let pipeline = format!(
+        r#"
+version: 0
+on: [push]
+jobs:
+  a:
+    image: {IMAGE}
+    docker: true
+    steps:
+      - run: echo "$DOCKER_HOST" && docker run --rm {IMAGE} echo inner
+      - run: echo from-tmp > /tmp/x && docker run --rm -v /tmp:/t {IMAGE} cat /t/x
+      - run: |
+          docker run -d --name web -p 127.0.0.1::80 -v "$PWD/web:/usr/share/nginx/html:ro" {WEB}
+          port=$(docker port web 80 | head -1 | cut -d: -f2)
+          for i in $(seq 50); do wget -qO- "http://127.0.0.1:$port/page.txt" && exit 0; sleep 0.2; done
+          exit 1
+  plain:
+    image: {IMAGE}
+    steps:
+      - run: test -z "$DOCKER_HOST" && ! command -v docker && echo no docker
+"#
+    );
+    let Some((r, logs)) = run_in_docker("dind", &pipeline, false) else {
+        return;
+    };
+    assert!(r.success(), "{r:#?}\n{logs:#?}");
+    let a = lines(&logs, "a");
+    for want in ["tcp://127.0.0.1:2375", "inner", "from-tmp", "hello"] {
+        assert!(a.iter().any(|l| l == want), "{want:?} missing in {a:#?}");
+    }
+    assert!(
+        a.iter()
+            .any(|l| l.starts_with("starting Docker daemon (docker:")),
+        "{a:#?}"
+    );
+    assert_eq!(lines(&logs, "plain"), ["no docker"]);
+    assert_eq!(leftovers(), Vec::<String>::new());
 }

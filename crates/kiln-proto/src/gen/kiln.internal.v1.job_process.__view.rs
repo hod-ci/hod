@@ -420,6 +420,16 @@ pub struct JobStartView<'a> {
     ///
     /// Field 4: `network`
     pub network: &'a str,
+    /// Whether jobs may have `docker: true`: the runner was started with
+    /// --allow-docker.
+    ///
+    /// Field 5: `allow_docker`
+    pub allow_docker: bool,
+    /// Image of the Docker daemon `docker: true` jobs get. Empty for the
+    /// default.
+    ///
+    /// Field 6: `dind_image`
+    pub dind_image: &'a str,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for JobStartView<'a> {
@@ -494,6 +504,20 @@ impl<'a> ::buffa::MessageView<'a> for JobStartView<'a> {
                 )?;
                 view.network = ::buffa::types::borrow_str(&mut cur)?;
             }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.allow_docker = ::buffa::types::decode_bool(&mut cur)?;
+            }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.dind_image = ::buffa::types::borrow_str(&mut cur)?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
                 let span_len = before_tag.len() - cur.len();
@@ -528,6 +552,8 @@ impl<'a> ::buffa::MessageView<'a> for JobStartView<'a> {
             source_dir: self.source_dir.to_string(),
             work_dir: self.work_dir.to_string(),
             network: self.network.to_string(),
+            allow_docker: self.allow_docker,
+            dind_image: self.dind_image.to_string(),
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -556,6 +582,12 @@ impl<'a> ::buffa::ViewEncode<'a> for JobStartView<'a> {
         if !self.network.is_empty() {
             size += 1u64 + ::buffa::types::string_encoded_len(&self.network) as u64;
         }
+        if self.allow_docker {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
+        if !self.dind_image.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.dind_image) as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -583,6 +615,12 @@ impl<'a> ::buffa::ViewEncode<'a> for JobStartView<'a> {
         }
         if !self.network.is_empty() {
             ::buffa::types::put_string_field(4u32, &self.network, buf);
+        }
+        if self.allow_docker {
+            ::buffa::types::put_bool_field(5u32, self.allow_docker, buf);
+        }
+        if !self.dind_image.is_empty() {
+            ::buffa::types::put_string_field(6u32, &self.dind_image, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -618,6 +656,12 @@ impl<'__a> ::serde::Serialize for JobStartView<'__a> {
         }
         if !::buffa::json_helpers::skip_if::is_empty_str(self.network) {
             __map.serialize_entry("network", self.network)?;
+        }
+        if self.allow_docker {
+            __map.serialize_entry("allowDocker", &self.allow_docker)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.dind_image) {
+            __map.serialize_entry("dindImage", self.dind_image)?;
         }
         __map.end()
     }
@@ -742,6 +786,22 @@ impl JobStartOwnedView {
     #[must_use]
     pub fn network(&self) -> &'_ str {
         self.0.reborrow().network
+    }
+    /// Whether jobs may have `docker: true`: the runner was started with
+    /// --allow-docker.
+    ///
+    /// Field 5: `allow_docker`
+    #[must_use]
+    pub fn allow_docker(&self) -> bool {
+        self.0.reborrow().allow_docker
+    }
+    /// Image of the Docker daemon `docker: true` jobs get. Empty for the
+    /// default.
+    ///
+    /// Field 6: `dind_image`
+    #[must_use]
+    pub fn dind_image(&self) -> &'_ str {
+        self.0.reborrow().dind_image
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<JobStartView<'static>>>

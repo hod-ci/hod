@@ -45,6 +45,8 @@ pub struct JobPlan {
     pub reason: String,
     /// The rendered image, if set.
     pub image: String,
+    /// The job gets its own Docker daemon (`docker: true`).
+    pub docker: bool,
     /// Plans for the steps, if the job isn't skipped.
     pub steps: Vec<StepPlan>,
 }
@@ -109,6 +111,7 @@ pub fn plan(pipeline: &Pipeline, event: &ir::Event) -> Result<Plan, PlanError> {
             status: Status::Run,
             reason: String::new(),
             image: String::new(),
+            docker: job.docker,
             steps: Vec::new(),
         };
         for n in &job.needs {
@@ -361,6 +364,9 @@ impl fmt::Display for Plan {
             }
             if !j.image.is_empty() {
                 notes.push(format!("image {}", j.image));
+            }
+            if j.docker {
+                notes.push("docker".into());
             }
             if !j.reason.is_empty() {
                 notes.push(j.reason.clone());

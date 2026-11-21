@@ -103,8 +103,7 @@ pub async fn trigger(
                 name: j.name.clone(),
                 needs: j.needs.clone(),
                 runs_on: j.runs_on.clone(),
-                // No pipeline feature needs a runner capability yet.
-                capabilities: Vec::new(),
+                capabilities: job_capabilities(j),
             })
             .collect(),
     };
@@ -173,6 +172,15 @@ fn project_name(full_name: &str) -> String {
     } else {
         "project".into()
     }
+}
+
+/// The runner capabilities a job needs: `dind` for `docker: true`.
+pub(crate) fn job_capabilities(job: &ir::Job) -> Vec<String> {
+    let mut caps = Vec::new();
+    if job.docker {
+        caps.push(kiln_api::CAPABILITY_DIND.to_string());
+    }
+    caps
 }
 
 #[cfg(test)]

@@ -22,13 +22,13 @@ How `kiln runner` and `kiln-server` talk: registration, getting work, leases, ev
 - An admin creates a **registration token** for a pool. Pools and tokens belong to one org ([ADR-0011](../adr/0011-multi-org.md)), and pools are declared in the org config repo ([ADR-0003](../adr/0003-explicit-environments-and-runner-pools.md)). Until tokens can be created through the API (phase 7), the server's `KILN_RUNNER_TOKEN` is the one token, for the pool `default`.
 - `kiln runner --server URL --token TOKEN` calls `RegisterRunner` with:
   - its name, labels, OS and architecture;
-  - its version and **capabilities**, the features it supports (for example `docker`, `host`, `outputs-v1`);
+  - its version and **capabilities**, the features it supports: today `docker` (the Docker executor) and, with `--allow-docker`, `dind` (Docker daemons for `docker: true` jobs, [ADR-0012](../adr/0012-docker-in-jobs.md)); later `host`, `outputs-v1` and so on;
   - its number of job slots;
   - whether it is **ephemeral**.
 - The server returns a runner ID and a **runner credential** that expires (about 1 h). `Sync` hands out a fresh one before it expires, and a runner that can't renew registers again. Until phase 7, credentials last 30 days and aren't renewed; a runner whose credential is refused registers again. Job tokens aren't implemented yet either, so a runner that registers again loses the jobs it is running: they belong to its old runner ID, their `CompleteJob` fails, and the server retries them once their leases expire.
 - Every RPC except `RegisterRunner` sends a bearer token. `PushJobEvents`, `CompleteJob`, `LookupCache`, `CommitCache` and `PrepareUpload` also accept the job's **job token** (section 4), so a long job can finish even if the runner credential lapsed.
 - **Ephemeral runners** take one job and exit. The server deregisters them when that job ends. A **one-time registration token** can be created for one specific job. An autoscaler (or the Kubernetes executor, later) creates the token, starts a runner with it, and no long-lived token ever sits on the machine (GitHub's just-in-time runners). This is the default for untrusted pull requests and autoscaled pools.
-- **Capabilities, not version checks.** The server assigns a job only to a runner whose capabilities cover what the job needs. Old runners keep running the jobs they can. The server can still refuse a runner outright: `RegisterRunner` fails, or `Sync` answers `stop`.
+- **Capabilities, not version checks.** The server assigns a job only to a runner whose capabilities cover what the job needs. A job with `docker: true` needs `dind`; while no online runner offers it, the queued job's reason says so. Old runners keep running the jobs they can. The server can still refuse a runner outright: `RegisterRunner` fails, or `Sync` answers `stop`.
 
 ## 3. Getting work: `Sync`
 

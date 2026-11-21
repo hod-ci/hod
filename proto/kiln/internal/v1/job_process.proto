@@ -34,6 +34,12 @@ message JobStart {
   // as `host` where the default bridge network has no outside access. Empty
   // for Docker's default.
   string network = 4;
+  // Whether jobs may have `docker: true`: the runner was started with
+  // --allow-docker.
+  bool allow_docker = 5;
+  // Image of the Docker daemon `docker: true` jobs get. Empty for the
+  // default.
+  string dind_image = 6;
 }
 
 // StorageReply answers one StorageRequest.

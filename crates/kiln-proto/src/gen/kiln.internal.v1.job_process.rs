@@ -334,6 +334,28 @@ pub struct JobStart {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
     )]
     pub network: ::buffa::alloc::string::String,
+    /// Whether jobs may have `docker: true`: the runner was started with
+    /// --allow-docker.
+    ///
+    /// Field 5: `allow_docker`
+    #[serde(
+        rename = "allowDocker",
+        alias = "allow_docker",
+        with = "::buffa::json_helpers::proto_bool",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
+    )]
+    pub allow_docker: bool,
+    /// Image of the Docker daemon `docker: true` jobs get. Empty for the
+    /// default.
+    ///
+    /// Field 6: `dind_image`
+    #[serde(
+        rename = "dindImage",
+        alias = "dind_image",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub dind_image: ::buffa::alloc::string::String,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -345,6 +367,8 @@ impl ::core::fmt::Debug for JobStart {
             .field("source_dir", &self.source_dir)
             .field("work_dir", &self.work_dir)
             .field("network", &self.network)
+            .field("allow_docker", &self.allow_docker)
+            .field("dind_image", &self.dind_image)
             .finish()
     }
 }
@@ -392,6 +416,12 @@ impl ::buffa::Message for JobStart {
         if !self.network.is_empty() {
             size += 1u64 + ::buffa::types::string_encoded_len(&self.network) as u64;
         }
+        if self.allow_docker {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
+        if !self.dind_image.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.dind_image) as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -418,6 +448,12 @@ impl ::buffa::Message for JobStart {
         }
         if !self.network.is_empty() {
             ::buffa::types::put_string_field(4u32, &self.network, buf);
+        }
+        if self.allow_docker {
+            ::buffa::types::put_bool_field(5u32, self.allow_docker, buf);
+        }
+        if !self.dind_image.is_empty() {
+            ::buffa::types::put_string_field(6u32, &self.dind_image, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -464,6 +500,20 @@ impl ::buffa::Message for JobStart {
                 )?;
                 ::buffa::types::merge_string(&mut self.network, buf)?;
             }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.allow_docker = ::buffa::types::decode_bool(buf)?;
+            }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.dind_image, buf)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -476,6 +526,8 @@ impl ::buffa::Message for JobStart {
         self.source_dir.clear();
         self.work_dir.clear();
         self.network.clear();
+        self.allow_docker = false;
+        self.dind_image.clear();
         self.__buffa_unknown_fields.clear();
     }
 }

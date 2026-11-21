@@ -56,11 +56,16 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
 
+  # Docker and Postgres tests start containers: the job gets its own Docker
+  # daemon, and the tests fail instead of skipping without one.
   test:
     needs: [celcheck]
     image: rust:1.99
+    docker: true
     env:
       KILN_CELCHECK_WASM: target/celcheck.wasm
+      KILN_REQUIRE_DOCKER: "1"
+      KILN_REQUIRE_DB: "1"
     steps:
       - run: cargo test --workspace
         cache:

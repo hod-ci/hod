@@ -64,6 +64,16 @@ const ERROR_CASES: &[(&str, &str, &[&str])] = &[
         &[r#"5:5: job a: unknown key "need" (did you mean "needs"?)"#],
     ),
     (
+        "docker not a boolean",
+        "version: 0\non: [push]\njobs:\n  a:\n    docker: yes\n    steps: [{run: x}]\n",
+        &["5:13: job a: docker must be true or false"],
+    ),
+    (
+        "docker quoted",
+        "version: 0\non: [push]\njobs:\n  a:\n    docker: \"true\"\n    steps: [{run: x}]\n",
+        &["job a: docker must be true or false"],
+    ),
+    (
         "future key",
         "version: 0\non: [push]\njobs:\n  a:\n    matrix: {go: [1]}\n    steps: [{run: x}]\n",
         &[r#"job a: "matrix" is not supported in v0 yet"#],
@@ -248,4 +258,16 @@ fn templates_render() {
         .template(p.ir.jobs[0].image.as_option(), &p.context(&ev, &vars, None))
         .unwrap();
     assert_eq!((s.as_str(), known), ("img:abc-2", true));
+}
+
+#[test]
+fn docker_flag() {
+    let src = "version: 0\non: [push]\njobs:\n  a:\n    docker: true\n    steps: [{run: x}]\n  b:\n    docker: false\n    steps: [{run: x}]\n  c:\n    steps: [{run: x}]\n";
+    let p = compile_src(src).unwrap_or_else(|d| panic!("{d}"));
+    let flags: Vec<_> =
+        p.ir.jobs
+            .iter()
+            .map(|j| (j.name.as_str(), j.docker))
+            .collect();
+    assert_eq!(flags, [("a", true), ("b", false), ("c", false)]);
 }

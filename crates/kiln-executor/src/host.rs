@@ -42,6 +42,9 @@ impl Executor for Host {
     }
 
     fn start(&self, job: &JobSpec, _log: &mut dyn FnMut(&str)) -> Result<Box<dyn JobEnv>, Error> {
+        if job.docker {
+            return Err(Error("docker: true needs a container job".into()));
+        }
         Ok(Box::new(HostEnv {
             workspace: job.workspace.clone(),
             identity: format!("host:{}/{}", Host::os_label(), Host::arch_label()),
@@ -90,6 +93,7 @@ mod tests {
             image: String::new(),
             workspace: ws.clone(),
             git_dir: None,
+            docker: false,
         };
         let mut env = Host.start(&job, &mut |_| {}).unwrap();
         let mut lines = Vec::new();

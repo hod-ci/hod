@@ -5,7 +5,8 @@
 /// the engine, cache, UI and AI work only on this (ARCHITECTURE.md).
 ///
 /// v0 subset: push and pull request triggers, vars, jobs with needs, runs-on,
-/// image, env and if, and steps with run, env, if, dir, cache inputs and outputs.
+/// image, env, if and docker, and steps with run, env, if, dir, cache inputs and
+/// outputs.
 #[derive(Clone, Debug, Default)]
 pub struct PipelineView<'a> {
     /// Format version from the source file's top-level `version:` key.
@@ -2733,6 +2734,11 @@ pub struct JobView<'a> {
     pub location: ::buffa::MessageFieldView<
         super::super::__buffa::view::LocationView<'a>,
     >,
+    /// The job gets its own Docker daemon and the docker CLI (`docker: true`).
+    /// Only runners that allow it run such jobs (capability "dind").
+    ///
+    /// Field 9: `docker`
+    pub docker: bool,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for JobView<'a> {
@@ -2834,6 +2840,13 @@ impl<'a> ::buffa::MessageView<'a> for JobView<'a> {
                         );
                     }
                 }
+            }
+            9u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.docker = ::buffa::types::decode_bool(&mut cur)?;
             }
             2u32 => {
                 ::buffa::encoding::check_wire_type(
@@ -2989,6 +3002,7 @@ impl<'a> ::buffa::MessageView<'a> for JobView<'a> {
                 }
                 None => ::buffa::MessageField::none(),
             },
+            docker: self.docker,
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -3052,6 +3066,9 @@ impl<'a> ::buffa::ViewEncode<'a> for JobView<'a> {
             size
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
+        }
+        if self.docker {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
         }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
@@ -3131,6 +3148,9 @@ impl<'a> ::buffa::ViewEncode<'a> for JobView<'a> {
             );
             self.location.write_to(__cache, buf);
         }
+        if self.docker {
+            ::buffa::types::put_bool_field(9u32, self.docker, buf);
+        }
         self.__buffa_unknown_fields.write_to(buf);
     }
 }
@@ -3202,6 +3222,9 @@ impl<'__a> ::serde::Serialize for JobView<'__a> {
             if let ::core::option::Option::Some(__v) = self.location.as_option() {
                 __map.serialize_entry("location", __v)?;
             }
+        }
+        if self.docker {
+            __map.serialize_entry("docker", &self.docker)?;
         }
         __map.end()
     }
@@ -3356,6 +3379,14 @@ impl JobOwnedView {
         &self,
     ) -> &::buffa::MessageFieldView<super::super::__buffa::view::LocationView<'_>> {
         &self.0.reborrow().location
+    }
+    /// The job gets its own Docker daemon and the docker CLI (`docker: true`).
+    /// Only runners that allow it run such jobs (capability "dind").
+    ///
+    /// Field 9: `docker`
+    #[must_use]
+    pub fn docker(&self) -> bool {
+        self.0.reborrow().docker
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<JobView<'static>>> for JobOwnedView {

@@ -5,7 +5,8 @@
 /// the engine, cache, UI and AI work only on this (ARCHITECTURE.md).
 ///
 /// v0 subset: push and pull request triggers, vars, jobs with needs, runs-on,
-/// image, env and if, and steps with run, env, if, dir, cache inputs and outputs.
+/// image, env, if and docker, and steps with run, env, if, dir, cache inputs and
+/// outputs.
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
@@ -1622,6 +1623,16 @@ pub struct Job {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub location: ::buffa::MessageField<Location, ::buffa::Inline<Location>>,
+    /// The job gets its own Docker daemon and the docker CLI (`docker: true`).
+    /// Only runners that allow it run such jobs (capability "dind").
+    ///
+    /// Field 9: `docker`
+    #[serde(
+        rename = "docker",
+        with = "::buffa::json_helpers::proto_bool",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
+    )]
+    pub docker: bool,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -1637,6 +1648,7 @@ impl ::core::fmt::Debug for Job {
             .field("env", &self.env)
             .field("steps", &self.steps)
             .field("location", &self.location)
+            .field("docker", &self.docker)
             .finish()
     }
 }
@@ -1714,6 +1726,9 @@ impl ::buffa::Message for Job {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if self.docker {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -1769,6 +1784,9 @@ impl ::buffa::Message for Job {
                 buf,
             );
             self.location.write_to(__cache, buf);
+        }
+        if self.docker {
+            ::buffa::types::put_bool_field(9u32, self.docker, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -1868,6 +1886,13 @@ impl ::buffa::Message for Job {
                     ctx,
                 )?;
             }
+            9u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.docker = ::buffa::types::decode_bool(buf)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -1884,6 +1909,7 @@ impl ::buffa::Message for Job {
         self.env.clear();
         self.steps.clear();
         self.location = ::buffa::MessageField::none();
+        self.docker = false;
         self.__buffa_unknown_fields.clear();
     }
 }

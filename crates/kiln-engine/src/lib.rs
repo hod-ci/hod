@@ -267,6 +267,7 @@ struct JobWork {
     needs: Vec<String>,
     executor: Arc<dyn Executor>,
     image: String,
+    docker: bool,
     env: Vec<(String, String)>,
     steps: Vec<StepWork>,
 }
@@ -601,6 +602,12 @@ fn prepare(
         .map_err(|e| (ReasonCode::Setup, e))?;
     let (executor, image) = match placement {
         Placement::Docker(image) => (ctx.opts.docker.clone(), image),
+        Placement::Host if job.docker => {
+            return Err((
+                ReasonCode::Setup,
+                "docker: true needs a container job, and this one runs on the host".into(),
+            ));
+        }
         Placement::Host => (ctx.opts.host.clone(), String::new()),
     };
     let workspace_var = if executor.name() == "docker" {
@@ -630,6 +637,9 @@ fn prepare(
             ("GIT_CONFIG_KEY_0".into(), "safe.directory".into()),
             ("GIT_CONFIG_VALUE_0".into(), "*".into()),
         ]);
+        if job.docker {
+            env.push(("DOCKER_HOST".into(), kiln_executor::DOCKER_HOST.into()));
+        }
     }
     env.extend(
         render_env(pipeline, &job.env, &context)
@@ -670,6 +680,7 @@ fn prepare(
         needs: job.needs.clone(),
         executor,
         image,
+        docker: job.docker,
         env,
         steps,
     })
@@ -785,6 +796,7 @@ fn execute(work: &JobWork, ctx: &RunCtx, log: Log<'_>) -> Result<Executed, Strin
         image: work.image.clone(),
         workspace: workspace.clone(),
         git_dir: ctx.opts.source.git_dir.clone(),
+        docker: work.docker,
     };
     let mut setup_log = fs::File::create(logs.join("00-setup.log")).ok();
     let mut env = work

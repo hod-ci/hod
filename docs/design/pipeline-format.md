@@ -171,7 +171,7 @@ GitHub's `setup-*` actions do much more than install a binary: they cache depend
 | Secrets and OIDC identity, granted per step | `secrets:`, `identity: true` |
 | Test results and static-analysis reports | `reports:` (JUnit, `go test -json`, SARIF) |
 | Annotations in the UI and on the forge PR | from `reports:` and `annotate:` |
-| Docker daemon for the job | `docker: true` |
+| Docker daemon for the job | `docker: true` (a daemon per job, [ADR-0012](../adr/0012-docker-in-jobs.md)) |
 | Image and executor | `image:`, `runs-on` (section 5) |
 | Interfaces for components | job environment, cache, post steps (section 10) |
 

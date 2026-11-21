@@ -199,6 +199,8 @@ impl Task {
                     source_dir: src.to_string_lossy().into_owned(),
                     work_dir: work.to_string_lossy().into_owned(),
                     network: self.shared.network.clone(),
+                    allow_docker: self.shared.allow_docker,
+                    dind_image: self.shared.dind_image.clone(),
                     ..Default::default()
                 }
                 .into(),

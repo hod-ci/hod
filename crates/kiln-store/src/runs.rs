@@ -31,9 +31,9 @@ pub struct NewJob {
     pub needs: Vec<String>,
     /// Runner labels it needs.
     pub runs_on: Vec<String>,
-    /// Runner capabilities it needs. Nothing sets them yet: every job is
-    /// created with none. They are there for matching jobs to runners by
-    /// capability rather than by version (runner-protocol.md, section 2).
+    /// Runner capabilities it needs, such as `dind` for `docker: true`. Jobs
+    /// match runners by capability rather than by version (runner-protocol.md,
+    /// section 2).
     pub capabilities: Vec<String>,
 }
 
@@ -100,9 +100,9 @@ pub struct Job {
     pub needs: Vec<String>,
     /// Runner labels it needs.
     pub runs_on: Vec<String>,
-    /// Runner capabilities it needs. Nothing sets them yet: every job is
-    /// created with none. They are there for matching jobs to runners by
-    /// capability rather than by version (runner-protocol.md, section 2).
+    /// Runner capabilities it needs, such as `dind` for `docker: true`. Jobs
+    /// match runners by capability rather than by version (runner-protocol.md,
+    /// section 2).
     pub capabilities: Vec<String>,
     /// Status (server-state.md, section 3).
     pub status: JobStatus,

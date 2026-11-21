@@ -50,11 +50,16 @@ struct Runner {
 
 impl Runner {
     async fn register(s: &TestServer, labels: &[&str]) -> Runner {
+        Runner::register_with(s, labels, &["docker"]).await
+    }
+
+    async fn register_with(s: &TestServer, labels: &[&str], capabilities: &[&str]) -> Runner {
         let r = client(s, None)
             .register_runner(ir::RegisterRunnerRequest {
                 registration_token: TEST_RUNNER_TOKEN.into(),
                 name: "fake".into(),
                 labels: labels.iter().map(|l| l.to_string()).collect(),
+                capabilities: capabilities.iter().map(|c| c.to_string()).collect(),
                 slots: 1,
                 ..Default::default()
             })
@@ -670,4 +675,32 @@ async fn a_job_whose_assignment_fails_ends_and_others_still_go_out() {
         "{}",
         build.reason
     );
+}
+
+#[tokio::test]
+async fn docker_jobs_go_only_to_runners_that_allow_docker() {
+    let Some(s) = TestServer::start().await else {
+        return;
+    };
+    let pipeline = "version: 0\non: [push]\njobs:\n  dind:\n    docker: true\n    steps: [{run: x}]\n  plain:\n    steps: [{run: x}]\n";
+    let repo = GitRepo::new("runners-dind", &[(".kiln/pipeline.yaml", pipeline)]);
+    let f = Fixture {
+        s,
+        repo,
+        http: reqwest::Client::new(),
+    };
+    let run = f.trigger().await;
+
+    // A runner without the dind capability gets only the plain job, and the
+    // docker job says why it waits.
+    let plain = Runner::register_with(&f.s, &["linux"], &["docker"]).await;
+    let a = plain.take().await;
+    assert_eq!(a.job_name, "plain");
+    assert!(assigned(&plain.sync(&[(&a.job_id, &a.lease_id)], 1).await).is_empty());
+    let dind = f.job(&run, "dind").await;
+    assert_eq!(dind.status, JobStatus::Queued);
+    assert_eq!(dind.reason, "no online runner offers capability dind");
+
+    let docker = Runner::register_with(&f.s, &["linux"], &["docker", "dind"]).await;
+    assert_eq!(docker.take().await.job_name, "dind");
 }

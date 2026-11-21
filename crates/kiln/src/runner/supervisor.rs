@@ -59,6 +59,13 @@ pub(crate) struct RunnerArgs {
     /// Docker network for job containers, such as host
     #[arg(long, env = "KILN_DOCKER_NETWORK")]
     network: Option<String>,
+    /// Run jobs with `docker: true`: each gets a Docker daemon of its own in a
+    /// privileged container. Only for runners that run trusted pipelines
+    #[arg(long, env = "KILN_RUNNER_ALLOW_DOCKER")]
+    allow_docker: bool,
+    /// Image of the Docker daemon `docker: true` jobs get
+    #[arg(long, value_name = "IMAGE", default_value = kiln_executor::DIND_IMAGE)]
+    dind_image: String,
     /// Image for jobs without image: [default: the engine's, debian:12-slim]
     #[arg(long, value_name = "IMAGE")]
     default_image: Option<String>,
@@ -78,6 +85,8 @@ pub(crate) struct Shared {
     pub(crate) http: reqwest::Client,
     pub(crate) work_dir: PathBuf,
     pub(crate) network: String,
+    pub(crate) allow_docker: bool,
+    pub(crate) dind_image: String,
     pub(crate) default_image: String,
     pub(crate) git_protocols: Vec<String>,
     /// This binary, to start `kiln runner job`.
@@ -177,7 +186,7 @@ async fn register(
         arch: arch().into(),
         version: crate::VERSION.into(),
         slots: args.slots.max(1),
-        capabilities: vec!["docker".into()],
+        capabilities: capabilities(args.allow_docker),
         ..Default::default()
     };
     let anon = client(server, None)?;
@@ -217,10 +226,15 @@ async fn supervise(args: RunnerArgs, server: String, token: String) -> Result<Ex
     std::fs::create_dir_all(&work_dir).map_err(|e| format!("{}: {e}", work_dir.display()))?;
     let (mut runner_id, client) = register(&args, &server, &token, &labels).await?;
     eprintln!(
-        "kiln runner: registered with {server} as {runner_id} (labels {}, {} slot{})",
+        "kiln runner: registered with {server} as {runner_id} (labels {}, {} slot{}{})",
         labels.join(","),
         args.slots,
-        if args.slots == 1 { "" } else { "s" }
+        if args.slots == 1 { "" } else { "s" },
+        if args.allow_docker {
+            ", docker: true jobs allowed"
+        } else {
+            ""
+        }
     );
     let shared = Arc::new(Shared {
         client: RwLock::new(Arc::new(client)),
@@ -229,6 +243,8 @@ async fn supervise(args: RunnerArgs, server: String, token: String) -> Result<Ex
             .build()?,
         work_dir,
         network: args.network.clone().unwrap_or_default(),
+        allow_docker: args.allow_docker,
+        dind_image: args.dind_image.clone(),
         default_image: args.default_image.clone().unwrap_or_default(),
         git_protocols: args.git_protocols.clone(),
         exe: std::env::current_exe()?,
@@ -434,6 +450,16 @@ fn stop(stops: &mut u32, jobs: &HashMap<String, Running>) {
     } else if *stops == 1 {
         eprintln!("kiln runner: stopping");
     }
+}
+
+/// What this runner offers jobs: the Docker executor, and Docker daemons for
+/// `docker: true` jobs (`dind`) when allowed.
+fn capabilities(allow_docker: bool) -> Vec<String> {
+    let mut caps = vec!["docker".to_string()];
+    if allow_docker {
+        caps.push(kiln_api::CAPABILITY_DIND.to_string());
+    }
+    caps
 }
 
 #[cfg(test)]

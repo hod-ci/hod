@@ -67,11 +67,16 @@ struct Runner {
 
 impl Runner {
     fn start(s: &TestServer, name: &str) -> Runner {
+        Runner::start_with(s, name, &[])
+    }
+
+    fn start_with(s: &TestServer, name: &str, args: &[&str]) -> Runner {
         let work = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("runner-{name}"));
         let _ = std::fs::remove_dir_all(&work);
         let mut c = Command::new(env!("CARGO_BIN_EXE_kiln"));
         c.args(["runner", "--server", &s.url, "--name", name, "--work-dir"])
             .arg(&work)
+            .args(args)
             .env("KILN_RUNNER_TOKEN", TEST_RUNNER_TOKEN)
             .env("KILN_GIT_PROTOCOLS", "file")
             .stdout(Stdio::null())
@@ -390,4 +395,22 @@ async fn a_failed_checkout_is_an_error() {
         (Some(JobResult::Error), Some(ReasonCode::Checkout))
     );
     assert_eq!(slow.attempt, 1, "a runner's error isn't retried");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_docker_job_runs_on_a_runner_that_allows_docker() {
+    let pipeline = "version: 0\non: [push]\njobs:\n  dind:\n    image: alpine:3.22\n    docker: true\n    steps:\n      - run: docker run --rm alpine:3.22 echo from the job daemon\n";
+    let Some((s, repo)) = setup("e2e-dind", pipeline).await else {
+        return;
+    };
+    let _plain = Runner::start(&s, "e2e-dind-plain");
+    let _docker = Runner::start_with(&s, "e2e-dind", &["--allow-docker"]);
+    let run = trigger(&s, &repo).await;
+    let name = format!("{}#{}", run.project, run.number);
+
+    let out = kiln(&s, &["logs", &name, "-f"]).await;
+    let log = text(&out);
+    assert!(out.status.success(), "{log}");
+    assert!(log.contains("dind | from the job daemon"), "{log}");
+    assert!(log.contains("dind | starting Docker daemon"), "{log}");
 }

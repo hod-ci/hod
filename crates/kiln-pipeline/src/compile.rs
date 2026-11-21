@@ -8,6 +8,7 @@ use kiln_proto::kiln::v1 as ir;
 
 use crate::diag::{Diagnostics, Pos};
 use crate::yaml::{self, Kind, Node};
+use yaml_rust2::scanner::TScalarStyle;
 
 // Keys accepted in v0, and keys from the design (docs/design/) that v0 rejects
 // with "not supported in v0 yet" instead of "unknown key".
@@ -15,12 +16,11 @@ const TOP_KEYS: &[&str] = &["version", "on", "vars", "jobs"];
 const TOP_FUTURE: &[&str] = &["inputs", "registries"];
 const TRIGGER_KEYS: &[&str] = &["push", "pull_request"];
 const TRIGGER_FUTURE: &[&str] = &["schedule", "manual", "api"];
-const JOB_KEYS: &[&str] = &["needs", "runs-on", "image", "if", "env", "steps"];
+const JOB_KEYS: &[&str] = &["needs", "runs-on", "image", "if", "env", "docker", "steps"];
 const JOB_FUTURE: &[&str] = &[
     "matrix",
     "services",
     "cache",
-    "docker",
     "environment",
     "secrets",
     "identity",
@@ -231,6 +231,27 @@ impl Compiler<'_> {
                 .add(n.pos, format!("{what}: YAML aliases are not supported")),
             _ => self.diags.add(n.pos, format!("{what} must be a string")),
         }
+        None
+    }
+
+    /// A plain `true` or `false`. Quoted strings and YAML 1.1 spellings
+    /// (`yes`, `on`) are rejected rather than guessed at.
+    fn boolean(&mut self, n: &Node, what: &str) -> Option<bool> {
+        if let Kind::Scalar(s) = &n.kind
+            && s.style == TScalarStyle::Plain
+        {
+            match s.value.as_str() {
+                "true" => return Some(true),
+                "false" => return Some(false),
+                _ => {}
+            }
+        }
+        if !matches!(n.kind, Kind::Alias) && !n.is_null() {
+            self.diags
+                .add(n.pos, format!("{what} must be true or false"));
+            return None;
+        }
+        self.scalar(n, what);
         None
     }
 
@@ -461,6 +482,11 @@ impl Compiler<'_> {
                     }
                 }
                 "env" => j.env = self.env(&f.value, &format!("{what}: env"), scope),
+                "docker" => {
+                    j.docker = self
+                        .boolean(&f.value, &format!("{what}: docker"))
+                        .unwrap_or_default()
+                }
                 "steps" => {
                     have_steps = true;
                     match &f.value.kind {

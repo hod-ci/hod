@@ -47,7 +47,10 @@ services:
     depends_on:
       - kiln-server
     entrypoint: ["kiln", "runner"]
-    command: ["--server", "http://kiln-server:8080", "--work-dir", "/var/lib/kiln-runner"]
+    # --allow-docker: jobs with `docker: true` get a Docker daemon of their
+    # own, in a privileged container (ADR-0012). Remove it if this runner
+    # runs pipelines you don't trust.
+    command: ["--server", "http://kiln-server:8080", "--work-dir", "/var/lib/kiln-runner", "--allow-docker"]
     # The runner starts job containers on this machine's Docker, through its
     # socket. Access to the socket is root on the host anyway.
     user: root

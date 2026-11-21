@@ -6,7 +6,8 @@ package kiln.v1;
 // the engine, cache, UI and AI work only on this (ARCHITECTURE.md).
 //
 // v0 subset: push and pull request triggers, vars, jobs with needs, runs-on,
-// image, env and if, and steps with run, env, if, dir, cache inputs and outputs.
+// image, env, if and docker, and steps with run, env, if, dir, cache inputs and
+// outputs.
 message Pipeline {
   // Format version from the source file's top-level `version:` key.
   uint32 version = 1;
@@ -99,6 +100,9 @@ message Job {
   repeated Step steps = 7;
   // Where the job is defined.
   Location location = 8;
+  // The job gets its own Docker daemon and the docker CLI (`docker: true`).
+  // Only runners that allow it run such jobs (capability "dind").
+  bool docker = 9;
 }
 
 // Step is one command in a job.

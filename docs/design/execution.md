@@ -46,7 +46,7 @@ Each step's script runs with `bash -eo pipefail` if the environment has bash, el
 
 Environment, in increasing precedence:
 
-1. Kiln's variables: `CI=true`, `KILN=true`, `KILN_RUN_ID`, `KILN_RUN_ATTEMPT`, `KILN_JOB`, `KILN_EVENT`, `KILN_REF`, `KILN_SHA`, `KILN_WORKSPACE`. `KILN_RUN_ATTEMPT` is the run's attempt, from 1: rerunning a run's failed jobs on the server starts its next attempt (server-state.md). It is always 1 for `kiln run`.
+1. Kiln's variables: `CI=true`, `KILN=true`, `KILN_RUN_ID`, `KILN_RUN_ATTEMPT`, `KILN_JOB`, `KILN_EVENT`, `KILN_REF`, `KILN_SHA`, `KILN_WORKSPACE`, and `DOCKER_HOST` for `docker: true` jobs. `KILN_RUN_ATTEMPT` is the run's attempt, from 1: rerunning a run's failed jobs on the server starts its next attempt (server-state.md). It is always 1 for `kiln run`.
 2. The job's `env:`.
 3. The step's `env:`.
 
@@ -62,6 +62,17 @@ Expressions in `env:`, `image:` and `if:` are evaluated when the job starts, wit
 | no `image:` otherwise | a container from the default image (`--default-image`, `debian:12-slim`) |
 
 The **Docker executor** starts one container per job (`docker run`, kept alive with a sleep loop) and runs each step with `docker exec`, so state such as installed packages carries over between a job's steps but never between jobs. Images are pulled when missing. Containers are labelled `dev.kiln.job=true` and removed when the job ends. It uses the `docker` CLI rather than the Engine API, so Docker contexts, rootless Docker and `DOCKER_HOST` work exactly as they do for the user. The server's runners can switch to the Engine API (`bollard`) behind the same `Executor` trait.
+
+**`docker: true`** gives a container job a Docker daemon of its own and the `docker` CLI ([ADR-0012](../adr/0012-docker-in-jobs.md)):
+- the daemon runs in a privileged `docker:dind` sidecar, `<container>-dind` (`--dind-image`, default `docker:29.9.2-dind`), started before the first step; the setup log says `starting Docker daemon (…)`, and a daemon that doesn't answer within 60 s is a `setup` error;
+- the job container shares the sidecar's network namespace and reaches the daemon at `DOCKER_HOST=tcp://127.0.0.1:2375`. Ports published on `127.0.0.1` by the job's containers are reachable from its steps, and nothing outside the job can reach the daemon;
+- `/workspace` and `/tmp` are the same in the job container and the sidecar (one volume for `/tmp`), so `docker run -v "$PWD:/src"` and bind mounts of temp directories work;
+- the sidecar is never on the host's network: with `--network host` or no network, the job gets a Docker network of its own;
+- the CLI is copied out of the dind image once into a volume and mounted at `/usr/local/bin/docker`. Docker Compose isn't included;
+- the daemon starts empty, so every image a job uses is pulled on each run;
+- when the job ends, or is cancelled, the sidecar, its storage, the `/tmp` volume and the job's network are removed with the container. All of them carry the `dev.kiln.job=true` label.
+
+The step cache key includes the daemon's image. On a server, only runners started with `--allow-docker` run such jobs (runner-protocol.md, capability `dind`). A host job with `docker: true` is a `setup` error.
 
 The **host executor** runs steps with the user's shell in the job's workspace directory. It provides no isolation beyond the separate directory and exists for macOS and Windows jobs, which have no container images.
 
@@ -104,7 +115,7 @@ Run events (job started, step started, log line, step finished, job finished) go
 
 ## 8. Cancellation
 
-The first Ctrl-C (or SIGTERM) cancels: running steps receive the interrupt, no new steps or jobs start, unfinished jobs end as `cancelled`, and containers are removed. A second Ctrl-C exits immediately and may leave containers behind; remove them with `docker rm -f $(docker ps -aq --filter label=dev.kiln.job=true)`.
+The first Ctrl-C (or SIGTERM) cancels: running steps receive the interrupt, no new steps or jobs start, unfinished jobs end as `cancelled`, and containers are removed. A second Ctrl-C exits immediately and may leave containers behind; remove them with `docker rm -fv $(docker ps -aq --filter label=dev.kiln.job=true)`, then `docker volume rm` and `docker network rm` the leftovers with the same label.
 
 ## 9. One job at a time: the runner
 
@@ -121,8 +132,9 @@ On a runner, each job runs in its own process, `kiln runner job`:
 
 ## 10. Not yet
 
-- `checkout: false`, services, `docker: true`, timeouts, retries and `post:` steps.
+- `checkout: false`, services, timeouts, retries and `post:` steps.
 - Step outputs from cached steps of earlier jobs being reused across machines (needs the server's cache index).
 - Resource limits on containers.
+- Images for `docker: true` jobs kept between runs: each job's daemon pulls what it uses.
 - Dependency caches kept between runs (Cargo registry, Go module cache): steps without a step-cache hit download their dependencies every run. Kiln's own pipeline spends most of `protos`, `lint` and `build` on this.
 - Secrets.

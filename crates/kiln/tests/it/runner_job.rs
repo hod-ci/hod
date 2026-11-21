@@ -38,6 +38,11 @@ jobs:
     image: alpine:3.22
     steps:
       - run: echo started && sleep 60
+  slow-dind:
+    image: alpine:3.22
+    docker: true
+    steps:
+      - run: docker run -d alpine:3.22 sleep 600 && echo started && sleep 60
 "#;
 
 fn write_frame(w: &mut impl Write, m: &impl Message) {
@@ -99,8 +104,13 @@ impl Fixture {
         self.dir.join("storage")
     }
 
-    /// Starts `kiln runner job` for `job`, whose needs all succeeded.
+    /// Starts `kiln runner job` for `job`, whose needs all succeeded, on a
+    /// runner that allows `docker: true`.
     fn start(&self, job: &str, needs: &[&str], n: usize) -> Supervisor {
+        self.start_with(job, needs, n, true)
+    }
+
+    fn start_with(&self, job: &str, needs: &[&str], n: usize, allow_docker: bool) -> Supervisor {
         let mut child = Command::new(env!("CARGO_BIN_EXE_kiln"))
             .args(["runner", "job"])
             .stdin(Stdio::piped())
@@ -143,6 +153,7 @@ impl Fixture {
                         .join(format!("work-{job}-{n}"))
                         .to_string_lossy()
                         .into_owned(),
+                    allow_docker,
                     ..Default::default()
                 }
                 .into(),
@@ -357,10 +368,33 @@ fn gets_needed_outputs_and_uses_the_step_cache() {
 
 #[test]
 fn sigterm_cancels_the_job_and_removes_its_containers() {
-    let Some(f) = Fixture::new("cancel") else {
+    cancel_removes_everything("cancel", "slow");
+}
+
+#[test]
+fn sigterm_cancels_a_docker_job_and_removes_its_daemon() {
+    // The sidecar, the containers it started, the job's /tmp volume and its
+    // network all go.
+    cancel_removes_everything("cancel-dind", "slow-dind");
+}
+
+#[test]
+fn docker_jobs_fail_on_runners_that_dont_allow_them() {
+    let Some(f) = Fixture::new("dind-refused") else {
         return;
     };
-    let mut s = f.start("slow", &[], 1);
+    let done = f.start_with("slow-dind", &[], 1, false).finish();
+    // The job process reports the code; the server derives `error` from it.
+    assert_eq!(done.result, "failure", "{}", done.reason);
+    assert_eq!(done.reason_code, "setup");
+    assert!(done.reason.contains("--allow-docker"), "{}", done.reason);
+}
+
+fn cancel_removes_everything(name: &str, job: &str) {
+    let Some(f) = Fixture::new(name) else {
+        return;
+    };
+    let mut s = f.start(job, &[], 1);
     let started = s.serve_until(|e| {
         matches!(&e.event, Some(ir::__buffa::oneof::job_event::Event::Log(c))
             if String::from_utf8_lossy(&c.data).contains("started"))
@@ -383,14 +417,21 @@ fn sigterm_cancels_the_job_and_removes_its_containers() {
     assert_eq!(done.reason_code, "cancelled");
     use ir::StepOutcome as O;
     assert_eq!(s.outcomes(), [(0, O::STEP_OUTCOME_CANCELLED)]);
-    let left = Command::new("docker")
-        .args([
-            "ps",
-            "-aq",
-            "--filter",
-            &format!("label=dev.kiln.pid={pid}"),
-        ])
-        .output()
-        .unwrap();
-    assert!(left.stdout.is_empty(), "containers left behind");
+    let own = format!("label=dev.kiln.pid={pid}");
+    for kind in ["container", "volume", "network"] {
+        let left = Command::new("docker")
+            .args([kind, "ls", "--quiet", "--filter", &own])
+            .args(if kind == "container" {
+                &["--all"][..]
+            } else {
+                &[][..]
+            })
+            .output()
+            .unwrap();
+        assert!(
+            left.stdout.is_empty(),
+            "{kind}s left behind: {}",
+            String::from_utf8_lossy(&left.stdout)
+        );
+    }
 }

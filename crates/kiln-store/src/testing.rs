@@ -119,6 +119,18 @@ fn container_url() -> Option<String> {
             let _ = docker(&args);
         }
     }
+    // When another test process won the race to create it, the container
+    // may not be running yet: its `docker run` can still be pulling the
+    // image, which takes a while in a job's fresh Docker daemon.
+    let start = Instant::now();
+    while docker(&["inspect", "--format", "{{.State.Running}}", CONTAINER]).as_deref()
+        != Some("true")
+    {
+        if start.elapsed() > Duration::from_secs(300) {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
     if host_network {
         return Some(format!(
             "postgres://postgres:{PASSWORD}@127.0.0.1:{HOST_PORT}/postgres"
