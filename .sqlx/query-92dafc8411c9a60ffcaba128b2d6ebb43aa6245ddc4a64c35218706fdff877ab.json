@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT status, result, attempt, event, pipeline_ir, cancelled_at FROM runs\n               WHERE org_id = $1 AND id = $2 FOR UPDATE",
+  "query": "SELECT status, result, attempt, event, pipeline_ir, cancelled_at, started_at FROM runs\n               WHERE org_id = $1 AND id = $2 FOR UPDATE",
   "describe": {
     "columns": [
       {
@@ -68,6 +68,17 @@
             "name": "cancelled_at"
           }
         }
+      },
+      {
+        "ordinal": 6,
+        "name": "started_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "started_at"
+          }
+        }
       }
     ],
     "parameters": {
@@ -82,8 +93,9 @@
       false,
       false,
       false,
+      true,
       true
     ]
   },
-  "hash": "02676a0388786cf48308bbca0c8363c211723cb8aec724e9a05244cc6fb0c528"
+  "hash": "92dafc8411c9a60ffcaba128b2d6ebb43aa6245ddc4a64c35218706fdff877ab"
 }

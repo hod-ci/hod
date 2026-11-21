@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, run_id, status, lease_seq FROM jobs\n               WHERE org_id = $1 AND runner_id = $2\n                 AND status IN ('assigned', 'running', 'canceling')",
+  "query": "SELECT id, run_id, status, lease_seq, attempt FROM jobs\n               WHERE org_id = $1 AND runner_id = $2\n                 AND status IN ('assigned', 'running', 'canceling')",
   "describe": {
     "columns": [
       {
@@ -46,6 +46,17 @@
             "name": "lease_seq"
           }
         }
+      },
+      {
+        "ordinal": 4,
+        "name": "attempt",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "attempt"
+          }
+        }
       }
     ],
     "parameters": {
@@ -58,8 +69,9 @@
       false,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "d840290651d2eca1c4eba9d173d51c30de4c3a74694dbac0e69e7a47b77f208b"
+  "hash": "66405b464fe2cb78fb8553bb6af3ba18ad155254174b7c086217a747466e1fd6"
 }

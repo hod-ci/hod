@@ -104,20 +104,24 @@ CREATE TABLE job_attempts (
     finished_at  timestamptz,
     result       text CHECK (result IN (
                      'success', 'failure', 'error', 'cancelled', 'skipped', 'timed_out')),
-    reason_code  text,
+    reason_code  text CHECK (reason_code IN (
+                     'script', 'missing_output', 'expression', 'setup', 'checkout',
+                     'runner_error', 'runner_lost', 'no_runner', 'condition', 'dependency',
+                     'cancelled')),
     reason       text NOT NULL DEFAULT '',
     PRIMARY KEY (org_id, job_id, attempt),
     FOREIGN KEY (org_id, job_id) REFERENCES jobs (org_id, id),
     FOREIGN KEY (org_id, runner_id) REFERENCES runners (org_id, id)
 );
 
--- Old jobs' latest attempts; earlier ones weren't recorded.
+-- Old jobs' latest attempts; earlier ones weren't recorded. A job back in
+-- the queue has no attempt in progress, so it gets none.
 INSERT INTO job_attempts (org_id, job_id, attempt, run_attempt, runner_id, lease_seq,
                           assigned_at, started_at, finished_at, result, reason_code, reason)
 SELECT org_id, id, attempt, 1, runner_id, lease_seq,
        coalesce(started_at, queued_at, now()), started_at, finished_at,
        result, reason_code, CASE WHEN status = 'ended' THEN reason ELSE '' END
-FROM jobs WHERE attempt > 0;
+FROM jobs WHERE attempt > 0 AND status IN ('assigned', 'running', 'canceling', 'ended');
 
 -- Runners not seen for a while are marked gone by the lease watcher.
 CREATE INDEX runners_seen ON runners (last_seen_at) WHERE status <> 'gone';

@@ -242,9 +242,19 @@ impl Fixture {
 
     /// A job's log from `offset`: bytes, next offset, complete.
     async fn log(&self, run: &Run, job: &str, offset: u64) -> (String, u64, bool) {
+        self.log_query(run, job, &format!("offset={offset}")).await
+    }
+
+    /// One attempt of a job's log: bytes, next offset, complete.
+    async fn attempt_log(&self, run: &Run, job: &str, attempt: u32) -> (String, u64, bool) {
+        self.log_query(run, job, &format!("attempt={attempt}"))
+            .await
+    }
+
+    async fn log_query(&self, run: &Run, job: &str, query: &str) -> (String, u64, bool) {
         let r = self
             .get(&format!(
-                "/api/v1/orgs/acme/projects/{}/runs/{}/jobs/{job}/log?offset={offset}",
+                "/api/v1/orgs/acme/projects/{}/runs/{}/jobs/{job}/log?{query}",
                 run.project, run.number
             ))
             .await;
@@ -541,6 +551,8 @@ async fn lost_replies_and_expired_leases_requeue_jobs() {
             (first.job_id.as_str(), n)
         );
         other.sync(&[(&next.job_id, &next.lease_id)], 0).await;
+        let line = format!("attempt {n}\n");
+        other.push(&next, vec![log(1, 0, 0, &line)]).await.unwrap();
     }
 
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -561,6 +573,16 @@ async fn lost_replies_and_expired_leases_requeue_jobs() {
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
     assert_eq!(f.job(&run, "build").await.attempts.len(), 4);
+    // The lost attempts' logs were kept: the one that was requeued, and the
+    // last one, which ended the job.
+    assert_eq!(
+        f.attempt_log(&run, "build", 3).await,
+        ("attempt 3\n".into(), 10, true)
+    );
+    assert_eq!(
+        f.attempt_log(&run, "build", 4).await,
+        ("attempt 4\n".into(), 10, true)
+    );
 }
 
 #[tokio::test]
@@ -615,4 +637,37 @@ async fn outputs_must_be_the_jobs_own_uploads() {
     let got = f.http.get(&blob.url).send().await.unwrap();
     assert_eq!(got.text().await.unwrap(), "hello");
     let _ = run;
+}
+
+#[tokio::test]
+async fn a_job_whose_assignment_fails_ends_and_others_still_go_out() {
+    let Some(f) = Fixture::new("runners-broken").await else {
+        return;
+    };
+    let broken = f.trigger().await;
+    let fine = f.trigger().await;
+    // The older run's snapshot can't be read, so its job's assignment
+    // can't be built.
+    sqlx::query("UPDATE runs SET pipeline_ir = '\\xffff'::bytea WHERE id = $1::uuid")
+        .bind(&broken.id)
+        .execute(f.s.app.store.pool())
+        .await
+        .unwrap();
+    let r = Runner::register(&f.s, &["linux"]).await;
+    let reply = r.sync(&[], 2).await;
+    let jobs = assigned(&reply);
+    assert_eq!(jobs.len(), 1, "{jobs:?}");
+    assert_eq!(jobs[0].run_id, fine.id);
+
+    let now = f.run(&broken).await;
+    assert_eq!(
+        result(&now, "build"),
+        Some((JobResult::Error, Some(ReasonCode::Setup)))
+    );
+    let build = now.jobs.iter().find(|j| j.name == "build").unwrap();
+    assert!(
+        build.reason.contains("couldn't prepare the job"),
+        "{}",
+        build.reason
+    );
 }

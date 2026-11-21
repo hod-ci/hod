@@ -25,7 +25,7 @@ How `kiln runner` and `kiln-server` talk: registration, getting work, leases, ev
   - its version and **capabilities**, the features it supports (for example `docker`, `host`, `outputs-v1`);
   - its number of job slots;
   - whether it is **ephemeral**.
-- The server returns a runner ID and a **runner credential** that expires (about 1 h). `Sync` hands out a fresh one before it expires, and a runner that can't renew registers again. Until phase 7, credentials last 30 days and aren't renewed; a runner whose credential is refused registers again.
+- The server returns a runner ID and a **runner credential** that expires (about 1 h). `Sync` hands out a fresh one before it expires, and a runner that can't renew registers again. Until phase 7, credentials last 30 days and aren't renewed; a runner whose credential is refused registers again. Job tokens aren't implemented yet either, so a runner that registers again loses the jobs it is running: they belong to its old runner ID, their `CompleteJob` fails, and the server retries them once their leases expire.
 - Every RPC except `RegisterRunner` sends a bearer token. `PushJobEvents`, `CompleteJob`, `LookupCache`, `CommitCache` and `PrepareUpload` also accept the job's **job token** (section 4), so a long job can finish even if the runner credential lapsed.
 - **Ephemeral runners** take one job and exit. The server deregisters them when that job ends. A **one-time registration token** can be created for one specific job. An autoscaler (or the Kubernetes executor, later) creates the token, starts a runner with it, and no long-lived token ever sits on the machine (GitHub's just-in-time runners). This is the default for untrusted pull requests and autoscaled pools.
 - **Capabilities, not version checks.** The server assigns a job only to a runner whose capabilities cover what the job needs. Old runners keep running the jobs they can. The server can still refuse a runner outright: `RegisterRunner` fails, or `Sync` answers `stop`.
@@ -50,9 +50,9 @@ The runner sends its full state: runner ID, free slots, and every job it is runn
 - A server holding calls for that org rechecks only those runners whose labels match the job.
 - Every server holds calls only for the runners connected to it, so one `LISTEN` per server per channel is enough. This is GitLab's long-polling design, with Postgres in place of Redis.
 
-**Dispatch** is one transaction:
-- pick the oldest queued job of the runner's org whose `runs-on` labels and required capabilities the runner has, using `SELECT … FOR UPDATE SKIP LOCKED`;
-- move it to `assigned` with a lease.
+**Dispatch**:
+- list the oldest queued jobs of the runner's org whose `runs-on` labels and required capabilities the runner has, without locking them;
+- for each candidate in turn, in its own transaction: lock the job's run with `SKIP LOCKED` (skipping a run another transaction is changing), move the job to `assigned` with a lease if it is still queued, and advance the run. Locking the run rather than the job keeps the lock order of every other transaction (run, then its jobs; server-state.md, section 4).
 
 Jobs don't name a pool. A pool is runner-side configuration (executor, default image, registration tokens); jobs reach it through the labels its runners carry, and untrusted work is routed by labels such as `untrusted`.
 
@@ -159,7 +159,7 @@ Scopes live inside an org and project ([ADR-0011](../adr/0011-multi-org.md)).
 
 ## 9. Completing a job
 
-- `CompleteJob` carries the result, the reason code, the reason, the outputs manifest and the last event sequence number sent, so the server knows the log is complete.
+- `CompleteJob` carries the result, the reason code, the reason, the outputs manifest and the last event sequence number sent. The runner sends every event before completing; if the server has stored fewer, it logs a warning and completes the job anyway (its log may be missing the end, for example after a server restart).
 - The result is `success`, `failure` or `cancelled`. With `failure`, the **reason code** says why, and decides whether the job ends as a `failure` (the pipeline's fault) or an `error` (Kiln's or the infrastructure's):
   - from the engine: `script`, `missing_output`, `expression` (failures), `setup` (an error: image pull, container start, workspace, storing outputs);
   - from the supervisor: `checkout` and `runner_error` (the job process died without a result), both errors;
@@ -179,7 +179,7 @@ Scopes live inside an org and project ([ADR-0011](../adr/0011-multi-org.md)).
 ## 11. Not yet
 
 - Secrets and encrypted job payloads; signed pipeline IR.
-- Runner autoscaling (the Kubernetes executor); pools that stop taking new work while draining.
+- Runner autoscaling (the Kubernetes executor); pools that stop taking new work while draining. (A `draining` runner already finishes its jobs and gets no new ones, but nothing sets that status yet.)
 - Streaming dispatch over a server stream, as an optimisation over long polling.
 - Debug sessions (`kiln debug <step>`) through the runner.
 - A step cache that also speaks Bazel's remote cache API.

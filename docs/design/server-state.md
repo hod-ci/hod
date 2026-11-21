@@ -4,7 +4,7 @@ What `kiln-server` keeps in Postgres ([ADR-0008](../adr/0008-postgres.md)), the 
 
 ## 1. Conventions
 
-- **Every org-data table has `org_id`, first in its primary key and in every index** ([ADR-0011](../adr/0011-multi-org.md)). `kiln-store` functions take an `OrgId` that only the store can create, so a query without an org doesn't compile.
+- **Every org-data table has `org_id`, first in its primary key and in every index** ([ADR-0011](../adr/0011-multi-org.md)). The exceptions are the indexes of the lease watcher's sweeps, which look across orgs: `jobs_leased`, `jobs_queued_since` and `runners_seen`. `kiln-store` functions take an `OrgId` that only the store can create, so a query without an org doesn't compile.
 - **IDs are UUIDv7**, made by the server: they sort by creation time, so they index well, and they need no Postgres extension (Postgres 16 has no `uuidv7()`).
 - **Timestamps** are `timestamptz`. Durations are milliseconds in `bigint`.
 - **Protobuf in the database:** a run's event and pipeline IR are stored as encoded protobuf (`bytea`), the exact bytes the runner receives. Fields we filter or sort on (`sha`, `ref`, job names) are copied into columns.

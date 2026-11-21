@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE runners SET last_seen_at = now()\n               WHERE credential_hash = $1 AND credential_expires_at > now()\n                 AND status = 'online'\n               RETURNING org_id, id, pool, name, labels, capabilities",
+  "query": "UPDATE runners SET last_seen_at = now()\n               WHERE credential_hash = $1 AND credential_expires_at > now()\n                 AND status IN ('online', 'draining')\n               RETURNING org_id, id, pool, name, labels, capabilities,\n                         status = 'draining' AS \"draining!\"",
   "describe": {
     "columns": [
       {
@@ -68,6 +68,12 @@
             "name": "capabilities"
           }
         }
+      },
+      {
+        "ordinal": 6,
+        "name": "draining!",
+        "type_info": "Bool",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -81,8 +87,9 @@
       false,
       false,
       false,
-      false
+      false,
+      null
     ]
   },
-  "hash": "d7e70f5abc698d1069317d94bfc115e897443ea2dd02449e2cd1229615468649"
+  "hash": "74db4e03beb44f46b0f516021fbf5d42736188fcc54e7e8c9dec117e43d61438"
 }

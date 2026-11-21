@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE runs SET attempt = attempt + 1, cancelled_at = NULL, version = version + 1\n               WHERE org_id = $1 AND id = $2\n               RETURNING attempt",
+  "query": "UPDATE runs SET attempt = attempt + 1, cancelled_at = NULL, started_at = NULL,\n                   finished_at = NULL, version = version + 1\n               WHERE org_id = $1 AND id = $2\n               RETURNING attempt",
   "describe": {
     "columns": [
       {
@@ -25,5 +25,5 @@
       false
     ]
   },
-  "hash": "891f438c38fc69acdd5520068e1ee63d0aa919ba9fc41c7aa2d550dd22d3d424"
+  "hash": "f62c812f1933025ccc1ac4b9946d9a58676b6fc26f112f10dfda47515ae020f7"
 }

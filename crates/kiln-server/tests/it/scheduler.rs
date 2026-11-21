@@ -329,6 +329,34 @@ async fn cancelling_ends_unstarted_jobs_and_winds_down_running_ones() {
 }
 
 #[tokio::test]
+async fn cancelling_an_ended_run_changes_nothing() {
+    let Some(store) = kiln_store::testing::database().await else {
+        return;
+    };
+    let org = store.ensure_org("acme").await.unwrap();
+    let r = runner(&store, org).await;
+    let run = plan(&store, org, "main").await;
+    finish(&store, org, run, r, "build", None).await;
+    finish(&store, org, run, r, "lint", None).await;
+    finish(&store, org, run, r, "test", Some(ReasonCode::Script)).await;
+    finish(&store, org, run, r, "on-failure", None).await;
+    let (before, _) = store.get_run(org, run).await.unwrap().unwrap();
+    assert_eq!(
+        (before.status.as_str(), before.result.as_deref()),
+        ("ended", Some("failure"))
+    );
+
+    scheduler::cancel_run(&store, org, run).await.unwrap();
+    let (after, _) = store.get_run(org, run).await.unwrap().unwrap();
+    assert_eq!(
+        (after.status.as_str(), after.result.as_deref()),
+        ("ended", Some("failure"))
+    );
+    assert!(!after.cancelled);
+    assert_eq!(after.finished_at, before.finished_at);
+}
+
+#[tokio::test]
 async fn rerun_resets_failures_and_dependents_and_keeps_successes() {
     let Some(store) = kiln_store::testing::database().await else {
         return;
@@ -355,7 +383,10 @@ async fn rerun_resets_failures_and_dependents_and_keeps_successes() {
         2
     );
     let (r_row, rows) = store.get_run(org, run).await.unwrap().unwrap();
-    assert_eq!((r_row.status.as_str(), r_row.attempt), ("running", 2));
+    // The new attempt hasn't started: it is queued, and starts and ends
+    // afresh.
+    assert_eq!((r_row.status.as_str(), r_row.attempt), ("queued", 2));
+    assert_eq!((r_row.started_at, r_row.finished_at), (None, None));
     let (_, jobs) = state(&store, org, run).await;
     // test failed, so it runs again, with the jobs after it (deploy and
     // notify were skipped because of it, and on-failure reads it). build
@@ -384,6 +415,9 @@ async fn rerun_resets_failures_and_dependents_and_keeps_successes() {
 
     // The rerun's attempt numbers keep counting.
     let lease = start(&store, org, run, r, "test").await;
+    let (r_row, _) = store.get_run(org, run).await.unwrap().unwrap();
+    assert_eq!(r_row.status, "running");
+    assert!(r_row.started_at.is_some());
     let a = store.job_attempts(org, test).await.unwrap();
     assert_eq!(
         a.iter()

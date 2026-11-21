@@ -134,6 +134,8 @@ pub struct LockedRun {
     pub pipeline_ir: Vec<u8>,
     /// Whether it was cancelled.
     pub cancelled: bool,
+    /// Whether its current run attempt has started.
+    pub started: bool,
 }
 
 /// How a job (or one attempt of it) ended.
@@ -433,7 +435,7 @@ impl RunTx {
     /// decided one at a time. `None` if it doesn't exist in this org.
     pub async fn lock_run(&mut self, run: Uuid) -> Result<Option<LockedRun>> {
         let row = sqlx::query!(
-            r#"SELECT status, result, attempt, event, pipeline_ir, cancelled_at FROM runs
+            r#"SELECT status, result, attempt, event, pipeline_ir, cancelled_at, started_at FROM runs
                WHERE org_id = $1 AND id = $2 FOR UPDATE"#,
             self.org.0,
             run
@@ -447,6 +449,7 @@ impl RunTx {
             event: r.event,
             pipeline_ir: r.pipeline_ir,
             cancelled: r.cancelled_at.is_some(),
+            started: r.started_at.is_some(),
         }))
     }
 
@@ -519,10 +522,12 @@ impl RunTx {
     }
 
     /// Starts the run's next attempt, for a rerun: the attempt goes up by
-    /// one and the run is no longer cancelled. Returns the new attempt.
+    /// one, the run is no longer cancelled, and it starts and finishes
+    /// again. Returns the new attempt.
     pub async fn next_run_attempt(&mut self, run: Uuid) -> Result<i32> {
         Ok(sqlx::query_scalar!(
-            r#"UPDATE runs SET attempt = attempt + 1, cancelled_at = NULL, version = version + 1
+            r#"UPDATE runs SET attempt = attempt + 1, cancelled_at = NULL, started_at = NULL,
+                   finished_at = NULL, version = version + 1
                WHERE org_id = $1 AND id = $2
                RETURNING attempt"#,
             self.org.0,
@@ -558,11 +563,11 @@ impl RunTx {
         Ok(())
     }
 
-    /// Marks a run cancelled. Idempotent.
+    /// Marks a run that hasn't ended cancelled. Idempotent.
     pub async fn mark_cancelled(&mut self, run: Uuid) -> Result<()> {
         sqlx::query!(
             r#"UPDATE runs SET cancelled_at = coalesce(cancelled_at, now()), version = version + 1
-               WHERE org_id = $1 AND id = $2"#,
+               WHERE org_id = $1 AND id = $2 AND status <> 'ended'"#,
             self.org.0,
             run
         )

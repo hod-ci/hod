@@ -252,13 +252,19 @@ fn full_ref(r: &str) -> Result<String, Error> {
     }
 }
 
+/// A full SHA-1 commit SHA. Runners check out SHA-1 repositories only, so
+/// SHA-256 ones (64 characters) are refused here rather than at checkout.
 fn check_sha(sha: &str) -> Result<(), Error> {
     let hex = sha.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
-    if hex && (sha.len() == 40 || sha.len() == 64) {
+    if hex && sha.len() == 40 {
         Ok(())
+    } else if hex && sha.len() == 64 {
+        Err(Error::Invalid(format!(
+            "commit {sha:?}: SHA-256 repositories aren't supported yet"
+        )))
     } else {
         Err(Error::Invalid(format!(
-            "commit {sha:?}: want a full SHA (40 or 64 lowercase hex characters)"
+            "commit {sha:?}: want a full SHA (40 lowercase hex characters)"
         )))
     }
 }
@@ -292,7 +298,7 @@ mod tests {
         assert!(full_ref("refs/pull/1/head").is_err());
         assert!(full_ref("--upload-pack=x").is_err());
         assert!(check_sha(&"a".repeat(40)).is_ok());
-        assert!(check_sha(&"0".repeat(64)).is_ok());
+        assert!(check_sha(&"0".repeat(64)).is_err());
         assert!(check_sha("abc123").is_err());
         assert!(check_sha(&"A".repeat(40)).is_err());
         assert!(check_sha(&format!("-{}", "a".repeat(39))).is_err());

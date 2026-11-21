@@ -635,7 +635,7 @@ async fn get_log(
     let in_memory = if ended {
         None
     } else {
-        app.logs.read(job.id, offset)
+        app.logs.read(job.id, attempt, offset)
     };
     let (data, complete) = match in_memory {
         Some(data) => (data, false),

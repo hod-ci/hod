@@ -96,7 +96,8 @@ impl Blobs {
         Ok(key)
     }
 
-    /// A URL that allows one `GET` or `PUT` of `key` for `ttl`.
+    /// A signed URL for `GET` or `PUT` (`method`) of `key`. It can be used
+    /// any number of times until it expires, after `ttl`.
     pub async fn url(&self, method: Method, key: &str, ttl: Duration) -> Result<String, Error> {
         if !valid_key(key) {
             return Err(format!("invalid blob key {key:?}").into());

@@ -37,6 +37,8 @@ pub struct Runner {
     pub labels: Vec<String>,
     /// Features it supports; a job's capabilities must be a subset.
     pub capabilities: Vec<String>,
+    /// It is `draining`: it finishes its jobs but takes no new ones.
+    pub draining: bool,
 }
 
 /// A runner registering.
@@ -93,6 +95,8 @@ pub struct LeasedJob {
     pub status: String,
     /// The current lease.
     pub lease_seq: i64,
+    /// The lease's attempt.
+    pub attempt: i32,
 }
 
 /// A lease renewed by `Sync`.
@@ -115,6 +119,8 @@ pub struct Expired {
     pub run: Uuid,
     /// The lease that expired.
     pub lease_seq: i64,
+    /// The lease's attempt.
+    pub attempt: i32,
 }
 
 /// What happens to a job that lost its runner (server-state.md, section 3).
@@ -325,14 +331,15 @@ impl Store {
         Ok(Some((OrgId(token.org_id), id)))
     }
 
-    /// The online runner whose credential hashes to `hash`, if the
-    /// credential is valid. Marks the runner as seen now.
+    /// The online or draining runner whose credential hashes to `hash`, if
+    /// the credential is valid. Marks the runner as seen now.
     pub async fn runner_by_credential(&self, hash: &[u8]) -> Result<Option<(OrgId, Runner)>> {
         let row = sqlx::query!(
             r#"UPDATE runners SET last_seen_at = now()
                WHERE credential_hash = $1 AND credential_expires_at > now()
-                 AND status = 'online'
-               RETURNING org_id, id, pool, name, labels, capabilities"#,
+                 AND status IN ('online', 'draining')
+               RETURNING org_id, id, pool, name, labels, capabilities,
+                         status = 'draining' AS "draining!""#,
             hash
         )
         .fetch_optional(&self.pool)
@@ -346,6 +353,7 @@ impl Store {
                     name: r.name,
                     labels: r.labels,
                     capabilities: r.capabilities,
+                    draining: r.draining,
                 },
             )
         }))
@@ -386,7 +394,7 @@ impl Store {
     /// The jobs leased to `runner`.
     pub async fn leased_jobs(&self, org: OrgId, runner: Uuid) -> Result<Vec<LeasedJob>> {
         let rows = sqlx::query!(
-            r#"SELECT id, run_id, status, lease_seq FROM jobs
+            r#"SELECT id, run_id, status, lease_seq, attempt FROM jobs
                WHERE org_id = $1 AND runner_id = $2
                  AND status IN ('assigned', 'running', 'canceling')"#,
             org.0,
@@ -401,6 +409,7 @@ impl Store {
                 run: r.run_id,
                 status: r.status,
                 lease_seq: r.lease_seq,
+                attempt: r.attempt,
             })
             .collect())
     }
@@ -481,7 +490,7 @@ impl Store {
     /// locked: [`RunTx::release_job`] rechecks the lease.
     pub async fn expired_leases(&self, limit: i64) -> Result<Vec<Expired>> {
         let rows = sqlx::query!(
-            r#"SELECT org_id, id, run_id, lease_seq FROM jobs
+            r#"SELECT org_id, id, run_id, lease_seq, attempt FROM jobs
                WHERE status IN ('assigned', 'running', 'canceling') AND lease_expires_at < now()
                ORDER BY lease_expires_at
                LIMIT $1"#,
@@ -496,6 +505,7 @@ impl Store {
                 job: r.id,
                 run: r.run_id,
                 lease_seq: r.lease_seq,
+                attempt: r.attempt,
             })
             .collect())
     }

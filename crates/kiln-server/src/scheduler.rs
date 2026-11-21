@@ -62,10 +62,14 @@ pub async fn plan_run(store: &Store, org: OrgId, run: NewRun) -> Result<Uuid, Er
 
 /// Cancels a run: jobs that haven't been assigned end `cancelled` at once;
 /// assigned and running jobs become `canceling`, and `Sync` and
-/// `PushJobEvents` tell their runners to stop them. Idempotent.
+/// `PushJobEvents` tell their runners to stop them. Idempotent; cancelling
+/// an ended run changes nothing.
 pub async fn cancel_run(store: &Store, org: OrgId, run: Uuid) -> Result<(), Error> {
     let mut tx = store.begin(org).await?;
-    tx.lock_run(run).await?.ok_or(Error::NotFound)?;
+    let locked = tx.lock_run(run).await?.ok_or(Error::NotFound)?;
+    if locked.status == "ended" {
+        return Ok(());
+    }
     tx.mark_cancelled(run).await?;
     advance(&mut tx, run).await?;
     tx.commit().await?;
@@ -171,11 +175,22 @@ pub async fn advance(tx: &mut RunTx, run: Uuid) -> Result<(), Error> {
     if changes.iter().any(|(_, to)| matches!(to, To::Queued)) {
         tx.notify_queued().await?;
     }
-    let (status, result, started) = derive_status(&jobs, locked.cancelled);
+    let (status, result, started) = derive_status(&jobs, locked.cancelled, locked.started);
     if !changes.is_empty() || status != locked.status || result != locked.result.as_deref() {
         tx.set_run_status(run, status, result, started).await?;
     }
     Ok(())
+}
+
+/// A job leased by [`dispatch`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Dispatched {
+    /// The job.
+    pub job: Uuid,
+    /// Its run.
+    pub run: Uuid,
+    /// The lease.
+    pub lease: Lease,
 }
 
 /// Leases the oldest queued job that `runner` can run (its `runs-on` labels
@@ -186,7 +201,7 @@ pub async fn dispatch(
     org: OrgId,
     runner: &kiln_store::Runner,
     ttl: Duration,
-) -> Result<Option<(Uuid, Lease)>, Error> {
+) -> Result<Option<Dispatched>, Error> {
     let candidates = store
         .queued_candidates(org, &runner.labels, &runner.capabilities, 20)
         .await?;
@@ -199,7 +214,11 @@ pub async fn dispatch(
             // The run is running from its first assignment.
             advance(&mut tx, c.run).await?;
             tx.commit().await?;
-            return Ok(Some((c.job, lease)));
+            return Ok(Some(Dispatched {
+                job: c.job,
+                run: c.run,
+                lease,
+            }));
         }
     }
     Ok(None)
@@ -417,17 +436,23 @@ pub fn job_result(status: &str, result: Option<&str>) -> Option<&'static str> {
 }
 
 /// A run's status and result from its jobs (server-state.md, section 3),
-/// and whether it has started:
-/// - `queued` while no job has started;
+/// and whether it has started in this run attempt (`already_started`: it
+/// had, before this change):
+/// - `queued` while no job of this run attempt has been assigned;
 /// - `running` once any job has been assigned;
 /// - `canceling` once cancelled, until its jobs have ended;
 /// - `ended` when every job has, with the result `success` if all succeeded
 ///   or were skipped, `cancelled` if the run was cancelled, otherwise
 ///   `failure`.
-pub fn derive_status(jobs: &[Job], cancelled: bool) -> (&'static str, Option<&'static str>, bool) {
-    let started = jobs.iter().any(|j| {
-        j.attempt > 0 || matches!(j.status.as_str(), "assigned" | "running" | "canceling")
-    });
+pub fn derive_status(
+    jobs: &[Job],
+    cancelled: bool,
+    already_started: bool,
+) -> (&'static str, Option<&'static str>, bool) {
+    let started = already_started
+        || jobs
+            .iter()
+            .any(|j| matches!(j.status.as_str(), "assigned" | "running" | "canceling"));
     if !jobs.iter().all(|j| j.status == "ended") {
         let status = if cancelled {
             "canceling"
@@ -486,7 +511,9 @@ mod tests {
 
     #[test]
     fn run_status_follows_jobs() {
-        let s = |jobs: &[Job], c| derive_status(jobs, c);
+        // Here a job that has had an attempt stands for a run that had
+        // started before this change.
+        let s = |jobs: &[Job], c| derive_status(jobs, c, jobs.iter().any(|j| j.attempt > 0));
         assert_eq!(
             s(&[job("a", "pending", 0), job("b", "queued", 0)], false),
             ("queued", None, false)
@@ -542,6 +569,12 @@ mod tests {
             s(&[job("a", "ended:failure", 0)], false),
             ("ended", Some("failure"), false)
         );
+        // A rerun: jobs keep their attempts, but the new run attempt hasn't
+        // started until one of its jobs is assigned.
+        let rerun = [job("a", "ended:success", 1), job("b", "queued", 2)];
+        assert_eq!(derive_status(&rerun, false, false), ("queued", None, false));
+        let rerun = [job("a", "ended:success", 1), job("b", "assigned", 3)];
+        assert_eq!(derive_status(&rerun, false, false), ("running", None, true));
     }
 
     #[test]

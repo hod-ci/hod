@@ -43,7 +43,8 @@ pub struct TriggerRun {
     /// The server only accepts the URL schemes it is configured for (https
     /// by default).
     pub repo_url: String,
-    /// Full commit SHA (40 or 64 lowercase hex characters).
+    /// Full commit SHA (40 lowercase hex characters). SHA-256 repositories
+    /// aren't supported yet.
     pub sha: String,
     /// Branch or tag the run is for: `main`, `refs/heads/main` or
     /// `refs/tags/v1.0`. Empty or absent means the repository's default

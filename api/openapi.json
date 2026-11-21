@@ -1142,7 +1142,7 @@
           },
           "sha": {
             "type": "string",
-            "description": "Full commit SHA (40 or 64 lowercase hex characters)."
+            "description": "Full commit SHA (40 lowercase hex characters). SHA-256 repositories\naren't supported yet."
           }
         },
         "additionalProperties": false

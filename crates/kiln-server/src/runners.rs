@@ -19,7 +19,7 @@ use kiln_store::{Ending, NewRunner, OrgId, Runner};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use crate::scheduler::{self, Completed};
+use crate::scheduler::{self, Completed, Dispatched};
 use crate::{App, blobs::Blobs, logs};
 
 use ir::__buffa::oneof::{job_event, runner_action};
@@ -152,6 +152,38 @@ fn at_ms(ms: i64) -> time::OffsetDateTime {
         .unwrap_or_else(|_| time::OffsetDateTime::now_utc())
 }
 
+/// Writes an ended attempt's log from memory to blob storage, where readers
+/// look for it once the attempt has ended. Nothing to do if this server
+/// doesn't have it.
+async fn store_log(app: &App, org: OrgId, job: Uuid, attempt: i32) -> Result<(), crate::Error> {
+    if let Some(log) = app.logs.take(job, attempt) {
+        app.blobs
+            .put(&logs::blob_key(org, job, attempt)?, log)
+            .await?;
+    }
+    Ok(())
+}
+
+/// [`scheduler::release_job`], then stores the released attempt's log. A
+/// failure to store the log is only logged: the job has moved on.
+async fn release(
+    app: &App,
+    org: OrgId,
+    run: Uuid,
+    job: Uuid,
+    lease_seq: i64,
+    attempt: i32,
+    why: &str,
+) -> Result<Released, scheduler::Error> {
+    let released = scheduler::release_job(&app.store, org, run, job, lease_seq, why).await?;
+    if released != Released::Stale
+        && let Err(e) = store_log(app, org, job, attempt).await
+    {
+        tracing::warn!(%job, attempt, error = %e, "storing the log of a released attempt");
+    }
+    Ok(released)
+}
+
 impl Runners {
     fn app(&self) -> &App {
         &self.0
@@ -201,16 +233,17 @@ impl Runners {
         org: OrgId,
         job: Uuid,
         lease: kiln_store::runners::Lease,
-    ) -> Result<ir::JobAssignment, ConnectError> {
+    ) -> Result<ir::JobAssignment, crate::Error> {
         let app = self.app();
         let data = app
             .store
             .assignment_data(org, job)
-            .await
-            .map_err(internal)?
-            .ok_or_else(|| internal(format!("job {job} vanished after dispatch")))?;
-        let pipeline = ir::Pipeline::decode_from_slice(&data.pipeline_ir).map_err(internal)?;
-        let event = ir::Event::decode_from_slice(&data.event).map_err(internal)?;
+            .await?
+            .ok_or_else(|| format!("job {job} vanished after dispatch"))?;
+        let pipeline = ir::Pipeline::decode_from_slice(&data.pipeline_ir)
+            .map_err(|e| format!("the run's pipeline is unreadable: {e}"))?;
+        let event = ir::Event::decode_from_slice(&data.event)
+            .map_err(|e| format!("the run's event is unreadable: {e}"))?;
         let steps = pipeline
             .jobs
             .iter()
@@ -237,7 +270,7 @@ impl Runners {
                     .blobs
                     .url(Method::GET, &o.blob_key, BLOB_URL_TTL)
                     .await
-                    .map_err(internal)?;
+                    .map_err(|e| format!("the outputs of {}: {e}", n.name))?;
                 archives.push(ir::Blob {
                     key: o.blob_key,
                     size: o.size,
@@ -277,25 +310,55 @@ impl Runners {
         })
     }
 
-    /// Leases up to `slots` jobs to `runner`, as `run_job` actions.
+    /// Leases up to `slots` jobs to `runner`, as `run_job` actions. A job
+    /// whose assignment can't be built ends as a setup error, and the others
+    /// still go out.
     async fn dispatch(
         &self,
         org: OrgId,
         runner: &Runner,
         slots: u32,
     ) -> Result<Vec<ir::RunnerAction>, ConnectError> {
+        let app = self.app();
         let mut actions = Vec::new();
-        for _ in 0..slots {
-            let Some((job, lease)) =
-                scheduler::dispatch(&self.app().store, org, runner, self.app().runner.lease_ttl)
+        let mut n = 0;
+        while n < slots {
+            let Some(Dispatched { job, run, lease }) =
+                scheduler::dispatch(&app.store, org, runner, app.runner.lease_ttl)
                     .await
                     .map_err(internal)?
             else {
                 break;
             };
             tracing::info!(%job, runner = %runner.id, attempt = lease.attempt, "job assigned");
-            let a = self.assignment(org, job, lease).await?;
-            actions.push(action(runner_action::Action::RunJob(Box::new(a))));
+            match self.assignment(org, job, lease).await {
+                Ok(a) => {
+                    actions.push(action(runner_action::Action::RunJob(Box::new(a))));
+                    n += 1;
+                }
+                Err(e) => {
+                    tracing::error!(%job, error = %e, "building the job's assignment");
+                    let end = scheduler::ending(
+                        ReasonCode::Setup,
+                        format!("the server couldn't prepare the job: {e}"),
+                    );
+                    scheduler::complete_job(
+                        &app.store,
+                        org,
+                        run,
+                        job,
+                        runner.id,
+                        lease.seq,
+                        &end,
+                        &[],
+                    )
+                    .await
+                    .map_err(internal)?;
+                    store_log(app, org, job, lease.attempt)
+                        .await
+                        .map_err(internal)?;
+                }
+            }
         }
         Ok(actions)
     }
@@ -425,14 +488,14 @@ impl RunnerService for Runners {
             } else {
                 "the runner stopped reporting the job"
             };
-            let released =
-                scheduler::release_job(&app.store, org, lj.run, lj.job, lj.lease_seq, why)
-                    .await
-                    .map_err(internal)?;
+            let released = release(app, org, lj.run, lj.job, lj.lease_seq, lj.attempt, why)
+                .await
+                .map_err(internal)?;
             tracing::info!(job = %lj.job, runner = %runner.id, ?released, "{why}");
         }
 
-        let free = req.free_slots;
+        // A draining runner finishes its jobs but gets no new ones.
+        let free = if runner.draining { 0 } else { req.free_slots };
         actions.extend(self.dispatch(org, &runner, free).await?);
 
         // Long poll: nothing to do and a free slot, so wait for a job to be
@@ -490,9 +553,12 @@ impl RunnerService for Runners {
             .ok_or_else(|| ConnectError::failed_precondition("the job's lease is gone"))?;
 
         for e in req.events {
-            if !app.logs.accept(job, state.attempt, e.seq) {
+            if !app.logs.is_new(job, state.attempt, e.seq) {
                 continue;
             }
+            // Marked stored only once it is: if a write fails, the runner's
+            // retry brings the event again.
+            let seq = e.seq;
             match e.event {
                 Some(job_event::Event::Log(c)) => {
                     app.logs.append(job, c.offset, &c.data);
@@ -521,9 +587,8 @@ impl RunnerService for Runners {
                             i32::try_from(f.step).unwrap_or(i32::MAX),
                             &app.logs.step_name(job, f.step),
                             step_outcome(&f.outcome),
-                            (f.outcome == EnumValue::Known(ir::StepOutcome::STEP_OUTCOME_FAILURE)
-                                || f.exit_code != 0)
-                                .then_some(f.exit_code),
+                            // A step that couldn't run has no exit code.
+                            (f.exit_code != 0).then_some(f.exit_code),
                             &f.reason,
                             i64::try_from(f.duration_ms).unwrap_or(i64::MAX),
                         )
@@ -532,6 +597,7 @@ impl RunnerService for Runners {
                 }
                 None => {}
             }
+            app.logs.mark(job, seq);
         }
         Response::ok(ir::PushJobEventsResponse {
             stored_seq: app.logs.last_seq(job),
@@ -582,12 +648,18 @@ impl RunnerService for Runners {
                 sha256: b.sha256,
             });
         }
+        // The runner says which events it sent; a log missing some of
+        // them was cut short (or this server restarted while it ran).
+        let stored = app.logs.last_seq(job);
+        if req.last_seq > stored {
+            tracing::warn!(%job, sent = req.last_seq, stored,
+                "the job completed before all its events were stored; its log may be incomplete");
+        }
         // The log first: once the job has ended, readers look for it in
         // blob storage.
-        if let Some(log) = app.logs.take(job, state.attempt) {
-            let key = logs::blob_key(org, job, state.attempt).map_err(internal)?;
-            app.blobs.put(&key, log).await.map_err(internal)?;
-        }
+        store_log(app, org, job, state.attempt)
+            .await
+            .map_err(internal)?;
         let done = scheduler::complete_job(
             &app.store, org, state.run, job, runner.id, lease, &end, &outputs,
         )
@@ -742,33 +814,42 @@ pub async fn watch_leases(app: Arc<App>) {
     }
 }
 
+/// One round of the lease watcher. A job that fails is logged and skipped,
+/// so it doesn't hold up the others; the next round tries it again.
 async fn sweep(app: &App) -> Result<(), crate::Error> {
     let Some(lock) = app.store.try_sweep_lock().await? else {
         return Ok(());
     };
-    for e in app.store.expired_leases(100).await? {
-        let released = scheduler::release_job(
-            &app.store,
-            e.org,
-            e.run,
-            e.job,
-            e.lease_seq,
-            "its runner stopped renewing the lease",
-        )
-        .await?;
-        if released != Released::Stale {
-            tracing::info!(job = %e.job, ?released, "lease expired");
+    let why = "its runner stopped renewing the lease";
+    match app.store.expired_leases(100).await {
+        Ok(expired) => {
+            for e in expired {
+                match release(app, e.org, e.run, e.job, e.lease_seq, e.attempt, why).await {
+                    Ok(Released::Stale) => {}
+                    Ok(released) => tracing::info!(job = %e.job, ?released, "lease expired"),
+                    Err(err) => tracing::warn!(job = %e.job, error = %err, "releasing a job"),
+                }
+            }
         }
+        Err(e) => tracing::warn!(error = %e, "looking for expired leases"),
     }
-    let gone = app.store.mark_gone_runners(app.runner.runner_gone).await?;
-    if gone > 0 {
-        tracing::info!(runners = gone, "runners not seen for a while marked gone");
+    match app.store.mark_gone_runners(app.runner.runner_gone).await {
+        Ok(0) => {}
+        Ok(gone) => tracing::info!(runners = gone, "runners not seen for a while marked gone"),
+        Err(e) => tracing::warn!(error = %e, "marking runners gone"),
     }
     let timeout = app.runner.queue_timeout;
-    for s in app.store.expired_queued(timeout, 100).await? {
-        if scheduler::expire_queued(&app.store, s.org, s.run, s.job, timeout).await? {
-            tracing::info!(job = %s.job, "no runner took the job; it ended");
+    match app.store.expired_queued(timeout, 100).await {
+        Ok(stuck) => {
+            for s in stuck {
+                match scheduler::expire_queued(&app.store, s.org, s.run, s.job, timeout).await {
+                    Ok(true) => tracing::info!(job = %s.job, "no runner took the job; it ended"),
+                    Ok(false) => {}
+                    Err(e) => tracing::warn!(job = %s.job, error = %e, "ending a queued job"),
+                }
+            }
         }
+        Err(e) => tracing::warn!(error = %e, "looking for jobs queued too long"),
     }
     lock.release().await?;
     Ok(())
