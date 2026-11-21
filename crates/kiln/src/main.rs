@@ -50,6 +50,9 @@ enum Cmd {
     /// Rerun an ended run's failed jobs, or all of them, as its next attempt
     /// (needs KILN_TOKEN)
     Rerun(client::RerunArgs),
+    /// List the webhook deliveries a Kiln server received, and what each did
+    /// (needs KILN_TOKEN)
+    Deliveries(client::DeliveriesArgs),
     /// Run jobs for a Kiln server (needs KILN_RUNNER_TOKEN)
     Runner(runner::RunnerCmd),
     /// Print the version
@@ -157,6 +160,7 @@ fn run(cmd: Cmd) -> Result<ExitCode> {
         Cmd::Run(args) => run::run(args),
         Cmd::Trigger(args) => client::trigger(args),
         Cmd::Runs(args) => client::runs(args),
+        Cmd::Deliveries(args) => client::deliveries(args),
         Cmd::Logs(args) => client::logs(args),
         Cmd::Cancel(args) => client::cancel(args),
         Cmd::Rerun(args) => client::rerun(args),

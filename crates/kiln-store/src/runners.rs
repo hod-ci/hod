@@ -710,8 +710,10 @@ impl RunTx {
     /// try another job.
     pub async fn try_lock_run(&mut self, run: Uuid) -> Result<Option<LockedRun>> {
         let row = sqlx::query!(
-            r#"SELECT status, result, event, pipeline_ir, cancelled_at, started_at FROM runs
-               WHERE org_id = $1 AND id = $2 FOR UPDATE SKIP LOCKED"#,
+            r#"SELECT r.status, r.result, r.event, r.pipeline_ir, r.cancelled_at, r.started_at,
+                      p.name AS project, r.number, r.sha, r.forge, r.forge_repo
+               FROM runs r JOIN projects p ON p.org_id = r.org_id AND p.id = r.project_id
+               WHERE r.org_id = $1 AND r.id = $2 FOR UPDATE OF r SKIP LOCKED"#,
             self.org.0,
             run
         )
@@ -725,6 +727,10 @@ impl RunTx {
                 pipeline_ir: r.pipeline_ir,
                 cancelled: r.cancelled_at.is_some(),
                 started: r.started_at.is_some(),
+                project: r.project,
+                number: r.number,
+                sha: r.sha,
+                forge: r.forge.zip(r.forge_repo),
             })
         })
         .transpose()

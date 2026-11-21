@@ -18,6 +18,7 @@ pub mod api;
 pub mod auth;
 pub mod blobs;
 pub mod config;
+pub mod forges;
 pub mod git;
 pub mod logs;
 pub mod runners;
@@ -53,6 +54,12 @@ pub struct App {
     pub logs: logs::LogHub,
     /// Runners waiting for work.
     pub wake: runners::Wake,
+    /// The forge that sends webhooks and gets commit statuses, if any.
+    pub forge: Option<Arc<dyn kiln_forge::Forge>>,
+    /// Timings of webhook processing and status sending.
+    pub forge_settings: forges::ForgeSettings,
+    /// The server's URL, for links in commit statuses. No trailing slash.
+    pub public_url: String,
 }
 
 impl App {
@@ -88,6 +95,16 @@ impl App {
             runner: runners::RunnerSettings::default(),
             logs: logs::LogHub::default(),
             wake: runners::Wake::default(),
+            forge: config.forgejo.as_ref().map(|f| {
+                tracing::info!(url = %f.url, "Forgejo webhooks and commit statuses on");
+                Arc::new(kiln_forge::Forgejo::new(
+                    &f.url,
+                    &f.token,
+                    &f.webhook_secret,
+                )) as Arc<dyn kiln_forge::Forge>
+            }),
+            forge_settings: forges::ForgeSettings::default(),
+            public_url: config.public_url.clone(),
         })
     }
 }
@@ -145,6 +162,8 @@ pub async fn serve(
     let background = [
         tokio::spawn(runners::listen(app.clone())),
         tokio::spawn(runners::watch_leases(app.clone())),
+        tokio::spawn(forges::process_deliveries(app.clone())),
+        tokio::spawn(forges::send_statuses(app.clone())),
     ];
     let _stop = AbortOnDrop(background);
     axum::serve(listener, router(app))

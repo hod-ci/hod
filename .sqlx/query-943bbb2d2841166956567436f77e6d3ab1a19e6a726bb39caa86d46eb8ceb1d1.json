@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM commit_statuses c USING webhook_deliveries d\n               WHERE c.org_id = d.org_id AND c.delivery_id = d.id\n                 AND d.status <> 'pending'\n                 AND d.received_at < now() - make_interval(secs => $1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Float8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "943bbb2d2841166956567436f77e6d3ab1a19e6a726bb39caa86d46eb8ceb1d1"
+}

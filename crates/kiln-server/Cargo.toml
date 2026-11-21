@@ -23,8 +23,11 @@ kiln-api = { workspace = true, features = ["openapi"] }
 kiln-cel.workspace = true
 kiln-pipeline.workspace = true
 kiln-proto = { workspace = true, features = ["connect"] }
+kiln-forge.workspace = true
 kiln-store.workspace = true
 object_store.workspace = true
+# For the test helpers in testing.rs (deliver).
+reqwest = { workspace = true, features = ["json"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -43,7 +46,6 @@ uuid.workspace = true
 [dev-dependencies]
 connectrpc = { workspace = true, features = ["client"] }
 kiln-proto = { workspace = true, features = ["client"] }
-reqwest = { workspace = true, features = ["json"] }
 sqlx.workspace = true
 
 [lints]

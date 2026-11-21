@@ -1937,6 +1937,7 @@ dependencies = [
  "hmac",
  "kiln-api",
  "kiln-cel",
+ "kiln-forge",
  "kiln-pipeline",
  "kiln-proto",
  "kiln-store",

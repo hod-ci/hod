@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE commit_statuses\n               SET sent_version = greatest(sent_version, $3), attempts = 0, last_error = $4,\n                   next_attempt_at = now()\n               WHERE org_id = $1 AND id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c078addf5944d1e2c40aefbe2a5b02ccfc6b574efb4b46edb64e61e2224656b5"
+}

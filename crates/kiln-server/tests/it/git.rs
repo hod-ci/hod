@@ -39,7 +39,7 @@ async fn reports_what_is_missing() {
     let e = git.fetch_pipeline(&repo.url(), &sha, "").await.unwrap_err();
     assert_eq!(
         e,
-        Error::Fetch(format!("no .kiln/pipeline.yaml at commit {sha}"))
+        Error::NoPipeline(format!("no .kiln/pipeline.yaml at commit {sha}"))
     );
 
     let e = git

@@ -1,9 +1,11 @@
-//! Triggering a run by hand (walking-skeleton.md, phase 3): fetch the
-//! pipeline at a commit, compile it, and plan the run.
+//! Starting runs (walking-skeleton.md, phases 3 and 5): by hand
+//! (`kiln trigger`) or from a forge webhook. Both fetch the pipeline at a
+//! commit, compile it, check its `on:` triggers and plan the run.
 
 use std::cell::RefCell;
 
 use buffa::{Message, MessageField};
+use kiln_forge::DiffBase;
 use kiln_pipeline::ir;
 use kiln_store::{NewJob, NewRun, OrgId};
 use uuid::Uuid;
@@ -11,15 +13,20 @@ use uuid::Uuid;
 use crate::git::{self, PIPELINE_FILE};
 use crate::{App, scheduler};
 
-/// Why a trigger failed.
+/// Why a run couldn't start.
 #[derive(Debug)]
 pub enum Error {
     /// The request is wrong.
     Invalid(String),
-    /// The repository, commit or file couldn't be fetched.
+    /// The repository or commit couldn't be fetched.
     Fetch(String),
+    /// The commit has no pipeline file.
+    NoPipeline(String),
     /// The pipeline doesn't compile, or its vars don't evaluate.
     Pipeline(String),
+    /// The webhook delivery already started a run (another server got there
+    /// first).
+    AlreadyDone,
     /// Something on the server failed.
     Internal(String),
 }
@@ -27,9 +34,12 @@ pub enum Error {
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Error::Invalid(m) | Error::Fetch(m) | Error::Pipeline(m) | Error::Internal(m) => {
-                f.write_str(m)
-            }
+            Error::Invalid(m)
+            | Error::Fetch(m)
+            | Error::NoPipeline(m)
+            | Error::Pipeline(m)
+            | Error::Internal(m) => f.write_str(m),
+            Error::AlreadyDone => f.write_str("the delivery already started a run"),
         }
     }
 }
@@ -41,8 +51,41 @@ impl From<git::Error> for Error {
         match e {
             git::Error::Invalid(m) => Error::Invalid(m),
             git::Error::Fetch(m) => Error::Fetch(m),
+            git::Error::NoPipeline(m) => Error::NoPipeline(m),
         }
     }
+}
+
+impl From<scheduler::Error> for Error {
+    fn from(e: scheduler::Error) -> Self {
+        Error::Internal(e.to_string())
+    }
+}
+
+/// What a run would start from.
+#[derive(Debug, Clone)]
+pub struct Source {
+    /// The repository.
+    pub repo_url: String,
+    /// The event. Its `sha` is the commit (or an annotated tag when
+    /// `peel_tag` is set). Its `ref` may be empty for a manual run: the
+    /// default branch then. Its `changed_files` are filled in here.
+    pub event: ir::Event,
+    /// What `changed_files` compares the commit with.
+    pub diff: DiffBase,
+    /// `event.sha` may be a tag object.
+    pub peel_tag: bool,
+    /// The webhook delivery it comes from, marked done with the run.
+    pub delivery: Option<Uuid>,
+}
+
+/// What [`start`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Started {
+    /// A run, with its ID.
+    Run(Uuid),
+    /// The pipeline's `on:` doesn't fire for the event, for this reason.
+    NotTriggered(String),
 }
 
 /// Triggers a manual run of `repo_url` at `sha` in `org`. Returns the run's
@@ -54,25 +97,12 @@ pub async fn trigger(
     sha: &str,
     git_ref: &str,
 ) -> Result<Uuid, Error> {
-    let fetched = app.git.fetch_pipeline(repo_url, sha, git_ref).await?;
-    let full_name = full_name(repo_url);
     let event = ir::Event {
         r#type: "manual".into(),
         sha: sha.to_string(),
-        r#ref: fetched.git_ref.clone(),
-        branch: fetched
-            .git_ref
-            .strip_prefix("refs/heads/")
-            .unwrap_or_default()
-            .to_string(),
-        tag: fetched
-            .git_ref
-            .strip_prefix("refs/tags/")
-            .unwrap_or_default()
-            .to_string(),
+        r#ref: git_ref.to_string(),
         repository: MessageField::some(ir::Repository {
-            full_name: full_name.clone(),
-            default_branch: fetched.default_branch.clone(),
+            full_name: full_name(repo_url),
             ..Default::default()
         }),
         actor: MessageField::some(ir::Actor {
@@ -81,19 +111,85 @@ pub async fn trigger(
         }),
         ..Default::default()
     };
-    let (pipeline_ir, event) = compile(fetched.pipeline, event).await?;
+    let source = Source {
+        repo_url: repo_url.to_string(),
+        event,
+        diff: DiffBase::None,
+        peel_tag: false,
+        delivery: None,
+    };
+    match start(app, org, source).await? {
+        Started::Run(id) => Ok(id),
+        // Manual runs always fire.
+        Started::NotTriggered(why) => Err(Error::Internal(why)),
+    }
+}
+
+/// Fetches, compiles and checks the pipeline for `src`, then plans the run.
+pub async fn start(app: &App, org: OrgId, src: Source) -> Result<Started, Error> {
+    let fetched = app
+        .git
+        .fetch(&git::Request {
+            repo_url: &src.repo_url,
+            sha: &src.event.sha,
+            git_ref: &src.event.r#ref,
+            diff: &src.diff,
+            peel_tag: src.peel_tag,
+            default_branch: src
+                .event
+                .repository
+                .as_option()
+                .map_or("", |r| r.default_branch.as_str()),
+            pull_request: src.event.r#type == "pull_request",
+        })
+        .await?;
+    if let Some(note) = &fetched.changed_note {
+        tracing::info!(repo = %src.repo_url, sha = %fetched.sha, "{note}");
+    }
+    let mut event = src.event;
+    event.sha = fetched.sha.clone();
+    event.r#ref = fetched.git_ref.clone();
+    if event.r#type == "manual" {
+        event.branch = fetched
+            .git_ref
+            .strip_prefix("refs/heads/")
+            .unwrap_or_default()
+            .to_string();
+        event.tag = fetched
+            .git_ref
+            .strip_prefix("refs/tags/")
+            .unwrap_or_default()
+            .to_string();
+    }
+    event.changed_files = fetched.changed_files;
+    let repository = event.repository.get_or_insert_default();
+    if repository.default_branch.is_empty() {
+        repository.default_branch = fetched.default_branch.clone();
+    }
+    let full_name = repository.full_name.clone();
+    let compiled = compile(fetched.pipeline, event).await?;
+    let (pipeline_ir, event) = match compiled {
+        Compiled::Ready(ready) => *ready,
+        Compiled::NotTriggered(why) => return Ok(Started::NotTriggered(why)),
+    };
 
     let name = project_name(&full_name);
     let project = app
         .store
-        .ensure_project(org, repo_url, &name, &fetched.default_branch)
+        .ensure_project(org, &src.repo_url, &name, &fetched.default_branch)
         .await
         .map_err(|e| Error::Internal(e.to_string()))?;
+    let forge = app.forge.as_ref().and_then(|f| {
+        Some((
+            f.kind().to_string(),
+            f.repo_for_url(&src.repo_url)?.to_string(),
+        ))
+    });
     let run = NewRun {
         project_id: project.id,
-        trigger: "manual".into(),
-        sha: sha.to_string(),
-        git_ref: fetched.git_ref,
+        trigger: event.r#type.clone(),
+        sha: event.sha.clone(),
+        git_ref: event.r#ref.clone(),
         event: event.encode_to_vec(),
         pipeline_ir: pipeline_ir.encode_to_vec(),
         jobs: pipeline_ir
@@ -106,16 +202,28 @@ pub async fn trigger(
                 capabilities: job_capabilities(j),
             })
             .collect(),
+        forge,
     };
-    scheduler::plan_run(&app.store, org, run)
-        .await
-        .map_err(|e| Error::Internal(e.to_string()))
+    match scheduler::plan_run_for(&app.store, org, run, src.delivery).await? {
+        Some(id) => Ok(Started::Run(id)),
+        None => Err(Error::AlreadyDone),
+    }
 }
 
-/// Compiles the pipeline and checks that its vars evaluate for the event, on
-/// a blocking thread: compiling is CPU work, and the CEL checker runs wasm
-/// that can't run on a tokio thread at all (ADR-0010).
-async fn compile(src: String, event: ir::Event) -> Result<(ir::Pipeline, ir::Event), Error> {
+/// A compiled pipeline.
+enum Compiled {
+    /// Its IR and the event, ready to plan.
+    Ready(Box<(ir::Pipeline, ir::Event)>),
+    /// Its `on:` doesn't fire for the event, for this reason.
+    NotTriggered(String),
+}
+
+/// Compiles the pipeline, checks its `on:` triggers, then checks that its
+/// vars evaluate for the event, on a blocking thread: compiling is CPU work,
+/// and the CEL checker runs wasm that can't run on a tokio thread at all
+/// (ADR-0010). Triggers come before vars: vars may read fields the events
+/// they don't fire for lack.
+async fn compile(src: String, event: ir::Event) -> Result<Compiled, Error> {
     thread_local! {
         // Loading the checker's wasm module is the slow part; keep one per
         // blocking thread (it isn't thread-safe).
@@ -132,10 +240,14 @@ async fn compile(src: String, event: ir::Event) -> Result<(ir::Pipeline, ir::Eve
             let checker = slot.as_mut().expect("just set");
             let pipeline = kiln_pipeline::compile(PIPELINE_FILE, &src, checker)
                 .map_err(|d| Error::Pipeline(d.to_string()))?;
+            let (fires, why) = kiln_pipeline::plan::triggered(&pipeline.ir, &event);
+            if !fires {
+                return Ok(Compiled::NotTriggered(why));
+            }
             pipeline
                 .eval_vars(&event)
                 .map_err(|e| Error::Pipeline(format!("{PIPELINE_FILE}: vars: {e}")))?;
-            Ok((pipeline.ir, event))
+            Ok(Compiled::Ready(Box::new((pipeline.ir, event))))
         })
     })
     .await

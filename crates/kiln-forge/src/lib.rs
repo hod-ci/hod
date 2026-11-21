@@ -36,12 +36,13 @@ pub trait Forge: Send + Sync {
     /// redelivers it.
     fn delivery_id(&self, headers: &HeaderMap) -> Result<String, WebhookError>;
 
-    /// The event name, for the delivery log: `push`, `pull_request`, ….
-    fn event_name(&self, headers: &HeaderMap) -> String;
+    /// The event name: `push`, `pull_request`, …. With the body, it is all
+    /// [`Forge::parse`] needs, so a stored delivery can be parsed again.
+    fn event_name(&self, headers: &HeaderMap) -> Result<String, WebhookError>;
 
-    /// Turns a verified webhook into a run candidate, or a reason to ignore
-    /// it.
-    fn parse(&self, headers: &HeaderMap, body: &[u8]) -> Result<Hook, WebhookError>;
+    /// Turns a verified webhook's event and body into a run candidate, or a
+    /// reason to ignore it.
+    fn parse(&self, event: &str, body: &[u8]) -> Result<Hook, WebhookError>;
 
     /// The repository a clone URL names, if it is on this forge.
     fn repo_for_url(&self, url: &str) -> Option<RepoRef>;

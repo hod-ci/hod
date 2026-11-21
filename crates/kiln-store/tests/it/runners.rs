@@ -42,6 +42,7 @@ async fn setup(store: &Store, jobs: &[(&str, &[&str])]) -> (OrgId, Uuid, Vec<Uui
     let (run, _) = tx
         .create_run(NewRun {
             project_id: project.id,
+            forge: None,
             trigger: "manual".into(),
             sha: "a".repeat(40),
             git_ref: "refs/heads/main".into(),

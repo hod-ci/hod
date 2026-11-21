@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE commit_statuses\n               SET attempts = attempts + 1, last_error = $4,\n                   next_attempt_at = now() + make_interval(secs => $3)\n               WHERE org_id = $1 AND id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Float8",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "861b1838d98058933df14e72b19389daedecafd5ebb40f94ac88a74b989db9ae"
+}

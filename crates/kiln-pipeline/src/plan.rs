@@ -183,6 +183,13 @@ pub fn plan(pipeline: &Pipeline, event: &ir::Event) -> Result<Plan, PlanError> {
     Ok(plan)
 }
 
+/// Whether the pipeline's `on:` triggers fire for an event, and why: the
+/// server's check before it starts a run for a forge event. Manual runs
+/// always fire.
+pub fn triggered(ir: &ir::Pipeline, event: &ir::Event) -> (bool, String) {
+    match_trigger(ir.triggers.as_option(), event)
+}
+
 /// Whether the triggers fire for an event, and why.
 fn match_trigger(t: Option<&ir::Triggers>, ev: &ir::Event) -> (bool, String) {
     let push = t.and_then(|t| t.push.as_option());

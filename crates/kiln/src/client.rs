@@ -1,5 +1,6 @@
 //! Commands that talk to a Kiln server's REST API (docs/design/rest-api.md):
-//! `kiln trigger`, `kiln runs`, `kiln logs`, `kiln cancel` and `kiln rerun`. They need the
+//! `kiln trigger`, `kiln runs`, `kiln logs`, `kiln cancel`, `kiln rerun` and
+//! `kiln deliveries`. They need the
 //! server's URL (`--server` or `KILN_SERVER`) and the admin token
 //! (`KILN_TOKEN`; never a flag, so it doesn't show up in `ps`).
 
@@ -10,8 +11,8 @@ use std::time::Duration;
 
 use clap::Args;
 use kiln_api::{
-    Job, JobStatus, LOG_COMPLETE, LOG_NEXT_OFFSET, PREFIX, Problem, RerunJobs, RerunRequest, Run,
-    RunPage, RunResult, RunStatus, ServerInfo, TriggerRun,
+    Delivery, DeliveryList, Job, JobStatus, LOG_COMPLETE, LOG_NEXT_OFFSET, PREFIX, Problem,
+    RerunJobs, RerunRequest, Run, RunPage, RunResult, RunStatus, ServerInfo, TriggerRun,
 };
 use reqwest::blocking::{Client, RequestBuilder, Response};
 use time::OffsetDateTime;
@@ -329,9 +330,13 @@ fn show_runs(runs: &[Run], now: OffsetDateTime) -> String {
             ]
         })
         .collect();
-    let head = ["RUN", "STATUS", "REF", "COMMIT", "CREATED", "TOOK"];
+    table(["RUN", "STATUS", "REF", "COMMIT", "CREATED", "TOOK"], &rows)
+}
+
+/// Rows under a header, in columns padded to their widest cell.
+fn table<const N: usize>(head: [&str; N], rows: &[[String; N]]) -> String {
     let mut widths = head.map(str::len);
-    for row in &rows {
+    for row in rows {
         for (w, c) in widths.iter_mut().zip(row) {
             *w = (*w).max(c.chars().count());
         }
@@ -342,16 +347,87 @@ fn show_runs(runs: &[Run], now: OffsetDateTime) -> String {
             if i + 1 == cells.len() {
                 s.push_str(c);
             } else {
-                s.push_str(&format!("{c:w$}  "));
+                let pad = w.saturating_sub(c.chars().count());
+                s.push_str(c);
+                s.push_str(&" ".repeat(pad + 2));
             }
         }
         s.trim_end().to_string() + "\n"
     };
     let mut out = line(&head);
-    for row in &rows {
+    for row in rows {
         out.push_str(&line(&row.each_ref().map(String::as_str)));
     }
     out
+}
+
+/// `kiln deliveries`.
+#[derive(Args)]
+pub(crate) struct DeliveriesArgs {
+    #[command(flatten)]
+    server: ServerArgs,
+    /// How many deliveries to show, newest first
+    #[arg(long, default_value_t = 20)]
+    limit: u32,
+}
+
+/// Lists recent webhook deliveries and what they did.
+pub(crate) fn deliveries(args: DeliveriesArgs) -> Result<ExitCode> {
+    let api = Api::new(&args.server)?;
+    let org = api.org(&args.server)?;
+    let list: DeliveryList = api.send(api.get(&format!(
+        "/orgs/{org}/webhooks/deliveries?limit={}",
+        args.limit
+    )))?;
+    print!(
+        "{}",
+        show_deliveries(&list.deliveries, OffsetDateTime::now_utc())
+    );
+    Ok(ExitCode::SUCCESS)
+}
+
+fn show_deliveries(deliveries: &[Delivery], now: OffsetDateTime) -> String {
+    if deliveries.is_empty() {
+        return "no webhook deliveries\n".into();
+    }
+    let rows: Vec<[String; 6]> = deliveries
+        .iter()
+        .map(|d| {
+            let git_ref = d
+                .git_ref
+                .strip_prefix("refs/heads/")
+                .or_else(|| d.git_ref.strip_prefix("refs/tags/"))
+                .unwrap_or(&d.git_ref);
+            let outcome = match (&d.run, d.reason.is_empty()) {
+                (Some(run), _) => run.clone(),
+                (None, false) => d.reason.clone(),
+                (None, true) => "-".into(),
+            };
+            [
+                format!("{} ago", duration(now - d.received_at)),
+                d.event.clone(),
+                if git_ref.is_empty() {
+                    "-".into()
+                } else {
+                    git_ref.to_string()
+                },
+                d.sha[..d.sha.len().min(12)].to_string(),
+                d.status.to_string(),
+                outcome,
+            ]
+        })
+        .collect();
+    table(
+        [
+            "RECEIVED",
+            "EVENT",
+            "REF",
+            "COMMIT",
+            "STATUS",
+            "RUN OR REASON",
+        ],
+        &rows,
+    )
 }
 
 /// A duration, short: 42s, 3m12s, 2h05m, 4d.
@@ -566,6 +642,57 @@ mod tests {
 
     // Snapshots record today's output, not a promise (docs/design/testing.md,
     // section 2): when a change to it is intended, accept the new snapshot.
+    #[test]
+    fn deliveries_table() {
+        let now = OffsetDateTime::UNIX_EPOCH + time::Duration::days(1);
+        let d =
+            |event: &str, git_ref: &str, status, run: Option<&str>, reason: &str, ago| Delivery {
+                id: "x".into(),
+                forge: "forgejo".into(),
+                delivery_id: "y".into(),
+                event: event.into(),
+                git_ref: git_ref.into(),
+                sha: if git_ref.is_empty() {
+                    String::new()
+                } else {
+                    "0123456789abcdef".into()
+                },
+                status,
+                reason: reason.into(),
+                run: run.map(String::from),
+                attempts: 1,
+                received_at: now - time::Duration::seconds(ago),
+            };
+        use kiln_api::DeliveryStatus as S;
+        let list = [
+            d("push", "refs/heads/main", S::Done, Some("kiln#14"), "", 5),
+            d(
+                "push",
+                "refs/heads/docs",
+                S::Ignored,
+                None,
+                "\"docs\" matches none of on.push.branches [\"main\"]",
+                65,
+            ),
+            d("pull_request", "refs/pull/3/head", S::Pending, None, "", 70),
+            d(
+                "issues",
+                "",
+                S::Ignored,
+                None,
+                "issues events don't start runs",
+                3700,
+            ),
+        ];
+        insta::assert_snapshot!(show_deliveries(&list, now), @r#"
+        RECEIVED   EVENT         REF               COMMIT        STATUS   RUN OR REASON
+        5s ago     push          main              0123456789ab  done     kiln#14
+        1m05s ago  push          docs              0123456789ab  ignored  "docs" matches none of on.push.branches ["main"]
+        1m10s ago  pull_request  refs/pull/3/head  0123456789ab  pending  -
+        1h01m ago  issues        -                               ignored  issues events don't start runs
+        "#);
+    }
+
     #[test]
     fn runs_table() {
         let now = OffsetDateTime::UNIX_EPOCH + time::Duration::days(1);

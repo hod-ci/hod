@@ -31,6 +31,38 @@ pub struct Config {
     /// section 2): at least 32 characters. Without one, no runner can
     /// register.
     pub runner_token: Option<String>,
+    /// The Forgejo that sends webhooks and gets commit statuses
+    /// (docs/design/forges.md), if any.
+    pub forgejo: Option<ForgejoConfig>,
+}
+
+/// A Forgejo (or Gitea) instance.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ForgejoConfig {
+    /// Its URL, such as `https://codeberg.org`. No trailing slash.
+    pub url: String,
+    /// An API token that may write commit statuses.
+    pub token: String,
+    /// The secret webhooks are signed with: at least 32 characters.
+    pub webhook_secret: String,
+}
+
+impl std::fmt::Debug for ForgejoConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Never the token or the secret.
+        f.debug_struct("ForgejoConfig")
+            .field("url", &self.url)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The file's `[forgejo]` table.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ForgejoFile {
+    url: Option<String>,
+    token: Option<String>,
+    webhook_secret: Option<String>,
 }
 
 /// The file's shape. Every field is optional; defaults and the environment
@@ -46,13 +78,15 @@ struct File {
     org: Option<String>,
     git_protocols: Option<Vec<String>>,
     runner_token: Option<String>,
+    forgejo: Option<ForgejoFile>,
 }
 
 impl Config {
     /// Reads `file` (if given), then applies the environment as read by
     /// `env`: `KILN_LISTEN`, `KILN_PUBLIC_URL`, `DATABASE_URL`,
     /// `KILN_ADMIN_TOKEN`, `KILN_STORAGE`, `KILN_ORG`, `KILN_GIT_PROTOCOLS`
-    /// (comma-separated), `KILN_RUNNER_TOKEN`.
+    /// (comma-separated), `KILN_RUNNER_TOKEN`, and `KILN_FORGEJO_URL`,
+    /// `KILN_FORGEJO_TOKEN`, `KILN_FORGEJO_WEBHOOK_SECRET`.
     pub fn load(
         file: Option<&Path>,
         env: impl Fn(&str) -> Option<String>,
@@ -121,6 +155,45 @@ impl Config {
         if runner_token.as_ref().is_some_and(|t| t.len() < 32) {
             return Err("the runner token must be at least 32 characters".into());
         }
+        let ff = f.forgejo.unwrap_or_default();
+        let forgejo = match (
+            env("KILN_FORGEJO_URL").or(ff.url),
+            env("KILN_FORGEJO_TOKEN").or(ff.token),
+            env("KILN_FORGEJO_WEBHOOK_SECRET").or(ff.webhook_secret),
+        ) {
+            (None, None, None) => None,
+            (Some(url), Some(token), Some(webhook_secret)) => {
+                let url = url.trim_end_matches('/').to_string();
+                let parsed =
+                    url::Url::parse(&url).map_err(|e| format!("KILN_FORGEJO_URL={url}: {e}"))?;
+                if !matches!(parsed.scheme(), "http" | "https") {
+                    return Err(format!("KILN_FORGEJO_URL={url}: want an http or https URL"));
+                }
+                if !git_protocols.iter().any(|p| p == parsed.scheme()) {
+                    return Err(format!(
+                        "KILN_FORGEJO_URL is {}, but KILN_GIT_PROTOCOLS doesn't allow {:?}: \
+                         the server couldn't fetch its repositories",
+                        url,
+                        parsed.scheme()
+                    ));
+                }
+                if webhook_secret.len() < 32 {
+                    return Err("the Forgejo webhook secret must be at least 32 characters".into());
+                }
+                Some(ForgejoConfig {
+                    url,
+                    token,
+                    webhook_secret,
+                })
+            }
+            _ => {
+                return Err(
+                    "Forgejo needs all of KILN_FORGEJO_URL, KILN_FORGEJO_TOKEN and \
+                     KILN_FORGEJO_WEBHOOK_SECRET"
+                        .into(),
+                );
+            }
+        };
         Ok(Config {
             listen,
             public_url,
@@ -130,6 +203,7 @@ impl Config {
             org,
             git_protocols,
             runner_token,
+            forgejo,
         })
     }
 }
@@ -217,5 +291,45 @@ mod tests {
         )
         .unwrap_err();
         assert!(e.contains("runner token"), "{e}");
+    }
+
+    #[test]
+    fn forgejo() {
+        const SECRET: &str = "a-webhook-secret-of-32-characters!";
+        let base = [("DATABASE_URL", "x"), ("KILN_ADMIN_TOKEN", TOKEN)];
+        let with = |extra: &[(&'static str, &'static str)]| {
+            let mut vars = base.to_vec();
+            vars.extend_from_slice(extra);
+            Config::load(None, env(&vars))
+        };
+        assert_eq!(with(&[]).unwrap().forgejo, None);
+        let c = with(&[
+            ("KILN_FORGEJO_URL", "https://forge.test/"),
+            ("KILN_FORGEJO_TOKEN", "tok"),
+            ("KILN_FORGEJO_WEBHOOK_SECRET", SECRET),
+        ])
+        .unwrap();
+        let f = c.forgejo.unwrap();
+        assert_eq!(f.url, "https://forge.test");
+        assert!(
+            !format!("{f:?}").contains(SECRET),
+            "secrets stay out of logs"
+        );
+        let e = with(&[("KILN_FORGEJO_URL", "https://forge.test")]).unwrap_err();
+        assert!(e.contains("all of"), "{e}");
+        let e = with(&[
+            ("KILN_FORGEJO_URL", "http://forge.test"),
+            ("KILN_FORGEJO_TOKEN", "tok"),
+            ("KILN_FORGEJO_WEBHOOK_SECRET", SECRET),
+        ])
+        .unwrap_err();
+        assert!(e.contains("KILN_GIT_PROTOCOLS"), "{e}");
+        let e = with(&[
+            ("KILN_FORGEJO_URL", "https://forge.test"),
+            ("KILN_FORGEJO_TOKEN", "tok"),
+            ("KILN_FORGEJO_WEBHOOK_SECRET", "short"),
+        ])
+        .unwrap_err();
+        assert!(e.contains("32 characters"), "{e}");
     }
 }

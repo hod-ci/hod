@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Kiln API",
-    "description": "The public API of a Kiln server: trigger, read, list, cancel and rerun runs, and read jobs and their logs. Conventions: docs/design/rest-api.md. Until Kiln 0.1, v1 may change in ways that break clients.",
+    "description": "The public API of a Kiln server: trigger, read, list, cancel and rerun runs, read jobs and their logs, and receive forge webhooks. Conventions: docs/design/rest-api.md. Until Kiln 0.1, v1 may change in ways that break clients.",
     "version": "v1"
   },
   "paths": {
@@ -653,6 +653,172 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/webhooks/deliveries": {
+      "get": {
+        "tags": [
+          "webhooks"
+        ],
+        "summary": "List webhook deliveries, newest first: what each forge event did, and\nwhy an event started no run.",
+        "operationId": "list_deliveries",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Org name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Most deliveries to return: 50 by default, at most 500.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveryList"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such org",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/webhooks/forgejo": {
+      "post": {
+        "tags": [
+          "webhooks"
+        ],
+        "summary": "Receive a Forgejo (or Gitea) webhook.",
+        "description": "Configure it on the repository (or org) in Forgejo: this URL, content type\n`application/json`, the server's `KILN_FORGEJO_WEBHOOK_SECRET` as the\nsecret, and the push and pull request events. The body is signed with\nHMAC-SHA256 (`X-Forgejo-Signature`) instead of an admin token. Kiln\nstores the delivery and answers at once; pushes and pull requests are\nprocessed in the background (`GET …/webhooks/deliveries` shows what\nhappened). A redelivery returns the stored delivery and starts nothing.",
+        "operationId": "forgejo_webhook",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Org name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Forgejo-Signature",
+            "in": "header",
+            "description": "Hex HMAC-SHA256 of the body, keyed by the webhook secret",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Forgejo-Event",
+            "in": "header",
+            "description": "The event: push, pull_request, …",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Forgejo-Delivery",
+            "in": "header",
+            "description": "The delivery's ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "description": "The forge's JSON payload",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "A delivery already received",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Delivery"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Stored: pending, or ignored with the reason",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Delivery"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a webhook Forgejo sends, or a repository on another forge",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong signature",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such org, or no Forgejo configured",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ]
+      }
+    },
     "/api/v1/server": {
       "get": {
         "tags": [
@@ -696,6 +862,99 @@
   },
   "components": {
     "schemas": {
+      "Delivery": {
+        "type": "object",
+        "description": "A webhook delivery: what a forge sent, and what Kiln did with it.",
+        "required": [
+          "id",
+          "forge",
+          "delivery_id",
+          "event",
+          "ref",
+          "sha",
+          "status",
+          "reason",
+          "attempts",
+          "received_at"
+        ],
+        "properties": {
+          "attempts": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Processing attempts so far."
+          },
+          "delivery_id": {
+            "type": "string",
+            "description": "The forge's ID for the delivery."
+          },
+          "event": {
+            "type": "string",
+            "description": "The forge's event name, such as `push` or `pull_request`."
+          },
+          "forge": {
+            "type": "string",
+            "description": "The forge kind: `forgejo`."
+          },
+          "id": {
+            "type": "string",
+            "description": "Kiln's ID for it (a UUID)."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why it was ignored or failed, or why its last attempt failed."
+          },
+          "received_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it arrived."
+          },
+          "ref": {
+            "type": "string",
+            "description": "The ref it is about; empty if it wasn't a run candidate."
+          },
+          "run": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The run it started, as `project#number`; `null` if none."
+          },
+          "sha": {
+            "type": "string",
+            "description": "The commit it is about; empty if it wasn't a run candidate."
+          },
+          "status": {
+            "$ref": "#/components/schemas/DeliveryStatus",
+            "description": "Where it is."
+          }
+        }
+      },
+      "DeliveryList": {
+        "type": "object",
+        "description": "Webhook deliveries, newest first.",
+        "required": [
+          "deliveries"
+        ],
+        "properties": {
+          "deliveries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Delivery"
+            },
+            "description": "The deliveries."
+          }
+        }
+      },
+      "DeliveryStatus": {
+        "type": "string",
+        "description": "Where a webhook delivery is (docs/design/forges.md).",
+        "enum": [
+          "pending",
+          "done",
+          "ignored",
+          "failed"
+        ]
+      },
       "Job": {
         "type": "object",
         "description": "A job of a run.",
@@ -1060,7 +1319,7 @@
           },
           "trigger": {
             "type": "string",
-            "description": "What started the run: `manual` for now."
+            "description": "What started the run: the event type, `manual`, `push`, `tag` or\n`pull_request`."
           }
         }
       },

@@ -2,8 +2,8 @@
 //! in `kiln-api`; the OpenAPI document is generated from the handlers'
 //! `#[utoipa::path]` annotations and committed as `api/openapi.json`.
 //!
-//! Every route needs the admin token for now. Errors are RFC 9457 problem
-//! details.
+//! Every route needs the admin token, except forge webhooks, which are
+//! signed instead. Errors are RFC 9457 problem details.
 
 use std::sync::{Arc, OnceLock};
 
@@ -14,9 +14,12 @@ use axum::http::{HeaderName, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
 use kiln_api::{
-    Job, JobAttempt, JobStatus, LOG_COMPLETE, LOG_NEXT_OFFSET, PROBLEM_JSON, Problem, RerunJobs,
-    RerunRequest, Run, RunPage, ServerInfo, TriggerRun,
+    Delivery, DeliveryList, DeliveryStatus, Job, JobAttempt, JobStatus, LOG_COMPLETE,
+    LOG_NEXT_OFFSET, PROBLEM_JSON, Problem, RerunJobs, RerunRequest, Run, RunPage, ServerInfo,
+    TriggerRun,
 };
+use kiln_forge::{Hook, WebhookError};
+use kiln_store::NewDelivery;
 use kiln_store::OrgId;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -38,7 +41,7 @@ const MAX_LIMIT: u32 = 500;
 #[openapi(
     info(
         title = "Kiln API",
-        description = "The public API of a Kiln server: trigger, read, list, cancel and rerun runs, and read jobs and their logs. Conventions: docs/design/rest-api.md. Until Kiln 0.1, v1 may change in ways that break clients.",
+        description = "The public API of a Kiln server: trigger, read, list, cancel and rerun runs, read jobs and their logs, and receive forge webhooks. Conventions: docs/design/rest-api.md. Until Kiln 0.1, v1 may change in ways that break clients.",
     ),
     modifiers(&AdminToken),
     security(("admin_token" = [])),
@@ -69,7 +72,9 @@ fn routes() -> OpenApiRouter<Arc<App>> {
         .routes(routes!(cancel_run))
         .routes(routes!(rerun_run))
         .routes(routes!(get_job))
-        .routes(routes!(get_log));
+        .routes(routes!(get_log))
+        .routes(routes!(forgejo_webhook))
+        .routes(routes!(list_deliveries));
     OpenApiRouter::with_openapi(ApiDoc::openapi()).nest(kiln_api::PREFIX, v1)
 }
 
@@ -86,10 +91,14 @@ pub fn openapi_json() -> String {
     s
 }
 
+/// The largest request body: webhook payloads list commits and can be big.
+const MAX_BODY: usize = 5 << 20;
+
 /// The API's axum routes.
 pub(crate) fn router() -> Router<Arc<App>> {
     let (router, _) = routes().split_for_parts();
     router
+        .layer(axum::extract::DefaultBodyLimit::max(MAX_BODY))
         .route(
             "/api/v1/openapi.json",
             axum::routing::get(|| async {
@@ -298,8 +307,12 @@ async fn trigger_run(
         .await
         .map_err(|e| match e {
             trigger::Error::Invalid(m) | trigger::Error::Pipeline(m) => ApiError::bad_request(m),
-            trigger::Error::Fetch(m) => ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, m),
-            trigger::Error::Internal(m) => ApiError::internal(m),
+            trigger::Error::Fetch(m) | trigger::Error::NoPipeline(m) => {
+                ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, m)
+            }
+            e @ (trigger::Error::Internal(_) | trigger::Error::AlreadyDone) => {
+                ApiError::internal(e.to_string())
+            }
         })?;
     tracing::info!(run = %id, repo = %repo_url, sha = %sha, "run triggered");
     let (run, jobs) = app
@@ -664,6 +677,156 @@ async fn get_log(
 }
 
 // ---- Helpers ------------------------------------------------------------
+
+// ---- Forges ---------------------------------------------------------------
+
+/// Receive a Forgejo (or Gitea) webhook.
+///
+/// Configure it on the repository (or org) in Forgejo: this URL, content type
+/// `application/json`, the server's `KILN_FORGEJO_WEBHOOK_SECRET` as the
+/// secret, and the push and pull request events. The body is signed with
+/// HMAC-SHA256 (`X-Forgejo-Signature`) instead of an admin token. Kiln
+/// stores the delivery and answers at once; pushes and pull requests are
+/// processed in the background (`GET …/webhooks/deliveries` shows what
+/// happened). A redelivery returns the stored delivery and starts nothing.
+#[utoipa::path(
+    post,
+    path = "/orgs/{org}/webhooks/forgejo",
+    tag = "webhooks",
+    security(()),
+    params(
+        ("org" = String, Path, description = "Org name"),
+        ("X-Forgejo-Signature" = String, Header, description = "Hex HMAC-SHA256 of the body, keyed by the webhook secret"),
+        ("X-Forgejo-Event" = String, Header, description = "The event: push, pull_request, …"),
+        ("X-Forgejo-Delivery" = String, Header, description = "The delivery's ID"),
+    ),
+    request_body(content = String, description = "The forge's JSON payload", content_type = "application/json"),
+    responses(
+        (status = ACCEPTED, body = Delivery, description = "Stored: pending, or ignored with the reason"),
+        (status = OK, body = Delivery, description = "A delivery already received"),
+        (status = BAD_REQUEST, body = Problem, content_type = "application/problem+json",
+         description = "Not a webhook Forgejo sends, or a repository on another forge"),
+        (status = UNAUTHORIZED, body = Problem, content_type = "application/problem+json",
+         description = "Missing or wrong signature"),
+        (status = NOT_FOUND, body = Problem, content_type = "application/problem+json",
+         description = "No such org, or no Forgejo configured"),
+    )
+)]
+async fn forgejo_webhook(
+    State(app): State<Arc<App>>,
+    ApiPath(org): ApiPath<String>,
+    headers: axum::http::HeaderMap,
+    body: axum::body::Bytes,
+) -> Result<Response, ApiError> {
+    let org_id = org_id(&app, &org).await?;
+    let Some(forge) = app.forge.as_ref().filter(|f| f.kind() == "forgejo") else {
+        return Err(ApiError::not_found(
+            "no Forgejo is configured: set KILN_FORGEJO_URL, KILN_FORGEJO_TOKEN and KILN_FORGEJO_WEBHOOK_SECRET",
+        ));
+    };
+    let reject = |e: WebhookError| match e {
+        WebhookError::Signature(m) => {
+            tracing::warn!(reason = %m, "webhook refused");
+            ApiError::new(StatusCode::UNAUTHORIZED, m)
+        }
+        WebhookError::Invalid(m) => ApiError::bad_request(m),
+    };
+    forge.verify(&headers, &body).map_err(reject)?;
+    let delivery_id = forge.delivery_id(&headers).map_err(reject)?;
+    let event = forge.event_name(&headers).map_err(reject)?;
+    let mut new = NewDelivery {
+        forge: forge.kind().into(),
+        delivery_id,
+        event: event.clone(),
+        git_ref: String::new(),
+        sha: String::new(),
+        body: body.to_vec(),
+        status: DeliveryStatus::Pending,
+        reason: String::new(),
+    };
+    match forge.parse(&event, &body).map_err(reject)? {
+        Hook::Ignore(why) => {
+            new.status = DeliveryStatus::Ignored;
+            new.reason = why;
+        }
+        Hook::Run(r) => {
+            if forge.repo_for_url(&r.clone_url).is_none() {
+                return Err(ApiError::bad_request(format!(
+                    "repository {} is not on this server's Forgejo",
+                    r.clone_url
+                )));
+            }
+            new.git_ref = r.event.r#ref.clone();
+            new.sha = r.event.sha.clone();
+        }
+    }
+    let (stored, inserted) = app.store.insert_delivery(org_id, new).await?;
+    tracing::info!(
+        delivery = %stored.id, event = %stored.event, status = %stored.status,
+        reason = %stored.reason, new = inserted, "webhook received"
+    );
+    let code = if inserted {
+        StatusCode::ACCEPTED
+    } else {
+        StatusCode::OK
+    };
+    Ok((code, Json(delivery_to_api(stored))).into_response())
+}
+
+/// How many deliveries to list.
+#[derive(Debug, Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+struct DeliveriesQuery {
+    /// Most deliveries to return: 50 by default, at most 500.
+    limit: Option<u32>,
+}
+
+/// List webhook deliveries, newest first: what each forge event did, and
+/// why an event started no run.
+#[utoipa::path(
+    get,
+    path = "/orgs/{org}/webhooks/deliveries",
+    tag = "webhooks",
+    params(("org" = String, Path, description = "Org name"), DeliveriesQuery),
+    responses(
+        (status = OK, body = DeliveryList),
+        (status = NOT_FOUND, body = Problem, content_type = "application/problem+json", description = "No such org"),
+    )
+)]
+async fn list_deliveries(
+    State(app): State<Arc<App>>,
+    _: Admin,
+    ApiPath(org): ApiPath<String>,
+    ApiQuery(q): ApiQuery<DeliveriesQuery>,
+) -> Result<Json<DeliveryList>, ApiError> {
+    let org_id = org_id(&app, &org).await?;
+    let limit = q.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
+    let deliveries = app
+        .store
+        .list_deliveries(org_id, i64::from(limit))
+        .await?
+        .into_iter()
+        .map(delivery_to_api)
+        .collect();
+    Ok(Json(DeliveryList { deliveries }))
+}
+
+fn delivery_to_api(d: kiln_store::Delivery) -> Delivery {
+    Delivery {
+        id: d.id.to_string(),
+        forge: d.forge,
+        delivery_id: d.delivery_id,
+        event: d.event,
+        git_ref: d.git_ref,
+        sha: d.sha,
+        status: d.status,
+        reason: d.reason,
+        run: d.run.map(|(p, n)| format!("{p}#{n}")),
+        attempts: d.attempts,
+        received_at: d.received_at,
+    }
+}
 
 /// The org named in the path.
 async fn org_id(app: &App, name: &str) -> Result<OrgId, ApiError> {

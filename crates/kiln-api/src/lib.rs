@@ -77,7 +77,8 @@ pub struct Run {
     pub result: Option<RunResult>,
     /// The run's attempt, from 1: rerunning its failed jobs starts the next.
     pub attempt: i32,
-    /// What started the run: `manual` for now.
+    /// What started the run: the event type, `manual`, `push`, `tag` or
+    /// `pull_request`.
     pub trigger: String,
     /// Commit the run builds.
     pub sha: String,
@@ -209,6 +210,45 @@ pub struct RunPage {
     pub next_cursor: Option<String>,
 }
 
+/// A webhook delivery: what a forge sent, and what Kiln did with it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Delivery {
+    /// Kiln's ID for it (a UUID).
+    pub id: String,
+    /// The forge kind: `forgejo`.
+    pub forge: String,
+    /// The forge's ID for the delivery.
+    pub delivery_id: String,
+    /// The forge's event name, such as `push` or `pull_request`.
+    pub event: String,
+    /// The ref it is about; empty if it wasn't a run candidate.
+    #[serde(rename = "ref")]
+    pub git_ref: String,
+    /// The commit it is about; empty if it wasn't a run candidate.
+    pub sha: String,
+    /// Where it is.
+    pub status: DeliveryStatus,
+    /// Why it was ignored or failed, or why its last attempt failed.
+    pub reason: String,
+    /// The run it started, as `project#number`; `null` if none.
+    pub run: Option<String>,
+    /// Processing attempts so far.
+    pub attempts: i32,
+    /// When it arrived.
+    #[serde(with = "time::serde::rfc3339")]
+    #[cfg_attr(feature = "openapi", schema(value_type = String, format = DateTime))]
+    pub received_at: OffsetDateTime,
+}
+
+/// Webhook deliveries, newest first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct DeliveryList {
+    /// The deliveries.
+    pub deliveries: Vec<Delivery>,
+}
+
 /// An error response (RFC 9457 problem details), served as
 /// `application/problem+json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -260,6 +300,22 @@ macro_rules! status_enum {
             }
         }
     };
+}
+
+status_enum! {
+    /// Where a webhook delivery is (docs/design/forges.md).
+    DeliveryStatus {
+        /// Waiting to be processed, or to be retried after a failed fetch.
+        Pending = "pending",
+        /// It started a run.
+        Done = "done",
+        /// Nothing to do: an event that doesn't start runs, a branch the
+        /// pipeline's `on:` doesn't match, or no pipeline file.
+        Ignored = "ignored",
+        /// It couldn't start a run: the pipeline doesn't compile, or the
+        /// repository couldn't be fetched.
+        Failed = "failed",
+    }
 }
 
 status_enum! {

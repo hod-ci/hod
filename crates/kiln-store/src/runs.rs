@@ -54,6 +54,9 @@ pub struct NewRun {
     pub pipeline_ir: Vec<u8>,
     /// Its jobs, created `pending`.
     pub jobs: Vec<NewJob>,
+    /// The forge that gets its commit statuses, if its repository is on the
+    /// configured one: the forge kind and `owner/name` there.
+    pub forge: Option<(String, String)>,
 }
 
 /// A run as stored, without the event and IR.
@@ -139,6 +142,14 @@ pub struct LockedRun {
     pub cancelled: bool,
     /// Whether its current run attempt has started.
     pub started: bool,
+    /// Its project's name.
+    pub project: String,
+    /// Its number in the project.
+    pub number: i64,
+    /// Its commit.
+    pub sha: String,
+    /// The forge that gets its commit statuses: kind and `owner/name`.
+    pub forge: Option<(String, String)>,
 }
 
 /// How a job (or one attempt of it) ended.
@@ -393,8 +404,8 @@ impl RunTx {
         let id = Uuid::now_v7();
         sqlx::query!(
             r#"INSERT INTO runs (org_id, id, project_id, number, status, trigger, sha, ref,
-                                 event, pipeline_ir)
-               VALUES ($1, $2, $3, $4, 'queued', $5, $6, $7, $8, $9)"#,
+                                 event, pipeline_ir, forge, forge_repo)
+               VALUES ($1, $2, $3, $4, 'queued', $5, $6, $7, $8, $9, $10, $11)"#,
             org,
             id,
             run.project_id,
@@ -403,7 +414,9 @@ impl RunTx {
             run.sha,
             run.git_ref,
             run.event,
-            run.pipeline_ir
+            run.pipeline_ir,
+            run.forge.as_ref().map(|f| f.0.as_str()),
+            run.forge.as_ref().map(|f| f.1.as_str())
         )
         .execute(&mut *self.tx)
         .await?;
@@ -430,8 +443,10 @@ impl RunTx {
     /// decided one at a time. `None` if it doesn't exist in this org.
     pub async fn lock_run(&mut self, run: Uuid) -> Result<Option<LockedRun>> {
         let row = sqlx::query!(
-            r#"SELECT status, result, event, pipeline_ir, cancelled_at, started_at FROM runs
-               WHERE org_id = $1 AND id = $2 FOR UPDATE"#,
+            r#"SELECT r.status, r.result, r.event, r.pipeline_ir, r.cancelled_at, r.started_at,
+                      p.name AS project, r.number, r.sha, r.forge, r.forge_repo
+               FROM runs r JOIN projects p ON p.org_id = r.org_id AND p.id = r.project_id
+               WHERE r.org_id = $1 AND r.id = $2 FOR UPDATE OF r"#,
             self.org.0,
             run
         )
@@ -445,6 +460,10 @@ impl RunTx {
                 pipeline_ir: r.pipeline_ir,
                 cancelled: r.cancelled_at.is_some(),
                 started: r.started_at.is_some(),
+                project: r.project,
+                number: r.number,
+                sha: r.sha,
+                forge: r.forge.zip(r.forge_repo),
             })
         })
         .transpose()

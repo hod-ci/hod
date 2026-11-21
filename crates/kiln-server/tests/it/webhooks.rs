@@ -1,0 +1,569 @@
+//! Forge webhooks through the server: deliveries stored and processed into
+//! runs, `on:` filtering, changed files from git, and commit statuses. The
+//! forge is a [`TestForge`]: Forgejo's parsing and signatures over local
+//! repositories. The real Forgejo is in the kiln crate's `forgejo` tests.
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use buffa::Message;
+use kiln_api::{Delivery, DeliveryList, DeliveryStatus, Run};
+use kiln_forge::{StatusError, StatusState};
+use kiln_pipeline::ir;
+use kiln_server::testing::{GitRepo, TEST_TOKEN, TestForge, TestOptions, TestServer, deliver};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+const PIPELINE: &str = r#"
+version: 0
+on:
+  push:
+    branches: [trunk, "feature/*"]
+    tags: ["v*"]
+  pull_request: {}
+jobs:
+  build:
+    steps: [{run: make}]
+  test:
+    needs: [build]
+    steps: [{run: make test}]
+"#;
+
+const ZERO: &str = "0000000000000000000000000000000000000000";
+
+struct Fixture {
+    s: TestServer,
+    forge: Arc<TestForge>,
+    repo: GitRepo,
+    http: reqwest::Client,
+}
+
+impl Fixture {
+    async fn new() -> Option<Fixture> {
+        Fixture::with_files(&[(".kiln/pipeline.yaml", PIPELINE)]).await
+    }
+
+    async fn with_files(files: &[(&str, &str)]) -> Option<Fixture> {
+        let forge = TestForge::new();
+        let s = TestServer::start_opts(TestOptions {
+            forge: Some(forge.clone()),
+            ..Default::default()
+        })
+        .await?;
+        let repo = forge.repo("kiln", "app", files);
+        Some(Fixture {
+            s,
+            forge,
+            repo,
+            http: reqwest::Client::new(),
+        })
+    }
+
+    fn repository(&self) -> Value {
+        json!({
+            "full_name": "kiln/app",
+            "default_branch": "trunk",
+            "clone_url": self.forge.clone_url("kiln", "app"),
+        })
+    }
+
+    fn push(&self, branch: &str, before: &str, after: &str) -> Value {
+        json!({
+            "ref": format!("refs/heads/{branch}"),
+            "before": before,
+            "after": after,
+            "commits": [{"id": after, "message": "a commit\n"}],
+            "repository": self.repository(),
+            "pusher": {"login": "itay"},
+        })
+    }
+
+    async fn send(&self, event: &str, payload: &Value) -> (u16, Delivery) {
+        let r = deliver(&self.s, event, &Uuid::now_v7().to_string(), payload).await;
+        let code = r.status().as_u16();
+        (code, r.json().await.unwrap())
+    }
+
+    async fn deliveries(&self) -> Vec<Delivery> {
+        let r: DeliveryList = self
+            .http
+            .get(format!(
+                "{}/api/v1/orgs/acme/webhooks/deliveries",
+                self.s.url
+            ))
+            .bearer_auth(TEST_TOKEN)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        r.deliveries
+    }
+
+    /// Waits until the delivery isn't pending.
+    async fn processed(&self, id: &str) -> Delivery {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let d = self
+                .deliveries()
+                .await
+                .into_iter()
+                .find(|d| d.id == id)
+                .expect("the delivery is listed");
+            if d.status != DeliveryStatus::Pending {
+                return d;
+            }
+            assert!(Instant::now() < deadline, "still pending: {d:?}");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+
+    /// Delivers and waits for the result.
+    async fn run_for(&self, event: &str, payload: &Value) -> Delivery {
+        let (code, d) = self.send(event, payload).await;
+        assert_eq!(code, 202, "{d:?}");
+        self.processed(&d.id).await
+    }
+
+    async fn get_run(&self, name: &str) -> Run {
+        let (project, number) = name.split_once('#').unwrap();
+        self.http
+            .get(format!(
+                "{}/api/v1/orgs/acme/projects/{project}/runs/{number}",
+                self.s.url
+            ))
+            .bearer_auth(TEST_TOKEN)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap()
+    }
+
+    /// The stored event of a run.
+    async fn event(&self, run: &Run) -> ir::Event {
+        let app = &self.s.app;
+        let mut tx = app.store.begin(app.org).await.unwrap();
+        let locked = tx.lock_run(run.id.parse().unwrap()).await.unwrap().unwrap();
+        ir::Event::decode_from_slice(&locked.event).unwrap()
+    }
+
+    /// Waits until the forge has been sent a status for each of
+    /// `contexts` with these states, the latest one per context counting.
+    async fn statuses(&self, sha: &str, want: &[(&str, StatusState)]) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let posted = self.forge.posted();
+            let latest = |ctx: &str| {
+                posted
+                    .iter()
+                    .rev()
+                    .find(|(_, s, st)| s == sha && st.context == ctx)
+                    .map(|(_, _, st)| st.clone())
+            };
+            if want
+                .iter()
+                .all(|(ctx, state)| latest(ctx).is_some_and(|s| s.state == *state))
+            {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "statuses for {sha}: want {want:?}, posted {posted:#?}"
+            );
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_push_starts_a_run_once_and_reports_statuses() {
+    let Some(f) = Fixture::new().await else {
+        return;
+    };
+    let first = f.repo.git(&["rev-parse", "HEAD"]);
+    let second = f.repo.commit(&[("src/lib.rs", "fn main() {}\n")]);
+    let payload = f.push("trunk", &first, &second);
+    let delivery = Uuid::now_v7().to_string();
+
+    let r = deliver(&f.s, "push", &delivery, &payload).await;
+    assert_eq!(r.status(), 202);
+    let d: Delivery = r.json().await.unwrap();
+    assert_eq!(
+        (d.event.as_str(), d.git_ref.as_str(), d.sha.as_str()),
+        ("push", "refs/heads/trunk", second.as_str())
+    );
+    let d = f.processed(&d.id).await;
+    assert_eq!(d.status, DeliveryStatus::Done, "{d:?}");
+    let name = d.run.clone().unwrap();
+    assert_eq!(name, "app#1");
+
+    // A redelivery is the same delivery: no second run.
+    let r = deliver(&f.s, "push", &delivery, &payload).await;
+    assert_eq!(r.status(), 200);
+    let again: Delivery = r.json().await.unwrap();
+    assert_eq!((again.id, again.run), (d.id, Some(name.clone())));
+    assert_eq!(f.deliveries().await.len(), 1);
+
+    let run = f.get_run(&name).await;
+    assert_eq!(run.trigger, "push");
+    assert_eq!(run.sha, second);
+    let ev = f.event(&run).await;
+    assert_eq!(ev.changed_files, ["src/lib.rs"]);
+    assert_eq!(ev.before_sha, first);
+    assert_eq!(ev.repository.forge, "forgejo");
+    assert_eq!(ev.actor.login, "itay");
+
+    // Every job gets a pending status, with a link to it.
+    f.statuses(
+        &second,
+        &[
+            ("kiln/build", StatusState::Pending),
+            ("kiln/test", StatusState::Pending),
+        ],
+    )
+    .await;
+    let posted = f.forge.posted();
+    let (repo, _, build) = posted
+        .iter()
+        .rev()
+        .find(|(_, _, s)| s.context == "kiln/build")
+        .unwrap();
+    assert_eq!(repo, "kiln/app");
+    assert_eq!(build.description, "queued");
+    assert_eq!(
+        build.target_url,
+        format!(
+            "{}/api/v1/orgs/acme/projects/app/runs/1/jobs/build",
+            f.s.app.public_url
+        )
+    );
+    let test = posted
+        .iter()
+        .rev()
+        .find(|(_, _, s)| s.context == "kiln/test")
+        .unwrap();
+    assert_eq!(test.2.description, "waiting for build");
+
+    // Cancelling ends both jobs: the statuses follow.
+    let r = f
+        .http
+        .post(format!(
+            "{}/api/v1/orgs/acme/projects/app/runs/1/cancel",
+            f.s.url
+        ))
+        .bearer_auth(TEST_TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    f.statuses(
+        &second,
+        &[
+            ("kiln/build", StatusState::Failure),
+            ("kiln/test", StatusState::Failure),
+        ],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn bad_webhooks_are_refused() {
+    let Some(f) = Fixture::new().await else {
+        return;
+    };
+    let sha = f.repo.git(&["rev-parse", "HEAD"]);
+    let body = serde_json::to_vec(&f.push("trunk", ZERO, &sha)).unwrap();
+    let url = format!("{}/api/v1/orgs/acme/webhooks/forgejo", f.s.url);
+    let post = |sig: &str, delivery: Option<&str>| {
+        let mut r = f
+            .http
+            .post(&url)
+            .header("x-forgejo-event", "push")
+            .header("x-forgejo-signature", sig)
+            .body(body.clone());
+        if let Some(d) = delivery {
+            r = r.header("x-forgejo-delivery", d);
+        }
+        r.send()
+    };
+    let good = kiln_forge::forgejo_signature(kiln_server::testing::TEST_WEBHOOK_SECRET, &body);
+    let bad = kiln_forge::forgejo_signature("not the secret, not the secret!!", &body);
+    assert_eq!(post(&bad, Some("d1")).await.unwrap().status(), 401);
+    assert_eq!(post("", Some("d1")).await.unwrap().status(), 401);
+    assert_eq!(post(&good, None).await.unwrap().status(), 400);
+    assert_eq!(post(&good, Some("d1")).await.unwrap().status(), 202);
+
+    // A repository on another forge.
+    let mut other = f.push("trunk", ZERO, &sha);
+    other["repository"]["clone_url"] = "https://github.com/acme/app.git".into();
+    let r = deliver(&f.s, "push", "d2", &other).await;
+    assert_eq!(r.status(), 400);
+
+    // Another org.
+    let r = f
+        .http
+        .post(format!("{}/api/v1/orgs/nope/webhooks/forgejo", f.s.url))
+        .header("x-forgejo-event", "push")
+        .header("x-forgejo-delivery", "d3")
+        .header("x-forgejo-signature", &good)
+        .body(body.clone())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 404);
+}
+
+#[tokio::test]
+async fn webhooks_need_a_configured_forge() {
+    let Some(s) = TestServer::start().await else {
+        return;
+    };
+    let r = deliver(&s, "push", "d1", &json!({})).await;
+    assert_eq!(r.status(), 404);
+    let p: kiln_api::Problem = r.json().await.unwrap();
+    assert!(p.detail.contains("KILN_FORGEJO_URL"), "{}", p.detail);
+}
+
+#[tokio::test]
+async fn events_that_dont_start_runs_say_why() {
+    let Some(f) = Fixture::new().await else {
+        return;
+    };
+    let sha = f.repo.git(&["rev-parse", "HEAD"]);
+
+    // Ignored at once, without fetching anything.
+    let (code, d) = f.send("issues", &json!({"action": "opened"})).await;
+    assert_eq!(code, 202);
+    assert_eq!(
+        (d.status, d.reason.as_str()),
+        (DeliveryStatus::Ignored, "issues events don't start runs")
+    );
+    let (_, d) = f.send("push", &f.push("old", &sha, ZERO)).await;
+    assert_eq!(d.status, DeliveryStatus::Ignored);
+
+    // Ignored after the pipeline says so.
+    let d = f.run_for("push", &f.push("docs", ZERO, &sha)).await;
+    assert_eq!(d.status, DeliveryStatus::Ignored, "{d:?}");
+    assert!(d.reason.contains("on.push.branches"), "{}", d.reason);
+    assert!(f.forge.posted().is_empty(), "no run, no status");
+}
+
+#[tokio::test]
+async fn a_commit_without_a_pipeline_is_ignored() {
+    let Some(f) = Fixture::with_files(&[("README", "hi")]).await else {
+        return;
+    };
+    let sha = f.repo.git(&["rev-parse", "HEAD"]);
+    let d = f.run_for("push", &f.push("trunk", ZERO, &sha)).await;
+    assert_eq!(d.status, DeliveryStatus::Ignored, "{d:?}");
+    assert!(d.reason.contains("no .kiln/pipeline.yaml"), "{}", d.reason);
+}
+
+#[tokio::test]
+async fn a_pipeline_that_doesnt_compile_fails_with_a_status() {
+    let Some(f) =
+        Fixture::with_files(&[(".kiln/pipeline.yaml", "version: 0\njobs: {a: {}}\n")]).await
+    else {
+        return;
+    };
+    let sha = f.repo.git(&["rev-parse", "HEAD"]);
+    let d = f.run_for("push", &f.push("trunk", ZERO, &sha)).await;
+    assert_eq!(d.status, DeliveryStatus::Failed, "{d:?}");
+    assert!(d.reason.contains("steps"), "{}", d.reason);
+    f.statuses(&sha, &[("kiln", StatusState::Failure)]).await;
+}
+
+#[tokio::test]
+async fn changed_files_of_new_branches_and_force_pushes() {
+    let Some(f) = Fixture::new().await else {
+        return;
+    };
+    let base = f.repo.git(&["rev-parse", "HEAD"]);
+    f.repo.git(&["checkout", "--quiet", "-b", "feature/x"]);
+    let feature = f.repo.commit(&[("docs/a.md", "a\n"), ("src/b.rs", "b\n")]);
+
+    // A new branch: compared with the default branch.
+    let d = f
+        .run_for("push", &f.push("feature/x", ZERO, &feature))
+        .await;
+    let ev = f.event(&f.get_run(d.run.as_deref().unwrap()).await).await;
+    assert_eq!(ev.changed_files, ["docs/a.md", "src/b.rs"]);
+    assert_eq!(ev.branch, "feature/x");
+
+    // A force push from a commit the repository doesn't have: every file.
+    let gone = "1234567890123456789012345678901234567890";
+    let d = f
+        .run_for("push", &f.push("feature/x", gone, &feature))
+        .await;
+    let ev = f.event(&f.get_run(d.run.as_deref().unwrap()).await).await;
+    assert_eq!(
+        ev.changed_files,
+        [".kiln/pipeline.yaml", "docs/a.md", "src/b.rs"]
+    );
+
+    // The first push of the default branch: every file too.
+    let d = f.run_for("push", &f.push("trunk", ZERO, &base)).await;
+    let ev = f.event(&f.get_run(d.run.as_deref().unwrap()).await).await;
+    assert_eq!(ev.changed_files, [".kiln/pipeline.yaml"]);
+}
+
+#[tokio::test]
+async fn pull_requests_and_tags() {
+    let Some(f) = Fixture::new().await else {
+        return;
+    };
+    let base = f.repo.git(&["rev-parse", "HEAD"]);
+    f.repo.git(&["checkout", "--quiet", "-b", "thing"]);
+    let head = f.repo.commit(&[("src/thing.rs", "x\n")]);
+    f.repo.git(&["checkout", "--quiet", "trunk"]);
+    // The base moved on after the branch: not part of the PR's changes.
+    f.repo.commit(&[("unrelated.txt", "y\n")]);
+
+    let pr = |action: &str, head_repo: i64| {
+        json!({
+            "action": action,
+            "number": 3,
+            "pull_request": {
+                "number": 3,
+                "title": "Thing",
+                "base": {"ref": "trunk", "sha": base, "repo_id": 1},
+                "head": {"ref": "thing", "sha": head, "repo_id": head_repo},
+                "merge_base": base,
+            },
+            "repository": f.repository(),
+            "sender": {"login": "itay"},
+        })
+    };
+    let d = f.run_for("pull_request", &pr("synchronized", 1)).await;
+    assert_eq!(d.status, DeliveryStatus::Done, "{d:?}");
+    let run = f.get_run(d.run.as_deref().unwrap()).await;
+    assert_eq!(
+        (run.trigger.as_str(), run.git_ref.as_str()),
+        ("pull_request", "refs/pull/3/head")
+    );
+    let ev = f.event(&run).await;
+    assert_eq!(ev.changed_files, ["src/thing.rs"]);
+    assert_eq!(ev.pull_request.base_branch, "trunk");
+    f.statuses(&head, &[("kiln/build", StatusState::Pending)])
+        .await;
+
+    let (_, d) = f.send("pull_request", &pr("opened", 2)).await;
+    assert_eq!(d.status, DeliveryStatus::Ignored);
+    assert!(d.reason.contains("forks"), "{}", d.reason);
+
+    // An annotated tag: the run is for the commit it points to.
+    f.repo.git(&["tag", "-a", "-m", "release", "v1.0.0", &base]);
+    let tag_object = f.repo.git(&["rev-parse", "v1.0.0"]);
+    assert_ne!(tag_object, base);
+    let tag = json!({
+        "ref": "refs/tags/v1.0.0",
+        "before": ZERO,
+        "after": tag_object,
+        "repository": f.repository(),
+    });
+    let d = f.run_for("push", &tag).await;
+    assert_eq!(d.status, DeliveryStatus::Done, "{d:?}");
+    let run = f.get_run(d.run.as_deref().unwrap()).await;
+    assert_eq!(
+        (run.trigger.as_str(), run.sha.as_str()),
+        ("tag", base.as_str())
+    );
+    assert_eq!(f.event(&run).await.tag, "v1.0.0");
+}
+
+#[tokio::test]
+async fn fetches_are_retried_then_fail() {
+    let Some(f) = Fixture::new().await else {
+        return;
+    };
+    let sha = f.repo.git(&["rev-parse", "HEAD"]);
+    let mut p = f.push("trunk", ZERO, &sha);
+    p["repository"]["clone_url"] = f.forge.clone_url("kiln", "missing").into();
+    let d = f.run_for("push", &p).await;
+    assert_eq!(d.status, DeliveryStatus::Failed, "{d:?}");
+    // Two retries in TestOptions: three attempts.
+    assert_eq!(d.attempts, 3);
+    assert!(d.reason.contains("after 3 attempts"), "{}", d.reason);
+}
+
+#[tokio::test]
+async fn statuses_are_retried_and_only_the_newest_is_sent() {
+    let Some(f) = Fixture::new().await else {
+        return;
+    };
+    f.forge.failures.lock().unwrap().extend([
+        StatusError {
+            retryable: true,
+            message: "502 Bad Gateway".into(),
+        },
+        StatusError {
+            retryable: true,
+            message: "502 Bad Gateway".into(),
+        },
+    ]);
+    let sha = f.repo.git(&["rev-parse", "HEAD"]);
+    f.run_for("push", &f.push("trunk", ZERO, &sha)).await;
+    f.statuses(
+        &sha,
+        &[
+            ("kiln/build", StatusState::Pending),
+            ("kiln/test", StatusState::Pending),
+        ],
+    )
+    .await;
+    let app = &f.s.app;
+    let run = f.get_run("app#1").await;
+    let rows = app
+        .store
+        .run_statuses(app.org, run.id.parse().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 2);
+    for r in &rows {
+        assert_eq!(r.version, r.sent_version, "{r:?}");
+        assert_eq!(r.last_error, "", "{r:?}");
+    }
+}
+
+#[tokio::test]
+async fn runs_of_repositories_off_the_forge_get_no_statuses() {
+    let Some(f) = Fixture::new().await else {
+        return;
+    };
+    // A manual run of a repository that isn't on the forge.
+    let other = GitRepo::new("off-forge", &[(".kiln/pipeline.yaml", PIPELINE)]);
+    let sha = other.git(&["rev-parse", "HEAD"]);
+    let r = f
+        .http
+        .post(format!("{}/api/v1/orgs/acme/runs", f.s.url))
+        .bearer_auth(TEST_TOKEN)
+        .json(&json!({"repo_url": other.url(), "sha": sha}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 201);
+    // A manual run of one that is gets them.
+    let sha = f.repo.git(&["rev-parse", "HEAD"]);
+    let r = f
+        .http
+        .post(format!("{}/api/v1/orgs/acme/runs", f.s.url))
+        .bearer_auth(TEST_TOKEN)
+        .json(&json!({"repo_url": f.forge.clone_url("kiln", "app"), "sha": sha}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 201);
+    f.statuses(&sha, &[("kiln/build", StatusState::Pending)])
+        .await;
+    assert!(
+        f.forge
+            .posted()
+            .iter()
+            .all(|(repo, _, _)| repo == "kiln/app"),
+        "{:?}",
+        f.forge.posted()
+    );
+}

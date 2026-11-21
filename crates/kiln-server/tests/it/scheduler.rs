@@ -60,6 +60,7 @@ async fn plan(store: &Store, org: OrgId, branch: &str) -> Uuid {
         .unwrap();
     let run = NewRun {
         project_id: project.id,
+        forge: None,
         trigger: "manual".into(),
         sha: event.sha.clone(),
         git_ref: event.r#ref.clone(),

@@ -81,6 +81,7 @@ async fn schema_has_the_dispatch_index_and_org_first_keys() {
 fn new_run(project: uuid::Uuid, jobs: &[&str]) -> kiln_store::NewRun {
     kiln_store::NewRun {
         project_id: project,
+        forge: None,
         trigger: "manual".into(),
         sha: "a".repeat(40),
         git_ref: "refs/heads/main".into(),

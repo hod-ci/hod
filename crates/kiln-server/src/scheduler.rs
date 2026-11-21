@@ -48,12 +48,31 @@ impl From<kiln_store::Error> for Error {
 /// Stores a planned run and queues the jobs that need nothing, in one
 /// transaction. Returns the run's ID.
 pub async fn plan_run(store: &Store, org: OrgId, run: NewRun) -> Result<Uuid, Error> {
+    plan_run_for(store, org, run, None)
+        .await?
+        .ok_or(Error::NotFound)
+}
+
+/// [`plan_run`] for a webhook delivery, which is marked done in the same
+/// transaction. `None` (and no run) if the delivery isn't pending any more:
+/// one delivery never starts two runs.
+pub async fn plan_run_for(
+    store: &Store,
+    org: OrgId,
+    run: NewRun,
+    delivery: Option<Uuid>,
+) -> Result<Option<Uuid>, Error> {
     let mut tx = store.begin(org).await?;
     let (id, _) = tx.create_run(run).await?;
+    if let Some(d) = delivery
+        && !tx.delivery_done(d, id).await?
+    {
+        return Ok(None);
+    }
     let locked = tx.lock_run(id).await?.ok_or(Error::NotFound)?;
     advance(&mut tx, id, &locked).await?;
     tx.commit().await?;
-    Ok(id)
+    Ok(Some(id))
 }
 
 /// Cancels a run: jobs that haven't been assigned end `cancelled` at once;
@@ -174,6 +193,8 @@ pub async fn advance(tx: &mut RunTx, run: Uuid, locked: &LockedRun) -> Result<()
                 To::Ended(end) => {
                     j.status = JobStatus::Ended;
                     j.result = Some(end.result);
+                    j.reason_code = end.code;
+                    j.reason = end.reason.clone();
                 }
             }
         }
@@ -185,6 +206,7 @@ pub async fn advance(tx: &mut RunTx, run: Uuid, locked: &LockedRun) -> Result<()
     if !changes.is_empty() || status != locked.status || result != locked.result {
         tx.set_run_status(run, status, result, started).await?;
     }
+    crate::forges::update_statuses(tx, run, locked, &jobs).await?;
     Ok(())
 }
 

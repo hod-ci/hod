@@ -111,23 +111,19 @@ impl Forge for Forgejo {
         Ok(id.to_string())
     }
 
-    fn event_name(&self, headers: &HeaderMap) -> String {
-        // X-Forgejo-Event-Type is exact (`pull_request_sync`); X-Forgejo-Event
-        // is the group (`pull_request`), which is what we dispatch on.
-        header(headers, "x-forgejo-event-type")
-            .or_else(|| header(headers, "x-gitea-event-type"))
-            .or_else(|| header(headers, "x-forgejo-event"))
+    fn event_name(&self, headers: &HeaderMap) -> Result<String, WebhookError> {
+        // X-Forgejo-Event is the group (`pull_request` for every pull request
+        // action); X-Forgejo-Event-Type is finer (`pull_request_sync`). The
+        // payload's `action` says the rest.
+        header(headers, "x-forgejo-event")
             .or_else(|| header(headers, "x-gitea-event"))
-            .unwrap_or("")
-            .to_string()
+            .map(str::to_string)
+            .ok_or_else(|| WebhookError::Invalid("no X-Forgejo-Event header".into()))
     }
 
-    fn parse(&self, headers: &HeaderMap, body: &[u8]) -> Result<Hook, WebhookError> {
-        let group = header(headers, "x-forgejo-event")
-            .or_else(|| header(headers, "x-gitea-event"))
-            .ok_or_else(|| WebhookError::Invalid("no X-Forgejo-Event header".into()))?;
-        let invalid = |e: serde_json::Error| WebhookError::Invalid(format!("{group} payload: {e}"));
-        match group {
+    fn parse(&self, event: &str, body: &[u8]) -> Result<Hook, WebhookError> {
+        let invalid = |e: serde_json::Error| WebhookError::Invalid(format!("{event} payload: {e}"));
+        match event {
             "push" => convert_push(serde_json::from_slice(body).map_err(invalid)?),
             "pull_request" => convert_pull_request(serde_json::from_slice(body).map_err(invalid)?),
             other => Ok(Hook::Ignore(format!("{other} events don't start runs"))),

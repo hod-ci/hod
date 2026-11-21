@@ -11,10 +11,12 @@ use sqlx::migrate::Migrator;
 use sqlx::postgres::PgPoolOptions;
 use uuid::Uuid;
 
+pub mod forges;
 pub mod runners;
 pub mod runs;
 pub mod testing;
 
+pub use forges::{ClaimedDelivery, Delivery, DeliveryStatus, NewDelivery, NewStatus, StoredStatus};
 pub use runners::{NewRunner, Runner};
 pub use runs::{Ending, Job, LockedRun, NewJob, NewRun, Project, Run, RunTx};
 

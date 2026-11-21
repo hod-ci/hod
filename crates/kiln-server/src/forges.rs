@@ -1,0 +1,538 @@
+//! Forges in the server (docs/design/forges.md): stored webhook deliveries
+//! become runs in the background, and runs' job states become commit
+//! statuses that a background sender posts.
+//!
+//! Both loops wake on `NOTIFY` and also poll, so a lost notification only
+//! delays work. Deliveries are processed one at a time, oldest first, by
+//! whichever server holds the delivery lock; statuses are claimed row by
+//! row, so several servers can send them.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use kiln_api::{JobResult, JobStatus, ReasonCode};
+use kiln_forge::{CommitStatus, Hook, RepoRef, StatusState};
+use kiln_store::forges::{STATUSES_CHANNEL, WEBHOOKS_CHANNEL};
+use kiln_store::{ClaimedDelivery, DeliveryStatus, Job, LockedRun, NewStatus, RunTx, StoredStatus};
+use time::OffsetDateTime;
+use tokio::sync::Notify;
+use tracing::Instrument;
+use uuid::Uuid;
+
+use crate::App;
+use crate::trigger::{self, Source, Started};
+
+/// The context of the status a delivery gets when its pipeline can't start.
+pub const PIPELINE_CONTEXT: &str = "kiln";
+
+/// Timings of webhook processing and status sending.
+#[derive(Debug, Clone)]
+pub struct ForgeSettings {
+    /// How often the loops look for work without being woken.
+    pub poll: Duration,
+    /// How long a delivery being processed is reserved for this server.
+    pub delivery_lease: Duration,
+    /// Waits between attempts to fetch a delivery's repository; after the
+    /// last, the delivery fails.
+    pub fetch_retries: Vec<Duration>,
+    /// How long a status being posted is reserved.
+    pub status_lease: Duration,
+    /// The longest wait between attempts to post a status.
+    pub status_backoff_max: Duration,
+    /// After this long without being posted, a status is given up on.
+    pub status_give_up: Duration,
+    /// Ended deliveries are deleted after this long.
+    pub keep_deliveries: Duration,
+}
+
+impl Default for ForgeSettings {
+    fn default() -> Self {
+        ForgeSettings {
+            poll: Duration::from_secs(5),
+            delivery_lease: Duration::from_secs(120),
+            fetch_retries: [1, 4, 16, 60, 300].map(Duration::from_secs).to_vec(),
+            status_lease: Duration::from_secs(30),
+            status_backoff_max: Duration::from_secs(300),
+            status_give_up: Duration::from_secs(24 * 3600),
+            keep_deliveries: Duration::from_secs(30 * 24 * 3600),
+        }
+    }
+}
+
+/// Wakes `notify` on every announcement on `channel`, reconnecting when the
+/// connection drops (and waking then too: announcements were lost).
+async fn listen(app: Arc<App>, channel: &'static str, notify: Arc<Notify>) {
+    loop {
+        match app.store.listener(channel).await {
+            Ok(mut l) => loop {
+                match l.recv().await {
+                    Ok(()) => notify.notify_one(),
+                    Err(e) => {
+                        tracing::warn!(error = %e, channel, "listen failed; reconnecting");
+                        notify.notify_one();
+                        break;
+                    }
+                }
+            },
+            Err(e) => tracing::warn!(error = %e, channel, "listen failed; retrying"),
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+}
+
+/// Waits until woken or `poll` has passed.
+async fn wait(notify: &Notify, poll: Duration) {
+    let _ = tokio::time::timeout(poll, notify.notified()).await;
+}
+
+// ---- Deliveries ---------------------------------------------------------
+
+/// Processes pending deliveries until the server stops.
+pub async fn process_deliveries(app: Arc<App>) {
+    if app.forge.is_none() {
+        return;
+    }
+    let notify = Arc::new(Notify::new());
+    let _listener = AbortOnDrop(tokio::spawn(listen(
+        app.clone(),
+        WEBHOOKS_CHANNEL,
+        notify.clone(),
+    )));
+    let mut last_prune: Option<tokio::time::Instant> = None;
+    loop {
+        if let Err(e) = process_pending(&app).await {
+            tracing::warn!(error = %e, "processing webhook deliveries failed");
+        }
+        if last_prune.is_none_or(|t| t.elapsed() > Duration::from_secs(3600)) {
+            last_prune = Some(tokio::time::Instant::now());
+            match app
+                .store
+                .prune_deliveries(app.forge_settings.keep_deliveries)
+                .await
+            {
+                Ok(0) => {}
+                Ok(n) => tracing::info!(deleted = n, "pruned old webhook deliveries"),
+                Err(e) => tracing::warn!(error = %e, "pruning webhook deliveries failed"),
+            }
+        }
+        wait(&notify, app.forge_settings.poll).await;
+    }
+}
+
+/// Processes every due delivery, one at a time, if no other server is.
+pub async fn process_pending(app: &App) -> Result<(), kiln_store::Error> {
+    let Some(lock) = app.store.try_webhook_lock().await? else {
+        return Ok(());
+    };
+    while let Some(d) = app
+        .store
+        .next_delivery(app.forge_settings.delivery_lease)
+        .await?
+    {
+        process(app, d).await?;
+    }
+    lock.release().await
+}
+
+async fn process(app: &App, d: ClaimedDelivery) -> Result<(), kiln_store::Error> {
+    let store = &app.store;
+    let Some(forge) = app.forge.as_ref().filter(|f| f.kind() == d.forge) else {
+        let why = format!("no {} forge is configured", d.forge);
+        store
+            .end_delivery(d.org, d.id, DeliveryStatus::Failed, &why)
+            .await?;
+        return Ok(());
+    };
+    let hook = match forge.parse(&d.event, &d.body) {
+        Ok(Hook::Run(r)) => *r,
+        Ok(Hook::Ignore(why)) => {
+            store
+                .end_delivery(d.org, d.id, DeliveryStatus::Ignored, &why)
+                .await?;
+            return Ok(());
+        }
+        Err(e) => {
+            store
+                .end_delivery(d.org, d.id, DeliveryStatus::Failed, &e.to_string())
+                .await?;
+            return Ok(());
+        }
+    };
+    let repo = forge.repo_for_url(&hook.clone_url);
+    let sha = hook.event.sha.clone();
+    let src = Source {
+        repo_url: hook.clone_url.clone(),
+        event: hook.event,
+        diff: hook.diff,
+        peel_tag: hook.peel_tag,
+        delivery: Some(d.id),
+    };
+    let span = tracing::info_span!("delivery", id = %d.id, event = %d.event, sha = %sha);
+    match trigger::start(app, d.org, src).instrument(span).await {
+        Ok(Started::Run(run)) => {
+            tracing::info!(run = %run, delivery = %d.id, "webhook started a run");
+        }
+        Ok(Started::NotTriggered(why)) => {
+            store
+                .end_delivery(d.org, d.id, DeliveryStatus::Ignored, &why)
+                .await?;
+        }
+        Err(trigger::Error::NoPipeline(why)) => {
+            store
+                .end_delivery(d.org, d.id, DeliveryStatus::Ignored, &why)
+                .await?;
+        }
+        Err(trigger::Error::AlreadyDone) => {}
+        Err(trigger::Error::Pipeline(why)) => {
+            tracing::info!(error = %why, "the pipeline doesn't compile");
+            store
+                .end_delivery(d.org, d.id, DeliveryStatus::Failed, &why)
+                .await?;
+            if let Some(repo) = repo {
+                let first = why.lines().next().unwrap_or_default();
+                store
+                    .set_delivery_status(
+                        d.org,
+                        d.id,
+                        &NewStatus {
+                            context: PIPELINE_CONTEXT.into(),
+                            forge: forge.kind().into(),
+                            forge_repo: repo.to_string(),
+                            sha,
+                            state: StatusState::Failure.as_str().into(),
+                            description: first.to_string(),
+                            target_url: String::new(),
+                        },
+                    )
+                    .await?;
+            }
+        }
+        Err(trigger::Error::Invalid(why)) => {
+            store
+                .end_delivery(d.org, d.id, DeliveryStatus::Failed, &why)
+                .await?;
+        }
+        Err(e @ (trigger::Error::Fetch(_) | trigger::Error::Internal(_))) => {
+            let why = e.to_string();
+            let retries = &app.forge_settings.fetch_retries;
+            match retries.get(d.attempts as usize - 1) {
+                Some(after) => {
+                    tracing::info!(error = %why, retry_in = ?after, "fetching failed; will retry");
+                    store.retry_delivery(d.org, d.id, *after, &why).await?;
+                }
+                None => {
+                    tracing::warn!(error = %why, "fetching failed; giving up");
+                    let why = format!("{why} (after {} attempts)", d.attempts);
+                    store
+                        .end_delivery(d.org, d.id, DeliveryStatus::Failed, &why)
+                        .await?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+// ---- Desired statuses ---------------------------------------------------
+
+/// The status context of a job.
+pub fn context(job: &str) -> String {
+    format!("{PIPELINE_CONTEXT}/{job}")
+}
+
+/// Records the commit status each of a forge run's jobs should show, after
+/// [`crate::scheduler::advance`] brought them up to date. Called inside
+/// the transaction that changed them, so statuses follow every change.
+pub async fn update_statuses(
+    tx: &mut RunTx,
+    run: Uuid,
+    locked: &LockedRun,
+    jobs: &[Job],
+) -> Result<(), kiln_store::Error> {
+    let Some((forge, repo)) = &locked.forge else {
+        return Ok(());
+    };
+    let mut changed = false;
+    for j in jobs {
+        let (state, description) = job_status(j, jobs);
+        let s = NewStatus {
+            context: context(&j.name),
+            forge: forge.clone(),
+            forge_repo: repo.clone(),
+            sha: locked.sha.clone(),
+            state: state.as_str().into(),
+            description,
+            // Relative to the org's API URL; the sender completes it.
+            target_url: format!(
+                "projects/{}/runs/{}/jobs/{}",
+                locked.project, locked.number, j.name
+            ),
+        };
+        changed |= tx.set_status(run, &s).await?;
+    }
+    if changed {
+        tx.notify_statuses().await?;
+    }
+    Ok(())
+}
+
+/// What a job's commit status says: its state and a short description.
+pub fn job_status(j: &Job, jobs: &[Job]) -> (StatusState, String) {
+    let attempt = if j.attempt > 1 {
+        format!(" (attempt {})", j.attempt)
+    } else {
+        String::new()
+    };
+    let reason = |default: &str| {
+        if j.reason.is_empty() {
+            default.to_string()
+        } else {
+            j.reason.clone()
+        }
+    };
+    match j.status {
+        JobStatus::Pending | JobStatus::Waiting => {
+            let waiting: Vec<&str> = j
+                .needs
+                .iter()
+                .filter(|n| {
+                    jobs.iter()
+                        .any(|o| &o.name == *n && o.status != JobStatus::Ended)
+                })
+                .map(String::as_str)
+                .collect();
+            let d = if waiting.is_empty() {
+                "waiting".to_string()
+            } else {
+                format!("waiting for {}", waiting.join(", "))
+            };
+            (StatusState::Pending, d)
+        }
+        JobStatus::Queued => (StatusState::Pending, format!("queued{attempt}")),
+        JobStatus::Assigned => (StatusState::Pending, format!("starting{attempt}")),
+        JobStatus::Running => (StatusState::Pending, format!("running{attempt}")),
+        JobStatus::Canceling => (StatusState::Pending, "cancelling".into()),
+        JobStatus::Ended => match j.result {
+            Some(JobResult::Success) => {
+                let d = match (j.started_at, j.finished_at) {
+                    (Some(s), Some(f)) => format!("succeeded in {}", duration(f - s)),
+                    _ => "succeeded".into(),
+                };
+                (StatusState::Success, d)
+            }
+            Some(JobResult::Skipped) => {
+                let d = if j.reason_code == Some(ReasonCode::Dependency) {
+                    reason("skipped: a job it needs didn't succeed")
+                } else {
+                    reason("skipped")
+                };
+                (StatusState::Skipped, d)
+            }
+            Some(JobResult::Cancelled) => (StatusState::Failure, "cancelled".into()),
+            Some(JobResult::Error) => (StatusState::Error, reason("error")),
+            Some(JobResult::TimedOut) => (StatusState::Failure, reason("timed out")),
+            Some(JobResult::Failure) | None => (StatusState::Failure, reason("failed")),
+        },
+    }
+}
+
+/// `3m12s`, `45s`, `1h2m`.
+fn duration(d: time::Duration) -> String {
+    let s = d.whole_seconds().max(0);
+    match s {
+        0..60 => format!("{s}s"),
+        60..3600 => format!("{}m{}s", s / 60, s % 60),
+        _ => format!("{}h{}m", s / 3600, s % 3600 / 60),
+    }
+}
+
+// ---- Sending ------------------------------------------------------------
+
+/// Posts changed statuses until the server stops.
+pub async fn send_statuses(app: Arc<App>) {
+    if app.forge.is_none() {
+        return;
+    }
+    let notify = Arc::new(Notify::new());
+    let _listener = AbortOnDrop(tokio::spawn(listen(
+        app.clone(),
+        STATUSES_CHANNEL,
+        notify.clone(),
+    )));
+    if let Some(forge) = &app.forge {
+        match forge.probe().await {
+            Ok(info) => tracing::info!(
+                forge = forge.kind(),
+                version = %info.version,
+                user = %info.user,
+                "forge reachable"
+            ),
+            Err(e) => tracing::warn!(forge = forge.kind(), error = %e, "forge probe failed"),
+        }
+    }
+    loop {
+        match send_due(&app).await {
+            // A full batch: there may be more.
+            Ok(true) => continue,
+            Ok(false) => {}
+            Err(e) => tracing::warn!(error = %e, "sending commit statuses failed"),
+        }
+        wait(&notify, app.forge_settings.poll).await;
+    }
+}
+
+/// How many statuses are claimed at once.
+const STATUS_BATCH: i64 = 20;
+
+/// Posts every due status once. Returns whether a full batch was claimed.
+pub async fn send_due(app: &App) -> Result<bool, kiln_store::Error> {
+    let Some(forge) = &app.forge else {
+        return Ok(false);
+    };
+    let s = &app.forge_settings;
+    let batch = app
+        .store
+        .next_statuses(STATUS_BATCH, s.status_lease)
+        .await?;
+    let full = batch.len() as i64 == STATUS_BATCH;
+    for row in batch {
+        let StoredStatus {
+            org, id, version, ..
+        } = row;
+        let repo = RepoRef::parse(&row.status.forge_repo);
+        let state = StatusState::parse(&row.status.state);
+        let (Some(repo), Some(state), true) = (repo, state, row.status.forge == forge.kind())
+        else {
+            let why = "not a status this server can post";
+            tracing::warn!(status = %id, "{why}");
+            app.store.status_sent(org, id, version, why).await?;
+            continue;
+        };
+        let target_url = if row.status.target_url.is_empty() || org != app.org {
+            String::new()
+        } else {
+            format!(
+                "{}{}/orgs/{}/{}",
+                app.public_url,
+                kiln_api::PREFIX,
+                app.org_name,
+                row.status.target_url
+            )
+        };
+        let status = CommitStatus {
+            context: row.status.context.clone(),
+            state,
+            description: row.status.description.clone(),
+            target_url,
+        };
+        match forge.set_status(&repo, &row.status.sha, &status).await {
+            Ok(()) => app.store.status_sent(org, id, version, "").await?,
+            Err(e) => {
+                let age = OffsetDateTime::now_utc() - row.updated_at;
+                if !e.retryable || age > s.status_give_up {
+                    tracing::warn!(
+                        context = %status.context, sha = %row.status.sha, error = %e,
+                        "giving up on a commit status"
+                    );
+                    app.store.status_sent(org, id, version, &e.message).await?;
+                } else {
+                    let after = backoff(row.attempts, s.status_backoff_max);
+                    tracing::info!(
+                        context = %status.context, error = %e, retry_in = ?after,
+                        "posting a commit status failed"
+                    );
+                    app.store.status_failed(org, id, after, &e.message).await?;
+                }
+            }
+        }
+    }
+    Ok(full)
+}
+
+/// 1 s, 2 s, 4 s, … up to `max`.
+fn backoff(attempts: i32, max: Duration) -> Duration {
+    Duration::from_secs(1u64 << attempts.clamp(0, 20)).min(max)
+}
+
+/// Aborts a task when dropped.
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn job(name: &str, status: JobStatus, result: Option<JobResult>, needs: &[&str]) -> Job {
+        Job {
+            id: Uuid::now_v7(),
+            name: name.into(),
+            needs: needs.iter().map(|n| n.to_string()).collect(),
+            runs_on: vec![],
+            capabilities: vec![],
+            status,
+            result,
+            reason_code: None,
+            reason: String::new(),
+            attempt: 1,
+            run_attempt: 1,
+            queued_at: None,
+            started_at: None,
+            finished_at: None,
+        }
+    }
+
+    #[test]
+    fn job_statuses() {
+        let build = job("build", JobStatus::Running, None, &[]);
+        let lint = job("lint", JobStatus::Ended, Some(JobResult::Success), &[]);
+        let test = job("test", JobStatus::Pending, None, &["build", "lint"]);
+        let jobs = [build.clone(), lint.clone(), test.clone()];
+        assert_eq!(
+            job_status(&test, &jobs),
+            (StatusState::Pending, "waiting for build".into())
+        );
+        assert_eq!(
+            job_status(&build, &jobs),
+            (StatusState::Pending, "running".into())
+        );
+        let mut retried = build.clone();
+        retried.attempt = 2;
+        assert_eq!(job_status(&retried, &jobs).1, "running (attempt 2)");
+        assert_eq!(job_status(&lint, &jobs).0, StatusState::Success);
+
+        let mut failed = job("x", JobStatus::Ended, Some(JobResult::Failure), &[]);
+        failed.reason = "step 1 (make) failed with exit code 2".into();
+        assert_eq!(
+            job_status(&failed, &[]),
+            (
+                StatusState::Failure,
+                "step 1 (make) failed with exit code 2".into()
+            )
+        );
+        let error = job("x", JobStatus::Ended, Some(JobResult::Error), &[]);
+        assert_eq!(job_status(&error, &[]).0, StatusState::Error);
+        let cancelled = job("x", JobStatus::Ended, Some(JobResult::Cancelled), &[]);
+        assert_eq!(
+            job_status(&cancelled, &[]),
+            (StatusState::Failure, "cancelled".into())
+        );
+        let skipped = job("x", JobStatus::Ended, Some(JobResult::Skipped), &[]);
+        assert_eq!(job_status(&skipped, &[]).0, StatusState::Skipped);
+    }
+
+    #[test]
+    fn durations_and_backoff() {
+        assert_eq!(duration(time::Duration::seconds(45)), "45s");
+        assert_eq!(duration(time::Duration::seconds(192)), "3m12s");
+        assert_eq!(duration(time::Duration::seconds(3720)), "1h2m");
+        let max = Duration::from_secs(300);
+        assert_eq!(backoff(0, max), Duration::from_secs(1));
+        assert_eq!(backoff(3, max), Duration::from_secs(8));
+        assert_eq!(backoff(30, max), max);
+    }
+}

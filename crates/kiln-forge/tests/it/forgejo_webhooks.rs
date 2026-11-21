@@ -30,7 +30,7 @@ fn parse(event: &str, payload: Value) -> Hook {
     let h = headers(event, &body);
     let f = forge();
     f.verify(&h, &body).unwrap();
-    f.parse(&h, &body).unwrap()
+    f.parse(&f.event_name(&h).unwrap(), &body).unwrap()
 }
 
 fn repo() -> Value {
@@ -243,9 +243,15 @@ fn other_events_and_bad_payloads() {
         "issues events don't start runs"
     );
     let f = forge();
-    let h = headers("push", b"{");
-    assert!(matches!(f.parse(&h, b"{"), Err(WebhookError::Invalid(_))));
+    assert!(matches!(
+        f.parse("push", b"{"),
+        Err(WebhookError::Invalid(_))
+    ));
+    assert!(matches!(
+        f.parse("pull_request", b"{}"),
+        Err(WebhookError::Invalid(_))
+    ));
     let mut h = headers("push", b"{}");
     h.remove("x-forgejo-event");
-    assert!(matches!(f.parse(&h, b"{}"), Err(WebhookError::Invalid(_))));
+    assert!(matches!(f.event_name(&h), Err(WebhookError::Invalid(_))));
 }
