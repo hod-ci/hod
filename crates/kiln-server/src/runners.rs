@@ -501,8 +501,16 @@ impl RunnerService for Runners {
         // Long poll: nothing to do and a free slot, so wait for a job to be
         // queued. Each round listens before it looks, so a job queued in
         // between isn't missed.
+        // A runner with jobs is held for a heartbeat at most: it fences its
+        // jobs well before their leases run out (runner-protocol.md, section
+        // 5), so it must hear back that they were renewed in time.
         if actions.is_empty() && free > 0 {
-            let deadline = tokio::time::Instant::from_std(Instant::now() + settings.long_poll);
+            let hold = if req.running.is_empty() {
+                settings.long_poll
+            } else {
+                settings.long_poll.min(settings.heartbeat)
+            };
+            let deadline = tokio::time::Instant::from_std(Instant::now() + hold);
             let notify = app.wake.org(org);
             loop {
                 let woken = notify.notified();

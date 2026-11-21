@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::thread;
+use std::time::{Duration, Instant};
 
 mod docker;
 mod host;
@@ -94,8 +95,20 @@ pub trait JobEnv: Send {
 /// lines keep their order.
 const WRAPPER: &str = "exec 2>&1; if command -v bash >/dev/null 2>&1; then exec bash -eo pipefail -c \"$1\"; else exec sh -e -c \"$1\"; fi";
 
+/// How long to keep reading a step's output after its process has exited.
+/// A process it left in the background (`server &`) can hold the pipes open
+/// for as long as it runs; the step doesn't wait for it.
+const DRAIN: Duration = Duration::from_secs(1);
+
+/// What the threads reading a step's process report.
+enum Out {
+    Line(String),
+    Exited(std::io::Result<std::process::ExitStatus>),
+}
+
 /// Runs `cmd` with stdout and stderr streamed line by line to `log`, and
-/// returns its exit code.
+/// returns its exit code once it has exited and its output is read (or
+/// [`DRAIN`] has passed since it exited).
 pub(crate) fn stream(mut cmd: Command, log: &mut dyn FnMut(&str)) -> Result<i32, Error> {
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -104,8 +117,8 @@ pub(crate) fn stream(mut cmd: Command, log: &mut dyn FnMut(&str)) -> Result<i32,
     let mut child: Child = cmd
         .spawn()
         .map_err(|e| Error(format!("running {program}: {e}")))?;
-    let (tx, rx) = mpsc::channel::<String>();
-    let readers: Vec<_> = [
+    let (tx, rx) = mpsc::channel::<Out>();
+    let readers = [
         child
             .stdout
             .take()
@@ -114,31 +127,48 @@ pub(crate) fn stream(mut cmd: Command, log: &mut dyn FnMut(&str)) -> Result<i32,
             .stderr
             .take()
             .map(|r| Box::new(r) as Box<dyn Read + Send>),
-    ]
-    .into_iter()
-    .flatten()
-    .map(|r| {
+    ];
+    for r in readers.into_iter().flatten() {
         let tx = tx.clone();
         thread::spawn(move || {
             let mut reader = BufReader::new(r);
             let mut buf = Vec::new();
             while reader.read_until(b'\n', &mut buf).is_ok_and(|n| n > 0) {
                 let line = String::from_utf8_lossy(&buf);
-                let _ = tx.send(line.trim_end_matches(['\n', '\r']).to_string());
+                let line = line.trim_end_matches(['\n', '\r']).to_string();
+                if tx.send(Out::Line(line)).is_err() {
+                    return;
+                }
                 buf.clear();
             }
-        })
-    })
-    .collect();
-    drop(tx);
-    for line in rx {
-        log(&line);
+        });
     }
-    for r in readers {
-        let _ = r.join();
+    thread::spawn(move || {
+        let _ = tx.send(Out::Exited(child.wait()));
+    });
+    // Lines until the process exits and both pipes close; once it has
+    // exited, only for a little longer.
+    let mut status = None;
+    let mut drain_until: Option<Instant> = None;
+    loop {
+        let msg = match drain_until {
+            None => rx.recv().ok(),
+            Some(until) => {
+                let left = until.saturating_duration_since(Instant::now());
+                rx.recv_timeout(left).ok()
+            }
+        };
+        match msg {
+            Some(Out::Line(line)) => log(&line),
+            Some(Out::Exited(s)) => {
+                status = Some(s);
+                drain_until = Some(Instant::now() + DRAIN);
+            }
+            None => break,
+        }
     }
-    let status = child
-        .wait()
+    let status = status
+        .ok_or_else(|| Error(format!("waiting for {program}: no exit status")))?
         .map_err(|e| Error(format!("waiting for {program}: {e}")))?;
     Ok(exit_code(status))
 }
@@ -185,6 +215,18 @@ mod tests {
         assert_eq!(code, 3);
         lines.sort();
         assert_eq!(lines, ["err", "no newline", "out"]);
+    }
+
+    #[test]
+    fn a_step_does_not_wait_for_what_it_left_running() {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "sleep 30 & echo started"]);
+        let mut lines = Vec::new();
+        let t = Instant::now();
+        let code = stream(cmd, &mut |l| lines.push(l.to_string())).unwrap();
+        assert_eq!(code, 0);
+        assert_eq!(lines, ["started"]);
+        assert!(t.elapsed() < Duration::from_secs(10), "{:?}", t.elapsed());
     }
 
     #[test]

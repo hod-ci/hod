@@ -41,7 +41,7 @@ The runner sends its full state: runner ID, free slots, and every job it is runn
 - the time of the next sync.
 
 **Long poll.**
-- When the runner has free slots and the server has no work for it, the server holds the call up to 30 s.
+- When the runner has free slots and the server has no work for it, the server holds the call up to 30 s. A runner that is running jobs is held one heartbeat at most (15 s), so it hears that their leases were renewed well before it would fence them (section 5).
 - 30 s stays under the common load-balancer and proxy idle timeouts (60 s on AWS ALB and nginx by default).
 - A busy runner with no free slots syncs at the heartbeat interval instead: 15 s by default, chosen by the server.
 
@@ -90,10 +90,11 @@ Later: secrets (sent encrypted to the runner's key pair), and the job payload si
 **Renewal.**
 - Each `Sync` that lists a job renews its lease for the TTL in the reply: by default 4 × the heartbeat interval, 60 s.
 - The runner counts the TTL from when it **sent** the `Sync`, so its deadline is always a little earlier than the server's.
+- It sets the end of the TTL aside for stopping the job: the cancel grace period (section 7) plus a 2 s margin, at most a third of the TTL. With the defaults, a 60 s TTL and a 10 s grace, the runner stops a job 48 s after the last successful `Sync` was sent. SIGKILL comes at 58 s, before the lease runs out on the server.
 
 **The runner fences itself.**
 - A lease expiring on the server doesn't stop a runner that can't reach the server. Its job keeps running, and if the server requeued it, two copies would run at once (Kleppmann's argument against leases without fencing).
-- So the runner cancels its own job when its local deadline passes without a successful `Sync`. It does this before the server can requeue the job, which keeps the two copies from overlapping.
+- So the runner cancels its own job when its local deadline passes without a successful `Sync`. Because that deadline leaves time for the stop to finish, the job has stopped before the server can requeue it, and the two copies don't overlap.
 - A job cancelled this way never completes; the server decides its fate.
 
 **What the server does with expired leases.**
@@ -125,7 +126,7 @@ Later: secrets (sent encrypted to the runner's key pair), and the job payload si
 
 - Cancelling a run moves its assigned and running jobs to `canceling`. The server cancels each in the reply to `PushJobEvents` (within about 500 ms while the job runs) or with `cancel_job` in `Sync`.
 - The runner stops the job as Ctrl-C does locally ([execution.md](execution.md), section 8):
-  - running steps get SIGTERM;
+  - the job process and every process it started (its process group: host steps, the docker CLI) get SIGTERM;
   - after the grace period from the assignment (default 10 s, Buildkite's default too) they get SIGKILL;
   - containers are removed;
   - the job is completed as `cancelled`.
@@ -173,7 +174,7 @@ Scopes live inside an org and project ([ADR-0011](../adr/0011-multi-org.md)).
 - `kiln runner` is an async supervisor. It runs the `RegisterRunner` and `Sync` loop, makes every network call and holds the credentials.
 - Each job runs in a child process, `kiln runner job`, using the synchronous engine ([ADR-0010](../adr/0010-sync-engine-async-edges.md)). The child has no network access and no credentials. It talks to the supervisor over a pipe with length-prefixed protobuf: it sends events, and asks for cache lookups and blob transfers.
 - A job that crashes or hangs can't take down the loop that renews other jobs' leases.
-- The supervisor cancels a job by sending SIGTERM to its process.
+- Each job process runs in a process group of its own. The supervisor cancels a job by sending SIGTERM to the group, and SIGKILL after the grace period. When the job process exits, the supervisor kills whatever is left in the group, such as a server a step left in the background. A terminal's Ctrl-C reaches only the supervisor, which decides what happens to its jobs.
 - The runner keeps no state between jobs: workspaces are deleted when a job ends, and a killed runner's jobs come back through lease expiry.
 
 ## 11. Not yet

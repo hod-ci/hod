@@ -42,7 +42,7 @@ Jobs that are ready run in parallel, up to `-j` (the number of CPUs, at most 4, 
 
 Steps run in order in the job's environment. A step with a false `if:` is skipped. When a step fails (non-zero exit), the rest of the job's steps are skipped and the job fails.
 
-Each step's script runs with `bash -eo pipefail` if the environment has bash, else `sh -e`. stderr is merged into stdout so lines keep their order. `dir:` is a path inside the workspace; `..` and absolute paths are rejected.
+Each step's script runs with `bash -eo pipefail` if the environment has bash, else `sh -e`. stderr is merged into stdout so lines keep their order. A step ends when its script exits: a process it left in the background (`server &`) keeps running, and its output is logged for up to 1 s more. `dir:` is a path inside the workspace; `..` and absolute paths are rejected.
 
 Environment, in increasing precedence:
 
@@ -117,7 +117,7 @@ On a runner, each job runs in its own process, `kiln runner job`:
 - The supervisor writes a `JobStart` (the assignment, a checked-out source directory, a work directory) to its stdin, framed as in `proto/kiln/internal/v1/job_process.proto`.
 - The job writes `kiln.v1.JobEvent`s to stdout: steps started and finished, and log chunks with byte offsets per step log and the setup log.
 - Storage operations are requests to the supervisor, which moves the directories to and from blob storage. The job process holds no credentials.
-- `JobDone` is the last message. SIGTERM, or the supervisor closing the pipe, cancels the job as Ctrl-C does.
+- `JobDone` is the last message. SIGTERM, or the supervisor closing the pipe, cancels the job as Ctrl-C does. The job process runs in a process group of its own, and the supervisor signals the whole group, so steps' processes get the signal as they do from a terminal's Ctrl-C.
 
 ## 10. Not yet
 

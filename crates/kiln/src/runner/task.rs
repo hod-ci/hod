@@ -23,7 +23,7 @@ use kiln_pipeline::ir;
 use kiln_proto::kiln::internal::v1 as pipe;
 use pipe::__buffa::oneof::{job_message, storage_reply, storage_request, supervisor_message};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+use tokio::process::{ChildStdin, ChildStdout, Command};
 use tokio::sync::{mpsc, watch};
 
 use super::supervisor::Shared;
@@ -48,6 +48,12 @@ pub(crate) enum Control {
     Cancel,
     /// Stop the job and don't complete it.
     Abandon,
+}
+
+/// How long a job gets to stop after SIGTERM before SIGKILL: the server's
+/// cancel grace, at least 1 s.
+pub(crate) fn grace(a: &ir::JobAssignment) -> Duration {
+    Duration::from_millis(u64::from(a.cancel_grace_ms.max(1000)))
 }
 
 /// Runs one assigned job to its end. Never fails: problems end the job as
@@ -168,13 +174,18 @@ impl Task {
         tokio::fs::create_dir_all(&work)
             .await
             .map_err(|e| format!("{}: {e}", work.display()))?;
+        // In a process group of its own, so that stopping the job reaches
+        // its steps' processes too (host steps, the docker CLI), and a
+        // terminal's Ctrl-C reaches only the supervisor.
         let mut child = Command::new(&self.shared.exe)
             .args(["runner", "job"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
+            .process_group(0)
             .kill_on_drop(true)
             .spawn()
             .map_err(|e| format!("starting the job process: {e}"))?;
+        let group = Group(child.id().and_then(|p| i32::try_from(p).ok()));
         let mut stdin = child.stdin.take().ok_or("no stdin")?;
         let stdout = child.stdout.take().ok_or("no stdout")?;
 
@@ -204,7 +215,7 @@ impl Task {
         let (tx, mut rx) = mpsc::channel(256);
         tokio::spawn(read_messages(stdout, tx));
 
-        let grace = Duration::from_millis(u64::from(self.a.cancel_grace_ms.max(1000)));
+        let grace = grace(&self.a);
         let mut flush = tokio::time::interval(FLUSH_EVERY);
         let mut kill_at: Option<tokio::time::Instant> = None;
         loop {
@@ -231,12 +242,17 @@ impl Task {
                     }
                     Some(Ok(job_message::Message::Done(done))) => {
                         let _ = child.wait().await;
+                        group.signal(libc::SIGKILL);
                         return Ok(*done);
                     }
-                    Some(Err(e)) => return Err(e),
+                    Some(Err(e)) => {
+                        group.signal(libc::SIGKILL);
+                        return Err(e);
+                    }
                     None => {
-                        let status = child.wait().await.map_err(|e| e.to_string())?;
-                        return Err(format!("the job process ended without a result ({status})"));
+                        let status = child.wait().await.map_err(|e| e.to_string());
+                        group.signal(libc::SIGKILL);
+                        return Err(format!("the job process ended without a result ({})", status?));
                     }
                 },
                 _ = flush.tick() => self.flush().await,
@@ -245,18 +261,18 @@ impl Task {
                     if c != Control::Run && kill_at.is_none() {
                         self.cancelled |= c == Control::Cancel;
                         self.abandoned |= c == Control::Abandon;
-                        terminate(&child);
+                        group.signal(libc::SIGTERM);
                         kill_at = Some(tokio::time::Instant::now() + grace);
                     }
                 }
                 () = kill => {
-                    let _ = child.start_kill();
+                    group.signal(libc::SIGKILL);
                     kill_at = None;
                 }
             }
             // The server's reply to a batch can cancel the job too.
             if (self.cancelled || self.abandoned) && kill_at.is_none() && child.id().is_some() {
-                terminate(&child);
+                group.signal(libc::SIGTERM);
                 kill_at = Some(tokio::time::Instant::now() + grace);
             }
         }
@@ -460,12 +476,22 @@ impl Task {
     }
 }
 
-/// Asks the job process to stop, as Ctrl-C does.
-fn terminate(child: &Child) {
-    if let Some(pid) = child.id().and_then(|p| i32::try_from(p).ok()) {
-        // SAFETY: kill(2) with a PID we started and haven't reaped yet.
-        unsafe {
-            libc::kill(pid, libc::SIGTERM);
+/// The job process's process group: the job process and every process it
+/// started, unless one moved to a group of its own.
+#[derive(Debug, Clone, Copy)]
+struct Group(Option<i32>);
+
+impl Group {
+    /// Sends `signal` to every process in the group: SIGTERM asks the job
+    /// to stop as Ctrl-C does, SIGKILL ends whatever is left. A group with
+    /// no processes left is fine.
+    fn signal(self, signal: i32) {
+        if let Some(pgid) = self.0.filter(|&p| p > 0) {
+            // SAFETY: kill(2) on the group the job process leads. Its ID
+            // can't be reused while any process in the group is alive.
+            unsafe {
+                libc::kill(-pgid, signal);
+            }
         }
     }
 }
@@ -553,4 +579,58 @@ fn now_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Whether process `pid` is still running: it exists and, where /proc
+    /// tells, isn't a zombie waiting to be reaped.
+    fn alive(pid: i32) -> bool {
+        // SAFETY: signal 0 only checks that the process exists.
+        if unsafe { libc::kill(pid, 0) } != 0 {
+            return false;
+        }
+        match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+            // The state follows the command name, which is in parentheses.
+            Ok(stat) => stat
+                .rsplit_once(") ")
+                .is_none_or(|(_, rest)| !rest.starts_with('Z')),
+            Err(_) => true,
+        }
+    }
+
+    #[tokio::test]
+    async fn stopping_a_job_reaches_the_processes_it_started() {
+        // A shell that starts a grandchild and waits for it, as a host step
+        // does; it prints the grandchild's PID.
+        let mut child = Command::new("sh")
+            .args(["-c", "sleep 300 & echo $!; wait"])
+            .stdout(Stdio::piped())
+            .process_group(0)
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let group = Group(child.id().and_then(|p| i32::try_from(p).ok()));
+        let mut out = child.stdout.take().unwrap();
+        let mut line = Vec::new();
+        let mut b = [0u8; 1];
+        while out.read_exact(&mut b).await.is_ok() && b[0] != b'\n' {
+            line.push(b[0]);
+        }
+        let grandchild: i32 = String::from_utf8(line).unwrap().trim().parse().unwrap();
+        assert!(alive(grandchild));
+
+        group.signal(libc::SIGTERM);
+        child.wait().await.unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while alive(grandchild) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the grandchild survived"
+            );
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
 }

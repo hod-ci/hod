@@ -4,9 +4,11 @@
 //! and jobs to cancel. Each job runs in its own task (task.rs) and process.
 //!
 //! **Fencing.** A job's lease runs out `lease_ttl` after the last `Sync` that
-//! listed it was *sent*. When that passes without a successful `Sync`, the
-//! runner stops the job and never completes it, before the server can hand
-//! it to another runner, so two copies never run at once.
+//! listed it was *sent*. The runner stops the job earlier, leaving time for
+//! the stop itself (the cancel grace, then SIGKILL; [`lease_deadline`]).
+//! When that deadline passes without a successful `Sync`, the runner stops
+//! the job and never completes it, so it is gone before the server can hand
+//! it to another runner, and two copies never run at once.
 //!
 //! **Stopping.** The first Ctrl-C (or SIGTERM) stops taking jobs and waits
 //! for running ones to finish; the second stops them without completing
@@ -96,9 +98,24 @@ impl Shared {
 struct Running {
     name: String,
     lease_id: String,
-    /// When the lease runs out unless a `Sync` renews it.
+    /// How long stopping it can take: SIGTERM, then SIGKILL after this.
+    grace: Duration,
+    /// When to stop it unless a `Sync` renews its lease.
     deadline: Instant,
     control: watch::Sender<Control>,
+}
+
+/// On top of the grace period, time for SIGKILL and for the clocks of the
+/// runner and the server to disagree a little.
+const FENCE_MARGIN: Duration = Duration::from_secs(2);
+
+/// When to stop a job whose lease was last renewed by a `Sync` sent at
+/// `sent` for `ttl`: early enough that stopping it, which takes up to
+/// `grace`, is over before the lease runs out on the server. At most a third
+/// of the lease is set aside, so short test leases still leave time for the
+/// next `Sync`.
+fn lease_deadline(sent: Instant, ttl: Duration, grace: Duration) -> Instant {
+    sent + ttl - (grace + FENCE_MARGIN).min(ttl / 3)
 }
 
 pub(crate) fn run(args: RunnerArgs) -> Result<ExitCode> {
@@ -281,20 +298,23 @@ async fn supervise(args: RunnerArgs, server: String, token: String) -> Result<Ex
                 let ttl = Duration::from_millis(u64::from(r.lease_ttl_ms));
                 for id in &listed {
                     if let Some(j) = jobs.get_mut(id) {
-                        j.deadline = sent + ttl;
+                        j.deadline = lease_deadline(sent, ttl, j.grace);
                     }
                 }
+                let mut cancelling = false;
                 for action in r.actions {
                     match action.action {
                         Some(runner_action::Action::RunJob(a)) => {
                             let a = *a;
                             let (control, rx) = watch::channel(Control::Run);
+                            let grace = task::grace(&a);
                             jobs.insert(
                                 a.job_id.clone(),
                                 Running {
                                     name: a.job_name.clone(),
                                     lease_id: a.lease_id.clone(),
-                                    deadline: sent + ttl,
+                                    grace,
+                                    deadline: lease_deadline(sent, ttl, grace),
                                     control,
                                 },
                             );
@@ -306,6 +326,7 @@ async fn supervise(args: RunnerArgs, server: String, token: String) -> Result<Ex
                             });
                         }
                         Some(runner_action::Action::CancelJob(c)) => {
+                            cancelling = true;
                             if let Some(j) = jobs.get(&c.job_id) {
                                 eprintln!("kiln runner: cancelling {}: {}", j.name, c.reason);
                                 let _ = j.control.send(Control::Cancel);
@@ -318,11 +339,16 @@ async fn supervise(args: RunnerArgs, server: String, token: String) -> Result<Ex
                         None => {}
                     }
                 }
-                // With a free slot, the server already waited for work:
-                // sync again at once. Otherwise come back for the heartbeat,
-                // or sooner when a job ends.
+                // With a free slot, the server already waited for work (or
+                // handed some out): sync again at once. Not when it answered
+                // at once to cancel a job, which it does again on every Sync
+                // until the job has stopped: then wait a moment. Otherwise
+                // come back for the heartbeat. A job ending cuts either wait
+                // short.
                 if free == 0 || stops > 0 {
                     wait = Some(Duration::from_millis(u64::from(r.next_sync_ms.max(100))));
+                } else if cancelling {
+                    wait = Some(Duration::from_secs(1));
                 }
             }
             Err(e) if e.code == ErrorCode::Unauthenticated => {
@@ -407,5 +433,22 @@ fn stop(stops: &mut u32, jobs: &HashMap<String, Running>) {
         );
     } else if *stops == 1 {
         eprintln!("kiln runner: stopping");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn jobs_stop_before_their_lease_runs_out_on_the_server() {
+        let sent = Instant::now();
+        let s = |d: Instant| (d - sent).as_secs_f64();
+        // The defaults: a 60 s lease and a 10 s grace stop the job at 48 s.
+        let d = lease_deadline(sent, Duration::from_secs(60), Duration::from_secs(10));
+        assert_eq!(s(d), 48.0);
+        // A short lease (the tests'): at most a third is set aside.
+        let d = lease_deadline(sent, Duration::from_secs(3), Duration::from_secs(2));
+        assert_eq!(s(d), 2.0);
     }
 }

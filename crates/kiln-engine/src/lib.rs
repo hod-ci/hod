@@ -749,6 +749,13 @@ fn run_work(work: JobWork, ctx: &RunCtx) -> JobReport {
     });
     let (code, reason, steps) = match execute(&work, ctx, &log) {
         Ok((code, reason, steps)) => (code, reason, steps),
+        // Cancelling removes the job's container, which can make starting
+        // it fail: that is the cancel, not a setup error.
+        Err(reason) if ctx.opts.cancel.load(Ordering::SeqCst) => (
+            Some(ReasonCode::Cancelled),
+            format!("the run was cancelled ({reason})"),
+            Vec::new(),
+        ),
         Err(reason) => (Some(ReasonCode::Setup), reason, Vec::new()),
     };
     let result = code.map_or(JobResult::Success, engine_result);

@@ -89,9 +89,24 @@ impl Docker {
         false
     }
 
+    /// A docker CLI command, in a process group of its own: signals meant
+    /// for the job (a terminal's Ctrl-C, the runner stopping it) don't reach
+    /// it. The CLI can exit 0 on SIGTERM, which would look like a step that
+    /// passed; a job's containers are stopped by removing them instead
+    /// ([`Docker::remove_own_containers`]).
+    fn cli(&self) -> Command {
+        let mut cmd = Command::new(&self.program);
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            cmd.process_group(0);
+        }
+        cmd
+    }
+
     /// Whether the Docker daemon answers.
     pub fn available(&self) -> bool {
-        Command::new(&self.program)
+        self.cli()
             .args(["version", "--format", "{{.Server.Version}}"])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -100,7 +115,8 @@ impl Docker {
     }
 
     fn output(&self, args: &[&str]) -> Result<String, Error> {
-        let out = Command::new(&self.program)
+        let out = self
+            .cli()
             .args(args)
             .stdin(Stdio::null())
             .output()
@@ -119,7 +135,7 @@ impl Docker {
             return Ok(id);
         }
         log(&format!("pulling {image}"));
-        let mut cmd = Command::new(&self.program);
+        let mut cmd = self.cli();
         cmd.args(["pull", "--quiet", image]);
         let mut pull_log = Vec::new();
         let code = stream(cmd, &mut |l| pull_log.push(l.to_string()))?;
@@ -203,7 +219,7 @@ impl JobEnv for Container {
 
     fn run(&mut self, step: &StepSpec, log: &mut dyn FnMut(&str)) -> Result<i32, Error> {
         let dir = join_dir(std::path::Path::new(WORKSPACE), &step.dir)?;
-        let mut cmd = Command::new(&self.docker.program);
+        let mut cmd = self.docker.cli();
         cmd.arg("exec").arg("--workdir").arg(&dir);
         for (k, v) in &step.env {
             cmd.arg("--env").arg(format!("{k}={v}"));
