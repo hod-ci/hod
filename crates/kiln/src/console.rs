@@ -73,7 +73,7 @@ impl Console {
             let mark = match j.result {
                 JobResult::Success => self.ok(),
                 JobResult::Skipped => self.skip(),
-                JobResult::Failure | JobResult::Cancelled => self.bad(),
+                _ => self.bad(),
             };
             let cached = j
                 .steps
@@ -94,7 +94,7 @@ impl Console {
                 out,
                 "  {mark} {:<w$}  {:<9} {}",
                 j.name,
-                j.result.as_str(),
+                j.result.cel(),
                 notes.join("; "),
                 w = self.width
             );
@@ -160,8 +160,8 @@ impl Reporter for Console {
             } => {
                 let text = match (result, reason.is_empty()) {
                     (JobResult::Success, _) => format!("success ({})", fmt_duration(duration)),
-                    (r, true) => r.to_string(),
-                    (r, false) => format!("{r}: {reason}"),
+                    (r, true) => r.cel().to_string(),
+                    (r, false) => format!("{}: {reason}", r.cel()),
                 };
                 let mark = match result {
                     JobResult::Success => self.ok(),

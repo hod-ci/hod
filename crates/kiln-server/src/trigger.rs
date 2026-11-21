@@ -103,6 +103,7 @@ pub async fn trigger(
                 name: j.name.clone(),
                 needs: j.needs.clone(),
                 runs_on: j.runs_on.clone(),
+                // No pipeline feature needs a runner capability yet.
                 capabilities: Vec::new(),
             })
             .collect(),

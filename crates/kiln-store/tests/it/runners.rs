@@ -4,6 +4,7 @@
 
 use std::time::Duration;
 
+use kiln_api::{JobStatus, ReasonCode};
 use kiln_store::runners::{MAX_UNSTARTED, Output, Released};
 use kiln_store::testing::database;
 use kiln_store::{Ending, NewJob, NewRun, NewRunner, OrgId, Store};
@@ -60,7 +61,7 @@ async fn setup(store: &Store, jobs: &[(&str, &[&str])]) -> (OrgId, Uuid, Vec<Uui
         .unwrap();
     let ids: Vec<Uuid> = tx.jobs(run).await.unwrap().iter().map(|j| j.id).collect();
     for id in &ids {
-        tx.set_job_status(*id, "queued").await.unwrap();
+        tx.queue_job(*id).await.unwrap();
     }
     tx.commit().await.unwrap();
     (org, run, ids)
@@ -80,7 +81,7 @@ async fn dispatch(
         .unwrap()
     {
         let mut tx = store.begin(org).await.unwrap();
-        if !tx.try_lock_run(c.run).await.unwrap() {
+        if tx.try_lock_run(c.run).await.unwrap().is_none() {
             continue;
         }
         if let Some(lease) = tx.assign_job(c.job, runner, TTL).await.unwrap() {
@@ -199,7 +200,7 @@ async fn renewing_starts_the_job_and_stale_leases_are_fenced() {
     assert!(!renewed.cancelled);
     assert_eq!(
         store.job_lease(org, job).await.unwrap().unwrap().status,
-        "running"
+        JobStatus::Running
     );
     assert!(
         store
@@ -236,7 +237,7 @@ async fn renewing_starts_the_job_and_stale_leases_are_fenced() {
     tx.commit().await.unwrap();
     let l = store.job_lease(org, job).await.unwrap().unwrap();
     assert_eq!(
-        (l.status.as_str(), l.result.as_deref()),
+        (l.status.as_str(), l.result.map(|v| v.as_str())),
         ("ended", Some("success"))
     );
     // The attempt was recorded, started and closed.
@@ -244,7 +245,12 @@ async fn renewing_starts_the_job_and_stale_leases_are_fenced() {
     assert_eq!(attempts.len(), 1);
     let a = &attempts[0];
     assert_eq!(
-        (a.attempt, a.run_attempt, a.runner_id, a.result.as_deref()),
+        (
+            a.attempt,
+            a.run_attempt,
+            a.runner_id,
+            a.result.map(|v| v.as_str())
+        ),
         (1, 1, Some(r), Some("success"))
     );
     assert!(a.started_at.is_some() && a.finished_at.is_some());
@@ -302,22 +308,23 @@ async fn started_attempts_count_against_the_retry_limit() {
         } else {
             assert_eq!(
                 released,
-                Released::Ended(Ending::new("error", "runner_lost", "gone, 3 times"))
+                Released::Ended(Ending::new(ReasonCode::RunnerLost, "gone, 3 times"))
             );
         }
     }
     assert!(dispatch(&store, org, r, &[]).await.is_none());
     let l = store.job_lease(org, job).await.unwrap().unwrap();
-    assert_eq!((l.attempt, l.result.as_deref()), (4, Some("error")));
+    assert_eq!(
+        (l.attempt, l.result.map(|v| v.as_str())),
+        (4, Some("error"))
+    );
     // Every attempt kept its row, each ended as lost.
     let attempts = store.job_attempts(org, job).await.unwrap();
     let started: Vec<bool> = attempts.iter().map(|a| a.started_at.is_some()).collect();
     assert_eq!(started, [false, true, true, true]);
-    assert!(
-        attempts
-            .iter()
-            .all(|a| a.reason_code.as_deref() == Some("runner_lost") && a.finished_at.is_some())
-    );
+    assert!(attempts.iter().all(
+        |a| a.reason_code.map(|v| v.as_str()) == Some("runner_lost") && a.finished_at.is_some()
+    ));
 }
 
 #[tokio::test]
@@ -340,7 +347,7 @@ async fn assignments_that_never_start_are_capped() {
                 panic!("{released:?}")
             };
             assert_eq!(
-                (end.result.as_str(), end.code.as_deref()),
+                (end.result.as_str(), end.code.map(|v| v.as_str())),
                 ("error", Some("runner_error"))
             );
         }
@@ -361,7 +368,7 @@ async fn a_canceling_job_that_loses_its_runner_ends_cancelled() {
     let (job, _, lease) = dispatch(&store, org, r, &[]).await.unwrap();
     let mut tx = store.begin(org).await.unwrap();
     tx.lock_run(run).await.unwrap();
-    tx.set_job_status(job, "canceling").await.unwrap();
+    tx.set_canceling(job).await.unwrap();
     tx.commit().await.unwrap();
     // A canceling job's renewals tell the runner to stop it.
     let renewed = store
@@ -372,7 +379,7 @@ async fn a_canceling_job_that_loses_its_runner_ends_cancelled() {
     assert!(renewed.cancelled);
     assert_eq!(
         store.leased_jobs(org, r).await.unwrap()[0].status,
-        "canceling"
+        JobStatus::Canceling
     );
 
     let mut tx = store.begin(org).await.unwrap();
@@ -382,11 +389,11 @@ async fn a_canceling_job_that_loses_its_runner_ends_cancelled() {
     };
     tx.commit().await.unwrap();
     assert_eq!(
-        (end.result.as_str(), end.code.as_deref()),
+        (end.result.as_str(), end.code.map(|v| v.as_str())),
         ("cancelled", Some("cancelled"))
     );
     let a = store.job_attempts(org, job).await.unwrap();
-    assert_eq!(a[0].result.as_deref(), Some("cancelled"));
+    assert_eq!(a[0].result.map(|v| v.as_str()), Some("cancelled"));
 }
 
 #[tokio::test]
@@ -462,8 +469,8 @@ async fn unseen_runners_are_gone_and_stuck_jobs_expire() {
     assert_eq!(
         (
             js[0].status.as_str(),
-            js[0].result.as_deref(),
-            js[0].reason_code.as_deref(),
+            js[0].result.map(|v| v.as_str()),
+            js[0].reason_code.map(|v| v.as_str()),
             js[0].reason.as_str()
         ),
         (

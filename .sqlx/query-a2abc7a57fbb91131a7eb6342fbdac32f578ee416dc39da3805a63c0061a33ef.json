@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT org_id, id, run_id, lease_seq, attempt FROM jobs\n               WHERE status IN ('assigned', 'running', 'canceling') AND lease_expires_at < now()\n               ORDER BY lease_expires_at\n               LIMIT $1",
+  "query": "SELECT org_id, id, run_id, status, lease_seq, attempt FROM jobs\n               WHERE status IN ('assigned', 'running', 'canceling') AND lease_expires_at < now()\n               ORDER BY lease_expires_at\n               LIMIT $1",
   "describe": {
     "columns": [
       {
@@ -38,6 +38,17 @@
       },
       {
         "ordinal": 3,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
         "name": "lease_seq",
         "type_info": "Int8",
         "origin": {
@@ -48,7 +59,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "attempt",
         "type_info": "Int4",
         "origin": {
@@ -69,8 +80,9 @@
       false,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "4524ca0ec470765373d33224e0b4e56915988dc56fc59c8308ed4840900aa7b7"
+  "hash": "a2abc7a57fbb91131a7eb6342fbdac32f578ee416dc39da3805a63c0061a33ef"
 }

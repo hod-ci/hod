@@ -325,6 +325,16 @@ status_enum! {
     }
 }
 
+impl JobStatus {
+    /// Whether a runner has the job: `assigned`, `running` or `canceling`.
+    pub fn is_leased(self) -> bool {
+        matches!(
+            self,
+            JobStatus::Assigned | JobStatus::Running | JobStatus::Canceling
+        )
+    }
+}
+
 impl JobResult {
     /// The value of `jobs.<name>.result` in CEL, which has four: `error` and
     /// `timed_out` count as `failure`.

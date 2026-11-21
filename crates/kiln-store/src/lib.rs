@@ -48,6 +48,8 @@ pub enum Error {
     Migrate(sqlx::migrate::MigrateError),
     /// Generating a random secret failed.
     Random(getrandom::Error),
+    /// A row holds a value the code doesn't know, such as a status.
+    Corrupt(String),
 }
 
 impl fmt::Display for Error {
@@ -56,6 +58,7 @@ impl fmt::Display for Error {
             Error::Db(e) => write!(f, "database: {e}"),
             Error::Migrate(e) => write!(f, "migrations: {e}"),
             Error::Random(e) => write!(f, "random: {e}"),
+            Error::Corrupt(e) => write!(f, "database: {e}"),
         }
     }
 }
@@ -70,6 +73,16 @@ impl From<sqlx::Error> for Error {
 
 /// A result from the store.
 pub type Result<T> = std::result::Result<T, Error>;
+
+/// A status, result or reason code from a row.
+pub(crate) fn parse<T: std::str::FromStr<Err = String>>(s: &str) -> Result<T> {
+    s.parse().map_err(Error::Corrupt)
+}
+
+/// An optional status, result or reason code from a row.
+pub(crate) fn parse_opt<T: std::str::FromStr<Err = String>>(s: Option<&str>) -> Result<Option<T>> {
+    s.map(parse).transpose()
+}
 
 /// The server's database.
 #[derive(Debug, Clone)]
@@ -86,11 +99,6 @@ impl Store {
             .connect(url)
             .await?;
         Ok(Store { pool })
-    }
-
-    /// A store on an existing pool.
-    pub fn from_pool(pool: PgPool) -> Store {
-        Store { pool }
     }
 
     /// The connection pool.

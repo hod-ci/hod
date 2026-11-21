@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use axum::http::Method;
 use buffa::{EnumValue, Message, MessageField};
 use connectrpc::{ConnectError, RequestContext, Response, ServiceRequest, ServiceResult};
-use kiln_api::{JobResult, ReasonCode};
+use kiln_api::{JobResult, JobStatus, ReasonCode};
 use kiln_pipeline::ir;
 use kiln_proto::connect::kiln::v1::RunnerService;
 use kiln_store::runners::{Output, Released};
@@ -114,11 +114,11 @@ fn reported_ending(result: &str, code: &str, reason: &str) -> Result<Ending, Con
     };
     match (result, code) {
         ("success", _) => Ok(Ending::success()),
-        ("failure", None) => Ok(scheduler::ending(ReasonCode::Script, reason)),
+        ("failure", None) => Ok(Ending::new(ReasonCode::Script, reason)),
         ("failure", Some(c)) if matches!(c.result(), JobResult::Failure | JobResult::Error) => {
-            Ok(scheduler::ending(c, reason))
+            Ok(Ending::new(c, reason))
         }
-        ("cancelled", _) => Ok(scheduler::ending(ReasonCode::Cancelled, reason)),
+        ("cancelled", _) => Ok(Ending::new(ReasonCode::Cancelled, reason)),
         ("failure", Some(c)) => bad(format!("reason code {c} isn't a failure")),
         (other, _) => bad(format!(
             "result {other:?}: want success, failure or cancelled"
@@ -255,7 +255,7 @@ impl Runners {
         let mut needs = Vec::new();
         let mut inputs = Vec::new();
         for n in data.needs {
-            if let Some(result) = scheduler::job_result("ended", n.result.as_deref()) {
+            if let Some(result) = n.result.map(JobResult::cel) {
                 needs.push((
                     n.name.clone(),
                     ir::JobResult {
@@ -338,7 +338,7 @@ impl Runners {
                 }
                 Err(e) => {
                     tracing::error!(%job, error = %e, "building the job's assignment");
-                    let end = scheduler::ending(
+                    let end = Ending::new(
                         ReasonCode::Setup,
                         format!("the server couldn't prepare the job: {e}"),
                     );
@@ -483,7 +483,7 @@ impl RunnerService for Runners {
             if listed.contains(&lj.job) {
                 continue;
             }
-            let why = if lj.status == "assigned" {
+            let why = if lj.status == JobStatus::Assigned {
                 "the assignment never reached the runner"
             } else {
                 "the runner stopped reporting the job"
@@ -542,26 +542,24 @@ impl RunnerService for Runners {
     ) -> ServiceResult<ir::PushJobEventsResponse> {
         let (org, runner) = self.runner(&ctx).await?;
         let req = request.to_owned_message();
-        let (job, lease, state) = self
-            .leased(org, &runner, &req.job_id, &req.lease_id)
-            .await?;
+        let job = parse_uuid("job", &req.job_id)?;
+        let lease = parse_lease(&req.lease_id)?;
         let app = self.app();
-        if !matches!(state.status.as_str(), "assigned" | "running" | "canceling") {
-            return Err(ConnectError::failed_precondition(format!(
-                "the job has ended ({})",
-                state.status
-            )));
-        }
-        // The runner has the job: it is running, and its lease is renewed.
+        // The one check: the runner holds the lease of a job that hasn't
+        // ended. The job is running now, and its lease is renewed.
         let renewed = app
             .store
             .renew_lease(org, runner.id, job, lease, app.runner.lease_ttl)
             .await
             .map_err(internal)?
-            .ok_or_else(|| ConnectError::failed_precondition("the job's lease is gone"))?;
+            .ok_or_else(|| {
+                ConnectError::failed_precondition(
+                    "the job's lease is gone: it ended, or was given to another runner",
+                )
+            })?;
 
         for e in req.events {
-            if !app.logs.is_new(job, state.attempt, e.seq) {
+            if !app.logs.is_new(job, renewed.attempt, e.seq) {
                 continue;
             }
             // Marked stored only once it is: if a write fails, the runner's
@@ -577,7 +575,7 @@ impl RunnerService for Runners {
                         .step_started(
                             org,
                             job,
-                            state.attempt,
+                            renewed.attempt,
                             i32::try_from(s.step).unwrap_or(i32::MAX),
                             &app.logs.step_name(job, s.step),
                             at_ms(e.time_ms),
@@ -591,7 +589,7 @@ impl RunnerService for Runners {
                         .step_finished(
                             org,
                             job,
-                            state.attempt,
+                            renewed.attempt,
                             i32::try_from(f.step).unwrap_or(i32::MAX),
                             &app.logs.step_name(job, f.step),
                             step_outcome(&f.outcome),
@@ -621,19 +619,11 @@ impl RunnerService for Runners {
     ) -> ServiceResult<ir::CompleteJobResponse> {
         let (org, runner) = self.runner(&ctx).await?;
         let req = request.to_owned_message();
-        let job = parse_uuid("job", &req.job_id)?;
-        let lease = parse_lease(&req.lease_id)?;
         let end = reported_ending(&req.result, &req.reason_code, &req.reason)?;
+        let (job, lease, state) = self
+            .leased(org, &runner, &req.job_id, &req.lease_id)
+            .await?;
         let app = self.app();
-        let state = app
-            .store
-            .job_lease(org, job)
-            .await
-            .map_err(internal)?
-            .ok_or_else(|| ConnectError::not_found(format!("no job {job}")))?;
-        if state.runner != Some(runner.id) || state.lease_seq != lease {
-            return Err(ConnectError::failed_precondition("the job's lease is gone"));
-        }
         // Outputs must be this job's uploads (PrepareUpload), so a runner
         // can't point another job at someone else's blobs.
         let prefix = format!("{org}/outputs/{job}/");
@@ -727,9 +717,7 @@ impl RunnerService for Runners {
             .await
             .map_err(internal)?
             .ok_or_else(|| ConnectError::not_found(format!("no job {job}")))?;
-        if state.runner != Some(runner.id)
-            || !matches!(state.status.as_str(), "assigned" | "running" | "canceling")
-        {
+        if state.runner != Some(runner.id) || !state.status.is_leased() {
             return Err(ConnectError::failed_precondition(
                 "the job isn't leased to this runner",
             ));

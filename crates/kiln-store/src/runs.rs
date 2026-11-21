@@ -2,11 +2,12 @@
 //! kiln-server decides what happens to jobs; this module only reads and
 //! writes rows, and [`RunTx`] lets it do that in one transaction.
 
+use kiln_api::{JobResult, JobStatus, ReasonCode, RunResult, RunStatus};
 use sqlx::types::time::OffsetDateTime;
 use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
-use crate::{OrgId, Result, Store};
+use crate::{OrgId, Result, Store, parse, parse_opt};
 
 /// A project: one repository's pipeline.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,7 +31,9 @@ pub struct NewJob {
     pub needs: Vec<String>,
     /// Runner labels it needs.
     pub runs_on: Vec<String>,
-    /// Runner capabilities it needs.
+    /// Runner capabilities it needs. Nothing sets them yet: every job is
+    /// created with none. They are there for matching jobs to runners by
+    /// capability rather than by version (runner-protocol.md, section 2).
     pub capabilities: Vec<String>,
 }
 
@@ -64,10 +67,10 @@ pub struct Run {
     pub repo_url: String,
     /// Number within the project.
     pub number: i64,
-    /// Derived status: `queued`, `running`, `canceling`, `ended`.
-    pub status: String,
-    /// Once ended: `success`, `failure`, `cancelled`.
-    pub result: Option<String>,
+    /// Derived status.
+    pub status: RunStatus,
+    /// How it ended, once it has.
+    pub result: Option<RunResult>,
     /// The run's attempt, from 1: each rerun adds one.
     pub attempt: i32,
     /// What started it.
@@ -97,14 +100,16 @@ pub struct Job {
     pub needs: Vec<String>,
     /// Runner labels it needs.
     pub runs_on: Vec<String>,
-    /// Runner capabilities it needs.
+    /// Runner capabilities it needs. Nothing sets them yet: every job is
+    /// created with none. They are there for matching jobs to runners by
+    /// capability rather than by version (runner-protocol.md, section 2).
     pub capabilities: Vec<String>,
     /// Status (server-state.md, section 3).
-    pub status: String,
+    pub status: JobStatus,
     /// How it ended, once `ended`.
-    pub result: Option<String>,
+    pub result: Option<JobResult>,
     /// Why it ended as it did, for programs; `None` on success.
-    pub reason_code: Option<String>,
+    pub reason_code: Option<ReasonCode>,
     /// Why it ended as it did, for people.
     pub reason: String,
     /// Assignments so far, over all of the run's attempts.
@@ -123,11 +128,9 @@ pub struct Job {
 #[derive(Debug, Clone)]
 pub struct LockedRun {
     /// Current status.
-    pub status: String,
+    pub status: RunStatus,
     /// Current result.
-    pub result: Option<String>,
-    /// Current attempt.
-    pub attempt: i32,
+    pub result: Option<RunResult>,
     /// The event, as encoded `kiln.v1.Event`.
     pub event: Vec<u8>,
     /// The pipeline IR snapshot, as encoded `kiln.v1.Pipeline`.
@@ -141,10 +144,10 @@ pub struct LockedRun {
 /// How a job (or one attempt of it) ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ending {
-    /// `success`, `failure`, `error`, `cancelled`, `skipped`, `timed_out`.
-    pub result: String,
+    /// How it ended.
+    pub result: JobResult,
     /// Reason code; `None` on success.
-    pub code: Option<String>,
+    pub code: Option<ReasonCode>,
     /// Why, for people; empty on success.
     pub reason: String,
 }
@@ -153,17 +156,18 @@ impl Ending {
     /// A success.
     pub fn success() -> Ending {
         Ending {
-            result: "success".into(),
+            result: JobResult::Success,
             code: None,
             reason: String::new(),
         }
     }
 
-    /// An ending with a reason code.
-    pub fn new(result: &str, code: &str, reason: impl Into<String>) -> Ending {
+    /// An ending for a reason code: the code decides the result
+    /// ([`ReasonCode::result`]), so the classification lives in one place.
+    pub fn new(code: ReasonCode, reason: impl Into<String>) -> Ending {
         Ending {
-            result: result.into(),
-            code: Some(code.into()),
+            result: code.result(),
+            code: Some(code),
             reason: reason.into(),
         }
     }
@@ -311,36 +315,26 @@ impl Store {
         )
         .fetch_all(&self.pool)
         .await?;
-        Ok(rows
-            .into_iter()
-            .map(|r| Run {
-                id: r.id,
-                project: r.project,
-                repo_url: r.repo_url,
-                number: r.number,
-                status: r.status,
-                result: r.result,
-                attempt: r.attempt,
-                trigger: r.trigger,
-                sha: r.sha,
-                git_ref: r.r#ref,
-                created_at: r.created_at,
-                started_at: r.started_at,
-                finished_at: r.finished_at,
-                cancelled: r.cancelled_at.is_some(),
+        rows.into_iter()
+            .map(|r| {
+                Ok(Run {
+                    id: r.id,
+                    project: r.project,
+                    repo_url: r.repo_url,
+                    number: r.number,
+                    status: parse(&r.status)?,
+                    result: parse_opt(r.result.as_deref())?,
+                    attempt: r.attempt,
+                    trigger: r.trigger,
+                    sha: r.sha,
+                    git_ref: r.r#ref,
+                    created_at: r.created_at,
+                    started_at: r.started_at,
+                    finished_at: r.finished_at,
+                    cancelled: r.cancelled_at.is_some(),
+                })
             })
-            .collect())
-    }
-
-    /// The run a job belongs to, if the job exists in `org`.
-    pub async fn run_of_job(&self, org: OrgId, job: Uuid) -> Result<Option<Uuid>> {
-        Ok(sqlx::query_scalar!(
-            "SELECT run_id FROM jobs WHERE org_id = $1 AND id = $2",
-            org.0,
-            job
-        )
-        .fetch_optional(&self.pool)
-        .await?)
+            .collect()
     }
 }
 
@@ -354,25 +348,26 @@ async fn jobs(conn: &mut sqlx::PgConnection, org: OrgId, run: Uuid) -> Result<Ve
     )
     .fetch_all(conn)
     .await?;
-    Ok(rows
-        .into_iter()
-        .map(|r| Job {
-            id: r.id,
-            name: r.name,
-            needs: r.needs,
-            runs_on: r.runs_on,
-            capabilities: r.capabilities,
-            status: r.status,
-            result: r.result,
-            reason_code: r.reason_code,
-            reason: r.reason,
-            attempt: r.attempt,
-            run_attempt: r.run_attempt,
-            queued_at: r.queued_at,
-            started_at: r.started_at,
-            finished_at: r.finished_at,
+    rows.into_iter()
+        .map(|r| {
+            Ok(Job {
+                id: r.id,
+                name: r.name,
+                needs: r.needs,
+                runs_on: r.runs_on,
+                capabilities: r.capabilities,
+                status: parse(&r.status)?,
+                result: parse_opt(r.result.as_deref())?,
+                reason_code: parse_opt(r.reason_code.as_deref())?,
+                reason: r.reason,
+                attempt: r.attempt,
+                run_attempt: r.run_attempt,
+                queued_at: r.queued_at,
+                started_at: r.started_at,
+                finished_at: r.finished_at,
+            })
         })
-        .collect())
+        .collect()
 }
 
 /// A transaction over one org's runs and jobs. Dropped without
@@ -435,22 +430,24 @@ impl RunTx {
     /// decided one at a time. `None` if it doesn't exist in this org.
     pub async fn lock_run(&mut self, run: Uuid) -> Result<Option<LockedRun>> {
         let row = sqlx::query!(
-            r#"SELECT status, result, attempt, event, pipeline_ir, cancelled_at, started_at FROM runs
+            r#"SELECT status, result, event, pipeline_ir, cancelled_at, started_at FROM runs
                WHERE org_id = $1 AND id = $2 FOR UPDATE"#,
             self.org.0,
             run
         )
         .fetch_optional(&mut *self.tx)
         .await?;
-        Ok(row.map(|r| LockedRun {
-            status: r.status,
-            result: r.result,
-            attempt: r.attempt,
-            event: r.event,
-            pipeline_ir: r.pipeline_ir,
-            cancelled: r.cancelled_at.is_some(),
-            started: r.started_at.is_some(),
-        }))
+        row.map(|r| {
+            Ok(LockedRun {
+                status: parse(&r.status)?,
+                result: parse_opt(r.result.as_deref())?,
+                event: r.event,
+                pipeline_ir: r.pipeline_ir,
+                cancelled: r.cancelled_at.is_some(),
+                started: r.started_at.is_some(),
+            })
+        })
+        .transpose()
     }
 
     /// The run's jobs, sorted by name.
@@ -458,18 +455,27 @@ impl RunTx {
         jobs(&mut self.tx, self.org, run).await
     }
 
-    /// Moves a job that hasn't ended to `status` (`queued`, `canceling`),
-    /// stamping `queued_at` when it is queued.
-    pub async fn set_job_status(&mut self, job: Uuid, status: &str) -> Result<()> {
-        debug_assert!(status != "ended", "end jobs with end_job");
+    /// Queues a pending job, stamping `queued_at`.
+    pub async fn queue_job(&mut self, job: Uuid) -> Result<()> {
         sqlx::query!(
-            r#"UPDATE jobs SET status = $3,
-                   queued_at = CASE WHEN $3 = 'queued' THEN now() ELSE queued_at END,
-                   version = version + 1
+            r#"UPDATE jobs SET status = 'queued', queued_at = now(), version = version + 1
                WHERE org_id = $1 AND id = $2 AND status <> 'ended'"#,
             self.org.0,
-            job,
-            status
+            job
+        )
+        .execute(&mut *self.tx)
+        .await?;
+        Ok(())
+    }
+
+    /// Marks a job that is with a runner `canceling`, until the runner has
+    /// stopped it.
+    pub async fn set_canceling(&mut self, job: Uuid) -> Result<()> {
+        sqlx::query!(
+            r#"UPDATE jobs SET status = 'canceling', version = version + 1
+               WHERE org_id = $1 AND id = $2 AND status <> 'ended'"#,
+            self.org.0,
+            job
         )
         .execute(&mut *self.tx)
         .await?;
@@ -485,8 +491,8 @@ impl RunTx {
                WHERE org_id = $1 AND id = $2 AND status <> 'ended'"#,
             self.org.0,
             job,
-            end.result,
-            end.code,
+            end.result.as_str(),
+            end.code.map(ReasonCode::as_str),
             end.reason
         )
         .execute(&mut *self.tx)
@@ -499,8 +505,8 @@ impl RunTx {
     pub async fn set_run_status(
         &mut self,
         run: Uuid,
-        status: &str,
-        result: Option<&str>,
+        status: RunStatus,
+        result: Option<RunResult>,
         started: bool,
     ) -> Result<()> {
         sqlx::query!(
@@ -512,8 +518,8 @@ impl RunTx {
                WHERE org_id = $1 AND id = $2"#,
             self.org.0,
             run,
-            status,
-            result,
+            status.as_str(),
+            result.map(RunResult::as_str),
             started
         )
         .execute(&mut *self.tx)

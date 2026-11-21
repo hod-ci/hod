@@ -16,12 +16,31 @@ use pipe::__buffa::oneof::{job_message, storage_reply, supervisor_message};
 /// allocate gigabytes.
 const MAX_MESSAGE: usize = 64 << 20;
 
-/// Writes one framed message.
-pub(crate) fn write_frame(w: &mut impl Write, m: &impl Message) -> io::Result<()> {
+/// A message framed for the pipe: its length, then the message.
+pub(crate) fn encode_frame(m: &impl Message) -> io::Result<Vec<u8>> {
     let bytes = m.encode_to_vec();
     let len = u32::try_from(bytes.len()).map_err(|_| io::Error::other("message too large"))?;
-    w.write_all(&len.to_be_bytes())?;
-    w.write_all(&bytes)?;
+    let mut frame = Vec::with_capacity(4 + bytes.len());
+    frame.extend_from_slice(&len.to_be_bytes());
+    frame.extend_from_slice(&bytes);
+    Ok(frame)
+}
+
+/// The length of the message a frame's 4-byte prefix announces, if it isn't
+/// too large.
+pub(crate) fn check_len(prefix: [u8; 4]) -> io::Result<usize> {
+    let len = u32::from_be_bytes(prefix) as usize;
+    if len > MAX_MESSAGE {
+        return Err(io::Error::other(format!(
+            "message of {len} bytes is too large"
+        )));
+    }
+    Ok(len)
+}
+
+/// Writes one framed message.
+pub(crate) fn write_frame(w: &mut impl Write, m: &impl Message) -> io::Result<()> {
+    w.write_all(&encode_frame(m)?)?;
     w.flush()
 }
 
@@ -33,13 +52,7 @@ pub(crate) fn read_frame<M: Message>(r: &mut impl Read) -> io::Result<Option<M>>
         Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
         Err(e) => return Err(e),
     }
-    let len = u32::from_be_bytes(len) as usize;
-    if len > MAX_MESSAGE {
-        return Err(io::Error::other(format!(
-            "message of {len} bytes is too large"
-        )));
-    }
-    let mut buf = vec![0u8; len];
+    let mut buf = vec![0u8; check_len(len)?];
     r.read_exact(&mut buf)?;
     M::decode_from_slice(&buf)
         .map(Some)

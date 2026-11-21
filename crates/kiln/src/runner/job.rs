@@ -60,7 +60,8 @@ pub(crate) fn run() -> Result<ExitCode> {
         reporter.clone(),
     ) {
         Ok(report) => (
-            report.result.as_str().to_string(),
+            // The protocol's results: success, failure or cancelled.
+            report.result.cel().to_string(),
             report
                 .code
                 .map(|c| c.as_str().to_string())

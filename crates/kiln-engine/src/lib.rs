@@ -25,39 +25,12 @@ mod files;
 mod storage;
 
 pub use files::{Inputs, Source, copy_entry, walk};
+/// How a job ended. The engine reports the same six results as the server;
+/// [`JobResult::cel`] gives the four that `jobs.<name>.result` has in CEL,
+/// and that `kiln run` and the runner protocol use.
+pub use kiln_api::JobResult;
 pub use kiln_api::ReasonCode;
 pub use storage::{LocalStorage, Storage};
-
-/// How a job ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum JobResult {
-    /// Every step succeeded or was skipped.
-    Success,
-    /// A step failed, or the job couldn't be prepared.
-    Failure,
-    /// The job didn't run: its `if:` was false or a job it needs didn't succeed.
-    Skipped,
-    /// The run was cancelled before the job finished.
-    Cancelled,
-}
-
-impl JobResult {
-    /// The value of `jobs.<name>.result` in CEL.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            JobResult::Success => "success",
-            JobResult::Failure => "failure",
-            JobResult::Skipped => "skipped",
-            JobResult::Cancelled => "cancelled",
-        }
-    }
-}
-
-impl fmt::Display for JobResult {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
 
 /// How a step ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -327,7 +300,7 @@ impl RunCtx {
     /// Reports a job decided without running it (skipped, cancelled, or
     /// failed before it started) and returns its report.
     fn decided(&self, job: &str, code: ReasonCode, reason: String) -> JobReport {
-        let result = engine_result(code);
+        let result = code.result();
         self.reporter.report(RunEvent::JobFinished {
             job: job.to_string(),
             result,
@@ -346,16 +319,6 @@ impl RunCtx {
 }
 
 /// The engine's result for a reason code: what `jobs.<name>.result` reads.
-fn engine_result(code: ReasonCode) -> JobResult {
-    use kiln_api::JobResult as R;
-    match code.result() {
-        R::Success => JobResult::Success,
-        R::Skipped => JobResult::Skipped,
-        R::Cancelled => JobResult::Cancelled,
-        R::Failure | R::Error | R::TimedOut => JobResult::Failure,
-    }
-}
-
 /// One job to run on its own, as the runner does (ADR-0010). Whether it runs
 /// at all (its `if:`, the results of its needs) was decided by the caller.
 pub struct JobRequest<'a> {
@@ -472,7 +435,7 @@ pub fn run(
         results.insert(
             report.name.clone(),
             ir::JobResult {
-                result: report.result.to_string(),
+                result: report.result.cel().to_string(),
                 ..Default::default()
             },
         );
@@ -758,7 +721,7 @@ fn run_work(work: JobWork, ctx: &RunCtx) -> JobReport {
         ),
         Err(reason) => (Some(ReasonCode::Setup), reason, Vec::new()),
     };
-    let result = code.map_or(JobResult::Success, engine_result);
+    let result = code.map_or(JobResult::Success, ReasonCode::result);
     let workspace = ctx.dir.join("work").join(&job);
     if !ctx.opts.keep_workspaces {
         let _ = fs::remove_dir_all(&workspace);

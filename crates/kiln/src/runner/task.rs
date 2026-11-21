@@ -26,6 +26,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::{ChildStdin, ChildStdout, Command};
 use tokio::sync::{mpsc, watch};
 
+use super::pipe::{check_len, encode_frame};
 use super::supervisor::Shared;
 use super::{archive, source};
 
@@ -33,8 +34,6 @@ use super::{archive, source};
 const FLUSH_EVERY: Duration = Duration::from_millis(500);
 /// ... or as soon as this many bytes of events are waiting.
 const FLUSH_BYTES: usize = 64 << 10;
-/// Pipe messages larger than this are refused.
-const MAX_MESSAGE: usize = 64 << 20;
 /// How long to keep retrying a call that fails for a reason other than the
 /// lease, such as the server restarting.
 const RETRY_FOR: Duration = Duration::from_secs(120);
@@ -131,7 +130,7 @@ impl Task {
             self.flush_all().await;
             self.complete(
                 "failure",
-                ReasonCode::Checkout,
+                ReasonCode::Checkout.as_str(),
                 &format!("checkout failed: {e}"),
                 1,
             )
@@ -160,7 +159,7 @@ impl Task {
             eprintln!("kiln runner: stopped {name} without completing it");
             return;
         }
-        self.complete_with(&result, &code, &reason, last_seq).await;
+        self.complete(&result, &code, &reason, last_seq).await;
         eprintln!("kiln runner: {name} ended: {result}");
     }
 
@@ -331,13 +330,8 @@ impl Task {
         }
     }
 
-    async fn complete(&mut self, result: &str, code: ReasonCode, reason: &str, last_seq: u64) {
-        self.complete_with(result, code.as_str(), reason, last_seq)
-            .await;
-    }
-
-    /// Completes the job; `code` is the job process's reason code, as sent.
-    async fn complete_with(&mut self, result: &str, code: &str, reason: &str, last_seq: u64) {
+    /// Completes the job; `code` is a reason code, as sent.
+    async fn complete(&mut self, result: &str, code: &str, reason: &str, last_seq: u64) {
         let req = ir::CompleteJobRequest {
             job_id: self.a.job_id.clone(),
             lease_id: self.a.lease_id.clone(),
@@ -534,10 +528,7 @@ async fn upload(http: &reqwest::Client, url: &str, from: &Path, size: u64) -> Re
 }
 
 async fn write_frame(w: &mut ChildStdin, m: &impl Message) -> std::io::Result<()> {
-    let bytes = m.encode_to_vec();
-    let len = u32::try_from(bytes.len()).map_err(|_| std::io::Error::other("message too large"))?;
-    w.write_all(&len.to_be_bytes()).await?;
-    w.write_all(&bytes).await?;
+    w.write_all(&encode_frame(m)?).await?;
     w.flush().await
 }
 
@@ -548,13 +539,13 @@ async fn read_messages(mut r: ChildStdout, tx: mpsc::Sender<Result<job_message::
         if r.read_exact(&mut len).await.is_err() {
             return;
         }
-        let len = u32::from_be_bytes(len) as usize;
-        if len > MAX_MESSAGE {
-            let _ = tx
-                .send(Err(format!("job message of {len} bytes is too large")))
-                .await;
-            return;
-        }
+        let len = match check_len(len) {
+            Ok(len) => len,
+            Err(e) => {
+                let _ = tx.send(Err(format!("job message: {e}"))).await;
+                return;
+            }
+        };
         let mut buf = vec![0u8; len];
         if let Err(e) = r.read_exact(&mut buf).await {
             let _ = tx.send(Err(format!("reading the job: {e}"))).await;

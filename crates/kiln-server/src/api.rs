@@ -14,8 +14,8 @@ use axum::http::{HeaderName, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
 use kiln_api::{
-    Job, JobAttempt, LOG_COMPLETE, LOG_NEXT_OFFSET, PROBLEM_JSON, Problem, RerunJobs, RerunRequest,
-    Run, RunPage, RunStatus, ServerInfo, TriggerRun,
+    Job, JobAttempt, JobStatus, LOG_COMPLETE, LOG_NEXT_OFFSET, PROBLEM_JSON, Problem, RerunJobs,
+    RerunRequest, Run, RunPage, ServerInfo, TriggerRun,
 };
 use kiln_store::OrgId;
 use serde::Deserialize;
@@ -307,7 +307,7 @@ async fn trigger_run(
         .get_run(org_id, id)
         .await?
         .ok_or_else(|| ApiError::internal(format!("run {id} vanished")))?;
-    let run = to_api(&org, run, with_hints(&app, org_id, jobs).await?)?;
+    let run = to_api(&org, run, with_hints(&app, org_id, jobs).await?);
     let location = kiln_api::run_path(&org, &run.project, run.number);
     Ok((
         StatusCode::CREATED,
@@ -427,7 +427,7 @@ async fn get_run(
         &org,
         run,
         with_hints(&app, org_id, jobs).await?,
-    )?))
+    )))
 }
 
 /// Cancel a run.
@@ -460,7 +460,7 @@ async fn cancel_run(
         .map_err(ApiError::from_scheduler)?;
     tracing::info!(run = %run.id, "run cancelled");
     let (run, jobs) = find_run(&app, org_id, &project, number).await?;
-    Ok(Json(to_api(&org, run, jobs)?))
+    Ok(Json(to_api(&org, run, jobs)))
 }
 
 /// Rerun an ended run's failed jobs, or all of its jobs.
@@ -514,7 +514,7 @@ async fn rerun_run(
         &org,
         run,
         with_hints(&app, org_id, jobs).await?,
-    )?))
+    )))
 }
 
 /// Get a job of a run, with its attempts.
@@ -546,23 +546,21 @@ async fn get_job(
         .ok_or_else(|| ApiError::not_found(format!("run {project}#{number} has no job {job:?}")))?;
     let attempts = app.store.job_attempts(org_id, job.id).await?;
     let job = with_hints(&app, org_id, vec![job]).await?.remove(0);
-    let mut api = job_to_api(job)?;
+    let mut api = job_to_api(job);
     api.attempts = attempts
         .into_iter()
-        .map(|a| {
-            Ok(JobAttempt {
-                attempt: a.attempt,
-                run_attempt: a.run_attempt,
-                runner_id: a.runner_id.map(|r| r.to_string()),
-                assigned_at: a.assigned_at,
-                started_at: a.started_at,
-                finished_at: a.finished_at,
-                result: parse_opt(a.result)?,
-                reason_code: parse_opt(a.reason_code)?,
-                reason: a.reason,
-            })
+        .map(|a| JobAttempt {
+            attempt: a.attempt,
+            run_attempt: a.run_attempt,
+            runner_id: a.runner_id.map(|r| r.to_string()),
+            assigned_at: a.assigned_at,
+            started_at: a.started_at,
+            finished_at: a.finished_at,
+            result: a.result,
+            reason_code: a.reason_code,
+            reason: a.reason,
         })
-        .collect::<Result<_, ApiError>>()?;
+        .collect();
     Ok(Json(api))
 }
 
@@ -629,7 +627,7 @@ async fn get_log(
     // An earlier attempt has ended; the latest one once the job has. (A
     // job back in the queue will have a new attempt: followers keep
     // following.)
-    let ended = attempt < job.attempt || job.status == "ended";
+    let ended = attempt < job.attempt || job.status == JobStatus::Ended;
     // While an attempt runs, its log is in memory; once it has ended, in
     // blob storage (logs.rs). A job that never ran has an empty log.
     let in_memory = if ended {
@@ -714,7 +712,7 @@ async fn page(
     let runs = runs
         .into_iter()
         .map(|r| to_api(org, r, Vec::new()))
-        .collect::<Result<_, _>>()?;
+        .collect();
     Ok(Json(RunPage { runs, next_cursor }))
 }
 
@@ -726,7 +724,7 @@ async fn with_hints(
     org: OrgId,
     mut jobs: Vec<kiln_store::Job>,
 ) -> Result<Vec<kiln_store::Job>, ApiError> {
-    for j in jobs.iter_mut().filter(|j| j.status == "queued") {
+    for j in jobs.iter_mut().filter(|j| j.status == JobStatus::Queued) {
         if !app
             .store
             .online_runner_covers(org, &j.runs_on, &j.capabilities)
@@ -744,18 +742,14 @@ async fn with_hints(
     Ok(jobs)
 }
 
-fn parse_opt<T: std::str::FromStr<Err = String>>(s: Option<String>) -> Result<Option<T>, ApiError> {
-    s.map(|s| s.parse().map_err(ApiError::internal)).transpose()
-}
-
-fn job_to_api(j: kiln_store::Job) -> Result<Job, ApiError> {
-    Ok(Job {
+fn job_to_api(j: kiln_store::Job) -> Job {
+    Job {
         id: j.id.to_string(),
         name: j.name,
         needs: j.needs,
-        status: j.status.parse().map_err(ApiError::internal)?,
-        result: parse_opt(j.result)?,
-        reason_code: parse_opt(j.reason_code)?,
+        status: j.status,
+        result: j.result,
+        reason_code: j.reason_code,
         reason: j.reason,
         attempt: j.attempt,
         run_attempt: j.run_attempt,
@@ -763,22 +757,19 @@ fn job_to_api(j: kiln_store::Job) -> Result<Job, ApiError> {
         started_at: j.started_at,
         finished_at: j.finished_at,
         attempts: Vec::new(),
-    })
+    }
 }
 
-fn to_api(org: &str, r: kiln_store::Run, jobs: Vec<kiln_store::Job>) -> Result<Run, ApiError> {
-    let jobs = jobs
-        .into_iter()
-        .map(job_to_api)
-        .collect::<Result<_, ApiError>>()?;
-    Ok(Run {
+fn to_api(org: &str, r: kiln_store::Run, jobs: Vec<kiln_store::Job>) -> Run {
+    let jobs = jobs.into_iter().map(job_to_api).collect();
+    Run {
         id: r.id.to_string(),
         org: org.to_string(),
         project: r.project,
         number: r.number,
         repo_url: r.repo_url,
-        status: r.status.parse::<RunStatus>().map_err(ApiError::internal)?,
-        result: parse_opt(r.result)?,
+        status: r.status,
+        result: r.result,
         attempt: r.attempt,
         trigger: r.trigger,
         sha: r.sha,
@@ -787,5 +778,5 @@ fn to_api(org: &str, r: kiln_store::Run, jobs: Vec<kiln_store::Job>) -> Result<R
         started_at: r.started_at,
         finished_at: r.finished_at,
         jobs,
-    })
+    }
 }

@@ -1,6 +1,7 @@
 //! The store against a real Postgres (kiln_store::testing). Skipped when no
 //! Postgres is available.
 
+use kiln_api::{JobStatus, ReasonCode, RunResult, RunStatus};
 use kiln_store::Ending;
 use kiln_store::testing::{database, database_migrated_to};
 
@@ -207,10 +208,10 @@ async fn runs_are_numbered_listed_and_org_scoped() {
     );
     let mut tx = store.begin(other).await.unwrap();
     assert!(tx.lock_run(ids[0]).await.unwrap().is_none());
-    assert!(store.run_of_job(other, jobs[0].id).await.unwrap().is_none());
+    assert!(store.job_lease(other, jobs[0].id).await.unwrap().is_none());
     assert_eq!(
-        store.run_of_job(org, jobs[0].id).await.unwrap(),
-        Some(ids[0])
+        store.job_lease(org, jobs[0].id).await.unwrap().unwrap().run,
+        ids[0]
     );
 }
 
@@ -232,15 +233,15 @@ async fn job_and_run_transitions_stamp_times() {
         (vec![1, 2, 3], vec![4, 5], false)
     );
     let job = tx.jobs(run).await.unwrap()[0].id;
-    tx.set_job_status(job, "queued").await.unwrap();
+    tx.queue_job(job).await.unwrap();
     tx.end_job(
         job,
-        &Ending::new("cancelled", "cancelled", "the run was cancelled"),
+        &Ending::new(ReasonCode::Cancelled, "the run was cancelled"),
     )
     .await
     .unwrap();
     tx.mark_cancelled(run).await.unwrap();
-    tx.set_run_status(run, "ended", Some("cancelled"), false)
+    tx.set_run_status(run, RunStatus::Ended, Some(RunResult::Cancelled), false)
         .await
         .unwrap();
     tx.commit().await.unwrap();
@@ -248,7 +249,7 @@ async fn job_and_run_transitions_stamp_times() {
     let (r, jobs) = store.get_run(org, run).await.unwrap().unwrap();
     assert!(r.cancelled && r.finished_at.is_some() && r.started_at.is_none());
     assert_eq!(
-        (r.status.as_str(), r.result.as_deref(), r.attempt),
+        (r.status.as_str(), r.result.map(|v| v.as_str()), r.attempt),
         ("ended", Some("cancelled"), 1)
     );
     let j = &jobs[0];
@@ -256,8 +257,8 @@ async fn job_and_run_transitions_stamp_times() {
     assert_eq!(
         (
             j.status.as_str(),
-            j.result.as_deref(),
-            j.reason_code.as_deref()
+            j.result.map(|v| v.as_str()),
+            j.reason_code.map(|v| v.as_str())
         ),
         ("ended", Some("cancelled"), Some("cancelled"))
     );
@@ -268,14 +269,20 @@ async fn job_and_run_transitions_stamp_times() {
     tx.lock_run(run).await.unwrap();
     assert_eq!(tx.next_run_attempt(run).await.unwrap(), 2);
     tx.reset_job(job, 2).await.unwrap();
-    tx.set_run_status(run, "queued", None, false).await.unwrap();
+    tx.set_run_status(run, RunStatus::Queued, None, false)
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
     let (r, jobs) = store.get_run(org, run).await.unwrap().unwrap();
     assert!(!r.cancelled && r.finished_at.is_none());
     assert_eq!((r.status.as_str(), r.attempt), ("queued", 2));
     let j = &jobs[0];
     assert_eq!(
-        (j.status.as_str(), j.result.as_deref(), j.run_attempt),
+        (
+            j.status.as_str(),
+            j.result.map(|v| v.as_str()),
+            j.run_attempt
+        ),
         ("pending", None, 2)
     );
     assert!(j.reason.is_empty() && j.finished_at.is_none() && j.queued_at.is_none());
@@ -361,12 +368,19 @@ async fn old_statuses_become_status_result_and_code() {
 
     let (r, jobs) = store.get_run(org, failed).await.unwrap().unwrap();
     assert_eq!(
-        (r.status.as_str(), r.result.as_deref(), r.attempt),
+        (r.status.as_str(), r.result.map(|v| v.as_str()), r.attempt),
         ("ended", Some("failure"), 1)
     );
     let got: Vec<(String, String, Option<String>, Option<String>)> = jobs
         .into_iter()
-        .map(|j| (j.name, j.status, j.result, j.reason_code))
+        .map(|j| {
+            (
+                j.name,
+                j.status.to_string(),
+                j.result.map(|v| v.to_string()),
+                j.reason_code.map(|v| v.to_string()),
+            )
+        })
         .collect();
     let s = |v: &str| Some(v.to_string());
     let want = [
@@ -382,15 +396,18 @@ async fn old_statuses_become_status_result_and_code() {
         want.map(|(a, b, c, d)| (a.to_string(), b.to_string(), c, d))
     );
     let (r, jobs) = store.get_run(org, winding).await.unwrap().unwrap();
-    assert_eq!(r.status, "canceling");
-    assert_eq!(jobs[0].status, "canceling");
+    assert_eq!(r.status, RunStatus::Canceling);
+    assert_eq!(jobs[0].status, JobStatus::Canceling);
     // Jobs that had been assigned get a row for their latest attempt.
     let lost = store.get_run(org, failed).await.unwrap().unwrap().1;
     let lost = lost.iter().find(|j| j.name == "lost").unwrap();
     let attempts = store.job_attempts(org, lost.id).await.unwrap();
     assert_eq!(attempts.len(), 1);
     assert_eq!(
-        (attempts[0].attempt, attempts[0].reason_code.as_deref()),
+        (
+            attempts[0].attempt,
+            attempts[0].reason_code.map(|v| v.as_str())
+        ),
         (3, Some("runner_lost"))
     );
 }

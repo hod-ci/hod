@@ -8,10 +8,10 @@ use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use buffa::Message;
-use kiln_api::{JobResult, ReasonCode};
+use kiln_api::{JobResult, JobStatus, ReasonCode, RunResult, RunStatus};
 use kiln_pipeline::{Decision, Pipeline, Skip, decide_job, ir};
 use kiln_store::runners::{Lease, Output, Released};
-use kiln_store::{Ending, Job, NewRun, OrgId, RunTx, Store};
+use kiln_store::{Ending, Job, LockedRun, NewRun, OrgId, RunTx, Store};
 use uuid::Uuid;
 
 /// A scheduler error.
@@ -45,17 +45,13 @@ impl From<kiln_store::Error> for Error {
     }
 }
 
-/// How a job ends for a reason code: the code decides the result.
-pub fn ending(code: ReasonCode, reason: impl Into<String>) -> Ending {
-    Ending::new(code.result().as_str(), code.as_str(), reason)
-}
-
 /// Stores a planned run and queues the jobs that need nothing, in one
 /// transaction. Returns the run's ID.
 pub async fn plan_run(store: &Store, org: OrgId, run: NewRun) -> Result<Uuid, Error> {
     let mut tx = store.begin(org).await?;
     let (id, _) = tx.create_run(run).await?;
-    advance(&mut tx, id).await?;
+    let locked = tx.lock_run(id).await?.ok_or(Error::NotFound)?;
+    advance(&mut tx, id, &locked).await?;
     tx.commit().await?;
     Ok(id)
 }
@@ -66,12 +62,13 @@ pub async fn plan_run(store: &Store, org: OrgId, run: NewRun) -> Result<Uuid, Er
 /// an ended run changes nothing.
 pub async fn cancel_run(store: &Store, org: OrgId, run: Uuid) -> Result<(), Error> {
     let mut tx = store.begin(org).await?;
-    let locked = tx.lock_run(run).await?.ok_or(Error::NotFound)?;
-    if locked.status == "ended" {
+    let mut locked = tx.lock_run(run).await?.ok_or(Error::NotFound)?;
+    if locked.status == RunStatus::Ended {
         return Ok(());
     }
     tx.mark_cancelled(run).await?;
-    advance(&mut tx, run).await?;
+    locked.cancelled = true;
+    advance(&mut tx, run, &locked).await?;
     tx.commit().await?;
     Ok(())
 }
@@ -92,8 +89,8 @@ pub enum Rerun {
 /// before. Returns the new attempt.
 pub async fn rerun(store: &Store, org: OrgId, run: Uuid, which: Rerun) -> Result<i32, Error> {
     let mut tx = store.begin(org).await?;
-    let locked = tx.lock_run(run).await?.ok_or(Error::NotFound)?;
-    if locked.status != "ended" {
+    let mut locked = tx.lock_run(run).await?.ok_or(Error::NotFound)?;
+    if locked.status != RunStatus::Ended {
         return Err(Error::Conflict(format!(
             "the run is {}: only an ended run can be rerun",
             locked.status
@@ -108,7 +105,10 @@ pub async fn rerun(store: &Store, org: OrgId, run: Uuid, which: Rerun) -> Result
     for j in jobs.iter().filter(|j| picked.contains(&j.id)) {
         tx.reset_job(j.id, attempt).await?;
     }
-    advance(&mut tx, run).await?;
+    // The new attempt isn't cancelled and hasn't started.
+    locked.cancelled = false;
+    locked.started = false;
+    advance(&mut tx, run, &locked).await?;
     tx.commit().await?;
     Ok(attempt)
 }
@@ -122,8 +122,13 @@ fn rerun_set(jobs: &[Job], which: Rerun) -> HashSet<Uuid> {
         .iter()
         .filter(|j| {
             matches!(
-                j.result.as_deref(),
-                Some("failure" | "error" | "cancelled" | "timed_out")
+                j.result,
+                Some(
+                    JobResult::Failure
+                        | JobResult::Error
+                        | JobResult::Cancelled
+                        | JobResult::TimedOut
+                )
             )
         })
         .map(|j| j.name.as_str())
@@ -146,9 +151,10 @@ fn rerun_set(jobs: &[Job], which: Rerun) -> HashSet<Uuid> {
 }
 
 /// Decides every pending job whose needs have ended (or cancels the run's
-/// jobs), then recomputes the run's status and result.
-pub async fn advance(tx: &mut RunTx, run: Uuid) -> Result<(), Error> {
-    let locked = tx.lock_run(run).await?.ok_or(Error::NotFound)?;
+/// jobs), then recomputes the run's status and result. `locked` is what
+/// locking the run returned, brought up to date with any change the caller
+/// made to the run's row since.
+pub async fn advance(tx: &mut RunTx, run: Uuid, locked: &LockedRun) -> Result<(), Error> {
     let mut jobs = tx.jobs(run).await?;
     let changes = if locked.cancelled {
         cancel_unstarted(&jobs)
@@ -157,17 +163,17 @@ pub async fn advance(tx: &mut RunTx, run: Uuid) -> Result<(), Error> {
     };
     for (id, to) in &changes {
         match to {
-            To::Queued => tx.set_job_status(*id, "queued").await?,
-            To::Canceling => tx.set_job_status(*id, "canceling").await?,
+            To::Queued => tx.queue_job(*id).await?,
+            To::Canceling => tx.set_canceling(*id).await?,
             To::Ended(end) => tx.end_job(*id, end).await?,
         }
         if let Some(j) = jobs.iter_mut().find(|j| j.id == *id) {
             match to {
-                To::Queued => j.status = "queued".into(),
-                To::Canceling => j.status = "canceling".into(),
+                To::Queued => j.status = JobStatus::Queued,
+                To::Canceling => j.status = JobStatus::Canceling,
                 To::Ended(end) => {
-                    j.status = "ended".into();
-                    j.result = Some(end.result.clone());
+                    j.status = JobStatus::Ended;
+                    j.result = Some(end.result);
                 }
             }
         }
@@ -176,7 +182,7 @@ pub async fn advance(tx: &mut RunTx, run: Uuid) -> Result<(), Error> {
         tx.notify_queued().await?;
     }
     let (status, result, started) = derive_status(&jobs, locked.cancelled, locked.started);
-    if !changes.is_empty() || status != locked.status || result != locked.result.as_deref() {
+    if !changes.is_empty() || status != locked.status || result != locked.result {
         tx.set_run_status(run, status, result, started).await?;
     }
     Ok(())
@@ -207,12 +213,12 @@ pub async fn dispatch(
         .await?;
     for c in candidates {
         let mut tx = store.begin(org).await?;
-        if !tx.try_lock_run(c.run).await? {
+        let Some(locked) = tx.try_lock_run(c.run).await? else {
             continue;
-        }
+        };
         if let Some(lease) = tx.assign_job(c.job, runner.id, ttl).await? {
             // The run is running from its first assignment.
-            advance(&mut tx, c.run).await?;
+            advance(&mut tx, c.run, &locked).await?;
             tx.commit().await?;
             return Ok(Some(Dispatched {
                 job: c.job,
@@ -250,17 +256,17 @@ pub async fn complete_job(
     outputs: &[Output],
 ) -> Result<Completed, Error> {
     let mut tx = store.begin(org).await?;
-    tx.lock_run(run).await?.ok_or(Error::NotFound)?;
+    let locked = tx.lock_run(run).await?.ok_or(Error::NotFound)?;
     if tx.finish_leased_job(job, runner, lease_seq, end).await? {
         tx.put_outputs(job, outputs).await?;
-        advance(&mut tx, run).await?;
+        advance(&mut tx, run, &locked).await?;
         tx.commit().await?;
         return Ok(Completed::Done);
     }
     drop(tx);
     let now = store.job_lease(org, job).await?.ok_or(Error::NotFound)?;
-    if now.status == "ended"
-        && now.result.as_deref() == Some(end.result.as_str())
+    if now.status == JobStatus::Ended
+        && now.result == Some(end.result)
         && now.lease_seq == lease_seq
         && now.runner == Some(runner)
     {
@@ -282,13 +288,13 @@ pub async fn release_job(
     why: &str,
 ) -> Result<Released, Error> {
     let mut tx = store.begin(org).await?;
-    tx.lock_run(run).await?.ok_or(Error::NotFound)?;
+    let locked = tx.lock_run(run).await?.ok_or(Error::NotFound)?;
     let released = tx.release_job(job, lease_seq, why).await?;
     if released == Released::Requeued {
         tx.notify_queued().await?;
     }
     if released != Released::Stale {
-        advance(&mut tx, run).await?;
+        advance(&mut tx, run, &locked).await?;
     }
     tx.commit().await?;
     Ok(released)
@@ -304,10 +310,10 @@ pub async fn expire_queued(
     timeout: Duration,
 ) -> Result<bool, Error> {
     let mut tx = store.begin(org).await?;
-    tx.lock_run(run).await?.ok_or(Error::NotFound)?;
+    let locked = tx.lock_run(run).await?.ok_or(Error::NotFound)?;
     let expired = tx.expire_queued_job(job, timeout).await?;
     if expired {
-        advance(&mut tx, run).await?;
+        advance(&mut tx, run, &locked).await?;
     }
     tx.commit().await?;
     Ok(expired)
@@ -327,12 +333,12 @@ type Change = (Uuid, To);
 /// those with one become `canceling` until the runner stops them.
 fn cancel_unstarted(jobs: &[Job]) -> Vec<Change> {
     jobs.iter()
-        .filter_map(|j| match j.status.as_str() {
-            "pending" | "waiting" | "queued" => Some((
+        .filter_map(|j| match j.status {
+            JobStatus::Pending | JobStatus::Waiting | JobStatus::Queued => Some((
                 j.id,
-                To::Ended(ending(ReasonCode::Cancelled, "the run was cancelled")),
+                To::Ended(Ending::new(ReasonCode::Cancelled, "the run was cancelled")),
             )),
-            "assigned" | "running" => Some((j.id, To::Canceling)),
+            JobStatus::Assigned | JobStatus::Running => Some((j.id, To::Canceling)),
             _ => None,
         })
         .collect()
@@ -341,7 +347,10 @@ fn cancel_unstarted(jobs: &[Job]) -> Vec<Change> {
 /// Decides pending jobs until nothing changes: a skipped job can make the
 /// jobs that need it decidable too.
 fn decide_pending(pipeline_ir: &[u8], event: &[u8], jobs: &[Job]) -> Vec<Change> {
-    let pending: Vec<&Job> = jobs.iter().filter(|j| j.status == "pending").collect();
+    let pending: Vec<&Job> = jobs
+        .iter()
+        .filter(|j| j.status == JobStatus::Pending)
+        .collect();
     if pending.is_empty() {
         return Vec::new();
     }
@@ -357,7 +366,7 @@ fn decide_pending(pipeline_ir: &[u8], event: &[u8], jobs: &[Job]) -> Vec<Change>
     ) {
         (Ok(ir), Ok(ev)) => (ir, ev),
         (Err(e), _) | (_, Err(e)) => {
-            return end_all(ending(
+            return end_all(Ending::new(
                 ReasonCode::Setup,
                 format!("the run's snapshot is unreadable: {e}"),
             ));
@@ -366,14 +375,14 @@ fn decide_pending(pipeline_ir: &[u8], event: &[u8], jobs: &[Job]) -> Vec<Change>
     let pipeline = Pipeline::from_ir(ir);
     let vars = match pipeline.eval_vars(&event) {
         Ok(v) => v,
-        Err(e) => return end_all(ending(ReasonCode::Expression, format!("vars: {e}"))),
+        Err(e) => return end_all(Ending::new(ReasonCode::Expression, format!("vars: {e}"))),
     };
     // Each job's CEL result once it has ended; pending jobs are absent
     // until decided.
     let mut results: HashMap<&str, Option<&'static str>> = jobs
         .iter()
-        .filter(|j| j.status != "pending")
-        .map(|j| (j.name.as_str(), job_result(&j.status, j.result.as_deref())))
+        .filter(|j| j.status != JobStatus::Pending)
+        .map(|j| (j.name.as_str(), job_result(j.status, j.result)))
         .collect();
     let mut changes = Vec::new();
     loop {
@@ -400,20 +409,20 @@ fn decide_pending(pipeline_ir: &[u8], event: &[u8], jobs: &[Job]) -> Vec<Change>
                 continue;
             }
             let to = match pipeline.ir.jobs.iter().find(|d| d.name == job.name) {
-                None => To::Ended(ending(ReasonCode::Setup, "not in the run's pipeline")),
+                None => To::Ended(Ending::new(ReasonCode::Setup, "not in the run's pipeline")),
                 Some(def) => match decide_job(&pipeline, def, &event, &vars, &needs) {
                     Decision::Run => To::Queued,
                     Decision::Skip(Skip::Condition, r) => {
-                        To::Ended(ending(ReasonCode::Condition, r))
+                        To::Ended(Ending::new(ReasonCode::Condition, r))
                     }
                     Decision::Skip(Skip::Dependency, r) => {
-                        To::Ended(ending(ReasonCode::Dependency, r))
+                        To::Ended(Ending::new(ReasonCode::Dependency, r))
                     }
-                    Decision::Fail(r) => To::Ended(ending(ReasonCode::Expression, r)),
+                    Decision::Fail(r) => To::Ended(Ending::new(ReasonCode::Expression, r)),
                 },
             };
             let result = match &to {
-                To::Ended(end) => job_result("ended", Some(&end.result)),
+                To::Ended(end) => Some(end.result.cel()),
                 _ => None,
             };
             results.insert(job.name.as_str(), result);
@@ -428,11 +437,11 @@ fn decide_pending(pipeline_ir: &[u8], event: &[u8], jobs: &[Job]) -> Vec<Change>
 
 /// A job's result as `jobs.<name>.result` in CEL (four values: `error` and
 /// `timed_out` read as `failure`); `None` while the job hasn't ended.
-pub fn job_result(status: &str, result: Option<&str>) -> Option<&'static str> {
-    if status != "ended" {
+pub fn job_result(status: JobStatus, result: Option<JobResult>) -> Option<&'static str> {
+    if status != JobStatus::Ended {
         return None;
     }
-    result?.parse::<JobResult>().ok().map(JobResult::cel)
+    result.map(JobResult::cel)
 }
 
 /// A run's status and result from its jobs (server-state.md, section 3),
@@ -448,32 +457,29 @@ pub fn derive_status(
     jobs: &[Job],
     cancelled: bool,
     already_started: bool,
-) -> (&'static str, Option<&'static str>, bool) {
-    let started = already_started
-        || jobs
-            .iter()
-            .any(|j| matches!(j.status.as_str(), "assigned" | "running" | "canceling"));
-    if !jobs.iter().all(|j| j.status == "ended") {
+) -> (RunStatus, Option<RunResult>, bool) {
+    let started = already_started || jobs.iter().any(|j| j.status.is_leased());
+    if !jobs.iter().all(|j| j.status == JobStatus::Ended) {
         let status = if cancelled {
-            "canceling"
+            RunStatus::Canceling
         } else if started {
-            "running"
+            RunStatus::Running
         } else {
-            "queued"
+            RunStatus::Queued
         };
         return (status, None, started);
     }
     let result = if jobs
         .iter()
-        .all(|j| matches!(j.result.as_deref(), Some("success" | "skipped")))
+        .all(|j| matches!(j.result, Some(JobResult::Success | JobResult::Skipped)))
     {
-        "success"
+        RunResult::Success
     } else if cancelled {
-        "cancelled"
+        RunResult::Cancelled
     } else {
-        "failure"
+        RunResult::Failure
     };
-    ("ended", Some(result), started)
+    (RunStatus::Ended, Some(result), started)
 }
 
 #[cfg(test)]
@@ -483,7 +489,7 @@ mod tests {
     /// A job; `state` is a status, or `ended:<result>`.
     fn job(name: &str, state: &str, attempt: i32) -> Job {
         let (status, result) = match state.split_once(':') {
-            Some((s, r)) => (s, Some(r.to_string())),
+            Some((s, r)) => (s, Some(r.parse().unwrap())),
             None => (state, None),
         };
         Job {
@@ -492,7 +498,7 @@ mod tests {
             needs: vec![],
             runs_on: vec![],
             capabilities: vec![],
-            status: status.into(),
+            status: status.parse().unwrap(),
             result,
             reason_code: None,
             reason: String::new(),
@@ -504,6 +510,13 @@ mod tests {
         }
     }
 
+    /// A run's status and result as text.
+    fn strs(
+        (status, result, started): (RunStatus, Option<RunResult>, bool),
+    ) -> (&'static str, Option<&'static str>, bool) {
+        (status.as_str(), result.map(RunResult::as_str), started)
+    }
+
     fn needs(mut j: Job, n: &[&str]) -> Job {
         j.needs = n.iter().map(|s| s.to_string()).collect();
         j
@@ -513,7 +526,7 @@ mod tests {
     fn run_status_follows_jobs() {
         // Here a job that has had an attempt stands for a run that had
         // started before this change.
-        let s = |jobs: &[Job], c| derive_status(jobs, c, jobs.iter().any(|j| j.attempt > 0));
+        let s = |jobs: &[Job], c| strs(derive_status(jobs, c, jobs.iter().any(|j| j.attempt > 0)));
         assert_eq!(
             s(&[job("a", "pending", 0), job("b", "queued", 0)], false),
             ("queued", None, false)
@@ -572,17 +585,24 @@ mod tests {
         // A rerun: jobs keep their attempts, but the new run attempt hasn't
         // started until one of its jobs is assigned.
         let rerun = [job("a", "ended:success", 1), job("b", "queued", 2)];
-        assert_eq!(derive_status(&rerun, false, false), ("queued", None, false));
+        assert_eq!(
+            strs(derive_status(&rerun, false, false)),
+            ("queued", None, false)
+        );
         let rerun = [job("a", "ended:success", 1), job("b", "assigned", 3)];
-        assert_eq!(derive_status(&rerun, false, false), ("running", None, true));
+        assert_eq!(
+            strs(derive_status(&rerun, false, false)),
+            ("running", None, true)
+        );
     }
 
     #[test]
     fn job_results_for_cel() {
-        assert_eq!(job_result("ended", Some("success")), Some("success"));
-        assert_eq!(job_result("ended", Some("error")), Some("failure"));
-        assert_eq!(job_result("ended", Some("timed_out")), Some("failure"));
-        assert_eq!(job_result("running", None), None);
+        let ended = |r| job_result(JobStatus::Ended, Some(r));
+        assert_eq!(ended(JobResult::Success), Some("success"));
+        assert_eq!(ended(JobResult::Error), Some("failure"));
+        assert_eq!(ended(JobResult::TimedOut), Some("failure"));
+        assert_eq!(job_result(JobStatus::Running, None), None);
     }
 
     #[test]
@@ -602,7 +622,7 @@ mod tests {
                 .find(|(j, _)| *j == id)
                 .map(|(_, t)| t.clone())
         };
-        let cancelled = To::Ended(ending(ReasonCode::Cancelled, "the run was cancelled"));
+        let cancelled = To::Ended(Ending::new(ReasonCode::Cancelled, "the run was cancelled"));
         assert_eq!(to("p"), Some(cancelled.clone()));
         assert_eq!(to("q"), Some(cancelled));
         assert_eq!(to("a"), Some(To::Canceling));

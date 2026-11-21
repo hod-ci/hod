@@ -136,7 +136,10 @@ jobs:
     assert_eq!(fails.code, Some(ReasonCode::Script));
     assert_eq!(fails.steps[0].outcome, StepOutcome::Failure(7));
     let noimage = r.job("noimage").unwrap();
-    assert_eq!(noimage.result, JobResult::Failure);
+    // A setup problem is an error, which CEL and `kiln run` show as a
+    // failure.
+    assert_eq!(noimage.result, JobResult::Error);
+    assert_eq!(noimage.result.cel(), "failure");
     assert_eq!(noimage.code, Some(ReasonCode::Setup));
     assert!(
         noimage.reason.contains("does-not-exist"),

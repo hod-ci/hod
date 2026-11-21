@@ -81,9 +81,10 @@ async fn plan(store: &Store, org: OrgId, branch: &str) -> Uuid {
 }
 
 /// Where something is, or how it ended once it has.
-fn shown(status: String, result: Option<String>) -> String {
+fn shown(status: impl ToString, result: Option<impl ToString>) -> String {
+    let status = status.to_string();
     match result {
-        Some(r) if status == "ended" => r,
+        Some(r) if status == "ended" => r.to_string(),
         _ => status,
     }
 }
@@ -137,13 +138,13 @@ async fn job_id(store: &Store, org: OrgId, run: Uuid, job: &str) -> Uuid {
 async fn start(store: &Store, org: OrgId, run: Uuid, runner: Uuid, job: &str) -> i64 {
     let id = job_id(store, org, run, job).await;
     let mut tx = store.begin(org).await.unwrap();
-    tx.lock_run(run).await.unwrap();
+    let locked = tx.lock_run(run).await.unwrap().unwrap();
     let lease = tx
         .assign_job(id, runner, TTL)
         .await
         .unwrap()
         .expect("queued");
-    scheduler::advance(&mut tx, run).await.unwrap();
+    scheduler::advance(&mut tx, run, &locked).await.unwrap();
     tx.commit().await.unwrap();
     store
         .renew_lease(org, runner, id, lease.seq, TTL)
@@ -165,7 +166,7 @@ async fn finish(
 ) {
     let lease = start(store, org, run, runner, job).await;
     let id = job_id(store, org, run, job).await;
-    let end = code.map_or_else(Ending::success, |c| scheduler::ending(c, "it broke"));
+    let end = code.map_or_else(Ending::success, |c| Ending::new(c, "it broke"));
     let outputs = [Output {
         blob_key: format!("{job}-out"),
         size: 1,
@@ -183,7 +184,7 @@ async fn finish(
     let other = if code.is_some() {
         Ending::success()
     } else {
-        scheduler::ending(ReasonCode::Script, "x")
+        Ending::new(ReasonCode::Script, "x")
     };
     assert_eq!(
         scheduler::complete_job(store, org, run, id, runner, lease, &other, &[])
@@ -241,14 +242,14 @@ async fn plans_and_advances_a_run() {
     let (_, rows) = store.get_run(org, run).await.unwrap().unwrap();
     let deploy = rows.iter().find(|j| j.name == "deploy").unwrap();
     assert_eq!(deploy.reason, "needs test, which ended with failure");
-    assert_eq!(deploy.reason_code.as_deref(), Some("dependency"));
+    assert_eq!(deploy.reason_code.map(|v| v.as_str()), Some("dependency"));
     let test = rows.iter().find(|j| j.name == "test").unwrap();
-    assert_eq!(test.reason_code.as_deref(), Some("setup"));
+    assert_eq!(test.reason_code.map(|v| v.as_str()), Some("setup"));
 
     finish(&store, org, run, r, "on-failure", None).await;
     let (r, _) = store.get_run(org, run).await.unwrap().unwrap();
     assert_eq!(
-        (r.status.as_str(), r.result.as_deref()),
+        (r.status.as_str(), r.result.map(|v| v.as_str())),
         ("ended", Some("failure"))
     );
     assert!(r.finished_at.is_some() && r.started_at.is_some());
@@ -275,7 +276,7 @@ async fn false_conditions_skip_and_runs_can_succeed() {
     let (_, rows) = store.get_run(org, run).await.unwrap().unwrap();
     let codes: HashMap<&str, Option<&str>> = rows
         .iter()
-        .map(|j| (j.name.as_str(), j.reason_code.as_deref()))
+        .map(|j| (j.name.as_str(), j.reason_code.map(|v| v.as_str())))
         .collect();
     assert_eq!(codes["deploy"], Some("condition"));
     assert_eq!(codes["notify"], Some("dependency"));
@@ -312,7 +313,7 @@ async fn cancelling_ends_unstarted_jobs_and_winds_down_running_ones() {
             .unwrap()
             .cancelled
     );
-    let end = scheduler::ending(ReasonCode::Cancelled, "the run was cancelled");
+    let end = Ending::new(ReasonCode::Cancelled, "the run was cancelled");
     scheduler::complete_job(&store, org, run, build, r, lease, &end, &[])
         .await
         .unwrap();
@@ -342,14 +343,14 @@ async fn cancelling_an_ended_run_changes_nothing() {
     finish(&store, org, run, r, "on-failure", None).await;
     let (before, _) = store.get_run(org, run).await.unwrap().unwrap();
     assert_eq!(
-        (before.status.as_str(), before.result.as_deref()),
+        (before.status.as_str(), before.result.map(|v| v.as_str())),
         ("ended", Some("failure"))
     );
 
     scheduler::cancel_run(&store, org, run).await.unwrap();
     let (after, _) = store.get_run(org, run).await.unwrap().unwrap();
     assert_eq!(
-        (after.status.as_str(), after.result.as_deref()),
+        (after.status.as_str(), after.result.map(|v| v.as_str())),
         ("ended", Some("failure"))
     );
     assert!(!after.cancelled);
@@ -411,12 +412,12 @@ async fn rerun_resets_failures_and_dependents_and_keeps_successes() {
     let data = store.assignment_data(org, test).await.unwrap().unwrap();
     let build = data.needs.iter().find(|n| n.name == "build").unwrap();
     assert_eq!(build.outputs.len(), 1);
-    assert_eq!(build.result.as_deref(), Some("success"));
+    assert_eq!(build.result.map(|v| v.as_str()), Some("success"));
 
     // The rerun's attempt numbers keep counting.
     let lease = start(&store, org, run, r, "test").await;
     let (r_row, _) = store.get_run(org, run).await.unwrap().unwrap();
-    assert_eq!(r_row.status, "running");
+    assert_eq!(r_row.status.as_str(), "running");
     assert!(r_row.started_at.is_some());
     let a = store.job_attempts(org, test).await.unwrap();
     assert_eq!(
