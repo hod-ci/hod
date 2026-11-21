@@ -1,0 +1,138 @@
+//! The Forgejo commit status client against a fake Forgejo (wiremock).
+
+use kiln_forge::{CommitStatus, Forge, Forgejo, RepoRef, StatusState};
+use serde_json::json;
+use wiremock::matchers::{body_json, header, method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+const SHA: &str = "2222222222222222222222222222222222222222";
+
+fn status(state: StatusState) -> CommitStatus {
+    CommitStatus {
+        context: "kiln/test".into(),
+        state,
+        description: "running".into(),
+        target_url: "http://kiln.test/x".into(),
+    }
+}
+
+fn repo() -> RepoRef {
+    RepoRef::parse("kiln/kiln").unwrap()
+}
+
+async fn mock_version(server: &MockServer, version: &str) {
+    Mock::given(method("GET"))
+        .and(path("/api/v1/version"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"version": version})))
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/user"))
+        .and(header("authorization", "token tok"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"login": "kiln"})))
+        .mount(server)
+        .await;
+}
+
+#[tokio::test]
+async fn posts_a_status() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(format!("/api/v1/repos/kiln/kiln/statuses/{SHA}")))
+        .and(header("authorization", "token tok"))
+        .and(body_json(json!({
+            "context": "kiln/test",
+            "state": "pending",
+            "description": "running",
+            "target_url": "http://kiln.test/x"
+        })))
+        .respond_with(ResponseTemplate::new(201))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let f = Forgejo::new(&server.uri(), "tok", "secret");
+    f.set_status(&repo(), SHA, &status(StatusState::Pending))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn errors_say_whether_to_retry() {
+    for (code, retryable) in [
+        (500, true),
+        (502, true),
+        (429, true),
+        (401, true),
+        (404, false),
+        (422, false),
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(code).set_body_string("nope"))
+            .mount(&server)
+            .await;
+        let f = Forgejo::new(&server.uri(), "tok", "secret");
+        let e = f
+            .set_status(&repo(), SHA, &status(StatusState::Success))
+            .await
+            .unwrap_err();
+        assert_eq!(e.retryable, retryable, "{code}: {e}");
+        assert!(e.message.starts_with(&code.to_string()), "{e}");
+    }
+    // Nothing listening: retry.
+    let f = Forgejo::new("http://127.0.0.1:9", "tok", "secret");
+    let e = f
+        .set_status(&repo(), SHA, &status(StatusState::Success))
+        .await
+        .unwrap_err();
+    assert!(e.retryable, "{e}");
+}
+
+#[tokio::test]
+async fn skipped_becomes_success_before_forgejo_16() {
+    for (version, want) in [
+        ("17.0.1+gitea-1.22.0", "skipped"),
+        ("15.0.0+gitea-1.22.0", "success"),
+    ] {
+        let server = MockServer::start().await;
+        mock_version(&server, version).await;
+        Mock::given(method("POST"))
+            .and(body_json(json!({
+                "context": "kiln/test",
+                "state": want,
+                "description": "running",
+                "target_url": "http://kiln.test/x"
+            })))
+            .respond_with(ResponseTemplate::new(201))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let f = Forgejo::new(&server.uri(), "tok", "secret");
+        let info = f.probe().await.unwrap();
+        assert_eq!(
+            (info.version.as_str(), info.user.as_str()),
+            (version, "kiln")
+        );
+        f.set_status(&repo(), SHA, &status(StatusState::Skipped))
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn probe_reports_a_refused_token() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/version"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"version": "17.0.0"})))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/v1/user"))
+        .respond_with(ResponseTemplate::new(401))
+        .mount(&server)
+        .await;
+    let f = Forgejo::new(&server.uri(), "tok", "secret");
+    let e = f.probe().await.unwrap_err();
+    assert!(e.message.contains("KILN_FORGEJO_TOKEN"), "{e}");
+}

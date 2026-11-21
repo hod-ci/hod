@@ -18,6 +18,7 @@ kiln-engine = { path = "crates/kiln-engine" }
 kiln-api = { path = "crates/kiln-api" }
 kiln-store = { path = "crates/kiln-store" }
 kiln-server = { path = "crates/kiln-server" }
+kiln-forge = { path = "crates/kiln-forge" }
 axum = "0.8.9"
 base64 = "0.23.1"
 bytes = "1.12"
@@ -59,6 +60,8 @@ url = "2"
 utoipa = { version = "6.0.0", features = ["time", "uuid"] }
 utoipa-axum = "0.3.0"
 uuid = { version = "1", features = ["v7"] }
+# A fake forge for kiln-forge's and kiln-server's tests (docs/design/testing.md).
+wiremock = "0.6"
 wasmtime = { version = "50.0.2", default-features = false, features = ["cranelift", "runtime", "std", "parallel-compilation"] }
 wasmtime-wasi = "50.0.2"
 yaml-rust2 = "0.13.0"

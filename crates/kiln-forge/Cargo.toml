@@ -1,0 +1,27 @@
+[package]
+name = "kiln-forge"
+description = "Forge adapters: webhooks in, commit statuses out (docs/design/forges.md)"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+buffa.workspace = true
+hex.workspace = true
+hmac.workspace = true
+kiln-proto.workspace = true
+reqwest = { workspace = true, features = ["json"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+subtle.workspace = true
+tracing.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+insta = { workspace = true, features = ["json"] }
+tokio.workspace = true
+wiremock.workspace = true
+
+[lints]
+workspace = true
