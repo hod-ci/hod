@@ -41,7 +41,8 @@ message Repository {
   string full_name = 1;
   // Default branch name, for example "main".
   string default_branch = 2;
-  // Forge kind: "github", "gitea", "gitlab".
+  // The forge that sent the event: "forgejo" (also Gitea); later "github",
+  // "gitlab". Empty for manual runs and `kiln run`.
   string forge = 3;
 }
 

@@ -15,7 +15,7 @@ The public API of `kiln-server`: what the `kiln` CLI, the web UI, scripts and in
   - **Until Kiln 0.1, v1 may break.** Nothing outside this repository calls the API yet, so a breaking change changes v1 in place, and `just breaking` is expected to flag it once (Phase 4.5's job model was the first).
   - From 0.1, a breaking change means `/api/v2`, served alongside v1 for a while.
 - **Resources are named by people's names, not IDs:** `/orgs/{org}/projects/{project}/runs/{number}`, as Buildkite does. Runs still have UUIDs (`id`), but URLs use the project's run number. Org and project names are `[A-Za-z0-9._-]`, so they appear in paths unescaped.
-- **Auth:** `Authorization: Bearer <token>`. For now the only token is the admin token. Per-user and per-org tokens come later, without changing paths. `/healthz`, `/readyz`, `/api/v1/openapi.json` and signed blob URLs need no token.
+- **Auth:** `Authorization: Bearer <token>`. For now the only token is the admin token. Per-user and per-org tokens come later, without changing paths. `/healthz`, `/readyz`, `/api/v1/openapi.json` and signed blob URLs need no token. Forge webhooks (`POST /orgs/{org}/webhooks/forgejo`) carry no token either: the forge signs their body with the webhook secret instead ([forges.md](forges.md)).
 - **JSON:** snake_case field names; timestamps are RFC 3339 strings in UTC, `null` when unset; statuses are lowercase strings from a fixed set. Request bodies reject unknown fields, so typos fail loudly.
 - **Actions** that aren't plain create, read, update or delete are `POST` to a verb under the resource: `POST …/runs/{number}/cancel`, `POST …/runs/{number}/rerun`.
 - **Status and result:** a run's and a job's `status` says where it is (`queued`, `running`, `canceling`, `ended`, ...); once `ended`, `result` says how it ended (`null` until then), and a job's `reason_code` why it didn't succeed ([server-state.md](server-state.md), section 3). `reason` is the same for people. Clients check `status == "ended"`, not a list of final statuses.
@@ -62,6 +62,8 @@ Lists are paginated from the start, because adding pagination later breaks clien
 | `POST /orgs/{org}/projects/{project}/runs/{number}/rerun` | Rerun an ended run as its next `attempt`: `{"jobs": "failed"}` (the default; an empty body works too) reruns the jobs that ended with `failure`, `error`, `cancelled` or `timed_out` and every job that needs them, keeping the others' results and outputs; `{"jobs": "all"}` reruns every job. Returns the run; 409 while it is still going, 422 when nothing failed |
 | `GET /orgs/{org}/projects/{project}/runs/{number}/jobs/{job}` | A job with its `attempts`: one per assignment, with its runner, `started_at` (`null` if the runner never confirmed it), result and reason code |
 | `GET /orgs/{org}/projects/{project}/runs/{number}/jobs/{job}/log?offset=&attempt=` | The job's log from a byte offset; the latest attempt's unless `attempt` names another |
+| `POST /orgs/{org}/webhooks/forgejo` | A Forgejo webhook, signed (`X-Forgejo-Signature`) instead of the admin token. Stored and answered at once: 202 with the delivery (`pending`, or `ignored` with its `reason`); 200 with the stored one for a redelivery; 401 for a bad signature; 404 when no Forgejo is configured. Pushes and pull requests become runs in the background ([forges.md](forges.md)) |
+| `GET /orgs/{org}/webhooks/deliveries?limit=` | Webhook deliveries, newest first: `status` (`pending`, `done`, `ignored`, `failed`), `reason`, and the `run` (`project#number`) a delivery started |
 
 ## 5. Logs
 

@@ -669,7 +669,8 @@ pub struct RepositoryView<'a> {
     ///
     /// Field 2: `default_branch`
     pub default_branch: &'a str,
-    /// Forge kind: "github", "gitea", "gitlab".
+    /// The forge that sent the event: "forgejo" (also Gitea); later "github",
+    /// "gitlab". Empty for manual runs and `kiln run`.
     ///
     /// Field 3: `forge`
     pub forge: &'a str,
@@ -928,7 +929,8 @@ impl RepositoryOwnedView {
     pub fn default_branch(&self) -> &'_ str {
         self.0.reborrow().default_branch
     }
-    /// Forge kind: "github", "gitea", "gitlab".
+    /// The forge that sent the event: "forgejo" (also Gitea); later "github",
+    /// "gitlab". Empty for manual runs and `kiln run`.
     ///
     /// Field 3: `forge`
     #[must_use]

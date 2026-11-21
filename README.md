@@ -14,7 +14,7 @@ just check    # generated code up to date, lint, clippy, tests, build; run befor
 just install  # install the kiln CLI into ~/.cargo/bin
 ```
 
-**Dev environment.** `just dev` starts the dev Postgres and a [Forgejo](https://forgejo.org) on `localhost:3000` (`KILN_DEV_FORGEJO_PORT`), pushes `HEAD` to its `kiln/kiln` repository, and writes `.dev/env` with tokens and URLs (`dev/forgejo.sh`). Kiln itself runs from cargo on this machine: `just dev-server` serves on `localhost:8090`, and `just dev-trigger` pushes `HEAD` again and starts a run of it. Kiln's repository stays on this machine; the forge listens on `127.0.0.1` only. Remove it all with `docker rm -f kiln-dev-forgejo kiln-dev-postgres && docker volume rm kiln-dev-forgejo && rm -r .dev`.
+**Dev environment.** `just dev` starts the dev Postgres and a [Forgejo](https://forgejo.org) on `localhost:3000` (`KILN_DEV_FORGEJO_PORT`, host network), pushes `HEAD` to its `kiln/kiln` repository with a webhook to the dev server, and writes `.dev/env` with tokens and URLs (`dev/forgejo.sh`). Kiln itself runs from cargo on this machine: `just dev-server` serves on `localhost:8090`, `just dev-runner` runs a runner that allows `docker: true`, and `just dev-push` pushes `HEAD`, which starts a run through the webhook; the commit then shows a status per job. `just dev-trigger` starts a run by hand instead. Kiln's repository stays on this machine; the forge listens on `127.0.0.1` only. Remove it all with `docker rm -f kiln-dev-forgejo kiln-dev-postgres && docker volume rm kiln-dev-forgejo && rm -r .dev`.
 
 Building without Go: `just celcheck` on a machine with Go, then `KILN_CELCHECK_WASM=target/celcheck.wasm cargo build`.
 
@@ -33,6 +33,7 @@ kiln runs                     # recent runs
 kiln logs app#1 -f            # follow a run's job logs until it ends
 kiln cancel app#1
 kiln rerun app#1              # rerun its failed jobs as attempt 2 (--all: every job)
+kiln deliveries               # webhook deliveries, and the run (or reason) of each
 ```
 
 `kiln trigger` asks the server for a manual run: it fetches `.kiln/pipeline.yaml` at that commit, compiles it, and stores the run with its jobs. Jobs with nothing to wait for are queued; the rest wait for the jobs they need. `KILN_SERVER` (default `http://localhost:8080`) points the CLI elsewhere.
@@ -45,9 +46,13 @@ The CLI uses the server's REST API, which scripts can call too ([docs/design/res
 curl -H "Authorization: Bearer $KILN_TOKEN" localhost:8080/api/v1/orgs/default/runs
 curl -H "Authorization: Bearer $KILN_TOKEN" localhost:8080/api/v1/orgs/default/projects/app/runs/1
 curl -X POST -H "Authorization: Bearer $KILN_TOKEN" localhost:8080/api/v1/orgs/default/projects/app/runs/1/cancel
-``` The project is created on the first trigger for a repository URL, and the ref defaults to the repository's default branch.
+```
 
-The server is configured with environment variables or a TOML file (`kiln-server --config FILE`): `DATABASE_URL` (required), `KILN_ADMIN_TOKEN` (required, 32+ characters), `KILN_RUNNER_TOKEN` (32+ characters; runners register with it), `KILN_LISTEN` (`0.0.0.0:8080`), `KILN_PUBLIC_URL`, `KILN_STORAGE` (`file:///var/lib/kiln/blobs` or `s3://bucket/prefix`), `KILN_ORG` (`default`) and `KILN_GIT_PROTOCOLS` (URL schemes it may fetch repositories with: `https`; `http` and `file` only for trusted setups and tests). `RUST_LOG` sets the log level and `KILN_LOG_FORMAT=json` logs JSON.
+The project is created on the first trigger for a repository URL, and the ref defaults to the repository's default branch.
+
+**Forgejo** (or Gitea) can start runs on every push and pull request and show a status per job on the commit ([docs/design/forges.md](docs/design/forges.md)). Set `KILN_FORGEJO_URL`, `KILN_FORGEJO_TOKEN` (an API token that may write commit statuses) and `KILN_FORGEJO_WEBHOOK_SECRET` (32+ characters), then add a webhook to the repository: URL `<KILN_PUBLIC_URL>/api/v1/orgs/default/webhooks/forgejo`, content type JSON, that secret, push and pull request events. The pipeline's `on:` decides which events run; `kiln deliveries` shows what each webhook did, and why one started no run. Repositories must be public for now, and pull requests from forks don't run yet.
+
+The server is configured with environment variables or a TOML file (`kiln-server --config FILE`): `DATABASE_URL` (required), `KILN_ADMIN_TOKEN` (required, 32+ characters), `KILN_RUNNER_TOKEN` (32+ characters; runners register with it), `KILN_LISTEN` (`0.0.0.0:8080`), `KILN_PUBLIC_URL`, `KILN_STORAGE` (`file:///var/lib/kiln/blobs` or `s3://bucket/prefix`), `KILN_ORG` (`default`), `KILN_GIT_PROTOCOLS` (URL schemes it may fetch repositories with: `https`; `http` and `file` only for trusted setups and tests) and the `KILN_FORGEJO_*` settings above. `RUST_LOG` sets the log level and `KILN_LOG_FORMAT=json` logs JSON.
 
 ## Use
 

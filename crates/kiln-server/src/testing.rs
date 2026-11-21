@@ -62,13 +62,18 @@ impl GitRepo {
 
     /// Commits `files`; returns the commit's SHA.
     pub fn commit(&self, files: &[(&str, &str)]) -> String {
+        self.commit_with("commit", files)
+    }
+
+    /// Commits `files` with `message`; returns the commit's SHA.
+    pub fn commit_with(&self, message: &str, files: &[(&str, &str)]) -> String {
         for (path, content) in files {
             let p = self.dir.join(path);
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
             std::fs::write(p, content).unwrap();
         }
         self.git(&["add", "-A"]);
-        self.git(&["commit", "--quiet", "--allow-empty", "-m", "commit"]);
+        self.git(&["commit", "--quiet", "--allow-empty", "-m", message]);
         self.git(&["rev-parse", "HEAD"])
     }
 
@@ -356,4 +361,262 @@ pub async fn deliver(
         .send()
         .await
         .unwrap()
+}
+
+/// The Forgejo image tests and the dev environment use.
+pub const FORGEJO_IMAGE: &str = "codeberg.org/forgejo/forgejo:17-rootless";
+
+/// A throwaway Forgejo in a container, on the host's network on a free
+/// port of 127.0.0.1 (so it reaches a [`TestServer`], and webhooks to
+/// loopback are allowed). An admin `kiln` with an API token. Removed when
+/// dropped. Needs Docker; see [`ForgejoServer::start`].
+pub struct ForgejoServer {
+    /// Its URL, `http://127.0.0.1:<port>`.
+    pub url: String,
+    /// The admin's API token.
+    pub token: String,
+    container: String,
+    http: reqwest::Client,
+}
+
+impl ForgejoServer {
+    /// Starts one, or returns `None` when Docker isn't available (panicking
+    /// instead if `KILN_REQUIRE_DOCKER` is set).
+    pub async fn start() -> Option<ForgejoServer> {
+        if !kiln_executor_available() {
+            return None;
+        }
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let url = format!("http://127.0.0.1:{port}");
+        let container = format!("kiln-test-forgejo-{}", Uuid::now_v7().simple());
+        let env = [
+            format!("FORGEJO__server__HTTP_PORT={port}"),
+            "FORGEJO__server__HTTP_ADDR=127.0.0.1".into(),
+            format!("FORGEJO__server__ROOT_URL={url}/"),
+            "FORGEJO__security__INSTALL_LOCK=true".into(),
+            "FORGEJO__server__DISABLE_SSH=true".into(),
+            "FORGEJO__server__START_SSH_SERVER=false".into(),
+            "FORGEJO__database__DB_TYPE=sqlite3".into(),
+            "FORGEJO__service__DISABLE_REGISTRATION=true".into(),
+            "FORGEJO__webhook__ALLOWED_HOST_LIST=loopback".into(),
+            // Deliver webhooks at once rather than in batches.
+            "FORGEJO__queue__TYPE=channel".into(),
+        ];
+        let mut args = vec![
+            "run".to_string(),
+            "--detach".into(),
+            "--name".into(),
+            container.clone(),
+            "--label".into(),
+            "dev.kiln.test=true".into(),
+            "--network".into(),
+            "host".into(),
+        ];
+        for e in env {
+            args.extend(["--env".into(), e]);
+        }
+        args.push(FORGEJO_IMAGE.into());
+        docker(&args).unwrap_or_else(|e| panic!("starting Forgejo: {e}"));
+        let mut server = ForgejoServer {
+            url: url.clone(),
+            token: String::new(),
+            container: container.clone(),
+            http: reqwest::Client::new(),
+        };
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+        loop {
+            let ok = server
+                .http
+                .get(format!("{url}/api/healthz"))
+                .send()
+                .await
+                .is_ok_and(|r| r.status().is_success());
+            if ok {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "Forgejo didn't start: docker logs {container}"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        }
+        server.token = server.create_user("kiln", true);
+        Some(server)
+    }
+
+    /// Creates a user; returns an API token for it.
+    pub fn create_user(&self, name: &str, admin: bool) -> String {
+        let email = format!("--email={name}@localhost.invalid");
+        let username = format!("--username={name}");
+        let mut args = vec![
+            "exec",
+            self.container.as_str(),
+            "forgejo",
+            "admin",
+            "user",
+            "create",
+            username.as_str(),
+            email.as_str(),
+            "--random-password",
+            "--access-token",
+            "--access-token-name=test",
+            "--access-token-scopes=all",
+            "--must-change-password=false",
+        ];
+        if admin {
+            args.push("--admin");
+        }
+        let owned: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+        let out = docker(&owned).unwrap_or_else(|e| panic!("creating user {name}: {e}"));
+        out.lines()
+            .find_map(|l| l.strip_prefix("Access token was successfully created... "))
+            .unwrap_or_else(|| panic!("no token in: {out}"))
+            .trim()
+            .to_string()
+    }
+
+    /// Calls the API as `token`; panics unless it answers 2xx. Returns the
+    /// JSON body (`null` when empty).
+    pub async fn api_as(
+        &self,
+        token: &str,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<serde_json::Value>,
+    ) -> serde_json::Value {
+        let mut r = self
+            .http
+            .request(method.clone(), format!("{}/api/v1{path}", self.url))
+            .header("authorization", format!("token {token}"));
+        if let Some(b) = body {
+            r = r.json(&b);
+        }
+        let r = r.send().await.unwrap();
+        let status = r.status();
+        let text = r.text().await.unwrap();
+        assert!(status.is_success(), "{method} {path}: {status} {text}");
+        if text.trim().is_empty() {
+            serde_json::Value::Null
+        } else {
+            serde_json::from_str(&text).unwrap()
+        }
+    }
+
+    /// Calls the API as the admin.
+    pub async fn api(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<serde_json::Value>,
+    ) -> serde_json::Value {
+        self.api_as(&self.token, method, path, body).await
+    }
+
+    /// Creates the public repository `kiln/<name>` with default branch
+    /// `trunk`; returns its clone URL.
+    pub async fn create_repo(&self, name: &str) -> String {
+        let r = self
+            .api(
+                reqwest::Method::POST,
+                "/user/repos",
+                Some(
+                    serde_json::json!({"name": name, "private": false, "default_branch": "trunk"}),
+                ),
+            )
+            .await;
+        r["clone_url"].as_str().unwrap().to_string()
+    }
+
+    /// Adds a webhook to `owner/repo` for push and pull request events,
+    /// signed with `secret`.
+    pub async fn add_webhook(&self, repo: &str, url: &str, secret: &str) {
+        self.api(
+            reqwest::Method::POST,
+            &format!("/repos/{repo}/hooks"),
+            Some(serde_json::json!({
+                "type": "forgejo",
+                "config": {"url": url, "content_type": "json", "secret": secret},
+                "events": ["push", "pull_request"],
+                "active": true,
+            })),
+        )
+        .await;
+    }
+
+    /// Pushes `refspec` from the local repository `repo` to `url` as
+    /// `token`.
+    pub fn push(&self, repo: &GitRepo, url: &str, token: &str, refspec: &str) {
+        repo.git(&[
+            "-c",
+            &format!("http.extraHeader=Authorization: token {token}"),
+            "push",
+            "--quiet",
+            "--force",
+            url,
+            refspec,
+        ]);
+    }
+
+    /// The latest commit status of each context on `sha` in `owner/repo`
+    /// (Forgejo's combined status): context, state and description.
+    pub async fn statuses(&self, repo: &str, sha: &str) -> Vec<(String, String, String)> {
+        let r = self
+            .api(
+                reqwest::Method::GET,
+                &format!("/repos/{repo}/commits/{sha}/status"),
+                None,
+            )
+            .await;
+        r["statuses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| {
+                (
+                    s["context"].as_str().unwrap_or_default().to_string(),
+                    s["status"].as_str().unwrap_or_default().to_string(),
+                    s["description"].as_str().unwrap_or_default().to_string(),
+                )
+            })
+            .collect()
+    }
+}
+
+impl Drop for ForgejoServer {
+    fn drop(&mut self) {
+        let _ = docker(&["rm".into(), "--force".into(), self.container.clone()]);
+    }
+}
+
+/// Whether Docker answers, as `kiln_executor::Docker::available_for_tests`
+/// says (without the dependency).
+fn kiln_executor_available() -> bool {
+    let ok = Command::new("docker")
+        .args(["version", "--format", "{{.Server.Version}}"])
+        .output()
+        .is_ok_and(|o| o.status.success());
+    if ok {
+        return true;
+    }
+    if std::env::var_os("KILN_REQUIRE_DOCKER").is_some_and(|v| !v.is_empty()) {
+        panic!("KILN_REQUIRE_DOCKER is set, but Docker isn't available");
+    }
+    eprintln!("skipping: Docker isn't available");
+    false
+}
+
+fn docker(args: &[String]) -> Result<String, String> {
+    let out = Command::new("docker")
+        .args(args)
+        .output()
+        .map_err(|e| e.to_string())?;
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    } else {
+        Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+    }
 }

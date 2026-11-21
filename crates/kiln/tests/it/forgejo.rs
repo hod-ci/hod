@@ -1,0 +1,395 @@
+//! End to end with a real Forgejo (docs/design/testing.md, section 3): a
+//! push to a repository on it sends a webhook to a Kiln server, a runner runs
+//! the pipeline, and the commit shows a status per job. Also pull requests,
+//! tags, branches the pipeline doesn't run for, failing jobs and fork pull
+//! requests. Skipped when Docker or Postgres isn't available, unless
+//! `KILN_REQUIRE_DOCKER` / `KILN_REQUIRE_DB` is set.
+//!
+//! With `KILN_RECORD_FIXTURES=<dir>`, the payloads Forgejo sent are written
+//! there (`just record-forgejo-fixtures`), for kiln-forge's tests.
+
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use kiln_api::{Delivery, DeliveryList, DeliveryStatus, Run, RunResult, RunStatus};
+use kiln_server::testing::{
+    ForgejoServer, GitRepo, TEST_RUNNER_TOKEN, TEST_TOKEN, TestOptions, TestServer,
+};
+use reqwest::Method;
+use serde_json::json;
+
+const SECRET: &str = "forgejo-e2e-webhook-secret-0123456789";
+
+const PIPELINE: &str = r#"
+version: 0
+on:
+  push:
+    branches: [trunk, "feature/*"]
+    tags: ["v*"]
+  pull_request: {}
+jobs:
+  build:
+    image: alpine:3.22
+    steps:
+      - run: echo "built $KILN_SHA for $KILN_EVENT"
+  check:
+    needs: [build]
+    image: alpine:3.22
+    steps:
+      - run: test ! -e FAIL
+"#;
+
+/// A `kiln runner` process, killed when dropped.
+struct Runner(Child, PathBuf);
+
+impl Runner {
+    fn start(s: &TestServer) -> Runner {
+        let work = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("runner-forgejo");
+        let _ = std::fs::remove_dir_all(&work);
+        let mut c = Command::new(env!("CARGO_BIN_EXE_kiln"));
+        c.args(["runner", "--server", &s.url, "--name", "forgejo-e2e"])
+            .arg("--work-dir")
+            .arg(&work)
+            .args(["--git-protocols", "http", "--slots", "2"])
+            .env("KILN_RUNNER_TOKEN", TEST_RUNNER_TOKEN)
+            .stdout(Stdio::null())
+            .stderr(Stdio::inherit());
+        if std::env::var("KILN_DOCKER_NETWORK").is_err() {
+            c.env_remove("KILN_DOCKER_NETWORK");
+        }
+        Runner(c.spawn().unwrap(), work)
+    }
+}
+
+impl Drop for Runner {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+        let _ = std::fs::remove_dir_all(&self.1);
+    }
+}
+
+struct E2e {
+    s: TestServer,
+    forgejo: ForgejoServer,
+    repo: GitRepo,
+    clone_url: String,
+    http: reqwest::Client,
+    /// Deliveries seen so far, to find the next one.
+    seen: usize,
+    /// Recorded fixtures: name and delivery ID.
+    recorded: Vec<(String, String)>,
+}
+
+impl E2e {
+    async fn deliveries(&self) -> Vec<Delivery> {
+        let list: DeliveryList = self
+            .http
+            .get(format!(
+                "{}/api/v1/orgs/acme/webhooks/deliveries?limit=500",
+                self.s.url
+            ))
+            .bearer_auth(TEST_TOKEN)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        list.deliveries
+    }
+
+    /// Waits for the next delivery Forgejo sends, then for Kiln to process
+    /// it; records it as `name`.
+    async fn next(&mut self, name: &str) -> Delivery {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            let list = self.deliveries().await;
+            if list.len() > self.seen {
+                // Newest first: the one after the last seen.
+                let d = &list[list.len() - self.seen - 1];
+                if d.status != DeliveryStatus::Pending {
+                    self.seen += 1;
+                    self.recorded.push((name.into(), d.id.clone()));
+                    return d.clone();
+                }
+            }
+            assert!(
+                Instant::now() < deadline,
+                "no processed delivery for {name}: {list:#?}"
+            );
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    }
+
+    async fn run(&self, name: &str) -> Run {
+        let (project, number) = name.split_once('#').unwrap();
+        self.http
+            .get(format!(
+                "{}/api/v1/orgs/acme/projects/{project}/runs/{number}",
+                self.s.url
+            ))
+            .bearer_auth(TEST_TOKEN)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap()
+    }
+
+    async fn ended(&self, name: &str) -> Run {
+        let deadline = Instant::now() + Duration::from_secs(180);
+        loop {
+            let r = self.run(name).await;
+            if r.status == RunStatus::Ended {
+                return r;
+            }
+            assert!(Instant::now() < deadline, "{name} didn't end: {r:#?}");
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+    }
+
+    /// Waits until Forgejo shows these states for these contexts on `sha`.
+    async fn statuses(&self, sha: &str, want: &[(&str, &str)]) {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            let got = self.forgejo.statuses("kiln/app", sha).await;
+            let state = |ctx: &str| {
+                got.iter()
+                    .find(|(c, _, _)| c == ctx)
+                    .map(|(_, s, _)| s.as_str())
+            };
+            if want.iter().all(|(ctx, s)| state(ctx) == Some(*s)) {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "statuses of {sha}: want {want:?}, have {got:#?}"
+            );
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+    }
+
+    fn push(&self, refspec: &str) {
+        self.forgejo
+            .push(&self.repo, &self.clone_url, &self.forgejo.token, refspec);
+    }
+
+    /// Writes the recorded payloads to `dir`: `<name>.json` (the raw body)
+    /// and `<name>.event`.
+    async fn record(&self, dir: &str) {
+        let dir = PathBuf::from(dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let app = &self.s.app;
+        for (name, id) in &self.recorded {
+            let (event, body) = app
+                .store
+                .delivery_body(app.org, id.parse().unwrap())
+                .await
+                .unwrap()
+                .unwrap();
+            let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            let pretty = serde_json::to_string_pretty(&value).unwrap();
+            std::fs::write(dir.join(format!("{name}.json")), pretty + "\n").unwrap();
+            std::fs::write(dir.join(format!("{name}.event")), format!("{event}\n")).unwrap();
+        }
+        eprintln!(
+            "recorded {} payloads in {}",
+            self.recorded.len(),
+            dir.display()
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn forgejo_pushes_and_pull_requests_run_and_report_statuses() {
+    let Some(forgejo) = ForgejoServer::start().await else {
+        return;
+    };
+    let Some(s) = TestServer::start_opts(TestOptions {
+        git_protocols: "http".into(),
+        forgejo: Some((forgejo.url.clone(), forgejo.token.clone(), SECRET.into())),
+        ..Default::default()
+    })
+    .await
+    else {
+        return;
+    };
+    let clone_url = forgejo.create_repo("app").await;
+    forgejo
+        .add_webhook(
+            "kiln/app",
+            &format!("{}/api/v1/orgs/acme/webhooks/forgejo", s.url),
+            SECRET,
+        )
+        .await;
+    let _runner = Runner::start(&s);
+    let repo = GitRepo::new("forgejo-e2e", &[(".kiln/pipeline.yaml", PIPELINE)]);
+    let mut e = E2e {
+        s,
+        forgejo,
+        repo,
+        clone_url,
+        http: reqwest::Client::new(),
+        seen: 0,
+        recorded: Vec::new(),
+    };
+
+    // 1. The first push of the default branch: a run, statuses per job.
+    let first = e.repo.git(&["rev-parse", "HEAD"]);
+    e.push("HEAD:refs/heads/trunk");
+    let d = e.next("push-new-default-branch").await;
+    assert_eq!(d.status, DeliveryStatus::Done, "{d:?}");
+    let run = e.ended(d.run.as_deref().unwrap()).await;
+    assert_eq!(
+        (run.trigger.as_str(), run.result),
+        ("push", Some(RunResult::Success))
+    );
+    e.statuses(
+        &first,
+        &[("kiln/build", "success"), ("kiln/check", "success")],
+    )
+    .await;
+
+    // 2. A push of two commits to trunk.
+    e.repo.commit_with("first change", &[("src/z.txt", "z\n")]);
+    let second = e.repo.commit_with("second change", &[("src/a.txt", "a\n")]);
+    e.push("HEAD:refs/heads/trunk");
+    let d = e.next("push").await;
+    let run = e.ended(d.run.as_deref().unwrap()).await;
+    assert_eq!(run.sha, second);
+    e.statuses(
+        &second,
+        &[("kiln/build", "success"), ("kiln/check", "success")],
+    )
+    .await;
+
+    // 3. A branch the pipeline doesn't run for.
+    e.push("HEAD:refs/heads/docs");
+    let d = e.next("push-branch-not-in-on").await;
+    assert_eq!(d.status, DeliveryStatus::Ignored, "{d:?}");
+    assert!(d.reason.contains("on.push.branches"), "{}", d.reason);
+
+    // 4. A new feature branch whose check fails: failure, and the job it
+    //    needs still succeeded.
+    e.repo.git(&["checkout", "--quiet", "-b", "feature/fail"]);
+    let failing = e.repo.commit(&[("FAIL", "x\n")]);
+    e.push("HEAD:refs/heads/feature/fail");
+    let d = e.next("push-new-branch").await;
+    let run = e.ended(d.run.as_deref().unwrap()).await;
+    assert_eq!(run.result, Some(RunResult::Failure));
+    e.statuses(
+        &failing,
+        &[("kiln/build", "success"), ("kiln/check", "failure")],
+    )
+    .await;
+
+    // 5. A pull request from a branch, then a new commit on it.
+    e.repo.git(&["checkout", "--quiet", "trunk"]);
+    e.repo.git(&["checkout", "--quiet", "-b", "change"]);
+    let pr_head = e.repo.commit(&[("src/b.txt", "b\n")]);
+    e.push("HEAD:refs/heads/change");
+    let d = e.next("push-branch-for-pr").await;
+    assert_eq!(d.status, DeliveryStatus::Ignored, "{d:?}");
+    e.forgejo
+        .api(
+            Method::POST,
+            "/repos/kiln/app/pulls",
+            Some(json!({"head": "change", "base": "trunk", "title": "A change"})),
+        )
+        .await;
+    let d = e.next("pull-request-opened").await;
+    assert_eq!(d.status, DeliveryStatus::Done, "{d:?}");
+    let run = e.ended(d.run.as_deref().unwrap()).await;
+    assert_eq!(
+        (run.trigger.as_str(), run.git_ref.as_str(), run.sha.as_str()),
+        ("pull_request", "refs/pull/1/head", pr_head.as_str())
+    );
+    e.statuses(&pr_head, &[("kiln/check", "success")]).await;
+    let pr_next = e.repo.commit(&[("src/c.txt", "c\n")]);
+    e.push("HEAD:refs/heads/change");
+    // The branch push and the pull request's update both arrive, in either
+    // order: one is ignored (no on: for the branch), the other runs.
+    let a = e.next("pull-request-synchronized-1").await;
+    let b = e.next("pull-request-synchronized-2").await;
+    let (sync, push) = if a.event == "pull_request" {
+        (a, b)
+    } else {
+        (b, a)
+    };
+    assert_eq!(push.status, DeliveryStatus::Ignored, "{push:?}");
+    assert_eq!(sync.status, DeliveryStatus::Done, "{sync:?}");
+    let run = e.ended(sync.run.as_deref().unwrap()).await;
+    assert_eq!(run.sha, pr_next);
+    let n = e.recorded.len();
+    let (sync_name, push_name) = if e.recorded[n - 2].1 == sync.id {
+        (n - 2, n - 1)
+    } else {
+        (n - 1, n - 2)
+    };
+    e.recorded[sync_name].0 = "pull-request-synchronized".into();
+    e.recorded[push_name].0 = "push-branch-with-pr".into();
+
+    // 6. An annotated tag: a run for the commit it points to.
+    e.repo
+        .git(&["tag", "-a", "-m", "release 1.0.0", "v1.0.0", &second]);
+    e.push("refs/tags/v1.0.0:refs/tags/v1.0.0");
+    let d = e.next("push-annotated-tag").await;
+    assert_eq!(d.status, DeliveryStatus::Done, "{d:?}");
+    let run = e.ended(d.run.as_deref().unwrap()).await;
+    assert_eq!(
+        (run.trigger.as_str(), run.sha.as_str()),
+        ("tag", second.as_str())
+    );
+
+    // 7. Deleting a branch sends a `delete` event, which the webhook isn't
+    //    for: nothing arrives (checked at the end).
+    e.push(":refs/heads/docs");
+
+    // 8. A pull request from a fork: not run.
+    let other = e.forgejo.create_user("other", false);
+    e.forgejo
+        .api_as(
+            &other,
+            Method::POST,
+            "/repos/kiln/app/forks",
+            Some(json!({})),
+        )
+        .await;
+    let fork_url = format!("{}/other/app.git", e.forgejo.url);
+    e.forgejo
+        .push(&e.repo, &fork_url, &other, "HEAD:refs/heads/from-fork");
+    e.forgejo
+        .api_as(
+            &other,
+            Method::POST,
+            "/repos/kiln/app/pulls",
+            Some(json!({"head": "other:from-fork", "base": "trunk", "title": "From a fork"})),
+        )
+        .await;
+    let d = e.next("pull-request-from-fork").await;
+    assert_eq!(d.status, DeliveryStatus::Ignored, "{d:?}");
+    assert!(d.reason.contains("forks"), "{}", d.reason);
+
+    // 9. Closing a pull request.
+    e.forgejo
+        .api(
+            Method::PATCH,
+            "/repos/kiln/app/pulls/1",
+            Some(json!({"state": "closed"})),
+        )
+        .await;
+    let d = e.next("pull-request-closed").await;
+    assert_eq!(d.status, DeliveryStatus::Ignored, "{d:?}");
+
+    // Every delivery was expected.
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let all = e.deliveries().await;
+    assert_eq!(all.len(), e.seen, "unexpected deliveries: {all:#?}");
+
+    if let Ok(dir) = std::env::var("KILN_RECORD_FIXTURES") {
+        e.record(&dir).await;
+    }
+}

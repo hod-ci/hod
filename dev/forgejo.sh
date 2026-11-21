@@ -1,15 +1,18 @@
 #!/usr/bin/env bash
-# The dev forge (docs/design/walking-skeleton.md, phase 4): starts Forgejo in
-# a container named kiln-dev-forgejo, seeds it, and writes .dev/env for
-# `just dev-server`, `just dev-trigger` and, later, `just dev-runner`.
+# The dev forge (docs/design/walking-skeleton.md, phases 4 and 5): starts
+# Forgejo in a container named kiln-dev-forgejo, seeds it, and writes
+# .dev/env for `just dev-server`, `just dev-runner`, `just dev-push` and
+# `just dev-trigger`.
 #
 # Seeding is idempotent: an admin user `kiln` with an API token, a public
-# repository kiln/kiln, and the current HEAD pushed to it. Kiln's repository
+# repository kiln/kiln with a webhook to the dev server
+# (localhost:8090), and the current HEAD pushed to it. Kiln's repository
 # stays on this machine: the forge listens on 127.0.0.1 only.
 #
-# KILN_DEV_FORGEJO_PORT (default 3000) picks the port. With
-# KILN_DOCKER_NETWORK=host the container uses the host's network, for
-# machines where Docker's bridge network doesn't work.
+# The container uses the host's network, so its webhooks reach the dev
+# server on localhost; Forgejo only calls loopback addresses when allowed
+# (FORGEJO__webhook__ALLOWED_HOST_LIST). KILN_DEV_FORGEJO_PORT (default 3000)
+# picks the port.
 set -euo pipefail
 
 root=$(git rev-parse --show-toplevel)
@@ -19,28 +22,36 @@ name=kiln-dev-forgejo
 image=codeberg.org/forgejo/forgejo:17-rootless
 forge=http://localhost:$port
 state=$root/.dev
+kiln_url=http://localhost:8090
+hook_url=$kiln_url/api/v1/orgs/default/webhooks/forgejo
 mkdir -p "$state"
 
-# Start the container, or the stopped one from last time. Its data (users,
-# tokens, repositories) lives in a named volume, so it survives restarts.
+# A container from before webhooks (bridge network, no loopback webhooks) is
+# replaced. Its data (users, tokens, repositories) lives in the named volume
+# kiln-dev-forgejo, which stays.
+if [ -n "$(docker ps -aq --filter "name=^$name$")" ] &&
+    ! docker inspect "$name" --format '{{range .Config.Env}}{{println .}}{{end}}' |
+        grep -qx 'FORGEJO__webhook__ALLOWED_HOST_LIST=loopback'; then
+    echo "Replacing $name with one that can send webhooks to localhost (its data volume stays)"
+    docker rm -f "$name" >/dev/null
+fi
+
+# Start the container, or the stopped one from last time.
 if [ -z "$(docker ps -q --filter "name=^$name$" --filter status=running)" ]; then
     if [ -n "$(docker ps -aq --filter "name=^$name$")" ]; then
         docker start "$name" >/dev/null
     else
-        net=(-p "127.0.0.1:$port:3000")
-        http=(-e FORGEJO__server__HTTP_PORT=3000)
-        if [ "${KILN_DOCKER_NETWORK:-}" = host ]; then
-            net=(--network host)
-            http=(-e "FORGEJO__server__HTTP_PORT=$port" -e FORGEJO__server__HTTP_ADDR=127.0.0.1)
-        fi
-        docker run -d --name "$name" "${net[@]}" "${http[@]}" \
+        docker run -d --name "$name" --network host \
             -v kiln-dev-forgejo:/var/lib/gitea \
+            -e "FORGEJO__server__HTTP_PORT=$port" \
+            -e FORGEJO__server__HTTP_ADDR=127.0.0.1 \
             -e FORGEJO__security__INSTALL_LOCK=true \
             -e "FORGEJO__server__ROOT_URL=$forge/" \
             -e FORGEJO__server__DISABLE_SSH=true \
             -e FORGEJO__server__START_SSH_SERVER=false \
             -e FORGEJO__database__DB_TYPE=sqlite3 \
             -e FORGEJO__service__DISABLE_REGISTRATION=true \
+            -e FORGEJO__webhook__ALLOWED_HOST_LIST=loopback \
             "$image" >/dev/null
     fi
 fi
@@ -71,6 +82,28 @@ code=$(curl -s -o /dev/null -w '%{http_code}' "${auth[@]}" -H 'Content-Type: app
     -d '{"name":"kiln","private":false,"default_branch":"master"}' "$forge/api/v1/user/repos")
 case $code in 201 | 409) ;; *) echo "creating kiln/kiln failed: HTTP $code" >&2; exit 1 ;; esac
 
+# Kiln's own tokens and the webhook secret, generated once.
+admin=$(sed -n 's/^export KILN_TOKEN=//p' "$state/env" 2>/dev/null || true)
+runner=$(sed -n 's/^export KILN_RUNNER_TOKEN=//p' "$state/env" 2>/dev/null || true)
+secret=$(sed -n 's/^export KILN_FORGEJO_WEBHOOK_SECRET=//p' "$state/env" 2>/dev/null || true)
+[ -n "$admin" ] || admin=$(openssl rand -hex 32)
+[ -n "$runner" ] || runner=$(openssl rand -hex 32)
+[ -n "$secret" ] || secret=$(openssl rand -hex 32)
+
+# The webhook to the dev server: created once, its secret and events kept
+# current. Pushes arriving while the dev server is down are lost (Forgejo
+# doesn't retry); just dev-trigger starts a run by hand.
+hook=$(curl -sf "${auth[@]}" "$forge/api/v1/repos/kiln/kiln/hooks" |
+    python3 -c 'import json, sys; url = sys.argv[1]; print(next((str(h["id"]) for h in json.load(sys.stdin) if h["config"].get("url") == url), ""))' "$hook_url")
+body=$(printf '{"type":"forgejo","active":true,"events":["push","pull_request"],"config":{"url":"%s","content_type":"json","secret":"%s"}}' "$hook_url" "$secret")
+if [ -z "$hook" ]; then
+    curl -sf -o /dev/null "${auth[@]}" -H 'Content-Type: application/json' -d "$body" \
+        "$forge/api/v1/repos/kiln/kiln/hooks" || { echo "creating the webhook failed" >&2; exit 1; }
+else
+    curl -sf -o /dev/null -X PATCH "${auth[@]}" -H 'Content-Type: application/json' -d "$body" \
+        "$forge/api/v1/repos/kiln/kiln/hooks/$hook" || { echo "updating the webhook failed" >&2; exit 1; }
+fi
+
 # Push HEAD, authenticating with a header so the token stays out of URLs and
 # git config.
 repo=$forge/kiln/kiln.git
@@ -78,25 +111,23 @@ branch=$(git rev-parse --abbrev-ref HEAD)
 [ "$branch" = HEAD ] && branch=master
 git -c "http.extraHeader=Authorization: token $token" push --quiet --force "$repo" "HEAD:refs/heads/$branch"
 
-# Kiln's own tokens, generated once.
-admin=$(sed -n 's/^export KILN_TOKEN=//p' "$state/env" 2>/dev/null || true)
-runner=$(sed -n 's/^export KILN_RUNNER_TOKEN=//p' "$state/env" 2>/dev/null || true)
-[ -n "$admin" ] || admin=$(openssl rand -hex 32)
-[ -n "$runner" ] || runner=$(openssl rand -hex 32)
 cat > "$state/env" <<EOF
 # Written by dev/forgejo.sh (just dev). Read by just dev-server, dev-runner
 # and dev-trigger.
 export DATABASE_URL=postgres://postgres:kiln@127.0.0.1:54329/postgres
 export KILN_LISTEN=127.0.0.1:8090
-export KILN_PUBLIC_URL=http://localhost:8090
-export KILN_SERVER=http://localhost:8090
+export KILN_PUBLIC_URL=$kiln_url
+export KILN_SERVER=$kiln_url
 export KILN_STORAGE=file://$state/blobs
 export KILN_GIT_PROTOCOLS=http
 export KILN_TOKEN=$admin
 export KILN_ADMIN_TOKEN=$admin
 export KILN_RUNNER_TOKEN=$runner
 export KILN_DEV_REPO=$repo
+export KILN_FORGEJO_URL=$forge
+export KILN_FORGEJO_TOKEN=$token
+export KILN_FORGEJO_WEBHOOK_SECRET=$secret
 EOF
 chmod 600 "$state/env" "$state/forgejo-token"
 echo "Forgejo: $forge (user kiln), repository $repo at $(git rev-parse --short HEAD) on $branch"
-echo "Next: just dev-server, then just dev-trigger"
+echo "Next: just dev-server and just dev-runner, then just dev-push (or just dev-trigger)"

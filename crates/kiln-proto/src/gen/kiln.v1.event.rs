@@ -453,7 +453,8 @@ pub struct Repository {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
     )]
     pub default_branch: ::buffa::alloc::string::String,
-    /// Forge kind: "github", "gitea", "gitlab".
+    /// The forge that sent the event: "forgejo" (also Gitea); later "github",
+    /// "gitlab". Empty for manual runs and `kiln run`.
     ///
     /// Field 3: `forge`
     #[serde(

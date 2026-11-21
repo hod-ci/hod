@@ -101,14 +101,23 @@ Decisions made along the way:
 **Demo:** a failing job shows `ended failure` with its reason code; `kiln rerun` reruns only it and its dependents as attempt 2; a cancelled run shows `canceling`, then `cancelled`; a killed runner's job shows a `runner_lost` attempt and then succeeds on another runner. Automated in `crates/kiln/tests/it/runner.rs`, `crates/kiln-server/tests/it/{runners,scheduler,runs}.rs` and `crates/kiln-store/tests/it/`.
 
 ## Phase 5: Kiln builds itself on every push
-- [ ] Docker inside jobs (`docker: true`, execution.md §10 "Not yet"), so Kiln's own pipeline can run the Docker and Postgres tests. It then sets `KILN_REQUIRE_DOCKER` and `KILN_REQUIRE_DB`, which make those tests fail instead of skip.
-- [ ] A forge adapter interface (`kiln-forge`), shaped by GitHub's, GitLab's and Forgejo's APIs together, and its first implementation for Forgejo, the dev forge:
-  - [ ] webhooks in (push, pull request, tag), verified, and converted to `kiln.v1.Event`; the event schema is checked against real payloads ([pipeline-format.md](pipeline-format.md), open question 1);
-  - [ ] commit statuses out;
-  - [ ] `on:` filters decide whether a webhook starts a run.
-- [ ] Forge tests ([testing.md](testing.md), section 3): recorded payloads in `tests/fixtures/forges/forgejo/`, a fake forge for the adapter, and an end-to-end test against a real Forgejo container.
+- [x] Docker inside jobs (`docker: true`, [ADR-0012](../adr/0012-docker-in-jobs.md), execution.md §3): a privileged `docker:dind` sidecar per job whose network namespace the job shares, with the workspace and `/tmp` at the same paths, so Kiln's own Docker and Postgres tests run unchanged. Kiln's `test` job sets `KILN_REQUIRE_DOCKER` and `KILN_REQUIRE_DB`. Runners opt in with `--allow-docker` (capability `dind`).
+- [x] A forge adapter interface (`kiln-forge`, [forges.md](forges.md)), shaped by Woodpecker's, and its first implementation for Forgejo, the dev forge:
+  - [x] webhooks in (push, pull request, tag), verified, and converted to `kiln.v1.Event`; the event schema is checked against real Forgejo payloads ([pipeline-format.md](pipeline-format.md), open question 1);
+  - [x] commit statuses out, one per job (`kiln/<job>`), through an outbox the scheduler fills;
+  - [x] `on:` filters decide whether a webhook starts a run.
+- [x] Forge tests ([testing.md](testing.md), section 3): recorded payloads in `crates/kiln-forge/tests/fixtures/forgejo/` (`just record-forgejo-fixtures`), a fake forge (wiremock, and `TestForge` for the server), and an end-to-end test against a real Forgejo container (`crates/kiln/tests/it/forgejo.rs`).
 
-**Demo:** a push to Kiln's repository in the dev Forgejo runs Kiln's full pipeline, tests included, on its own server, and the commit shows the result.
+Decisions made along the way (user, 2026-11-21, after researching GitLab, Forgejo, Woodpecker, Buildkite, Sysbox):
+- **A Docker daemon per job, not the host's socket:** the socket is root on the runner, and Kiln's tests break on it (ports published on the host's loopback, bind mounts resolved on the host). Sysbox can replace `--privileged` later.
+- **One commit status per job**, not per run.
+- **One Forgejo in the server's config** (URL, token, webhook secret); `dev/forgejo.sh` creates the dev webhook. Webhooks created by Kiln come with the org config repo.
+- **`changed_files` from git on the server:** Forgejo caps push payloads at 15 commits and lists no files for pull requests. A base it can't fetch counts every file as changed.
+- **Webhooks are stored, then processed in the background:** Forgejo waits 5 s and never retries. Deliveries are deduplicated by their ID, and a delivery is marked done in its run's transaction.
+- **Fork pull requests don't run yet**, until they can be approved.
+- Found along the way: Forgejo sends a `delete` event, not a push, when a branch is deleted; it lists a commit's statuses in no useful order (the combined status gives the latest per context); a new branch's push and a pull request update for it arrive together, and `on:` decides between them.
+
+**Demo:** a push to Kiln's repository in the dev Forgejo runs Kiln's full pipeline, tests included, on its own server, and the commit shows the result. Done 2026-11-21: by hand, `just dev`, `just dev-server`, `just dev-runner`, then a push; automated in `crates/kiln/tests/it/forgejo.rs`, `crates/kiln-server/tests/it/webhooks.rs` and `crates/kiln-forge/tests/it/`.
 
 ## Phase 6: The step cache on the server
 - [ ] `LookupCache` and `CommitCache`; the supervisor fetches and stores entries through signed URLs.

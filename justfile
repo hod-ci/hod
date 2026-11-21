@@ -69,14 +69,24 @@ db:
     echo "DATABASE_URL={{db_url}}"
 
 # The dev environment: the dev Postgres (just db) and a Forgejo with Kiln's
-# repository pushed to it (dev/forgejo.sh). Kiln itself runs from cargo on
-# this machine: just dev-server, then just dev-trigger.
+# repository pushed to it and a webhook to the dev server (dev/forgejo.sh).
+# Kiln itself runs from cargo on this machine: just dev-server and
+# just dev-runner, then just dev-push.
 dev: db
     dev/forgejo.sh
 
 # Run kiln-server against the dev environment, on localhost:8090
 dev-server *args:
     . .dev/env && cargo run -p kiln-server -- {{args}}
+
+# Run a runner for the dev server, allowed to give jobs a Docker daemon
+# (Kiln's own tests need one), on the host network (dev-machine-friendly)
+dev-runner *args:
+    . .dev/env && cargo run -p kiln -- runner --server "$KILN_SERVER" --allow-docker --network host --work-dir "$PWD/.dev/runner" {{args}}
+
+# Push HEAD to the dev Forgejo: its webhook starts a run on the dev server
+dev-push:
+    . .dev/env && git -c "http.extraHeader=Authorization: token $KILN_FORGEJO_TOKEN" push --force "$KILN_DEV_REPO" "HEAD:refs/heads/$(git rev-parse --abbrev-ref HEAD | sed 's/^HEAD$/master/')"
 
 # Push HEAD to the dev Forgejo and start a run of it
 dev-trigger: dev
@@ -118,6 +128,15 @@ breaking against="master":
 test *args: tools
     KILN_REQUIRE_DOCKER=1 KILN_REQUIRE_DB=1 PATH="$PWD/tools/rust/bin:$PATH" cargo nextest run --workspace {{args}}
     KILN_REQUIRE_DOCKER=1 KILN_REQUIRE_DB=1 cargo test --workspace --doc
+
+# Record the webhook payloads a real Forgejo sends (pushes, tags, pull
+# requests, a fork's pull request) into kiln-forge's test fixtures, by running
+# the Forgejo end-to-end test (crates/kiln/tests/it/forgejo.rs). Then review
+# the conversion snapshots: just snapshots.
+record-forgejo-fixtures: tools
+    rm -rf crates/kiln-forge/tests/fixtures/forgejo
+    KILN_RECORD_FIXTURES="$PWD/crates/kiln-forge/tests/fixtures/forgejo" KILN_REQUIRE_DOCKER=1 KILN_REQUIRE_DB=1 \
+        PATH="$PWD/tools/rust/bin:$PATH" cargo nextest run -p kiln -E 'test(forgejo::)'
 
 # Run the tests, then review changed snapshots one by one (cargo-insta).
 # Accept a change only when it is intended (docs/design/testing.md, section 2).

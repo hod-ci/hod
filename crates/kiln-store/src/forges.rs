@@ -267,6 +267,18 @@ impl Store {
         .transpose()
     }
 
+    /// A delivery's event name and raw body, as received.
+    pub async fn delivery_body(&self, org: OrgId, id: Uuid) -> Result<Option<(String, Vec<u8>)>> {
+        let r = sqlx::query!(
+            "SELECT event, body FROM webhook_deliveries WHERE org_id = $1 AND id = $2",
+            org.0,
+            id
+        )
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(r.map(|r| (r.event, r.body)))
+    }
+
     /// The newest deliveries first, at most `limit`.
     pub async fn list_deliveries(&self, org: OrgId, limit: i64) -> Result<Vec<Delivery>> {
         let rows = sqlx::query!(

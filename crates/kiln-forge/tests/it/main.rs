@@ -2,3 +2,4 @@
 
 mod forgejo_status;
 mod forgejo_webhooks;
+mod recorded;
