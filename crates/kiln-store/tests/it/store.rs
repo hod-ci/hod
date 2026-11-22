@@ -412,3 +412,52 @@ async fn old_statuses_become_status_result_and_code() {
         (3, Some("runner_lost"))
     );
 }
+
+#[tokio::test]
+async fn old_test_databases_are_pruned() {
+    use std::time::{Duration, SystemTime};
+
+    use sqlx::Connection;
+    use uuid::{NoContext, Timestamp, Uuid};
+
+    let Some(admin) = kiln_store::testing::admin_url() else {
+        return;
+    };
+    let at = |t: SystemTime| {
+        let d = t.duration_since(SystemTime::UNIX_EPOCH).unwrap();
+        let ts = Timestamp::from_unix(NoContext, d.as_secs(), d.subsec_nanos());
+        format!("kiln_test_{}", Uuid::new_v7(ts).simple())
+    };
+    let now = SystemTime::now();
+    let old = at(now - Duration::from_secs(2 * 3600));
+    let new = at(now);
+    let mut conn = sqlx::PgConnection::connect(&admin).await.unwrap();
+    for name in [&old, &new] {
+        sqlx::query(sqlx::AssertSqlSafe(format!("CREATE DATABASE {name}")))
+            .execute(&mut conn)
+            .await
+            .unwrap();
+    }
+
+    kiln_store::testing::prune_databases(&admin, now - Duration::from_secs(3600)).await;
+
+    let exists = |name: String| {
+        let admin = admin.clone();
+        async move {
+            let mut conn = sqlx::PgConnection::connect(&admin).await.unwrap();
+            sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS (SELECT FROM pg_database WHERE datname = $1)",
+            )
+            .bind(name)
+            .fetch_one(&mut conn)
+            .await
+            .unwrap()
+        }
+    };
+    assert!(!exists(old).await, "the old database is dropped");
+    assert!(exists(new.clone()).await, "a recent database is kept");
+    sqlx::query(sqlx::AssertSqlSafe(format!("DROP DATABASE {new}")))
+        .execute(&mut conn)
+        .await
+        .unwrap();
+}
