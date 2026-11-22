@@ -214,7 +214,23 @@ pub struct Options {
     /// (ADR-0014). It goes into that step's environment only, after the
     /// step cache key is computed, and never into a log.
     pub step_git_config: HashMap<usize, Vec<(String, String)>>,
+    /// The CA a runner checks its server's certificate with, when it isn't a
+    /// system one: steps with git config reach the server's git proxy, so
+    /// they get it too, scoped to the proxy's URL.
+    pub server_ca: Option<ServerCa>,
 }
+
+/// A CA file for one URL prefix.
+#[derive(Clone, Debug)]
+pub struct ServerCa {
+    /// The PEM file, on this machine.
+    pub file: PathBuf,
+    /// The URL prefix it is for: the server's git proxy.
+    pub url: String,
+}
+
+/// The directory a job container gets the server's CA in.
+const SERVER_CA_IN_CONTAINER: &str = "/tmp/kiln-server-ca";
 
 impl Options {
     /// Defaults: `debian:12-slim` for jobs without an image, up to 4 jobs at
@@ -234,6 +250,7 @@ impl Options {
             cancel: Arc::new(AtomicBool::new(false)),
             only: None,
             step_git_config: HashMap::new(),
+            server_ca: None,
         }
     }
 }
@@ -1050,13 +1067,33 @@ fn run_step(
     // A grant's git config, with the git config already there, goes out of
     // band: it carries a token.
     let mut secret_env = Vec::new();
-    if !step.git_config.is_empty() {
+    let mut git_config = step.git_config.clone();
+    if let (false, Some(ca)) = (git_config.is_empty(), &ctx.opts.server_ca) {
+        let path = if env.can_copy() {
+            // copy_in puts the file into that directory, under its name.
+            if let Err(e) = env.copy_in(&ca.file, SERVER_CA_IN_CONTAINER) {
+                return StepOutcome::Error(format!("the server's CA: {e}"));
+            }
+            let name = ca
+                .file
+                .file_name()
+                .map_or_else(|| "ca.pem".into(), |n| n.to_string_lossy().into_owned());
+            format!("{SERVER_CA_IN_CONTAINER}/{name}")
+        } else {
+            ca.file.to_string_lossy().into_owned()
+        };
+        git_config.push((
+            format!("http.{}/.sslCAInfo", ca.url.trim_end_matches('/')),
+            path,
+        ));
+    }
+    if !git_config.is_empty() {
         let (git, rest): (Vec<_>, Vec<_>) = user_env
             .into_iter()
             .partition(|(k, _)| k.starts_with("GIT_CONFIG_"));
         user_env = rest;
         secret_env = git;
-        add_git_config(&mut secret_env, &step.git_config);
+        add_git_config(&mut secret_env, &git_config);
     }
     let spec = StepSpec {
         script: step.script.clone(),

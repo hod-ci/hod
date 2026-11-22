@@ -39,6 +39,8 @@ pub struct Config {
     pub cache_scope_limit: u64,
     /// Days a cache entry is kept after its last use: 7 by default.
     pub cache_keep_days: u64,
+    /// The certificate and key to serve https with; plain http without.
+    pub tls: Option<crate::tls::TlsFiles>,
 }
 
 /// A Forgejo (or Gitea) instance.
@@ -86,6 +88,8 @@ struct File {
     forgejo: Option<ForgejoFile>,
     cache_scope_limit: Option<String>,
     cache_keep_days: Option<u64>,
+    tls_cert: Option<std::path::PathBuf>,
+    tls_key: Option<std::path::PathBuf>,
 }
 
 impl Config {
@@ -95,7 +99,8 @@ impl Config {
     /// (comma-separated), `KILN_RUNNER_TOKEN`, `KILN_FORGEJO_URL`,
     /// `KILN_FORGEJO_TOKEN`, `KILN_FORGEJO_WEBHOOK_SECRET`,
     /// `KILN_CACHE_SCOPE_LIMIT` (bytes, or with a `K`, `M`, `G` or `T`
-    /// suffix, in powers of 1024) and `KILN_CACHE_KEEP_DAYS`.
+    /// suffix, in powers of 1024), `KILN_CACHE_KEEP_DAYS`, and
+    /// `KILN_TLS_CERT` and `KILN_TLS_KEY` (PEM files, both or neither).
     pub fn load(
         file: Option<&Path>,
         env: impl Fn(&str) -> Option<String>,
@@ -116,6 +121,20 @@ impl Config {
                 .listen
                 .unwrap_or_else(|| "0.0.0.0:8080".parse().expect("valid")),
         };
+        let tls = match (
+            env("KILN_TLS_CERT").map(Into::into).or(f.tls_cert),
+            env("KILN_TLS_KEY").map(Into::into).or(f.tls_key),
+        ) {
+            (Some(cert), Some(key)) => Some(crate::tls::TlsFiles { cert, key }),
+            (None, None) => None,
+            _ => {
+                return Err(
+                    "TLS needs both KILN_TLS_CERT and KILN_TLS_KEY (or tls_cert and tls_key)"
+                        .into(),
+                );
+            }
+        };
+        let scheme = if tls.is_some() { "https" } else { "http" };
         let public_url = env("KILN_PUBLIC_URL")
             .or(f.public_url)
             .unwrap_or_else(|| {
@@ -124,7 +143,7 @@ impl Config {
                 } else {
                     listen.ip().to_string()
                 };
-                format!("http://{host}:{}", listen.port())
+                format!("{scheme}://{host}:{}", listen.port())
             })
             .trim_end_matches('/')
             .to_string();
@@ -230,6 +249,7 @@ impl Config {
             forgejo,
             cache_scope_limit,
             cache_keep_days,
+            tls,
         })
     }
 }

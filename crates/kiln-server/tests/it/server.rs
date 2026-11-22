@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use axum::http::Method;
 use kiln_server::blobs::Blobs;
-use kiln_server::testing::{TEST_TOKEN, TestServer};
+use kiln_server::testing::{TEST_TOKEN, TestOptions, TestServer};
 
 const TOKEN: &str = TEST_TOKEN;
 
@@ -22,6 +22,42 @@ async fn health_checks() {
         assert_eq!(r.status(), 200, "{path}");
         assert_eq!(r.text().await.unwrap(), "ok");
     }
+}
+
+#[tokio::test]
+async fn serves_https_with_its_certificate() {
+    let Some(s) = TestServer::start_opts(TestOptions {
+        tls: true,
+        ..Default::default()
+    })
+    .await
+    else {
+        return;
+    };
+    assert!(s.url.starts_with("https://"), "{}", s.url);
+    assert!(
+        s.app.public_url.starts_with("https://"),
+        "{}",
+        s.app.public_url
+    );
+    let ca = std::fs::read(s.ca_cert.as_ref().unwrap()).unwrap();
+    let c = reqwest::Client::builder()
+        .add_root_certificate(reqwest::Certificate::from_pem(&ca).unwrap())
+        .build()
+        .unwrap();
+    let r = c.get(format!("{}/healthz", s.url)).send().await.unwrap();
+    assert_eq!(r.status(), 200);
+    // Without the CA, or in plain http, nothing.
+    assert!(reqwest::get(format!("{}/healthz", s.url)).await.is_err());
+    let plain = s.url.replacen("https://", "http://", 1);
+    let r = reqwest::Client::builder()
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap()
+        .get(format!("{plain}/healthz"))
+        .send()
+        .await;
+    assert!(r.is_err() || !r.unwrap().status().is_success());
 }
 
 #[tokio::test]

@@ -430,6 +430,12 @@ pub struct JobStartView<'a> {
     ///
     /// Field 6: `dind_image`
     pub dind_image: &'a str,
+    /// A CA certificate (PEM file) the server's certificate is checked with,
+    /// when it isn't a system one: steps that push through the git proxy need
+    /// it too. Empty: the system's.
+    ///
+    /// Field 7: `ca_cert`
+    pub ca_cert: &'a str,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for JobStartView<'a> {
@@ -518,6 +524,13 @@ impl<'a> ::buffa::MessageView<'a> for JobStartView<'a> {
                 )?;
                 view.dind_image = ::buffa::types::borrow_str(&mut cur)?;
             }
+            7u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.ca_cert = ::buffa::types::borrow_str(&mut cur)?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
                 let span_len = before_tag.len() - cur.len();
@@ -554,6 +567,7 @@ impl<'a> ::buffa::MessageView<'a> for JobStartView<'a> {
             network: self.network.to_string(),
             allow_docker: self.allow_docker,
             dind_image: self.dind_image.to_string(),
+            ca_cert: self.ca_cert.to_string(),
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -588,6 +602,9 @@ impl<'a> ::buffa::ViewEncode<'a> for JobStartView<'a> {
         if !self.dind_image.is_empty() {
             size += 1u64 + ::buffa::types::string_encoded_len(&self.dind_image) as u64;
         }
+        if !self.ca_cert.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.ca_cert) as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -621,6 +638,9 @@ impl<'a> ::buffa::ViewEncode<'a> for JobStartView<'a> {
         }
         if !self.dind_image.is_empty() {
             ::buffa::types::put_string_field(6u32, &self.dind_image, buf);
+        }
+        if !self.ca_cert.is_empty() {
+            ::buffa::types::put_string_field(7u32, &self.ca_cert, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -662,6 +682,9 @@ impl<'__a> ::serde::Serialize for JobStartView<'__a> {
         }
         if !::buffa::json_helpers::skip_if::is_empty_str(self.dind_image) {
             __map.serialize_entry("dindImage", self.dind_image)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.ca_cert) {
+            __map.serialize_entry("caCert", self.ca_cert)?;
         }
         __map.end()
     }
@@ -802,6 +825,15 @@ impl JobStartOwnedView {
     #[must_use]
     pub fn dind_image(&self) -> &'_ str {
         self.0.reborrow().dind_image
+    }
+    /// A CA certificate (PEM file) the server's certificate is checked with,
+    /// when it isn't a system one: steps that push through the git proxy need
+    /// it too. Empty: the system's.
+    ///
+    /// Field 7: `ca_cert`
+    #[must_use]
+    pub fn ca_cert(&self) -> &'_ str {
+        self.0.reborrow().ca_cert
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<JobStartView<'static>>>

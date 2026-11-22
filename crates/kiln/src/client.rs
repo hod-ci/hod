@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 use std::io::Write;
 use std::process::ExitCode;
+use std::sync::Arc;
 use std::time::Duration;
 
 use clap::{Args, Subcommand};
@@ -29,6 +30,8 @@ pub(crate) struct ServerArgs {
     /// Org [default: the server's org]
     #[arg(long, env = "KILN_ORG")]
     org: Option<String>,
+    #[command(flatten)]
+    tls: crate::tls::TlsArgs,
 }
 
 /// `kiln trigger`.
@@ -623,10 +626,11 @@ impl Api {
             .filter(|t| !t.is_empty())
             .ok_or("set KILN_TOKEN to the server's admin token")?;
         let server = args.server.trim_end_matches('/');
-        if !(server.starts_with("http://") || server.starts_with("https://")) {
-            return Err(format!("--server {server}: want an http:// or https:// URL").into());
-        }
+        args.tls
+            .check_url(server)
+            .map_err(|e| format!("--server {e}"))?;
         let http = Client::builder()
+            .use_preconfigured_tls(Arc::unwrap_or_clone(args.tls.client_config()?))
             .user_agent(concat!("kiln/", env!("CARGO_PKG_VERSION")))
             .connect_timeout(Duration::from_secs(10))
             // Triggering fetches the repository, which can take a while.

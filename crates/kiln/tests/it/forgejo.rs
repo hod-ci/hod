@@ -62,12 +62,15 @@ impl Runner {
             .arg(&work)
             .arg("--state-dir")
             .arg(&state)
-            .args(["--git-protocols", "http", "--slots", "2"])
+            .args(["--git-protocols", "http,https", "--slots", "2"])
             .env("KILN_RUNNER_TOKEN", TEST_RUNNER_TOKEN)
             .stdout(Stdio::null())
             .stderr(Stdio::inherit());
         if std::env::var("KILN_DOCKER_NETWORK").is_err() {
             c.env_remove("KILN_DOCKER_NETWORK");
+        }
+        if let Some(ca) = &s.ca_cert {
+            c.arg("--ca-cert").arg(ca);
         }
         Runner(c.spawn().unwrap(), work)
     }
@@ -442,11 +445,15 @@ jobs:
         push: ["refs/tags/v*"]
 "#;
 
-/// Whether `git ls-remote url` works, with `header` as an extra HTTP header.
-fn ls_remote(url: &str, header: Option<&str>) -> bool {
+/// Whether `git ls-remote url` works, with `header` as an extra HTTP header,
+/// trusting `ca` for https.
+fn ls_remote(url: &str, header: Option<&str>, ca: Option<&std::path::Path>) -> bool {
     let mut c = Command::new("git");
     if let Some(h) = header {
         c.args(["-c", &format!("http.extraHeader={h}")]);
+    }
+    if let Some(ca) = ca {
+        c.env("GIT_SSL_CAINFO", ca);
     }
     c.args(["ls-remote", url])
         .env("GIT_TERMINAL_PROMPT", "0")
@@ -463,15 +470,18 @@ async fn a_private_repository_is_cloned_through_the_server() {
     let Some(forgejo) = ForgejoServer::start().await else {
         return;
     };
+    // Over TLS, with a throwaway CA the runner is told about.
     let Some(s) = TestServer::start_opts(TestOptions {
         git_protocols: "http".into(),
         forgejo: Some((forgejo.url.clone(), forgejo.token.clone(), SECRET.into())),
+        tls: true,
         ..Default::default()
     })
     .await
     else {
         return;
     };
+    let ca = s.ca_cert.clone().unwrap();
     let clone_url = forgejo.create_private_repo("secret").await;
     forgejo
         .add_webhook(
@@ -488,25 +498,45 @@ async fn a_private_repository_is_cloned_through_the_server() {
             ("README", "hi\n"),
         ],
     );
+    let http = reqwest::Client::builder()
+        .add_root_certificate(reqwest::Certificate::from_pem(&std::fs::read(&ca).unwrap()).unwrap())
+        .build()
+        .unwrap();
     let mut e = E2e {
         s,
         forgejo,
         repo,
         clone_url: clone_url.clone(),
-        http: reqwest::Client::new(),
+        http,
         seen: 0,
         recorded: Vec::new(),
     };
+    assert!(e.s.url.starts_with("https://"), "{}", e.s.url);
     e.push("HEAD:refs/heads/trunk");
     // It is private: nobody reads it without credentials.
-    assert!(!ls_remote(&clone_url, None));
+    assert!(!ls_remote(&clone_url, None, None));
 
     // The server read the pipeline with its forge token; the runner cloned
-    // through the proxy with the job's token.
+    // through the proxy, over TLS, with the job's token.
     let d = e.next("push").await;
     assert_eq!(d.status, DeliveryStatus::Done, "{d:?}");
     let run = e.ended(d.run.as_deref().unwrap()).await;
-    assert_eq!(run.result, Some(RunResult::Success), "{run:#?}");
+    if run.result != Some(RunResult::Success) {
+        let log = e
+            .http
+            .get(format!(
+                "{}/api/v1/orgs/acme/projects/{}/runs/{}/jobs/build/log",
+                e.s.url, run.project, run.number
+            ))
+            .bearer_auth(TEST_TOKEN)
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        panic!("the run failed: {run:#?}\n{log}");
+    }
 
     // The tag is on the forge; the refused pushes left nothing.
     let tags = e
@@ -532,13 +562,9 @@ async fn a_private_repository_is_cloned_through_the_server() {
 
     // The proxy serves nobody without a valid token of a running job.
     let proxy = format!("{}/git/{}", e.s.url, run.jobs[0].id);
-    assert!(!ls_remote(&proxy, None));
-    assert!(!ls_remote(
-        &proxy,
-        Some(&format!("Authorization: Bearer kjob_{}", "0".repeat(64)))
-    ));
-    assert!(!ls_remote(
-        &proxy,
-        Some(&format!("Authorization: token {}", e.forgejo.token))
-    ));
+    let bogus = format!("Authorization: Bearer kjob_{}", "0".repeat(64));
+    let forge = format!("Authorization: token {}", e.forgejo.token);
+    for header in [None, Some(bogus.as_str()), Some(forge.as_str())] {
+        assert!(!ls_remote(&proxy, header, Some(&ca)), "{header:?}");
+    }
 }

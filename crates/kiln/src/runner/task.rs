@@ -135,6 +135,7 @@ impl Task {
                 proxy_url: &source.proxy_url,
                 job_token: &self.a.job_token,
                 sha: &source.sha,
+                ca_cert: self.shared.ca_cert.as_deref(),
             },
             &src,
             &self.shared.git_protocols,
@@ -230,6 +231,12 @@ impl Task {
                     network: self.shared.network.clone(),
                     allow_docker: self.shared.allow_docker,
                     dind_image: self.shared.dind_image.clone(),
+                    ca_cert: self
+                        .shared
+                        .ca_cert
+                        .as_ref()
+                        .map(|p| p.to_string_lossy().into_owned())
+                        .unwrap_or_default(),
                     ..Default::default()
                 }
                 .into(),

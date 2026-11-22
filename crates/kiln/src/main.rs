@@ -12,6 +12,7 @@ mod client;
 mod console;
 mod run;
 mod runner;
+mod tls;
 
 /// Version, from KILN_VERSION at build time (set by Kiln's own pipeline).
 const VERSION: &str = match option_env!("KILN_VERSION") {

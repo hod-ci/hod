@@ -76,6 +76,8 @@ pub(crate) struct RunnerArgs {
     /// Image for jobs without image: [default: the engine's, debian:12-slim]
     #[arg(long, value_name = "IMAGE")]
     default_image: Option<String>,
+    #[command(flatten)]
+    tls: crate::tls::TlsArgs,
     /// Where the runner keeps its identity (its ID and key) [default:
     /// $XDG_STATE_HOME/kiln/runner]
     #[arg(long, env = "KILN_RUNNER_STATE_DIR", value_name = "DIR")]
@@ -102,6 +104,9 @@ pub(crate) struct Shared {
     pub(crate) dind_image: String,
     pub(crate) default_image: String,
     pub(crate) git_protocols: Vec<String>,
+    /// The CA the server's certificate is checked with, if not a system one:
+    /// for git too.
+    pub(crate) ca_cert: Option<PathBuf>,
     /// This binary, to start `kiln runner job`.
     pub(crate) exe: PathBuf,
 }
@@ -151,24 +156,31 @@ pub(crate) fn run(args: RunnerArgs) -> Result<ExitCode> {
         .ok()
         .filter(|t| !t.is_empty());
     let server = args.server.trim_end_matches('/').to_string();
-    if server.starts_with("https://") {
-        return Err("--server: https isn't supported by the runner yet (phase 7); use http".into());
-    }
-    if !server.starts_with("http://") {
-        return Err(format!("--server {server}: want an http:// URL").into());
-    }
+    args.tls
+        .check_url(&server)
+        .map_err(|e| format!("--server {e}"))?;
+    let tls = args.tls.client_config()?;
+    // Before any client is built: every one of them uses it.
+    let _ = TLS.set(tls);
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()?;
     runtime.block_on(supervise(args, server, token))
 }
 
+/// The TLS config for the server, set once at start.
+static TLS: std::sync::OnceLock<Arc<rustls::ClientConfig>> = std::sync::OnceLock::new();
+
 fn client(server: &str, credential: Option<&str>) -> Result<Client> {
     let mut config = ClientConfig::new(server.parse()?);
     if let Some(c) = credential {
         config = config.with_default_header("authorization", format!("Bearer {c}"));
     }
-    Ok(RunnerServiceClient::new(HttpClient::plaintext(), config))
+    let http = match TLS.get() {
+        Some(tls) if server.starts_with("https://") => HttpClient::with_tls(tls.clone()),
+        _ => HttpClient::plaintext(),
+    };
+    Ok(RunnerServiceClient::new(http, config))
 }
 
 /// How often the runner removes what killed job processes left in Docker.
@@ -384,8 +396,10 @@ async fn supervise(args: RunnerArgs, server: String, token: Option<String>) -> R
         client: RwLock::new(Arc::new(client)),
         server: server.clone(),
         http: reqwest::Client::builder()
+            .use_preconfigured_tls(Arc::unwrap_or_clone(args.tls.client_config()?))
             .connect_timeout(Duration::from_secs(10))
             .build()?,
+        ca_cert: args.tls.ca_cert.clone(),
         work_dir,
         network: args.network.clone().unwrap_or_default(),
         allow_docker: args.allow_docker,

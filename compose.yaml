@@ -56,6 +56,10 @@ services:
     user: root
     environment:
       KILN_RUNNER_TOKEN: ${KILN_RUNNER_TOKEN:?set KILN_RUNNER_TOKEN in .env (at least 32 characters)}
+      # Plain http on Compose's own network, which never leaves this
+      # machine. For runners elsewhere, serve https (KILN_TLS_CERT and
+      # KILN_TLS_KEY on the server) or put a reverse proxy with TLS in front.
+      KILN_INSECURE_HTTP: "true"
       # host where Docker's default bridge network can't reach the internet.
       KILN_DOCKER_NETWORK: ${KILN_DOCKER_NETWORK:-}
     volumes:

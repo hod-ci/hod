@@ -43,6 +43,13 @@ insta = "1.49.0"
 object_store = { version = "0.14.2", features = ["aws"] }
 prost-reflect = "0.16.5"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
+# TLS (phase 7): ring, the provider reqwest and sqlx already use; set
+# explicitly, since aws-lc-rs is in the tree too.
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+rustls-native-certs = "0.8.5"
+axum-server = { version = "0.8.0", default-features = false, features = ["tls-rustls-no-provider"] }
+# Test certificates.
+rcgen = "0.14.10"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11.1"

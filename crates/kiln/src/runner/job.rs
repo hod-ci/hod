@@ -135,6 +135,12 @@ fn run_job(
     // Each granted step pushes `origin` through the server's git proxy with
     // its push token; no other step gets it (ADR-0014).
     if let Some(src) = a.source.as_option().filter(|s| !s.proxy_url.is_empty()) {
+        if !start.ca_cert.is_empty() {
+            opts.server_ca = Some(kiln_engine::ServerCa {
+                file: PathBuf::from(&start.ca_cert),
+                url: src.proxy_url.clone(),
+            });
+        }
         for g in &a.push_grants {
             opts.step_git_config.insert(
                 g.step as usize,

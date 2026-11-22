@@ -40,6 +40,10 @@ message JobStart {
   // Image of the Docker daemon `docker: true` jobs get. Empty for the
   // default.
   string dind_image = 6;
+  // A CA certificate (PEM file) the server's certificate is checked with,
+  // when it isn't a system one: steps that push through the git proxy need
+  // it too. Empty: the system's.
+  string ca_cert = 7;
 }
 
 // StorageReply answers one StorageRequest.

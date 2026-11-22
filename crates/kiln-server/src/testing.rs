@@ -100,8 +100,11 @@ impl Drop for GitRepo {
 /// [`TEST_RUNNER_TOKEN`], `file://` repositories allowed, and short runner
 /// timings ([`TestServer::settings`]). Stops when dropped.
 pub struct TestServer {
-    /// Base URL, `http://127.0.0.1:<port>`.
+    /// Base URL, `http://127.0.0.1:<port>`, or `https://` with
+    /// [`TestOptions::tls`].
     pub url: String,
+    /// With [`TestOptions::tls`]: the CA its certificate is signed by.
+    pub ca_cert: Option<PathBuf>,
     /// The server's state.
     pub app: std::sync::Arc<crate::App>,
     blobs: PathBuf,
@@ -153,6 +156,8 @@ impl TestServer {
         let blobs = std::env::temp_dir().join(format!("kiln-test-blobs-{}", Uuid::now_v7()));
         std::fs::create_dir_all(&blobs).unwrap();
         let storage = format!("file://{}", blobs.display());
+        let certs = opts.tls.then(|| test_certificates(&blobs.join("tls")));
+        let scheme = if opts.tls { "https" } else { "http" };
         let config = crate::Config::load(None, |k| match k {
             "KILN_STORAGE" => Some(storage.clone()),
             "DATABASE_URL" => Some("unused: the test passes its own store".into()),
@@ -164,6 +169,8 @@ impl TestServer {
             "KILN_FORGEJO_TOKEN" => opts.forgejo.as_ref().map(|f| f.1.clone()),
             "KILN_FORGEJO_WEBHOOK_SECRET" => opts.forgejo.as_ref().map(|f| f.2.clone()),
             "KILN_RUNNER_TOKEN" => Some(TEST_RUNNER_TOKEN.into()),
+            "KILN_TLS_CERT" => certs.as_ref().map(|c| c.1.display().to_string()),
+            "KILN_TLS_KEY" => certs.as_ref().map(|c| c.2.display().to_string()),
             _ => None,
         })
         .unwrap();
@@ -180,7 +187,8 @@ impl TestServer {
             let _ = rx.await;
         }));
         Some(TestServer {
-            url: format!("http://{addr}"),
+            url: format!("{scheme}://{addr}"),
+            ca_cert: certs.map(|c| c.0),
             app,
             blobs,
             _shutdown: tx,
@@ -208,6 +216,9 @@ pub struct TestOptions {
     pub forge_settings: crate::forges::ForgeSettings,
     /// Cache limits and timings.
     pub cache: crate::cache::CacheSettings,
+    /// Serve https with a certificate from a throwaway CA
+    /// ([`TestServer::ca_cert`]).
+    pub tls: bool,
 }
 
 impl Default for TestOptions {
@@ -226,8 +237,39 @@ impl Default for TestOptions {
                 ..Default::default()
             },
             cache: crate::cache::CacheSettings::default(),
+            tls: false,
         }
     }
+}
+
+/// A throwaway CA and a certificate it signed for `localhost` and
+/// `127.0.0.1`, as PEM files in `dir`: the CA's, the certificate's and its
+/// key.
+pub fn test_certificates(dir: &Path) -> (PathBuf, PathBuf, PathBuf) {
+    use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, Issuer, KeyPair};
+    std::fs::create_dir_all(dir).unwrap();
+    let ca_key = KeyPair::generate().unwrap();
+    let mut ca_params = CertificateParams::new(Vec::<String>::new()).unwrap();
+    ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    ca_params
+        .distinguished_name
+        .push(DnType::CommonName, "Kiln test CA");
+    let ca = ca_params.self_signed(&ca_key).unwrap();
+    let issuer = Issuer::new(ca_params, ca_key);
+    let key = KeyPair::generate().unwrap();
+    let cert = CertificateParams::new(vec!["localhost".to_string(), "127.0.0.1".to_string()])
+        .unwrap()
+        .signed_by(&key, &issuer)
+        .unwrap();
+    let paths = (
+        dir.join("ca.pem"),
+        dir.join("cert.pem"),
+        dir.join("key.pem"),
+    );
+    std::fs::write(&paths.0, ca.pem()).unwrap();
+    std::fs::write(&paths.1, cert.pem()).unwrap();
+    std::fs::write(&paths.2, key.serialize_pem()).unwrap();
+    (paths.0, paths.1, paths.2)
 }
 
 /// The webhook secret of a [`TestForge`].
@@ -410,6 +452,8 @@ impl ForgejoServer {
             "FORGEJO__database__DB_TYPE=sqlite3".into(),
             "FORGEJO__service__DISABLE_REGISTRATION=true".into(),
             "FORGEJO__webhook__ALLOWED_HOST_LIST=loopback".into(),
+            // Kiln test servers with TLS use a throwaway CA.
+            "FORGEJO__webhook__SKIP_TLS_VERIFY=true".into(),
             // Deliver webhooks at once rather than in batches.
             "FORGEJO__queue__TYPE=channel".into(),
         ];

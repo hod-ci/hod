@@ -28,6 +28,7 @@ pub mod runners;
 pub mod scheduler;
 #[cfg(feature = "testing")]
 pub mod testing;
+pub mod tls;
 pub mod tokens;
 pub mod trigger;
 
@@ -69,6 +70,8 @@ pub struct App {
     pub public_url: String,
     /// Cache limits and timings.
     pub cache: cache::CacheSettings,
+    /// The certificate and key to serve https with; plain http without.
+    pub tls: Option<tls::TlsFiles>,
 }
 
 impl App {
@@ -118,6 +121,7 @@ impl App {
             forge_settings: forges::ForgeSettings::default(),
             public_url: config.public_url.clone(),
             cache: cache::CacheSettings::from_config(config),
+            tls: config.tls.clone(),
         })
     }
 }
@@ -220,7 +224,22 @@ pub async fn serve(
         tokio::spawn(cache::collect(app.clone())),
     ];
     let _stop = AbortOnDrop(background);
-    axum::serve(listener, router(app))
-        .with_graceful_shutdown(shutdown)
+    let Some(files) = app.tls.clone() else {
+        return axum::serve(listener, router(app))
+            .with_graceful_shutdown(shutdown)
+            .await;
+    };
+    let (config, reload) = tls::serving(&files).map_err(std::io::Error::other)?;
+    let _reload = AbortOnDrop([reload]);
+    tracing::info!(cert = %files.cert.display(), "serving https");
+    let handle = axum_server::Handle::new();
+    let stopping = handle.clone();
+    tokio::spawn(async move {
+        shutdown.await;
+        stopping.graceful_shutdown(Some(std::time::Duration::from_secs(30)));
+    });
+    axum_server::from_tcp_rustls(listener.into_std()?, config)?
+        .handle(handle)
+        .serve(router(app).into_make_service())
         .await
 }

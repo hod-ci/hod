@@ -90,6 +90,9 @@ impl Runner {
         if std::env::var("KILN_DOCKER_NETWORK").is_err() {
             c.env_remove("KILN_DOCKER_NETWORK");
         }
+        if let Some(ca) = &s.ca_cert {
+            c.arg("--ca-cert").arg(ca);
+        }
         Runner {
             child: c.spawn().unwrap(),
             work,
@@ -580,4 +583,35 @@ async fn a_branch_run_restores_the_default_branchs_dependency_cache() {
     let second = log(branch).await;
     assert!(second.contains("found: from refs/heads/trunk"), "{second}");
     assert!(second.contains(": restored ("), "{second}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_cli_reaches_an_https_server_with_its_ca() {
+    let Some(s) = TestServer::start_opts(kiln_server::testing::TestOptions {
+        tls: true,
+        ..Default::default()
+    })
+    .await
+    else {
+        return;
+    };
+    let ca = s.ca_cert.clone().unwrap();
+    let out = kiln(&s, &["runs", "--ca-cert", ca.to_str().unwrap()]).await;
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(text(&out).contains("no runs"), "{}", text(&out));
+    // Without the CA the certificate isn't trusted.
+    let out = kiln(&s, &["runs"]).await;
+    assert!(!out.status.success(), "{}", text(&out));
+    // Plain http to another machine is refused before anything is sent.
+    let out = tokio::task::spawn_blocking(|| {
+        Command::new(env!("CARGO_BIN_EXE_kiln"))
+            .args(["runs", "--server", "http://ci.example.invalid"])
+            .env("KILN_TOKEN", TEST_TOKEN)
+            .output()
+            .unwrap()
+    })
+    .await
+    .unwrap();
+    assert!(!out.status.success());
+    assert!(text(&out).contains("--insecure-http"), "{}", text(&out));
 }
