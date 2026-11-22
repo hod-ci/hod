@@ -615,3 +615,102 @@ async fn the_cli_reaches_an_https_server_with_its_ca() {
     assert!(!out.status.success());
     assert!(text(&out).contains("--insecure-http"), "{}", text(&out));
 }
+
+const TWO_JOBS: &str = r#"version: 0
+on: [push]
+jobs:
+  one:
+    image: alpine:3.22
+    steps: [{run: echo one}]
+  two:
+    image: alpine:3.22
+    steps: [{run: echo two}]
+"#;
+
+/// Starts `kiln runner --ephemeral` with `token`.
+fn ephemeral(s: &TestServer, name: &str, token: &str) -> Child {
+    let work = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("runner-{name}"));
+    let _ = std::fs::remove_dir_all(&work);
+    let mut c = Command::new(env!("CARGO_BIN_EXE_kiln"));
+    c.args([
+        "runner",
+        "--ephemeral",
+        "--server",
+        &s.url,
+        "--name",
+        name,
+        "--work-dir",
+    ])
+    .arg(&work)
+    .env("KILN_RUNNER_TOKEN", token)
+    .env("KILN_GIT_PROTOCOLS", "file")
+    .stdout(Stdio::null())
+    .stderr(Stdio::piped());
+    if std::env::var("KILN_DOCKER_NETWORK").is_err() {
+        c.env_remove("KILN_DOCKER_NETWORK");
+    }
+    c.spawn().unwrap()
+}
+
+/// Waits up to `limit` for `child` to exit.
+async fn exits(mut child: Child, limit: Duration) -> Output {
+    let deadline = Instant::now() + limit;
+    while child.try_wait().unwrap().is_none() {
+        if Instant::now() > deadline {
+            let _ = child.kill();
+            panic!("the runner didn't exit within {limit:?}");
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    child.wait_with_output().unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_ephemeral_runner_runs_one_job_and_exits() {
+    let Some((s, repo)) = setup("runner-ephemeral", TWO_JOBS).await else {
+        return;
+    };
+    // A one-time token, as an autoscaler would make for each runner.
+    let t: kiln_api::RunnerToken = reqwest::Client::new()
+        .post(format!("{}/api/v1/orgs/acme/runner-tokens", s.url))
+        .bearer_auth(TEST_TOKEN)
+        .json(&serde_json::json!({"one_time": true}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let token = t.token.unwrap();
+    let run = trigger(&s, &repo).await;
+    let out = exits(
+        ephemeral(&s, "ephemeral-1", &token),
+        Duration::from_secs(90),
+    )
+    .await;
+    assert!(out.status.success(), "{}", text(&out));
+
+    // One job ran; the other waits for another runner.
+    let run = get_run(&s, &run).await;
+    let ended: Vec<&str> = run
+        .jobs
+        .iter()
+        .filter(|j| j.status == JobStatus::Ended)
+        .map(|j| j.name.as_str())
+        .collect();
+    assert_eq!(ended.len(), 1, "{:#?}", run.jobs);
+    assert!(
+        run.jobs.iter().any(|j| j.status == JobStatus::Queued),
+        "{:#?}",
+        run.jobs
+    );
+
+    // The token was for one runner: a second one can't register with it.
+    let out = exits(
+        ephemeral(&s, "ephemeral-2", &token),
+        Duration::from_secs(30),
+    )
+    .await;
+    assert!(!out.status.success());
+    assert!(text(&out).contains("registration token"), "{}", text(&out));
+}

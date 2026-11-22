@@ -41,6 +41,8 @@ pub struct Runner {
     pub capabilities: Vec<String>,
     /// It is `draining`: it finishes its jobs but takes no new ones.
     pub draining: bool,
+    /// It takes one job, then is gone.
+    pub ephemeral: bool,
 }
 
 /// A registration token, without its secret.
@@ -647,7 +649,7 @@ impl Store {
                  AND r.org_id = t.org_id AND r.id = t.runner_id
                  AND r.status IN ('online', 'draining')
                RETURNING r.org_id, r.id, r.pool, r.name, r.labels, r.capabilities,
-                         r.status = 'draining' AS "draining!""#,
+                         r.status = 'draining' AS "draining!", r.ephemeral"#,
             hash
         )
         .fetch_optional(&self.pool)
@@ -662,9 +664,46 @@ impl Store {
                     labels: r.labels,
                     capabilities: r.capabilities,
                     draining: r.draining,
+                    ephemeral: r.ephemeral,
                 },
             )
         }))
+    }
+
+    /// Stops giving runner `id` new jobs: it finishes the ones it has.
+    pub async fn drain_runner(&self, org: OrgId, id: Uuid) -> Result<()> {
+        sqlx::query!(
+            "UPDATE runners SET status = 'draining' WHERE org_id = $1 AND id = $2 AND status = 'online'",
+            org.0,
+            id
+        )
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// Ephemeral runners whose job has ended are gone: their tokens stop
+    /// working and their keys are refused. Returns how many.
+    pub async fn retire_ephemeral_runners(&self) -> Result<u64> {
+        let mut tx = self.pool.begin().await?;
+        let gone = sqlx::query_scalar!(
+            r#"UPDATE runners r SET status = 'gone'
+               WHERE r.ephemeral AND r.status = 'draining'
+                 AND NOT EXISTS (SELECT 1 FROM jobs j
+                                 WHERE j.org_id = r.org_id AND j.runner_id = r.id
+                                   AND j.status IN ('assigned', 'running', 'canceling'))
+               RETURNING r.id"#
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        sqlx::query!(
+            "DELETE FROM runner_access_tokens WHERE runner_id = ANY($1)",
+            &gone
+        )
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(gone.len() as u64)
     }
 
     /// Up to `limit` queued jobs whose `runs-on` labels and capabilities are

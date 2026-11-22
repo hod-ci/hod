@@ -626,6 +626,63 @@ async fn job_tokens_speak_for_their_job_until_it_ends() {
 }
 
 #[tokio::test]
+async fn an_ephemeral_runner_takes_one_job_and_is_gone() {
+    let Some(f) = Fixture::new("runners-ephemeral").await else {
+        return;
+    };
+    let key = kiln_proto::identity::generate().unwrap();
+    let mut wants = info(&["gpu"], &["docker"]);
+    wants.slots = 2;
+    let reg = client(&f.s, None)
+        .register_runner(ir::RegisterRunnerRequest {
+            registration_token: TEST_RUNNER_TOKEN.into(),
+            public_key: key.verifying_key().to_bytes().to_vec(),
+            info: MessageField::some(wants),
+            ephemeral: true,
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .into_owned();
+    let r = Runner {
+        c: client(&f.s, Some(&reg.credential.token)),
+        id: reg.runner_id,
+        key,
+        audience: reg.audience,
+    };
+    // Two runs, each with a gpu job: one job only, even with two free slots.
+    f.trigger().await;
+    f.trigger().await;
+    let first = r.sync(&[], 2).await;
+    let got = assigned(&first);
+    assert_eq!(got.len(), 1, "{got:?}");
+    let a = &got[0];
+    let again = r.sync(&[(a.job_id.as_str(), a.lease_id.as_str())], 2).await;
+    assert!(
+        assigned(&again).is_empty(),
+        "an ephemeral runner gets one job"
+    );
+
+    r.complete(a, "success").await.unwrap();
+    // Gone: its access token and its key are refused.
+    let err =
+        r.c.sync(ir::SyncRequest {
+            runner_id: r.id.clone(),
+            ..Default::default()
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::Unauthenticated);
+    assert_eq!(
+        r.token(&f.s, r.assertion("j1"), &[])
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::Unauthenticated
+    );
+}
+
+#[tokio::test]
 async fn a_run_goes_through_a_runner_with_its_log() {
     let Some(f) = Fixture::new("runners-run").await else {
         return;

@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE runners r SET status = 'gone'\n               WHERE r.ephemeral AND r.status = 'draining'\n                 AND NOT EXISTS (SELECT 1 FROM jobs j\n                                 WHERE j.org_id = r.org_id AND j.runner_id = r.id\n                                   AND j.status IN ('assigned', 'running', 'canceling'))\n               RETURNING r.id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "runners",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "96c790274c3b725f8c6b2e9cb7398dfef7b0a614acd2043bbbff120d39ef3f79"
+}

@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE runners SET status = 'draining' WHERE org_id = $1 AND id = $2 AND status = 'online'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "f1de3ca46548c57c1013cedbf7900e3848b68e75049db9fd5f6bd8c6e23561dc"
+}

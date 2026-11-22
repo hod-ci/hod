@@ -59,6 +59,11 @@ pub(crate) struct RunnerArgs {
     /// Jobs to run at once
     #[arg(long, default_value_t = 1)]
     slots: u32,
+    /// Take one job, then exit: the server deregisters the runner when the
+    /// job ends. Its key stays in memory, and it registers every time, as
+    /// an autoscaler's runners do with one-time registration tokens
+    #[arg(long, conflicts_with = "state_dir")]
+    ephemeral: bool,
     /// Where jobs' checkouts and workspaces go [default: a kiln-runner
     /// directory in the system's temporary directory]
     #[arg(long, value_name = "DIR")]
@@ -286,24 +291,27 @@ async fn refresh(server: &str, identity: Identity, info: &ir::RunnerInfo) -> Res
 }
 
 /// Registers a new identity with the registration token, retrying while the
-/// server is unreachable, and saves it in `state_dir`.
+/// server is unreachable, and saves it in `state_dir` (`None`: an ephemeral
+/// runner, which keeps it in memory).
 async fn register(
     server: &str,
     token: Option<&str>,
-    state_dir: &std::path::Path,
+    state_dir: Option<&std::path::Path>,
     info: &ir::RunnerInfo,
 ) -> Result<Session> {
-    let token = token.ok_or_else(|| {
-        format!(
+    let token = token.ok_or_else(|| match state_dir {
+        Some(dir) => format!(
             "this runner has no identity on {server} (none in {}); set KILN_RUNNER_TOKEN to a registration token to register it",
-            state_dir.display()
-        )
+            dir.display()
+        ),
+        None => "an ephemeral runner registers every time: set KILN_RUNNER_TOKEN".to_string(),
     })?;
     let key = Identity::new_key()?;
     let req = ir::RegisterRunnerRequest {
         registration_token: token.into(),
         public_key: key.verifying_key().to_bytes().to_vec(),
         info: buffa::MessageField::some(info.clone()),
+        ephemeral: state_dir.is_none(),
         ..Default::default()
     };
     let anon = client(server, None)?;
@@ -313,7 +321,9 @@ async fn register(
             Ok(r) => {
                 let r = r.into_owned();
                 let identity = Identity::new(r.runner_id.clone(), r.audience.clone(), key);
-                identity.save(state_dir, server)?;
+                if let Some(dir) = state_dir {
+                    identity.save(dir, server)?;
+                }
                 return Session::new(identity, server, r.credential.as_option());
             }
             Err(e) if e.code == ErrorCode::Unauthenticated => {
@@ -333,10 +343,13 @@ async fn register(
 async fn connect(
     server: &str,
     token: Option<&str>,
-    state_dir: &std::path::Path,
+    state_dir: Option<&std::path::Path>,
     info: &ir::RunnerInfo,
 ) -> Result<Session> {
-    let Some(mut identity) = Identity::load(state_dir, server)? else {
+    let Some(dir) = state_dir else {
+        return register(server, token, None, info).await;
+    };
+    let Some(mut identity) = Identity::load(dir, server)? else {
         return register(server, token, state_dir, info).await;
     };
     let mut wait = Duration::from_secs(1);
@@ -348,7 +361,7 @@ async fn connect(
                     "kiln runner: {server} refused runner {}'s key (deregistered, or gone for too long); registering again",
                     id.runner_id
                 );
-                Identity::forget(state_dir);
+                Identity::forget(dir);
                 return register(server, token, state_dir, info).await;
             }
             Refreshed::Failed(id, e) => {
@@ -371,12 +384,13 @@ async fn supervise(args: RunnerArgs, server: String, token: Option<String>) -> R
         .clone()
         .unwrap_or_else(|| std::env::temp_dir().join("kiln-runner"));
     std::fs::create_dir_all(&work_dir).map_err(|e| format!("{}: {e}", work_dir.display()))?;
-    let state_dir = match &args.state_dir {
-        Some(d) => d.clone(),
-        None => identity::default_state_dir()?,
+    let state_dir = match (&args.state_dir, args.ephemeral) {
+        (_, true) => None,
+        (Some(d), false) => Some(d.clone()),
+        (None, false) => Some(identity::default_state_dir()?),
     };
     let info = runner_info(&args, &labels);
-    let session = connect(&server, token.as_deref(), &state_dir, &info).await?;
+    let session = connect(&server, token.as_deref(), state_dir.as_deref(), &info).await?;
     let mut runner_id = session.identity.runner_id.clone();
     let mut refresh_at = session.refresh_at;
     let mut identity = Some(session.identity);
@@ -435,6 +449,8 @@ async fn supervise(args: RunnerArgs, server: String, token: Option<String>) -> R
     let mut sigint = signal(SignalKind::interrupt())?;
     let mut sigterm = signal(SignalKind::terminate())?;
     let mut stops = 0;
+    // An ephemeral runner exits once its one job is done.
+    let mut took_one = false;
     let mut backoff = Duration::from_secs(1);
     let mut watchdog = tokio::time::interval(Duration::from_millis(500));
 
@@ -442,10 +458,10 @@ async fn supervise(args: RunnerArgs, server: String, token: Option<String>) -> R
         while let Ok((job, lease)) = done_rx.try_recv() {
             ended(&mut jobs, &job, &lease);
         }
-        if stops > 0 && jobs.is_empty() {
+        if (stops > 0 || took_one) && jobs.is_empty() {
             break;
         }
-        let free = if stops > 0 {
+        let free = if stops > 0 || took_one {
             0
         } else {
             args.slots
@@ -468,7 +484,15 @@ async fn supervise(args: RunnerArgs, server: String, token: Option<String>) -> R
             let id = identity
                 .take()
                 .expect("the identity is back after each refresh");
-            let (id, at) = renew(&server, id, &info, &shared, token.as_deref(), &state_dir).await?;
+            let (id, at) = renew(
+                &server,
+                id,
+                &info,
+                &shared,
+                token.as_deref(),
+                state_dir.as_deref(),
+            )
+            .await?;
             if id.runner_id != runner_id {
                 runner_id = id.runner_id.clone();
             }
@@ -513,6 +537,7 @@ async fn supervise(args: RunnerArgs, server: String, token: Option<String>) -> R
                     match action.action {
                         Some(runner_action::Action::RunJob(a)) => {
                             let a = *a;
+                            took_one = args.ephemeral;
                             let (control, rx) = watch::channel(Control::Run);
                             let grace = task::grace(&a);
                             jobs.insert(
@@ -624,7 +649,7 @@ async fn renew(
     info: &ir::RunnerInfo,
     shared: &Shared,
     token: Option<&str>,
-    state_dir: &std::path::Path,
+    state_dir: Option<&std::path::Path>,
 ) -> Result<(Identity, Instant)> {
     let session = match refresh(server, identity, info).await? {
         Refreshed::Ok(s) => *s,
@@ -633,7 +658,9 @@ async fn renew(
                 "kiln runner: {server} refused runner {}'s key; registering again (its running jobs will be retried)",
                 id.runner_id
             );
-            Identity::forget(state_dir);
+            if let Some(dir) = state_dir {
+                Identity::forget(dir);
+            }
             register(server, token, state_dir, info).await?
         }
         Refreshed::Failed(id, e) => {

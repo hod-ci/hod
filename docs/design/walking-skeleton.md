@@ -152,7 +152,7 @@ Planned 2026-11-22 after researching GitHub, GitLab, Buildkite, Forgejo, CircleC
   - [x] `kiln` and `kiln runner` refuse plain `http://` to hosts other than localhost, unless given `--insecure-http`, so tokens never cross the network in the clear;
   - [x] a custom CA on the clients (`--ca-cert`), as well as the system trust store, and for git;
   - [x] built-in TLS on the server with rustls (`KILN_TLS_CERT`, `KILN_TLS_KEY`, reloaded on SIGHUP), so the Compose setup needs no reverse proxy; one behind a proxy still works. No ACME: most CI servers aren't public.
-- [ ] Ephemeral runners (`--ephemeral`): one job, key in memory, refused afterwards.
+- [x] Ephemeral runners (`--ephemeral`): one job, key in memory, refused afterwards. Binding a one-time token to one specific job waits for an autoscaler.
 - [ ] Fault tests:
   - [ ] cut the runner's network: the runner fences itself before the server requeues, and the two copies don't overlap;
   - [ ] restart the server mid-run: no state is lost, except the logs of jobs that were running (phase 8 makes those durable);

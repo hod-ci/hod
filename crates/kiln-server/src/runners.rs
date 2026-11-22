@@ -475,10 +475,20 @@ impl Runners {
                 break;
             };
             tracing::info!(%job, runner = %runner.id, attempt = lease.attempt, "job assigned");
+            // An ephemeral runner takes this one job and no other.
+            if runner.ephemeral {
+                app.store
+                    .drain_runner(org, runner.id)
+                    .await
+                    .map_err(internal)?;
+            }
             match self.assignment(org, job, lease).await {
                 Ok(a) => {
                     actions.push(action(runner_action::Action::RunJob(Box::new(a))));
                     n += 1;
+                    if runner.ephemeral {
+                        break;
+                    }
                 }
                 Err(e) => {
                     tracing::error!(%job, error = %e, "building the job's assignment");
@@ -899,6 +909,11 @@ impl RunnerService for Runners {
             Completed::Done => {
                 tracing::info!(%job, runner = %holder, result = %end.result,
                     code = ?end.code, "job completed");
+                // An ephemeral runner is done with its one job: gone now,
+                // not at the next sweep.
+                if let Err(e) = app.store.retire_ephemeral_runners().await {
+                    tracing::warn!(error = %e, "retiring ephemeral runners");
+                }
                 Response::ok(ir::CompleteJobResponse::default())
             }
             Completed::Again => Response::ok(ir::CompleteJobResponse::default()),
@@ -1073,6 +1088,11 @@ async fn sweep(app: &App) -> Result<(), crate::Error> {
     }
     if let Err(e) = app.store.delete_old_kiln_pushes().await {
         tracing::warn!(error = %e, "forgetting old pushes by Kiln");
+    }
+    match app.store.retire_ephemeral_runners().await {
+        Ok(0) => {}
+        Ok(n) => tracing::info!(runners = n, "ephemeral runners whose job ended are gone"),
+        Err(e) => tracing::warn!(error = %e, "retiring ephemeral runners"),
     }
     match app.store.mark_gone_runners(app.runner.runner_gone).await {
         Ok(0) => {}
