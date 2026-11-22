@@ -108,7 +108,8 @@ pub struct TestServer {
     /// The server's state.
     pub app: std::sync::Arc<crate::App>,
     blobs: PathBuf,
-    _shutdown: tokio::sync::oneshot::Sender<()>,
+    config: crate::Config,
+    task: tokio::task::JoinHandle<std::io::Result<()>>,
 }
 
 /// The admin token of a [`TestServer`].
@@ -134,6 +135,18 @@ impl TestServer {
             lease_check: Duration::from_millis(200),
             cancel_grace: Duration::from_secs(2),
             ..Default::default()
+        }
+    }
+
+    /// Timings for tests with real `kiln runner` processes: as
+    /// [`TestServer::settings`], with 10 s leases. A real runner fences a
+    /// job it can't renew within two thirds of its lease, and on a loaded
+    /// machine (a full parallel test run, or Kiln's own pipeline) 3 s
+    /// leases left too little room: jobs were fenced and retried.
+    pub fn e2e_settings() -> crate::runners::RunnerSettings {
+        crate::runners::RunnerSettings {
+            lease_ttl: std::time::Duration::from_secs(10),
+            ..Self::settings()
         }
     }
 
@@ -182,22 +195,118 @@ impl TestServer {
             app.forge = Some(forge);
         }
         let app = std::sync::Arc::new(app);
-        let (tx, rx) = tokio::sync::oneshot::channel::<()>();
-        tokio::spawn(crate::serve(app.clone(), listener, async {
-            let _ = rx.await;
-        }));
+        let task = tokio::spawn(crate::serve(app.clone(), listener, std::future::pending()));
         Some(TestServer {
             url: format!("{scheme}://{addr}"),
             ca_cert: certs.map(|c| c.0),
             app,
             blobs,
-            _shutdown: tx,
+            config,
+            task,
         })
+    }
+
+    /// Kills the server, as a crash would, and starts a new one on the same
+    /// address, database and blob storage. What only the old one held in
+    /// memory (running jobs' logs, waiting long polls) is gone.
+    pub async fn restart(&mut self) {
+        self.task.abort();
+        let _ = (&mut self.task).await;
+        let old = self.app.clone();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let listener = loop {
+            match tokio::net::TcpListener::bind(self.config.listen).await {
+                Ok(l) => break l,
+                Err(e) if std::time::Instant::now() < deadline => {
+                    let _ = e;
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                }
+                Err(e) => panic!("binding {} again: {e}", self.config.listen),
+            }
+        };
+        let mut app = crate::App::new(old.store.clone(), &self.config)
+            .await
+            .unwrap();
+        app.runner = old.runner.clone();
+        app.forge_settings = old.forge_settings.clone();
+        app.cache = old.cache.clone();
+        app.forge = old.forge.clone();
+        self.app = std::sync::Arc::new(app);
+        self.task = tokio::spawn(crate::serve(
+            self.app.clone(),
+            listener,
+            std::future::pending(),
+        ));
+    }
+}
+
+/// A TCP proxy in front of a server, whose connection can be cut, as a
+/// network failure would: [`TcpProxy::cut`] drops every connection and
+/// refuses new ones until [`TcpProxy::restore`].
+pub struct TcpProxy {
+    /// Its URL: the server's, with the proxy's address.
+    pub url: String,
+    cut: Arc<std::sync::atomic::AtomicBool>,
+    conns: Arc<Mutex<Vec<tokio::task::AbortHandle>>>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl TcpProxy {
+    /// A proxy to `server_url`, an `http://` or `https://` URL on
+    /// 127.0.0.1.
+    pub async fn start(server_url: &str) -> TcpProxy {
+        let (scheme, target) = server_url.split_once("://").unwrap();
+        let target: std::net::SocketAddr = target.trim_end_matches('/').parse().unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let cut = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let conns: Arc<Mutex<Vec<tokio::task::AbortHandle>>> = Arc::default();
+        let (c, cs) = (cut.clone(), conns.clone());
+        let task = tokio::spawn(async move {
+            while let Ok((mut down, _)) = listener.accept().await {
+                if c.load(std::sync::atomic::Ordering::SeqCst) {
+                    continue; // dropped: the connection is reset
+                }
+                let conn = tokio::spawn(async move {
+                    if let Ok(mut up) = tokio::net::TcpStream::connect(target).await {
+                        let _ = tokio::io::copy_bidirectional(&mut down, &mut up).await;
+                    }
+                });
+                cs.lock().unwrap().push(conn.abort_handle());
+            }
+        });
+        TcpProxy {
+            url: format!("{scheme}://{addr}"),
+            cut,
+            conns,
+            task,
+        }
+    }
+
+    /// Drops every connection and refuses new ones.
+    pub fn cut(&self) {
+        self.cut.store(true, std::sync::atomic::Ordering::SeqCst);
+        for c in self.conns.lock().unwrap().drain(..) {
+            c.abort();
+        }
+    }
+
+    /// Lets connections through again.
+    pub fn restore(&self) {
+        self.cut.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+impl Drop for TcpProxy {
+    fn drop(&mut self) {
+        self.cut();
+        self.task.abort();
     }
 }
 
 impl Drop for TestServer {
     fn drop(&mut self) {
+        self.task.abort();
         let _ = std::fs::remove_dir_all(&self.blobs);
     }
 }

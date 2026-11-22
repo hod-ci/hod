@@ -683,6 +683,75 @@ async fn an_ephemeral_runner_takes_one_job_and_is_gone() {
 }
 
 #[tokio::test]
+async fn duplicate_and_late_calls_are_harmless() {
+    let Some(f) = Fixture::new("runners-duplicates").await else {
+        return;
+    };
+    let run = f.trigger().await;
+    let r = Runner::register(&f.s, &["linux"]).await;
+    let a = r.take().await;
+
+    // A batch sent twice (its reply was lost) is stored once; a batch
+    // overlapping the last one adds only what's new.
+    let first = vec![log(1, 0, 0, "a\n")];
+    r.push(&a, first.clone()).await.unwrap();
+    r.push(&a, first).await.unwrap();
+    r.push(&a, vec![log(1, 0, 0, "a\n"), log(2, 0, 2, "b\n")])
+        .await
+        .unwrap();
+    // Completing twice with the same result is fine; another result isn't.
+    r.complete(&a, "success").await.unwrap();
+    r.complete(&a, "success").await.unwrap();
+    let err = r.complete(&a, "failure").await.unwrap_err();
+    assert_eq!(err.code, ErrorCode::FailedPrecondition);
+    // Events after the job ended are refused, and change nothing.
+    let err = r.push(&a, vec![log(3, 0, 4, "late\n")]).await.unwrap_err();
+    assert_eq!(err.code, ErrorCode::FailedPrecondition);
+    let (text, _, done) = f.log(&run, "build", 0).await;
+    assert_eq!((text.as_str(), done), ("a\nb\n", true));
+
+    // A runner that goes quiet loses its job to another; its late calls,
+    // with the old lease or its job token, are refused.
+    let quiet = r.take().await;
+    assert_eq!(quiet.job_name, "test");
+    let other = Runner::register(&f.s, &["linux"]).await;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let taken = loop {
+        if let Some(a) = assigned(&other.sync(&[], 1).await).into_iter().next() {
+            break a;
+        }
+        assert!(Instant::now() < deadline, "the lease never expired");
+    };
+    assert_eq!(
+        (taken.job_id.as_str(), taken.attempt),
+        (quiet.job_id.as_str(), 2)
+    );
+    for e in [
+        r.push(&quiet, vec![log(1, 0, 0, "x\n")]).await.unwrap_err(),
+        r.complete(&quiet, "success").await.unwrap_err(),
+    ] {
+        assert_eq!(e.code, ErrorCode::FailedPrecondition, "{e}");
+    }
+    let old_token = Runner {
+        c: client(&f.s, Some(&quiet.job_token)),
+        id: r.id.clone(),
+        key: r.key.clone(),
+        audience: r.audience.clone(),
+    };
+    assert_eq!(
+        old_token
+            .complete(&quiet, "success")
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::Unauthenticated
+    );
+    other.complete(&taken, "success").await.unwrap();
+    let run = f.run(&run).await;
+    assert_eq!(result(&run, "test"), Some((JobResult::Success, None)));
+}
+
+#[tokio::test]
 async fn a_run_goes_through_a_runner_with_its_log() {
     let Some(f) = Fixture::new("runners-run").await else {
         return;

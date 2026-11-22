@@ -63,12 +63,14 @@ impl Runner {
             .arg("--state-dir")
             .arg(&state)
             .args(["--git-protocols", "http,https", "--slots", "2"])
+            // Job containers on the host's network, like the test Forgejo:
+            // a step that pushes reaches the server at 127.0.0.1. On a
+            // bridge network that is the container itself (as in Kiln's
+            // own pipeline, under its job's Docker daemon).
+            .args(["--network", "host"])
             .env("KILN_RUNNER_TOKEN", TEST_RUNNER_TOKEN)
             .stdout(Stdio::null())
             .stderr(Stdio::inherit());
-        if std::env::var("KILN_DOCKER_NETWORK").is_err() {
-            c.env_remove("KILN_DOCKER_NETWORK");
-        }
         if let Some(ca) = &s.ca_cert {
             c.arg("--ca-cert").arg(ca);
         }
@@ -167,9 +169,14 @@ impl E2e {
 
     /// Waits until Forgejo shows these states for these contexts on `sha`.
     async fn statuses(&self, sha: &str, want: &[(&str, &str)]) {
+        self.statuses_of("kiln/app", sha, want).await
+    }
+
+    /// Waits until Forgejo shows these states on `sha` of `repo`.
+    async fn statuses_of(&self, repo: &str, sha: &str, want: &[(&str, &str)]) {
         let deadline = Instant::now() + Duration::from_secs(60);
         loop {
-            let got = self.forgejo.statuses("kiln/app", sha).await;
+            let got = self.forgejo.statuses(repo, sha).await;
             let state = |ctx: &str| {
                 got.iter()
                     .find(|(c, _, _)| c == ctx)
@@ -225,6 +232,7 @@ async fn forgejo_pushes_and_pull_requests_run_and_report_statuses() {
     let Some(s) = TestServer::start_opts(TestOptions {
         git_protocols: "http".into(),
         forgejo: Some((forgejo.url.clone(), forgejo.token.clone(), SECRET.into())),
+        runner: TestServer::e2e_settings(),
         ..Default::default()
     })
     .await
@@ -474,6 +482,7 @@ async fn a_private_repository_is_cloned_through_the_server() {
     let Some(s) = TestServer::start_opts(TestOptions {
         git_protocols: "http".into(),
         forgejo: Some((forgejo.url.clone(), forgejo.token.clone(), SECRET.into())),
+        runner: TestServer::e2e_settings(),
         tls: true,
         ..Default::default()
     })
@@ -537,6 +546,11 @@ async fn a_private_repository_is_cloned_through_the_server() {
             .unwrap();
         panic!("the run failed: {run:#?}\n{log}");
     }
+
+    // The commit got its status.
+    let head = e.repo.git(&["rev-parse", "HEAD"]);
+    e.statuses_of("kiln/secret", &head, &[("kiln/build (push)", "success")])
+        .await;
 
     // The tag is on the forge; the refused pushes left nothing.
     let tags = e

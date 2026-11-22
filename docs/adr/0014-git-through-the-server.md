@@ -40,3 +40,4 @@ For pushes, GitHub gives `GITHUB_TOKEN` `contents: write` per job. The token is 
 - The server's forge credential needs read access to every repository Kiln builds, and write access where pipelines push. Branch protection on the forge still applies to Kiln's pushes.
 - A release flow that wants a tag to start its own run must start that run explicitly. Running the release jobs in the same run is the simpler design.
 - Jobs on runners behind TLS-intercepting proxies need the custom CA for git as well (`GIT_SSL_CAINFO`).
+- A step that pushes talks to the server's public URL from inside its job container, so that URL must be reachable from there. `localhost` isn't, on a bridge network: the checkout works (the runner does it), but the push fails.

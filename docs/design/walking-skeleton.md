@@ -153,13 +153,27 @@ Planned 2026-11-22 after researching GitHub, GitLab, Buildkite, Forgejo, CircleC
   - [x] a custom CA on the clients (`--ca-cert`), as well as the system trust store, and for git;
   - [x] built-in TLS on the server with rustls (`KILN_TLS_CERT`, `KILN_TLS_KEY`, reloaded on SIGHUP), so the Compose setup needs no reverse proxy; one behind a proxy still works. No ACME: most CI servers aren't public.
 - [x] Ephemeral runners (`--ephemeral`): one job, key in memory, refused afterwards. Binding a one-time token to one specific job waits for an autoscaler.
-- [ ] Fault tests:
-  - [ ] cut the runner's network: the runner fences itself before the server requeues, and the two copies don't overlap;
-  - [ ] restart the server mid-run: no state is lost, except the logs of jobs that were running (phase 8 makes those durable);
-  - [ ] duplicate and late `CompleteJob` and `PushJobEvents` calls; job tokens after their job ends; replayed assertions; pushes outside a grant.
-- [ ] End-to-end suite run by Kiln's own pipeline: push to a private repository on a throwaway Forgejo, the real runner clones it over TLS, a step pushes a tag back, the commit gets its status, and the tag starts no run.
+- [x] Fault tests:
+  - [x] cut the runner's network: the runner fences itself before the server requeues, and the two copies don't overlap (`testing::TcpProxy`);
+  - [x] restart the server mid-run: no state is lost, except the logs of jobs that were running (phase 8 makes those durable) (`TestServer::restart`);
+  - [x] duplicate and late `CompleteJob` and `PushJobEvents` calls; job tokens after their job ends; replayed assertions; pushes outside a grant.
+- [x] End-to-end suite run by Kiln's own pipeline: push to a private repository on a throwaway Forgejo, the real runner clones it over TLS, a step pushes a tag back, the commit gets its status, and the tag starts no run.
 
 Moved out: `NOTIFY` wake-ups per pool wait for pools declared in the org config repo; until then there is one channel per org.
+
+Decisions made along the way:
+- **No `jsonwebtoken`.** With its pure-Rust backend it pulls in the `rsa` crate, which has an unfixed advisory, just for EdDSA. `kiln_proto::identity` is a small compact-JWS implementation on `ed25519-dalek` that accepts exactly one header (`EdDSA`) and verifies with `verify_strict`.
+- **The audience is the server's public URL, returned at registration,** so a runner never has to guess it from the URL it was given.
+- **A restarted runner sends what it is** (`RunnerInfo`: labels, slots, version) with every `GetAccessToken`, so changing a runner's labels needs no new registration.
+- **The loop guard matches pushes, not accounts.** The plan said to ignore pushes by the forge token's user; but in a dev setup (and in the tests) that user also pushes by hand. The proxy records each ref and commit it forwards instead, and only that push event is ignored.
+- **`.git` stays read-only in jobs** (execution.md), so a granted step pushes a commit to a new ref (`git push origin HEAD:refs/tags/v1.2.0`). Annotated tags made in the job need a writable `.git`.
+- **Push tokens stay off command lines.** Docker got step variables as `--env K=V`, which `ps` shows; values that carry tokens now go as `--env NAME` with the value in the CLI's environment (`StepSpec.secret_env`).
+- **Steps that push trust the server's CA too:** the runner's `--ca-cert` is copied into the job container and scoped to the proxy's URL.
+- **The Compose runner sets `KILN_INSECURE_HTTP`** on Compose's own network; runners elsewhere use https.
+- **Tests with real runners use 10 s leases** (`TestServer::e2e_settings`). With 3 s, a runner fenced jobs on a loaded machine, before phase 7 as after (measured against the pre-phase-7 code), and Kiln's own pipeline, which runs every test in one `cargo test` process, failed on it. Protocol tests with a fake runner keep 3 s.
+- **Steps that push must reach the server's public URL from their container.** In Kiln's own pipeline the e2e runner's job containers were on a bridge network, where `127.0.0.1` isn't the server: the checkout worked, the push didn't. The Forgejo e2e runners use the host network, like the test Forgejo.
+
+**Done when:** every item above is checked. Done 2026-11-22: `just test` (240 tests) and `kiln run --network host` on Kiln's own pipeline pass.
 
 ## Phase 8: The real log hub (can move into milestone 2)
 - [ ] Logs survive a server restart: chunks are flushed to blob storage as segments while the job runs, not only at the end.

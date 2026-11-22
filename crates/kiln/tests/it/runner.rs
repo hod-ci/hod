@@ -71,6 +71,18 @@ impl Runner {
     }
 
     fn start_with(s: &TestServer, name: &str, args: &[&str]) -> Runner {
+        Runner::start_full(s, &s.url, name, args, None)
+    }
+
+    /// A runner of `s` that reaches it at `url` (through a proxy, say),
+    /// writing its stderr to `log` if given.
+    fn start_full(
+        s: &TestServer,
+        url: &str,
+        name: &str,
+        args: &[&str],
+        log: Option<&std::path::Path>,
+    ) -> Runner {
         let work = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("runner-{name}"));
         let _ = std::fs::remove_dir_all(&work);
         // Not under the work dir: jobs leave root-owned files there, which
@@ -78,7 +90,7 @@ impl Runner {
         let state = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("runner-{name}-state"));
         let _ = std::fs::remove_dir_all(&state);
         let mut c = Command::new(env!("CARGO_BIN_EXE_kiln"));
-        c.args(["runner", "--server", &s.url, "--name", name, "--work-dir"])
+        c.args(["runner", "--server", url, "--name", name, "--work-dir"])
             .arg(&work)
             .arg("--state-dir")
             .arg(&state)
@@ -86,7 +98,10 @@ impl Runner {
             .env("KILN_RUNNER_TOKEN", TEST_RUNNER_TOKEN)
             .env("KILN_GIT_PROTOCOLS", "file")
             .stdout(Stdio::null())
-            .stderr(Stdio::inherit());
+            .stderr(match log {
+                Some(p) => Stdio::from(std::fs::File::create(p).unwrap()),
+                None => Stdio::inherit(),
+            });
         if std::env::var("KILN_DOCKER_NETWORK").is_err() {
             c.env_remove("KILN_DOCKER_NETWORK");
         }
@@ -142,7 +157,7 @@ async fn setup(name: &str, pipeline: &str) -> Option<(TestServer, GitRepo)> {
     if !Docker::available_for_tests() {
         return None;
     }
-    let s = TestServer::start().await?;
+    let s = TestServer::start_with(TestServer::e2e_settings()).await?;
     let repo = GitRepo::new(name, &[(".kiln/pipeline.yaml", pipeline)]);
     Some((s, repo))
 }
@@ -304,7 +319,7 @@ async fn a_killed_runners_job_is_requeued_and_finished_elsewhere() {
 
     first.kill();
     let _second = Runner::start(&s, "e2e-kill-2");
-    // The lease (3 s in tests) expires, the job is queued again, and the
+    // The lease (10 s in these tests) expires, the job is queued again, and the
     // second runner runs it from the start.
     let done = wait_for(&s, &run, Duration::from_secs(60), ended).await;
     assert_eq!(done.result, Some(RunResult::Success));
@@ -589,6 +604,7 @@ async fn a_branch_run_restores_the_default_branchs_dependency_cache() {
 async fn the_cli_reaches_an_https_server_with_its_ca() {
     let Some(s) = TestServer::start_opts(kiln_server::testing::TestOptions {
         tls: true,
+        runner: TestServer::e2e_settings(),
         ..Default::default()
     })
     .await
@@ -713,4 +729,109 @@ async fn an_ephemeral_runner_runs_one_job_and_exits() {
     .await;
     assert!(!out.status.success());
     assert!(text(&out).contains("registration token"), "{}", text(&out));
+}
+
+/// Waits until `log` contains `line`; returns when it was first seen.
+async fn logged(log: &std::path::Path, line: &str, limit: Duration) -> time::OffsetDateTime {
+    let deadline = Instant::now() + limit;
+    loop {
+        let text = std::fs::read_to_string(log).unwrap_or_default();
+        if text.contains(line) {
+            return time::OffsetDateTime::now_utc();
+        }
+        assert!(
+            Instant::now() < deadline,
+            "no {line:?} in the runner's log:\n{text}"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_runner_cut_off_stops_its_job_before_it_runs_elsewhere() {
+    // Longer than the fence takes (two thirds of the 10 s lease).
+    const LONG: &str = r#"version: 0
+on: [push]
+jobs:
+  slow:
+    image: alpine:3.22
+    steps:
+      - run: echo started && sleep 30 && echo finished
+"#;
+    let Some((s, repo)) = setup("e2e-cut", LONG).await else {
+        return;
+    };
+    let proxy = kiln_server::testing::TcpProxy::start(&s.url).await;
+    let log = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("runner-e2e-cut-1.log");
+    let _first = Runner::start_full(&s, &proxy.url, "e2e-cut-1", &[], Some(&log));
+    let run = trigger(&s, &repo).await;
+    wait_for(&s, &run, Duration::from_secs(60), |r| {
+        job(r, "slow").status == JobStatus::Running
+    })
+    .await;
+
+    // The runner can't reach the server: it fences its job, which never
+    // completes, before the lease runs out on the server.
+    proxy.cut();
+    let fenced = logged(
+        &log,
+        "stopped slow (attempt 1) without completing it",
+        Duration::from_secs(30),
+    )
+    .await;
+    let _second = Runner::start(&s, "e2e-cut-2");
+    let done = wait_for(&s, &run, Duration::from_secs(120), ended).await;
+    assert_eq!(done.result, Some(RunResult::Success));
+    let slow = get_job(&s, &run, "slow").await;
+    let results: Vec<_> = slow
+        .attempts
+        .iter()
+        .map(|a| (a.result, a.reason_code))
+        .collect();
+    assert_eq!(
+        results,
+        [
+            (Some(JobResult::Error), Some(ReasonCode::RunnerLost)),
+            (Some(JobResult::Success), None)
+        ]
+    );
+    // The two copies never ran at once: the second started after the first
+    // had stopped.
+    let second_start = slow.attempts[1].started_at.unwrap();
+    assert!(
+        second_start > fenced,
+        "attempt 2 started at {second_start}, attempt 1 stopped at {fenced}"
+    );
+
+    // Back on the network, the first runner doesn't complete its old
+    // attempt: the job keeps the second attempt's result.
+    proxy.restore();
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let slow = get_job(&s, &run, "slow").await;
+    assert_eq!((slow.attempt, slow.result), (2, Some(JobResult::Success)));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_restart_mid_run_loses_no_state() {
+    let Some((mut s, repo)) = setup("e2e-restart", SLOW).await else {
+        return;
+    };
+    let _runner = Runner::start(&s, "e2e-restart");
+    let run = trigger(&s, &repo).await;
+    wait_for(&s, &run, Duration::from_secs(60), |r| {
+        job(r, "slow").status == JobStatus::Running
+    })
+    .await;
+
+    // The server dies and comes back within the lease: the runner keeps
+    // its job, and the run finishes as if nothing happened.
+    s.restart().await;
+    let done = wait_for(&s, &run, Duration::from_secs(60), ended).await;
+    assert_eq!(done.result, Some(RunResult::Success), "{done:#?}");
+    let slow = get_job(&s, &run, "slow").await;
+    assert_eq!(slow.attempt, 1, "the job wasn't run again: {slow:#?}");
+    // The log after the restart is there; what the old server held in
+    // memory may not be (phase 8 makes logs durable).
+    let out = kiln(&s, &["logs", &format!("{}#{}", run.project, run.number)]).await;
+    assert!(text(&out).contains("finished"), "{}", text(&out));
 }
