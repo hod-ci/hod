@@ -644,6 +644,11 @@ impl JobEnv for Container {
             std::fs::create_dir_all(parent)
                 .map_err(|e| Error(format!("{}: {e}", parent.display())))?;
         }
+        // Some caches are read-only (Go's module cache): docker cp couldn't
+        // fill the directories it creates here, nor could they be removed.
+        self.docker.output(&[
+            "exec", "--user", "0", &self.name, "chmod", "-R", "u+w", from,
+        ])?;
         self.docker.output(&[
             "cp",
             "--quiet",

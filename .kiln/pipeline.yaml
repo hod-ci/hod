@@ -16,6 +16,7 @@ vars:
 jobs:
   protos:
     image: golang:1.27
+    cache: [go]
     steps:
       - name: buf lint
         run: go -C tools tool buf lint ..
@@ -37,6 +38,7 @@ jobs:
 
   celcheck:
     image: golang:1.27
+    cache: [go]
     steps:
       - name: build CEL checker module
         run: GOOS=wasip1 GOARCH=wasm go build -C celcheck -buildmode=c-shared -trimpath -ldflags="-s -w" -o ../target/celcheck.wasm .
@@ -49,6 +51,7 @@ jobs:
   lint:
     needs: [celcheck]
     image: rust:1.99
+    cache: [rust]
     env:
       KILN_CELCHECK_WASM: target/celcheck.wasm
     steps:
@@ -57,11 +60,14 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
 
   # Docker and Postgres tests start containers: the job gets its own Docker
-  # daemon, and the tests fail instead of skipping without one.
+  # daemon, and the tests fail instead of skipping without one. The step is
+  # skipped when nothing the tests read changed: a commit that only touches
+  # docs doesn't run them again.
   test:
     needs: [celcheck]
     image: rust:1.99
     docker: true
+    cache: [rust]
     env:
       KILN_CELCHECK_WASM: target/celcheck.wasm
       KILN_REQUIRE_DOCKER: "1"
@@ -69,11 +75,23 @@ jobs:
     steps:
       - run: cargo test --workspace
         cache:
-          inputs: [Cargo.lock, "**/*.rs", target/celcheck.wasm]
+          inputs:
+            - Cargo.toml
+            - Cargo.lock
+            - crates/
+            - proto/
+            - api/
+            - .sqlx/
+            - .kiln/
+            - .cargo/
+            - buf.yaml
+            - buf.gen.yaml
+            - target/celcheck.wasm
 
   build:
     needs: [protos, celcheck, lint, test]
     image: rust:1.99
+    cache: [rust]
     env:
       KILN_VERSION: ${{ vars.version }}
       KILN_CELCHECK_WASM: target/celcheck.wasm

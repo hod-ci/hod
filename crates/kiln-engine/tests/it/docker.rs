@@ -282,6 +282,8 @@ jobs:
           mkdir -p /opt/xc vendor
           echo "run-$(cat lock.txt)" >> /opt/xc/f
           echo w > vendor/f
+          # Read-only, as Go leaves its module cache.
+          chmod -R a-w /opt/xc
 "#
     );
     let has = |logs: &[String], s: &str| logs.iter().any(|l| l.contains(s));

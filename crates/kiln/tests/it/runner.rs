@@ -434,10 +434,26 @@ jobs:
       - run: cat out/a.txt
 "#;
 
-/// How the first step of `name`'s latest attempt ended.
-async fn first_step(s: &TestServer, run: &Run, name: &str) -> Option<kiln_api::StepOutcome> {
+/// How the first step of `name` ended in each attempt. Under load a lease
+/// can run out and the job run again, and the retry hits the entry its
+/// first attempt stored.
+async fn first_steps(s: &TestServer, run: &Run, name: &str) -> Vec<kiln_api::StepOutcome> {
     let j = get_job(s, run, name).await;
-    j.attempts.last()?.steps.first()?.outcome
+    j.attempts
+        .iter()
+        .filter_map(|a| a.steps.first()?.outcome)
+        .collect()
+}
+
+/// The step ran (in its first attempt).
+async fn ran(s: &TestServer, run: &Run, name: &str) -> bool {
+    first_steps(s, run, name).await.first() == Some(&kiln_api::StepOutcome::Success)
+}
+
+/// The cache skipped the step in every attempt.
+async fn cached(s: &TestServer, run: &Run, name: &str) -> bool {
+    let o = first_steps(s, run, name).await;
+    !o.is_empty() && o.iter().all(|o| *o == kiln_api::StepOutcome::Cached)
 }
 
 async fn cache_entries(s: &TestServer) -> i64 {
@@ -449,7 +465,6 @@ async fn cache_entries(s: &TestServer) -> i64 {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_step_cached_on_the_server_is_skipped_by_the_next_run() {
-    use kiln_api::StepOutcome::{Cached, Success};
     let Some((s, repo)) = setup("e2e-cache", CACHED).await else {
         return;
     };
@@ -460,7 +475,7 @@ async fn a_step_cached_on_the_server_is_skipped_by_the_next_run() {
     let first = trigger(&s, &repo).await;
     let first = wait_for(&s, &first, limit, ended).await;
     assert_eq!(first.result, Some(RunResult::Success));
-    assert_eq!(first_step(&s, &first, "make").await, Some(Success));
+    assert!(ran(&s, &first, "make").await);
 
     // A commit that doesn't touch the inputs: skipped, and its outputs
     // still reach the job that needs them.
@@ -468,7 +483,7 @@ async fn a_step_cached_on_the_server_is_skipped_by_the_next_run() {
     let second = trigger(&s, &repo).await;
     let second = wait_for(&s, &second, limit, ended).await;
     assert_eq!(second.result, Some(RunResult::Success));
-    assert_eq!(first_step(&s, &second, "make").await, Some(Cached));
+    assert!(cached(&s, &second, "make").await);
     let name = format!("{}#{}", second.project, second.number);
     let log = text(&kiln(&s, &["logs", &name, "--job", "use"]).await);
     assert!(log.contains("version 1"), "{log}");
@@ -477,13 +492,12 @@ async fn a_step_cached_on_the_server_is_skipped_by_the_next_run() {
     repo.commit(&[("src.txt", "version 2\n")]);
     let third = trigger(&s, &repo).await;
     let third = wait_for(&s, &third, limit, ended).await;
-    assert_eq!(first_step(&s, &third, "make").await, Some(Success));
+    assert!(ran(&s, &third, "make").await);
     assert_eq!(cache_entries(&s).await, 2);
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn two_runners_racing_on_one_key_leave_one_entry() {
-    use kiln_api::StepOutcome::{Cached, Success};
     let Some((s, repo)) = setup("e2e-cache-race", CACHED).await else {
         return;
     };
@@ -497,13 +511,14 @@ async fn two_runners_racing_on_one_key_leave_one_entry() {
     let two = wait_for(&s, &two, limit, ended).await;
     assert_eq!(one.result, Some(RunResult::Success));
     assert_eq!(two.result, Some(RunResult::Success));
-    // Both ran it (2 s each, side by side); one entry was kept.
-    assert_eq!(first_step(&s, &one, "make").await, Some(Success));
-    assert_eq!(first_step(&s, &two, "make").await, Some(Success));
+    // Usually both ran it side by side (2 s each), the one that committed
+    // second lost, and one entry was kept. (The server's tests race two
+    // commits deterministically.)
+    assert!(ran(&s, &one, "make").await || ran(&s, &two, "make").await);
     assert_eq!(cache_entries(&s).await, 1);
     let three = trigger(&s, &repo).await;
     let three = wait_for(&s, &three, limit, ended).await;
-    assert_eq!(first_step(&s, &three, "make").await, Some(Cached));
+    assert!(cached(&s, &three, "make").await);
 }
 
 const DEPS: &str = r#"version: 0
