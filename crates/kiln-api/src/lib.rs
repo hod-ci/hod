@@ -333,6 +333,46 @@ pub struct RunnerTokenList {
     pub tokens: Vec<RunnerToken>,
 }
 
+/// A runner registered with the server.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct RunnerSummary {
+    /// Runner ID (a UUID).
+    pub id: String,
+    /// Display name.
+    pub name: String,
+    /// Its pool.
+    pub pool: String,
+    /// `online`, `draining` or `gone`.
+    pub status: String,
+    /// Labels it offers.
+    pub labels: Vec<String>,
+    /// Features it supports, such as `docker` and `dind`.
+    pub capabilities: Vec<String>,
+    /// Kiln version.
+    pub version: String,
+    /// Jobs it runs at once.
+    pub slots: i32,
+    /// It takes one job and is deregistered after it.
+    pub ephemeral: bool,
+    /// When it registered.
+    #[serde(with = "time::serde::rfc3339")]
+    #[cfg_attr(feature = "openapi", schema(value_type = String, format = DateTime))]
+    pub created_at: OffsetDateTime,
+    /// When it last called the server.
+    #[serde(with = "time::serde::rfc3339")]
+    #[cfg_attr(feature = "openapi", schema(value_type = String, format = DateTime))]
+    pub last_seen_at: OffsetDateTime,
+}
+
+/// An org's runners: those not gone, then those gone in the last day.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct RunnerList {
+    /// The runners.
+    pub runners: Vec<RunnerSummary>,
+}
+
 /// An error response (RFC 9457 problem details), served as
 /// `application/problem+json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

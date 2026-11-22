@@ -23,9 +23,6 @@ use crate::{App, blobs::Blobs, cache, logs};
 
 use ir::__buffa::oneof::{job_event, runner_action};
 
-/// How long a runner credential is valid. Credentials aren't renewed before
-/// phase 7, so it is long; a runner whose credential lapses registers again.
-const CREDENTIAL_TTL: Duration = Duration::from_secs(30 * 24 * 3600);
 /// How long signed blob URLs in assignments and uploads are valid.
 pub(crate) const BLOB_URL_TTL: Duration = Duration::from_secs(6 * 3600);
 /// Pool of runners registered with the configured token.
@@ -50,6 +47,8 @@ pub struct RunnerSettings {
     /// How long a job may wait in the queue before it ends as an error
     /// (`no_runner`).
     pub queue_timeout: Duration,
+    /// How long a runner's access token is valid (ADR-0013).
+    pub access_token_ttl: Duration,
 }
 
 impl Default for RunnerSettings {
@@ -64,6 +63,7 @@ impl Default for RunnerSettings {
             cancel_grace: Duration::from_secs(10),
             runner_gone: Duration::from_secs(10 * 60),
             queue_timeout: Duration::from_secs(24 * 3600),
+            access_token_ttl: Duration::from_secs(3600),
         }
     }
 }
@@ -73,11 +73,43 @@ pub struct Runners(pub Arc<App>);
 
 pub use crate::tokens::hash;
 
-/// A random secret: 32 bytes, hex.
-fn new_secret() -> Result<String, ConnectError> {
-    let mut b = [0u8; 32];
-    getrandom::fill(&mut b).map_err(|e| internal(format!("random: {e}")))?;
-    Ok(hex::encode(b))
+/// A new token of `kind`.
+fn new_token(kind: crate::tokens::Kind) -> Result<String, ConnectError> {
+    crate::tokens::new(kind).map_err(|e| internal(format!("random: {e}")))
+}
+
+/// What a runner says it is, checked.
+fn runner_info(info: Option<&ir::RunnerInfo>) -> Result<kiln_store::RunnerInfo, ConnectError> {
+    let info = info.ok_or_else(|| {
+        ConnectError::invalid_argument(
+            "no runner info; this runner is older than the server: upgrade it",
+        )
+    })?;
+    if info.name.is_empty() || info.name.len() > 200 {
+        return Err(ConnectError::invalid_argument(
+            "the runner's name must be 1 to 200 characters",
+        ));
+    }
+    Ok(kiln_store::RunnerInfo {
+        name: info.name.clone(),
+        labels: info.labels.clone(),
+        capabilities: info.capabilities.clone(),
+        os: info.os.clone(),
+        arch: info.arch.clone(),
+        version: info.version.clone(),
+        slots: i32::try_from(info.slots.max(1)).unwrap_or(1),
+    })
+}
+
+/// A credential message for `token`, expiring `ttl` from now.
+fn credential(token: String, ttl: Duration) -> ir::Credential {
+    let expires = time::OffsetDateTime::now_utc() + ttl;
+    ir::Credential {
+        token,
+        expires_at_ms: i64::try_from(expires.unix_timestamp_nanos() / 1_000_000)
+            .unwrap_or(i64::MAX),
+        ..Default::default()
+    }
 }
 
 pub(crate) fn internal(e: impl std::fmt::Display) -> ConnectError {
@@ -198,16 +230,16 @@ impl Runners {
         &self.0
     }
 
-    /// The runner whose credential the request carries.
+    /// The runner whose access token the request carries.
     async fn runner(&self, ctx: &RequestContext) -> Result<(OrgId, Runner), ConnectError> {
         let token = crate::auth::bearer(ctx.headers())
-            .ok_or_else(|| ConnectError::unauthenticated("no runner credential"))?;
+            .ok_or_else(|| ConnectError::unauthenticated("no runner access token"))?;
         self.app()
             .store
-            .runner_by_credential(&hash(token))
+            .runner_by_access_token(&hash(token))
             .await
             .map_err(internal)?
-            .ok_or_else(|| ConnectError::unauthenticated("unknown or expired runner credential"))
+            .ok_or_else(|| ConnectError::unauthenticated("unknown or expired runner access token"))
     }
 
     /// The job and lease a call names, checked against the database: the
@@ -407,22 +439,28 @@ impl RunnerService for Runners {
         if req.registration_token.is_empty() {
             return Err(ConnectError::unauthenticated("no registration token"));
         }
-        let credential = new_secret()?;
+        let key: [u8; 32] = req.public_key.as_slice().try_into().map_err(|_| {
+            ConnectError::invalid_argument(
+                "public_key must be an Ed25519 public key (32 bytes); upgrade the runner",
+            )
+        })?;
+        kiln_proto::identity::VerifyingKey::from_bytes(&key)
+            .map_err(|_| ConnectError::invalid_argument("public_key isn't a valid Ed25519 key"))?;
+        let info = runner_info(req.info.as_option())?;
+        let token = new_token(crate::tokens::Kind::Access)?;
+        let ttl = self.app().runner.access_token_ttl;
+        let name = info.name.clone();
         let registered = self
             .app()
             .store
             .register_runner(
                 &hash(&req.registration_token),
                 NewRunner {
-                    name: req.name.clone(),
-                    labels: req.labels,
-                    capabilities: req.capabilities,
-                    os: req.os,
-                    arch: req.arch,
-                    version: req.version,
-                    slots: i32::try_from(req.slots.max(1)).unwrap_or(1),
-                    credential_hash: hash(&credential),
-                    credential_ttl: CREDENTIAL_TTL,
+                    info,
+                    public_key: key.to_vec(),
+                    ephemeral: req.ephemeral,
+                    access_token_hash: hash(&token),
+                    access_token_ttl: ttl,
                 },
             )
             .await
@@ -432,16 +470,85 @@ impl RunnerService for Runners {
                 "unknown or expired registration token",
             ));
         };
-        tracing::info!(%org, runner = %id, name = %req.name, "runner registered");
-        let expires = time::OffsetDateTime::now_utc() + CREDENTIAL_TTL;
+        tracing::info!(%org, runner = %id, %name, ephemeral = req.ephemeral, "runner registered");
         Response::ok(ir::RegisterRunnerResponse {
             runner_id: id.to_string(),
-            credential: MessageField::some(ir::Credential {
-                token: credential,
-                expires_at_ms: i64::try_from(expires.unix_timestamp_nanos() / 1_000_000)
-                    .unwrap_or(i64::MAX),
-                ..Default::default()
-            }),
+            credential: MessageField::some(credential(token, ttl)),
+            audience: self.app().public_url.clone(),
+            ..Default::default()
+        })
+    }
+
+    async fn get_access_token(
+        &self,
+        _ctx: RequestContext,
+        request: ServiceRequest<'_, ir::GetAccessTokenRequest>,
+    ) -> ServiceResult<ir::GetAccessTokenResponse> {
+        use kiln_proto::identity;
+        let req = request.to_owned_message();
+        // The same answer for every refusal, so a caller learns nothing
+        // about which runners exist; the server log says why.
+        let refuse = |why: String| {
+            tracing::info!(%why, "access token refused");
+            ConnectError::unauthenticated(
+                "assertion refused: unknown, deregistered or gone runner, or a bad, expired or reused assertion; register again",
+            )
+        };
+        let sub = identity::subject(&req.assertion).map_err(|e| refuse(e.to_string()))?;
+        let id: Uuid = sub
+            .parse()
+            .map_err(|_| refuse(format!("sub {sub:?} isn't a runner ID")))?;
+        let key = self
+            .app()
+            .store
+            .runner_key(id)
+            .await
+            .map_err(internal)?
+            .ok_or_else(|| refuse(format!("runner {id} isn't registered or is gone")))?;
+        let public: [u8; 32] = key
+            .public_key
+            .as_slice()
+            .try_into()
+            .map_err(|_| internal(format!("runner {id}: stored key isn't 32 bytes")))?;
+        let public = identity::VerifyingKey::from_bytes(&public)
+            .map_err(|_| internal(format!("runner {id}: stored key is invalid")))?;
+        let now = time::OffsetDateTime::now_utc();
+        let claims = identity::verify(
+            &req.assertion,
+            &public,
+            &self.app().public_url,
+            now.unix_timestamp(),
+        )
+        .map_err(|e| refuse(format!("runner {id}: {e}")))?;
+        let jti_expires = time::OffsetDateTime::from_unix_timestamp(claims.expires_at)
+            .map_err(|_| refuse("exp out of range".into()))?;
+        let info = runner_info(req.info.as_option())?;
+        let token = new_token(crate::tokens::Kind::Access)?;
+        let ttl = self.app().runner.access_token_ttl;
+        let issued = self
+            .app()
+            .store
+            .issue_access_token(
+                key.org,
+                id,
+                &kiln_store::AssertionId {
+                    jti: &claims.id,
+                    expires_at: jti_expires,
+                },
+                &info,
+                &hash(&token),
+                ttl,
+            )
+            .await
+            .map_err(internal)?;
+        if !issued {
+            return Err(refuse(format!(
+                "runner {id}: assertion {:?} used before, or the runner is gone",
+                claims.id
+            )));
+        }
+        Response::ok(ir::GetAccessTokenResponse {
+            credential: MessageField::some(credential(token, ttl)),
             ..Default::default()
         })
     }
@@ -846,6 +953,9 @@ async fn sweep(app: &App) -> Result<(), crate::Error> {
             }
         }
         Err(e) => tracing::warn!(error = %e, "looking for expired leases"),
+    }
+    if let Err(e) = app.store.delete_expired_runner_tokens().await {
+        tracing::warn!(error = %e, "deleting expired runner tokens");
     }
     match app.store.mark_gone_runners(app.runner.runner_gone).await {
         Ok(0) => {}

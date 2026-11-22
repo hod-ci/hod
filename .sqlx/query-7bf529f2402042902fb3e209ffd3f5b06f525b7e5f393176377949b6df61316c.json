@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE runners SET status = 'gone' WHERE org_id = $1 AND id = $2 AND status <> 'gone'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "7bf529f2402042902fb3e209ffd3f5b06f525b7e5f393176377949b6df61316c"
+}

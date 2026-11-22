@@ -10,6 +10,7 @@ use clap::{Args, Subcommand};
 use crate::Result;
 
 mod archive;
+mod identity;
 mod job;
 mod pipe;
 mod source;

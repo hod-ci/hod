@@ -46,6 +46,22 @@ fn client(s: &TestServer, credential: Option<&str>) -> Client {
 pub(crate) struct Runner {
     pub(crate) c: Client,
     id: String,
+    key: kiln_proto::identity::SigningKey,
+    audience: String,
+}
+
+fn info(labels: &[&str], capabilities: &[&str]) -> ir::RunnerInfo {
+    ir::RunnerInfo {
+        name: "fake".into(),
+        labels: labels.iter().map(|l| l.to_string()).collect(),
+        capabilities: capabilities.iter().map(|c| c.to_string()).collect(),
+        slots: 1,
+        ..Default::default()
+    }
+}
+
+fn now_secs() -> i64 {
+    time::OffsetDateTime::now_utc().unix_timestamp()
 }
 
 impl Runner {
@@ -54,13 +70,12 @@ impl Runner {
     }
 
     async fn register_with(s: &TestServer, labels: &[&str], capabilities: &[&str]) -> Runner {
+        let key = kiln_proto::identity::generate().unwrap();
         let r = client(s, None)
             .register_runner(ir::RegisterRunnerRequest {
                 registration_token: TEST_RUNNER_TOKEN.into(),
-                name: "fake".into(),
-                labels: labels.iter().map(|l| l.to_string()).collect(),
-                capabilities: capabilities.iter().map(|c| c.to_string()).collect(),
-                slots: 1,
+                public_key: key.verifying_key().to_bytes().to_vec(),
+                info: MessageField::some(info(labels, capabilities)),
                 ..Default::default()
             })
             .await
@@ -69,7 +84,32 @@ impl Runner {
         Runner {
             c: client(s, Some(&r.credential.token)),
             id: r.runner_id,
+            key,
+            audience: r.audience,
         }
+    }
+
+    /// An assertion with this `jti`, signed with the runner's key.
+    fn assertion(&self, jti: &str) -> String {
+        kiln_proto::identity::sign(&self.key, &self.id, &self.audience, now_secs(), 60, jti)
+    }
+
+    /// Gets an access token with `assertion`, as `labels`.
+    async fn token(
+        &self,
+        s: &TestServer,
+        assertion: String,
+        labels: &[&str],
+    ) -> Result<String, ConnectError> {
+        let r = client(s, None)
+            .get_access_token(ir::GetAccessTokenRequest {
+                assertion,
+                info: MessageField::some(info(labels, &["docker"])),
+                ..Default::default()
+            })
+            .await?
+            .into_owned();
+        Ok(r.credential.token.clone())
     }
 
     /// Syncs reporting `running` (job ID, lease ID) and `free` slots.
@@ -307,14 +347,10 @@ async fn registration_and_credentials() {
     let Some(f) = Fixture::new("runners-register").await else {
         return;
     };
-    let err = client(&f.s, None)
-        .register_runner(ir::RegisterRunnerRequest {
-            registration_token: "wrong".into(),
-            ..Default::default()
-        })
-        .await
-        .unwrap_err();
-    assert_eq!(err.code, ErrorCode::Unauthenticated);
+    assert_eq!(
+        register_code(&f.s, "wrong").await,
+        Some(ErrorCode::Unauthenticated)
+    );
 
     let err = client(&f.s, Some("not-a-credential"))
         .sync(ir::SyncRequest::default())
@@ -336,11 +372,12 @@ async fn registration_and_credentials() {
 
 /// Registers a fake runner with `token`; the error code if refused.
 async fn register_code(s: &TestServer, token: &str) -> Option<ErrorCode> {
+    let key = kiln_proto::identity::generate().unwrap();
     client(s, None)
         .register_runner(ir::RegisterRunnerRequest {
             registration_token: token.into(),
-            name: "fake".into(),
-            slots: 1,
+            public_key: key.verifying_key().to_bytes().to_vec(),
+            info: MessageField::some(info(&[], &[])),
             ..Default::default()
         })
         .await
@@ -434,6 +471,95 @@ async fn registration_tokens_through_the_api() {
         .await
         .unwrap();
     assert_eq!(r.status(), 401);
+}
+
+#[tokio::test]
+async fn access_tokens_need_the_runners_key() {
+    let Some(f) = Fixture::new("runners-access").await else {
+        return;
+    };
+    // Registering needs a valid key and the runner's info.
+    for (key, info) in [
+        (vec![1u8; 31], Some(info(&[], &[]))),
+        (vec![], Some(info(&[], &[]))),
+    ] {
+        let err = client(&f.s, None)
+            .register_runner(ir::RegisterRunnerRequest {
+                registration_token: TEST_RUNNER_TOKEN.into(),
+                public_key: key,
+                info: info.map(MessageField::some).unwrap_or_default(),
+                ..Default::default()
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(err.code, ErrorCode::InvalidArgument, "{err}");
+    }
+
+    let r = Runner::register(&f.s, &["linux"]).await;
+    assert_eq!(r.audience, f.s.app.public_url);
+    let tok = r
+        .token(&f.s, r.assertion("j1"), &["linux", "gpu"])
+        .await
+        .unwrap();
+    assert!(tok.starts_with("kacc_"), "{tok}");
+    // The new token works, and the runner's labels were updated with it.
+    let fresh = client(&f.s, Some(&tok));
+    fresh
+        .sync(ir::SyncRequest {
+            runner_id: r.id.clone(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let list: kiln_api::RunnerList = f
+        .get("/api/v1/orgs/acme/runners")
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(list.runners.len(), 1);
+    assert_eq!(list.runners[0].labels, ["linux", "gpu"]);
+
+    // A replayed assertion, another key, another audience, an expired one:
+    // all refused alike.
+    let unauthenticated = |r: Result<String, ConnectError>| {
+        assert_eq!(r.unwrap_err().code, ErrorCode::Unauthenticated);
+    };
+    unauthenticated(r.token(&f.s, r.assertion("j1"), &[]).await);
+    let other = kiln_proto::identity::generate().unwrap();
+    let forged = kiln_proto::identity::sign(&other, &r.id, &r.audience, now_secs(), 60, "j2");
+    unauthenticated(r.token(&f.s, forged, &[]).await);
+    let elsewhere = kiln_proto::identity::sign(&r.key, &r.id, "http://other", now_secs(), 60, "j3");
+    unauthenticated(r.token(&f.s, elsewhere, &[]).await);
+    let old = kiln_proto::identity::sign(&r.key, &r.id, &r.audience, now_secs() - 600, 60, "j4");
+    unauthenticated(r.token(&f.s, old, &[]).await);
+    unauthenticated(r.token(&f.s, "garbage".into(), &[]).await);
+
+    // Deregistered: its tokens stop working and its key is refused.
+    let del = |id: String| {
+        f.http
+            .delete(format!("{}/api/v1/orgs/acme/runners/{id}", f.s.url))
+            .bearer_auth(TEST_TOKEN)
+            .send()
+    };
+    assert_eq!(del(r.id.clone()).await.unwrap().status(), 204);
+    assert_eq!(del(r.id.clone()).await.unwrap().status(), 404);
+    let err = fresh
+        .sync(ir::SyncRequest {
+            runner_id: r.id.clone(),
+            ..Default::default()
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::Unauthenticated);
+    unauthenticated(r.token(&f.s, r.assertion("j5"), &[]).await);
+    let list: kiln_api::RunnerList = f
+        .get("/api/v1/orgs/acme/runners")
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(list.runners[0].status, "gone");
 }
 
 #[tokio::test]

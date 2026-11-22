@@ -1,7 +1,12 @@
 //! `kiln runner`: the supervisor (runner-protocol.md, sections 2, 3, 5, 10).
-//! It registers with the server, then syncs in a loop: each `Sync` reports
-//! the jobs it runs, renewing their leases, and brings back jobs to start
-//! and jobs to cancel. Each job runs in its own task (task.rs) and process.
+//! It registers with the server once, keeping its identity in its state
+//! directory (identity.rs), then syncs in a loop: each `Sync` reports the
+//! jobs it runs, renewing their leases, and brings back jobs to start and
+//! jobs to cancel. Each job runs in its own task (task.rs) and process.
+//!
+//! **Access tokens.** The runner gets a 1 h access token with an assertion
+//! signed by its key, at start and again at two thirds of the token's life.
+//! It registers again only when the server refuses its key.
 //!
 //! **Fencing.** A job's lease runs out `lease_ttl` after the last `Sync` that
 //! listed it was *sent*. The runner stops the job earlier, leaving time for
@@ -30,6 +35,7 @@ use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::{mpsc, watch};
 use tokio::time::Instant;
 
+use super::identity::{self, Identity};
 use super::task::{self, Control};
 use crate::Result;
 
@@ -70,6 +76,10 @@ pub(crate) struct RunnerArgs {
     /// Image for jobs without image: [default: the engine's, debian:12-slim]
     #[arg(long, value_name = "IMAGE")]
     default_image: Option<String>,
+    /// Where the runner keeps its identity (its ID and key) [default:
+    /// $XDG_STATE_HOME/kiln/runner]
+    #[arg(long, env = "KILN_RUNNER_STATE_DIR", value_name = "DIR")]
+    state_dir: Option<PathBuf>,
     /// Comma-separated URL schemes jobs' repositories may be cloned with
     #[arg(
         long,
@@ -129,10 +139,10 @@ fn lease_deadline(sent: Instant, ttl: Duration, grace: Duration) -> Instant {
 }
 
 pub(crate) fn run(args: RunnerArgs) -> Result<ExitCode> {
+    // Needed only to register: a runner with a saved identity starts without.
     let token = std::env::var("KILN_RUNNER_TOKEN")
         .ok()
-        .filter(|t| !t.is_empty())
-        .ok_or("set KILN_RUNNER_TOKEN to the server's runner registration token")?;
+        .filter(|t| !t.is_empty());
     let server = args.server.trim_end_matches('/').to_string();
     if server.starts_with("https://") {
         return Err("--server: https isn't supported by the runner yet (phase 7); use http".into());
@@ -184,16 +194,9 @@ fn host_name() -> String {
         .unwrap_or_else(|| "kiln-runner".into())
 }
 
-/// Registers, retrying while the server is unreachable. Returns the runner
-/// ID and a client carrying its credential.
-async fn register(
-    args: &RunnerArgs,
-    server: &str,
-    token: &str,
-    labels: &[String],
-) -> Result<(String, Client)> {
-    let req = ir::RegisterRunnerRequest {
-        registration_token: token.into(),
+/// What this runner is, for the server.
+fn runner_info(args: &RunnerArgs, labels: &[String]) -> ir::RunnerInfo {
+    ir::RunnerInfo {
         name: args.name.clone().unwrap_or_else(host_name),
         labels: labels.to_vec(),
         os: std::env::consts::OS.into(),
@@ -202,6 +205,87 @@ async fn register(
         slots: args.slots.max(1),
         capabilities: capabilities(args.allow_docker),
         ..Default::default()
+    }
+}
+
+/// How long until `c` expires.
+fn lifetime(c: Option<&ir::Credential>) -> Duration {
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    let exp = c.map_or(0, |c| u128::try_from(c.expires_at_ms).unwrap_or(0));
+    Duration::from_millis(u64::try_from(exp.saturating_sub(now_ms)).unwrap_or(u64::MAX))
+}
+
+/// A runner identity with a client carrying a current access token.
+struct Session {
+    identity: Identity,
+    client: Client,
+    /// When to get the next access token: two thirds into this one's life.
+    refresh_at: Instant,
+}
+
+impl Session {
+    fn new(identity: Identity, server: &str, c: Option<&ir::Credential>) -> Result<Session> {
+        let token = c.map(|c| c.token.as_str()).unwrap_or_default();
+        Ok(Session {
+            identity,
+            client: client(server, Some(token))?,
+            refresh_at: Instant::now() + lifetime(c) * 2 / 3,
+        })
+    }
+}
+
+/// What getting an access token came to.
+enum Refreshed {
+    Ok(Box<Session>),
+    /// The server refused the key: the runner was deregistered or is gone.
+    Refused(Identity),
+    /// The server couldn't be reached; try again later.
+    Failed(Identity, String),
+}
+
+/// Gets an access token for `identity`.
+async fn refresh(server: &str, identity: Identity, info: &ir::RunnerInfo) -> Result<Refreshed> {
+    let req = ir::GetAccessTokenRequest {
+        assertion: identity.assertion()?,
+        info: buffa::MessageField::some(info.clone()),
+        ..Default::default()
+    };
+    Ok(match client(server, None)?.get_access_token(req).await {
+        Ok(r) => {
+            let r = r.into_owned();
+            Refreshed::Ok(Box::new(Session::new(
+                identity,
+                server,
+                r.credential.as_option(),
+            )?))
+        }
+        Err(e) if e.code == ErrorCode::Unauthenticated => Refreshed::Refused(identity),
+        Err(e) => Refreshed::Failed(identity, e.to_string()),
+    })
+}
+
+/// Registers a new identity with the registration token, retrying while the
+/// server is unreachable, and saves it in `state_dir`.
+async fn register(
+    server: &str,
+    token: Option<&str>,
+    state_dir: &std::path::Path,
+    info: &ir::RunnerInfo,
+) -> Result<Session> {
+    let token = token.ok_or_else(|| {
+        format!(
+            "this runner has no identity on {server} (none in {}); set KILN_RUNNER_TOKEN to a registration token to register it",
+            state_dir.display()
+        )
+    })?;
+    let key = Identity::new_key()?;
+    let req = ir::RegisterRunnerRequest {
+        registration_token: token.into(),
+        public_key: key.verifying_key().to_bytes().to_vec(),
+        info: buffa::MessageField::some(info.clone()),
+        ..Default::default()
     };
     let anon = client(server, None)?;
     let mut wait = Duration::from_secs(1);
@@ -209,12 +293,9 @@ async fn register(
         match anon.register_runner(req.clone()).await {
             Ok(r) => {
                 let r = r.into_owned();
-                let token = r
-                    .credential
-                    .as_option()
-                    .map(|c| c.token.clone())
-                    .unwrap_or_default();
-                return Ok((r.runner_id, client(server, Some(&token))?));
+                let identity = Identity::new(r.runner_id.clone(), r.audience.clone(), key);
+                identity.save(state_dir, server)?;
+                return Session::new(identity, server, r.credential.as_option());
             }
             Err(e) if e.code == ErrorCode::Unauthenticated => {
                 return Err(format!("registering with {server}: {e}").into());
@@ -228,7 +309,40 @@ async fn register(
     }
 }
 
-async fn supervise(args: RunnerArgs, server: String, token: String) -> Result<ExitCode> {
+/// The saved identity with a fresh access token, or a new identity if there
+/// is none or the server refuses it.
+async fn connect(
+    server: &str,
+    token: Option<&str>,
+    state_dir: &std::path::Path,
+    info: &ir::RunnerInfo,
+) -> Result<Session> {
+    let Some(mut identity) = Identity::load(state_dir, server)? else {
+        return register(server, token, state_dir, info).await;
+    };
+    let mut wait = Duration::from_secs(1);
+    loop {
+        match refresh(server, identity, info).await? {
+            Refreshed::Ok(s) => return Ok(*s),
+            Refreshed::Refused(id) => {
+                eprintln!(
+                    "kiln runner: {server} refused runner {}'s key (deregistered, or gone for too long); registering again",
+                    id.runner_id
+                );
+                Identity::forget(state_dir);
+                return register(server, token, state_dir, info).await;
+            }
+            Refreshed::Failed(id, e) => {
+                eprintln!("kiln runner: getting an access token from {server}: {e}; retrying");
+                identity = id;
+                tokio::time::sleep(wait).await;
+                wait = (wait * 2).min(Duration::from_secs(30));
+            }
+        }
+    }
+}
+
+async fn supervise(args: RunnerArgs, server: String, token: Option<String>) -> Result<ExitCode> {
     let labels = args
         .labels
         .clone()
@@ -238,9 +352,18 @@ async fn supervise(args: RunnerArgs, server: String, token: String) -> Result<Ex
         .clone()
         .unwrap_or_else(|| std::env::temp_dir().join("kiln-runner"));
     std::fs::create_dir_all(&work_dir).map_err(|e| format!("{}: {e}", work_dir.display()))?;
-    let (mut runner_id, client) = register(&args, &server, &token, &labels).await?;
+    let state_dir = match &args.state_dir {
+        Some(d) => d.clone(),
+        None => identity::default_state_dir()?,
+    };
+    let info = runner_info(&args, &labels);
+    let session = connect(&server, token.as_deref(), &state_dir, &info).await?;
+    let mut runner_id = session.identity.runner_id.clone();
+    let mut refresh_at = session.refresh_at;
+    let mut identity = Some(session.identity);
+    let client = session.client;
     eprintln!(
-        "kiln runner: registered with {server} as {runner_id} (labels {}, {} slot{}{})",
+        "kiln runner: connected to {server} as {runner_id} (labels {}, {} slot{}{})",
         labels.join(","),
         args.slots,
         if args.slots == 1 { "" } else { "s" },
@@ -319,6 +442,17 @@ async fn supervise(args: RunnerArgs, server: String, token: String) -> Result<Ex
                 .collect(),
             ..Default::default()
         };
+        if Instant::now() >= refresh_at {
+            let id = identity
+                .take()
+                .expect("the identity is back after each refresh");
+            let (id, at) = renew(&server, id, &info, &shared, token.as_deref(), &state_dir).await?;
+            if id.runner_id != runner_id {
+                runner_id = id.runner_id.clone();
+            }
+            identity = Some(id);
+            refresh_at = at;
+        }
         let sent = Instant::now();
         let listed: Vec<String> = jobs.keys().cloned().collect();
         let c = shared.client();
@@ -407,12 +541,8 @@ async fn supervise(args: RunnerArgs, server: String, token: String) -> Result<Ex
                 }
             }
             Err(e) if e.code == ErrorCode::Unauthenticated => {
-                eprintln!(
-                    "kiln runner: the server refused the runner credential; registering again"
-                );
-                let (id, client) = register(&args, &server, &token, &labels).await?;
-                runner_id = id;
-                *shared.client.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(client);
+                eprintln!("kiln runner: the server refused the access token; getting a new one");
+                refresh_at = Instant::now();
             }
             Err(e) => {
                 eprintln!(
@@ -461,6 +591,37 @@ async fn supervise(args: RunnerArgs, server: String, token: String) -> Result<Ex
     }
     eprintln!("kiln runner: stopped");
     Ok(ExitCode::SUCCESS)
+}
+
+/// Gets a new access token and puts it in the shared client: with the same
+/// identity, or a new one if the server refused it. Returns the identity and
+/// when to renew next.
+async fn renew(
+    server: &str,
+    identity: Identity,
+    info: &ir::RunnerInfo,
+    shared: &Shared,
+    token: Option<&str>,
+    state_dir: &std::path::Path,
+) -> Result<(Identity, Instant)> {
+    let session = match refresh(server, identity, info).await? {
+        Refreshed::Ok(s) => *s,
+        Refreshed::Refused(id) => {
+            eprintln!(
+                "kiln runner: {server} refused runner {}'s key; registering again (its running jobs will be retried)",
+                id.runner_id
+            );
+            Identity::forget(state_dir);
+            register(server, token, state_dir, info).await?
+        }
+        Refreshed::Failed(id, e) => {
+            // The current token may still be good: carry on, retry soon.
+            eprintln!("kiln runner: getting an access token from {server}: {e}; retrying in 10s");
+            return Ok((id, Instant::now() + Duration::from_secs(10)));
+        }
+    };
+    *shared.client.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(session.client);
+    Ok((session.identity, session.refresh_at))
 }
 
 /// Stops jobs whose leases ran out without a successful `Sync`.

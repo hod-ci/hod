@@ -16,7 +16,7 @@ use axum::{Json, Router};
 use kiln_api::{
     CreateRunnerToken, Delivery, DeliveryList, DeliveryStatus, Job, JobAttempt, JobStatus,
     LOG_COMPLETE, LOG_NEXT_OFFSET, PROBLEM_JSON, Problem, RerunJobs, RerunRequest, Run, RunPage,
-    RunnerToken, RunnerTokenList, ServerInfo, TriggerRun,
+    RunnerList, RunnerSummary, RunnerToken, RunnerTokenList, ServerInfo, TriggerRun,
 };
 use kiln_forge::{Hook, WebhookError};
 use kiln_store::NewDelivery;
@@ -76,7 +76,9 @@ fn routes() -> OpenApiRouter<Arc<App>> {
         .routes(routes!(forgejo_webhook))
         .routes(routes!(list_deliveries))
         .routes(routes!(create_runner_token, list_runner_tokens))
-        .routes(routes!(delete_runner_token));
+        .routes(routes!(delete_runner_token))
+        .routes(routes!(list_runners))
+        .routes(routes!(delete_runner));
     OpenApiRouter::with_openapi(ApiDoc::openapi()).nest(kiln_api::PREFIX, v1)
 }
 
@@ -959,6 +961,78 @@ async fn delete_runner_token(
         return Err(missing());
     }
     tracing::info!(token = %uuid, "registration token deleted");
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// List the org's runners: those not gone, then those gone in the last day.
+#[utoipa::path(
+    get,
+    path = "/orgs/{org}/runners",
+    tag = "runners",
+    params(("org" = String, Path, description = "Org name")),
+    responses(
+        (status = OK, body = RunnerList),
+        (status = NOT_FOUND, body = Problem, content_type = "application/problem+json", description = "No such org"),
+    )
+)]
+async fn list_runners(
+    State(app): State<Arc<App>>,
+    _: Admin,
+    ApiPath(org): ApiPath<String>,
+) -> Result<Json<RunnerList>, ApiError> {
+    let org_id = org_id(&app, &org).await?;
+    let runners = app
+        .store
+        .list_runners(org_id)
+        .await?
+        .into_iter()
+        .map(|r| RunnerSummary {
+            id: r.id.to_string(),
+            name: r.info.name,
+            pool: r.pool,
+            status: r.status,
+            labels: r.info.labels,
+            capabilities: r.info.capabilities,
+            version: r.info.version,
+            slots: r.info.slots,
+            ephemeral: r.ephemeral,
+            created_at: r.created_at,
+            last_seen_at: r.last_seen_at,
+        })
+        .collect();
+    Ok(Json(RunnerList { runners }))
+}
+
+/// Deregister a runner.
+///
+/// Its access tokens stop working at once and its key is refused, so it
+/// can't get new ones; it has to register again with a registration token.
+/// Jobs it was running are requeued when their leases expire.
+#[utoipa::path(
+    delete,
+    path = "/orgs/{org}/runners/{id}",
+    tag = "runners",
+    params(
+        ("org" = String, Path, description = "Org name"),
+        ("id" = String, Path, description = "Runner ID"),
+    ),
+    responses(
+        (status = NO_CONTENT, description = "Deregistered"),
+        (status = NOT_FOUND, body = Problem, content_type = "application/problem+json", description = "No such org, or no registered runner with that ID"),
+    )
+)]
+async fn delete_runner(
+    State(app): State<Arc<App>>,
+    _: Admin,
+    ApiPath((org, id)): ApiPath<(String, String)>,
+) -> Result<StatusCode, ApiError> {
+    let org_id = org_id(&app, &org).await?;
+    let missing = || ApiError::not_found(format!("no registered runner {id:?}"));
+    let uuid = Uuid::parse_str(&id).map_err(|_| missing())?;
+    if !app.store.deregister_runner(org_id, uuid).await? {
+        return Err(missing());
+    }
+    tracing::info!(runner = %uuid, "runner deregistered");
     Ok(StatusCode::NO_CONTENT)
 }
 

@@ -489,7 +489,7 @@ impl ::buffa::Enumeration for BlobKind {
         &[Self::BLOB_KIND_UNSPECIFIED, Self::BLOB_KIND_OUTPUTS, Self::BLOB_KIND_CACHE]
     }
 }
-/// RegisterRunnerRequest identifies a starting runner.
+/// RegisterRunnerRequest registers a new runner identity.
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
@@ -504,70 +504,6 @@ pub struct RegisterRunnerRequest {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
     )]
     pub registration_token: ::buffa::alloc::string::String,
-    /// Display name, for example the host name.
-    ///
-    /// Field 2: `name`
-    #[serde(
-        rename = "name",
-        with = "::buffa::json_helpers::proto_string",
-        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
-    )]
-    pub name: ::buffa::alloc::string::String,
-    /// Labels the runner offers; jobs' runs-on must be a subset.
-    ///
-    /// Field 3: `labels`
-    #[serde(
-        rename = "labels",
-        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
-        deserialize_with = "::buffa::json_helpers::null_as_default"
-    )]
-    pub labels: ::buffa::alloc::vec::Vec<::buffa::alloc::string::String>,
-    /// Operating system: "linux", "macos", "windows".
-    ///
-    /// Field 4: `os`
-    #[serde(
-        rename = "os",
-        with = "::buffa::json_helpers::proto_string",
-        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
-    )]
-    pub os: ::buffa::alloc::string::String,
-    /// CPU architecture: "amd64", "arm64".
-    ///
-    /// Field 5: `arch`
-    #[serde(
-        rename = "arch",
-        with = "::buffa::json_helpers::proto_string",
-        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
-    )]
-    pub arch: ::buffa::alloc::string::String,
-    /// Kiln version of the runner.
-    ///
-    /// Field 6: `version`
-    #[serde(
-        rename = "version",
-        with = "::buffa::json_helpers::proto_string",
-        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
-    )]
-    pub version: ::buffa::alloc::string::String,
-    /// How many jobs the runner runs at once.
-    ///
-    /// Field 7: `slots`
-    #[serde(
-        rename = "slots",
-        with = "::buffa::json_helpers::uint32",
-        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u32"
-    )]
-    pub slots: u32,
-    /// Features the runner supports, for example "docker", "host". The server
-    /// assigns only jobs whose needs these cover.
-    ///
-    /// Field 8: `capabilities`
-    #[serde(
-        rename = "capabilities",
-        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
-        deserialize_with = "::buffa::json_helpers::null_as_default"
-    )]
-    pub capabilities: ::buffa::alloc::vec::Vec<::buffa::alloc::string::String>,
     /// True for a runner that takes one job and exits. The server deregisters it
     /// when that job ends.
     ///
@@ -578,6 +514,25 @@ pub struct RegisterRunnerRequest {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
     )]
     pub ephemeral: bool,
+    /// The runner's Ed25519 public key, 32 bytes. Assertions for GetAccessToken
+    /// must be signed with its private key.
+    ///
+    /// Field 10: `public_key`
+    #[serde(
+        rename = "publicKey",
+        alias = "public_key",
+        with = "::buffa::json_helpers::bytes",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_bytes"
+    )]
+    pub public_key: ::buffa::alloc::vec::Vec<u8>,
+    /// What the runner is.
+    ///
+    /// Field 11: `info`
+    #[serde(
+        rename = "info",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub info: ::buffa::MessageField<RunnerInfo, ::buffa::Inline<RunnerInfo>>,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -586,14 +541,9 @@ impl ::core::fmt::Debug for RegisterRunnerRequest {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("RegisterRunnerRequest")
             .field("registration_token", &self.registration_token)
-            .field("name", &self.name)
-            .field("labels", &self.labels)
-            .field("os", &self.os)
-            .field("arch", &self.arch)
-            .field("version", &self.version)
-            .field("slots", &self.slots)
-            .field("capabilities", &self.capabilities)
             .field("ephemeral", &self.ephemeral)
+            .field("public_key", &self.public_key)
+            .field("info", &self.info)
             .finish()
     }
 }
@@ -620,7 +570,7 @@ impl ::buffa::Message for RegisterRunnerRequest {
     /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
     /// points reject, never a silently wrapped size.
     #[allow(clippy::let_and_return)]
-    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         let mut size = 0u64;
@@ -630,36 +580,26 @@ impl ::buffa::Message for RegisterRunnerRequest {
                     + ::buffa::types::string_encoded_len(&self.registration_token)
                         as u64;
         }
-        if !self.name.is_empty() {
-            size += 1u64 + ::buffa::types::string_encoded_len(&self.name) as u64;
-        }
-        for v in &self.labels {
-            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
-        }
-        if !self.os.is_empty() {
-            size += 1u64 + ::buffa::types::string_encoded_len(&self.os) as u64;
-        }
-        if !self.arch.is_empty() {
-            size += 1u64 + ::buffa::types::string_encoded_len(&self.arch) as u64;
-        }
-        if !self.version.is_empty() {
-            size += 1u64 + ::buffa::types::string_encoded_len(&self.version) as u64;
-        }
-        if self.slots != 0u32 {
-            size += 1u64 + ::buffa::types::uint32_encoded_len(self.slots) as u64;
-        }
-        for v in &self.capabilities {
-            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
-        }
         if self.ephemeral {
             size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
+        if !self.public_key.is_empty() {
+            size += 1u64 + ::buffa::types::bytes_encoded_len(&self.public_key) as u64;
+        }
+        if self.info.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.info.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
         }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
     fn write_to(
         &self,
-        _cache: &mut ::buffa::SizeCache,
+        __cache: &mut ::buffa::SizeCache,
         buf: &mut impl ::buffa::EncodeSink,
     ) {
         #[allow(unused_imports)]
@@ -667,29 +607,19 @@ impl ::buffa::Message for RegisterRunnerRequest {
         if !self.registration_token.is_empty() {
             ::buffa::types::put_string_field(1u32, &self.registration_token, buf);
         }
-        if !self.name.is_empty() {
-            ::buffa::types::put_string_field(2u32, &self.name, buf);
-        }
-        for v in &self.labels {
-            ::buffa::types::put_string_field(3u32, v, buf);
-        }
-        if !self.os.is_empty() {
-            ::buffa::types::put_string_field(4u32, &self.os, buf);
-        }
-        if !self.arch.is_empty() {
-            ::buffa::types::put_string_field(5u32, &self.arch, buf);
-        }
-        if !self.version.is_empty() {
-            ::buffa::types::put_string_field(6u32, &self.version, buf);
-        }
-        if self.slots != 0u32 {
-            ::buffa::types::put_uint32_field(7u32, self.slots, buf);
-        }
-        for v in &self.capabilities {
-            ::buffa::types::put_string_field(8u32, v, buf);
-        }
         if self.ephemeral {
             ::buffa::types::put_bool_field(9u32, self.ephemeral, buf);
+        }
+        if !self.public_key.is_empty() {
+            ::buffa::types::put_shared_bytes_field(10u32, &self.public_key, buf);
+        }
+        if self.info.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                11u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.info.write_to(__cache, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -711,69 +641,30 @@ impl ::buffa::Message for RegisterRunnerRequest {
                 )?;
                 ::buffa::types::merge_string(&mut self.registration_token, buf)?;
             }
-            2u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
-                ::buffa::types::merge_string(&mut self.name, buf)?;
-            }
-            3u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
-                let __elem = ::buffa::types::decode_string(buf)?;
-                ctx.register_element_memory(
-                    ::buffa::__private::element_footprint(&__elem),
-                )?;
-                self.labels.push(__elem);
-            }
-            4u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
-                ::buffa::types::merge_string(&mut self.os, buf)?;
-            }
-            5u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
-                ::buffa::types::merge_string(&mut self.arch, buf)?;
-            }
-            6u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
-                ::buffa::types::merge_string(&mut self.version, buf)?;
-            }
-            7u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::Varint,
-                )?;
-                self.slots = ::buffa::types::decode_uint32(buf)?;
-            }
-            8u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
-                let __elem = ::buffa::types::decode_string(buf)?;
-                ctx.register_element_memory(
-                    ::buffa::__private::element_footprint(&__elem),
-                )?;
-                self.capabilities.push(__elem);
-            }
             9u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
                     ::buffa::encoding::WireType::Varint,
                 )?;
                 self.ephemeral = ::buffa::types::decode_bool(buf)?;
+            }
+            10u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_bytes(&mut self.public_key, buf)?;
+            }
+            11u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.info.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
             }
             _ => {
                 self.__buffa_unknown_fields
@@ -784,14 +675,9 @@ impl ::buffa::Message for RegisterRunnerRequest {
     }
     fn clear(&mut self) {
         self.registration_token.clear();
-        self.name.clear();
-        self.labels.clear();
-        self.os.clear();
-        self.arch.clear();
-        self.version.clear();
-        self.slots = 0u32;
-        self.capabilities.clear();
         self.ephemeral = false;
+        self.public_key.clear();
+        self.info = ::buffa::MessageField::none();
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -824,12 +710,296 @@ pub const __REGISTER_RUNNER_REQUEST_JSON_ANY: ::buffa::type_registry::JsonAnyEnt
     from_json: ::buffa::type_registry::any_from_json::<RegisterRunnerRequest>,
     is_wkt: false,
 };
+/// RunnerInfo is what a runner is: sent when it registers and each time it
+/// gets an access token, so a restarted runner can change its labels, slots
+/// or version without registering again.
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct RunnerInfo {
+    /// Display name, for example the host name.
+    ///
+    /// Field 1: `name`
+    #[serde(
+        rename = "name",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub name: ::buffa::alloc::string::String,
+    /// Labels the runner offers; jobs' runs-on must be a subset.
+    ///
+    /// Field 2: `labels`
+    #[serde(
+        rename = "labels",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub labels: ::buffa::alloc::vec::Vec<::buffa::alloc::string::String>,
+    /// Operating system: "linux", "macos", "windows".
+    ///
+    /// Field 3: `os`
+    #[serde(
+        rename = "os",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub os: ::buffa::alloc::string::String,
+    /// CPU architecture: "amd64", "arm64".
+    ///
+    /// Field 4: `arch`
+    #[serde(
+        rename = "arch",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub arch: ::buffa::alloc::string::String,
+    /// Kiln version of the runner.
+    ///
+    /// Field 5: `version`
+    #[serde(
+        rename = "version",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub version: ::buffa::alloc::string::String,
+    /// How many jobs the runner runs at once.
+    ///
+    /// Field 6: `slots`
+    #[serde(
+        rename = "slots",
+        with = "::buffa::json_helpers::uint32",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u32"
+    )]
+    pub slots: u32,
+    /// Features the runner supports, for example "docker", "host". The server
+    /// assigns only jobs whose needs these cover.
+    ///
+    /// Field 7: `capabilities`
+    #[serde(
+        rename = "capabilities",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub capabilities: ::buffa::alloc::vec::Vec<::buffa::alloc::string::String>,
+    #[serde(skip)]
+    #[doc(hidden)]
+    pub __buffa_unknown_fields: ::buffa::UnknownFields,
+}
+impl ::core::fmt::Debug for RunnerInfo {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("RunnerInfo")
+            .field("name", &self.name)
+            .field("labels", &self.labels)
+            .field("os", &self.os)
+            .field("arch", &self.arch)
+            .field("version", &self.version)
+            .field("slots", &self.slots)
+            .field("capabilities", &self.capabilities)
+            .finish()
+    }
+}
+impl RunnerInfo {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/kiln.v1.RunnerInfo";
+}
+::buffa::impl_default_instance!(RunnerInfo);
+impl ::buffa::MessageName for RunnerInfo {
+    const PACKAGE: &'static str = "kiln.v1";
+    const NAME: &'static str = "RunnerInfo";
+    const FULL_NAME: &'static str = "kiln.v1.RunnerInfo";
+    const TYPE_URL: &'static str = "type.googleapis.com/kiln.v1.RunnerInfo";
+}
+impl ::buffa::Message for RunnerInfo {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if !self.name.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.name) as u64;
+        }
+        for v in &self.labels {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
+        if !self.os.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.os) as u64;
+        }
+        if !self.arch.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.arch) as u64;
+        }
+        if !self.version.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.version) as u64;
+        }
+        if self.slots != 0u32 {
+            size += 1u64 + ::buffa::types::uint32_encoded_len(self.slots) as u64;
+        }
+        for v in &self.capabilities {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u64;
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if !self.name.is_empty() {
+            ::buffa::types::put_string_field(1u32, &self.name, buf);
+        }
+        for v in &self.labels {
+            ::buffa::types::put_string_field(2u32, v, buf);
+        }
+        if !self.os.is_empty() {
+            ::buffa::types::put_string_field(3u32, &self.os, buf);
+        }
+        if !self.arch.is_empty() {
+            ::buffa::types::put_string_field(4u32, &self.arch, buf);
+        }
+        if !self.version.is_empty() {
+            ::buffa::types::put_string_field(5u32, &self.version, buf);
+        }
+        if self.slots != 0u32 {
+            ::buffa::types::put_uint32_field(6u32, self.slots, buf);
+        }
+        for v in &self.capabilities {
+            ::buffa::types::put_string_field(7u32, v, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.name, buf)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __elem = ::buffa::types::decode_string(buf)?;
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&__elem),
+                )?;
+                self.labels.push(__elem);
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.os, buf)?;
+            }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.arch, buf)?;
+            }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.version, buf)?;
+            }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.slots = ::buffa::types::decode_uint32(buf)?;
+            }
+            7u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __elem = ::buffa::types::decode_string(buf)?;
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&__elem),
+                )?;
+                self.capabilities.push(__elem);
+            }
+            _ => {
+                self.__buffa_unknown_fields
+                    .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.name.clear();
+        self.labels.clear();
+        self.os.clear();
+        self.arch.clear();
+        self.version.clear();
+        self.slots = 0u32;
+        self.capabilities.clear();
+        self.__buffa_unknown_fields.clear();
+    }
+}
+impl ::buffa::ExtensionSet for RunnerInfo {
+    const PROTO_FQN: &'static str = "kiln.v1.RunnerInfo";
+    fn unknown_fields(&self) -> &::buffa::UnknownFields {
+        &self.__buffa_unknown_fields
+    }
+    fn unknown_fields_mut(&mut self) -> &mut ::buffa::UnknownFields {
+        &mut self.__buffa_unknown_fields
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for RunnerInfo {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __RUNNER_INFO_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/kiln.v1.RunnerInfo",
+    to_json: ::buffa::type_registry::any_to_json::<RunnerInfo>,
+    from_json: ::buffa::type_registry::any_from_json::<RunnerInfo>,
+    is_wkt: false,
+};
 /// RegisterRunnerResponse identifies the runner from now on.
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
 pub struct RegisterRunnerResponse {
-    /// Runner ID, sent in every later call.
+    /// Runner ID, sent in every later call and as the assertions' subject.
     ///
     /// Field 1: `runner_id`
     #[serde(
@@ -839,7 +1009,7 @@ pub struct RegisterRunnerResponse {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
     )]
     pub runner_id: ::buffa::alloc::string::String,
-    /// Credential for every later call, as a bearer token.
+    /// A first access token, so the runner can sync at once.
     ///
     /// Field 2: `credential`
     #[serde(
@@ -847,6 +1017,15 @@ pub struct RegisterRunnerResponse {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub credential: ::buffa::MessageField<Credential, ::buffa::Inline<Credential>>,
+    /// The audience assertions must name: the server's public URL.
+    ///
+    /// Field 3: `audience`
+    #[serde(
+        rename = "audience",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub audience: ::buffa::alloc::string::String,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -856,6 +1035,7 @@ impl ::core::fmt::Debug for RegisterRunnerResponse {
         f.debug_struct("RegisterRunnerResponse")
             .field("runner_id", &self.runner_id)
             .field("credential", &self.credential)
+            .field("audience", &self.audience)
             .finish()
     }
 }
@@ -897,6 +1077,9 @@ impl ::buffa::Message for RegisterRunnerResponse {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if !self.audience.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.audience) as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -917,6 +1100,9 @@ impl ::buffa::Message for RegisterRunnerResponse {
                 buf,
             );
             self.credential.write_to(__cache, buf);
+        }
+        if !self.audience.is_empty() {
+            ::buffa::types::put_string_field(3u32, &self.audience, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -949,6 +1135,13 @@ impl ::buffa::Message for RegisterRunnerResponse {
                     ctx,
                 )?;
             }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.audience, buf)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -959,6 +1152,7 @@ impl ::buffa::Message for RegisterRunnerResponse {
     fn clear(&mut self) {
         self.runner_id.clear();
         self.credential = ::buffa::MessageField::none();
+        self.audience.clear();
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -991,12 +1185,322 @@ pub const __REGISTER_RUNNER_RESPONSE_JSON_ANY: ::buffa::type_registry::JsonAnyEn
     from_json: ::buffa::type_registry::any_from_json::<RegisterRunnerResponse>,
     is_wkt: false,
 };
-/// Credential is a short-lived runner credential.
+/// GetAccessTokenRequest proves the runner holds its private key.
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct GetAccessTokenRequest {
+    /// A JWT (RFC 7523) signed with the runner's key (EdDSA): iss and sub are the
+    /// runner ID, aud the audience from RegisterRunnerResponse, exp at most 5
+    /// minutes away, and jti unique; the server refuses a jti it has seen.
+    ///
+    /// Field 1: `assertion`
+    #[serde(
+        rename = "assertion",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub assertion: ::buffa::alloc::string::String,
+    /// What the runner is now.
+    ///
+    /// Field 2: `info`
+    #[serde(
+        rename = "info",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub info: ::buffa::MessageField<RunnerInfo, ::buffa::Inline<RunnerInfo>>,
+    #[serde(skip)]
+    #[doc(hidden)]
+    pub __buffa_unknown_fields: ::buffa::UnknownFields,
+}
+impl ::core::fmt::Debug for GetAccessTokenRequest {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("GetAccessTokenRequest")
+            .field("assertion", &self.assertion)
+            .field("info", &self.info)
+            .finish()
+    }
+}
+impl GetAccessTokenRequest {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/kiln.v1.GetAccessTokenRequest";
+}
+::buffa::impl_default_instance!(GetAccessTokenRequest);
+impl ::buffa::MessageName for GetAccessTokenRequest {
+    const PACKAGE: &'static str = "kiln.v1";
+    const NAME: &'static str = "GetAccessTokenRequest";
+    const FULL_NAME: &'static str = "kiln.v1.GetAccessTokenRequest";
+    const TYPE_URL: &'static str = "type.googleapis.com/kiln.v1.GetAccessTokenRequest";
+}
+impl ::buffa::Message for GetAccessTokenRequest {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if !self.assertion.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.assertion) as u64;
+        }
+        if self.info.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.info.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u64;
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if !self.assertion.is_empty() {
+            ::buffa::types::put_string_field(1u32, &self.assertion, buf);
+        }
+        if self.info.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                2u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.info.write_to(__cache, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.assertion, buf)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.info.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            _ => {
+                self.__buffa_unknown_fields
+                    .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.assertion.clear();
+        self.info = ::buffa::MessageField::none();
+        self.__buffa_unknown_fields.clear();
+    }
+}
+impl ::buffa::ExtensionSet for GetAccessTokenRequest {
+    const PROTO_FQN: &'static str = "kiln.v1.GetAccessTokenRequest";
+    fn unknown_fields(&self) -> &::buffa::UnknownFields {
+        &self.__buffa_unknown_fields
+    }
+    fn unknown_fields_mut(&mut self) -> &mut ::buffa::UnknownFields {
+        &mut self.__buffa_unknown_fields
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for GetAccessTokenRequest {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __GET_ACCESS_TOKEN_REQUEST_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/kiln.v1.GetAccessTokenRequest",
+    to_json: ::buffa::type_registry::any_to_json::<GetAccessTokenRequest>,
+    from_json: ::buffa::type_registry::any_from_json::<GetAccessTokenRequest>,
+    is_wkt: false,
+};
+/// GetAccessTokenResponse carries a fresh access token.
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct GetAccessTokenResponse {
+    /// The access token.
+    ///
+    /// Field 1: `credential`
+    #[serde(
+        rename = "credential",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub credential: ::buffa::MessageField<Credential, ::buffa::Inline<Credential>>,
+    #[serde(skip)]
+    #[doc(hidden)]
+    pub __buffa_unknown_fields: ::buffa::UnknownFields,
+}
+impl ::core::fmt::Debug for GetAccessTokenResponse {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("GetAccessTokenResponse")
+            .field("credential", &self.credential)
+            .finish()
+    }
+}
+impl GetAccessTokenResponse {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/kiln.v1.GetAccessTokenResponse";
+}
+::buffa::impl_default_instance!(GetAccessTokenResponse);
+impl ::buffa::MessageName for GetAccessTokenResponse {
+    const PACKAGE: &'static str = "kiln.v1";
+    const NAME: &'static str = "GetAccessTokenResponse";
+    const FULL_NAME: &'static str = "kiln.v1.GetAccessTokenResponse";
+    const TYPE_URL: &'static str = "type.googleapis.com/kiln.v1.GetAccessTokenResponse";
+}
+impl ::buffa::Message for GetAccessTokenResponse {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if self.credential.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.credential.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u64;
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if self.credential.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                1u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.credential.write_to(__cache, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.credential.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            _ => {
+                self.__buffa_unknown_fields
+                    .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.credential = ::buffa::MessageField::none();
+        self.__buffa_unknown_fields.clear();
+    }
+}
+impl ::buffa::ExtensionSet for GetAccessTokenResponse {
+    const PROTO_FQN: &'static str = "kiln.v1.GetAccessTokenResponse";
+    fn unknown_fields(&self) -> &::buffa::UnknownFields {
+        &self.__buffa_unknown_fields
+    }
+    fn unknown_fields_mut(&mut self) -> &mut ::buffa::UnknownFields {
+        &mut self.__buffa_unknown_fields
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for GetAccessTokenResponse {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __GET_ACCESS_TOKEN_RESPONSE_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/kiln.v1.GetAccessTokenResponse",
+    to_json: ::buffa::type_registry::any_to_json::<GetAccessTokenResponse>,
+    from_json: ::buffa::type_registry::any_from_json::<GetAccessTokenResponse>,
+    is_wkt: false,
+};
+/// Credential is a short-lived runner access token.
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
 pub struct Credential {
-    /// Bearer token.
+    /// Bearer token, starting with kacc_.
     ///
     /// Field 1: `token`
     #[serde(
@@ -1519,14 +2023,6 @@ pub struct SyncResponse {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u32"
     )]
     pub next_sync_ms: u32,
-    /// A fresh credential when the current one is about to expire.
-    ///
-    /// Field 3: `credential`
-    #[serde(
-        rename = "credential",
-        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
-    )]
-    pub credential: ::buffa::MessageField<Credential, ::buffa::Inline<Credential>>,
     /// Milliseconds the leases of the jobs listed in the request are renewed
     /// for, counted by the runner from when it sent the request. A runner that
     /// can't sync again before then cancels those jobs itself.
@@ -1548,7 +2044,6 @@ impl ::core::fmt::Debug for SyncResponse {
         f.debug_struct("SyncResponse")
             .field("actions", &self.actions)
             .field("next_sync_ms", &self.next_sync_ms)
-            .field("credential", &self.credential)
             .field("lease_ttl_ms", &self.lease_ttl_ms)
             .finish()
     }
@@ -1591,14 +2086,6 @@ impl ::buffa::Message for SyncResponse {
         if self.next_sync_ms != 0u32 {
             size += 1u64 + ::buffa::types::uint32_encoded_len(self.next_sync_ms) as u64;
         }
-        if self.credential.is_set() {
-            let __slot = __cache.reserve();
-            let inner_size = self.credential.compute_size(__cache);
-            __cache.set(__slot, inner_size);
-            size
-                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
-                    + inner_size as u64;
-        }
         if self.lease_ttl_ms != 0u32 {
             size += 1u64 + ::buffa::types::uint32_encoded_len(self.lease_ttl_ms) as u64;
         }
@@ -1622,14 +2109,6 @@ impl ::buffa::Message for SyncResponse {
         }
         if self.next_sync_ms != 0u32 {
             ::buffa::types::put_uint32_field(2u32, self.next_sync_ms, buf);
-        }
-        if self.credential.is_set() {
-            ::buffa::types::put_len_delimited_header(
-                3u32,
-                u64::from(__cache.consume_next()),
-                buf,
-            );
-            self.credential.write_to(__cache, buf);
         }
         if self.lease_ttl_ms != 0u32 {
             ::buffa::types::put_uint32_field(4u32, self.lease_ttl_ms, buf);
@@ -1666,17 +2145,6 @@ impl ::buffa::Message for SyncResponse {
                 )?;
                 self.next_sync_ms = ::buffa::types::decode_uint32(buf)?;
             }
-            3u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
-                ::buffa::Message::merge_length_delimited(
-                    self.credential.get_or_insert_default(),
-                    buf,
-                    ctx,
-                )?;
-            }
             4u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
@@ -1694,7 +2162,6 @@ impl ::buffa::Message for SyncResponse {
     fn clear(&mut self) {
         self.actions.clear();
         self.next_sync_ms = 0u32;
-        self.credential = ::buffa::MessageField::none();
         self.lease_ttl_ms = 0u32;
         self.__buffa_unknown_fields.clear();
     }

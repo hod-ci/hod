@@ -113,15 +113,19 @@ async fn runner(store: &Store, org: OrgId) -> Uuid {
         .register_runner(
             b"token",
             NewRunner {
-                name: "r".into(),
-                labels: vec![],
-                capabilities: vec![],
-                os: "linux".into(),
-                arch: "amd64".into(),
-                version: "0".into(),
-                slots: 1,
-                credential_hash: Uuid::now_v7().as_bytes().to_vec(),
-                credential_ttl: TTL,
+                info: kiln_store::RunnerInfo {
+                    name: "r".into(),
+                    labels: vec![],
+                    capabilities: vec![],
+                    os: "linux".into(),
+                    arch: "amd64".into(),
+                    version: "0".into(),
+                    slots: 1,
+                },
+                public_key: vec![7; 32],
+                ephemeral: false,
+                access_token_hash: Uuid::now_v7().as_bytes().to_vec(),
+                access_token_ttl: TTL,
             },
         )
         .await

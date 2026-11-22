@@ -16,6 +16,9 @@ pub use generated::*;
 #[rustfmt::skip]
 pub mod connect;
 
+#[cfg(feature = "identity")]
+pub mod identity;
+
 /// The `kiln.v1` protobuf descriptors as a serialized `FileDescriptorSet`
 /// (a `buf build` image), for CEL type checking and reflection.
 pub const DESCRIPTOR_SET: &[u8] = include_bytes!("../descriptors.binpb");

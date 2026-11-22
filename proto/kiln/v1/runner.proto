@@ -9,9 +9,14 @@ import "kiln/v1/pipeline.proto";
 // (docs/design/runner-protocol.md). The runner always calls the server, and
 // every call is unary and safe to retry.
 service RunnerService {
-  // RegisterRunner exchanges a pool's registration token for a runner ID and a
-  // credential. Called once per runner start.
+  // RegisterRunner exchanges a pool's registration token and the runner's
+  // public key for a runner ID and a first access token. Called once per
+  // runner identity: a restarted runner keeps its ID and key.
   rpc RegisterRunner(RegisterRunnerRequest) returns (RegisterRunnerResponse);
+  // GetAccessToken exchanges an assertion signed with the runner's key for a
+  // fresh access token. Needs no bearer token. The runner calls it at start
+  // and before its access token expires.
+  rpc GetAccessToken(GetAccessTokenRequest) returns (GetAccessTokenResponse);
   // Sync reports the runner's state, renews the leases of its jobs, and
   // returns what to do next. Long-polls while the runner has free slots.
   rpc Sync(SyncRequest) returns (SyncResponse);
@@ -30,41 +35,72 @@ service RunnerService {
   rpc PrepareUpload(PrepareUploadRequest) returns (PrepareUploadResponse);
 }
 
-// RegisterRunnerRequest identifies a starting runner.
+// RegisterRunnerRequest registers a new runner identity.
 message RegisterRunnerRequest {
+  reserved 2 to 8;
+  reserved "name", "labels", "os", "arch", "version", "slots", "capabilities";
   // Registration token of the pool, created by an admin.
   string registration_token = 1;
-  // Display name, for example the host name.
-  string name = 2;
-  // Labels the runner offers; jobs' runs-on must be a subset.
-  repeated string labels = 3;
-  // Operating system: "linux", "macos", "windows".
-  string os = 4;
-  // CPU architecture: "amd64", "arm64".
-  string arch = 5;
-  // Kiln version of the runner.
-  string version = 6;
-  // How many jobs the runner runs at once.
-  uint32 slots = 7;
-  // Features the runner supports, for example "docker", "host". The server
-  // assigns only jobs whose needs these cover.
-  repeated string capabilities = 8;
   // True for a runner that takes one job and exits. The server deregisters it
   // when that job ends.
   bool ephemeral = 9;
+  // The runner's Ed25519 public key, 32 bytes. Assertions for GetAccessToken
+  // must be signed with its private key.
+  bytes public_key = 10;
+  // What the runner is.
+  RunnerInfo info = 11;
+}
+
+// RunnerInfo is what a runner is: sent when it registers and each time it
+// gets an access token, so a restarted runner can change its labels, slots
+// or version without registering again.
+message RunnerInfo {
+  // Display name, for example the host name.
+  string name = 1;
+  // Labels the runner offers; jobs' runs-on must be a subset.
+  repeated string labels = 2;
+  // Operating system: "linux", "macos", "windows".
+  string os = 3;
+  // CPU architecture: "amd64", "arm64".
+  string arch = 4;
+  // Kiln version of the runner.
+  string version = 5;
+  // How many jobs the runner runs at once.
+  uint32 slots = 6;
+  // Features the runner supports, for example "docker", "host". The server
+  // assigns only jobs whose needs these cover.
+  repeated string capabilities = 7;
 }
 
 // RegisterRunnerResponse identifies the runner from now on.
 message RegisterRunnerResponse {
-  // Runner ID, sent in every later call.
+  // Runner ID, sent in every later call and as the assertions' subject.
   string runner_id = 1;
-  // Credential for every later call, as a bearer token.
+  // A first access token, so the runner can sync at once.
   Credential credential = 2;
+  // The audience assertions must name: the server's public URL.
+  string audience = 3;
 }
 
-// Credential is a short-lived runner credential.
+// GetAccessTokenRequest proves the runner holds its private key.
+message GetAccessTokenRequest {
+  // A JWT (RFC 7523) signed with the runner's key (EdDSA): iss and sub are the
+  // runner ID, aud the audience from RegisterRunnerResponse, exp at most 5
+  // minutes away, and jti unique; the server refuses a jti it has seen.
+  string assertion = 1;
+  // What the runner is now.
+  RunnerInfo info = 2;
+}
+
+// GetAccessTokenResponse carries a fresh access token.
+message GetAccessTokenResponse {
+  // The access token.
+  Credential credential = 1;
+}
+
+// Credential is a short-lived runner access token.
 message Credential {
-  // Bearer token.
+  // Bearer token, starting with kacc_.
   string token = 1;
   // When it expires, in Unix milliseconds.
   int64 expires_at_ms = 2;
@@ -95,8 +131,8 @@ message SyncResponse {
   // Milliseconds until the next Sync. The runner syncs sooner when a slot
   // frees up.
   uint32 next_sync_ms = 2;
-  // A fresh credential when the current one is about to expire.
-  Credential credential = 3;
+  reserved 3;
+  reserved "credential";
   // Milliseconds the leases of the jobs listed in the request are renewed
   // for, counted by the runner from when it sent the request. A runner that
   // can't sync again before then cancels those jobs itself.

@@ -7,13 +7,13 @@ use std::time::Duration;
 use kiln_api::{JobStatus, ReasonCode};
 use kiln_store::runners::{MAX_UNSTARTED, Output, Released};
 use kiln_store::testing::database;
-use kiln_store::{Ending, NewJob, NewRun, NewRunner, OrgId, Store};
+use kiln_store::{AssertionId, Ending, NewJob, NewRun, NewRunner, OrgId, RunnerInfo, Store};
 use uuid::Uuid;
 
 const TTL: Duration = Duration::from_secs(60);
 
-fn runner(name: &str, labels: &[&str], credential: &[u8]) -> NewRunner {
-    NewRunner {
+fn info(name: &str, labels: &[&str]) -> RunnerInfo {
+    RunnerInfo {
         name: name.into(),
         labels: labels.iter().map(|l| l.to_string()).collect(),
         capabilities: vec![],
@@ -21,8 +21,17 @@ fn runner(name: &str, labels: &[&str], credential: &[u8]) -> NewRunner {
         arch: "amd64".into(),
         version: "0.0.0".into(),
         slots: 1,
-        credential_hash: credential.to_vec(),
-        credential_ttl: Duration::from_secs(3600),
+    }
+}
+
+/// A runner whose first access token hashes to `token`.
+fn runner(name: &str, labels: &[&str], token: &[u8]) -> NewRunner {
+    NewRunner {
+        info: info(name, labels),
+        public_key: vec![7; 32],
+        ephemeral: false,
+        access_token_hash: token.to_vec(),
+        access_token_ttl: Duration::from_secs(3600),
     }
 }
 
@@ -112,10 +121,16 @@ async fn registration_needs_a_known_token() {
         .unwrap()
         .unwrap();
     assert_eq!(got_org, org);
-    let (found_org, found) = store.runner_by_credential(b"c1").await.unwrap().unwrap();
+    let (found_org, found) = store.runner_by_access_token(b"c1").await.unwrap().unwrap();
     assert_eq!((found_org, found.id), (org, id));
     assert_eq!(found.labels, ["linux"]);
-    assert!(store.runner_by_credential(b"nope").await.unwrap().is_none());
+    assert!(
+        store
+            .runner_by_access_token(b"nope")
+            .await
+            .unwrap()
+            .is_none()
+    );
 
     // A new configured token replaces the old one.
     store
@@ -136,6 +151,103 @@ async fn registration_needs_a_known_token() {
             .unwrap()
             .is_some()
     );
+}
+
+#[tokio::test]
+async fn access_tokens_assertions_and_deregistering() {
+    let Some(store) = kiln_store::testing::database().await else {
+        return;
+    };
+    let (org, _, _) = setup(&store, &[]).await;
+    let (_, id) = store
+        .register_runner(b"token", runner("r", &["linux"], b"t1"))
+        .await
+        .unwrap()
+        .unwrap();
+    let key = store.runner_key(id).await.unwrap().unwrap();
+    assert_eq!((key.org, key.public_key), (org, vec![7; 32]));
+
+    // A fresh assertion gets a token and updates what the runner is; the
+    // same jti again gets nothing.
+    let exp = sqlx::types::time::OffsetDateTime::now_utc() + Duration::from_secs(300);
+    let hour = Duration::from_secs(3600);
+    let newer = info("r", &["linux", "gpu"]);
+    assert!(
+        store
+            .issue_access_token(
+                org,
+                id,
+                &AssertionId {
+                    jti: "j1",
+                    expires_at: exp
+                },
+                &newer,
+                b"t2",
+                hour
+            )
+            .await
+            .unwrap()
+    );
+    assert!(
+        !store
+            .issue_access_token(
+                org,
+                id,
+                &AssertionId {
+                    jti: "j1",
+                    expires_at: exp
+                },
+                &newer,
+                b"t3",
+                hour
+            )
+            .await
+            .unwrap()
+    );
+    let (_, r) = store.runner_by_access_token(b"t2").await.unwrap().unwrap();
+    assert_eq!(r.labels, ["linux", "gpu"]);
+    assert!(store.runner_by_access_token(b"t3").await.unwrap().is_none());
+    // The first token still works until it expires.
+    assert!(store.runner_by_access_token(b"t1").await.unwrap().is_some());
+    sqlx::query(
+        "UPDATE runner_access_tokens SET expires_at = now() - interval '1 s' WHERE token_hash = $1",
+    )
+    .bind(&b"t1"[..])
+    .execute(store.pool())
+    .await
+    .unwrap();
+    assert!(store.runner_by_access_token(b"t1").await.unwrap().is_none());
+    store.delete_expired_runner_tokens().await.unwrap();
+
+    let listed = store.list_runners(org).await.unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(
+        (listed[0].status.as_str(), listed[0].info.slots),
+        ("online", 1)
+    );
+
+    // Deregistered: no tokens, no key, no new tokens.
+    assert!(store.deregister_runner(org, id).await.unwrap());
+    assert!(!store.deregister_runner(org, id).await.unwrap());
+    assert!(store.runner_by_access_token(b"t2").await.unwrap().is_none());
+    assert!(store.runner_key(id).await.unwrap().is_none());
+    assert!(
+        !store
+            .issue_access_token(
+                org,
+                id,
+                &AssertionId {
+                    jti: "j2",
+                    expires_at: exp
+                },
+                &newer,
+                b"t4",
+                hour
+            )
+            .await
+            .unwrap()
+    );
+    assert_eq!(store.list_runners(org).await.unwrap()[0].status, "gone");
 }
 
 #[tokio::test]
@@ -442,7 +554,7 @@ async fn unseen_runners_are_gone_and_stuck_jobs_expire() {
             .unwrap(),
         1
     );
-    assert!(store.runner_by_credential(b"c1").await.unwrap().is_none());
+    assert!(store.runner_by_access_token(b"c1").await.unwrap().is_none());
     assert!(
         !store
             .online_runner_covers(org, &want(&["linux"]), &[])

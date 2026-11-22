@@ -57,7 +57,10 @@ pub mod __buffa {
         reg.register_json_any(super::__JOB_RESULT_JSON_ANY);
         reg.register_json_any(super::__LOCATION_JSON_ANY);
         reg.register_json_any(super::__REGISTER_RUNNER_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__RUNNER_INFO_JSON_ANY);
         reg.register_json_any(super::__REGISTER_RUNNER_RESPONSE_JSON_ANY);
+        reg.register_json_any(super::__GET_ACCESS_TOKEN_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__GET_ACCESS_TOKEN_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__CREDENTIAL_JSON_ANY);
         reg.register_json_any(super::__SYNC_REQUEST_JSON_ANY);
         reg.register_json_any(super::__RUNNING_JOB_JSON_ANY);
@@ -163,9 +166,21 @@ pub use self::__buffa::view::RegisterRunnerRequestView;
 #[doc(inline)]
 pub use self::__buffa::view::RegisterRunnerRequestOwnedView;
 #[doc(inline)]
+pub use self::__buffa::view::RunnerInfoView;
+#[doc(inline)]
+pub use self::__buffa::view::RunnerInfoOwnedView;
+#[doc(inline)]
 pub use self::__buffa::view::RegisterRunnerResponseView;
 #[doc(inline)]
 pub use self::__buffa::view::RegisterRunnerResponseOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::GetAccessTokenRequestView;
+#[doc(inline)]
+pub use self::__buffa::view::GetAccessTokenRequestOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::GetAccessTokenResponseView;
+#[doc(inline)]
+pub use self::__buffa::view::GetAccessTokenResponseOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::CredentialView;
 #[doc(inline)]

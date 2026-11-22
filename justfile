@@ -82,7 +82,7 @@ dev-server *args:
 # Run a runner for the dev server, allowed to give jobs a Docker daemon
 # (Kiln's own tests need one), on the host network (dev-machine-friendly)
 dev-runner *args:
-    . .dev/env && cargo run -p kiln -- runner --server "$KILN_SERVER" --allow-docker --network host --work-dir "$PWD/.dev/runner" {{args}}
+    . .dev/env && cargo run -p kiln -- runner --server "$KILN_SERVER" --allow-docker --network host --work-dir "$PWD/.dev/runner" --state-dir "$PWD/.dev/runner-state" {{args}}
 
 # Push HEAD to the dev Forgejo: its webhook starts a run on the dev server
 dev-push:

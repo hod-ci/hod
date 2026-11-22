@@ -6,6 +6,14 @@ pub type OwnedRegisterRunnerRequestView = ::buffa::view::OwnedView<
 pub type OwnedRegisterRunnerResponseView = ::buffa::view::OwnedView<
     crate::generated::kiln::v1::__buffa::view::RegisterRunnerResponseView<'static>,
 >;
+///Shorthand for `OwnedView<GetAccessTokenRequestView<'static>>`.
+pub type OwnedGetAccessTokenRequestView = ::buffa::view::OwnedView<
+    crate::generated::kiln::v1::__buffa::view::GetAccessTokenRequestView<'static>,
+>;
+///Shorthand for `OwnedView<GetAccessTokenResponseView<'static>>`.
+pub type OwnedGetAccessTokenResponseView = ::buffa::view::OwnedView<
+    crate::generated::kiln::v1::__buffa::view::GetAccessTokenResponseView<'static>,
+>;
 ///Shorthand for `OwnedView<SyncRequestView<'static>>`.
 pub type OwnedSyncRequestView = ::buffa::view::OwnedView<
     crate::generated::kiln::v1::__buffa::view::SyncRequestView<'static>,
@@ -66,6 +74,40 @@ for crate::generated::kiln::v1::__buffa::view::RegisterRunnerResponseView<'_> {
 impl ::connectrpc::Encodable<crate::generated::kiln::v1::RegisterRunnerResponse>
 for ::buffa::view::OwnedView<
     crate::generated::kiln::v1::__buffa::view::RegisterRunnerResponseView<'static>,
+> {
+    fn encode(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::buffa::bytes::Bytes, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body(self.reborrow(), codec)
+    }
+    /// An `OwnedView` still holds the buffer it was decoded from, so
+    /// its large fields can be handed to the response body by
+    /// reference count instead of copied. The bare view impl above
+    /// cannot do this: it has borrows but no buffer to name.
+    fn encode_segments(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::connectrpc::EncodedBody, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body_segments(
+            self.reborrow(),
+            self.bytes(),
+            codec,
+        )
+    }
+}
+impl ::connectrpc::Encodable<crate::generated::kiln::v1::GetAccessTokenResponse>
+for crate::generated::kiln::v1::__buffa::view::GetAccessTokenResponseView<'_> {
+    fn encode(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::buffa::bytes::Bytes, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body(self, codec)
+    }
+}
+impl ::connectrpc::Encodable<crate::generated::kiln::v1::GetAccessTokenResponse>
+for ::buffa::view::OwnedView<
+    crate::generated::kiln::v1::__buffa::view::GetAccessTokenResponseView<'static>,
 > {
     fn encode(
         &self,
@@ -300,6 +342,12 @@ pub const RUNNER_SERVICE_REGISTER_RUNNER_SPEC: ::connectrpc::Spec = ::connectrpc
         ::connectrpc::StreamType::Unary,
     )
     .with_idempotency_level(::connectrpc::IdempotencyLevel::Unknown);
+/// Static [`Spec`](::connectrpc::Spec) for the `GetAccessToken` RPC, as seen by the server; the generated client passes it with [`origin`](::connectrpc::Spec::origin) `Client` (compare across sides with [`Spec::same_method`](::connectrpc::Spec::same_method)).
+pub const RUNNER_SERVICE_GET_ACCESS_TOKEN_SPEC: ::connectrpc::Spec = ::connectrpc::Spec::server(
+        "/kiln.v1.RunnerService/GetAccessToken",
+        ::connectrpc::StreamType::Unary,
+    )
+    .with_idempotency_level(::connectrpc::IdempotencyLevel::Unknown);
 /// Static [`Spec`](::connectrpc::Spec) for the `Sync` RPC, as seen by the server; the generated client passes it with [`origin`](::connectrpc::Spec::origin) `Client` (compare across sides with [`Spec::same_method`](::connectrpc::Spec::same_method)).
 pub const RUNNER_SERVICE_SYNC_SPEC: ::connectrpc::Spec = ::connectrpc::Spec::server(
         "/kiln.v1.RunnerService/Sync",
@@ -389,8 +437,9 @@ pub const RUNNER_SERVICE_PREPARE_UPLOAD_SPEC: ::connectrpc::Spec = ::connectrpc:
 /// example` doc.
 #[allow(clippy::type_complexity)]
 pub trait RunnerService: Send + Sync + 'static {
-    /// RegisterRunner exchanges a pool's registration token for a runner ID and a
-    /// credential. Called once per runner start.
+    /// RegisterRunner exchanges a pool's registration token and the runner's
+    /// public key for a runner ID and a first access token. Called once per
+    /// runner identity: a restarted runner keeps its ID and key.
     ///
     /// `'a` lets the response body borrow from `&self` (e.g. server-resident state).
     ///
@@ -410,6 +459,31 @@ pub trait RunnerService: Send + Sync + 'static {
         Output = ::connectrpc::ServiceResult<
             impl ::connectrpc::Encodable<
                 crate::generated::kiln::v1::RegisterRunnerResponse,
+            > + Send + use<'a, Self>,
+        >,
+    > + Send;
+    /// GetAccessToken exchanges an assertion signed with the runner's key for a
+    /// fresh access token. Needs no bearer token. The runner calls it at start
+    /// and before its access token expires.
+    ///
+    /// `'a` lets the response body borrow from `&self` (e.g. server-resident state).
+    ///
+    /// `request` is borrowed from the request body and is valid for the
+    /// duration of the call; message fields are read directly on it
+    /// (zero-copy). The response cannot borrow from `request` — use
+    /// `.to_owned_message()` (or copy the specific fields) for anything
+    /// returned, stored, or moved into `tokio::spawn`.
+    fn get_access_token<'a>(
+        &'a self,
+        ctx: ::connectrpc::RequestContext,
+        request: ::connectrpc::ServiceRequest<
+            '_,
+            crate::generated::kiln::v1::GetAccessTokenRequest,
+        >,
+    ) -> impl ::std::future::Future<
+        Output = ::connectrpc::ServiceResult<
+            impl ::connectrpc::Encodable<
+                crate::generated::kiln::v1::GetAccessTokenResponse,
             > + Send + use<'a, Self>,
         >,
     > + Send;
@@ -616,6 +690,35 @@ impl<S: RunnerService> RunnerServiceExt for S {
                 },
             )
             .with_spec(RUNNER_SERVICE_REGISTER_RUNNER_SPEC)
+            .route_view(
+                RUNNER_SERVICE_SERVICE_NAME,
+                "GetAccessToken",
+                {
+                    let svc = ::std::sync::Arc::clone(&self);
+                    ::connectrpc::view_handler_fn(move |
+                        ctx,
+                        req: ::buffa::view::OwnedView<
+                            crate::generated::kiln::v1::__buffa::view::GetAccessTokenRequestView<
+                                'static,
+                            >,
+                        >,
+                        format|
+                    {
+                        let svc = ::std::sync::Arc::clone(&svc);
+                        async move {
+                            let sreq = ::connectrpc::ServiceRequest::<
+                                crate::generated::kiln::v1::GetAccessTokenRequest,
+                            >::from_parts(req.reborrow(), req.bytes());
+                            svc.get_access_token(ctx, sreq)
+                                .await?
+                                .encode::<
+                                    crate::generated::kiln::v1::GetAccessTokenResponse,
+                                >(format)
+                        }
+                    })
+                },
+            )
+            .with_spec(RUNNER_SERVICE_GET_ACCESS_TOKEN_SPEC)
             .route_view(
                 RUNNER_SERVICE_SERVICE_NAME,
                 "Sync",
@@ -848,6 +951,12 @@ impl<T: RunnerService> ::connectrpc::Dispatcher for RunnerServiceServer<T> {
                         .with_spec(RUNNER_SERVICE_REGISTER_RUNNER_SPEC),
                 )
             }
+            "GetAccessToken" => {
+                Some(
+                    ::connectrpc::dispatcher::codegen::MethodDescriptor::unary(false)
+                        .with_spec(RUNNER_SERVICE_GET_ACCESS_TOKEN_SPEC),
+                )
+            }
             "Sync" => {
                 Some(
                     ::connectrpc::dispatcher::codegen::MethodDescriptor::unary(false)
@@ -918,6 +1027,28 @@ impl<T: RunnerService> ::connectrpc::Dispatcher for RunnerServiceServer<T> {
                         .await?
                         .encode::<
                             crate::generated::kiln::v1::RegisterRunnerResponse,
+                        >(format)
+                })
+            }
+            "GetAccessToken" => {
+                let svc = ::std::sync::Arc::clone(&self.inner);
+                Box::pin(async move {
+                    let body = ::connectrpc::dispatcher::codegen::request_proto_bytes::<
+                        crate::generated::kiln::v1::GetAccessTokenRequest,
+                    >(request.encoded()?, format)?;
+                    let req: crate::generated::kiln::v1::__buffa::view::GetAccessTokenRequestView<
+                        '_,
+                    > = ::connectrpc::dispatcher::codegen::decode_borrowed_request_view(
+                        &body,
+                        ctx.decode_options(),
+                    )?;
+                    let req = ::connectrpc::ServiceRequest::<
+                        crate::generated::kiln::v1::GetAccessTokenRequest,
+                    >::from_parts(&req, &body);
+                    svc.get_access_token(ctx, req)
+                        .await?
+                        .encode::<
+                            crate::generated::kiln::v1::GetAccessTokenResponse,
                         >(format)
                 })
             }
@@ -1220,6 +1351,51 @@ where
                 &self.transport,
                 &self.config,
                 RUNNER_SERVICE_REGISTER_RUNNER_SPEC
+                    .with_origin(::connectrpc::SpecOrigin::Client),
+                request,
+                options,
+            )
+            .await
+    }
+    /// Call the GetAccessToken RPC. Sends a request to /kiln.v1.RunnerService/GetAccessToken.
+    pub async fn get_access_token(
+        &self,
+        request: crate::generated::kiln::v1::GetAccessTokenRequest,
+    ) -> Result<
+        ::connectrpc::client::UnaryResponse<
+            ::buffa::view::OwnedView<
+                crate::generated::kiln::v1::__buffa::view::GetAccessTokenResponseView<
+                    'static,
+                >,
+            >,
+        >,
+        ::connectrpc::ConnectError,
+    > {
+        self.get_access_token_with_options(
+                request,
+                ::connectrpc::client::CallOptions::default(),
+            )
+            .await
+    }
+    /// Call the GetAccessToken RPC with explicit per-call options. Options override [`ClientConfig`](::connectrpc::client::ClientConfig) defaults.
+    pub async fn get_access_token_with_options(
+        &self,
+        request: crate::generated::kiln::v1::GetAccessTokenRequest,
+        options: ::connectrpc::client::CallOptions,
+    ) -> Result<
+        ::connectrpc::client::UnaryResponse<
+            ::buffa::view::OwnedView<
+                crate::generated::kiln::v1::__buffa::view::GetAccessTokenResponseView<
+                    'static,
+                >,
+            >,
+        >,
+        ::connectrpc::ConnectError,
+    > {
+        ::connectrpc::client::call_unary(
+                &self.transport,
+                &self.config,
+                RUNNER_SERVICE_GET_ACCESS_TOKEN_SPEC
                     .with_origin(::connectrpc::SpecOrigin::Client),
                 request,
                 options,

@@ -22,7 +22,7 @@ hmac.workspace = true
 kiln-api = { workspace = true, features = ["openapi"] }
 kiln-cel.workspace = true
 kiln-pipeline.workspace = true
-kiln-proto = { workspace = true, features = ["connect"] }
+kiln-proto = { workspace = true, features = ["connect", "identity"] }
 kiln-forge.workspace = true
 kiln-store.workspace = true
 object_store.workspace = true

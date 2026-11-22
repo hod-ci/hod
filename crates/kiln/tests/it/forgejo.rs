@@ -47,10 +47,16 @@ impl Runner {
     fn start(s: &TestServer) -> Runner {
         let work = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("runner-forgejo");
         let _ = std::fs::remove_dir_all(&work);
+        // Not under the work dir: jobs leave root-owned files there, which
+        // can keep it from being removed.
+        let state = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("runner-forgejo-state");
+        let _ = std::fs::remove_dir_all(&state);
         let mut c = Command::new(env!("CARGO_BIN_EXE_kiln"));
         c.args(["runner", "--server", &s.url, "--name", "forgejo-e2e"])
             .arg("--work-dir")
             .arg(&work)
+            .arg("--state-dir")
+            .arg(&state)
             .args(["--git-protocols", "http", "--slots", "2"])
             .env("KILN_RUNNER_TOKEN", TEST_RUNNER_TOKEN)
             .stdout(Stdio::null())

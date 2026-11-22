@@ -73,9 +73,15 @@ impl Runner {
     fn start_with(s: &TestServer, name: &str, args: &[&str]) -> Runner {
         let work = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("runner-{name}"));
         let _ = std::fs::remove_dir_all(&work);
+        // Not under the work dir: jobs leave root-owned files there, which
+        // can keep it from being removed.
+        let state = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("runner-{name}-state"));
+        let _ = std::fs::remove_dir_all(&state);
         let mut c = Command::new(env!("CARGO_BIN_EXE_kiln"));
         c.args(["runner", "--server", &s.url, "--name", name, "--work-dir"])
             .arg(&work)
+            .arg("--state-dir")
+            .arg(&state)
             .args(args)
             .env("KILN_RUNNER_TOKEN", TEST_RUNNER_TOKEN)
             .env("KILN_GIT_PROTOCOLS", "file")

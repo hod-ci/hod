@@ -50,7 +50,7 @@ services:
     # --allow-docker: jobs with `docker: true` get a Docker daemon of their
     # own, in a privileged container (ADR-0012). Remove it if this runner
     # runs pipelines you don't trust.
-    command: ["--server", "http://kiln-server:8080", "--work-dir", "/var/lib/kiln-runner", "--allow-docker"]
+    command: ["--server", "http://kiln-server:8080", "--work-dir", "/var/lib/kiln-runner", "--state-dir", "/var/lib/kiln-runner-state", "--allow-docker"]
     # The runner starts job containers on this machine's Docker, through its
     # socket. Access to the socket is root on the host anyway.
     user: root
@@ -63,7 +63,11 @@ services:
       # The host's Docker mounts job workspaces into job containers, so they
       # must be at the same path on the host as in this container.
       - /var/lib/kiln-runner:/var/lib/kiln-runner
+      # The runner's identity (ADR-0013): kept, so a restarted runner is the
+      # same runner and doesn't register again.
+      - kiln-runner-state:/var/lib/kiln-runner-state
 
 volumes:
   postgres:
   kiln:
+  kiln-runner-state:

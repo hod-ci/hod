@@ -640,6 +640,92 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/runners": {
+      "get": {
+        "tags": [
+          "runners"
+        ],
+        "summary": "List the org's runners: those not gone, then those gone in the last day.",
+        "operationId": "list_runners",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Org name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunnerList"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such org",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/runners/{id}": {
+      "delete": {
+        "tags": [
+          "runners"
+        ],
+        "summary": "Deregister a runner.",
+        "description": "Its access tokens stop working at once and its key is refused, so it\ncan't get new ones; it has to register again with a registration token.\nJobs it was running are requeued when their leases expire.",
+        "operationId": "delete_runner",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Org name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Runner ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deregistered"
+          },
+          "404": {
+            "description": "No such org, or no registered runner with that ID",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{org}/runs": {
       "get": {
         "tags": [
@@ -1550,6 +1636,94 @@
           "canceling",
           "ended"
         ]
+      },
+      "RunnerList": {
+        "type": "object",
+        "description": "An org's runners: those not gone, then those gone in the last day.",
+        "required": [
+          "runners"
+        ],
+        "properties": {
+          "runners": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RunnerSummary"
+            },
+            "description": "The runners."
+          }
+        }
+      },
+      "RunnerSummary": {
+        "type": "object",
+        "description": "A runner registered with the server.",
+        "required": [
+          "id",
+          "name",
+          "pool",
+          "status",
+          "labels",
+          "capabilities",
+          "version",
+          "slots",
+          "ephemeral",
+          "created_at",
+          "last_seen_at"
+        ],
+        "properties": {
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Features it supports, such as `docker` and `dind`."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it registered."
+          },
+          "ephemeral": {
+            "type": "boolean",
+            "description": "It takes one job and is deregistered after it."
+          },
+          "id": {
+            "type": "string",
+            "description": "Runner ID (a UUID)."
+          },
+          "labels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Labels it offers."
+          },
+          "last_seen_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it last called the server."
+          },
+          "name": {
+            "type": "string",
+            "description": "Display name."
+          },
+          "pool": {
+            "type": "string",
+            "description": "Its pool."
+          },
+          "slots": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Jobs it runs at once."
+          },
+          "status": {
+            "type": "string",
+            "description": "`online`, `draining` or `gone`."
+          },
+          "version": {
+            "type": "string",
+            "description": "Kiln version."
+          }
+        }
       },
       "RunnerToken": {
         "type": "object",

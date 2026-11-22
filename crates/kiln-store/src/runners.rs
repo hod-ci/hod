@@ -8,7 +8,7 @@
 //! a cycle. Renewing a lease and recording steps touch only the job's own
 //! rows and take no run lock.
 //!
-//! Secrets (registration tokens, runner credentials) arrive here already
+//! Secrets (registration tokens, access tokens) arrive here already
 //! hashed: the store never sees them in plain text.
 
 use std::time::Duration;
@@ -63,9 +63,10 @@ pub struct RegistrationToken {
     pub configured: bool,
 }
 
-/// A runner registering.
-#[derive(Debug, Clone)]
-pub struct NewRunner {
+/// What a runner says it is, when it registers and each time it gets an
+/// access token.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunnerInfo {
     /// Display name.
     pub name: String,
     /// Labels it offers.
@@ -80,10 +81,59 @@ pub struct NewRunner {
     pub version: String,
     /// Jobs it runs at once.
     pub slots: i32,
-    /// SHA-256 of the credential it will use.
-    pub credential_hash: Vec<u8>,
-    /// How long the credential is valid.
-    pub credential_ttl: Duration,
+}
+
+/// A runner registering.
+#[derive(Debug, Clone)]
+pub struct NewRunner {
+    /// What it is.
+    pub info: RunnerInfo,
+    /// Its Ed25519 public key, 32 bytes.
+    pub public_key: Vec<u8>,
+    /// It takes one job and is deregistered when that job ends.
+    pub ephemeral: bool,
+    /// SHA-256 of its first access token.
+    pub access_token_hash: Vec<u8>,
+    /// How long access tokens are valid.
+    pub access_token_ttl: Duration,
+}
+
+/// A runner, as listed for admins.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunnerRow {
+    /// Runner ID.
+    pub id: Uuid,
+    /// Its pool.
+    pub pool: String,
+    /// What it said it is, last time it got an access token.
+    pub info: RunnerInfo,
+    /// It takes one job only.
+    pub ephemeral: bool,
+    /// `online`, `draining` or `gone`.
+    pub status: String,
+    /// When it registered.
+    pub created_at: OffsetDateTime,
+    /// When it last called the server.
+    pub last_seen_at: OffsetDateTime,
+}
+
+/// An accepted assertion, remembered until it expires so it is never
+/// accepted twice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AssertionId<'a> {
+    /// Its `jti`.
+    pub jti: &'a str,
+    /// Its `exp`.
+    pub expires_at: OffsetDateTime,
+}
+
+/// A runner's key, to verify its assertions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunnerKey {
+    /// The runner's org.
+    pub org: OrgId,
+    /// Its Ed25519 public key, 32 bytes.
+    pub public_key: Vec<u8>,
 }
 
 /// A job and where it belongs: a queued job a runner could take, or one
@@ -385,24 +435,33 @@ impl Store {
             return Ok(None);
         };
         let id = Uuid::now_v7();
+        let info = &runner.info;
         sqlx::query!(
             r#"INSERT INTO runners (org_id, id, pool, name, labels, capabilities, os, arch,
-                                    version, slots, ephemeral, status, credential_hash,
-                                    credential_expires_at)
-               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, false, 'online', $11,
-                       now() + $12)"#,
+                                    version, slots, ephemeral, status, public_key)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'online', $12)"#,
             token.org_id,
             id,
             token.pool,
-            runner.name,
-            &runner.labels,
-            &runner.capabilities,
-            runner.os,
-            runner.arch,
-            runner.version,
-            runner.slots,
-            runner.credential_hash,
-            interval(runner.credential_ttl)
+            info.name,
+            &info.labels,
+            &info.capabilities,
+            info.os,
+            info.arch,
+            info.version,
+            info.slots,
+            runner.ephemeral,
+            runner.public_key
+        )
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query!(
+            r#"INSERT INTO runner_access_tokens (token_hash, org_id, runner_id, expires_at)
+               VALUES ($1, $2, $3, now() + $4)"#,
+            runner.access_token_hash,
+            token.org_id,
+            id,
+            interval(runner.access_token_ttl)
         )
         .execute(&mut *tx)
         .await?;
@@ -410,15 +469,169 @@ impl Store {
         Ok(Some((OrgId(token.org_id), id)))
     }
 
-    /// The online or draining runner whose credential hashes to `hash`, if
-    /// the credential is valid. Marks the runner as seen now.
-    pub async fn runner_by_credential(&self, hash: &[u8]) -> Result<Option<(OrgId, Runner)>> {
+    /// The key of runner `id`, if it is online or draining.
+    pub async fn runner_key(&self, id: Uuid) -> Result<Option<RunnerKey>> {
         let row = sqlx::query!(
-            r#"UPDATE runners SET last_seen_at = now()
-               WHERE credential_hash = $1 AND credential_expires_at > now()
-                 AND status IN ('online', 'draining')
-               RETURNING org_id, id, pool, name, labels, capabilities,
-                         status = 'draining' AS "draining!""#,
+            r#"SELECT org_id, public_key AS "public_key!" FROM runners
+               WHERE id = $1 AND status IN ('online', 'draining') AND public_key IS NOT NULL"#,
+            id
+        )
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row.map(|r| RunnerKey {
+            org: OrgId(r.org_id),
+            public_key: r.public_key,
+        }))
+    }
+
+    /// Gives runner `id` of `org` a new access token for `assertion`, and
+    /// records what the runner says it is now. Returns `false`, changing
+    /// nothing, if that assertion was used before or the runner is no longer
+    /// online or draining.
+    pub async fn issue_access_token(
+        &self,
+        org: OrgId,
+        id: Uuid,
+        assertion: &AssertionId<'_>,
+        info: &RunnerInfo,
+        token_hash: &[u8],
+        ttl: Duration,
+    ) -> Result<bool> {
+        let (jti, jti_expires_at) = (assertion.jti, assertion.expires_at);
+        let mut tx = self.pool.begin().await?;
+        let fresh = sqlx::query!(
+            r#"INSERT INTO runner_assertions (org_id, runner_id, jti, expires_at)
+               VALUES ($1, $2, $3, $4)
+               ON CONFLICT DO NOTHING"#,
+            org.0,
+            id,
+            jti,
+            jti_expires_at
+        )
+        .execute(&mut *tx)
+        .await?
+        .rows_affected()
+            == 1;
+        if !fresh {
+            return Ok(false);
+        }
+        let updated = sqlx::query!(
+            r#"UPDATE runners SET name = $3, labels = $4, capabilities = $5, os = $6, arch = $7,
+                                  version = $8, slots = $9, last_seen_at = now()
+               WHERE org_id = $1 AND id = $2 AND status IN ('online', 'draining')"#,
+            org.0,
+            id,
+            info.name,
+            &info.labels,
+            &info.capabilities,
+            info.os,
+            info.arch,
+            info.version,
+            info.slots
+        )
+        .execute(&mut *tx)
+        .await?
+        .rows_affected()
+            == 1;
+        if !updated {
+            return Ok(false);
+        }
+        sqlx::query!(
+            r#"INSERT INTO runner_access_tokens (token_hash, org_id, runner_id, expires_at)
+               VALUES ($1, $2, $3, now() + $4)"#,
+            token_hash,
+            org.0,
+            id,
+            interval(ttl)
+        )
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(true)
+    }
+
+    /// The runners of `org` that aren't gone, by name, plus the runners
+    /// that went in the last day.
+    pub async fn list_runners(&self, org: OrgId) -> Result<Vec<RunnerRow>> {
+        let rows = sqlx::query!(
+            r#"SELECT id, pool, name, labels, capabilities, os, arch, version, slots, ephemeral,
+                      status, created_at, last_seen_at
+               FROM runners
+               WHERE org_id = $1 AND (status <> 'gone' OR last_seen_at > now() - interval '1 day')
+               ORDER BY status = 'gone', name, id"#,
+            org.0
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|r| RunnerRow {
+                id: r.id,
+                pool: r.pool,
+                info: RunnerInfo {
+                    name: r.name,
+                    labels: r.labels,
+                    capabilities: r.capabilities,
+                    os: r.os,
+                    arch: r.arch,
+                    version: r.version,
+                    slots: r.slots,
+                },
+                ephemeral: r.ephemeral,
+                status: r.status,
+                created_at: r.created_at,
+                last_seen_at: r.last_seen_at,
+            })
+            .collect())
+    }
+
+    /// Deregisters runner `id` of `org`: it is `gone`, its access tokens
+    /// stop working, and its key is refused. Its running jobs come back
+    /// when their leases expire. Returns whether it was registered.
+    pub async fn deregister_runner(&self, org: OrgId, id: Uuid) -> Result<bool> {
+        let mut tx = self.pool.begin().await?;
+        let found = sqlx::query!(
+            r#"UPDATE runners SET status = 'gone' WHERE org_id = $1 AND id = $2 AND status <> 'gone'"#,
+            org.0,
+            id
+        )
+        .execute(&mut *tx)
+        .await?
+        .rows_affected()
+            == 1;
+        sqlx::query!(
+            "DELETE FROM runner_access_tokens WHERE org_id = $1 AND runner_id = $2",
+            org.0,
+            id
+        )
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(found)
+    }
+
+    /// Deletes expired access tokens and the IDs of expired assertions.
+    pub async fn delete_expired_runner_tokens(&self) -> Result<()> {
+        sqlx::query!("DELETE FROM runner_access_tokens WHERE expires_at < now()")
+            .execute(&self.pool)
+            .await?;
+        sqlx::query!("DELETE FROM runner_assertions WHERE expires_at < now()")
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// The online or draining runner whose access token hashes to `hash`, if
+    /// the token is valid. Marks the runner as seen now.
+    pub async fn runner_by_access_token(&self, hash: &[u8]) -> Result<Option<(OrgId, Runner)>> {
+        let row = sqlx::query!(
+            r#"UPDATE runners r SET last_seen_at = now()
+               FROM runner_access_tokens t
+               WHERE t.token_hash = $1 AND t.expires_at > now()
+                 AND r.org_id = t.org_id AND r.id = t.runner_id
+                 AND r.status IN ('online', 'draining')
+               RETURNING r.org_id, r.id, r.pool, r.name, r.labels, r.capabilities,
+                         r.status = 'draining' AS "draining!""#,
             hash
         )
         .fetch_optional(&self.pool)
