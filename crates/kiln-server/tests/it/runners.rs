@@ -440,15 +440,26 @@ async fn a_run_goes_through_a_runner_with_its_log() {
 
 #[tokio::test]
 async fn long_polls_wake_up_when_a_job_is_queued() {
-    let Some(f) = Fixture::new("runners-wake").await else {
+    // A long poll of 5 s, well apart from a wake-up even when triggering
+    // the run is slow (a loaded machine, such as Kiln's own test job).
+    let settings = kiln_server::runners::RunnerSettings {
+        long_poll: Duration::from_secs(5),
+        ..TestServer::settings()
+    };
+    let Some(s) = TestServer::start_with(settings).await else {
         return;
     };
+    let f = Fixture {
+        s,
+        repo: GitRepo::new("runners-wake", &[(".kiln/pipeline.yaml", PIPELINE)]),
+        http: reqwest::Client::new(),
+    };
     let r = Runner::register(&f.s, &["linux"]).await;
-    // Nothing to do: the call is held for the whole long poll (2 s).
+    // Nothing to do: the call is held for the whole long poll.
     let t = Instant::now();
     assert!(r.sync(&[], 1).await.actions.is_empty());
     assert!(
-        t.elapsed() >= Duration::from_millis(1800),
+        t.elapsed() >= Duration::from_millis(4800),
         "{:?}",
         t.elapsed()
     );
@@ -462,8 +473,8 @@ async fn long_polls_wake_up_when_a_job_is_queued() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     f.trigger().await;
     let (jobs, took) = waiting.await.unwrap();
-    assert_eq!(jobs.len(), 1);
-    assert!(took < Duration::from_millis(1500), "woken after {took:?}");
+    assert_eq!(jobs.len(), 1, "woken after {took:?}");
+    assert!(took < Duration::from_millis(4500), "woken after {took:?}");
 }
 
 #[tokio::test]
