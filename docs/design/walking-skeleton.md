@@ -81,7 +81,7 @@ Decisions made along the way:
 - **Lock order.** Every transaction that changes a job's status locks its run first, as `advance` does. Dispatch picks candidate jobs without locking, locks a candidate's run with `SKIP LOCKED` (moving on if another transaction has it), then claims the job if it is still queued. This replaces the single `UPDATE … SKIP LOCKED` statement first planned, which locked the job before the run and could deadlock against a concurrent cancel.
 - **A retried attempt's containers get their own names** (`kiln-<run>-<job>-<attempt>`): the end-to-end fault test found that a requeued job can land on the same machine while the lost attempt's container is still being removed.
 - **A cancelled job process reports its end only once Docker has removed its containers**, so the supervisor never deletes a workspace a container still uses.
-- Runner credentials last 30 days and aren't renewed yet; a runner whose credential is refused registers again. Runners speak plain `http` until phase 7.
+- Runner credentials last 30 days and aren't renewed yet; a runner whose credential is refused registers again. Runners speak plain `http` until phase 7 (TLS).
 
 **Demo:** `kiln trigger` on Kiln's repository in the dev Forgejo; a `kiln runner` runs the whole pipeline; `kiln logs -f` follows it from another terminal; `kiln cancel` stops a second run within the grace period. Done 2026-11-19: by hand, Kiln's full pipeline (`protos`, `celcheck`, `lint`, `test`, `build`) succeeded on the dev server from the dev Forgejo, and cancelling run #1 stopped its running `protos` job; automated in `crates/kiln/tests/it/runner.rs` (a pipeline with outputs, `kiln logs -f`, `kiln cancel`, a killed runner) and `crates/kiln-server/tests/it/runners.rs` (the protocol with a fake runner).
 
@@ -140,19 +140,26 @@ Found along the way: Go leaves its module cache read-only, so paths are made own
 
 **Done when:** every item in phases 1–6 is checked. **That completes milestone 1.**
 
-## Phase 7: Hardening (can move into milestone 2)
-- [ ] Runner credentials that expire and are renewed through `Sync`; ephemeral runners and one-time registration tokens.
-- [ ] Job tokens scoped to one job, for clones of private repositories and the job's RPCs.
+## Phase 7: Hardening (milestone 2)
+Planned 2026-11-22 after researching GitHub, GitLab, Buildkite, Forgejo, CircleCI, Drone and Woodpecker ([ADR-0013](../adr/0013-runner-identity-and-job-tokens.md), [ADR-0014](../adr/0014-git-through-the-server.md)).
+
+- [ ] Registration tokens (`kreg_`) through the admin API and `kiln runner-tokens`: per pool, reusable or one-time, optional expiry. `KILN_RUNNER_TOKEN` stays as a bootstrap token.
+- [ ] Runner identity is an Ed25519 key pair kept in a state directory; 1 h access tokens (`kacc_`) from `GetAccessToken` with a signed JWT assertion; a restarted runner keeps its identity and its jobs; `DELETE /api/v1/runners/{id}` deregisters one.
+- [ ] Job tokens (`kjob_`), valid while their job's lease is, for the job's RPCs and its clone.
+- [ ] Private repositories: runners clone through the server's git proxy with the job token; the server reads pipelines with its forge token. No forge credential reaches a runner.
+- [ ] Push-back: a step grant `push: [ref patterns]`, enforced by the proxy, never on pull requests; pushes by Kiln's forge user start no runs.
 - [ ] TLS:
   - [ ] `kiln` and `kiln runner` refuse plain `http://` to hosts other than localhost, unless given `--insecure-http`, so tokens never cross the network in the clear;
-  - [ ] a custom CA on the clients (`--ca-cert`), as well as the system trust store;
-  - [ ] built-in TLS on the server with rustls (`KILN_TLS_CERT`, `KILN_TLS_KEY`), so the Compose setup needs no reverse proxy; one behind a proxy still works. No ACME: most CI servers aren't public.
-- [ ] `NOTIFY` wake-ups per pool, once pools exist in the org config repo.
+  - [ ] a custom CA on the clients (`--ca-cert`), as well as the system trust store, and for git;
+  - [ ] built-in TLS on the server with rustls (`KILN_TLS_CERT`, `KILN_TLS_KEY`, reloaded on SIGHUP), so the Compose setup needs no reverse proxy; one behind a proxy still works. No ACME: most CI servers aren't public.
+- [ ] Ephemeral runners (`--ephemeral`): one job, key in memory, refused afterwards.
 - [ ] Fault tests:
-  - [ ] cut the runner's network: the runner fences itself before the server requeues;
+  - [ ] cut the runner's network: the runner fences itself before the server requeues, and the two copies don't overlap;
   - [ ] restart the server mid-run: no state is lost, except the logs of jobs that were running (phase 8 makes those durable);
-  - [ ] duplicate and late `CompleteJob` and `PushJobEvents` calls.
-- [ ] End-to-end suite run by Kiln's own pipeline.
+  - [ ] duplicate and late `CompleteJob` and `PushJobEvents` calls; job tokens after their job ends; replayed assertions; pushes outside a grant.
+- [ ] End-to-end suite run by Kiln's own pipeline: push to a private repository on a throwaway Forgejo, the real runner clones it over TLS, a step pushes a tag back, the commit gets its status, and the tag starts no run.
+
+Moved out: `NOTIFY` wake-ups per pool wait for pools declared in the org config repo; until then there is one channel per org.
 
 ## Phase 8: The real log hub (can move into milestone 2)
 - [ ] Logs survive a server restart: chunks are flushed to blob storage as segments while the job runs, not only at the end.

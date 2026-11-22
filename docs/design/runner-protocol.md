@@ -10,7 +10,8 @@ How `kiln runner` and `kiln-server` talk: registration, getting work, leases, ev
 
 | RPC | When | Purpose |
 |---|---|---|
-| `RegisterRunner` | once per runner start | Registration token → runner ID and credential |
+| `RegisterRunner` | once per runner identity | Registration token and public key → runner ID and a first access token |
+| `GetAccessToken` | about once an hour | Assertion signed with the runner's key → access token |
 | `Sync` | in a loop | Report state, renew leases, receive actions (run, cancel, stop) |
 | `PushJobEvents` | while a job runs, about every 500 ms | Step events and log chunks, in order; the reply can cancel the job |
 | `CompleteJob` | when a job ends | Final result and the outputs manifest |
@@ -19,15 +20,20 @@ How `kiln runner` and `kiln-server` talk: registration, getting work, leases, ev
 
 ## 2. Registration and credentials
 
-- An admin creates a **registration token** for a pool. Pools and tokens belong to one org ([ADR-0011](../adr/0011-multi-org.md)), and pools are declared in the org config repo ([ADR-0003](../adr/0003-explicit-environments-and-runner-pools.md)). Until tokens can be created through the API (phase 7), the server's `KILN_RUNNER_TOKEN` is the one token, for the pool `default`.
-- `kiln runner --server URL --token TOKEN` calls `RegisterRunner` with:
+Background: [ADR-0013](../adr/0013-runner-identity-and-job-tokens.md).
+
+- An admin creates a **registration token** (`kreg_…`) for a pool, reusable or one-time, with an optional expiry: `POST /api/v1/runner-tokens`, or `kiln runner-tokens create`. Pools and tokens belong to one org ([ADR-0011](../adr/0011-multi-org.md)). Until pools are declared in the org config repo ([ADR-0003](../adr/0003-explicit-environments-and-runner-pools.md)), a token names its pool freely; the server's `KILN_RUNNER_TOKEN`, if set, is a bootstrap token for the pool `default`.
+- **A runner's identity is an Ed25519 key pair.** On first start, `kiln runner --server URL` (with the token in `KILN_RUNNER_TOKEN`) generates a key and calls `RegisterRunner` with:
+  - the registration token and the public key (32 bytes);
   - its name, labels, OS and architecture;
   - its version and **capabilities**, the features it supports: today `docker` (the Docker executor) and, with `--allow-docker`, `dind` (Docker daemons for `docker: true` jobs, [ADR-0012](../adr/0012-docker-in-jobs.md)); later `host`, `outputs-v1` and so on;
   - its number of job slots;
   - whether it is **ephemeral**.
-- The server returns a runner ID and a **runner credential** that expires (about 1 h). `Sync` hands out a fresh one before it expires, and a runner that can't renew registers again. Until phase 7, credentials last 30 days and aren't renewed; a runner whose credential is refused registers again. Job tokens aren't implemented yet either, so a runner that registers again loses the jobs it is running: they belong to its old runner ID, their `CompleteJob` fails, and the server retries them once their leases expire.
-- Every RPC except `RegisterRunner` sends a bearer token. `PushJobEvents`, `CompleteJob`, `LookupCache`, `CommitCache` and `PrepareUpload` also accept the job's **job token** (section 4), so a long job can finish even if the runner credential lapsed.
-- **Ephemeral runners** take one job and exit. The server deregisters them when that job ends. A **one-time registration token** can be created for one specific job. An autoscaler (or the Kubernetes executor, later) creates the token, starts a runner with it, and no long-lived token ever sits on the machine (GitHub's just-in-time runners). This is the default for untrusted pull requests and autoscaled pools.
+- The server returns a runner ID and a first **access token**. The runner keeps its ID and private key in its state directory (`--state-dir`, by default `$XDG_STATE_HOME/kiln/runner`; the key file is readable only by its user), so a restarted runner keeps its identity and the jobs it was running.
+- **Access tokens** (`kacc_…`) last 1 h. Before one expires (at two thirds of its life), the runner calls `GetAccessToken` with a JWT ([RFC 7523](https://www.rfc-editor.org/rfc/rfc7523)) signed with its key: `iss` and `sub` are the runner ID, `aud` the server's public URL, `exp` at most 5 minutes away, and a `jti` the server remembers until then, so an assertion can't be replayed. A runner registers again only when the server refuses its key: it was deregistered (`DELETE /api/v1/runners/{id}`) or marked `gone`.
+- Every RPC except `RegisterRunner` and `GetAccessToken` sends a bearer token. `PushJobEvents`, `CompleteJob`, `LookupCache`, `CommitCache` and `PrepareUpload` also accept the job's **job token** (section 4), so a long job can finish even if the runner's access token lapsed.
+- Tokens are random, carry a prefix (`kreg_`, `kacc_`, `kjob_`, `kpush_`) so secret scanners can recognise them, and are stored only as SHA-256 hashes.
+- **Ephemeral runners** (`kiln runner --ephemeral`) keep their key in memory, take one job and exit; the server marks them `gone` when that job ends, and refuses their key from then on. With a **one-time registration token**, an autoscaler can start a runner with no long-lived secret on the machine (GitHub's just-in-time runners). This is the default for untrusted pull requests and autoscaled pools. Binding a one-time token to one specific job comes with an autoscaler.
 - **Capabilities, not version checks.** The server assigns a job only to a runner whose capabilities cover what the job needs. A job with `docker: true` needs `dind`; while no online runner offers it, the queued job's reason says so. Old runners keep running the jobs they can. The server can still refuse a runner outright: `RegisterRunner` fails, or `Sync` answers `stop`.
 
 ## 3. Getting work: `Sync`
@@ -69,10 +75,11 @@ The runner runs one job with the same engine as `kiln run` ([ADR-0010](../adr/00
 - the **run attempt** (`run_attempt`, from 1): rerunning a run's failed jobs starts its next attempt. The engine passes it to steps as `KILN_RUN_ATTEMPT`;
 - the run's **pipeline IR snapshot** (`kiln.v1.Pipeline`), the event (`kiln.v1.Event`) and the job name. The whole IR is sent, including other jobs' scripts, so the engine can evaluate vars exactly as it does locally. Scripts contain no secrets (secrets arrive separately, later), so this is acceptable.
 - the results of the jobs it needs, for `jobs.*` in CEL;
-- where to get the source: clone URL and commit SHA. Git authenticates with the job token.
+- where to get the source: the commit SHA, the repository's own URL and, for repositories on the configured forge, the server's **git proxy** URL to clone from, authenticated by the job token ([ADR-0014](../adr/0014-git-through-the-server.md)). The token goes in an `http.extraHeader` set through the environment, never in a URL or `.git/config`, and `origin` is the repository's own URL afterwards;
 - the outputs of the jobs it needs, as download URLs;
 - the pool's default image and the **cancel grace period** (section 7);
-- a **job token**: valid only for this job, it expires when the job ends. It authenticates the clone, the job's RPCs and, later, OIDC token requests.
+- a **job token** (`kjob_…`): valid only while this job is assigned or running under this lease, so ending or requeueing the job revokes it. It authenticates the clone, the job's RPCs and, later, OIDC token requests. The supervisor keeps it; the job process never sees it;
+- a **push token** (`kpush_…`) for each step granted `push:`, never on pull request runs. The engine gives that step alone the git config that sends `git push origin` through the proxy with the token, and the proxy refuses refs the step's patterns don't match.
 
 **Who evaluates what.**
 - The server decides whether a job runs (its `if:` and the `needs` results) and only assigns jobs that run.
@@ -180,11 +187,11 @@ Scopes live inside an org and project ([ADR-0011](../adr/0011-multi-org.md)). Re
 
 ## 10. The runner process
 
-- `kiln runner` is an async supervisor. It runs the `RegisterRunner` and `Sync` loop, makes every network call and holds the credentials.
+- `kiln runner` is an async supervisor. It runs the `RegisterRunner`, `GetAccessToken` and `Sync` loop, makes every network call and holds the credentials: its key, its access token and its jobs' tokens.
 - Each job runs in a child process, `kiln runner job`, using the synchronous engine ([ADR-0010](../adr/0010-sync-engine-async-edges.md)). The child has no network access and no credentials. It talks to the supervisor over a pipe with length-prefixed protobuf: it sends events, and asks for cache lookups and blob transfers.
 - A job that crashes or hangs can't take down the loop that renews other jobs' leases.
 - Each job process runs in a process group of its own. The supervisor cancels a job by sending SIGTERM to the group, and SIGKILL after the grace period. When the job process exits, the supervisor kills whatever is left in the group, such as a server a step left in the background. A terminal's Ctrl-C reaches only the supervisor, which decides what happens to its jobs.
-- The runner keeps no state between jobs: workspaces are deleted when a job ends, and a killed runner's jobs come back through lease expiry.
+- Apart from its identity, the runner keeps no state between jobs: workspaces are deleted when a job ends, and a killed runner's jobs come back through lease expiry.
 
 ## 11. Not yet
 

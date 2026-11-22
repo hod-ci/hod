@@ -155,6 +155,18 @@ steps:
 - On host executors they install into a per-job sandboxed prefix, not globally. On macOS they ship as native binaries.
 - **Setup components are early-roadmap.** macOS and Windows jobs and teams moving from GitHub need them.
 
+**Pushing back is a step grant.** A step that pushes (a release tag, a version bump) names the refs it may update:
+
+```yaml
+- run: git tag "v$VERSION" && git push origin "v$VERSION"
+  push: ["refs/tags/v*"]
+```
+
+- Only that step can push, and only to refs matching the patterns (globs on full ref names, which must start with `refs/`). Other steps' `git push` fails.
+- Pull request runs never get the grant; `kiln plan` says so.
+- A step with `push:` is never served from the step cache: it has side effects.
+- Pushes made by Kiln don't start runs, tags included (GitHub's loop guard). [ADR-0014](../adr/0014-git-through-the-server.md) has the details.
+
 ## 7. Core primitives, first-party components, data-only shorthands
 
 GitHub's `setup-*` actions do much more than install a binary: they cache dependencies, register problem matchers, write registry auth, import signing keys and set up image builds. Kiln splits this into three layers.

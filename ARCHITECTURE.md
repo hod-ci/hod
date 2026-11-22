@@ -42,7 +42,7 @@ One Rust binary. Every subsystem runs in-process so a single node works with no 
 - **API.** REST and JSON for the CLI, UI and scripts ([docs/design/rest-api.md](docs/design/rest-api.md)), with an OpenAPI document generated from the code. ConnectRPC for runners (protobuf, unary). Server-Sent Events for live UI updates.
 - **Engine.** Turns a trigger into a Run, plans Jobs from the pipeline IR, schedules them onto runners, and drives the state machine. All state transitions are transactional writes to the database. The database is the source of truth and there is no in-memory-only state.
 - **Log hub.** Receives log chunks from runners, fans them out to live viewers, and flushes them to object storage.
-- **Forge adapters** (`kiln-forge`, [docs/design/forges.md](docs/design/forges.md)). Forgejo first (the dev forge, testable offline: [docs/design/testing.md](docs/design/testing.md); done in phase 5), GitHub (GitHub App) next, then GitLab and Bitbucket, all behind one adapter interface. They handle webhooks in, commit statuses and checks out, and short-lived clone tokens.
+- **Forge adapters** (`kiln-forge`, [docs/design/forges.md](docs/design/forges.md)). Forgejo first (the dev forge, testable offline: [docs/design/testing.md](docs/design/testing.md); done in phase 5), GitHub (GitHub App) next, then GitLab and Bitbucket, all behind one adapter interface. They handle webhooks in, and commit statuses and checks out. Runners clone through the server's git proxy, so forge credentials stay on the server ([ADR-0014](docs/adr/0014-git-through-the-server.md)).
 - **Cache index.** Maps step cache keys to stored outputs.
 - **AI layer.** Failure triage, migration and an MCP server. It is optional and has no effect on correctness when disabled.
 
@@ -170,8 +170,8 @@ Full design: [docs/design/runner-protocol.md](docs/design/runner-protocol.md); m
 
 - ConnectRPC, initiated by the runner, unary calls only (they work through any proxy and are safe to retry).
 - `RegisterRunner` → a `Sync` loop: the runner reports its state and the server returns actions (run a job, cancel a job, stop). `Sync` long-polls for work and renews job leases. `PushJobEvents` sends step events and log chunks with sequence numbers, and its reply can cancel the job. `CompleteJob` ends it.
-- Runners authenticate with a registration token exchanged for a short-lived runner credential.
-- Each job gets a **job token** scoped to that job (to fetch the source, upload artifacts and request OIDC tokens). It expires when the job ends.
+- Runners register with a registration token and an Ed25519 public key, then get 1 h access tokens by signing assertions with their key ([ADR-0013](docs/adr/0013-runner-identity-and-job-tokens.md)).
+- Each job gets a **job token** scoped to that job (to fetch the source through the server, upload artifacts and request OIDC tokens). It expires when the job ends. Steps that push back get a push token limited to the refs they were granted.
 - Outputs and step-cache blobs go straight to object storage through presigned URLs.
 
 ## Security model
