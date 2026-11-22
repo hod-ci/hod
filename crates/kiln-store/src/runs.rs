@@ -148,6 +148,8 @@ pub struct LockedRun {
     pub number: i64,
     /// Its commit.
     pub sha: String,
+    /// What started it: `push`, `tag`, `pull_request` or `manual`.
+    pub trigger: String,
     /// The forge that gets its commit statuses: kind and `owner/name`.
     pub forge: Option<(String, String)>,
 }
@@ -444,7 +446,7 @@ impl RunTx {
     pub async fn lock_run(&mut self, run: Uuid) -> Result<Option<LockedRun>> {
         let row = sqlx::query!(
             r#"SELECT r.status, r.result, r.event, r.pipeline_ir, r.cancelled_at, r.started_at,
-                      p.name AS project, r.number, r.sha, r.forge, r.forge_repo
+                      p.name AS project, r.number, r.sha, r.trigger, r.forge, r.forge_repo
                FROM runs r JOIN projects p ON p.org_id = r.org_id AND p.id = r.project_id
                WHERE r.org_id = $1 AND r.id = $2 FOR UPDATE OF r"#,
             self.org.0,
@@ -463,6 +465,7 @@ impl RunTx {
                 project: r.project,
                 number: r.number,
                 sha: r.sha,
+                trigger: r.trigger,
                 forge: r.forge.zip(r.forge_repo),
             })
         })

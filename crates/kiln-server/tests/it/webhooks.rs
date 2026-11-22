@@ -14,6 +14,8 @@ use kiln_server::testing::{GitRepo, TEST_TOKEN, TestForge, TestOptions, TestServ
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use crate::runners::Runner;
+
 const PIPELINE: &str = r#"
 version: 0
 on:
@@ -150,6 +152,26 @@ impl Fixture {
         ir::Event::decode_from_slice(&locked.event).unwrap()
     }
 
+    /// Waits until the latest status posted for `context` says `description`.
+    async fn described(&self, sha: &str, context: &str, description: &str) {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let posted = self.forge.posted();
+            let latest = posted
+                .iter()
+                .rev()
+                .find(|(_, s, st)| s == sha && st.context == context);
+            if latest.is_some_and(|(_, _, st)| st.description == description) {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "{context} on {sha}: want {description:?}, posted {posted:#?}"
+            );
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+
     /// Waits until the forge has been sent a status for each of
     /// `contexts` with these states, the latest one per context counting.
     async fn statuses(&self, sha: &str, want: &[(&str, StatusState)]) {
@@ -220,8 +242,8 @@ async fn a_push_starts_a_run_once_and_reports_statuses() {
     f.statuses(
         &second,
         &[
-            ("kiln/build", StatusState::Pending),
-            ("kiln/test", StatusState::Pending),
+            ("kiln/build (push)", StatusState::Pending),
+            ("kiln/test (push)", StatusState::Pending),
         ],
     )
     .await;
@@ -229,7 +251,7 @@ async fn a_push_starts_a_run_once_and_reports_statuses() {
     let (repo, _, build) = posted
         .iter()
         .rev()
-        .find(|(_, _, s)| s.context == "kiln/build")
+        .find(|(_, _, s)| s.context == "kiln/build (push)")
         .unwrap();
     assert_eq!(repo, "kiln/app");
     assert_eq!(build.description, "queued");
@@ -243,9 +265,17 @@ async fn a_push_starts_a_run_once_and_reports_statuses() {
     let test = posted
         .iter()
         .rev()
-        .find(|(_, _, s)| s.context == "kiln/test")
+        .find(|(_, _, s)| s.context == "kiln/test (push)")
         .unwrap();
     assert_eq!(test.2.description, "waiting for build");
+
+    // A runner takes build: starting, then running once it reports in.
+    let runner = Runner::register(&f.s, &["linux"]).await;
+    let a = runner.take().await;
+    assert_eq!(a.job_name, "build");
+    f.described(&second, "kiln/build (push)", "starting").await;
+    runner.push(&a, vec![]).await.unwrap();
+    f.described(&second, "kiln/build (push)", "running").await;
 
     // Cancelling ends both jobs: the statuses follow.
     let r = f
@@ -262,8 +292,8 @@ async fn a_push_starts_a_run_once_and_reports_statuses() {
     f.statuses(
         &second,
         &[
-            ("kiln/build", StatusState::Failure),
-            ("kiln/test", StatusState::Failure),
+            ("kiln/build (push)", StatusState::Failure),
+            ("kiln/test (push)", StatusState::Failure),
         ],
     )
     .await;
@@ -302,18 +332,19 @@ async fn bad_webhooks_are_refused() {
     let r = deliver(&f.s, "push", "d2", &other).await;
     assert_eq!(r.status(), 400);
 
-    // Another org.
-    let r = f
-        .http
-        .post(format!("{}/api/v1/orgs/nope/webhooks/forgejo", f.s.url))
-        .header("x-forgejo-event", "push")
-        .header("x-forgejo-delivery", "d3")
-        .header("x-forgejo-signature", &good)
-        .body(body.clone())
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(r.status(), 404);
+    // Another org: 404 when signed, and 401 when not, so an unsigned
+    // request can't tell which orgs exist.
+    let to_nope = |sig: &str| {
+        f.http
+            .post(format!("{}/api/v1/orgs/nope/webhooks/forgejo", f.s.url))
+            .header("x-forgejo-event", "push")
+            .header("x-forgejo-delivery", "d3")
+            .header("x-forgejo-signature", sig)
+            .body(body.clone())
+            .send()
+    };
+    assert_eq!(to_nope(&good).await.unwrap().status(), 404);
+    assert_eq!(to_nope(&bad).await.unwrap().status(), 401);
 }
 
 #[tokio::test]
@@ -447,8 +478,24 @@ async fn pull_requests_and_tags() {
     let ev = f.event(&run).await;
     assert_eq!(ev.changed_files, ["src/thing.rs"]);
     assert_eq!(ev.pull_request.base_branch, "trunk");
-    f.statuses(&head, &[("kiln/build", StatusState::Pending)])
+    f.statuses(
+        &head,
+        &[("kiln/build (pull_request)", StatusState::Pending)],
+    )
+    .await;
+    // A push of the same commit is a second run, with statuses of its own.
+    let d = f
+        .run_for("push", &f.push("feature/thing", ZERO, &head))
         .await;
+    assert_eq!(d.status, DeliveryStatus::Done, "{d:?}");
+    f.statuses(
+        &head,
+        &[
+            ("kiln/build (pull_request)", StatusState::Pending),
+            ("kiln/build (push)", StatusState::Pending),
+        ],
+    )
+    .await;
 
     let (_, d) = f.send("pull_request", &pr("opened", 2)).await;
     assert_eq!(d.status, DeliveryStatus::Ignored);
@@ -509,8 +556,8 @@ async fn statuses_are_retried_and_only_the_newest_is_sent() {
     f.statuses(
         &sha,
         &[
-            ("kiln/build", StatusState::Pending),
-            ("kiln/test", StatusState::Pending),
+            ("kiln/build (push)", StatusState::Pending),
+            ("kiln/test (push)", StatusState::Pending),
         ],
     )
     .await;
@@ -556,7 +603,7 @@ async fn runs_of_repositories_off_the_forge_get_no_statuses() {
         .await
         .unwrap();
     assert_eq!(r.status(), 201);
-    f.statuses(&sha, &[("kiln/build", StatusState::Pending)])
+    f.statuses(&sha, &[("kiln/build (manual)", StatusState::Pending)])
         .await;
     assert!(
         f.forge

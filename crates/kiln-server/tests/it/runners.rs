@@ -43,13 +43,13 @@ fn client(s: &TestServer, credential: Option<&str>) -> Client {
 }
 
 /// A registered fake runner.
-struct Runner {
+pub(crate) struct Runner {
     c: Client,
     id: String,
 }
 
 impl Runner {
-    async fn register(s: &TestServer, labels: &[&str]) -> Runner {
+    pub(crate) async fn register(s: &TestServer, labels: &[&str]) -> Runner {
         Runner::register_with(s, labels, &["docker"]).await
     }
 
@@ -94,12 +94,12 @@ impl Runner {
     }
 
     /// Syncs with one free slot until it gets a job.
-    async fn take(&self) -> ir::JobAssignment {
+    pub(crate) async fn take(&self) -> ir::JobAssignment {
         let r = self.sync(&[], 1).await;
         assigned(&r).into_iter().next().expect("a job")
     }
 
-    async fn push(
+    pub(crate) async fn push(
         &self,
         a: &ir::JobAssignment,
         events: Vec<ir::JobEvent>,

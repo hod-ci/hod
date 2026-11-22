@@ -164,6 +164,14 @@ async fn store_log(app: &App, org: OrgId, job: Uuid, attempt: i32) -> Result<(),
     Ok(())
 }
 
+/// [`scheduler::job_started`]. A failure is only logged: the job runs
+/// regardless, and its status catches up at its next change.
+async fn job_started(app: &App, org: OrgId, run: Uuid) {
+    if let Err(e) = scheduler::job_started(&app.store, org, run).await {
+        tracing::warn!(%run, error = %e, "updating the statuses of a started job");
+    }
+}
+
 /// [`scheduler::release_job`], then stores the released attempt's log. A
 /// failure to store the log is only logged: the job has moved on.
 async fn release(
@@ -464,10 +472,14 @@ impl RunnerService for Runners {
                 .await
                 .map_err(internal)?
             {
-                Some(renewed) if renewed.cancelled => {
-                    actions.push(cancel(job, "the run was cancelled"));
+                Some(renewed) => {
+                    if renewed.started {
+                        job_started(app, org, renewed.run).await;
+                    }
+                    if renewed.cancelled {
+                        actions.push(cancel(job, "the run was cancelled"));
+                    }
                 }
-                Some(_) => {}
                 None => actions.push(cancel(job, "the job's lease is gone")),
             }
         }
@@ -558,6 +570,9 @@ impl RunnerService for Runners {
                 )
             })?;
 
+        if renewed.started {
+            job_started(app, org, renewed.run).await;
+        }
         for e in req.events {
             if !app.logs.is_new(job, renewed.attempt, e.seq) {
                 continue;

@@ -488,13 +488,17 @@ impl Store {
     }
 
     /// Takes up to `limit` statuses whose newest version hasn't been posted
-    /// and that are due, in any org, and leases them for `lease`.
+    /// and that are due, in any org, and claims them for `lease`. A claimed
+    /// row isn't returned again until [`Store::status_sent`] or
+    /// [`Store::status_failed`] releases it, or the claim runs out, even if
+    /// a newer version makes it due meanwhile.
     pub async fn next_statuses(&self, limit: i64, lease: Duration) -> Result<Vec<StoredStatus>> {
         let rows = sqlx::query!(
             r#"UPDATE commit_statuses c
-               SET next_attempt_at = now() + make_interval(secs => $2)
+               SET claimed_until = now() + make_interval(secs => $2)
                FROM (SELECT org_id, id FROM commit_statuses
                      WHERE version > sent_version AND next_attempt_at <= now()
+                       AND claimed_until <= now()
                      ORDER BY updated_at LIMIT $1
                      FOR UPDATE SKIP LOCKED) n
                WHERE c.org_id = n.org_id AND c.id = n.id
@@ -535,7 +539,7 @@ impl Store {
         sqlx::query!(
             r#"UPDATE commit_statuses
                SET sent_version = greatest(sent_version, $3), attempts = 0, last_error = $4,
-                   next_attempt_at = now()
+                   next_attempt_at = now(), claimed_until = '-infinity'
                WHERE org_id = $1 AND id = $2"#,
             org.0,
             id,
@@ -558,7 +562,7 @@ impl Store {
         sqlx::query!(
             r#"UPDATE commit_statuses
                SET attempts = attempts + 1, last_error = $4,
-                   next_attempt_at = now() + make_interval(secs => $3)
+                   next_attempt_at = now() + make_interval(secs => $3), claimed_until = '-infinity'
                WHERE org_id = $1 AND id = $2"#,
             org.0,
             id,

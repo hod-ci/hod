@@ -688,7 +688,8 @@ async fn get_log(
 /// HMAC-SHA256 (`X-Forgejo-Signature`) instead of an admin token. Kiln
 /// stores the delivery and answers at once; pushes and pull requests are
 /// processed in the background (`GET …/webhooks/deliveries` shows what
-/// happened). A redelivery returns the stored delivery and starts nothing.
+/// happened). A delivery ID already stored returns that delivery and starts
+/// nothing. Forgejo's "Redeliver" sends a new ID, so it starts a new run.
 #[utoipa::path(
     post,
     path = "/orgs/{org}/webhooks/forgejo",
@@ -718,7 +719,6 @@ async fn forgejo_webhook(
     headers: axum::http::HeaderMap,
     body: axum::body::Bytes,
 ) -> Result<Response, ApiError> {
-    let org_id = org_id(&app, &org).await?;
     let Some(forge) = app.forge.as_ref().filter(|f| f.kind() == "forgejo") else {
         return Err(ApiError::not_found(
             "no Forgejo is configured: set KILN_FORGEJO_URL, KILN_FORGEJO_TOKEN and KILN_FORGEJO_WEBHOOK_SECRET",
@@ -731,7 +731,10 @@ async fn forgejo_webhook(
         }
         WebhookError::Invalid(m) => ApiError::bad_request(m),
     };
+    // The signature first: callers that can't sign learn nothing, not even
+    // which orgs exist.
     forge.verify(&headers, &body).map_err(reject)?;
+    let org_id = org_id(&app, &org).await?;
     let delivery_id = forge.delivery_id(&headers).map_err(reject)?;
     let event = forge.event_name(&headers).map_err(reject)?;
     let mut new = NewDelivery {

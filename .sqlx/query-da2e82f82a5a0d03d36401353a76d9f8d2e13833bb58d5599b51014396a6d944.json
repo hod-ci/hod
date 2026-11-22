@@ -1,0 +1,58 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH j AS (\n                   UPDATE jobs j SET lease_expires_at = now() + $5,\n                       status = CASE WHEN j.status = 'assigned' THEN 'running' ELSE j.status END,\n                       started_at = coalesce(j.started_at, now()),\n                       version = j.version + (CASE WHEN j.status = 'assigned' THEN 1 ELSE 0 END)\n                   WHERE j.org_id = $1 AND j.id = $3 AND j.runner_id = $2 AND j.lease_seq = $4\n                     AND j.status IN ('assigned', 'running', 'canceling')\n                   RETURNING j.id, j.run_id, j.attempt, j.status, old.status = 'assigned' AS started\n               ), a AS (\n                   UPDATE job_attempts a SET started_at = coalesce(a.started_at, now())\n                   FROM j WHERE a.org_id = $1 AND a.job_id = j.id AND a.attempt = j.attempt\n               )\n               SELECT j.run_id AS \"run!\", j.attempt AS \"attempt!\",\n                      j.status = 'canceling' AS \"cancelled!\", j.started AS \"started!\" FROM j",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "run!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "run_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "attempt!",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "attempt"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "cancelled!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "started!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Int8",
+        "Interval"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "da2e82f82a5a0d03d36401353a76d9f8d2e13833bb58d5599b51014396a6d944"
+}

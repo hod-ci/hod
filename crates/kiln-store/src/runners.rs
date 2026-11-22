@@ -115,6 +115,9 @@ pub struct Renewed {
     pub run: Uuid,
     /// Whether the job is being cancelled, so the runner should stop it.
     pub cancelled: bool,
+    /// Whether this renewal moved the job from `assigned` to `running`, so
+    /// its commit status should change.
+    pub started: bool,
 }
 
 /// What happens to a job that lost its runner (server-state.md, section 3).
@@ -420,13 +423,13 @@ impl Store {
                        version = j.version + (CASE WHEN j.status = 'assigned' THEN 1 ELSE 0 END)
                    WHERE j.org_id = $1 AND j.id = $3 AND j.runner_id = $2 AND j.lease_seq = $4
                      AND j.status IN ('assigned', 'running', 'canceling')
-                   RETURNING j.id, j.run_id, j.attempt, j.status
+                   RETURNING j.id, j.run_id, j.attempt, j.status, old.status = 'assigned' AS started
                ), a AS (
                    UPDATE job_attempts a SET started_at = coalesce(a.started_at, now())
                    FROM j WHERE a.org_id = $1 AND a.job_id = j.id AND a.attempt = j.attempt
                )
                SELECT j.run_id AS "run!", j.attempt AS "attempt!",
-                      j.status = 'canceling' AS "cancelled!" FROM j"#,
+                      j.status = 'canceling' AS "cancelled!", j.started AS "started!" FROM j"#,
             org.0,
             runner,
             job,
@@ -439,6 +442,7 @@ impl Store {
             attempt: r.attempt,
             run: r.run,
             cancelled: r.cancelled,
+            started: r.started,
         }))
     }
 
@@ -711,7 +715,7 @@ impl RunTx {
     pub async fn try_lock_run(&mut self, run: Uuid) -> Result<Option<LockedRun>> {
         let row = sqlx::query!(
             r#"SELECT r.status, r.result, r.event, r.pipeline_ir, r.cancelled_at, r.started_at,
-                      p.name AS project, r.number, r.sha, r.forge, r.forge_repo
+                      p.name AS project, r.number, r.sha, r.trigger, r.forge, r.forge_repo
                FROM runs r JOIN projects p ON p.org_id = r.org_id AND p.id = r.project_id
                WHERE r.org_id = $1 AND r.id = $2 FOR UPDATE OF r SKIP LOCKED"#,
             self.org.0,
@@ -730,6 +734,7 @@ impl RunTx {
                 project: r.project,
                 number: r.number,
                 sha: r.sha,
+                trigger: r.trigger,
                 forge: r.forge.zip(r.forge_repo),
             })
         })

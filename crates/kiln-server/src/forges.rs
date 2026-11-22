@@ -235,9 +235,12 @@ async fn process(app: &App, d: ClaimedDelivery) -> Result<(), kiln_store::Error>
 
 // ---- Desired statuses ---------------------------------------------------
 
-/// The status context of a job.
-pub fn context(job: &str) -> String {
-    format!("{PIPELINE_CONTEXT}/{job}")
+/// The status context of a job in a run started by `trigger`, such as
+/// `kiln/test (push)`. The trigger keeps runs on the same commit apart: a
+/// push to a branch with a pull request starts a push run and a pull request
+/// run, and a release starts a branch run and a tag run.
+pub fn context(job: &str, trigger: &str) -> String {
+    format!("{PIPELINE_CONTEXT}/{job} ({trigger})")
 }
 
 /// Records the commit status each of a forge run's jobs should show, after
@@ -256,7 +259,7 @@ pub async fn update_statuses(
     for j in jobs {
         let (state, description) = job_status(j, jobs);
         let s = NewStatus {
-            context: context(&j.name),
+            context: context(&j.name, &locked.trigger),
             forge: forge.clone(),
             forge_repo: repo.clone(),
             sha: locked.sha.clone(),
@@ -359,17 +362,7 @@ pub async fn send_statuses(app: Arc<App>) {
         STATUSES_CHANNEL,
         notify.clone(),
     )));
-    if let Some(forge) = &app.forge {
-        match forge.probe().await {
-            Ok(info) => tracing::info!(
-                forge = forge.kind(),
-                version = %info.version,
-                user = %info.user,
-                "forge reachable"
-            ),
-            Err(e) => tracing::warn!(forge = forge.kind(), error = %e, "forge probe failed"),
-        }
-    }
+    probe(&app).await;
     loop {
         match send_due(&app).await {
             // A full batch: there may be more.
@@ -378,6 +371,39 @@ pub async fn send_statuses(app: Arc<App>) {
             Err(e) => tracing::warn!(error = %e, "sending commit statuses failed"),
         }
         wait(&notify, app.forge_settings.poll).await;
+    }
+}
+
+/// Probes the forge, which tells the adapter what it supports (such as
+/// Forgejo's `skipped` state), retrying with backoff while the forge can't
+/// be reached. Statuses wait for it: they couldn't be posted meanwhile, and
+/// one posted on a wrong guess might be refused for good.
+async fn probe(app: &App) {
+    let Some(forge) = &app.forge else {
+        return;
+    };
+    let mut backoff = Duration::from_secs(1);
+    loop {
+        match forge.probe().await {
+            Ok(info) => {
+                tracing::info!(
+                    forge = forge.kind(),
+                    version = %info.version,
+                    user = %info.user,
+                    "forge reachable"
+                );
+                return;
+            }
+            Err(e) if e.retryable => {
+                tracing::warn!(forge = forge.kind(), error = %e, retry_in = ?backoff, "forge probe failed");
+                tokio::time::sleep(backoff).await;
+                backoff = (backoff * 2).min(app.forge_settings.status_backoff_max);
+            }
+            Err(e) => {
+                tracing::warn!(forge = forge.kind(), error = %e, "forge probe failed; sending statuses regardless");
+                return;
+            }
+        }
     }
 }
 

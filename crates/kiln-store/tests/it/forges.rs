@@ -181,8 +181,14 @@ async fn statuses_keep_only_the_newest_version_to_send() {
         "leased"
     );
 
-    // A change while it was being sent: the newer one is due at once.
+    // A change while it is being sent: no other sender takes it until the
+    // first post has ended, so the older version can't land last. Then the
+    // newer one is due at once.
     assert!(set(status("success", "succeeded in 3s")).await);
+    assert!(
+        store.next_statuses(10, lease).await.unwrap().is_empty(),
+        "still claimed"
+    );
     store.status_sent(org, s.id, s.version, "").await.unwrap();
     let due = store.next_statuses(10, lease).await.unwrap();
     assert_eq!(due.len(), 1);

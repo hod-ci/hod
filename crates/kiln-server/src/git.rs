@@ -39,12 +39,16 @@ pub enum Error {
     Fetch(String),
     /// The commit has no pipeline file.
     NoPipeline(String),
+    /// The pipeline file can't be used: too large, or not UTF-8.
+    Pipeline(String),
 }
 
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Error::Invalid(m) | Error::Fetch(m) | Error::NoPipeline(m) => f.write_str(m),
+            Error::Invalid(m) | Error::Fetch(m) | Error::NoPipeline(m) | Error::Pipeline(m) => {
+                f.write_str(m)
+            }
         }
     }
 }
@@ -205,23 +209,34 @@ impl Git {
                     ],
                 )
                 .await
-                .map_err(|_| Error::Fetch(format!("{sha} is not a commit or a tag of one")))?;
+                .map_err(|_| Error::Invalid(format!("{sha} is not a commit or a tag of one")))?;
             String::from_utf8_lossy(&peeled).trim().to_string()
         } else {
             sha.to_string()
         };
         let sha = sha.as_str();
+        // Whether the file exists comes from the commit's tree, which the
+        // fetch brought. Its blob is fetched on demand by `cat-file`, so a
+        // failure there is a fetch failure, retried, not a missing file.
+        let entry = self
+            .run(repo, deadline, &["ls-tree", sha, "--", PIPELINE_FILE])
+            .await?;
+        // `<mode> <type> <object>\t<path>`
+        if String::from_utf8_lossy(&entry).split_whitespace().nth(1) != Some("blob") {
+            return Err(Error::NoPipeline(format!(
+                "no {PIPELINE_FILE} at commit {sha}"
+            )));
+        }
         let object = format!("{sha}:{PIPELINE_FILE}");
         let size = self
             .run(repo, deadline, &["cat-file", "-s", &object])
-            .await
-            .map_err(|_| Error::NoPipeline(format!("no {PIPELINE_FILE} at commit {sha}")))?;
+            .await?;
         let size: u64 = String::from_utf8_lossy(&size)
             .trim()
             .parse()
             .unwrap_or(u64::MAX);
         if size > MAX_PIPELINE_BYTES {
-            return Err(Error::Fetch(format!(
+            return Err(Error::Pipeline(format!(
                 "{PIPELINE_FILE} is larger than {MAX_PIPELINE_BYTES} bytes"
             )));
         }
@@ -229,7 +244,7 @@ impl Git {
             .run(repo, deadline, &["cat-file", "blob", &object])
             .await?;
         let pipeline = String::from_utf8(data)
-            .map_err(|_| Error::Fetch(format!("{PIPELINE_FILE} is not UTF-8")))?;
+            .map_err(|_| Error::Pipeline(format!("{PIPELINE_FILE} is not UTF-8")))?;
         let base_branch = if req.default_branch.is_empty() {
             default_branch.as_str()
         } else {

@@ -68,3 +68,34 @@ async fn reports_what_is_missing() {
         .unwrap_err();
     assert!(matches!(e, Error::Invalid(_)), "{e:?}");
 }
+
+#[tokio::test]
+async fn a_pipeline_file_that_cant_be_used_is_a_pipeline_error() {
+    let repo = Fixture::new("unusable", &[(".kiln/pipeline.yaml/x", "a directory")]);
+    let git = Git::new(&["file".into()]);
+    let sha = repo.git(&["rev-parse", "HEAD"]);
+    let e = git.fetch_pipeline(&repo.url(), &sha, "").await.unwrap_err();
+    assert!(matches!(e, Error::NoPipeline(_)), "{e:?}");
+
+    repo.git(&["rm", "--quiet", "-r", ".kiln"]);
+    let big = "#".repeat((1 << 20) + 1);
+    let sha = repo.commit(&[(".kiln/pipeline.yaml", &big)]);
+    let e = git.fetch_pipeline(&repo.url(), &sha, "").await.unwrap_err();
+    assert!(
+        matches!(&e, Error::Pipeline(m) if m.contains("larger than")),
+        "{e:?}"
+    );
+
+    std::fs::write(
+        repo.path().join(".kiln/pipeline.yaml"),
+        b"version: 0\n\xff\n",
+    )
+    .unwrap();
+    repo.git(&["commit", "--quiet", "-am", "not utf-8"]);
+    let sha = repo.git(&["rev-parse", "HEAD"]);
+    let e = git.fetch_pipeline(&repo.url(), &sha, "").await.unwrap_err();
+    assert!(
+        matches!(&e, Error::Pipeline(m) if m.contains("UTF-8")),
+        "{e:?}"
+    );
+}

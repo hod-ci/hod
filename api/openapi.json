@@ -711,7 +711,7 @@
           "webhooks"
         ],
         "summary": "Receive a Forgejo (or Gitea) webhook.",
-        "description": "Configure it on the repository (or org) in Forgejo: this URL, content type\n`application/json`, the server's `KILN_FORGEJO_WEBHOOK_SECRET` as the\nsecret, and the push and pull request events. The body is signed with\nHMAC-SHA256 (`X-Forgejo-Signature`) instead of an admin token. Kiln\nstores the delivery and answers at once; pushes and pull requests are\nprocessed in the background (`GET …/webhooks/deliveries` shows what\nhappened). A redelivery returns the stored delivery and starts nothing.",
+        "description": "Configure it on the repository (or org) in Forgejo: this URL, content type\n`application/json`, the server's `KILN_FORGEJO_WEBHOOK_SECRET` as the\nsecret, and the push and pull request events. The body is signed with\nHMAC-SHA256 (`X-Forgejo-Signature`) instead of an admin token. Kiln\nstores the delivery and answers at once; pushes and pull requests are\nprocessed in the background (`GET …/webhooks/deliveries` shows what\nhappened). A delivery ID already stored returns that delivery and starts\nnothing. Forgejo's \"Redeliver\" sends a new ID, so it starts a new run.",
         "operationId": "forgejo_webhook",
         "parameters": [
           {

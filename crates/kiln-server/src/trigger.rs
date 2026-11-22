@@ -52,6 +52,7 @@ impl From<git::Error> for Error {
             git::Error::Invalid(m) => Error::Invalid(m),
             git::Error::Fetch(m) => Error::Fetch(m),
             git::Error::NoPipeline(m) => Error::NoPipeline(m),
+            git::Error::Pipeline(m) => Error::Pipeline(m),
         }
     }
 }

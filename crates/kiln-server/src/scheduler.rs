@@ -210,6 +210,23 @@ pub async fn advance(tx: &mut RunTx, run: Uuid, locked: &LockedRun) -> Result<()
     Ok(())
 }
 
+/// Brings a run's commit statuses up to date after one of its jobs moved
+/// from `assigned` to `running`. That happens when the job's lease is
+/// renewed, outside any run transaction, so [`advance`] doesn't see it.
+pub async fn job_started(store: &Store, org: OrgId, run: Uuid) -> Result<(), Error> {
+    let mut tx = store.begin(org).await?;
+    let Some(locked) = tx.lock_run(run).await? else {
+        return Ok(());
+    };
+    if locked.forge.is_none() {
+        return Ok(());
+    }
+    let jobs = tx.jobs(run).await?;
+    crate::forges::update_statuses(&mut tx, run, &locked, &jobs).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
 /// A job leased by [`dispatch`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Dispatched {

@@ -249,7 +249,10 @@ async fn forgejo_pushes_and_pull_requests_run_and_report_statuses() {
     );
     e.statuses(
         &first,
-        &[("kiln/build", "success"), ("kiln/check", "success")],
+        &[
+            ("kiln/build (push)", "success"),
+            ("kiln/check (push)", "success"),
+        ],
     )
     .await;
 
@@ -262,7 +265,10 @@ async fn forgejo_pushes_and_pull_requests_run_and_report_statuses() {
     assert_eq!(run.sha, second);
     e.statuses(
         &second,
-        &[("kiln/build", "success"), ("kiln/check", "success")],
+        &[
+            ("kiln/build (push)", "success"),
+            ("kiln/check (push)", "success"),
+        ],
     )
     .await;
 
@@ -282,7 +288,10 @@ async fn forgejo_pushes_and_pull_requests_run_and_report_statuses() {
     assert_eq!(run.result, Some(RunResult::Failure));
     e.statuses(
         &failing,
-        &[("kiln/build", "success"), ("kiln/check", "failure")],
+        &[
+            ("kiln/build (push)", "success"),
+            ("kiln/check (push)", "failure"),
+        ],
     )
     .await;
 
@@ -307,7 +316,8 @@ async fn forgejo_pushes_and_pull_requests_run_and_report_statuses() {
         (run.trigger.as_str(), run.git_ref.as_str(), run.sha.as_str()),
         ("pull_request", "refs/pull/1/head", pr_head.as_str())
     );
-    e.statuses(&pr_head, &[("kiln/check", "success")]).await;
+    e.statuses(&pr_head, &[("kiln/check (pull_request)", "success")])
+        .await;
     let pr_next = e.repo.commit(&[("src/c.txt", "c\n")]);
     e.push("HEAD:refs/heads/change");
     // The branch push and the pull request's update both arrive, in either

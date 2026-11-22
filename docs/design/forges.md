@@ -29,7 +29,7 @@ A repository connects by adding a webhook in Forgejo (on the repository, or on a
 | Method | Does |
 |---|---|
 | `verify(headers, body)` | Checks the signature against the raw body |
-| `delivery_id(headers)`, `event_name(headers)` | The forge's ID for the delivery (a redelivery repeats it) and the event (`push`, `pull_request`) |
+| `delivery_id(headers)`, `event_name(headers)` | The forge's ID for the delivery and the event (`push`, `pull_request`) |
 | `parse(event, body)` | `Hook::Run(HookRun)`: an event, the clone URL, what to diff, whether to peel a tag. Or `Hook::Ignore(reason)`. It needs only the event name and the body, so a stored delivery can be parsed again |
 | `repo_for_url(url)` | `owner/name` when a clone URL is on this forge |
 | `set_status(repo, sha, status)` | Posts a commit status. Errors say whether retrying may help |
@@ -38,7 +38,7 @@ A repository connects by adding a webhook in Forgejo (on the repository, or on a
 ## 3. Forgejo
 
 - **Signature:** `X-Forgejo-Signature` (or `X-Gitea-Signature`) is the lowercase hex HMAC-SHA256 of the raw body, keyed by the secret. It is compared in constant time. A missing or empty signature is refused, and a webhook without a secret can't be accepted.
-- **Replays:** there is no timestamp to check. Deliveries are deduplicated by `X-Forgejo-Delivery`.
+- **Replays:** there is no timestamp to check. Deliveries are deduplicated by `X-Forgejo-Delivery`. Forgejo's "Redeliver" button sends the payload again under a new delivery ID (`ReplayHookTask` copies the task, and `CreateHookTask` gives the copy a fresh UUID), so it starts a new run: it is a way to run a commit again.
 
 | Payload | Becomes |
 |---|---|
@@ -50,7 +50,7 @@ A repository connects by adding a webhook in Forgejo (on the repository, or on a
 | a pull request from a fork (`head.repo_id` ≠ `base.repo_id`) | Ignored until pull requests can be approved: its pipeline is untrusted code, and `docker: true` jobs run privileged containers (pipeline-format.md, open question 3) |
 | any other event | Ignored, with its name |
 
-Every run's `repository.forge` is `forgejo`. Branch pushes and pull request updates both arrive for a branch with a pull request; `on:` decides which of them run. The conversion of every recorded payload is snapshotted in kiln-forge's `recorded` test.
+Every run's `repository.forge` is `forgejo`. Branch pushes and pull request updates both arrive for a branch with a pull request; `on:` decides which of them run, and when both do, the commit gets two runs (section 6). The conversion of every recorded payload is snapshotted in kiln-forge's `recorded` test.
 
 **Commit statuses:** `POST /api/v1/repos/{owner}/{repo}/statuses/{sha}` with `context`, `state`, `description` (up to 140 characters) and `target_url`. Forgejo's states are `pending`, `success`, `error`, `failure`, `warning` and `skipped`; `skipped` exists since Forgejo 16, so on older ones a skipped job shows `success` "skipped". Retrying helps on network errors, 5xx, 429 and 401/403, since an admin can fix the token. It doesn't on 404 and 422.
 
@@ -59,7 +59,7 @@ Every run's `repository.forge` is `forgejo`. Branch pushes and pull request upda
 A webhook is answered at once. Forgejo waits 5 s (`[webhook] DELIVER_TIMEOUT`) and doesn't retry, while fetching and compiling a pipeline can take longer:
 1. verify the signature (401), read the delivery ID and event (400 if missing), and parse the payload (400 if it isn't one Forgejo sends);
 2. a run candidate's clone URL must be on the configured forge (400 otherwise), so a webhook can't make the server fetch from anywhere else;
-3. store the delivery: `pending` for a run candidate, or `ignored` with the reason. A redelivery returns the stored delivery with 200 and starts nothing. A new one returns 202. Forgejo shows the answer, reason included, under the webhook's recent deliveries.
+3. store the delivery: `pending` for a run candidate, or `ignored` with the reason. A delivery ID already stored returns the stored delivery with 200 and starts nothing. A new one returns 202, including Forgejo's "Redeliver", which sends a new ID (section 3). Forgejo shows the answer, reason included, under the webhook's recent deliveries.
 
 A background loop, on one server at a time and oldest first, processes pending deliveries through the same path as `kiln trigger` (`trigger::start`):
 - fetch the pipeline at the commit, with its changed files (section 5);
@@ -70,8 +70,9 @@ A background loop, on one server at a time and oldest first, processes pending d
 |---|---|
 | A run | `done`, with the run |
 | `on:` doesn't fire, or no `.kiln/pipeline.yaml` | `ignored`, with the reason |
-| The pipeline doesn't compile | `failed`, and the commit gets a `kiln` status `failure` with the first error |
-| Fetching fails | retried after 1, 4, 16, 60 and 300 s, then `failed` |
+| The pipeline doesn't compile, or can't be used (over 1 MiB, not UTF-8) | `failed`, and the commit gets a `kiln` status `failure` with the first error |
+| A tag that doesn't point to a commit | `failed` |
+| Fetching fails, including the pipeline file's contents | retried after 1, 4, 16, 60 and 300 s, then `failed` |
 
 `GET /api/v1/orgs/{org}/webhooks/deliveries` and `kiln deliveries` list them. Ended deliveries are deleted after 30 days.
 
@@ -90,12 +91,14 @@ When there is nothing to compare with, every file in the commit counts as change
 
 ## 6. Commit statuses
 
-Runs of repositories on the configured forge (from webhooks, and from `kiln trigger` when the URL is on the forge) get one status per job, context `kiln/<job>`, like GitHub Actions' per-job checks. Branch protection can then require specific jobs.
+Runs of repositories on the configured forge (from webhooks, and from `kiln trigger` when the URL is on the forge) get one status per job, context `kiln/<job> (<trigger>)` with the run's trigger (`push`, `tag`, `pull_request` or `manual`), like GitHub Actions' `CI / test (push)`. Branch protection can then require specific jobs, such as `kiln/test (pull_request)`.
+
+The trigger keeps runs of the same commit apart. A push to a branch with an open pull request starts a push run and a pull request run, and a release pushes a branch and a tag. With one context per job, whichever run posted last would hide the other's result. Runs with the same trigger on one commit share contexts: a rerun replaces the statuses of the run it reruns, and the newest post wins.
 
 | Job | State | Description |
 |---|---|---|
 | pending | pending | `waiting for build, lint` |
-| queued, assigned, running | pending | `queued`, `starting`, `running`, with `(attempt 2)` on retries |
+| queued, assigned, running | pending | `queued`, `starting`, `running` (once the runner has started it), with `(attempt 2)` on retries |
 | canceling | pending | `cancelling` |
 | success | success | `succeeded in 3m12s` |
 | failure, timed out | failure | the reason, such as `step 1 (make) failed with exit code 2` |
@@ -106,7 +109,8 @@ Runs of repositories on the configured forge (from webhooks, and from `kiln trig
 The link goes to the job's REST resource (`/api/v1/orgs/…/jobs/<job>`) until there is a web UI. A rerun moves its jobs back to pending, and their statuses follow.
 
 **The outbox.** `scheduler::advance` runs in every transaction that changes a job. For a forge run it upserts each job's desired state into `commit_statuses`, bumping `version` only when the state, description or link changed, and notifies the sender. The sender:
-- claims rows with `version > sent_version`, leased for 30 s, so several servers can send without posting the same row twice;
+- first probes the forge (its version and the token's user), retrying while it can't be reached, since the adapter's choices depend on the version;
+- claims rows with `version > sent_version` for 30 s, so several servers can send without posting the same row twice. A new version doesn't end the claim: the row is claimed again only once the post in flight has ended;
 - posts the newest version and records it as `sent_version`. Bursts of changes collapse into one post, and an old state can never overwrite a newer one;
 - backs off 1 s, doubling to 5 min, while the forge fails;
 - gives up after 24 h, or at once when retrying can't help, logging why.

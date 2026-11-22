@@ -32,8 +32,8 @@ pub trait Forge: Send + Sync {
     /// Checks a webhook's signature against the raw body.
     fn verify(&self, headers: &HeaderMap, body: &[u8]) -> Result<(), WebhookError>;
 
-    /// The delivery's ID, unique per delivery and repeated when the forge
-    /// redelivers it.
+    /// The delivery's ID, unique per delivery. Forgejo's "Redeliver" sends a
+    /// new one, so the server deduplicates only repeats of the same request.
     fn delivery_id(&self, headers: &HeaderMap) -> Result<String, WebhookError>;
 
     /// The event name: `push`, `pull_request`, …. With the body, it is all
