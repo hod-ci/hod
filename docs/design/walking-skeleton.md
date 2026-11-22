@@ -120,11 +120,20 @@ Decisions made along the way (user, 2026-11-21, after researching GitLab, Forgej
 **Demo:** a push to Kiln's repository in the dev Forgejo runs Kiln's full pipeline, tests included, on its own server, and the commit shows the result. Done 2026-11-21: by hand, `just dev`, `just dev-server`, `just dev-runner`, then a push; automated in `crates/kiln/tests/it/forgejo.rs`, `crates/kiln-server/tests/it/webhooks.rs` and `crates/kiln-forge/tests/it/`.
 
 ## Phase 6: The step cache on the server
-- [ ] `LookupCache` and `CommitCache`; the supervisor fetches and stores entries through signed URLs.
-- [ ] Cache scopes by ref (runner-protocol.md §8): jobs write only their own ref's scope; pull requests read the default branch's scope and never write it.
-- [ ] Tests: two runners racing on one cache key; a fork pull request trying to write the default branch's scope.
+- [ ] `LookupCache` and `CommitCache`; the supervisor fetches and stores entries through signed URLs, and checks what it downloads against the entry's SHA-256.
+- [ ] Cache scopes by ref (runner-protocol.md §8): jobs write only their own ref's scope; pull requests read the default branch's scope and never write it. The server picks the scopes from the stored run, never from a branch name. Tag runs use no cache at all.
+- [ ] Retention: entries unused for 7 days are deleted, and each scope has a size cap (10 GiB by default) that evicts its own least recently used entries, so pull requests can't push the default branch's entries out. Orphaned blobs are swept.
+- [ ] Dependency cache ([pipeline-format.md](pipeline-format.md), section 7): job-level `cache:` with presets (`cache: [rust]`) or `{paths, key_files}`, restored before the first step that runs and saved after a successful job, with fallback to the newest entry of the same family. Presets `rust`, `go`, `npm` and `pip` are built into Kiln for now; `kiln plan --expand` shows what they expand to.
+- [ ] Tests: two runners racing on one cache key; a fork pull request trying to write the default branch's scope; a tag run; hostile archives; retention.
 
-**Demo:** pushing a commit that only changes docs skips Kiln's `test` step on the server.
+Decisions made along the way (user, 2026-11-22, after researching GitHub Actions, GitLab, Buildkite, CircleCI, Nx, Bazel and the cache-poisoning attacks: [research/caching.md](../research/caching.md)):
+- **The dependency cache comes in this phase**, with the step cache, sharing its storage.
+- **Presets are built into Kiln** until components are published as OCI artifacts; the YAML won't change.
+- **The `rust` preset caches only cargo's registry and git checkouts**, not `target/`.
+- **7 days unused, and a cap per scope.**
+- **Tag runs never use a cache**, so releases are built from scratch (SLSA L3).
+
+**Demo:** pushing a commit that only changes docs skips Kiln's `test` step on the server, and Kiln's own jobs restore their cargo and Go downloads instead of fetching them.
 
 **Done when:** every item in phases 1–6 is checked. **That completes milestone 1.**
 

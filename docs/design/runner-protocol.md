@@ -144,19 +144,28 @@ The runner can't tell the difference.
 - It asks `PrepareUpload` for a URL, uploads the archive, and lists the archives in `CompleteJob`.
 - Jobs that need this one receive download URLs in their assignment.
 
-**Step cache** (phase 6; until then the runner answers every lookup with a miss and throws entries away, and `CommitCache` is unimplemented).
-- For a step with `cache:`, the runner computes the cache key as the engine does today and calls `LookupCache`.
-- On a hit, the reply has a download URL for the stored outputs, and the step is skipped.
-- On a miss, the runner runs the step, uploads its outputs and calls `CommitCache`.
-- The first commit for a key wins, so runners racing on the same key are harmless.
+**Caches** (phase 6). Two kinds of entry go through the same RPCs, told apart by `kind`:
+- **Step cache:** for a step with `cache.inputs`, the runner computes the key as the engine does locally and calls `LookupCache`. On a hit, the reply has a download URL for the stored outputs, and the step is skipped. On a miss, the runner runs the step, uploads its outputs (`PrepareUpload` with `BLOB_KIND_CACHE`) and calls `CommitCache`.
+- **Dependency cache:** for a job with `cache:` ([pipeline-format.md](pipeline-format.md), section 7), the lookup also sends the entry's `family`. Without an entry for the exact key, the server returns the newest entry of the same family, with `exact` false, and the runner saves a new entry after the job.
+- The first commit for a key wins, so runners racing on the same key are harmless; the loser's blob is deleted.
+- Cache RPCs carry the job's `lease_id`, like `CompleteJob`.
+- Before committing, the server checks that the blob is under the job's own prefix (`<org>/cache/<job>/`) and has the stated size. The runner checks every download against the entry's SHA-256, and unpacks only plain paths inside the target directory.
 
-**Cache scopes stop cache poisoning.** A pull request must not be able to plant a cache entry that a release build later restores (the GitHub Actions cache-poisoning attacks). The server, not the runner, picks a job's scopes from its run:
-- **Write:** a job writes only to its own ref's scope, for example `refs/pull/42` or `refs/heads/feature-x`.
-- **Read:** a job reads its own scope first, then the default branch's scope.
-- **Default branch scope:** only runs on the default branch write to it, never pull requests, and never runs from untrusted triggers.
-- **Fork pull requests** read the default branch scope and write only to their own.
+**Cache scopes stop cache poisoning.** A pull request must not be able to plant a cache entry that a release build later restores (the GitHub Actions cache-poisoning attacks, [research/caching.md](../research/caching.md)). The server, not the runner, picks a job's scopes from its stored run (trigger, ref and event) and the project's default branch, and sends them in `JobAssignment.cache`. A branch's name alone is never trusted.
 
-Scopes live inside an org and project ([ADR-0011](../adr/0011-multi-org.md)).
+| Run | Writes | Reads |
+|---|---|---|
+| Push or manual run on the default branch | `refs/heads/<default>` | its own scope |
+| Push or manual run on another branch `B` | `refs/heads/B` | `refs/heads/B`, then the default branch's |
+| Pull request `N`, from a fork or not | `refs/pull/N` | `refs/pull/N`, then the default branch's |
+| Tag, or any other trigger | nothing | nothing |
+
+- Only runs on the default branch write its scope. A pull request whose head branch is called `main` still writes `refs/pull/N`.
+- A manual run without a ref runs the default branch, so it writes the default branch's scope. Only users who may trigger runs can do this.
+- Tag runs use no cache, so releases are built from scratch (SLSA L3: one build must not be able to inject entries into another's cache). Unknown triggers are refused the same way, so a new trigger has no cache until it's given a row here.
+- Without `JobAssignment.cache`, the runner runs with caching off; the server also refuses that job's cache lookups, commits and uploads.
+
+Scopes live inside an org and project ([ADR-0011](../adr/0011-multi-org.md)). Retention is the server's: entries unused for 7 days are deleted, and each scope has a size cap (10 GiB by default) that evicts that scope's least recently used entries, so a pull request can only evict its own.
 
 ## 9. Completing a job
 

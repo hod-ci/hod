@@ -179,27 +179,35 @@ The step cache and the dependency cache are different features and look differen
 
 ### Shorthands for data presets
 
-Presets are small data files published from the `kiln-components` repo as OCI artifacts. No code runs; the core applies them. Versions are pinned in `kiln.lock`, and `kiln plan --expand` and the UI show what each shorthand became.
+Presets are small data files. No code runs; the core applies them. `kiln plan --expand` and the UI show what each shorthand became. They will be published from the `kiln-components` repo as OCI artifacts, with versions pinned in `kiln.lock`; until then the cache presets are built into Kiln (`crates/kiln-pipeline/presets/`) with the origin `kiln/presets/cache/<name>@builtin`, and moving them won't change the YAML.
 
-**`cache: [npm]`** expands to core cache rules:
+**The dependency cache** is a job-level `cache:` list. Each entry is a preset name or a mapping with `paths` and `key_files`, both required:
 
 ```yaml
-# kiln-components/presets/cache/npm.yaml
-paths: [~/.npm]
-key_files: [package-lock.json, npm-shrinkwrap.json]
+# crates/kiln-pipeline/presets/cache/npm.yaml
+paths: ['${npm_config_cache:-$HOME/.npm}']
+key_files: ['**/package-lock.json', '**/npm-shrinkwrap.json']
 ```
 
 ```yaml
 cache: [go, npm]
 # expands to:
 cache:
-  - paths: [~/go/pkg/mod, ~/.cache/go-build]
-    key_files: [go.sum]
-    origin: kiln/presets/cache/go@v1.0.3
-  - paths: [~/.npm]
-    key_files: ["**/package-lock.json"]
-    origin: kiln/presets/cache/npm@v1.2.0
+  - paths: ['${GOMODCACHE:-${GOPATH:-$HOME/go}/pkg/mod}', '${GOCACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/go-build}']
+    key_files: ['**/go.sum']
+    origin: kiln/presets/cache/go@builtin
+  - paths: ['${npm_config_cache:-$HOME/.npm}']
+    key_files: ['**/package-lock.json', '**/npm-shrinkwrap.json']
+    origin: kiln/presets/cache/npm@builtin
 ```
+
+- The built-in presets are `rust` (cargo's registry and git checkouts, not `target/`), `go`, `npm` and `pip`.
+- `paths` are expanded in the job's environment, with its `env:`, so `$HOME` and variables the image sets (`CARGO_HOME`, `GOPATH`) work, and `~/` means `$HOME/`. Only `${VAR}`, `${VAR:-default}` and `$VAR` are allowed: no quotes, backslashes, backticks or `$(`. A relative path is inside the workspace. A path must not be `/`, the workspace or one of its parents, and has no `..` segments.
+- The entry's key is a hash of the files matched by `key_files`, the paths, the preset, the job's name and its image. Without an entry for that key, the newest entry of the same paths, job and image is restored, and a new entry is saved when the job succeeds. That is GitHub's `restore-keys` and GitLab's `fallback_keys`, without writing them by hand.
+- It is restored just before the first step that runs: a job whose steps all hit the step cache restores nothing. It never skips work; the step cache does that (`cache.inputs` on a step).
+- Restoring is best effort: a miss or a failed download only makes the job slower. Only the declared paths are restored.
+- On the host executor only paths inside the workspace are cached; the host keeps its own caches.
+- It shares the step cache's scopes and retention, and tag runs don't use it ([runner-protocol.md](runner-protocol.md), section 8).
 
 **`annotate: tsc`** applies regex patterns to the step's log as it streams, like GitHub's problem matchers:
 
@@ -355,7 +363,7 @@ Kiln maintains popular components in a separate repo, outside the core:
 ## Open questions
 
 1. **Forge-neutral event schema.** One normalized `event` type for GitHub, GitLab, Gitea and Bitbucket. It becomes the CEL type definitions, so it's a public API. A v0 covering push, pull request, tag and manual events is in [`proto/kiln/v1/event.proto`](../../proto/kiln/v1/event.proto). It is checked against Forgejo's real payloads (recorded in `crates/kiln-forge/tests/fixtures/forgejo/`, [forges.md](forges.md)); GitHub's, GitLab's and Bitbucket's are still to check. `changed_files` come from git on the server, not from payloads. Manual runs (`kiln trigger`) are always allowed for now, without an `on:` entry; `on.manual` with inputs comes with [scheduling.md](scheduling.md).
-2. **Cache correctness.** How to detect undeclared inputs (wrong cache hits), handle network access, and prevent fork PRs from poisoning shared caches.
+2. **Cache correctness.** How to detect undeclared inputs (wrong cache hits) and handle network access. Fork PRs can't poison shared caches: the server picks each run's cache scopes ([runner-protocol.md](runner-protocol.md), section 8).
 3. **PR trust model.** Which config a fork PR runs (its own or the base branch's), and what it can access.
 4. **Pipelines that grow at runtime.** Jobs that emit more IR (monorepos, test splitting). In v0 or later?
 5. **Policy language.** OPA, Cedar, or CEL. CEL would mean one language for conditions and policies.
