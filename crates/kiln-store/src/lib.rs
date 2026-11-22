@@ -163,3 +163,60 @@ impl Store {
         Ok(secret)
     }
 }
+
+/// An advisory lock, held by an open transaction until dropped or
+/// [`AdvisoryLock::release`]d. It ends with its connection, so a server that
+/// dies doesn't keep it.
+pub struct AdvisoryLock(sqlx::Transaction<'static, sqlx::Postgres>);
+
+impl AdvisoryLock {
+    /// Releases the lock.
+    pub async fn release(self) -> Result<()> {
+        self.0.commit().await?;
+        Ok(())
+    }
+}
+
+/// One announcement from a [`Listener`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Notification {
+    /// The channel, such as [`runners::JOBS_CHANNEL`].
+    pub channel: String,
+    /// The payload: the org's ID.
+    pub payload: String,
+}
+
+/// `LISTEN` on some channels, over one connection.
+pub struct Listener(sqlx::postgres::PgListener);
+
+impl Listener {
+    /// Waits for the next announcement. Reconnects by itself when the
+    /// connection drops; announcements made meanwhile are lost, so a caller
+    /// should treat an error as "anything may have happened".
+    pub async fn recv(&mut self) -> Result<Notification> {
+        let n = self.0.recv().await?;
+        Ok(Notification {
+            channel: n.channel().to_string(),
+            payload: n.payload().to_string(),
+        })
+    }
+}
+
+impl Store {
+    /// The advisory lock `key` (such as [`runners::LEASE_WATCHER_LOCK`]), or
+    /// `None` if another server holds it.
+    pub async fn try_advisory_lock(&self, key: i64) -> Result<Option<AdvisoryLock>> {
+        let mut tx = self.pool.begin().await?;
+        let got = sqlx::query_scalar!(r#"SELECT pg_try_advisory_xact_lock($1) AS "got!""#, key)
+            .fetch_one(&mut *tx)
+            .await?;
+        Ok(got.then_some(AdvisoryLock(tx)))
+    }
+
+    /// Listens on `channels`.
+    pub async fn listener(&self, channels: &[&str]) -> Result<Listener> {
+        let mut l = sqlx::postgres::PgListener::connect_with(&self.pool).await?;
+        l.listen_all(channels.iter().copied()).await?;
+        Ok(Listener(l))
+    }
+}

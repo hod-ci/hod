@@ -145,44 +145,7 @@ pub struct CommitStatus {
 }
 
 /// Commit status states, as forges show them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum StatusState {
-    /// Waiting or running.
-    Pending,
-    /// Succeeded.
-    Success,
-    /// Failed.
-    Failure,
-    /// Couldn't run: an infrastructure or setup problem.
-    Error,
-    /// Didn't run because it wasn't needed.
-    Skipped,
-}
-
-impl StatusState {
-    /// The name, as stored and as Forgejo spells it.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            StatusState::Pending => "pending",
-            StatusState::Success => "success",
-            StatusState::Failure => "failure",
-            StatusState::Error => "error",
-            StatusState::Skipped => "skipped",
-        }
-    }
-
-    /// Parses [`StatusState::as_str`].
-    pub fn parse(s: &str) -> Option<StatusState> {
-        Some(match s {
-            "pending" => StatusState::Pending,
-            "success" => StatusState::Success,
-            "failure" => StatusState::Failure,
-            "error" => StatusState::Error,
-            "skipped" => StatusState::Skipped,
-            _ => return None,
-        })
-    }
-}
+pub use kiln_api::StatusState;
 
 /// What [`Forge::probe`] found.
 #[derive(Debug, Clone, PartialEq, Eq)]

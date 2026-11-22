@@ -54,6 +54,8 @@ pub struct App {
     pub logs: logs::LogHub,
     /// Runners waiting for work.
     pub wake: runners::Wake,
+    /// The webhook and status loops, waiting for work.
+    pub forge_wake: forges::ForgeWake,
     /// The forge that sends webhooks and gets commit statuses, if any.
     pub forge: Option<Arc<dyn kiln_forge::Forge>>,
     /// Timings of webhook processing and status sending.
@@ -95,6 +97,7 @@ impl App {
             runner: runners::RunnerSettings::default(),
             logs: logs::LogHub::default(),
             wake: runners::Wake::default(),
+            forge_wake: forges::ForgeWake::default(),
             forge: config.forgejo.as_ref().map(|f| {
                 tracing::info!(url = %f.url, "Forgejo webhooks and commit statuses on");
                 Arc::new(kiln_forge::Forgejo::new(
@@ -132,6 +135,45 @@ pub fn router(app: Arc<App>) -> Router {
         }))
 }
 
+/// Listens for the database's announcements, for as long as the server
+/// runs, on one connection: queued jobs wake long polls, pending deliveries
+/// and changed statuses wake their loops. When the connection drops,
+/// everyone is woken to look again: announcements were lost.
+async fn listen(app: Arc<App>) {
+    use kiln_store::forges::{STATUSES_CHANNEL, WEBHOOKS_CHANNEL};
+    use kiln_store::runners::JOBS_CHANNEL;
+    let wake_all = || {
+        app.wake.wake(None);
+        app.forge_wake.deliveries.notify_one();
+        app.forge_wake.statuses.notify_one();
+    };
+    loop {
+        let channels = [JOBS_CHANNEL, WEBHOOKS_CHANNEL, STATUSES_CHANNEL];
+        let mut listener = match app.store.listener(&channels).await {
+            Ok(l) => l,
+            Err(e) => {
+                tracing::warn!(error = %e, "listening for announcements; retrying");
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                continue;
+            }
+        };
+        loop {
+            match listener.recv().await {
+                Ok(n) => match n.channel.as_str() {
+                    JOBS_CHANNEL => app.wake.wake(n.payload.parse().ok()),
+                    WEBHOOKS_CHANNEL => app.forge_wake.deliveries.notify_one(),
+                    _ => app.forge_wake.statuses.notify_one(),
+                },
+                Err(e) => {
+                    tracing::warn!(error = %e, "listening for announcements");
+                    wake_all();
+                    break;
+                }
+            }
+        }
+    }
+}
+
 /// Stops background tasks when the server stops.
 struct AbortOnDrop<const N: usize>([tokio::task::JoinHandle<()>; N]);
 
@@ -160,7 +202,7 @@ pub async fn serve(
 ) -> std::io::Result<()> {
     tracing::info!(addr = %listener.local_addr()?, version = VERSION, "kiln-server listening");
     let background = [
-        tokio::spawn(runners::listen(app.clone())),
+        tokio::spawn(listen(app.clone())),
         tokio::spawn(runners::watch_leases(app.clone())),
         tokio::spawn(forges::process_deliveries(app.clone())),
         tokio::spawn(forges::send_statuses(app.clone())),

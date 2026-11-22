@@ -9,6 +9,7 @@ publish.workspace = true
 buffa.workspace = true
 hex.workspace = true
 hmac.workspace = true
+kiln-api.workspace = true
 kiln-proto.workspace = true
 reqwest = { workspace = true, features = ["json"] }
 serde.workspace = true

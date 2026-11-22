@@ -110,7 +110,8 @@ impl Git {
 
     /// Fetches [`PIPELINE_FILE`] at `sha` from `repo_url`. `git_ref` is a
     /// branch name or a full `refs/heads/` or `refs/tags/` ref; empty means
-    /// the default branch.
+    /// the default branch. For tests: the server fetches with the whole
+    /// request a trigger makes.
     pub async fn fetch_pipeline(
         &self,
         repo_url: &str,

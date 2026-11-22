@@ -338,9 +338,10 @@ impl Docker {
             &format!("{volume}:/out"),
             &self.dind_image,
             "-c",
+            // A unique temporary name: `$$` is 1 in every container.
             concat!(
-                "test -x /out/docker || ",
-                "{ cp /usr/local/bin/docker /out/.docker.$$ && mv -f /out/.docker.$$ /out/docker; }"
+                "test -x /out/docker || { t=$(mktemp /out/.docker.XXXXXX) && ",
+                "cp /usr/local/bin/docker \"$t\" && chmod 755 \"$t\" && mv -f \"$t\" /out/docker; }"
             ),
         ])
         .map_err(|e| {
@@ -350,6 +351,15 @@ impl Docker {
             ))
         })?;
         Ok(volume)
+    }
+
+    /// Removes what an interrupted job with the same name left: its
+    /// containers, then its network and `/tmp` volume (see
+    /// [`Docker::start_daemon`]).
+    fn remove_leftovers(&self, name: &str) {
+        let _ = self.output(&["rm", "--force", "--volumes", name, &format!("{name}-dind")]);
+        let _ = self.output(&["network", "rm", name]);
+        let _ = self.output(&["volume", "rm", "--force", &format!("{name}-tmp")]);
     }
 
     /// Starts a job's Docker daemon: the sidecar container `<job>-dind` on
@@ -366,7 +376,6 @@ impl Docker {
         let network = match self.network.as_deref() {
             Some(n) if n != "host" => n.to_string(),
             _ => {
-                let _ = self.output(&["network", "rm", &job.name]);
                 let mut create = vec!["network".to_string(), "create".into()];
                 create.extend(job_labels());
                 create.push(job.name.clone());
@@ -377,7 +386,6 @@ impl Docker {
             }
         };
         let tmp = format!("{}-tmp", job.name);
-        let _ = self.output(&["volume", "rm", "--force", &tmp]);
         let mut create = vec!["volume".to_string(), "create".into()];
         create.extend(job_labels());
         create.push(tmp.clone());
@@ -494,9 +502,7 @@ impl Executor for Docker {
             ));
         }
         let mut id = self.image_id(&job.image, log)?;
-        // A stale container from an interrupted run with the same name.
-        let _ = self.output(&["rm", "--force", "--volumes", &job.name]);
-        let _ = self.output(&["rm", "--force", "--volumes", &format!("{}-dind", job.name)]);
+        self.remove_leftovers(&job.name);
         let mut res = Resources::default();
         let mut daemon = None;
         if job.docker {

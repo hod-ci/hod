@@ -790,31 +790,6 @@ impl Wake {
     }
 }
 
-/// Listens for queued jobs and wakes long polls, for as long as the server
-/// runs. When the connection drops, everyone is woken to look again.
-pub async fn listen(app: Arc<App>) {
-    loop {
-        let mut listener = match app.store.job_listener().await {
-            Ok(l) => l,
-            Err(e) => {
-                tracing::warn!(error = %e, "listening for queued jobs; retrying");
-                tokio::time::sleep(Duration::from_secs(1)).await;
-                continue;
-            }
-        };
-        loop {
-            match listener.recv().await {
-                Ok(org) => app.wake.wake(org),
-                Err(e) => {
-                    tracing::warn!(error = %e, "listening for queued jobs");
-                    app.wake.wake(None);
-                    break;
-                }
-            }
-        }
-    }
-}
-
 /// The lease watcher (runner-protocol.md, section 5): every `lease_check`,
 /// one server takes the jobs whose leases expired from their runners, marks
 /// runners not seen for `runner_gone` as gone, and ends jobs queued for
@@ -833,7 +808,11 @@ pub async fn watch_leases(app: Arc<App>) {
 /// One round of the lease watcher. A job that fails is logged and skipped,
 /// so it doesn't hold up the others; the next round tries it again.
 async fn sweep(app: &App) -> Result<(), crate::Error> {
-    let Some(lock) = app.store.try_sweep_lock().await? else {
+    let Some(lock) = app
+        .store
+        .try_advisory_lock(kiln_store::runners::LEASE_WATCHER_LOCK)
+        .await?
+    else {
         return Ok(());
     };
     let why = "its runner stopped renewing the lease";

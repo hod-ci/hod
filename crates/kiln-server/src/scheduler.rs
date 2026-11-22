@@ -46,7 +46,8 @@ impl From<kiln_store::Error> for Error {
 }
 
 /// Stores a planned run and queues the jobs that need nothing, in one
-/// transaction. Returns the run's ID.
+/// transaction. Returns the run's ID. For tests: triggers use
+/// [`plan_run_for`].
 pub async fn plan_run(store: &Store, org: OrgId, run: NewRun) -> Result<Uuid, Error> {
     plan_run_for(store, org, run, None)
         .await?

@@ -23,6 +23,7 @@ use std::time::Duration;
 use clap::Args;
 use connectrpc::ErrorCode;
 use connectrpc::client::{CallOptions, ClientConfig, HttpClient};
+use kiln_executor::Host;
 use kiln_pipeline::ir;
 use kiln_proto::connect::kiln::v1::RunnerServiceClient;
 use tokio::signal::unix::{SignalKind, signal};
@@ -183,14 +184,6 @@ fn host_name() -> String {
         .unwrap_or_else(|| "kiln-runner".into())
 }
 
-fn arch() -> &'static str {
-    match std::env::consts::ARCH {
-        "x86_64" => "amd64",
-        "aarch64" => "arm64",
-        other => other,
-    }
-}
-
 /// Registers, retrying while the server is unreachable. Returns the runner
 /// ID and a client carrying its credential.
 async fn register(
@@ -204,7 +197,7 @@ async fn register(
         name: args.name.clone().unwrap_or_else(host_name),
         labels: labels.to_vec(),
         os: std::env::consts::OS.into(),
-        arch: arch().into(),
+        arch: Host::arch_label().into(),
         version: crate::VERSION.into(),
         slots: args.slots.max(1),
         capabilities: capabilities(args.allow_docker),
@@ -239,7 +232,7 @@ async fn supervise(args: RunnerArgs, server: String, token: String) -> Result<Ex
     let labels = args
         .labels
         .clone()
-        .unwrap_or_else(|| vec![std::env::consts::OS.to_string(), arch().to_string()]);
+        .unwrap_or_else(|| vec![Host::os_label().to_string(), Host::arch_label().to_string()]);
     let work_dir = args
         .work_dir
         .clone()

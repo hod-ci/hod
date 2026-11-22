@@ -3,14 +3,13 @@
 
 use std::time::Duration;
 
-use sqlx::postgres::PgListener;
 use sqlx::types::time::OffsetDateTime;
 use uuid::Uuid;
 
-pub use kiln_api::DeliveryStatus;
+pub use kiln_api::{DeliveryStatus, StatusState};
 
 use crate::runs::RunTx;
-use crate::{Error, OrgId, Result, Store};
+use crate::{Error, OrgId, Result, Store, parse};
 
 /// The `LISTEN` channel on which a pending webhook delivery is announced,
 /// with its org's ID as the payload.
@@ -22,7 +21,7 @@ pub const STATUSES_CHANNEL: &str = "kiln_statuses";
 
 /// The advisory lock that lets one server at a time process deliveries, in
 /// the order they arrived.
-const WEBHOOK_LOCK: i64 = 0x6b69_6c6e_686f_6f6b; // "kilnhook"
+pub const WEBHOOK_LOCK: i64 = 0x6b69_6c6e_686f_6f6b; // "kilnhook"
 
 /// A delivery to store.
 #[derive(Debug, Clone)]
@@ -102,8 +101,8 @@ pub struct NewStatus {
     pub forge_repo: String,
     /// The commit.
     pub sha: String,
-    /// `pending`, `success`, `failure`, `error` or `skipped`.
-    pub state: String,
+    /// The state.
+    pub state: StatusState,
     /// A short explanation.
     pub description: String,
     /// Where to see more.
@@ -131,42 +130,11 @@ pub struct StoredStatus {
     pub updated_at: OffsetDateTime,
 }
 
-/// Announcements on [`WEBHOOKS_CHANNEL`] or [`STATUSES_CHANNEL`].
-pub struct Listener(PgListener);
-
-impl Listener {
-    /// Waits for the next announcement. Reconnects by itself when the
-    /// connection drops; announcements made meanwhile are lost, so a caller
-    /// should treat an error as "anything may have happened".
-    pub async fn recv(&mut self) -> Result<()> {
-        self.0.recv().await?;
-        Ok(())
-    }
-}
-
-/// Holds the delivery processor's lock until dropped or released.
-pub struct WebhookLock(sqlx::Transaction<'static, sqlx::Postgres>);
-
-impl WebhookLock {
-    /// Releases the lock.
-    pub async fn release(self) -> Result<()> {
-        self.0.commit().await?;
-        Ok(())
-    }
-}
-
 fn secs(d: Duration) -> f64 {
     d.as_secs_f64()
 }
 
 impl Store {
-    /// Listens on one of the channels above.
-    pub async fn listener(&self, channel: &str) -> Result<Listener> {
-        let mut l = PgListener::connect_with(&self.pool).await?;
-        l.listen(channel).await?;
-        Ok(Listener(l))
-    }
-
     /// Stores a delivery, unless one with the same forge and delivery ID is
     /// already stored. Returns the stored one and whether it is new. A new
     /// pending one is announced on [`WEBHOOKS_CHANNEL`].
@@ -267,7 +235,7 @@ impl Store {
         .transpose()
     }
 
-    /// A delivery's event name and raw body, as received.
+    /// A delivery's event name and raw body, as received. For tests.
     pub async fn delivery_body(&self, org: OrgId, id: Uuid) -> Result<Option<(String, Vec<u8>)>> {
         let r = sqlx::query!(
             "SELECT event, body FROM webhook_deliveries WHERE org_id = $1 AND id = $2",
@@ -316,33 +284,21 @@ impl Store {
             .collect()
     }
 
-    /// The delivery processor's lock, or `None` if another server holds it.
-    pub async fn try_webhook_lock(&self) -> Result<Option<WebhookLock>> {
-        let mut tx = self.pool.begin().await?;
-        let got = sqlx::query_scalar!(
-            r#"SELECT pg_try_advisory_xact_lock($1) AS "got!""#,
-            WEBHOOK_LOCK
-        )
-        .fetch_one(&mut *tx)
-        .await?;
-        Ok(got.then_some(WebhookLock(tx)))
-    }
-
-    /// Takes the oldest pending delivery that is due, in any org, and
-    /// leases it for `lease`: if this server dies while processing it, it is
-    /// taken again after that.
-    pub async fn next_delivery(&self, lease: Duration) -> Result<Option<ClaimedDelivery>> {
+    /// Takes the oldest pending delivery that is due, in any org, counting
+    /// the attempt. Call it holding [`WEBHOOK_LOCK`], and end or reschedule
+    /// the delivery before taking the next: it stays due until then. If this
+    /// server dies meanwhile, the lock goes with its connection, and another
+    /// server takes the delivery at once.
+    pub async fn next_delivery(&self) -> Result<Option<ClaimedDelivery>> {
         let r = sqlx::query!(
             r#"UPDATE webhook_deliveries d
-               SET attempts = d.attempts + 1,
-                   next_attempt_at = now() + make_interval(secs => $1)
+               SET attempts = d.attempts + 1
                FROM (SELECT org_id, id FROM webhook_deliveries
                      WHERE status = 'pending' AND next_attempt_at <= now()
                      ORDER BY received_at, id LIMIT 1
                      FOR UPDATE SKIP LOCKED) n
                WHERE d.org_id = n.org_id AND d.id = n.id
-               RETURNING d.org_id, d.id, d.forge, d.event, d.body, d.attempts"#,
-            secs(lease)
+               RETURNING d.org_id, d.id, d.forge, d.event, d.body, d.attempts"#
         )
         .fetch_optional(&self.pool)
         .await?;
@@ -354,27 +310,6 @@ impl Store {
             body: r.body,
             attempts: r.attempts,
         }))
-    }
-
-    /// Records what a pending delivery turned out to be: its ref and commit,
-    /// once parsed.
-    pub async fn describe_delivery(
-        &self,
-        org: OrgId,
-        id: Uuid,
-        git_ref: &str,
-        sha: &str,
-    ) -> Result<()> {
-        sqlx::query!(
-            "UPDATE webhook_deliveries SET ref = $3, sha = $4 WHERE org_id = $1 AND id = $2",
-            org.0,
-            id,
-            git_ref,
-            sha
-        )
-        .execute(&self.pool)
-        .await?;
-        Ok(())
     }
 
     /// Ends a pending delivery as `Ignored` or `Failed`. Returns whether it
@@ -476,7 +411,7 @@ impl Store {
             s.forge,
             s.forge_repo,
             s.sha,
-            s.state,
+            s.state.as_str(),
             s.description,
             s.target_url
         )
@@ -510,27 +445,28 @@ impl Store {
         )
         .fetch_all(&self.pool)
         .await?;
-        Ok(rows
-            .into_iter()
-            .map(|r| StoredStatus {
-                org: OrgId(r.org_id),
-                id: r.id,
-                status: NewStatus {
-                    context: r.context,
-                    forge: r.forge,
-                    forge_repo: r.forge_repo,
-                    sha: r.sha,
-                    state: r.state,
-                    description: r.description,
-                    target_url: r.target_url,
-                },
-                version: r.version,
-                sent_version: r.sent_version,
-                attempts: r.attempts,
-                last_error: r.last_error,
-                updated_at: r.updated_at,
+        rows.into_iter()
+            .map(|r| {
+                Ok(StoredStatus {
+                    org: OrgId(r.org_id),
+                    id: r.id,
+                    status: NewStatus {
+                        context: r.context,
+                        forge: r.forge,
+                        forge_repo: r.forge_repo,
+                        sha: r.sha,
+                        state: parse(&r.state)?,
+                        description: r.description,
+                        target_url: r.target_url,
+                    },
+                    version: r.version,
+                    sent_version: r.sent_version,
+                    attempts: r.attempts,
+                    last_error: r.last_error,
+                    updated_at: r.updated_at,
+                })
             })
-            .collect())
+            .collect()
     }
 
     /// Records that `version` of a status was posted, or given up on with
@@ -574,7 +510,7 @@ impl Store {
         Ok(())
     }
 
-    /// A run's statuses, by context.
+    /// A run's statuses, by context. For tests.
     pub async fn run_statuses(&self, org: OrgId, run: Uuid) -> Result<Vec<StoredStatus>> {
         let rows = sqlx::query!(
             r#"SELECT org_id, id, context, forge, forge_repo, sha, state, description, target_url,
@@ -585,27 +521,28 @@ impl Store {
         )
         .fetch_all(&self.pool)
         .await?;
-        Ok(rows
-            .into_iter()
-            .map(|r| StoredStatus {
-                org: OrgId(r.org_id),
-                id: r.id,
-                status: NewStatus {
-                    context: r.context,
-                    forge: r.forge,
-                    forge_repo: r.forge_repo,
-                    sha: r.sha,
-                    state: r.state,
-                    description: r.description,
-                    target_url: r.target_url,
-                },
-                version: r.version,
-                sent_version: r.sent_version,
-                attempts: r.attempts,
-                last_error: r.last_error,
-                updated_at: r.updated_at,
+        rows.into_iter()
+            .map(|r| {
+                Ok(StoredStatus {
+                    org: OrgId(r.org_id),
+                    id: r.id,
+                    status: NewStatus {
+                        context: r.context,
+                        forge: r.forge,
+                        forge_repo: r.forge_repo,
+                        sha: r.sha,
+                        state: parse(&r.state)?,
+                        description: r.description,
+                        target_url: r.target_url,
+                    },
+                    version: r.version,
+                    sent_version: r.sent_version,
+                    attempts: r.attempts,
+                    last_error: r.last_error,
+                    updated_at: r.updated_at,
+                })
             })
-            .collect())
+            .collect()
     }
 }
 
@@ -639,14 +576,25 @@ impl RunTx {
             == 1)
     }
 
-    /// Sets the status Kiln wants shown for one of the run's contexts.
-    /// Returns whether it changed; [`RunTx::notify_statuses`] then wakes the
-    /// sender.
-    pub async fn set_status(&mut self, run: Uuid, s: &NewStatus) -> Result<bool> {
+    /// Sets the statuses Kiln wants shown for the run's contexts, in one
+    /// statement. Only rows that changed get a new version. Returns whether
+    /// any did; [`RunTx::notify_statuses`] then wakes the sender.
+    pub async fn set_statuses(&mut self, run: Uuid, statuses: &[NewStatus]) -> Result<bool> {
+        if statuses.is_empty() {
+            return Ok(false);
+        }
+        let col = |f: fn(&NewStatus) -> &str| -> Vec<String> {
+            statuses.iter().map(|s| f(s).to_string()).collect()
+        };
+        let ids: Vec<Uuid> = statuses.iter().map(|_| Uuid::now_v7()).collect();
         Ok(sqlx::query!(
             r#"INSERT INTO commit_statuses (org_id, id, run_id, context, forge, forge_repo, sha,
                                             state, description, target_url)
-               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+               SELECT $1, n.id, $2, n.context, n.forge, n.forge_repo, n.sha, n.state,
+                      n.description, n.target_url
+               FROM unnest($3::uuid[], $4::text[], $5::text[], $6::text[], $7::text[],
+                           $8::text[], $9::text[], $10::text[])
+                    AS n(id, context, forge, forge_repo, sha, state, description, target_url)
                ON CONFLICT (org_id, run_id, context) WHERE run_id IS NOT NULL
                DO UPDATE SET state = excluded.state, description = excluded.description,
                    target_url = excluded.target_url, sha = excluded.sha,
@@ -657,20 +605,20 @@ impl RunTx {
                      IS DISTINCT FROM
                      (excluded.state, excluded.description, excluded.target_url, excluded.sha)"#,
             self.org.0,
-            Uuid::now_v7(),
             run,
-            s.context,
-            s.forge,
-            s.forge_repo,
-            s.sha,
-            s.state,
-            s.description,
-            s.target_url
+            &ids,
+            &col(|s| &s.context),
+            &col(|s| &s.forge),
+            &col(|s| &s.forge_repo),
+            &col(|s| &s.sha),
+            &col(|s| s.state.as_str()),
+            &col(|s| &s.description),
+            &col(|s| &s.target_url),
         )
         .execute(&mut *self.tx)
         .await?
         .rows_affected()
-            == 1)
+            > 0)
     }
 
     /// Wakes the status sender once the transaction commits.

@@ -662,6 +662,7 @@ mod tests {
                 run: run.map(String::from),
                 attempts: 1,
                 received_at: now - time::Duration::seconds(ago),
+                finished_at: None,
             };
         use kiln_api::DeliveryStatus as S;
         let list = [

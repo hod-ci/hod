@@ -239,6 +239,10 @@ pub struct Delivery {
     #[serde(with = "time::serde::rfc3339")]
     #[cfg_attr(feature = "openapi", schema(value_type = String, format = DateTime))]
     pub received_at: OffsetDateTime,
+    /// When it ended: done, ignored or failed. `null` while pending.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>, format = DateTime))]
+    pub finished_at: Option<OffsetDateTime>,
 }
 
 /// Webhook deliveries, newest first.
@@ -315,6 +319,23 @@ status_enum! {
         /// It couldn't start a run: the pipeline doesn't compile, or the
         /// repository couldn't be fetched.
         Failed = "failed",
+    }
+}
+
+status_enum! {
+    /// Commit status states, as forges show them (docs/design/forges.md,
+    /// section 6).
+    StatusState {
+        /// Waiting or running.
+        Pending = "pending",
+        /// Succeeded.
+        Success = "success",
+        /// Failed.
+        Failure = "failure",
+        /// Couldn't run: an infrastructure or setup problem.
+        Error = "error",
+        /// Didn't run because it wasn't needed.
+        Skipped = "skipped",
     }
 }
 

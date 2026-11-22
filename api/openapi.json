@@ -891,6 +891,14 @@
             "type": "string",
             "description": "The forge's event name, such as `push` or `pull_request`."
           },
+          "finished_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it ended: done, ignored or failed. `null` while pending."
+          },
           "forge": {
             "type": "string",
             "description": "The forge kind: `forgejo`."

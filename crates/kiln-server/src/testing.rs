@@ -217,7 +217,6 @@ impl Default for TestOptions {
             forge: None,
             forge_settings: crate::forges::ForgeSettings {
                 poll: Duration::from_millis(200),
-                delivery_lease: Duration::from_secs(30),
                 fetch_retries: vec![Duration::from_millis(200), Duration::from_millis(200)],
                 status_lease: Duration::from_secs(5),
                 status_backoff_max: Duration::from_millis(500),

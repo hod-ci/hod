@@ -828,6 +828,7 @@ fn delivery_to_api(d: kiln_store::Delivery) -> Delivery {
         run: d.run.map(|(p, n)| format!("{p}#{n}")),
         attempts: d.attempts,
         received_at: d.received_at,
+        finished_at: d.finished_at,
     }
 }
 

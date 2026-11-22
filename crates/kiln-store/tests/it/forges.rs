@@ -75,20 +75,28 @@ async fn deliveries_are_stored_once_and_taken_in_order() {
         .await
         .unwrap();
 
-    // Oldest first; a taken one is leased, so it isn't taken again.
-    let lease = Duration::from_secs(60);
-    let first = store.next_delivery(lease).await.unwrap().unwrap();
+    // Oldest first, counting attempts. It stays due until it is ended or
+    // rescheduled.
+    let first = store.next_delivery().await.unwrap().unwrap();
     assert_eq!((first.id, first.attempts), (a.id, 1));
-    let second = store.next_delivery(lease).await.unwrap().unwrap();
+    store
+        .retry_delivery(org, a.id, Duration::from_secs(60), "fetch failed")
+        .await
+        .unwrap();
+    let second = store.next_delivery().await.unwrap().unwrap();
     assert_eq!(second.id, b.id);
-    assert!(store.next_delivery(lease).await.unwrap().is_none());
+    store
+        .retry_delivery(org, b.id, Duration::from_secs(60), "fetch failed")
+        .await
+        .unwrap();
+    assert!(store.next_delivery().await.unwrap().is_none());
 
     // Retried: due again later, with the reason kept.
     store
         .retry_delivery(org, a.id, Duration::ZERO, "fetch failed")
         .await
         .unwrap();
-    let retried = store.next_delivery(lease).await.unwrap().unwrap();
+    let retried = store.next_delivery().await.unwrap().unwrap();
     assert_eq!((retried.id, retried.attempts), (a.id, 2));
     assert!(
         store
@@ -139,12 +147,13 @@ async fn deliveries_are_stored_once_and_taken_in_order() {
 }
 
 fn status(state: &str, description: &str) -> NewStatus {
+    let state = state.parse().unwrap();
     NewStatus {
         context: "kiln/build".into(),
         forge: "forgejo".into(),
         forge_repo: "kiln/app".into(),
         sha: "a".repeat(40),
-        state: state.into(),
+        state,
         description: description.into(),
         target_url: "projects/app/runs/1/jobs/build".into(),
     }
@@ -161,7 +170,10 @@ async fn statuses_keep_only_the_newest_version_to_send() {
         let store = store.clone();
         async move {
             let mut tx = store.begin(org).await.unwrap();
-            let changed = tx.set_status(run, &s).await.unwrap();
+            let changed = tx
+                .set_statuses(run, std::slice::from_ref(&s))
+                .await
+                .unwrap();
             tx.commit().await.unwrap();
             changed
         }

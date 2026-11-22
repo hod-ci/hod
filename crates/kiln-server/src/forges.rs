@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use kiln_api::{JobResult, JobStatus, ReasonCode};
 use kiln_forge::{CommitStatus, Hook, RepoRef, StatusState};
-use kiln_store::forges::{STATUSES_CHANNEL, WEBHOOKS_CHANNEL};
+use kiln_store::forges::WEBHOOK_LOCK;
 use kiln_store::{ClaimedDelivery, DeliveryStatus, Job, LockedRun, NewStatus, RunTx, StoredStatus};
 use time::OffsetDateTime;
 use tokio::sync::Notify;
@@ -30,8 +30,6 @@ pub const PIPELINE_CONTEXT: &str = "kiln";
 pub struct ForgeSettings {
     /// How often the loops look for work without being woken.
     pub poll: Duration,
-    /// How long a delivery being processed is reserved for this server.
-    pub delivery_lease: Duration,
     /// Waits between attempts to fetch a delivery's repository; after the
     /// last, the delivery fails.
     pub fetch_retries: Vec<Duration>,
@@ -49,7 +47,6 @@ impl Default for ForgeSettings {
     fn default() -> Self {
         ForgeSettings {
             poll: Duration::from_secs(5),
-            delivery_lease: Duration::from_secs(120),
             fetch_retries: [1, 4, 16, 60, 300].map(Duration::from_secs).to_vec(),
             status_lease: Duration::from_secs(30),
             status_backoff_max: Duration::from_secs(300),
@@ -59,25 +56,14 @@ impl Default for ForgeSettings {
     }
 }
 
-/// Wakes `notify` on every announcement on `channel`, reconnecting when the
-/// connection drops (and waking then too: announcements were lost).
-async fn listen(app: Arc<App>, channel: &'static str, notify: Arc<Notify>) {
-    loop {
-        match app.store.listener(channel).await {
-            Ok(mut l) => loop {
-                match l.recv().await {
-                    Ok(()) => notify.notify_one(),
-                    Err(e) => {
-                        tracing::warn!(error = %e, channel, "listen failed; reconnecting");
-                        notify.notify_one();
-                        break;
-                    }
-                }
-            },
-            Err(e) => tracing::warn!(error = %e, channel, "listen failed; retrying"),
-        }
-        tokio::time::sleep(Duration::from_secs(1)).await;
-    }
+/// Wakes the forge loops when the database announces work for them
+/// ([`crate::listen`]).
+#[derive(Debug, Default)]
+pub struct ForgeWake {
+    /// A delivery is pending.
+    pub deliveries: Notify,
+    /// A status changed.
+    pub statuses: Notify,
 }
 
 /// Waits until woken or `poll` has passed.
@@ -92,12 +78,6 @@ pub async fn process_deliveries(app: Arc<App>) {
     if app.forge.is_none() {
         return;
     }
-    let notify = Arc::new(Notify::new());
-    let _listener = AbortOnDrop(tokio::spawn(listen(
-        app.clone(),
-        WEBHOOKS_CHANNEL,
-        notify.clone(),
-    )));
     let mut last_prune: Option<tokio::time::Instant> = None;
     loop {
         if let Err(e) = process_pending(&app).await {
@@ -115,20 +95,16 @@ pub async fn process_deliveries(app: Arc<App>) {
                 Err(e) => tracing::warn!(error = %e, "pruning webhook deliveries failed"),
             }
         }
-        wait(&notify, app.forge_settings.poll).await;
+        wait(&app.forge_wake.deliveries, app.forge_settings.poll).await;
     }
 }
 
 /// Processes every due delivery, one at a time, if no other server is.
 pub async fn process_pending(app: &App) -> Result<(), kiln_store::Error> {
-    let Some(lock) = app.store.try_webhook_lock().await? else {
+    let Some(lock) = app.store.try_advisory_lock(WEBHOOK_LOCK).await? else {
         return Ok(());
     };
-    while let Some(d) = app
-        .store
-        .next_delivery(app.forge_settings.delivery_lease)
-        .await?
-    {
+    while let Some(d) = app.store.next_delivery().await? {
         process(app, d).await?;
     }
     lock.release().await
@@ -199,7 +175,7 @@ async fn process(app: &App, d: ClaimedDelivery) -> Result<(), kiln_store::Error>
                             forge: forge.kind().into(),
                             forge_repo: repo.to_string(),
                             sha,
-                            state: StatusState::Failure.as_str().into(),
+                            state: StatusState::Failure,
                             description: first.to_string(),
                             target_url: String::new(),
                         },
@@ -255,24 +231,26 @@ pub async fn update_statuses(
     let Some((forge, repo)) = &locked.forge else {
         return Ok(());
     };
-    let mut changed = false;
-    for j in jobs {
-        let (state, description) = job_status(j, jobs);
-        let s = NewStatus {
-            context: context(&j.name, &locked.trigger),
-            forge: forge.clone(),
-            forge_repo: repo.clone(),
-            sha: locked.sha.clone(),
-            state: state.as_str().into(),
-            description,
-            // Relative to the org's API URL; the sender completes it.
-            target_url: format!(
-                "projects/{}/runs/{}/jobs/{}",
-                locked.project, locked.number, j.name
-            ),
-        };
-        changed |= tx.set_status(run, &s).await?;
-    }
+    let statuses: Vec<NewStatus> = jobs
+        .iter()
+        .map(|j| {
+            let (state, description) = job_status(j, jobs);
+            NewStatus {
+                context: context(&j.name, &locked.trigger),
+                forge: forge.clone(),
+                forge_repo: repo.clone(),
+                sha: locked.sha.clone(),
+                state,
+                description,
+                // Relative to the org's API URL; the sender completes it.
+                target_url: format!(
+                    "projects/{}/runs/{}/jobs/{}",
+                    locked.project, locked.number, j.name
+                ),
+            }
+        })
+        .collect();
+    let changed = tx.set_statuses(run, &statuses).await?;
     if changed {
         tx.notify_statuses().await?;
     }
@@ -356,12 +334,6 @@ pub async fn send_statuses(app: Arc<App>) {
     if app.forge.is_none() {
         return;
     }
-    let notify = Arc::new(Notify::new());
-    let _listener = AbortOnDrop(tokio::spawn(listen(
-        app.clone(),
-        STATUSES_CHANNEL,
-        notify.clone(),
-    )));
     probe(&app).await;
     loop {
         match send_due(&app).await {
@@ -370,7 +342,7 @@ pub async fn send_statuses(app: Arc<App>) {
             Ok(false) => {}
             Err(e) => tracing::warn!(error = %e, "sending commit statuses failed"),
         }
-        wait(&notify, app.forge_settings.poll).await;
+        wait(&app.forge_wake.statuses, app.forge_settings.poll).await;
     }
 }
 
@@ -426,9 +398,8 @@ pub async fn send_due(app: &App) -> Result<bool, kiln_store::Error> {
             org, id, version, ..
         } = row;
         let repo = RepoRef::parse(&row.status.forge_repo);
-        let state = StatusState::parse(&row.status.state);
-        let (Some(repo), Some(state), true) = (repo, state, row.status.forge == forge.kind())
-        else {
+        let state = row.status.state;
+        let (Some(repo), true) = (repo, row.status.forge == forge.kind()) else {
             let why = "not a status this server can post";
             tracing::warn!(status = %id, "{why}");
             app.store.status_sent(org, id, version, why).await?;
@@ -478,15 +449,6 @@ pub async fn send_due(app: &App) -> Result<bool, kiln_store::Error> {
 /// 1 s, 2 s, 4 s, … up to `max`.
 fn backoff(attempts: i32, max: Duration) -> Duration {
     Duration::from_secs(1u64 << attempts.clamp(0, 20)).min(max)
-}
-
-/// Aborts a task when dropped.
-struct AbortOnDrop(tokio::task::JoinHandle<()>);
-
-impl Drop for AbortOnDrop {
-    fn drop(&mut self) {
-        self.0.abort();
-    }
 }
 
 #[cfg(test)]

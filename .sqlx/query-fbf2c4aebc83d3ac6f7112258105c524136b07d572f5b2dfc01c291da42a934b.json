@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE webhook_deliveries d\n               SET attempts = d.attempts + 1,\n                   next_attempt_at = now() + make_interval(secs => $1)\n               FROM (SELECT org_id, id FROM webhook_deliveries\n                     WHERE status = 'pending' AND next_attempt_at <= now()\n                     ORDER BY received_at, id LIMIT 1\n                     FOR UPDATE SKIP LOCKED) n\n               WHERE d.org_id = n.org_id AND d.id = n.id\n               RETURNING d.org_id, d.id, d.forge, d.event, d.body, d.attempts",
+  "query": "UPDATE webhook_deliveries d\n               SET attempts = d.attempts + 1\n               FROM (SELECT org_id, id FROM webhook_deliveries\n                     WHERE status = 'pending' AND next_attempt_at <= now()\n                     ORDER BY received_at, id LIMIT 1\n                     FOR UPDATE SKIP LOCKED) n\n               WHERE d.org_id = n.org_id AND d.id = n.id\n               RETURNING d.org_id, d.id, d.forge, d.event, d.body, d.attempts",
   "describe": {
     "columns": [
       {
@@ -71,9 +71,7 @@
       }
     ],
     "parameters": {
-      "Left": [
-        "Float8"
-      ]
+      "Left": []
     },
     "nullable": [
       false,
@@ -84,5 +82,5 @@
       false
     ]
   },
-  "hash": "43bdc885159060a23e839ea1dbcdb1670072935c32d13e4d1d9c0ea7c3dbe5ba"
+  "hash": "fbf2c4aebc83d3ac6f7112258105c524136b07d572f5b2dfc01c291da42a934b"
 }
