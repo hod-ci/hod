@@ -1,6 +1,6 @@
 //! Commands that talk to a Kiln server's REST API (docs/design/rest-api.md):
-//! `kiln trigger`, `kiln runs`, `kiln logs`, `kiln cancel`, `kiln rerun` and
-//! `kiln deliveries`. They need the
+//! `kiln trigger`, `kiln runs`, `kiln logs`, `kiln cancel`, `kiln rerun`,
+//! `kiln deliveries` and `kiln runner-tokens`. They need the
 //! server's URL (`--server` or `KILN_SERVER`) and the admin token
 //! (`KILN_TOKEN`; never a flag, so it doesn't show up in `ps`).
 
@@ -9,10 +9,11 @@ use std::io::Write;
 use std::process::ExitCode;
 use std::time::Duration;
 
-use clap::Args;
+use clap::{Args, Subcommand};
 use kiln_api::{
-    Delivery, DeliveryList, Job, JobStatus, LOG_COMPLETE, LOG_NEXT_OFFSET, PREFIX, Problem,
-    RerunJobs, RerunRequest, Run, RunPage, RunResult, RunStatus, ServerInfo, TriggerRun,
+    CreateRunnerToken, Delivery, DeliveryList, Job, JobStatus, LOG_COMPLETE, LOG_NEXT_OFFSET,
+    PREFIX, Problem, RerunJobs, RerunRequest, Run, RunPage, RunResult, RunStatus, RunnerToken,
+    RunnerTokenList, ServerInfo, TriggerRun,
 };
 use reqwest::blocking::{Client, RequestBuilder, Response};
 use time::OffsetDateTime;
@@ -386,6 +387,142 @@ pub(crate) fn deliveries(args: DeliveriesArgs) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
+/// `kiln runner-tokens`.
+#[derive(Args)]
+pub(crate) struct RunnerTokensArgs {
+    #[command(subcommand)]
+    cmd: RunnerTokensCmd,
+}
+
+#[derive(Subcommand)]
+enum RunnerTokensCmd {
+    /// Create a registration token and print its secret, once
+    Create {
+        #[command(flatten)]
+        server: ServerArgs,
+        /// The pool runners join with it
+        #[arg(long, default_value = "default")]
+        pool: String,
+        /// It registers one runner only
+        #[arg(long)]
+        one_time: bool,
+        /// How long it works, such as 30m, 12h or 7d [default: forever]
+        #[arg(long, value_parser = parse_duration)]
+        expires_in: Option<Duration>,
+    },
+    /// List registration tokens, without their secrets
+    List {
+        #[command(flatten)]
+        server: ServerArgs,
+    },
+    /// Delete a registration token; runners that used it keep running
+    Revoke {
+        #[command(flatten)]
+        server: ServerArgs,
+        /// The token's ID, from `kiln runner-tokens list`
+        id: String,
+    },
+}
+
+/// `30s`, `30m`, `12h` or `7d`.
+fn parse_duration(s: &str) -> std::result::Result<Duration, String> {
+    let bad = || format!("{s:?}: want a number and a unit, such as 30m, 12h or 7d");
+    let (n, unit) = s.split_at(s.len().saturating_sub(1));
+    let n: u64 = n.parse().map_err(|_| bad())?;
+    let secs = match unit {
+        "s" => n,
+        "m" => n * 60,
+        "h" => n * 3600,
+        "d" => n * 86400,
+        _ => return Err(bad()),
+    };
+    if secs == 0 {
+        return Err(bad());
+    }
+    Ok(Duration::from_secs(secs))
+}
+
+/// Creates, lists or deletes registration tokens.
+pub(crate) fn runner_tokens(args: RunnerTokensArgs) -> Result<ExitCode> {
+    match args.cmd {
+        RunnerTokensCmd::Create {
+            server,
+            pool,
+            one_time,
+            expires_in,
+        } => {
+            let api = Api::new(&server)?;
+            let org = api.org(&server)?;
+            let t: RunnerToken = api.send(api.post(&format!("/orgs/{org}/runner-tokens")).json(
+                &CreateRunnerToken {
+                    pool,
+                    one_time,
+                    expires_in: expires_in.map(|d| d.as_secs()),
+                },
+            ))?;
+            eprintln!(
+                "created registration token {} for pool {}{}; it is shown only once:",
+                t.id,
+                t.pool,
+                if t.one_time { " (one runner)" } else { "" }
+            );
+            println!("{}", t.token.unwrap_or_default());
+        }
+        RunnerTokensCmd::List { server } => {
+            let api = Api::new(&server)?;
+            let org = api.org(&server)?;
+            let list: RunnerTokenList = api.send(api.get(&format!("/orgs/{org}/runner-tokens")))?;
+            print!("{}", show_tokens(&list.tokens, OffsetDateTime::now_utc()));
+        }
+        RunnerTokensCmd::Revoke { server, id } => {
+            let api = Api::new(&server)?;
+            let org = api.org(&server)?;
+            let resp = api
+                .delete(&format!("/orgs/{org}/runner-tokens/{id}"))
+                .send()
+                .map_err(|e| format!("{}: {e}", api.base))?;
+            if !resp.status().is_success() {
+                return Err(error(resp).into());
+            }
+            eprintln!("deleted registration token {id}");
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn show_tokens(tokens: &[RunnerToken], now: OffsetDateTime) -> String {
+    if tokens.is_empty() {
+        return "no registration tokens\n".into();
+    }
+    let rows: Vec<[String; 5]> = tokens
+        .iter()
+        .map(|t| {
+            let state = match (t.expires_at, t.one_time, t.used_at) {
+                (Some(e), _, _) if e <= now => "expired".to_string(),
+                (_, true, Some(_)) => "used".into(),
+                (Some(e), _, _) => format!("expires in {}", duration(e - now)),
+                (None, _, _) => "no expiry".into(),
+            };
+            let kind = match (t.configured, t.one_time) {
+                (true, _) => "configured",
+                (false, true) => "one-time",
+                (false, false) => "reusable",
+            };
+            [
+                t.id.clone(),
+                t.pool.clone(),
+                kind.into(),
+                state,
+                match t.used_at {
+                    Some(u) => format!("{} ago", duration(now - u)),
+                    None => "never".into(),
+                },
+            ]
+        })
+        .collect();
+    table(["ID", "POOL", "KIND", "STATE", "LAST USED"], &rows)
+}
+
 fn show_deliveries(deliveries: &[Delivery], now: OffsetDateTime) -> String {
     if deliveries.is_empty() {
         return "no webhook deliveries\n".into();
@@ -522,6 +659,12 @@ impl Api {
             .bearer_auth(&self.token)
     }
 
+    fn delete(&self, path: &str) -> RequestBuilder {
+        self.http
+            .delete(format!("{}{path}", self.base))
+            .bearer_auth(&self.token)
+    }
+
     /// Sends a request and reads a JSON response, or the server's problem
     /// details as the error.
     fn send<T: serde::de::DeserializeOwned>(&self, req: RequestBuilder) -> Result<T> {
@@ -642,6 +785,39 @@ mod tests {
 
     // Snapshots record today's output, not a promise (docs/design/testing.md,
     // section 2): when a change to it is intended, accept the new snapshot.
+    #[test]
+    fn runner_tokens_table() {
+        let now = OffsetDateTime::UNIX_EPOCH + time::Duration::days(10);
+        let t =
+            |id: &str, configured, one_time, expires: Option<i64>, used: Option<i64>| RunnerToken {
+                id: id.into(),
+                pool: "default".into(),
+                one_time,
+                configured,
+                expires_at: expires.map(|h| now + time::Duration::hours(h)),
+                used_at: used.map(|m| now - time::Duration::minutes(m)),
+                created_at: now - time::Duration::days(1),
+                token: None,
+            };
+        let tokens = [
+            t("a", true, false, None, Some(5)),
+            t("b", false, true, Some(2), None),
+            t("c", false, true, Some(2), Some(1)),
+            t("d", false, false, Some(-1), None),
+        ];
+        insta::assert_snapshot!(show_tokens(&tokens, now), @"
+        ID  POOL     KIND        STATE             LAST USED
+        a   default  configured  no expiry         5m00s ago
+        b   default  one-time    expires in 2h00m  never
+        c   default  one-time    used              1m00s ago
+        d   default  reusable    expired           never
+        ");
+        assert_eq!(show_tokens(&[], now), "no registration tokens\n");
+        assert_eq!(parse_duration("12h"), Ok(Duration::from_secs(43200)));
+        assert_eq!(parse_duration("7d"), Ok(Duration::from_secs(604800)));
+        assert!(parse_duration("0m").is_err() && parse_duration("5").is_err());
+    }
+
     #[test]
     fn deliveries_table() {
         let now = OffsetDateTime::UNIX_EPOCH + time::Duration::days(1);

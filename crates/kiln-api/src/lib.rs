@@ -273,6 +273,66 @@ pub struct DeliveryList {
     pub deliveries: Vec<Delivery>,
 }
 
+/// Create a registration token, which runners register with
+/// (runner-protocol.md, section 2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct CreateRunnerToken {
+    /// The pool runners join with it. `default` if absent.
+    #[serde(default = "default_pool")]
+    pub pool: String,
+    /// It registers one runner only, for example one an autoscaler starts.
+    #[serde(default)]
+    pub one_time: bool,
+    /// Seconds until it stops working. Absent means it never expires.
+    #[serde(default)]
+    pub expires_in: Option<u64>,
+}
+
+fn default_pool() -> String {
+    "default".into()
+}
+
+/// A registration token. Its secret is shown only once, when it is created.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct RunnerToken {
+    /// Token ID (a UUID).
+    pub id: String,
+    /// The pool runners join with it.
+    pub pool: String,
+    /// It registers one runner only.
+    pub one_time: bool,
+    /// It is the server's configured token (`KILN_RUNNER_TOKEN`), which the
+    /// API can't delete.
+    pub configured: bool,
+    /// When it stops working; `null` if never.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>, format = DateTime))]
+    pub expires_at: Option<OffsetDateTime>,
+    /// When a runner last registered with it; `null` if never.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>, format = DateTime))]
+    pub used_at: Option<OffsetDateTime>,
+    /// When it was created.
+    #[serde(with = "time::serde::rfc3339")]
+    #[cfg_attr(feature = "openapi", schema(value_type = String, format = DateTime))]
+    pub created_at: OffsetDateTime,
+    /// The secret, starting with `kreg_`. Only in the response that
+    /// creates the token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
+}
+
+/// An org's registration tokens, newest first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct RunnerTokenList {
+    /// The tokens.
+    pub tokens: Vec<RunnerToken>,
+}
+
 /// An error response (RFC 9457 problem details), served as
 /// `application/problem+json`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

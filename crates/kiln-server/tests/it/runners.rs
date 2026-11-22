@@ -334,6 +334,108 @@ async fn registration_and_credentials() {
     assert_eq!(err.code, ErrorCode::InvalidArgument);
 }
 
+/// Registers a fake runner with `token`; the error code if refused.
+async fn register_code(s: &TestServer, token: &str) -> Option<ErrorCode> {
+    client(s, None)
+        .register_runner(ir::RegisterRunnerRequest {
+            registration_token: token.into(),
+            name: "fake".into(),
+            slots: 1,
+            ..Default::default()
+        })
+        .await
+        .err()
+        .map(|e| e.code)
+}
+
+#[tokio::test]
+async fn registration_tokens_through_the_api() {
+    let Some(f) = Fixture::new("runners-tokens").await else {
+        return;
+    };
+    let create = |body: serde_json::Value| {
+        f.http
+            .post(format!("{}/api/v1/orgs/acme/runner-tokens", f.s.url))
+            .bearer_auth(TEST_TOKEN)
+            .json(&body)
+            .send()
+    };
+    let r = create(json!({"pool": "gpu", "one_time": true}))
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 201);
+    let once: kiln_api::RunnerToken = r.json().await.unwrap();
+    let once_secret = once.token.clone().unwrap();
+    assert!(once_secret.starts_with("kreg_"), "{once_secret}");
+    assert_eq!((once.pool.as_str(), once.one_time), ("gpu", true));
+
+    let reusable: kiln_api::RunnerToken = create(json!({"expires_in": 3600}))
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(reusable.pool, "default");
+    assert!(reusable.expires_at.is_some());
+    for bad in [
+        json!({"pool": "a b"}),
+        json!({"expires_in": 0}),
+        json!({"pools": "x"}),
+    ] {
+        assert_eq!(create(bad.clone()).await.unwrap().status(), 400, "{bad}");
+    }
+
+    // A one-time token registers one runner; a reusable one many.
+    assert_eq!(register_code(&f.s, &once_secret).await, None);
+    assert_eq!(
+        register_code(&f.s, &once_secret).await,
+        Some(ErrorCode::Unauthenticated)
+    );
+    let reusable_secret = reusable.token.clone().unwrap();
+    assert_eq!(register_code(&f.s, &reusable_secret).await, None);
+    assert_eq!(register_code(&f.s, &reusable_secret).await, None);
+
+    // Listing never shows secrets; the configured token is listed too.
+    let list: kiln_api::RunnerTokenList = f
+        .get("/api/v1/orgs/acme/runner-tokens")
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(list.tokens.len(), 3);
+    assert!(list.tokens.iter().all(|t| t.token.is_none()));
+    assert_eq!(list.tokens[0].id, reusable.id, "newest first");
+    let used = list.tokens.iter().find(|t| t.id == once.id).unwrap();
+    assert!(used.used_at.is_some());
+    let configured = list.tokens.iter().find(|t| t.configured).unwrap();
+
+    // Deleting stops registrations; the configured token can't be deleted.
+    let delete = |id: &str| {
+        f.http
+            .delete(format!("{}/api/v1/orgs/acme/runner-tokens/{id}", f.s.url))
+            .bearer_auth(TEST_TOKEN)
+            .send()
+    };
+    assert_eq!(delete(&reusable.id).await.unwrap().status(), 204);
+    assert_eq!(delete(&reusable.id).await.unwrap().status(), 404);
+    assert_eq!(delete(&configured.id).await.unwrap().status(), 404);
+    assert_eq!(delete("not-a-uuid").await.unwrap().status(), 404);
+    assert_eq!(
+        register_code(&f.s, &reusable_secret).await,
+        Some(ErrorCode::Unauthenticated)
+    );
+    assert_eq!(register_code(&f.s, TEST_RUNNER_TOKEN).await, None);
+
+    // Without the admin token, nothing.
+    let r = f
+        .http
+        .get(format!("{}/api/v1/orgs/acme/runner-tokens", f.s.url))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 401);
+}
+
 #[tokio::test]
 async fn a_run_goes_through_a_runner_with_its_log() {
     let Some(f) = Fixture::new("runners-run").await else {

@@ -494,6 +494,152 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/runner-tokens": {
+      "get": {
+        "tags": [
+          "runners"
+        ],
+        "summary": "List an org's registration tokens, newest first, without their secrets.",
+        "operationId": "list_runner_tokens",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Org name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunnerTokenList"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such org",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "runners"
+        ],
+        "summary": "Create a registration token for a runner pool.",
+        "description": "The response is the only place the secret (`token`, starting with\n`kreg_`) appears; the server keeps only its hash. Runners register with\nit (`KILN_RUNNER_TOKEN=<token> kiln runner`).",
+        "operationId": "create_runner_token",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Org name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateRunnerToken"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The new token, with its secret",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunnerToken"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid pool name or expiry",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such org",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/runner-tokens/{id}": {
+      "delete": {
+        "tags": [
+          "runners"
+        ],
+        "summary": "Delete a registration token. Runners that registered with it keep\nrunning; no new runner can register with it.",
+        "operationId": "delete_runner_token",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Org name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Token ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "404": {
+            "description": "No such org or token, or it is the server's configured token",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{org}/runs": {
       "get": {
         "tags": [
@@ -862,6 +1008,30 @@
   },
   "components": {
     "schemas": {
+      "CreateRunnerToken": {
+        "type": "object",
+        "description": "Create a registration token, which runners register with\n(runner-protocol.md, section 2).",
+        "properties": {
+          "expires_in": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Seconds until it stops working. Absent means it never expires.",
+            "minimum": 0
+          },
+          "one_time": {
+            "type": "boolean",
+            "description": "It registers one runner only, for example one an autoscaler starts."
+          },
+          "pool": {
+            "type": "string",
+            "description": "The pool runners join with it. `default` if absent."
+          }
+        },
+        "additionalProperties": false
+      },
       "Delivery": {
         "type": "object",
         "description": "A webhook delivery: what a forge sent, and what Kiln did with it.",
@@ -1380,6 +1550,79 @@
           "canceling",
           "ended"
         ]
+      },
+      "RunnerToken": {
+        "type": "object",
+        "description": "A registration token. Its secret is shown only once, when it is created.",
+        "required": [
+          "id",
+          "pool",
+          "one_time",
+          "configured",
+          "created_at"
+        ],
+        "properties": {
+          "configured": {
+            "type": "boolean",
+            "description": "It is the server's configured token (`KILN_RUNNER_TOKEN`), which the\nAPI can't delete."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it was created."
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it stops working; `null` if never."
+          },
+          "id": {
+            "type": "string",
+            "description": "Token ID (a UUID)."
+          },
+          "one_time": {
+            "type": "boolean",
+            "description": "It registers one runner only."
+          },
+          "pool": {
+            "type": "string",
+            "description": "The pool runners join with it."
+          },
+          "token": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The secret, starting with `kreg_`. Only in the response that\ncreates the token."
+          },
+          "used_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When a runner last registered with it; `null` if never."
+          }
+        }
+      },
+      "RunnerTokenList": {
+        "type": "object",
+        "description": "An org's registration tokens, newest first.",
+        "required": [
+          "tokens"
+        ],
+        "properties": {
+          "tokens": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RunnerToken"
+            },
+            "description": "The tokens."
+          }
+        }
       },
       "ServerInfo": {
         "type": "object",

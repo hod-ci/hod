@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO registration_tokens (org_id, id, pool, token_hash, one_time, source)\n               VALUES ($1, $2, $3, $4, false, 'config')\n               ON CONFLICT (token_hash) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "55022507f6921620094bdafb7b6455508d13ac8d328a793c733e4ede188f6c05"
+}

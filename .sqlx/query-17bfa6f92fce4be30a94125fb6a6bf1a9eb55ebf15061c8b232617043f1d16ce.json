@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM registration_tokens\n               WHERE org_id = $1 AND id = $2 AND source = 'api'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "17bfa6f92fce4be30a94125fb6a6bf1a9eb55ebf15061c8b232617043f1d16ce"
+}

@@ -53,6 +53,8 @@ enum Cmd {
     /// List the webhook deliveries a Kiln server received, and what each did
     /// (needs KILN_TOKEN)
     Deliveries(client::DeliveriesArgs),
+    /// Create, list and delete runner registration tokens (needs KILN_TOKEN)
+    RunnerTokens(client::RunnerTokensArgs),
     /// Run jobs for a Kiln server (needs KILN_RUNNER_TOKEN)
     Runner(runner::RunnerCmd),
     /// Print the version
@@ -165,6 +167,7 @@ fn run(cmd: Cmd) -> Result<ExitCode> {
         Cmd::Trigger(args) => client::trigger(args),
         Cmd::Runs(args) => client::runs(args),
         Cmd::Deliveries(args) => client::deliveries(args),
+        Cmd::RunnerTokens(args) => client::runner_tokens(args),
         Cmd::Logs(args) => client::logs(args),
         Cmd::Cancel(args) => client::cancel(args),
         Cmd::Rerun(args) => client::rerun(args),

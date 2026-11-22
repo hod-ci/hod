@@ -64,6 +64,9 @@ Lists are paginated from the start, because adding pagination later breaks clien
 | `GET /orgs/{org}/projects/{project}/runs/{number}/jobs/{job}/log?offset=&attempt=` | The job's log from a byte offset; the latest attempt's unless `attempt` names another |
 | `POST /orgs/{org}/webhooks/forgejo` | A Forgejo webhook, signed (`X-Forgejo-Signature`) instead of the admin token. Stored and answered at once: 202 with the delivery (`pending`, or `ignored` with its `reason`); 200 with the stored one for a redelivery; 401 for a bad signature; 404 when no Forgejo is configured. Pushes and pull requests become runs in the background ([forges.md](forges.md)) |
 | `GET /orgs/{org}/webhooks/deliveries?limit=` | Webhook deliveries, newest first: `status` (`pending`, `done`, `ignored`, `failed`), `reason`, and the `run` (`project#number`) a delivery started |
+| `POST /orgs/{org}/runner-tokens` | Create a registration token: `pool` (default `default`), `one_time`, `expires_in` (seconds). The response holds the secret (`token`, `kreg_…`), the only time it is shown. 201 |
+| `GET /orgs/{org}/runner-tokens` | Registration tokens, newest first, without secrets; the server's configured token is listed as `configured` |
+| `DELETE /orgs/{org}/runner-tokens/{id}` | Delete a token created through the API; runners that used it keep running. 204 |
 
 ## 5. Logs
 

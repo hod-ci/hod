@@ -14,9 +14,9 @@ use axum::http::{HeaderName, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
 use kiln_api::{
-    Delivery, DeliveryList, DeliveryStatus, Job, JobAttempt, JobStatus, LOG_COMPLETE,
-    LOG_NEXT_OFFSET, PROBLEM_JSON, Problem, RerunJobs, RerunRequest, Run, RunPage, ServerInfo,
-    TriggerRun,
+    CreateRunnerToken, Delivery, DeliveryList, DeliveryStatus, Job, JobAttempt, JobStatus,
+    LOG_COMPLETE, LOG_NEXT_OFFSET, PROBLEM_JSON, Problem, RerunJobs, RerunRequest, Run, RunPage,
+    RunnerToken, RunnerTokenList, ServerInfo, TriggerRun,
 };
 use kiln_forge::{Hook, WebhookError};
 use kiln_store::NewDelivery;
@@ -74,7 +74,9 @@ fn routes() -> OpenApiRouter<Arc<App>> {
         .routes(routes!(get_job))
         .routes(routes!(get_log))
         .routes(routes!(forgejo_webhook))
-        .routes(routes!(list_deliveries));
+        .routes(routes!(list_deliveries))
+        .routes(routes!(create_runner_token, list_runner_tokens))
+        .routes(routes!(delete_runner_token));
     OpenApiRouter::with_openapi(ApiDoc::openapi()).nest(kiln_api::PREFIX, v1)
 }
 
@@ -833,6 +835,143 @@ fn delivery_to_api(d: kiln_store::Delivery) -> Delivery {
         attempts: d.attempts,
         received_at: d.received_at,
         finished_at: d.finished_at,
+    }
+}
+
+/// The longest a registration token may last: a year.
+const MAX_TOKEN_SECS: u64 = 366 * 24 * 3600;
+
+/// Create a registration token for a runner pool.
+///
+/// The response is the only place the secret (`token`, starting with
+/// `kreg_`) appears; the server keeps only its hash. Runners register with
+/// it (`KILN_RUNNER_TOKEN=<token> kiln runner`).
+#[utoipa::path(
+    post,
+    path = "/orgs/{org}/runner-tokens",
+    tag = "runners",
+    params(("org" = String, Path, description = "Org name")),
+    request_body = CreateRunnerToken,
+    responses(
+        (status = CREATED, body = RunnerToken, description = "The new token, with its secret"),
+        (status = BAD_REQUEST, body = Problem, content_type = "application/problem+json", description = "Invalid pool name or expiry"),
+        (status = NOT_FOUND, body = Problem, content_type = "application/problem+json", description = "No such org"),
+    )
+)]
+async fn create_runner_token(
+    State(app): State<Arc<App>>,
+    _: Admin,
+    ApiPath(org): ApiPath<String>,
+    ApiJson(req): ApiJson<CreateRunnerToken>,
+) -> Result<(StatusCode, Json<RunnerToken>), ApiError> {
+    let org_id = org_id(&app, &org).await?;
+    if !kiln_api::is_valid_name(&req.pool) {
+        return Err(ApiError::bad_request(format!(
+            "{:?} is not a pool name: letters, digits, '.', '_' and '-'",
+            req.pool
+        )));
+    }
+    let expires_in = match req.expires_in {
+        None => None,
+        Some(0) => {
+            return Err(ApiError::bad_request(
+                "expires_in must be at least 1 second",
+            ));
+        }
+        Some(s) if s > MAX_TOKEN_SECS => {
+            return Err(ApiError::bad_request("expires_in may be a year at most"));
+        }
+        Some(s) => Some(std::time::Duration::from_secs(s)),
+    };
+    let secret =
+        crate::tokens::new(crate::tokens::Kind::Registration).map_err(ApiError::internal)?;
+    let t = app
+        .store
+        .create_registration_token(
+            org_id,
+            &req.pool,
+            &crate::tokens::hash(&secret),
+            req.one_time,
+            expires_in,
+        )
+        .await?;
+    tracing::info!(token = %t.id, pool = %t.pool, one_time = t.one_time, "registration token created");
+    let mut t = runner_token_to_api(t);
+    t.token = Some(secret);
+    Ok((StatusCode::CREATED, Json(t)))
+}
+
+/// List an org's registration tokens, newest first, without their secrets.
+#[utoipa::path(
+    get,
+    path = "/orgs/{org}/runner-tokens",
+    tag = "runners",
+    params(("org" = String, Path, description = "Org name")),
+    responses(
+        (status = OK, body = RunnerTokenList),
+        (status = NOT_FOUND, body = Problem, content_type = "application/problem+json", description = "No such org"),
+    )
+)]
+async fn list_runner_tokens(
+    State(app): State<Arc<App>>,
+    _: Admin,
+    ApiPath(org): ApiPath<String>,
+) -> Result<Json<RunnerTokenList>, ApiError> {
+    let org_id = org_id(&app, &org).await?;
+    let tokens = app
+        .store
+        .list_registration_tokens(org_id)
+        .await?
+        .into_iter()
+        .map(runner_token_to_api)
+        .collect();
+    Ok(Json(RunnerTokenList { tokens }))
+}
+
+/// Delete a registration token. Runners that registered with it keep
+/// running; no new runner can register with it.
+#[utoipa::path(
+    delete,
+    path = "/orgs/{org}/runner-tokens/{id}",
+    tag = "runners",
+    params(
+        ("org" = String, Path, description = "Org name"),
+        ("id" = String, Path, description = "Token ID"),
+    ),
+    responses(
+        (status = NO_CONTENT, description = "Deleted"),
+        (status = NOT_FOUND, body = Problem, content_type = "application/problem+json", description = "No such org or token, or it is the server's configured token"),
+    )
+)]
+async fn delete_runner_token(
+    State(app): State<Arc<App>>,
+    _: Admin,
+    ApiPath((org, id)): ApiPath<(String, String)>,
+) -> Result<StatusCode, ApiError> {
+    let org_id = org_id(&app, &org).await?;
+    let missing = || {
+        ApiError::not_found(format!(
+            "no registration token {id:?} created through the API"
+        ))
+    };
+    let uuid = Uuid::parse_str(&id).map_err(|_| missing())?;
+    if !app.store.delete_registration_token(org_id, uuid).await? {
+        return Err(missing());
+    }
+    tracing::info!(token = %uuid, "registration token deleted");
+    Ok(StatusCode::NO_CONTENT)
+}
+
+fn runner_token_to_api(t: kiln_store::RegistrationToken) -> RunnerToken {
+    RunnerToken {
+        id: t.id.to_string(),
+        pool: t.pool,
+        one_time: t.one_time,
+        configured: t.configured,
+        expires_at: t.expires_at,
+        used_at: t.used_at,
+        created_at: t.created_at,
+        token: None,
     }
 }
 

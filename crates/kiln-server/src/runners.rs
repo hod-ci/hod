@@ -16,7 +16,6 @@ use kiln_pipeline::ir;
 use kiln_proto::connect::kiln::v1::RunnerService;
 use kiln_store::runners::{Output, Released};
 use kiln_store::{Ending, NewRunner, OrgId, Runner};
-use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::scheduler::{self, Completed, Dispatched};
@@ -72,10 +71,7 @@ impl Default for RunnerSettings {
 /// The service, over the server's state.
 pub struct Runners(pub Arc<App>);
 
-/// SHA-256 of a secret: tokens and credentials are stored only hashed.
-pub fn hash(secret: &str) -> Vec<u8> {
-    Sha256::digest(secret.as_bytes()).to_vec()
-}
+pub use crate::tokens::hash;
 
 /// A random secret: 32 bytes, hex.
 fn new_secret() -> Result<String, ConnectError> {

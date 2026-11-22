@@ -43,6 +43,26 @@ pub struct Runner {
     pub draining: bool,
 }
 
+/// A registration token, without its secret.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RegistrationToken {
+    /// Token ID.
+    pub id: Uuid,
+    /// The pool runners join with it.
+    pub pool: String,
+    /// It registers one runner only.
+    pub one_time: bool,
+    /// When it stops working; `None` if never.
+    pub expires_at: Option<OffsetDateTime>,
+    /// When a runner last registered with it.
+    pub used_at: Option<OffsetDateTime>,
+    /// When it was created.
+    pub created_at: OffsetDateTime,
+    /// It is the server's configured token (`KILN_RUNNER_TOKEN`), which the
+    /// API can't delete.
+    pub configured: bool,
+}
+
 /// A runner registering.
 #[derive(Debug, Clone)]
 pub struct NewRunner {
@@ -234,10 +254,9 @@ fn interval(d: Duration) -> PgInterval {
 }
 
 impl Store {
-    /// Makes `token_hash` the registration token of `pool` in `org`,
-    /// replacing the pool's other reusable tokens: the server's configured
-    /// token (`KILN_RUNNER_TOKEN`) is the only one until tokens can be
-    /// created through the API.
+    /// Makes `token_hash` the configured registration token of `pool` in
+    /// `org` (`KILN_RUNNER_TOKEN`), replacing the configured token it had
+    /// before. Tokens created through the API are kept.
     pub async fn set_registration_token(
         &self,
         org: OrgId,
@@ -247,7 +266,7 @@ impl Store {
         let mut tx = self.pool.begin().await?;
         sqlx::query!(
             r#"DELETE FROM registration_tokens
-               WHERE org_id = $1 AND pool = $2 AND NOT one_time AND token_hash <> $3"#,
+               WHERE org_id = $1 AND pool = $2 AND source = 'config' AND token_hash <> $3"#,
             org.0,
             pool,
             token_hash
@@ -255,8 +274,8 @@ impl Store {
         .execute(&mut *tx)
         .await?;
         sqlx::query!(
-            r#"INSERT INTO registration_tokens (org_id, id, pool, token_hash, one_time)
-               VALUES ($1, $2, $3, $4, false)
+            r#"INSERT INTO registration_tokens (org_id, id, pool, token_hash, one_time, source)
+               VALUES ($1, $2, $3, $4, false, 'config')
                ON CONFLICT (token_hash) DO NOTHING"#,
             org.0,
             Uuid::now_v7(),
@@ -267,6 +286,80 @@ impl Store {
         .await?;
         tx.commit().await?;
         Ok(())
+    }
+
+    /// Creates a registration token for `pool` in `org`, valid for
+    /// `expires_in` if given.
+    pub async fn create_registration_token(
+        &self,
+        org: OrgId,
+        pool: &str,
+        token_hash: &[u8],
+        one_time: bool,
+        expires_in: Option<Duration>,
+    ) -> Result<RegistrationToken> {
+        let r = sqlx::query!(
+            r#"INSERT INTO registration_tokens
+                   (org_id, id, pool, token_hash, one_time, expires_at, source)
+               VALUES ($1, $2, $3, $4, $5, now() + $6, 'api')
+               RETURNING id, pool, one_time, expires_at, used_at, created_at, source"#,
+            org.0,
+            Uuid::now_v7(),
+            pool,
+            token_hash,
+            one_time,
+            expires_in.map(interval) as Option<PgInterval>
+        )
+        .fetch_one(&self.pool)
+        .await?;
+        Ok(RegistrationToken {
+            id: r.id,
+            pool: r.pool,
+            one_time: r.one_time,
+            expires_at: r.expires_at,
+            used_at: r.used_at,
+            created_at: r.created_at,
+            configured: r.source == "config",
+        })
+    }
+
+    /// The registration tokens of `org`, newest first. Used one-time tokens
+    /// and expired tokens are listed too, until they are deleted.
+    pub async fn list_registration_tokens(&self, org: OrgId) -> Result<Vec<RegistrationToken>> {
+        let rows = sqlx::query!(
+            r#"SELECT id, pool, one_time, expires_at, used_at, created_at, source
+               FROM registration_tokens WHERE org_id = $1
+               ORDER BY created_at DESC, id DESC"#,
+            org.0
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|r| RegistrationToken {
+                id: r.id,
+                pool: r.pool,
+                one_time: r.one_time,
+                expires_at: r.expires_at,
+                used_at: r.used_at,
+                created_at: r.created_at,
+                configured: r.source == "config",
+            })
+            .collect())
+    }
+
+    /// Deletes a registration token created through the API. Runners that
+    /// registered with it keep running. Returns whether it existed.
+    pub async fn delete_registration_token(&self, org: OrgId, id: Uuid) -> Result<bool> {
+        let r = sqlx::query!(
+            r#"DELETE FROM registration_tokens
+               WHERE org_id = $1 AND id = $2 AND source = 'api'"#,
+            org.0,
+            id
+        )
+        .execute(&self.pool)
+        .await?;
+        Ok(r.rows_affected() > 0)
     }
 
     /// Registers a runner with the registration token whose hash is

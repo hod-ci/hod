@@ -20,7 +20,7 @@ pub mod testing;
 
 pub use cache::{CacheContext, CacheEntry, NewCacheEntry};
 pub use forges::{ClaimedDelivery, Delivery, DeliveryStatus, NewDelivery, NewStatus, StoredStatus};
-pub use runners::{NewRunner, Runner};
+pub use runners::{NewRunner, RegistrationToken, Runner};
 pub use runs::{Ending, Job, LockedRun, NewJob, NewRun, Project, Run, RunTx};
 
 /// The schema's migrations, applied by [`Store::migrate`].
