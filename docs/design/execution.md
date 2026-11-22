@@ -105,7 +105,7 @@ A step with `cache.inputs` is skipped when a step with the same key already succ
 
 Correctness rests on the inputs being complete: a step that reads a file it doesn't declare can be wrongly skipped. Declare generously. `kiln run --no-cache` runs every step.
 
-Locally, entries are stored in `~/.cache/kiln/steps/<key>/` (`$KILN_CACHE_DIR` overrides), and an entry becomes visible atomically, by renaming it into place. On the server, the same keys will index blob storage, scoped by ref ([runner-protocol.md](runner-protocol.md), section 8).
+Locally, entries are stored in `~/.cache/kiln/steps/<key>/` (`$KILN_CACHE_DIR` overrides), and an entry becomes visible atomically, by renaming it into place. On a runner, the same keys index the server's cache, in the scopes the server picks from the run ([runner-protocol.md](runner-protocol.md), section 8): a hit is downloaded, checked against its SHA-256 and unpacked; a miss runs the step and uploads its outputs. A job without cache scopes (a tag run) runs every step and stores nothing, as `--no-cache` does.
 
 ## 7. Logs and run state
 
@@ -127,13 +127,12 @@ On a runner, each job runs in its own process, `kiln runner job`:
 
 - The supervisor writes a `JobStart` (the assignment, a checked-out source directory, a work directory) to its stdin, framed as in `proto/kiln/internal/v1/job_process.proto`.
 - The job writes `kiln.v1.JobEvent`s to stdout: steps started and finished, and log chunks with byte offsets per step log and the setup log.
-- Storage operations are requests to the supervisor, which moves the directories to and from blob storage. The job process holds no credentials.
+- Storage operations are requests to the supervisor, which moves the directories to and from blob storage, each in a task of its own, so events and cancels keep flowing during a large transfer. Archives are unpacked only inside their target directory: absolute paths, `..`, hard links out of the archive, devices and FIFOs are refused. The job process holds no credentials.
 - `JobDone` is the last message. SIGTERM, or the supervisor closing the pipe, cancels the job as Ctrl-C does. The job process runs in a process group of its own, and the supervisor signals the whole group, so steps' processes get the signal as they do from a terminal's Ctrl-C.
 
 ## 10. Not yet
 
 - `checkout: false`, services, timeouts, retries and `post:` steps.
-- Step outputs from cached steps of earlier jobs being reused across machines (needs the server's cache index).
 - Resource limits on containers.
 - Images for `docker: true` jobs kept between runs: each job's daemon pulls what it uses.
 - Dependency caches kept between runs (Cargo registry, Go module cache): steps without a step-cache hit download their dependencies every run. Kiln's own pipeline spends most of `protos`, `lint` and `build` on this.

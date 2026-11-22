@@ -17,7 +17,7 @@ use sqlx::postgres::types::PgInterval;
 use sqlx::types::time::OffsetDateTime;
 use uuid::Uuid;
 
-use kiln_api::{JobResult, JobStatus, ReasonCode};
+use kiln_api::{JobResult, JobStatus, ReasonCode, Step};
 
 use crate::{Ending, LockedRun, OrgId, Result, RunTx, Store, parse, parse_opt};
 
@@ -635,6 +635,31 @@ impl Store {
                     result: parse_opt(r.result.as_deref())?,
                     reason_code: parse_opt(r.reason_code.as_deref())?,
                     reason: r.reason,
+                })
+            })
+            .collect()
+    }
+
+    /// The steps of `job`'s attempt, in order.
+    pub async fn job_steps(&self, org: OrgId, job: Uuid, attempt: i32) -> Result<Vec<Step>> {
+        let rows = sqlx::query!(
+            r#"SELECT idx, name, outcome, exit_code, reason, duration_ms
+               FROM steps WHERE org_id = $1 AND job_id = $2 AND attempt = $3 ORDER BY idx"#,
+            org.0,
+            job,
+            attempt
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter()
+            .map(|r| {
+                Ok(Step {
+                    index: r.idx,
+                    name: r.name,
+                    outcome: parse_opt(r.outcome.as_deref())?,
+                    exit_code: r.exit_code,
+                    reason: r.reason,
+                    duration_ms: r.duration_ms,
                 })
             })
             .collect()

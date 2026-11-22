@@ -173,6 +173,26 @@ pub struct JobAttempt {
     pub reason_code: Option<ReasonCode>,
     /// Why, for people.
     pub reason: String,
+    /// Its steps, in order, as far as they got.
+    pub steps: Vec<Step>,
+}
+
+/// One step of a job attempt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Step {
+    /// Its index in the job, from 0.
+    pub index: i32,
+    /// Its name.
+    pub name: String,
+    /// How it ended; `null` while it runs.
+    pub outcome: Option<StepOutcome>,
+    /// The script's exit code, when it ran.
+    pub exit_code: Option<i32>,
+    /// Why it was skipped or failed.
+    pub reason: String,
+    /// How long it took, in milliseconds.
+    pub duration_ms: Option<i64>,
 }
 
 /// `POST …/runs/{number}/rerun`: run some of an ended run's jobs again, as
@@ -336,6 +356,22 @@ status_enum! {
         Error = "error",
         /// Didn't run because it wasn't needed.
         Skipped = "skipped",
+    }
+}
+
+status_enum! {
+    /// How a step ended.
+    StepOutcome {
+        /// Its script exited 0.
+        Success = "success",
+        /// Its script failed.
+        Failure = "failure",
+        /// It didn't run: its `if:` was false, or an earlier step failed.
+        Skipped = "skipped",
+        /// It didn't run: the step cache had its outputs.
+        Cached = "cached",
+        /// The job was cancelled while it ran.
+        Cancelled = "cancelled",
     }
 }
 

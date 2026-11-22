@@ -129,6 +129,9 @@ fn run_job(
     }
     opts.docker = Arc::new(docker);
     opts.cancel = cancel;
+    // The server says which cache scopes the job may use; none (a tag run)
+    // means every step runs and nothing is stored.
+    opts.use_cache = a.cache.is_set();
     Ok(kiln_engine::run_job(
         JobRequest {
             pipeline: &pipeline,

@@ -557,12 +557,14 @@ async fn get_job(
         .into_iter()
         .find(|j| j.name == job)
         .ok_or_else(|| ApiError::not_found(format!("run {project}#{number} has no job {job:?}")))?;
-    let attempts = app.store.job_attempts(org_id, job.id).await?;
+    let job_id = job.id;
+    let attempts = app.store.job_attempts(org_id, job_id).await?;
     let job = with_hints(&app, org_id, vec![job]).await?.remove(0);
     let mut api = job_to_api(job);
-    api.attempts = attempts
-        .into_iter()
-        .map(|a| JobAttempt {
+    let mut out = Vec::with_capacity(attempts.len());
+    for a in attempts {
+        let steps = app.store.job_steps(org_id, job_id, a.attempt).await?;
+        out.push(JobAttempt {
             attempt: a.attempt,
             run_attempt: a.run_attempt,
             runner_id: a.runner_id.map(|r| r.to_string()),
@@ -572,8 +574,10 @@ async fn get_job(
             result: a.result,
             reason_code: a.reason_code,
             reason: a.reason,
-        })
-        .collect();
+            steps,
+        });
+    }
+    api.attempts = out;
     Ok(Json(api))
 }
 

@@ -107,10 +107,19 @@ impl Fixture {
     /// Starts `kiln runner job` for `job`, whose needs all succeeded, on a
     /// runner that allows `docker: true`.
     fn start(&self, job: &str, needs: &[&str], n: usize) -> Supervisor {
-        self.start_with(job, needs, n, true)
+        self.start_with(job, needs, n, true, true)
     }
 
-    fn start_with(&self, job: &str, needs: &[&str], n: usize, allow_docker: bool) -> Supervisor {
+    /// Like [`Fixture::start`]; `cache` gives the job cache scopes, as the
+    /// server does for every run but tags.
+    fn start_with(
+        &self,
+        job: &str,
+        needs: &[&str],
+        n: usize,
+        allow_docker: bool,
+        cache: bool,
+    ) -> Supervisor {
         let mut child = Command::new(env!("CARGO_BIN_EXE_kiln"))
             .args(["runner", "job"])
             .stdin(Stdio::piped())
@@ -141,6 +150,15 @@ impl Fixture {
                     )
                 })
                 .collect(),
+            cache: if cache {
+                MessageField::some(ir::CacheAccess {
+                    write_scope: "refs/heads/main".into(),
+                    read_scopes: vec!["refs/heads/main".into()],
+                    ..Default::default()
+                })
+            } else {
+                MessageField::none()
+            },
             ..Default::default()
         };
         let start = pipe::SupervisorMessage {
@@ -367,6 +385,24 @@ fn gets_needed_outputs_and_uses_the_step_cache() {
 }
 
 #[test]
+fn a_job_without_cache_scopes_never_asks_for_the_cache() {
+    let Some(f) = Fixture::new("nocache") else {
+        return;
+    };
+    assert_eq!(f.start("make", &[], 1).finish().result, "success");
+    for n in [2, 3] {
+        let mut s = f.start_with("use", &["make"], n, true, false);
+        assert_eq!(s.finish().result, "success");
+        use ir::StepOutcome as O;
+        assert_eq!(
+            s.outcomes(),
+            [(0, O::STEP_OUTCOME_SUCCESS), (1, O::STEP_OUTCOME_SUCCESS)]
+        );
+        assert_eq!(s.requests, ["get_outputs make", "put_outputs use"]);
+    }
+}
+
+#[test]
 fn sigterm_cancels_the_job_and_removes_its_containers() {
     cancel_removes_everything("cancel", "slow");
 }
@@ -383,7 +419,7 @@ fn docker_jobs_fail_on_runners_that_dont_allow_them() {
     let Some(f) = Fixture::new("dind-refused") else {
         return;
     };
-    let done = f.start_with("slow-dind", &[], 1, false).finish();
+    let done = f.start_with("slow-dind", &[], 1, false, true).finish();
     // The job process reports the code; the server derives `error` from it.
     assert_eq!(done.result, "failure", "{}", done.reason);
     assert_eq!(done.reason_code, "setup");

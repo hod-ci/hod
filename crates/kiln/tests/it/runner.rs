@@ -414,3 +414,94 @@ async fn a_docker_job_runs_on_a_runner_that_allows_docker() {
     assert!(log.contains("dind | from the job daemon"), "{log}");
     assert!(log.contains("dind | starting Docker daemon"), "{log}");
 }
+
+/// `make` is cached by `src.txt`; `use` reads its output.
+const CACHED: &str = r#"version: 0
+on: [push]
+jobs:
+  make:
+    image: alpine:3.22
+    steps:
+      - name: build
+        run: sleep 2 && mkdir -p out && cp src.txt out/a.txt
+        cache:
+          inputs: [src.txt]
+        outputs: [out/]
+  use:
+    needs: [make]
+    image: alpine:3.22
+    steps:
+      - run: cat out/a.txt
+"#;
+
+/// How the first step of `name`'s latest attempt ended.
+async fn first_step(s: &TestServer, run: &Run, name: &str) -> Option<kiln_api::StepOutcome> {
+    let j = get_job(s, run, name).await;
+    j.attempts.last()?.steps.first()?.outcome
+}
+
+async fn cache_entries(s: &TestServer) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM cache_entries")
+        .fetch_one(s.app.store.pool())
+        .await
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_step_cached_on_the_server_is_skipped_by_the_next_run() {
+    use kiln_api::StepOutcome::{Cached, Success};
+    let Some((s, repo)) = setup("e2e-cache", CACHED).await else {
+        return;
+    };
+    repo.commit(&[("src.txt", "version 1\n")]);
+    let _r = Runner::start(&s, "cache");
+    let limit = Duration::from_secs(120);
+
+    let first = trigger(&s, &repo).await;
+    let first = wait_for(&s, &first, limit, ended).await;
+    assert_eq!(first.result, Some(RunResult::Success));
+    assert_eq!(first_step(&s, &first, "make").await, Some(Success));
+
+    // A commit that doesn't touch the inputs: skipped, and its outputs
+    // still reach the job that needs them.
+    repo.commit(&[("README.md", "docs only\n")]);
+    let second = trigger(&s, &repo).await;
+    let second = wait_for(&s, &second, limit, ended).await;
+    assert_eq!(second.result, Some(RunResult::Success));
+    assert_eq!(first_step(&s, &second, "make").await, Some(Cached));
+    let name = format!("{}#{}", second.project, second.number);
+    let log = text(&kiln(&s, &["logs", &name, "--job", "use"]).await);
+    assert!(log.contains("version 1"), "{log}");
+
+    // Changed inputs run it again.
+    repo.commit(&[("src.txt", "version 2\n")]);
+    let third = trigger(&s, &repo).await;
+    let third = wait_for(&s, &third, limit, ended).await;
+    assert_eq!(first_step(&s, &third, "make").await, Some(Success));
+    assert_eq!(cache_entries(&s).await, 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_runners_racing_on_one_key_leave_one_entry() {
+    use kiln_api::StepOutcome::{Cached, Success};
+    let Some((s, repo)) = setup("e2e-cache-race", CACHED).await else {
+        return;
+    };
+    repo.commit(&[("src.txt", "same\n")]);
+    let _a = Runner::start(&s, "race-a");
+    let _b = Runner::start(&s, "race-b");
+    let limit = Duration::from_secs(120);
+    let one = trigger(&s, &repo).await;
+    let two = trigger(&s, &repo).await;
+    let one = wait_for(&s, &one, limit, ended).await;
+    let two = wait_for(&s, &two, limit, ended).await;
+    assert_eq!(one.result, Some(RunResult::Success));
+    assert_eq!(two.result, Some(RunResult::Success));
+    // Both ran it (2 s each, side by side); one entry was kept.
+    assert_eq!(first_step(&s, &one, "make").await, Some(Success));
+    assert_eq!(first_step(&s, &two, "make").await, Some(Success));
+    assert_eq!(cache_entries(&s).await, 1);
+    let three = trigger(&s, &repo).await;
+    let three = wait_for(&s, &three, limit, ended).await;
+    assert_eq!(first_step(&s, &three, "make").await, Some(Cached));
+}

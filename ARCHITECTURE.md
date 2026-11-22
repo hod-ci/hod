@@ -151,9 +151,10 @@ jobs:
 
 ## Caching
 
-- A step's cache key is `sha256(image digest + command + env (non-secret) + hashed declared inputs + upstream output keys)`.
-- On a hit, the step is skipped and its declared outputs are restored from object storage. The UI shows it as cached.
-- Caching is opt-in per step in v0 (`cache:`) and inferred where safe later.
+- A step's cache key is a SHA-256 over what it runs on (image ID, or the host's OS and architecture), its script and `dir`, the user's `env:`, its declared outputs, the files its `cache.inputs` match, and the outputs it received from the jobs it needs ([docs/design/execution.md](docs/design/execution.md), section 6).
+- On a hit, the step is skipped and its declared outputs are restored from object storage. The job API shows it as `cached`.
+- Entries are shared by every runner, in scopes by ref, picked by the server: pull requests never write the default branch's scope, and tag runs use no cache ([docs/design/runner-protocol.md](docs/design/runner-protocol.md), section 8).
+- Step caching is opt-in per step (`cache.inputs`). Job-level `cache:` is the dependency cache: it restores folders such as cargo's registry, and never skips work.
 - Secrets are never part of a key, and steps that read secrets are not cached by default.
 
 ## Logs

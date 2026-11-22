@@ -1071,7 +1071,8 @@
           "attempt",
           "run_attempt",
           "assigned_at",
-          "reason"
+          "reason",
+          "steps"
         ],
         "properties": {
           "assigned_at": {
@@ -1137,6 +1138,13 @@
             ],
             "format": "date-time",
             "description": "When the runner confirmed it had the job; `null` if it never did.\nAttempts that never started don't count against the retry limit."
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Step"
+            },
+            "description": "Its steps, in order, as far as they got."
           }
         }
       },
@@ -1390,6 +1398,68 @@
             "description": "Kiln version of the server."
           }
         }
+      },
+      "Step": {
+        "type": "object",
+        "description": "One step of a job attempt.",
+        "required": [
+          "index",
+          "name",
+          "reason"
+        ],
+        "properties": {
+          "duration_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How long it took, in milliseconds."
+          },
+          "exit_code": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The script's exit code, when it ran."
+          },
+          "index": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Its index in the job, from 0."
+          },
+          "name": {
+            "type": "string",
+            "description": "Its name."
+          },
+          "outcome": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StepOutcome",
+                "description": "How it ended; `null` while it runs."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why it was skipped or failed."
+          }
+        }
+      },
+      "StepOutcome": {
+        "type": "string",
+        "description": "How a step ended.",
+        "enum": [
+          "success",
+          "failure",
+          "skipped",
+          "cached",
+          "cancelled"
+        ]
       },
       "TriggerRun": {
         "type": "object",

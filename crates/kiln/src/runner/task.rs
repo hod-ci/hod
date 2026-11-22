@@ -101,7 +101,15 @@ type Reply = Result<Option<PathBuf>, String>;
 impl Task {
     async fn run(&mut self) {
         let name = format!("{} (attempt {})", self.a.job_name, self.a.attempt);
-        eprintln!("kiln runner: running {name}");
+        let cache = match self.a.cache.as_option() {
+            Some(c) => format!(
+                "cache writes {}, reads {}",
+                c.write_scope,
+                c.read_scopes.join(", ")
+            ),
+            None => "no cache".into(),
+        };
+        eprintln!("kiln runner: running {name}; {cache}");
         let src = self.dir.join("src");
         let source = self.a.source.as_option().cloned().unwrap_or_default();
         if let Err(e) = source::checkout(
@@ -219,6 +227,15 @@ impl Task {
         let grace = grace(&self.a);
         let mut flush = tokio::time::interval(FLUSH_EVERY);
         let mut kill_at: Option<tokio::time::Instant> = None;
+        // Storage requests move whole directories to and from blob storage,
+        // so each runs in a task of its own: the loop keeps sending events
+        // and noticing cancels meanwhile. They stop with the loop.
+        let mut storage = tokio::task::JoinSet::new();
+        let ctx = Arc::new(StorageCtx {
+            shared: self.shared.clone(),
+            a: self.a.clone(),
+            dir: self.dir.clone(),
+        });
         loop {
             let kill = async {
                 match kill_at {
@@ -236,10 +253,7 @@ impl Task {
                         }
                     }
                     Some(Ok(job_message::Message::Request(r))) => {
-                        let reply = self.storage(*r).await;
-                        write_frame(&mut stdin, &reply)
-                            .await
-                            .map_err(|e| format!("answering the job: {e}"))?;
+                        storage.spawn(ctx.clone().handle(*r));
                     }
                     Some(Ok(job_message::Message::Done(done))) => {
                         let _ = child.wait().await;
@@ -256,6 +270,13 @@ impl Task {
                         return Err(format!("the job process ended without a result ({})", status?));
                     }
                 },
+                Some(done) = storage.join_next() => {
+                    let (reply, output) = done.map_err(|e| format!("a storage request: {e}"))?;
+                    self.outputs.extend(output);
+                    write_frame(&mut stdin, &reply)
+                        .await
+                        .map_err(|e| format!("answering the job: {e}"))?;
+                }
                 _ = flush.tick() => self.flush().await,
                 Ok(()) = self.control.changed() => {
                     let c = *self.control.borrow();
@@ -383,20 +404,43 @@ impl Task {
             }
         }
     }
+}
 
-    /// Carries out one storage request from the job process.
-    async fn storage(&mut self, r: pipe::StorageRequest) -> pipe::SupervisorMessage {
+/// What storage requests need from their job's task.
+struct StorageCtx {
+    shared: Arc<Shared>,
+    a: ir::JobAssignment,
+    dir: PathBuf,
+}
+
+impl StorageCtx {
+    /// Carries out one storage request from the job process. Returns the
+    /// reply, and an output archive uploaded for `CompleteJob`.
+    async fn handle(
+        self: Arc<Self>,
+        r: pipe::StorageRequest,
+    ) -> (pipe::SupervisorMessage, Option<ir::Blob>) {
+        let id = r.id;
+        let mut output = None;
         let result: Reply = match r.request {
-            Some(storage_request::Request::GetOutputs(g)) => self.get_outputs(&g.job).await,
+            Some(storage_request::Request::GetOutputs(g)) => self.get_outputs(&g.job, id).await,
             Some(storage_request::Request::PutOutputs(p)) => {
-                self.put_outputs(Path::new(&p.dir)).await.map(|()| None)
+                let staged = Path::new(&p.dir);
+                let up = self
+                    .pack_and_upload(staged, ir::BlobKind::BLOB_KIND_OUTPUTS, id)
+                    .await;
+                let _ = tokio::fs::remove_dir_all(staged).await;
+                up.map(|blob| {
+                    output = Some(blob);
+                    None
+                })
             }
-            // The step cache on the server is phase 6: every lookup misses,
-            // and entries are thrown away.
-            Some(storage_request::Request::CacheGet(_)) => Ok(None),
+            Some(storage_request::Request::CacheGet(g)) => self.cache_get(&g.key, id).await,
             Some(storage_request::Request::CachePut(p)) => {
-                let _ = tokio::fs::remove_dir_all(&p.dir).await;
-                Ok(None)
+                let staged = Path::new(&p.dir);
+                let done = self.cache_put(&p.key, staged, id).await;
+                let _ = tokio::fs::remove_dir_all(staged).await;
+                done.map(|()| None)
             }
             None => Err("empty storage request".into()),
         };
@@ -405,70 +449,141 @@ impl Task {
             Ok(None) => storage_reply::Result::Ok(true),
             Err(e) => storage_reply::Result::Error(e),
         };
-        pipe::SupervisorMessage {
+        let reply = pipe::SupervisorMessage {
             message: Some(supervisor_message::Message::Reply(Box::new(
                 pipe::StorageReply {
-                    id: r.id,
+                    id,
                     result: Some(result),
                     ..Default::default()
                 },
             ))),
             ..Default::default()
-        }
+        };
+        (reply, output)
     }
 
     /// Downloads and unpacks the outputs of `job`, one the job needs.
-    async fn get_outputs(&self, job: &str) -> Reply {
+    async fn get_outputs(&self, job: &str, id: u64) -> Reply {
         let Some(outputs) = self.a.inputs.get(job) else {
             return Ok(None);
         };
         let dir = self.dir.join("inputs").join(job);
         for (i, blob) in outputs.archives.iter().enumerate() {
-            let file = self.dir.join(format!("input-{job}-{i}.tar.gz"));
-            download(&self.shared.http, &blob.url, &file).await?;
-            let (f, d) = (file.clone(), dir.clone());
-            tokio::task::spawn_blocking(move || archive::unpack(&f, &d))
-                .await
-                .map_err(|e| e.to_string())?
-                .map_err(|e| format!("unpacking the outputs of {job}: {e}"))?;
+            let file = self.dir.join(format!("input-{id}-{i}.tar.gz"));
+            let got = self.fetch(blob, &file, &dir).await;
             let _ = tokio::fs::remove_file(&file).await;
+            got.map_err(|e| format!("the outputs of {job}: {e}"))?;
         }
         Ok(Some(dir))
     }
 
-    /// Packs and uploads this job's staged outputs.
-    async fn put_outputs(&mut self, staged: &Path) -> Result<(), String> {
-        let file = self
-            .dir
-            .join(format!("outputs-{}.tar.gz", self.outputs.len()));
+    /// Looks a step's cache key up on the server, and unpacks a hit.
+    async fn cache_get(&self, key: &str, id: u64) -> Reply {
+        if self.a.cache.is_unset() {
+            return Ok(None);
+        }
+        let hit = self
+            .shared
+            .client()
+            .lookup_cache(ir::LookupCacheRequest {
+                job_id: self.a.job_id.clone(),
+                lease_id: self.a.lease_id.clone(),
+                key: key.into(),
+                kind: ir::CacheKind::CACHE_KIND_STEP.into(),
+                ..Default::default()
+            })
+            .await
+            .map_err(|e| format!("looking the cache up: {e}"))?
+            .into_owned();
+        let Some(entry) = hit.entry.as_option() else {
+            return Ok(None);
+        };
+        let file = self.dir.join(format!("cache-{id}.tar.gz"));
+        let dir = self.dir.join("cache").join(id.to_string());
+        let got = self.fetch(entry, &file, &dir).await;
+        let _ = tokio::fs::remove_file(&file).await;
+        got.map_err(|e| format!("the cache entry from {}: {e}", hit.scope))?;
+        Ok(Some(dir))
+    }
+
+    /// Stores a step's staged outputs under its cache key.
+    async fn cache_put(&self, key: &str, staged: &Path, id: u64) -> Result<(), String> {
+        if self.a.cache.is_unset() {
+            return Ok(());
+        }
+        let blob = self
+            .pack_and_upload(staged, ir::BlobKind::BLOB_KIND_CACHE, id)
+            .await?;
+        self.shared
+            .client()
+            .commit_cache(ir::CommitCacheRequest {
+                job_id: self.a.job_id.clone(),
+                lease_id: self.a.lease_id.clone(),
+                key: key.into(),
+                blob: MessageField::some(blob),
+                kind: ir::CacheKind::CACHE_KIND_STEP.into(),
+                ..Default::default()
+            })
+            .await
+            .map_err(|e| format!("storing the cache entry: {e}"))?;
+        Ok(())
+    }
+
+    /// Downloads `blob` to `file`, checks it, and unpacks it into `dir`.
+    async fn fetch(&self, blob: &ir::Blob, file: &Path, dir: &Path) -> Result<(), String> {
+        let sha256 = download(&self.shared.http, &blob.url, file).await?;
+        if !blob.sha256.is_empty() && sha256 != blob.sha256 {
+            return Err(format!(
+                "the download's SHA-256 is {sha256}, not {}",
+                blob.sha256
+            ));
+        }
+        let (f, d) = (file.to_path_buf(), dir.to_path_buf());
+        tokio::task::spawn_blocking(move || archive::unpack(&f, &d))
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| format!("unpacking: {e}"))
+    }
+
+    /// Packs `staged` and uploads it as a blob of `kind`.
+    async fn pack_and_upload(
+        &self,
+        staged: &Path,
+        kind: ir::BlobKind,
+        id: u64,
+    ) -> Result<ir::Blob, String> {
+        let file = self.dir.join(format!("upload-{id}.tar.gz"));
         let (s, f) = (staged.to_path_buf(), file.clone());
         let packed = tokio::task::spawn_blocking(move || archive::pack(&s, &f))
             .await
             .map_err(|e| e.to_string())?
-            .map_err(|e| format!("packing outputs: {e}"))?;
-        let up = self
-            .shared
-            .client()
-            .prepare_upload(ir::PrepareUploadRequest {
-                job_id: self.a.job_id.clone(),
-                kind: ir::BlobKind::BLOB_KIND_OUTPUTS.into(),
-                size: i64::try_from(packed.size).unwrap_or(i64::MAX),
-                sha256: packed.sha256.clone(),
-                ..Default::default()
-            })
-            .await
-            .map_err(|e| format!("preparing the upload: {e}"))?
-            .into_owned();
-        upload(&self.shared.http, &up.url, &file, packed.size).await?;
+            .map_err(|e| format!("packing: {e}"))?;
+        let size = i64::try_from(packed.size).unwrap_or(i64::MAX);
+        let up = async {
+            let up = self
+                .shared
+                .client()
+                .prepare_upload(ir::PrepareUploadRequest {
+                    job_id: self.a.job_id.clone(),
+                    kind: kind.into(),
+                    size,
+                    sha256: packed.sha256.clone(),
+                    ..Default::default()
+                })
+                .await
+                .map_err(|e| format!("preparing the upload: {e}"))?
+                .into_owned();
+            upload(&self.shared.http, &up.url, &file, packed.size).await?;
+            Ok::<_, String>(up.key)
+        }
+        .await;
         let _ = tokio::fs::remove_file(&file).await;
-        let _ = tokio::fs::remove_dir_all(staged).await;
-        self.outputs.push(ir::Blob {
-            key: up.key,
-            size: i64::try_from(packed.size).unwrap_or(i64::MAX),
+        Ok(ir::Blob {
+            key: up?,
+            size,
             sha256: packed.sha256,
             ..Default::default()
-        });
-        Ok(())
+        })
     }
 }
 
@@ -492,26 +607,31 @@ impl Group {
     }
 }
 
-async fn download(http: &reqwest::Client, url: &str, to: &Path) -> Result<(), String> {
+/// Downloads `url` to `to`; returns its SHA-256, in hex.
+async fn download(http: &reqwest::Client, url: &str, to: &Path) -> Result<String, String> {
+    use sha2::Digest;
     let mut resp = http
         .get(url)
         .send()
         .await
         .and_then(reqwest::Response::error_for_status)
-        .map_err(|e| format!("downloading outputs: {e}"))?;
+        .map_err(|e| format!("downloading: {e}"))?;
     let mut file = tokio::fs::File::create(to)
         .await
         .map_err(|e| format!("{}: {e}", to.display()))?;
+    let mut hash = sha2::Sha256::new();
     while let Some(chunk) = resp
         .chunk()
         .await
-        .map_err(|e| format!("downloading outputs: {e}"))?
+        .map_err(|e| format!("downloading: {e}"))?
     {
+        hash.update(&chunk);
         file.write_all(&chunk)
             .await
             .map_err(|e| format!("{}: {e}", to.display()))?;
     }
-    file.flush().await.map_err(|e| e.to_string())
+    file.flush().await.map_err(|e| e.to_string())?;
+    Ok(hex::encode(hash.finalize()))
 }
 
 async fn upload(http: &reqwest::Client, url: &str, from: &Path, size: u64) -> Result<(), String> {
@@ -525,7 +645,7 @@ async fn upload(http: &reqwest::Client, url: &str, from: &Path, size: u64) -> Re
         .send()
         .await
         .and_then(reqwest::Response::error_for_status)
-        .map_err(|e| format!("uploading outputs: {e}"))?;
+        .map_err(|e| format!("uploading: {e}"))?;
     Ok(())
 }
 
