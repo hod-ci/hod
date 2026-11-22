@@ -153,6 +153,27 @@ fn client(server: &str, credential: Option<&str>) -> Result<Client> {
     Ok(RunnerServiceClient::new(HttpClient::plaintext(), config))
 }
 
+/// How often the runner removes what killed job processes left in Docker.
+const ORPHAN_SWEEP: Duration = Duration::from_secs(300);
+
+/// Aborts a task when dropped.
+struct AbortOnDrop(tokio::task::JoinHandle<()>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// Forgets a job whose task ended, unless a newer lease of it replaced the
+/// task: the same job given to this runner again while its fenced task was
+/// still stopping.
+fn ended(jobs: &mut HashMap<String, Running>, job: &str, lease: &str) {
+    if jobs.get(job).is_some_and(|r| r.lease_id == lease) {
+        jobs.remove(job);
+    }
+}
+
 fn host_name() -> String {
     std::fs::read_to_string("/etc/hostname")
         .ok()
@@ -250,8 +271,29 @@ async fn supervise(args: RunnerArgs, server: String, token: String) -> Result<Ex
         exe: std::env::current_exe()?,
     });
 
+    // What killed job processes left in Docker, at start and from time to
+    // time: a job process that didn't stop within its grace gets SIGKILL
+    // and can't clean up (execution.md, section 6).
+    let sweeper = tokio::spawn(async {
+        let mut every = tokio::time::interval(ORPHAN_SWEEP);
+        loop {
+            every.tick().await;
+            let n = tokio::task::spawn_blocking(|| kiln_executor::Docker::new().remove_orphans())
+                .await
+                .unwrap_or(0);
+            if n > 0 {
+                eprintln!(
+                    "kiln runner: removed {n} containers, networks or volumes that killed jobs left"
+                );
+            }
+        }
+    });
+    let _sweeper = AbortOnDrop(sweeper);
+
     let mut jobs: HashMap<String, Running> = HashMap::new();
-    let (done_tx, mut done_rx) = mpsc::unbounded_channel::<String>();
+    // A task that ended, with its lease: a newer task for the same job may
+    // have replaced it in `jobs` meanwhile.
+    let (done_tx, mut done_rx) = mpsc::unbounded_channel::<(String, String)>();
     let mut sigint = signal(SignalKind::interrupt())?;
     let mut sigterm = signal(SignalKind::terminate())?;
     let mut stops = 0;
@@ -259,8 +301,8 @@ async fn supervise(args: RunnerArgs, server: String, token: String) -> Result<Ex
     let mut watchdog = tokio::time::interval(Duration::from_millis(500));
 
     loop {
-        while let Ok(job) = done_rx.try_recv() {
-            jobs.remove(&job);
+        while let Ok((job, lease)) = done_rx.try_recv() {
+            ended(&mut jobs, &job, &lease);
         }
         if stops > 0 && jobs.is_empty() {
             break;
@@ -334,11 +376,15 @@ async fn supervise(args: RunnerArgs, server: String, token: String) -> Result<Ex
                                     control,
                                 },
                             );
-                            let (shared, done, id) =
-                                (shared.clone(), done_tx.clone(), a.job_id.clone());
+                            let (shared, done, id, lease) = (
+                                shared.clone(),
+                                done_tx.clone(),
+                                a.job_id.clone(),
+                                a.lease_id.clone(),
+                            );
                             tokio::spawn(async move {
                                 task::run(shared, a, rx).await;
-                                let _ = done.send(id);
+                                let _ = done.send((id, lease));
                             });
                         }
                         Some(runner_action::Action::CancelJob(c)) => {
@@ -389,8 +435,8 @@ async fn supervise(args: RunnerArgs, server: String, token: String) -> Result<Ex
             loop {
                 tokio::select! {
                     () = tokio::time::sleep_until(until) => break,
-                    Some(job) = done_rx.recv() => {
-                        jobs.remove(&job);
+                    Some((job, lease)) = done_rx.recv() => {
+                        ended(&mut jobs, &job, &lease);
                         break;
                     }
                     _ = watchdog.tick() => fence(&mut jobs),
@@ -414,9 +460,7 @@ async fn supervise(args: RunnerArgs, server: String, token: String) -> Result<Ex
         }
         while !jobs.is_empty() {
             match done_rx.recv().await {
-                Some(job) => {
-                    jobs.remove(&job);
-                }
+                Some((job, lease)) => ended(&mut jobs, &job, &lease),
                 None => break,
             }
         }

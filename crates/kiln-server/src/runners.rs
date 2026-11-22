@@ -153,13 +153,15 @@ fn at_ms(ms: i64) -> time::OffsetDateTime {
 }
 
 /// Writes an ended attempt's log from memory to blob storage, where readers
-/// look for it once the attempt has ended. Nothing to do if this server
-/// doesn't have it.
+/// look for it once the attempt has ended, then forgets it. If the write
+/// fails, the log stays in memory, so `CompleteJob`'s retry writes it.
+/// Nothing to do if this server doesn't have it.
 async fn store_log(app: &App, org: OrgId, job: Uuid, attempt: i32) -> Result<(), crate::Error> {
-    if let Some(log) = app.logs.take(job, attempt) {
+    if let Some(log) = app.logs.read(job, attempt, 0) {
         app.blobs
             .put(&logs::blob_key(org, job, attempt)?, log)
             .await?;
+        app.logs.remove(job, attempt);
     }
     Ok(())
 }
@@ -187,7 +189,10 @@ async fn release(
     if released != Released::Stale
         && let Err(e) = store_log(app, org, job, attempt).await
     {
+        // Nothing retries a release: drop the log rather than keep it
+        // in memory for good.
         tracing::warn!(%job, attempt, error = %e, "storing the log of a released attempt");
+        app.logs.remove(job, attempt);
     }
     Ok(released)
 }

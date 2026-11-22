@@ -149,13 +149,12 @@ impl LogHub {
         Some(log.bytes[start..].to_vec())
     }
 
-    /// Removes `job`'s log, to write it to blob storage, if it is `attempt`'s.
-    pub fn take(&self, job: Uuid, attempt: i32) -> Option<Vec<u8>> {
+    /// Forgets `job`'s log if it is `attempt`'s, once it is in blob storage.
+    pub fn remove(&self, job: Uuid, attempt: i32) {
         let mut jobs = self.lock();
         if jobs.get(&job).is_some_and(|l| l.attempt == attempt) {
-            return jobs.remove(&job).map(|l| l.bytes);
+            jobs.remove(&job);
         }
-        None
     }
 }
 
@@ -193,9 +192,14 @@ mod tests {
         // Another attempt starts over.
         assert!(hub.is_new(job, 2, 1));
         assert_eq!(hub.len(job), 0);
-        assert!(hub.take(job, 1).is_none());
+        hub.remove(job, 1);
         hub.append(job, 0, b"again");
-        assert_eq!(hub.take(job, 2).unwrap(), b"again");
+        assert_eq!(
+            hub.read(job, 2, 0).unwrap(),
+            b"again",
+            "another attempt's remove"
+        );
+        hub.remove(job, 2);
         assert!(hub.read(job, 2, 0).is_none());
     }
 
@@ -210,7 +214,7 @@ mod tests {
         assert_eq!(hub.append(job, n, b"abcd"), n + 4);
         // Chunks after the cut keep counting, so offsets still line up.
         assert_eq!(hub.append(job, n + 4, b"ef"), n + 6);
-        let log = hub.take(job, 1).unwrap();
+        let log = hub.read(job, 1, 0).unwrap();
         assert_eq!(log.len(), MAX_LOG + TRUNCATED.len());
         assert!(log.ends_with(TRUNCATED));
         assert_eq!(&log[MAX_LOG - 2..MAX_LOG], b"ab");

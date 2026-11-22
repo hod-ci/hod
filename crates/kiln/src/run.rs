@@ -81,6 +81,13 @@ pub(crate) fn run(args: RunArgs) -> Result<ExitCode> {
             .into());
     }
 
+    if needs_docker {
+        // What earlier runs left when they were killed (a second Ctrl-C).
+        let n = Docker::new().remove_orphans();
+        if n > 0 {
+            eprintln!("kiln: removed {n} containers, networks or volumes that killed runs left");
+        }
+    }
     crate::cancel::on_interrupt(opts.cancel.clone(), Docker::new(), true)?;
 
     let names: Vec<String> = pipeline.ir.jobs.iter().map(|j| j.name.clone()).collect();

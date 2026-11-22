@@ -6,7 +6,9 @@
 //! workspace at [`WORKSPACE`] and one volume at `/tmp`, so what the job starts
 //! through the daemon sees the same paths and `127.0.0.1` as the job.
 
+use std::ffi::OsStr;
 use std::process::{Command, Stdio};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use crate::{Error, Executor, JobEnv, JobSpec, StepSpec, WORKSPACE, WRAPPER, join_dir, stream};
@@ -21,6 +23,62 @@ pub const DOCKER_HOST: &str = "tcp://127.0.0.1:2375";
 
 /// How long a job's Docker daemon may take to answer.
 const DAEMON_START: Duration = Duration::from_secs(60);
+
+/// The labels on everything a job creates: what it is, the process that
+/// made it, and the host that process runs on, so cleanup finds it
+/// ([`Docker::remove_own_containers`], [`Docker::remove_orphans`]).
+fn job_labels() -> [String; 6] {
+    [
+        "--label".into(),
+        "dev.kiln.job=true".into(),
+        "--label".into(),
+        pid_label(),
+        "--label".into(),
+        host_label(),
+    ]
+}
+
+fn pid_label() -> String {
+    format!("dev.kiln.pid={}", std::process::id())
+}
+
+fn host_label() -> String {
+    static HOST: OnceLock<String> = OnceLock::new();
+    let host = HOST.get_or_init(|| {
+        #[cfg(unix)]
+        {
+            let mut buf = [0u8; 256];
+            // SAFETY: the buffer is writable for its length.
+            let ok = unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) } == 0;
+            let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+            let name = String::from_utf8_lossy(&buf[..end]).into_owned();
+            if ok && !name.is_empty() {
+                return name;
+            }
+        }
+        std::env::var("COMPUTERNAME").unwrap_or_else(|_| "localhost".into())
+    });
+    format!("dev.kiln.host={host}")
+}
+
+/// Whether a process with this ID exists (on this host). Elsewhere than
+/// Unix, every process counts as alive, so nothing is swept.
+fn process_alive(pid: i32) -> bool {
+    #[cfg(unix)]
+    {
+        if pid <= 0 {
+            return false;
+        }
+        // SAFETY: signal 0 only checks that the process exists.
+        let r = unsafe { libc::kill(pid, 0) };
+        r == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
+        true
+    }
+}
 
 /// Runs each job in a container from its image: one container per job, kept
 /// alive while its steps run with `docker exec`, then removed.
@@ -77,7 +135,7 @@ impl Docker {
     /// volumes, then the volumes and networks it created for them. Running
     /// steps end at once; used to cancel a run.
     pub fn remove_own_containers(&self) {
-        let own = format!("label=dev.kiln.pid={}", std::process::id());
+        let own = format!("label={}", pid_label());
         if let Some(ids) = self.own_containers()
             && !ids.is_empty()
         {
@@ -92,6 +150,54 @@ impl Docker {
                 }
             }
         }
+    }
+
+    /// Removes what the jobs of processes that are gone left behind: a job
+    /// process killed before it cleaned up (SIGKILL after a cancel's grace,
+    /// an OOM kill, a reboot). Containers, then networks and volumes,
+    /// labelled as a job's by a process on this host that no longer exists.
+    /// Docker daemons shared between hosts are safe: the host label keeps
+    /// other hosts' resources out. Returns how many were removed.
+    pub fn remove_orphans(&self) -> usize {
+        let on_host = format!("label={}", host_label());
+        let mut removed = 0;
+        for (kind, rm) in [
+            ("container", &["rm", "--force", "--volumes"][..]),
+            ("network", &["network", "rm"][..]),
+            ("volume", &["volume", "rm", "--force"][..]),
+        ] {
+            let list: &[&str] = match kind {
+                "container" => &["ps", "--all"],
+                "network" => &["network", "ls"],
+                _ => &["volume", "ls"],
+            };
+            let id = if kind == "volume" {
+                "{{.Name}}"
+            } else {
+                "{{.ID}}"
+            };
+            let format = format!("{id} {{{{.Label \"dev.kiln.pid\"}}}}");
+            let mut args = list.to_vec();
+            args.extend(["--filter", "label=dev.kiln.job=true", "--filter", &on_host]);
+            args.extend(["--format", &format]);
+            let Ok(out) = self.output(&args) else {
+                continue;
+            };
+            let dead: Vec<&str> = out
+                .lines()
+                .filter_map(|l| l.split_once(' '))
+                .filter(|(_, pid)| pid.parse().is_ok_and(|p| !process_alive(p)))
+                .map(|(id, _)| id)
+                .collect();
+            for id in dead {
+                let mut args = rm.to_vec();
+                args.push(id);
+                if self.output(&args).is_ok() {
+                    removed += 1;
+                }
+            }
+        }
+        removed
     }
 
     /// Removes this process's containers like [`Docker::remove_own_containers`],
@@ -115,7 +221,7 @@ impl Docker {
     /// IDs of the containers this process started, or `None` if Docker
     /// didn't answer.
     fn own_containers(&self) -> Option<Vec<String>> {
-        let filter = format!("label=dev.kiln.pid={}", std::process::id());
+        let filter = format!("label={}", pid_label());
         let ids = self
             .output(&["ps", "--all", "--quiet", "--filter", &filter])
             .ok()?;
@@ -138,7 +244,7 @@ impl Docker {
 
     /// A docker CLI command, in a process group of its own: signals meant
     /// for the job (a terminal's Ctrl-C, the runner stopping it) don't reach
-    /// it. The CLI can exit 0 on SIGTERM, which would look like a step that
+    /// it (except `docker pull`, see [`Docker::image_id`]). The CLI can exit 0 on SIGTERM, which would look like a step that
     /// passed; a job's containers are stopped by removing them instead
     /// ([`Docker::remove_own_containers`]).
     fn cli(&self) -> Command {
@@ -161,7 +267,7 @@ impl Docker {
             .is_ok_and(|s| s.success())
     }
 
-    fn output(&self, args: &[&str]) -> Result<String, Error> {
+    fn output<S: AsRef<OsStr>>(&self, args: &[S]) -> Result<String, Error> {
         let out = self
             .cli()
             .args(args)
@@ -172,7 +278,11 @@ impl Docker {
             Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
         } else {
             let err = String::from_utf8_lossy(&out.stderr);
-            Err(Error(format!("docker {}: {}", args[0], err.trim())))
+            Err(Error(format!(
+                "docker {}: {}",
+                args[0].as_ref().to_string_lossy(),
+                err.trim()
+            )))
         }
     }
 
@@ -182,7 +292,11 @@ impl Docker {
             return Ok(id);
         }
         log(&format!("pulling {image}"));
-        let mut cmd = self.cli();
+        // Unlike other docker commands, a pull stays in the job's process
+        // group: a cancel (a terminal's Ctrl-C, the runner signalling the
+        // job) stops it, since no container would. However it exits, the
+        // image inspect after it fails, and the cancelled job ends cancelled.
+        let mut cmd = Command::new(&self.program);
         cmd.args(["pull", "--quiet", image]);
         let mut pull_log = Vec::new();
         let code = stream(cmd, &mut |l| pull_log.push(l.to_string()))?;
@@ -195,91 +309,46 @@ impl Docker {
         self.output(&["image", "inspect", "--format", "{{.Id}}", image])
     }
 
-    /// Runs a docker command built from owned arguments.
-    fn output_owned(&self, args: &[String]) -> Result<String, Error> {
-        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-        self.output(&refs)
-    }
-
     /// A volume holding the dind image's `docker` CLI, made once per image
     /// and kept between jobs. Job containers mount the binary from it, so
     /// their images don't need Docker installed.
+    ///
+    /// One container fills it if the binary isn't there yet: it copies to a
+    /// temporary name and renames it into place, which is atomic. So jobs
+    /// filling it at the same time (parallel jobs, a runner's other slots)
+    /// can't see a half-copied binary or break each other, and a binary
+    /// that a running job uses is never written to.
     fn cli_volume(&self, dind_id: &str) -> Result<String, Error> {
         let short = dind_id.trim_start_matches("sha256:");
         let volume = format!("kiln-docker-cli-{}", &short[..short.len().min(12)]);
-        let have = self
-            .output(&[
-                "volume",
-                "inspect",
-                "--format",
-                "{{index .Labels \"dev.kiln.ready\"}}",
-                &volume,
-            ])
-            .is_ok_and(|l| l == "true");
-        if have {
-            return Ok(volume);
-        }
-        // Copy into a fresh volume, then mark it ready, so an interrupted copy
-        // is never used.
-        let _ = self.output(&["volume", "rm", "--force", &volume]);
-        let staging = format!("{volume}-{}", std::process::id());
-        let _ = self.output(&["volume", "rm", "--force", &staging]);
+        // Creating a volume that exists is a no-op.
         self.output(&[
             "volume",
             "create",
             "--label",
             "dev.kiln.cache=docker-cli",
-            &staging,
+            &volume,
         ])?;
-        let copy = self.output(&[
+        self.output(&[
             "run",
             "--rm",
             "--entrypoint",
-            "cp",
+            "sh",
             "--volume",
-            &format!("{staging}:/out"),
+            &format!("{volume}:/out"),
             &self.dind_image,
-            "/usr/local/bin/docker",
-            "/out/docker",
-        ]);
-        if let Err(e) = copy {
-            let _ = self.output(&["volume", "rm", "--force", &staging]);
-            return Err(Error(format!(
+            "-c",
+            concat!(
+                "test -x /out/docker || ",
+                "{ cp /usr/local/bin/docker /out/.docker.$$ && mv -f /out/.docker.$$ /out/docker; }"
+            ),
+        ])
+        .map_err(|e| {
+            Error(format!(
                 "copying the docker CLI out of {}: {e}",
                 self.dind_image
-            )));
-        }
-        // Volumes can't be renamed: copy once more into the final name.
-        let result = self
-            .output(&[
-                "volume",
-                "create",
-                "--label",
-                "dev.kiln.cache=docker-cli",
-                "--label",
-                "dev.kiln.ready=true",
-                &volume,
-            ])
-            .and_then(|_| {
-                self.output(&[
-                    "run",
-                    "--rm",
-                    "--entrypoint",
-                    "cp",
-                    "--volume",
-                    &format!("{staging}:/in:ro"),
-                    "--volume",
-                    &format!("{volume}:/out"),
-                    &self.dind_image,
-                    "/in/docker",
-                    "/out/docker",
-                ])
-            });
-        let _ = self.output(&["volume", "rm", "--force", &staging]);
-        if let Err(e) = result {
-            let _ = self.output(&["volume", "rm", "--force", &volume]);
-            return Err(e);
-        }
+            ))
+        })?;
         Ok(volume)
     }
 
@@ -292,39 +361,28 @@ impl Docker {
         log: &mut dyn FnMut(&str),
     ) -> Result<String, Error> {
         let dind_id = self.image_id(&self.dind_image, log)?;
-        let pid = format!("dev.kiln.pid={}", std::process::id());
         // dockerd never runs in the host's network namespace: with `host` or
         // no network, the job gets a network of its own.
         let network = match self.network.as_deref() {
             Some(n) if n != "host" => n.to_string(),
             _ => {
                 let _ = self.output(&["network", "rm", &job.name]);
-                self.output(&[
-                    "network",
-                    "create",
-                    "--label",
-                    "dev.kiln.job=true",
-                    "--label",
-                    &pid,
-                    &job.name,
-                ])
-                .map_err(|e| Error(format!("creating the job's network: {e}")))?;
+                let mut create = vec!["network".to_string(), "create".into()];
+                create.extend(job_labels());
+                create.push(job.name.clone());
+                self.output(&create)
+                    .map_err(|e| Error(format!("creating the job's network: {e}")))?;
                 res.network = Some(job.name.clone());
                 job.name.clone()
             }
         };
         let tmp = format!("{}-tmp", job.name);
         let _ = self.output(&["volume", "rm", "--force", &tmp]);
-        self.output(&[
-            "volume",
-            "create",
-            "--label",
-            "dev.kiln.job=true",
-            "--label",
-            &pid,
-            &tmp,
-        ])
-        .map_err(|e| Error(format!("creating the job's /tmp volume: {e}")))?;
+        let mut create = vec!["volume".to_string(), "create".into()];
+        create.extend(job_labels());
+        create.push(tmp.clone());
+        self.output(&create)
+            .map_err(|e| Error(format!("creating the job's /tmp volume: {e}")))?;
         res.tmp = Some(tmp.clone());
 
         let sidecar = format!("{}-dind", job.name);
@@ -338,10 +396,9 @@ impl Docker {
             "--privileged".into(),
             "--name".into(),
             sidecar.clone(),
-            "--label".into(),
-            "dev.kiln.job=true".into(),
-            "--label".into(),
-            pid.clone(),
+        ];
+        args.extend(job_labels());
+        args.extend([
             "--network".into(),
             network,
             "--env".into(),
@@ -350,7 +407,7 @@ impl Docker {
             format!("{}:{WORKSPACE}", job.workspace.display()),
             "--volume".into(),
             format!("{tmp}:/tmp"),
-        ];
+        ]);
         if let Some(git) = &job.git_dir {
             args.extend([
                 "--volume".into(),
@@ -363,7 +420,7 @@ impl Docker {
             format!("--host={DOCKER_HOST}"),
             "--tls=false".into(),
         ]);
-        self.output_owned(&args)
+        self.output(&args)
             .map_err(|e| Error(format!("starting the job's Docker daemon: {e}")))?;
         res.sidecar = Some(sidecar.clone());
 
@@ -460,17 +517,16 @@ impl Executor for Docker {
             "--detach".into(),
             "--name".into(),
             job.name.clone(),
-            "--label".into(),
-            "dev.kiln.job=true".into(),
-            "--label".into(),
-            format!("dev.kiln.pid={}", std::process::id()),
+        ];
+        args.extend(job_labels());
+        args.extend([
             "--volume".into(),
             workspace,
             "--workdir".into(),
             WORKSPACE.into(),
             "--entrypoint".into(),
             "sh".into(),
-        ];
+        ]);
         if let (Some((dind_id, cli)), Some(sidecar), Some(tmp)) = (&daemon, &res.sidecar, &res.tmp)
         {
             args.extend([
@@ -500,7 +556,7 @@ impl Executor for Docker {
             "-c".into(),
             "trap 'exit 0' TERM; while :; do sleep 3600 & wait; done".into(),
         ]);
-        if let Err(e) = self.output_owned(&args) {
+        if let Err(e) = self.output(&args) {
             let _ = self.output(&["rm", "--force", &job.name]);
             res.remove(self);
             return Err(Error(format!(
@@ -581,4 +637,87 @@ unsafe extern "C" {
     fn libc_getuid() -> u32;
     #[link_name = "getgid"]
     fn libc_getgid() -> u32;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn docker(args: &[&str]) -> String {
+        let out = Command::new("docker").args(args).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).trim().to_string()
+    }
+
+    #[test]
+    fn orphans_of_dead_processes_are_removed() {
+        if !Docker::available_for_tests() {
+            return;
+        }
+        let mut child = Command::new("true").spawn().unwrap();
+        let dead = child.id();
+        child.wait().unwrap();
+        let name = |what: &str| format!("kiln-orphan-test-{}-{what}", std::process::id());
+        let (orphan, alive, elsewhere) = (name("dead"), name("alive"), name("elsewhere"));
+        let create = |vol: &str, pid: u32, host: &str| {
+            docker(&[
+                "volume",
+                "create",
+                "--label",
+                "dev.kiln.job=true",
+                "--label",
+                &format!("dev.kiln.pid={pid}"),
+                "--label",
+                host,
+                vol,
+            ]);
+        };
+        create(&orphan, dead, &host_label());
+        create(&alive, std::process::id(), &host_label());
+        create(&elsewhere, dead, "dev.kiln.host=another-host");
+
+        Docker::new().remove_orphans();
+        let left = docker(&[
+            "volume",
+            "ls",
+            "--quiet",
+            "--filter",
+            "name=kiln-orphan-test-",
+        ]);
+        let left: Vec<&str> = left.lines().collect();
+        assert!(!left.contains(&orphan.as_str()), "{left:?}");
+        assert!(left.contains(&alive.as_str()), "{left:?}");
+        assert!(left.contains(&elsewhere.as_str()), "{left:?}");
+        docker(&["volume", "rm", &alive, &elsewhere]);
+    }
+
+    #[test]
+    fn jobs_filling_the_cli_volume_at_once_all_get_it() {
+        if !Docker::available_for_tests() {
+            return;
+        }
+        let d = Docker::new();
+        d.image_id(&d.dind_image, &mut |_| {}).unwrap();
+        // An ID of our own, so the volume is new and no other test uses it.
+        let id = format!("sha256:t{:011x}", std::process::id());
+        let volumes: Vec<String> = std::thread::scope(|s| {
+            let fills: Vec<_> = (0..4).map(|_| s.spawn(|| d.cli_volume(&id))).collect();
+            fills
+                .into_iter()
+                .map(|f| f.join().unwrap().unwrap())
+                .collect()
+        });
+        assert!(volumes.windows(2).all(|w| w[0] == w[1]), "{volumes:?}");
+        let version = d.output(&[
+            "run",
+            "--rm",
+            "--entrypoint",
+            "/cli/docker",
+            "--volume",
+            &format!("{}:/cli:ro", volumes[0]),
+            &d.dind_image,
+            "--version",
+        ]);
+        docker(&["volume", "rm", &volumes[0]]);
+        assert!(version.unwrap().starts_with("Docker version"));
+    }
 }

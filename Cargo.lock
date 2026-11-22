@@ -1881,6 +1881,9 @@ dependencies = [
 [[package]]
 name = "kiln-executor"
 version = "0.0.0"
+dependencies = [
+ "libc",
+]
 
 [[package]]
 name = "kiln-forge"
