@@ -12,5 +12,13 @@ sqlx.workspace = true
 tokio.workspace = true
 uuid.workspace = true
 
+[features]
+# The test helpers in testing.rs (a throwaway database per test), for this
+# crate's and kiln-server's tests. Not in release builds.
+testing = []
+
+[dev-dependencies]
+kiln-store = { workspace = true, features = ["testing"] }
+
 [lints]
 workspace = true

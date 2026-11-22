@@ -14,6 +14,7 @@ use uuid::Uuid;
 pub mod forges;
 pub mod runners;
 pub mod runs;
+#[cfg(feature = "testing")]
 pub mod testing;
 
 pub use forges::{ClaimedDelivery, Delivery, DeliveryStatus, NewDelivery, NewStatus, StoredStatus};

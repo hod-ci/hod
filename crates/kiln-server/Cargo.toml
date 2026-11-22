@@ -27,7 +27,7 @@ kiln-forge.workspace = true
 kiln-store.workspace = true
 object_store.workspace = true
 # For the test helpers in testing.rs (deliver).
-reqwest = { workspace = true, features = ["json"] }
+reqwest = { workspace = true, features = ["json"], optional = true }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -43,7 +43,13 @@ utoipa.workspace = true
 utoipa-axum.workspace = true
 uuid.workspace = true
 
+[features]
+# The test helpers in testing.rs, for this crate's and the kiln CLI's tests.
+# Not in release builds.
+testing = ["dep:reqwest", "kiln-store/testing"]
+
 [dev-dependencies]
+kiln-server = { workspace = true, features = ["testing"] }
 connectrpc = { workspace = true, features = ["client"] }
 kiln-proto = { workspace = true, features = ["client"] }
 sqlx.workspace = true

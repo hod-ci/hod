@@ -34,7 +34,7 @@ tokio-util.workspace = true
 
 [dev-dependencies]
 insta.workspace = true
-kiln-server.workspace = true
+kiln-server = { workspace = true, features = ["testing"] }
 reqwest = { workspace = true, features = ["json"] }
 serde_json.workspace = true
 

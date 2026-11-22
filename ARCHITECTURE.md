@@ -238,15 +238,14 @@ crates/
   kiln-cel/            # CEL: cel-go checker in wasmtime, cel-rust evaluation, proto → CEL values
   kiln-pipeline/       # YAML → IR compiler, expression checks, evaluation, `kiln plan`
   kiln-executor/       # where steps run: docker, host (k8s, microvm later)
-  kiln-logs/           # log hub, segment storage
-  kiln-cache/
-  kiln-forge/          # forgejo, github, gitlab, bitbucket
-  kiln-ai/
+  kiln-forge/          # forges: Forgejo (GitHub, GitLab, Bitbucket later)
 celcheck/              # Go: cel-go's checker, compiled to celcheck.wasm (ADR-0002)
 proto/                 # kiln/v1 IR, event and runner protocol (buf.yaml, buf.gen.yaml at repo root)
 api/openapi.json       # the REST API's contract, generated (`just openapi`)
+.sqlx/                 # sqlx's offline query cache, committed (`just sqlx-prepare`)
+.kiln/pipeline.yaml    # Kiln's own pipeline
+dev/                   # the dev Forgejo (`dev/forgejo.sh`)
 tools/                 # go.mod pinning buf (run through `go tool`); `just tools` installs the pinned protoc plugins into tools/rust/
-web/                   # UI
 docs/
   design/              # living design docs, one per area
   adr/                 # numbered decision records (mutable during MVP)
