@@ -505,3 +505,58 @@ async fn two_runners_racing_on_one_key_leave_one_entry() {
     let three = wait_for(&s, &three, limit, ended).await;
     assert_eq!(first_step(&s, &three, "make").await, Some(Cached));
 }
+
+const DEPS: &str = r#"version: 0
+on: [push]
+jobs:
+  deps:
+    image: alpine:3.22
+    cache:
+      - paths: [/opt/deps]
+        key_files: [lock.txt]
+    steps:
+      - run: |
+          echo "found: $(cat /opt/deps/f 2>/dev/null)"
+          mkdir -p /opt/deps && echo "from $KILN_REF" > /opt/deps/f
+"#;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_branch_run_restores_the_default_branchs_dependency_cache() {
+    let Some((s, repo)) = setup("e2e-deps", DEPS).await else {
+        return;
+    };
+    repo.commit(&[("lock.txt", "v1\n")]);
+    repo.git(&["branch", "feature"]);
+    let _r = Runner::start(&s, "deps");
+    let limit = Duration::from_secs(120);
+    let log = |run: Run| {
+        let s = &s;
+        async move {
+            let name = format!("{}#{}", run.project, run.number);
+            text(&kiln(s, &["logs", &name, "--job", "deps"]).await)
+        }
+    };
+
+    let main = trigger(&s, &repo).await;
+    let main = wait_for(&s, &main, limit, ended).await;
+    assert_eq!(main.result, Some(RunResult::Success));
+    let first = log(main).await;
+    assert!(first.contains("nothing to restore yet"), "{first}");
+    assert!(first.contains("saved ("), "{first}");
+
+    let sha = repo.git(&["rev-parse", "HEAD"]);
+    let r = reqwest::Client::new()
+        .post(format!("{}/api/v1/orgs/acme/runs", s.url))
+        .bearer_auth(TEST_TOKEN)
+        .json(&serde_json::json!({"repo_url": repo.url(), "sha": sha, "ref": "feature"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 201);
+    let branch: Run = r.json().await.unwrap();
+    let branch = wait_for(&s, &branch, limit, ended).await;
+    assert_eq!(branch.result, Some(RunResult::Success));
+    let second = log(branch).await;
+    assert!(second.contains("found: from refs/heads/trunk"), "{second}");
+    assert!(second.contains(": restored ("), "{second}");
+}

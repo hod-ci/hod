@@ -279,6 +279,25 @@ impl Supervisor {
                 self.requests.push("cache_put".into());
                 store(&c.dir, self.storage.join("cache").join(&c.key))
             }
+            storage_request::Request::DepsGet(d) => {
+                self.requests.push("deps_get".into());
+                let dir = self.storage.join("deps").join(&d.family);
+                if dir.is_dir() {
+                    storage_reply::Result::DepsHit(Box::new(pipe::DepsHit {
+                        dir: dir.to_string_lossy().into_owned(),
+                        exact: false,
+                        ..Default::default()
+                    }))
+                } else {
+                    storage_reply::Result::Ok(true)
+                }
+            }
+            storage_request::Request::DepsPut(d) => {
+                self.requests.push("deps_put".into());
+                let to = self.storage.join("deps").join(&d.family);
+                let _ = fs::remove_dir_all(&to);
+                store(&d.dir, to)
+            }
         }
     }
 

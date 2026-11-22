@@ -59,8 +59,19 @@ pub mod storage_reply {
         Dir(::buffa::alloc::string::String),
         Ok(bool),
         Error(::buffa::alloc::string::String),
+        DepsHit(::buffa::alloc::boxed::Box<super::super::super::DepsHit>),
     }
     impl ::buffa::Oneof for Result {}
+    impl From<super::super::super::DepsHit> for Result {
+        fn from(v: super::super::super::DepsHit) -> Self {
+            Self::DepsHit(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::DepsHit> for ::core::option::Option<Result> {
+        fn from(v: super::super::super::DepsHit) -> Self {
+            Self::Some(Result::from(v))
+        }
+    }
     impl ::serde::Serialize for Result {
         fn serialize<S: ::serde::Serializer>(
             &self,
@@ -77,6 +88,9 @@ pub mod storage_reply {
                 }
                 Self::Error(v) => {
                     map.serialize_entry("error", v)?;
+                }
+                Self::DepsHit(v) => {
+                    map.serialize_entry("depsHit", &**v)?;
                 }
             }
             map.end()
@@ -159,6 +173,8 @@ pub mod storage_request {
         PutOutputs(::buffa::alloc::boxed::Box<super::super::super::PutOutputs>),
         CacheGet(::buffa::alloc::boxed::Box<super::super::super::CacheGet>),
         CachePut(::buffa::alloc::boxed::Box<super::super::super::CachePut>),
+        DepsGet(::buffa::alloc::boxed::Box<super::super::super::DepsGet>),
+        DepsPut(::buffa::alloc::boxed::Box<super::super::super::DepsPut>),
     }
     impl ::buffa::Oneof for Request {}
     impl From<super::super::super::GetOutputs> for Request {
@@ -201,6 +217,26 @@ pub mod storage_request {
             Self::Some(Request::from(v))
         }
     }
+    impl From<super::super::super::DepsGet> for Request {
+        fn from(v: super::super::super::DepsGet) -> Self {
+            Self::DepsGet(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::DepsGet> for ::core::option::Option<Request> {
+        fn from(v: super::super::super::DepsGet) -> Self {
+            Self::Some(Request::from(v))
+        }
+    }
+    impl From<super::super::super::DepsPut> for Request {
+        fn from(v: super::super::super::DepsPut) -> Self {
+            Self::DepsPut(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::DepsPut> for ::core::option::Option<Request> {
+        fn from(v: super::super::super::DepsPut) -> Self {
+            Self::Some(Request::from(v))
+        }
+    }
     impl ::serde::Serialize for Request {
         fn serialize<S: ::serde::Serializer>(
             &self,
@@ -220,6 +256,12 @@ pub mod storage_request {
                 }
                 Self::CachePut(v) => {
                     map.serialize_entry("cachePut", &**v)?;
+                }
+                Self::DepsGet(v) => {
+                    map.serialize_entry("depsGet", &**v)?;
+                }
+                Self::DepsPut(v) => {
+                    map.serialize_entry("depsPut", &**v)?;
                 }
             }
             map.end()

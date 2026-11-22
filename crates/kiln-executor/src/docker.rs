@@ -7,6 +7,7 @@
 //! through the daemon sees the same paths and `127.0.0.1` as the job.
 
 use std::ffi::OsStr;
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
@@ -602,6 +603,54 @@ impl JobEnv for Container {
         }
         cmd.args([&self.name, "sh", "-c", WRAPPER, "kiln-step", &step.script]);
         stream(cmd, log)
+    }
+
+    fn can_copy(&self) -> bool {
+        true
+    }
+
+    fn copy_in(&mut self, from: &Path, to: &str) -> Result<(), Error> {
+        self.docker
+            .output(&["exec", "--user", "0", &self.name, "mkdir", "-p", to])?;
+        // `src/.` copies a directory's contents into `to`; a file replaces it.
+        let src = if from.is_dir() {
+            format!("{}/.", from.display())
+        } else {
+            from.display().to_string()
+        };
+        self.docker
+            .output(&["cp", "--quiet", &src, &format!("{}:{to}", self.name)])?;
+        // docker cp leaves files to root; steps may run as the image's user.
+        let user =
+            self.docker
+                .output(&["exec", &self.name, "sh", "-c", "echo $(id -u):$(id -g)"])?;
+        let user = user.trim();
+        if !user.is_empty() && user != "0:0" {
+            self.docker
+                .output(&["exec", "--user", "0", &self.name, "chown", "-R", user, to])?;
+        }
+        Ok(())
+    }
+
+    fn copy_out(&mut self, from: &str, to: &Path) -> Result<bool, Error> {
+        if self
+            .docker
+            .output(&["exec", &self.name, "test", "-e", from])
+            .is_err()
+        {
+            return Ok(false);
+        }
+        if let Some(parent) = to.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| Error(format!("{}: {e}", parent.display())))?;
+        }
+        self.docker.output(&[
+            "cp",
+            "--quiet",
+            &format!("{}:{from}", self.name),
+            &to.display().to_string(),
+        ])?;
+        Ok(true)
     }
 
     fn finish(&mut self) {

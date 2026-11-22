@@ -107,6 +107,15 @@ Correctness rests on the inputs being complete: a step that reads a file it does
 
 Locally, entries are stored in `~/.cache/kiln/steps/<key>/` (`$KILN_CACHE_DIR` overrides), and an entry becomes visible atomically, by renaming it into place. On a runner, the same keys index the server's cache, in the scopes the server picks from the run ([runner-protocol.md](runner-protocol.md), section 8): a hit is downloaded, checked against its SHA-256 and unpacked; a miss runs the step and uploads its outputs. A job without cache scopes (a tag run) runs every step and stores nothing, as `--no-cache` does.
 
+**Dependency caches** (job-level `cache:`, [pipeline-format.md](pipeline-format.md), section 7) restore folders instead of skipping steps:
+
+- When the job's environment has started, its paths are expanded there with one `printf` in the job's shell and env, so `$HOME` and the image's variables (`CARGO_HOME`, `GOPATH`) mean what they mean to the steps. A path in the workspace is copied on this machine; any other is copied into and out of the container with `docker cp`, then handed to the container's user. On the host executor only workspace paths are cached.
+- The entry's family is a hash of what the steps run on, the job's name, the preset and the expanded paths; its key adds the contents of the `key_files`.
+- Just before the first step that runs, the entry for the key is restored, or else the newest entry of the family. A job whose steps all hit the step cache restores nothing.
+- After the job succeeds, unless it restored its own key, the paths are saved as a new entry (`p0`, `p1`, … per path). A failed or cancelled job saves nothing.
+- Every problem is a log line, never a failure: the job only gets slower.
+- Locally they are kept in `~/.cache/kiln/deps/<family>/<key>/`, only the newest of a family; on a runner they are server cache entries of kind `dependency`.
+
 ## 7. Logs and run state
 
 Each run gets a directory, `~/.cache/kiln/runs/<id>/`, with `logs/<job>/NN.log` per step (`00-setup.log` for image pulls) and `outputs/<job>/`. `kiln run` keeps the 20 newest run directories.
@@ -135,5 +144,4 @@ On a runner, each job runs in its own process, `kiln runner job`:
 - `checkout: false`, services, timeouts, retries and `post:` steps.
 - Resource limits on containers.
 - Images for `docker: true` jobs kept between runs: each job's daemon pulls what it uses.
-- Dependency caches kept between runs (Cargo registry, Go module cache): steps without a step-cache hit download their dependencies every run. Kiln's own pipeline spends most of `protos`, `lint` and `build` on this.
 - Secrets.

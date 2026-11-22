@@ -35,8 +35,11 @@ pub mod __buffa {
         reg.register_json_any(super::__SUPERVISOR_MESSAGE_JSON_ANY);
         reg.register_json_any(super::__JOB_START_JSON_ANY);
         reg.register_json_any(super::__STORAGE_REPLY_JSON_ANY);
+        reg.register_json_any(super::__DEPS_HIT_JSON_ANY);
         reg.register_json_any(super::__JOB_MESSAGE_JSON_ANY);
         reg.register_json_any(super::__STORAGE_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__DEPS_GET_JSON_ANY);
+        reg.register_json_any(super::__DEPS_PUT_JSON_ANY);
         reg.register_json_any(super::__GET_OUTPUTS_JSON_ANY);
         reg.register_json_any(super::__PUT_OUTPUTS_JSON_ANY);
         reg.register_json_any(super::__CACHE_GET_JSON_ANY);
@@ -57,6 +60,10 @@ pub use self::__buffa::view::StorageReplyView;
 #[doc(inline)]
 pub use self::__buffa::view::StorageReplyOwnedView;
 #[doc(inline)]
+pub use self::__buffa::view::DepsHitView;
+#[doc(inline)]
+pub use self::__buffa::view::DepsHitOwnedView;
+#[doc(inline)]
 pub use self::__buffa::view::JobMessageView;
 #[doc(inline)]
 pub use self::__buffa::view::JobMessageOwnedView;
@@ -64,6 +71,14 @@ pub use self::__buffa::view::JobMessageOwnedView;
 pub use self::__buffa::view::StorageRequestView;
 #[doc(inline)]
 pub use self::__buffa::view::StorageRequestOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::DepsGetView;
+#[doc(inline)]
+pub use self::__buffa::view::DepsGetOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::DepsPutView;
+#[doc(inline)]
+pub use self::__buffa::view::DepsPutOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::GetOutputsView;
 #[doc(inline)]

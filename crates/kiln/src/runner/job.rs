@@ -159,6 +159,7 @@ impl Storage for PipeStorage {
                 job: job.into(),
                 ..Default::default()
             }))
+            .map(|r| r.map(|(dir, _)| dir))
     }
 
     fn put_outputs(&self, job: &str, staged: &Path) -> std::result::Result<(), String> {
@@ -177,6 +178,31 @@ impl Storage for PipeStorage {
                 key: key.into(),
                 ..Default::default()
             }))
+            .map(|r| r.map(|(dir, _)| dir))
+    }
+
+    fn deps_get(
+        &self,
+        family: &str,
+        key: &str,
+    ) -> std::result::Result<Option<(PathBuf, bool)>, String> {
+        self.0
+            .request(storage_request::Request::from(pipe::DepsGet {
+                family: family.into(),
+                key: key.into(),
+                ..Default::default()
+            }))
+    }
+
+    fn deps_put(&self, family: &str, key: &str, staged: &Path) -> std::result::Result<(), String> {
+        self.0
+            .request(storage_request::Request::from(pipe::DepsPut {
+                family: family.into(),
+                key: key.into(),
+                dir: staged.to_string_lossy().into_owned(),
+                ..Default::default()
+            }))
+            .map(drop)
     }
 
     fn cache_put(&self, key: &str, staged: &Path) -> std::result::Result<(), String> {

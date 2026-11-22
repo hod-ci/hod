@@ -95,8 +95,9 @@ struct Task {
     abandoned: bool,
 }
 
-/// What a storage request asked for, answered.
-type Reply = Result<Option<PathBuf>, String>;
+/// What a storage request asked for, answered: a directory (and, for a
+/// dependency cache, whether it is the key asked for), or nothing.
+type Reply = Result<Option<(PathBuf, bool)>, String>;
 
 impl Task {
     async fn run(&mut self) {
@@ -421,6 +422,7 @@ impl StorageCtx {
         r: pipe::StorageRequest,
     ) -> (pipe::SupervisorMessage, Option<ir::Blob>) {
         let id = r.id;
+        let dependency = matches!(r.request, Some(storage_request::Request::DepsGet(_)));
         let mut output = None;
         let result: Reply = match r.request {
             Some(storage_request::Request::GetOutputs(g)) => self.get_outputs(&g.job, id).await,
@@ -435,17 +437,31 @@ impl StorageCtx {
                     None
                 })
             }
-            Some(storage_request::Request::CacheGet(g)) => self.cache_get(&g.key, id).await,
+            Some(storage_request::Request::CacheGet(g)) => self.lookup(&g.key, "", id).await,
             Some(storage_request::Request::CachePut(p)) => {
                 let staged = Path::new(&p.dir);
-                let done = self.cache_put(&p.key, staged, id).await;
+                let done = self.cache_put(&p.key, "", staged, id).await;
+                let _ = tokio::fs::remove_dir_all(staged).await;
+                done.map(|()| None)
+            }
+            Some(storage_request::Request::DepsGet(g)) => self.lookup(&g.key, &g.family, id).await,
+            Some(storage_request::Request::DepsPut(p)) => {
+                let staged = Path::new(&p.dir);
+                let done = self.cache_put(&p.key, &p.family, staged, id).await;
                 let _ = tokio::fs::remove_dir_all(staged).await;
                 done.map(|()| None)
             }
             None => Err("empty storage request".into()),
         };
         let result = match result {
-            Ok(Some(dir)) => storage_reply::Result::Dir(dir.to_string_lossy().into_owned()),
+            Ok(Some((dir, exact))) if dependency => {
+                storage_reply::Result::DepsHit(Box::new(pipe::DepsHit {
+                    dir: dir.to_string_lossy().into_owned(),
+                    exact,
+                    ..Default::default()
+                }))
+            }
+            Ok(Some((dir, _))) => storage_reply::Result::Dir(dir.to_string_lossy().into_owned()),
             Ok(None) => storage_reply::Result::Ok(true),
             Err(e) => storage_reply::Result::Error(e),
         };
@@ -474,11 +490,12 @@ impl StorageCtx {
             let _ = tokio::fs::remove_file(&file).await;
             got.map_err(|e| format!("the outputs of {job}: {e}"))?;
         }
-        Ok(Some(dir))
+        Ok(Some((dir, true)))
     }
 
-    /// Looks a step's cache key up on the server, and unpacks a hit.
-    async fn cache_get(&self, key: &str, id: u64) -> Reply {
+    /// Looks a cache key up on the server, and unpacks a hit: a step's, or
+    /// with a `family`, a dependency cache's.
+    async fn lookup(&self, key: &str, family: &str, id: u64) -> Reply {
         if self.a.cache.is_unset() {
             return Ok(None);
         }
@@ -489,7 +506,8 @@ impl StorageCtx {
                 job_id: self.a.job_id.clone(),
                 lease_id: self.a.lease_id.clone(),
                 key: key.into(),
-                kind: ir::CacheKind::CACHE_KIND_STEP.into(),
+                kind: kind(family).into(),
+                family: family.into(),
                 ..Default::default()
             })
             .await
@@ -503,11 +521,18 @@ impl StorageCtx {
         let got = self.fetch(entry, &file, &dir).await;
         let _ = tokio::fs::remove_file(&file).await;
         got.map_err(|e| format!("the cache entry from {}: {e}", hit.scope))?;
-        Ok(Some(dir))
+        Ok(Some((dir, hit.exact || family.is_empty())))
     }
 
-    /// Stores a step's staged outputs under its cache key.
-    async fn cache_put(&self, key: &str, staged: &Path, id: u64) -> Result<(), String> {
+    /// Stores a staged cache entry under its key: a step's, or with a
+    /// `family`, a dependency cache's.
+    async fn cache_put(
+        &self,
+        key: &str,
+        family: &str,
+        staged: &Path,
+        id: u64,
+    ) -> Result<(), String> {
         if self.a.cache.is_unset() {
             return Ok(());
         }
@@ -521,7 +546,8 @@ impl StorageCtx {
                 lease_id: self.a.lease_id.clone(),
                 key: key.into(),
                 blob: MessageField::some(blob),
-                kind: ir::CacheKind::CACHE_KIND_STEP.into(),
+                kind: kind(family).into(),
+                family: family.into(),
                 ..Default::default()
             })
             .await
@@ -604,6 +630,15 @@ impl Group {
                 libc::kill(-pgid, signal);
             }
         }
+    }
+}
+
+/// A step cache entry has no family; a dependency cache entry has one.
+fn kind(family: &str) -> ir::CacheKind {
+    if family.is_empty() {
+        ir::CacheKind::CACHE_KIND_STEP
+    } else {
+        ir::CacheKind::CACHE_KIND_DEPENDENCY
     }
 }
 

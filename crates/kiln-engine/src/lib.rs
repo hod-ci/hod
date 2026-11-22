@@ -21,6 +21,7 @@ use kiln_executor::{Docker, Executor, Host, JobSpec, StepSpec, WORKSPACE};
 use kiln_pipeline::{Context, Decision, Pipeline, Skip, Tri, VarValues, ir};
 use sha2::{Digest, Sha256};
 
+mod deps;
 mod files;
 mod storage;
 
@@ -270,6 +271,7 @@ struct JobWork {
     docker: bool,
     env: Vec<(String, String)>,
     steps: Vec<StepWork>,
+    caches: Vec<ir::DependencyCache>,
 }
 
 struct StepWork {
@@ -683,6 +685,7 @@ fn prepare(
         docker: job.docker,
         env,
         steps,
+        caches: job.dependency_caches.clone(),
     })
 }
 
@@ -799,15 +802,30 @@ fn execute(work: &JobWork, ctx: &RunCtx, log: Log<'_>) -> Result<Executed, Strin
         docker: work.docker,
     };
     let mut setup_log = fs::File::create(logs.join("00-setup.log")).ok();
+    let mut setup = |line: &str| {
+        if let Some(f) = setup_log.as_mut() {
+            let _ = writeln!(f, "{line}");
+        }
+        log(None, line);
+    };
     let mut env = work
         .executor
-        .start(&spec, &mut |line| {
-            if let Some(f) = setup_log.as_mut() {
-                let _ = writeln!(f, "{line}");
-            }
-            log(None, line);
-        })
+        .start(&spec, &mut setup)
         .map_err(|e| e.to_string())?;
+    let mut deps = if ctx.opts.use_cache {
+        let identity = env.identity().to_string();
+        deps::DepCaches::prepare(
+            &work.caches,
+            job,
+            &identity,
+            &work.env,
+            env.as_mut(),
+            &workspace,
+            &mut setup,
+        )
+    } else {
+        deps::DepCaches::default()
+    };
 
     let mut reports = Vec::new();
     let mut failed: Option<(String, ReasonCode)> = None;
@@ -834,6 +852,7 @@ fn execute(work: &JobWork, ctx: &RunCtx, log: Log<'_>) -> Result<Executed, Strin
                 &workspace,
                 &logs,
                 &upstream,
+                &mut deps,
                 ctx,
                 log,
             )
@@ -861,9 +880,19 @@ fn execute(work: &JobWork, ctx: &RunCtx, log: Log<'_>) -> Result<Executed, Strin
             duration,
         });
     }
+    let cancelled = reports.iter().any(|s| s.outcome == StepOutcome::Cancelled);
+    if failed.is_none() && !cancelled {
+        deps.save(
+            ctx.storage.as_ref(),
+            env.as_mut(),
+            &workspace,
+            &ctx.dir.join("stage"),
+            &mut setup,
+        );
+    }
     env.finish();
 
-    if reports.iter().any(|s| s.outcome == StepOutcome::Cancelled) {
+    if cancelled {
         return Ok((
             Some(ReasonCode::Cancelled),
             "the run was cancelled".into(),
@@ -940,6 +969,7 @@ fn run_step(
     workspace: &Path,
     logs: &Path,
     upstream: &[u8],
+    deps: &mut deps::DepCaches,
     ctx: &RunCtx,
     log: Log<'_>,
 ) -> StepOutcome {
@@ -976,6 +1006,10 @@ fn run_step(
         }
     }
 
+    // Dependency caches only matter to a step that runs.
+    deps.restore(ctx.storage.as_ref(), env, workspace, &mut |line| {
+        log(Some(index), line)
+    });
     let mut file = fs::File::create(logs.join(format!("{index:02}.log"))).ok();
     let spec = StepSpec {
         script: step.script.clone(),

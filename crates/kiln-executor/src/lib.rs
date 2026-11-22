@@ -92,6 +92,28 @@ pub trait JobEnv: Send {
 
     /// Tears the environment down. Called once, also after failures.
     fn finish(&mut self);
+
+    /// Whether [`JobEnv::copy_in`] and [`JobEnv::copy_out`] work: paths
+    /// outside the workspace can then be restored and saved (dependency
+    /// caches). Not on the host, which keeps its own caches.
+    fn can_copy(&self) -> bool {
+        false
+    }
+
+    /// Copies `from` (a directory or file here) to `to`, an absolute path in
+    /// the environment, owned by the user steps run as. What is already at
+    /// `to` is merged with, not removed.
+    fn copy_in(&mut self, from: &Path, to: &str) -> Result<(), Error> {
+        let _ = (from, to);
+        Err(Error("this executor can't copy files in".into()))
+    }
+
+    /// Copies `from`, an absolute path in the environment, to `to` here,
+    /// which must not exist yet. Returns `false` if `from` doesn't exist.
+    fn copy_out(&mut self, from: &str, to: &Path) -> Result<bool, Error> {
+        let _ = (from, to);
+        Err(Error("this executor can't copy files out".into()))
+    }
 }
 
 /// The shell wrapper: `$1` is the script. stderr is merged into stdout so

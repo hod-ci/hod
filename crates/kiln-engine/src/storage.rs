@@ -29,11 +29,23 @@ pub trait Storage: Send + Sync {
     /// already stored, the stored entry wins. The storage may move `staged`
     /// away.
     fn cache_put(&self, key: &str, staged: &Path) -> Result<(), String>;
+
+    /// A dependency cache entry: the one stored under `key`, else the
+    /// newest of `family`. Returns its directory (one subdirectory or file
+    /// per path, `p0`, `p1`, …) and whether it is `key`'s.
+    fn deps_get(&self, family: &str, key: &str) -> Result<Option<(PathBuf, bool)>, String>;
+
+    /// Stores a dependency cache entry from `staged` under `key`, in
+    /// `family`. When the key is already stored, the stored entry wins. The
+    /// storage may move `staged` away.
+    fn deps_put(&self, family: &str, key: &str, staged: &Path) -> Result<(), String>;
 }
 
 /// Storage on this machine (docs/design/execution.md): a run's outputs in
 /// `<run dir>/outputs/<job>/`, step-cache entries in
-/// `<state dir>/steps/<key>/outputs/`, marked complete by a `done` file.
+/// `<state dir>/steps/<key>/outputs/`, and dependency caches in
+/// `<state dir>/deps/<family>/<key>/entry/`, only the newest of a family
+/// kept. Entries are marked complete by a `done` file.
 #[derive(Debug, Clone)]
 pub struct LocalStorage {
     state_dir: PathBuf,
@@ -77,29 +89,65 @@ impl Storage for LocalStorage {
     }
 
     fn cache_put(&self, key: &str, staged: &Path) -> Result<(), String> {
-        let entry = self.entry(key);
-        if entry.join("done").exists() {
-            return Ok(());
-        }
-        // Build the entry beside its final place, then rename it in, so it
-        // becomes visible atomically.
-        let tmp = entry.with_extension(format!(
-            "tmp-{}-{:?}",
-            std::process::id(),
-            thread::current().id()
-        ));
-        let _ = fs::remove_dir_all(&tmp);
-        let built = (|| -> Result<(), String> {
-            fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
-            move_dir(staged, &tmp.join("outputs"))?;
-            fs::write(tmp.join("done"), "").map_err(|e| e.to_string())?;
-            fs::rename(&tmp, &entry).map_err(|e| e.to_string())
-        })();
-        if built.is_err() {
-            let _ = fs::remove_dir_all(&tmp);
-        }
-        built
+        put_entry(&self.entry(key), "outputs", staged)
     }
+
+    fn deps_get(&self, family: &str, key: &str) -> Result<Option<(PathBuf, bool)>, String> {
+        let dir = self.state_dir.join("deps").join(family);
+        let exact = dir.join(key);
+        if exact.join("done").exists() {
+            return Ok(Some((exact.join("entry"), true)));
+        }
+        let Ok(found) = fs::read_dir(&dir) else {
+            return Ok(None);
+        };
+        let newest = found
+            .flatten()
+            .filter_map(|e| {
+                let t = e.path().join("done").metadata().ok()?.modified().ok()?;
+                Some((t, e.path()))
+            })
+            .max();
+        Ok(newest.map(|(_, p)| (p.join("entry"), false)))
+    }
+
+    fn deps_put(&self, family: &str, key: &str, staged: &Path) -> Result<(), String> {
+        let dir = self.state_dir.join("deps").join(family);
+        put_entry(&dir.join(key), "entry", staged)?;
+        // Only the newest entry of a family is ever restored.
+        for e in fs::read_dir(&dir).map_err(|e| e.to_string())?.flatten() {
+            let name = e.file_name();
+            if name != key && !name.to_string_lossy().contains(".tmp-") {
+                let _ = fs::remove_dir_all(e.path());
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Puts `staged` at `<entry>/<name>` and marks it done, unless the entry is
+/// already done. The entry is built beside its final place and renamed in,
+/// so it becomes visible atomically.
+fn put_entry(entry: &Path, name: &str, staged: &Path) -> Result<(), String> {
+    if entry.join("done").exists() {
+        return Ok(());
+    }
+    let tmp = entry.with_extension(format!(
+        "tmp-{}-{:?}",
+        std::process::id(),
+        thread::current().id()
+    ));
+    let _ = fs::remove_dir_all(&tmp);
+    let built = (|| -> Result<(), String> {
+        fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
+        move_dir(staged, &tmp.join(name))?;
+        fs::write(tmp.join("done"), "").map_err(|e| e.to_string())?;
+        fs::rename(&tmp, entry).map_err(|e| e.to_string())
+    })();
+    if built.is_err() {
+        let _ = fs::remove_dir_all(&tmp);
+    }
+    built
 }
 
 /// Moves a directory, copying it when a rename isn't possible (another

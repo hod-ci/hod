@@ -54,7 +54,17 @@ message StorageReply {
     bool ok = 3;
     // The request failed.
     string error = 4;
+    // A dependency cache entry (DepsGet).
+    DepsHit deps_hit = 5;
   }
+}
+
+// DepsHit is a dependency cache entry found.
+message DepsHit {
+  // Directory with one entry per path: p0, p1, …
+  string dir = 1;
+  // It is the key asked for, not an older entry of its family.
+  bool exact = 2;
 }
 
 // JobMessage is what the job process writes to its stdout.
@@ -85,7 +95,30 @@ message StorageRequest {
     CacheGet cache_get = 4;
     // Store a step cache entry. Reply: `ok`.
     CachePut cache_put = 5;
+    // A dependency cache entry. Reply: `deps_hit`, or `ok` on a miss.
+    DepsGet deps_get = 6;
+    // Store a dependency cache entry. Reply: `ok`.
+    DepsPut deps_put = 7;
   }
+}
+
+// DepsGet looks up a dependency cache entry: its key, else the newest of its
+// family.
+message DepsGet {
+  // Family (hex SHA-256).
+  string family = 1;
+  // Key (hex SHA-256).
+  string key = 2;
+}
+
+// DepsPut stores a dependency cache entry.
+message DepsPut {
+  // Family.
+  string family = 1;
+  // Key.
+  string key = 2;
+  // Directory with one entry per path: p0, p1, … The supervisor may move it.
+  string dir = 3;
 }
 
 // GetOutputs asks for a job's outputs.

@@ -211,3 +211,137 @@ jobs:
     assert_eq!(lines(&logs, "plain"), ["no docker"]);
     assert_eq!(leftovers(), Vec::<String>::new());
 }
+
+/// Runs `pipeline` in Docker with `src` files and a state directory kept
+/// between calls, as `kiln run` does on one machine.
+struct Kept {
+    dir: std::path::PathBuf,
+}
+
+impl Kept {
+    fn new(name: &str) -> Option<Kept> {
+        if !Docker::available_for_tests() {
+            return None;
+        }
+        let dir = std::env::temp_dir().join(format!("kiln-docker-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("src")).unwrap();
+        Some(Kept { dir })
+    }
+
+    fn write(&self, file: &str, text: &str) {
+        fs::write(self.dir.join("src").join(file), text).unwrap();
+    }
+
+    fn run(&self, pipeline: &str, use_cache: bool) -> (RunReport, Vec<String>) {
+        let mut checker = kiln_cel::Checker::new(kiln_proto::DESCRIPTOR_SET).unwrap();
+        let p = kiln_pipeline::compile("p.yaml", pipeline, &mut checker)
+            .unwrap_or_else(|d| panic!("{d}"));
+        let mut opts = Options::new(
+            Source::from_dir(&self.dir.join("src")).unwrap(),
+            self.dir.join("state"),
+        );
+        opts.use_cache = use_cache;
+        let reporter = Arc::new(Collect::default());
+        let ev = ir::Event {
+            r#type: "push".into(),
+            branch: "main".into(),
+            ..Default::default()
+        };
+        let report = run(&p, &ev, &opts, reporter.clone()).unwrap();
+        let logs = lines(&reporter.0.lock().unwrap(), "deps");
+        (report, logs)
+    }
+}
+
+impl Drop for Kept {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+
+#[test]
+fn dependency_caches_restore_folders_inside_and_outside_the_workspace() {
+    let Some(k) = Kept::new("deps") else { return };
+    let pipeline = format!(
+        r#"
+version: 0
+on: [push]
+jobs:
+  deps:
+    image: {IMAGE}
+    env:
+      XC: /opt/xc
+    cache:
+      - paths: ['${{XC:-$HOME/.x}}', vendor]
+        key_files: [lock.txt]
+    steps:
+      - run: |
+          echo "home: $(cat /opt/xc/f 2>/dev/null | tr '\n' ' ')"
+          echo "vendor: $(cat vendor/f 2>/dev/null)"
+          mkdir -p /opt/xc vendor
+          echo "run-$(cat lock.txt)" >> /opt/xc/f
+          echo w > vendor/f
+"#
+    );
+    let has = |logs: &[String], s: &str| logs.iter().any(|l| l.contains(s));
+    k.write("lock.txt", "v1");
+    let (r, logs) = k.run(&pipeline, true);
+    assert!(r.success(), "{r:#?}");
+    assert!(has(&logs, "nothing to restore yet"), "{logs:?}");
+    assert!(has(&logs, "home: ") && has(&logs, "vendor: "), "{logs:?}");
+    assert!(has(&logs, "saved ("), "{logs:?}");
+
+    // Same key: restored as is, nothing to save.
+    let (_, logs) = k.run(&pipeline, true);
+    assert!(has(&logs, "home: run-v1 "), "{logs:?}");
+    assert!(has(&logs, "vendor: w"), "{logs:?}");
+    assert!(has(&logs, ": restored ("), "{logs:?}");
+    assert!(!has(&logs, "saved ("), "{logs:?}");
+
+    // A new key starts from the older entry and saves a new one.
+    k.write("lock.txt", "v2");
+    let (_, logs) = k.run(&pipeline, true);
+    assert!(has(&logs, "restored an older entry"), "{logs:?}");
+    assert!(has(&logs, "home: run-v1 "), "{logs:?}");
+    assert!(has(&logs, "saved ("), "{logs:?}");
+    let (_, logs) = k.run(&pipeline, true);
+    assert!(has(&logs, "home: run-v1 run-v2 "), "{logs:?}");
+
+    // --no-cache: nothing restored or saved.
+    let (_, logs) = k.run(&pipeline, false);
+    assert!(has(&logs, "home: ") && !has(&logs, "home: run"), "{logs:?}");
+    assert!(!logs.iter().any(|l| l.starts_with("cache ")), "{logs:?}");
+}
+
+#[test]
+fn a_job_whose_steps_all_hit_the_step_cache_restores_nothing() {
+    let Some(k) = Kept::new("deps-cached") else {
+        return;
+    };
+    let pipeline = format!(
+        r#"
+version: 0
+on: [push]
+jobs:
+  deps:
+    image: {IMAGE}
+    cache:
+      - paths: [/opt/big]
+        key_files: [lock.txt]
+    steps:
+      - run: mkdir -p /opt/big && echo x > /opt/big/f && echo ran
+        cache:
+          inputs: [lock.txt]
+"#
+    );
+    k.write("lock.txt", "v1");
+    let (_, logs) = k.run(&pipeline, true);
+    assert!(logs.iter().any(|l| l.contains("saved (")), "{logs:?}");
+    let (r, logs) = k.run(&pipeline, true);
+    assert_eq!(r.job("deps").unwrap().steps[0].outcome, StepOutcome::Cached);
+    assert!(
+        !logs.iter().any(|l| l.starts_with("cache /opt/big")),
+        "{logs:?}"
+    );
+}

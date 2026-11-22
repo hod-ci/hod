@@ -26,6 +26,11 @@ pub mod storage_reply {
         Dir(&'a str),
         Ok(bool),
         Error(&'a str),
+        DepsHit(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::DepsHitView<'a>,
+            >,
+        ),
     }
 }
 pub mod job_message {
@@ -75,6 +80,16 @@ pub mod storage_request {
         CachePut(
             ::buffa::alloc::boxed::Box<
                 super::super::super::super::__buffa::view::CachePutView<'a>,
+            >,
+        ),
+        DepsGet(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::DepsGetView<'a>,
+            >,
+        ),
+        DepsPut(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::DepsPutView<'a>,
             >,
         ),
     }

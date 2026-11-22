@@ -448,6 +448,24 @@ impl Storage for Recorded {
         self.call("cache_put".into());
         copy_entry(staged, &self.root.join("cache").join(key)).map_err(|e| e.to_string())
     }
+
+    fn deps_get(&self, family: &str, key: &str) -> Result<Option<(PathBuf, bool)>, String> {
+        self.call("deps_get".into());
+        let dir = self.root.join("deps").join(family);
+        let exact = std::fs::read_to_string(dir.join("key")).is_ok_and(|k| k == key);
+        Ok(dir
+            .join("entry")
+            .is_dir()
+            .then(|| (dir.join("entry"), exact)))
+    }
+
+    fn deps_put(&self, family: &str, key: &str, staged: &Path) -> Result<(), String> {
+        self.call("deps_put".into());
+        let dir = self.root.join("deps").join(family);
+        let _ = std::fs::remove_dir_all(&dir);
+        copy_entry(staged, &dir.join("entry")).map_err(|e| e.to_string())?;
+        std::fs::write(dir.join("key"), key).map_err(|e| e.to_string())
+    }
 }
 
 #[test]
@@ -604,4 +622,36 @@ fn run_job_rejects_unknown_jobs_and_honours_cancel() {
     let report = run_job(req("a"), storage, Arc::new(Collect::default())).unwrap();
     assert_eq!(report.result, JobResult::Cancelled);
     assert!(report.steps.is_empty(), "a cancelled job starts nothing");
+}
+
+#[test]
+fn on_the_host_only_workspace_paths_are_cached() {
+    let f = Fixture::new("deps-host");
+    let pipeline = r#"
+version: 0
+on: [push]
+jobs:
+  deps:
+    cache:
+      - paths: [vendor, /tmp/kiln-never-cached]
+        key_files: [input.txt]
+    steps:
+      - run: cat vendor/f 2>/dev/null || echo empty; mkdir -p vendor && echo kept > vendor/f
+"#;
+    let (r, logs) = f.run(pipeline, |_| {});
+    assert!(r.success(), "{r:#?}");
+    let lines = logs.logs("deps");
+    assert!(lines.contains(&"empty".to_string()), "{lines:?}");
+    assert!(
+        lines.iter().any(|l| l.contains(
+            "/tmp/kiln-never-cached is outside the workspace; on this executor only workspace paths are cached"
+        )),
+        "{lines:?}"
+    );
+    let (_, logs) = f.run(pipeline, |_| {});
+    assert!(
+        logs.logs("deps").contains(&"kept".to_string()),
+        "{:?}",
+        logs.logs("deps")
+    );
 }

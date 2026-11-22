@@ -59,8 +59,9 @@ pub(crate) fn read_frame<M: Message>(r: &mut impl Read) -> io::Result<Option<M>>
         .map_err(|e| io::Error::other(format!("bad message: {e}")))
 }
 
-/// What a storage request returned: a directory, nothing, or an error.
-type Reply = Result<Option<PathBuf>, String>;
+/// What a storage request returned: a directory (and, for a dependency
+/// cache, whether it is the key asked for), nothing, or an error.
+pub(crate) type Reply = Result<Option<(PathBuf, bool)>, String>;
 
 /// The job process's end of the pipe: sends messages to the supervisor and
 /// waits for replies to storage requests. Shared by the engine's threads.
@@ -123,7 +124,10 @@ impl<W: Write + Send> Pipe<W> {
                 continue;
             };
             let result = match reply.result {
-                Some(storage_reply::Result::Dir(d)) => Ok(Some(PathBuf::from(d))),
+                Some(storage_reply::Result::Dir(d)) => Ok(Some((PathBuf::from(d), true))),
+                Some(storage_reply::Result::DepsHit(h)) => {
+                    Ok(Some((PathBuf::from(&h.dir), h.exact)))
+                }
                 Some(storage_reply::Result::Ok(_)) => Ok(None),
                 Some(storage_reply::Result::Error(e)) => Err(e),
                 None => Err("empty reply from the runner".into()),
