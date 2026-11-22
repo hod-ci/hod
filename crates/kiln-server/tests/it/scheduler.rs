@@ -152,7 +152,7 @@ async fn start(store: &Store, org: OrgId, run: Uuid, runner: Uuid, job: &str) ->
     scheduler::advance(&mut tx, run, &locked).await.unwrap();
     tx.commit().await.unwrap();
     store
-        .renew_lease(org, runner, id, lease.seq, TTL)
+        .renew_lease(org, Some(runner), id, lease.seq, TTL)
         .await
         .unwrap()
         .unwrap();
@@ -312,7 +312,7 @@ async fn cancelling_ends_unstarted_jobs_and_winds_down_running_ones() {
     let build = job_id(&store, org, run, "build").await;
     assert!(
         store
-            .renew_lease(org, r, build, lease, TTL)
+            .renew_lease(org, Some(r), build, lease, TTL)
             .await
             .unwrap()
             .unwrap()

@@ -27,7 +27,7 @@ use tokio::process::{ChildStdin, ChildStdout, Command};
 use tokio::sync::{mpsc, watch};
 
 use super::pipe::{check_len, encode_frame};
-use super::supervisor::Shared;
+use super::supervisor::{Client, Shared};
 use super::{archive, source};
 
 /// Events are sent at least this often while a job runs.
@@ -64,8 +64,21 @@ pub(crate) async fn run(
 ) {
     let job = a.job_id.clone();
     let dir = shared.work_dir.join(format!("{job}-{}", a.attempt));
+    // Old servers send no job token: use the runner's access token.
+    let client = if a.job_token.is_empty() {
+        shared.client()
+    } else {
+        match shared.job_client(&a.job_token) {
+            Ok(c) => Arc::new(c),
+            Err(e) => {
+                eprintln!("kiln runner: a client for job {job}: {e}; using the runner's");
+                shared.client()
+            }
+        }
+    };
     let mut t = Task {
         shared,
+        client,
         a,
         dir,
         events: Vec::new(),
@@ -81,6 +94,9 @@ pub(crate) async fn run(
 
 struct Task {
     shared: Arc<Shared>,
+    /// The server client for this job's RPCs, with its job token, so they
+    /// keep working when the runner's access token lapses (ADR-0013).
+    client: Arc<Client>,
     a: ir::JobAssignment,
     dir: PathBuf,
     /// Events not yet accepted by the server, in order.
@@ -234,6 +250,7 @@ impl Task {
         let mut storage = tokio::task::JoinSet::new();
         let ctx = Arc::new(StorageCtx {
             shared: self.shared.clone(),
+            client: self.client.clone(),
             a: self.a.clone(),
             dir: self.dir.clone(),
         });
@@ -307,7 +324,7 @@ impl Task {
         if self.events.is_empty() || self.abandoned {
             return;
         }
-        let client = self.shared.client();
+        let client = self.client.clone();
         let req = ir::PushJobEventsRequest {
             job_id: self.a.job_id.clone(),
             lease_id: self.a.lease_id.clone(),
@@ -372,7 +389,7 @@ impl Task {
         let deadline = tokio::time::Instant::now() + RETRY_FOR;
         let mut wait = Duration::from_millis(500);
         loop {
-            let client = self.shared.client();
+            let client = self.client.clone();
             match client
                 .complete_job_with_options(
                     req.clone(),
@@ -410,6 +427,8 @@ impl Task {
 /// What storage requests need from their job's task.
 struct StorageCtx {
     shared: Arc<Shared>,
+    /// The job's own server client (see [`Task`]).
+    client: Arc<Client>,
     a: ir::JobAssignment,
     dir: PathBuf,
 }
@@ -500,8 +519,7 @@ impl StorageCtx {
             return Ok(None);
         }
         let hit = self
-            .shared
-            .client()
+            .client
             .lookup_cache(ir::LookupCacheRequest {
                 job_id: self.a.job_id.clone(),
                 lease_id: self.a.lease_id.clone(),
@@ -539,8 +557,7 @@ impl StorageCtx {
         let blob = self
             .pack_and_upload(staged, ir::BlobKind::BLOB_KIND_CACHE, id)
             .await?;
-        self.shared
-            .client()
+        self.client
             .commit_cache(ir::CommitCacheRequest {
                 job_id: self.a.job_id.clone(),
                 lease_id: self.a.lease_id.clone(),
@@ -587,8 +604,7 @@ impl StorageCtx {
         let size = i64::try_from(packed.size).unwrap_or(i64::MAX);
         let up = async {
             let up = self
-                .shared
-                .client()
+                .client
                 .prepare_upload(ir::PrepareUploadRequest {
                     job_id: self.a.job_id.clone(),
                     kind: kind.into(),

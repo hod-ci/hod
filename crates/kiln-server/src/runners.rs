@@ -225,6 +225,34 @@ async fn release(
     Ok(released)
 }
 
+/// Who calls one of a job's RPCs.
+enum Caller {
+    /// The runner, with its access token.
+    Runner(Runner),
+    /// The job, with its job token.
+    Job(kiln_store::JobToken),
+}
+
+impl Caller {
+    /// The runner, if a runner called; a job token proves its lease alone.
+    fn runner_id(&self) -> Option<Uuid> {
+        match self {
+            Caller::Runner(r) => Some(r.id),
+            Caller::Job(_) => None,
+        }
+    }
+
+    /// A job token speaks for its own job and lease only.
+    fn check(&self, job: Uuid, lease: i64) -> Result<(), ConnectError> {
+        match self {
+            Caller::Job(t) if t.job != job || t.lease_seq != lease => Err(
+                ConnectError::permission_denied("the job token is for another job or lease"),
+            ),
+            _ => Ok(()),
+        }
+    }
+}
+
 impl Runners {
     fn app(&self) -> &App {
         &self.0
@@ -242,17 +270,43 @@ impl Runners {
             .ok_or_else(|| ConnectError::unauthenticated("unknown or expired runner access token"))
     }
 
+    /// Who calls one of a job's RPCs: its runner, with an access token, or
+    /// the job, with its job token (ADR-0013). A job token keeps working when
+    /// the runner's access token lapses.
+    async fn caller(&self, ctx: &RequestContext) -> Result<(OrgId, Caller), ConnectError> {
+        let token = crate::auth::bearer(ctx.headers())
+            .ok_or_else(|| ConnectError::unauthenticated("no runner access token or job token"))?;
+        if token.starts_with(crate::tokens::Kind::Job.prefix()) {
+            let t = self
+                .app()
+                .store
+                .job_by_token(&hash(token))
+                .await
+                .map_err(internal)?
+                .filter(|t| t.push.is_none())
+                .ok_or_else(|| {
+                    ConnectError::unauthenticated(
+                        "unknown job token, or its job ended or was given to another runner",
+                    )
+                })?;
+            return Ok((t.org, Caller::Job(t)));
+        }
+        let (org, runner) = self.runner(ctx).await?;
+        Ok((org, Caller::Runner(runner)))
+    }
+
     /// The job and lease a call names, checked against the database: the
-    /// lease must be current and held by `runner`.
+    /// lease must be current and held by `caller`.
     async fn leased(
         &self,
         org: OrgId,
-        runner: &Runner,
+        caller: &Caller,
         job_id: &str,
         lease_id: &str,
     ) -> Result<(Uuid, i64, kiln_store::runners::JobLease), ConnectError> {
         let job = parse_uuid("job", job_id)?;
         let lease = parse_lease(lease_id)?;
+        caller.check(job, lease)?;
         let state = self
             .app()
             .store
@@ -260,7 +314,7 @@ impl Runners {
             .await
             .map_err(internal)?
             .ok_or_else(|| ConnectError::not_found(format!("no job {job}")))?;
-        if state.runner != Some(runner.id) || state.lease_seq != lease {
+        if caller.runner_id().is_some_and(|r| state.runner != Some(r)) || state.lease_seq != lease {
             return Err(ConnectError::failed_precondition(
                 "the job's lease is gone: it was given to another runner",
             ));
@@ -331,7 +385,13 @@ impl Runners {
                 ));
             }
         }
+        let job_token =
+            crate::tokens::new(crate::tokens::Kind::Job).map_err(|e| format!("random: {e}"))?;
+        app.store
+            .put_job_token(org, job, lease.seq, &hash(&job_token), None)
+            .await?;
         Ok(ir::JobAssignment {
+            job_token,
             job_id: job.to_string(),
             lease_id: lease.seq.to_string(),
             attempt: u32::try_from(lease.attempt).unwrap_or_default(),
@@ -578,7 +638,7 @@ impl RunnerService for Runners {
             listed.insert(job);
             match app
                 .store
-                .renew_lease(org, runner.id, job, lease, settings.lease_ttl)
+                .renew_lease(org, Some(runner.id), job, lease, settings.lease_ttl)
                 .await
                 .map_err(internal)?
             {
@@ -662,16 +722,17 @@ impl RunnerService for Runners {
         ctx: RequestContext,
         request: ServiceRequest<'_, ir::PushJobEventsRequest>,
     ) -> ServiceResult<ir::PushJobEventsResponse> {
-        let (org, runner) = self.runner(&ctx).await?;
+        let (org, caller) = self.caller(&ctx).await?;
         let req = request.to_owned_message();
         let job = parse_uuid("job", &req.job_id)?;
         let lease = parse_lease(&req.lease_id)?;
         let app = self.app();
         // The one check: the runner holds the lease of a job that hasn't
         // ended. The job is running now, and its lease is renewed.
+        caller.check(job, lease)?;
         let renewed = app
             .store
-            .renew_lease(org, runner.id, job, lease, app.runner.lease_ttl)
+            .renew_lease(org, caller.runner_id(), job, lease, app.runner.lease_ttl)
             .await
             .map_err(internal)?
             .ok_or_else(|| {
@@ -742,11 +803,11 @@ impl RunnerService for Runners {
         ctx: RequestContext,
         request: ServiceRequest<'_, ir::CompleteJobRequest>,
     ) -> ServiceResult<ir::CompleteJobResponse> {
-        let (org, runner) = self.runner(&ctx).await?;
+        let (org, caller) = self.caller(&ctx).await?;
         let req = request.to_owned_message();
         let end = reported_ending(&req.result, &req.reason_code, &req.reason)?;
         let (job, lease, state) = self
-            .leased(org, &runner, &req.job_id, &req.lease_id)
+            .leased(org, &caller, &req.job_id, &req.lease_id)
             .await?;
         let app = self.app();
         // Outputs must be this job's uploads (PrepareUpload), so a runner
@@ -783,14 +844,19 @@ impl RunnerService for Runners {
         store_log(app, org, job, state.attempt)
             .await
             .map_err(internal)?;
+        // The lease was checked: whoever holds it, its runner or its job
+        // token, completes it as the runner it was leased to.
+        let holder = state.runner.ok_or_else(|| {
+            ConnectError::failed_precondition("the job's lease is gone: it has no runner")
+        })?;
         let done = scheduler::complete_job(
-            &app.store, org, state.run, job, runner.id, lease, &end, &outputs,
+            &app.store, org, state.run, job, holder, lease, &end, &outputs,
         )
         .await
         .map_err(internal)?;
         match done {
             Completed::Done => {
-                tracing::info!(%job, runner = %runner.id, result = %end.result,
+                tracing::info!(%job, runner = %holder, result = %end.result,
                     code = ?end.code, "job completed");
                 Response::ok(ir::CompleteJobResponse::default())
             }
@@ -806,10 +872,10 @@ impl RunnerService for Runners {
         ctx: RequestContext,
         request: ServiceRequest<'_, ir::LookupCacheRequest>,
     ) -> ServiceResult<ir::LookupCacheResponse> {
-        let (org, runner) = self.runner(&ctx).await?;
+        let (org, caller) = self.caller(&ctx).await?;
         let req = request.to_owned_message();
         let (job, _, _) = self
-            .leased(org, &runner, &req.job_id, &req.lease_id)
+            .leased(org, &caller, &req.job_id, &req.lease_id)
             .await?;
         Response::ok(cache::lookup(self.app(), org, job, &req).await?)
     }
@@ -819,10 +885,10 @@ impl RunnerService for Runners {
         ctx: RequestContext,
         request: ServiceRequest<'_, ir::CommitCacheRequest>,
     ) -> ServiceResult<ir::CommitCacheResponse> {
-        let (org, runner) = self.runner(&ctx).await?;
+        let (org, caller) = self.caller(&ctx).await?;
         let req = request.to_owned_message();
         let (job, _, _) = self
-            .leased(org, &runner, &req.job_id, &req.lease_id)
+            .leased(org, &caller, &req.job_id, &req.lease_id)
             .await?;
         Response::ok(cache::commit(self.app(), org, job, &req).await?)
     }
@@ -832,7 +898,7 @@ impl RunnerService for Runners {
         ctx: RequestContext,
         request: ServiceRequest<'_, ir::PrepareUploadRequest>,
     ) -> ServiceResult<ir::PrepareUploadResponse> {
-        let (org, runner) = self.runner(&ctx).await?;
+        let (org, caller) = self.caller(&ctx).await?;
         let req = request.to_owned_message();
         let job = parse_uuid("job", &req.job_id)?;
         let dir = match req.kind {
@@ -847,7 +913,11 @@ impl RunnerService for Runners {
             .await
             .map_err(internal)?
             .ok_or_else(|| ConnectError::not_found(format!("no job {job}")))?;
-        if state.runner != Some(runner.id) || !state.status.is_leased() {
+        let held = match &caller {
+            Caller::Runner(r) => state.runner == Some(r.id),
+            Caller::Job(t) => t.job == job && t.lease_seq == state.lease_seq,
+        };
+        if !held || !state.status.is_leased() {
             return Err(ConnectError::failed_precondition(
                 "the job isn't leased to this runner",
             ));
@@ -956,6 +1026,9 @@ async fn sweep(app: &App) -> Result<(), crate::Error> {
     }
     if let Err(e) = app.store.delete_expired_runner_tokens().await {
         tracing::warn!(error = %e, "deleting expired runner tokens");
+    }
+    if let Err(e) = app.store.delete_dead_job_tokens().await {
+        tracing::warn!(error = %e, "deleting the tokens of ended jobs");
     }
     match app.store.mark_gone_runners(app.runner.runner_gone).await {
         Ok(0) => {}

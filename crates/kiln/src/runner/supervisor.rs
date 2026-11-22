@@ -41,7 +41,7 @@ use crate::Result;
 
 use ir::__buffa::oneof::runner_action;
 
-type Client = RunnerServiceClient<HttpClient>;
+pub(crate) type Client = RunnerServiceClient<HttpClient>;
 
 /// `kiln runner`.
 #[derive(Args)]
@@ -93,6 +93,8 @@ pub(crate) struct RunnerArgs {
 /// What the supervisor and its job tasks share.
 pub(crate) struct Shared {
     client: RwLock<Arc<Client>>,
+    /// The server's URL.
+    server: String,
     pub(crate) http: reqwest::Client,
     pub(crate) work_dir: PathBuf,
     pub(crate) network: String,
@@ -105,12 +107,17 @@ pub(crate) struct Shared {
 }
 
 impl Shared {
-    /// The server client with the current runner credential.
+    /// The server client with the runner's current access token.
     pub(crate) fn client(&self) -> Arc<Client> {
         self.client
             .read()
             .unwrap_or_else(|e| e.into_inner())
             .clone()
+    }
+
+    /// A server client for one job's RPCs, with its job token.
+    pub(crate) fn job_client(&self, job_token: &str) -> Result<Client> {
+        client(&self.server, Some(job_token))
     }
 }
 
@@ -375,6 +382,7 @@ async fn supervise(args: RunnerArgs, server: String, token: Option<String>) -> R
     );
     let shared = Arc::new(Shared {
         client: RwLock::new(Arc::new(client)),
+        server: server.clone(),
         http: reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(10))
             .build()?,

@@ -563,6 +563,69 @@ async fn access_tokens_need_the_runners_key() {
 }
 
 #[tokio::test]
+async fn job_tokens_speak_for_their_job_until_it_ends() {
+    let Some(f) = Fixture::new("runners-job-tokens").await else {
+        return;
+    };
+    let run = f.trigger().await;
+    let r = Runner::register(&f.s, &[]).await;
+    let a = r.take().await;
+    assert!(a.job_token.starts_with("kjob_"), "{}", a.job_token);
+    // The job, speaking for itself with its token.
+    let job = Runner {
+        c: client(&f.s, Some(&a.job_token)),
+        id: r.id.clone(),
+        key: r.key.clone(),
+        audience: r.audience.clone(),
+    };
+    job.push(&a, vec![log(1, 0, 0, "hello\n")]).await.unwrap();
+
+    // A job token isn't a runner's access token, and speaks for its own
+    // job and lease only.
+    let err = job
+        .c
+        .sync(ir::SyncRequest {
+            runner_id: r.id.clone(),
+            ..Default::default()
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::Unauthenticated);
+    let mut other = a.clone();
+    other.lease_id = "999".into();
+    assert_eq!(
+        job.push(&other, vec![]).await.unwrap_err().code,
+        ErrorCode::PermissionDenied
+    );
+
+    // With the runner deregistered, its access token is dead, but the job
+    // still finishes with its own token.
+    let del = f
+        .http
+        .delete(format!("{}/api/v1/orgs/acme/runners/{}", f.s.url, r.id))
+        .bearer_auth(TEST_TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(del.status(), 204);
+    assert_eq!(
+        r.push(&a, vec![]).await.unwrap_err().code,
+        ErrorCode::Unauthenticated
+    );
+    job.complete(&a, "success").await.unwrap();
+    let run = f.run(&run).await;
+    assert_eq!(result(&run, "build"), Some((JobResult::Success, None)));
+    let (text, _, done) = f.log(&run, "build", 0).await;
+    assert_eq!((text.as_str(), done), ("hello\n", true));
+
+    // Once the job has ended, its token is dead.
+    assert_eq!(
+        job.push(&a, vec![]).await.unwrap_err().code,
+        ErrorCode::Unauthenticated
+    );
+}
+
+#[tokio::test]
 async fn a_run_goes_through_a_runner_with_its_log() {
     let Some(f) = Fixture::new("runners-run").await else {
         return;

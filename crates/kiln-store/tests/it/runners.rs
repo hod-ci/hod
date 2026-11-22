@@ -306,7 +306,7 @@ async fn renewing_starts_the_job_and_stale_leases_are_fenced() {
 
     // A Sync that lists the job renews it and marks it running.
     let renewed = store
-        .renew_lease(org, r, job, lease, TTL)
+        .renew_lease(org, Some(r), job, lease, TTL)
         .await
         .unwrap()
         .unwrap();
@@ -317,7 +317,7 @@ async fn renewing_starts_the_job_and_stale_leases_are_fenced() {
     );
     assert!(
         store
-            .renew_lease(org, r, job, lease + 1, TTL)
+            .renew_lease(org, Some(r), job, lease + 1, TTL)
             .await
             .unwrap()
             .is_none(),
@@ -369,7 +369,7 @@ async fn renewing_starts_the_job_and_stale_leases_are_fenced() {
     assert!(a.started_at.is_some() && a.finished_at.is_some());
     assert!(
         store
-            .renew_lease(org, r, job, lease, TTL)
+            .renew_lease(org, Some(r), job, lease, TTL)
             .await
             .unwrap()
             .is_none(),
@@ -382,7 +382,7 @@ async fn lose(store: &Store, org: OrgId, run: Uuid, r: Uuid, start: bool) -> (Uu
     let (job, _, lease) = dispatch(store, org, r, &[]).await.unwrap();
     if start {
         store
-            .renew_lease(org, r, job, lease, TTL)
+            .renew_lease(org, Some(r), job, lease, TTL)
             .await
             .unwrap()
             .unwrap();
@@ -485,7 +485,7 @@ async fn a_canceling_job_that_loses_its_runner_ends_cancelled() {
     tx.commit().await.unwrap();
     // A canceling job's renewals tell the runner to stop it.
     let renewed = store
-        .renew_lease(org, r, job, lease, TTL)
+        .renew_lease(org, Some(r), job, lease, TTL)
         .await
         .unwrap()
         .unwrap();
@@ -609,7 +609,7 @@ async fn expired_leases_are_found_and_steps_recorded() {
     let (job, _, lease) = dispatch(&store, org, r, &[]).await.unwrap();
     assert!(store.expired_leases(10).await.unwrap().is_empty());
     store
-        .renew_lease(org, r, job, lease, Duration::ZERO)
+        .renew_lease(org, Some(r), job, lease, Duration::ZERO)
         .await
         .unwrap()
         .unwrap();

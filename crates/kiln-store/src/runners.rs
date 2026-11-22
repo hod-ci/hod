@@ -127,6 +127,22 @@ pub struct AssertionId<'a> {
     pub expires_at: OffsetDateTime,
 }
 
+/// A valid job token: the job and lease it stands for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JobToken {
+    /// The job's org.
+    pub org: OrgId,
+    /// Job ID.
+    pub job: Uuid,
+    /// Its run.
+    pub run: Uuid,
+    /// The lease it was issued for, which the job still holds.
+    pub lease_seq: i64,
+    /// For a push token: the step's index and the ref patterns it may
+    /// update.
+    pub push: Option<(i32, Vec<String>)>,
+}
+
 /// A runner's key, to verify its assertions.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunnerKey {
@@ -716,7 +732,7 @@ impl Store {
     pub async fn renew_lease(
         &self,
         org: OrgId,
-        runner: Uuid,
+        runner: Option<Uuid>,
         job: Uuid,
         lease_seq: i64,
         ttl: Duration,
@@ -727,7 +743,8 @@ impl Store {
                        status = CASE WHEN j.status = 'assigned' THEN 'running' ELSE j.status END,
                        started_at = coalesce(j.started_at, now()),
                        version = j.version + (CASE WHEN j.status = 'assigned' THEN 1 ELSE 0 END)
-                   WHERE j.org_id = $1 AND j.id = $3 AND j.runner_id = $2 AND j.lease_seq = $4
+                   WHERE j.org_id = $1 AND j.id = $3 AND j.lease_seq = $4
+                     AND ($2::uuid IS NULL OR j.runner_id = $2)
                      AND j.status IN ('assigned', 'running', 'canceling')
                    RETURNING j.id, j.run_id, j.attempt, j.status, old.status = 'assigned' AS started
                ), a AS (
@@ -750,6 +767,71 @@ impl Store {
             cancelled: r.cancelled,
             started: r.started,
         }))
+    }
+
+    /// Stores a job token for `job`'s lease `lease_seq`: a plain one, or
+    /// with `push`, a push token for one step and the refs it may update.
+    pub async fn put_job_token(
+        &self,
+        org: OrgId,
+        job: Uuid,
+        lease_seq: i64,
+        token_hash: &[u8],
+        push: Option<(i32, &[String])>,
+    ) -> Result<()> {
+        let (kind, step, refs) = match push {
+            None => ("job", None, &[][..]),
+            Some((step, refs)) => ("push", Some(step), refs),
+        };
+        sqlx::query!(
+            r#"INSERT INTO job_tokens (org_id, token_hash, job_id, lease_seq, kind, step_idx, push_refs)
+               VALUES ($1, $2, $3, $4, $5, $6, $7)"#,
+            org.0,
+            token_hash,
+            job,
+            lease_seq,
+            kind,
+            step,
+            refs
+        )
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// The job whose token hashes to `hash`, if the token is valid: its job
+    /// still holds the lease it was issued for and hasn't ended.
+    pub async fn job_by_token(&self, hash: &[u8]) -> Result<Option<JobToken>> {
+        let row = sqlx::query!(
+            r#"SELECT t.org_id, t.job_id, t.lease_seq, t.kind, t.step_idx, t.push_refs, j.run_id
+               FROM job_tokens t
+               JOIN jobs j ON j.org_id = t.org_id AND j.id = t.job_id
+               WHERE t.token_hash = $1 AND j.lease_seq = t.lease_seq
+                 AND j.status IN ('assigned', 'running', 'canceling')"#,
+            hash
+        )
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row.map(|r| JobToken {
+            org: OrgId(r.org_id),
+            job: r.job_id,
+            run: r.run_id,
+            lease_seq: r.lease_seq,
+            push: (r.kind == "push").then(|| (r.step_idx.unwrap_or(-1), r.push_refs)),
+        }))
+    }
+
+    /// Deletes the tokens of jobs that ended or moved to another lease.
+    pub async fn delete_dead_job_tokens(&self) -> Result<u64> {
+        Ok(sqlx::query!(
+            r#"DELETE FROM job_tokens t USING jobs j
+               WHERE j.org_id = t.org_id AND j.id = t.job_id
+                 AND (j.lease_seq <> t.lease_seq
+                      OR j.status NOT IN ('assigned', 'running', 'canceling'))"#
+        )
+        .execute(&self.pool)
+        .await?
+        .rows_affected())
     }
 
     /// A job's lease state, if it exists in `org`.
