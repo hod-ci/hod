@@ -21,6 +21,7 @@ pub mod cache;
 pub mod config;
 pub mod forges;
 pub mod git;
+pub mod gitproxy;
 pub mod logs;
 pub mod runners;
 pub mod scheduler;
@@ -92,25 +93,27 @@ impl App {
             }
             None => tracing::warn!("no KILN_RUNNER_TOKEN: runners can't register"),
         }
+        let forge = config.forgejo.as_ref().map(|f| {
+            tracing::info!(url = %f.url, "Forgejo webhooks, commit statuses and clones on");
+            Arc::new(kiln_forge::Forgejo::new(
+                &f.url,
+                &f.token,
+                &f.webhook_secret,
+            )) as Arc<dyn kiln_forge::Forge>
+        });
         Ok(App {
             store,
             org,
             org_name: config.org.clone(),
             admin: auth::AdminAuth::new(&config.admin_token),
             blobs,
-            git: git::Git::new(&config.git_protocols),
+            git: git::Git::new(&config.git_protocols)
+                .with_auth(forge.as_ref().and_then(|f| f.git_auth())),
             runner: runners::RunnerSettings::default(),
             logs: logs::LogHub::default(),
             wake: runners::Wake::default(),
             forge_wake: forges::ForgeWake::default(),
-            forge: config.forgejo.as_ref().map(|f| {
-                tracing::info!(url = %f.url, "Forgejo webhooks and commit statuses on");
-                Arc::new(kiln_forge::Forgejo::new(
-                    &f.url,
-                    &f.token,
-                    &f.webhook_secret,
-                )) as Arc<dyn kiln_forge::Forge>
-            }),
+            forge,
             forge_settings: forges::ForgeSettings::default(),
             public_url: config.public_url.clone(),
             cache: cache::CacheSettings::from_config(config),
@@ -131,6 +134,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/healthz", get(|| async { "ok" }))
         .route("/readyz", get(ready))
         .route("/blobs/{*key}", get(blobs::get).put(blobs::put))
+        .merge(gitproxy::router())
         .merge(api::router())
         .with_state(app)
         .fallback_service(connect.into_axum_service())

@@ -5351,7 +5351,7 @@ impl ::serde::Serialize for CacheAccessOwnedView {
 /// SourceRef is the commit to check out.
 #[derive(Clone, Debug, Default)]
 pub struct SourceRefView<'a> {
-    /// Git clone URL.
+    /// The repository's own URL; the checkout's origin.
     ///
     /// Field 1: `clone_url`
     pub clone_url: &'a str,
@@ -5359,6 +5359,12 @@ pub struct SourceRefView<'a> {
     ///
     /// Field 2: `sha`
     pub sha: &'a str,
+    /// For repositories on the server's forge: the server's git proxy URL to
+    /// clone from instead, authenticated by the job token (ADR-0014). Empty:
+    /// clone clone_url directly.
+    ///
+    /// Field 3: `proxy_url`
+    pub proxy_url: &'a str,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for SourceRefView<'a> {
@@ -5405,6 +5411,13 @@ impl<'a> ::buffa::MessageView<'a> for SourceRefView<'a> {
                 )?;
                 view.sha = ::buffa::types::borrow_str(&mut cur)?;
             }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.proxy_url = ::buffa::types::borrow_str(&mut cur)?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
                 let span_len = before_tag.len() - cur.len();
@@ -5429,6 +5442,7 @@ impl<'a> ::buffa::MessageView<'a> for SourceRefView<'a> {
         ::core::result::Result::Ok(super::super::SourceRef {
             clone_url: self.clone_url.to_string(),
             sha: self.sha.to_string(),
+            proxy_url: self.proxy_url.to_string(),
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -5446,6 +5460,9 @@ impl<'a> ::buffa::ViewEncode<'a> for SourceRefView<'a> {
         if !self.sha.is_empty() {
             size += 1u64 + ::buffa::types::string_encoded_len(&self.sha) as u64;
         }
+        if !self.proxy_url.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.proxy_url) as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -5462,6 +5479,9 @@ impl<'a> ::buffa::ViewEncode<'a> for SourceRefView<'a> {
         }
         if !self.sha.is_empty() {
             ::buffa::types::put_string_field(2u32, &self.sha, buf);
+        }
+        if !self.proxy_url.is_empty() {
+            ::buffa::types::put_string_field(3u32, &self.proxy_url, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -5489,6 +5509,9 @@ impl<'__a> ::serde::Serialize for SourceRefView<'__a> {
         }
         if !::buffa::json_helpers::skip_if::is_empty_str(self.sha) {
             __map.serialize_entry("sha", self.sha)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.proxy_url) {
+            __map.serialize_entry("proxyUrl", self.proxy_url)?;
         }
         __map.end()
     }
@@ -5581,7 +5604,7 @@ impl SourceRefOwnedView {
     pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
         self.0.into_bytes()
     }
-    /// Git clone URL.
+    /// The repository's own URL; the checkout's origin.
     ///
     /// Field 1: `clone_url`
     #[must_use]
@@ -5594,6 +5617,15 @@ impl SourceRefOwnedView {
     #[must_use]
     pub fn sha(&self) -> &'_ str {
         self.0.reborrow().sha
+    }
+    /// For repositories on the server's forge: the server's git proxy URL to
+    /// clone from instead, authenticated by the job token (ADR-0014). Empty:
+    /// clone clone_url directly.
+    ///
+    /// Field 3: `proxy_url`
+    #[must_use]
+    pub fn proxy_url(&self) -> &'_ str {
+        self.0.reborrow().proxy_url
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<SourceRefView<'static>>>

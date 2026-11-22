@@ -218,10 +218,14 @@ message CacheAccess {
 
 // SourceRef is the commit to check out.
 message SourceRef {
-  // Git clone URL.
+  // The repository's own URL; the checkout's origin.
   string clone_url = 1;
   // Commit SHA.
   string sha = 2;
+  // For repositories on the server's forge: the server's git proxy URL to
+  // clone from instead, authenticated by the job token (ADR-0014). Empty:
+  // clone clone_url directly.
+  string proxy_url = 3;
 }
 
 // JobOutputs are the output archives of a finished job.

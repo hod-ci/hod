@@ -522,12 +522,22 @@ impl ForgejoServer {
     /// Creates the public repository `kiln/<name>` with default branch
     /// `trunk`; returns its clone URL.
     pub async fn create_repo(&self, name: &str) -> String {
+        self.new_repo(name, false).await
+    }
+
+    /// Creates the private repository `kiln/<name>` with default branch
+    /// `trunk`; returns its clone URL.
+    pub async fn create_private_repo(&self, name: &str) -> String {
+        self.new_repo(name, true).await
+    }
+
+    async fn new_repo(&self, name: &str, private: bool) -> String {
         let r = self
             .api(
                 reqwest::Method::POST,
                 "/user/repos",
                 Some(
-                    serde_json::json!({"name": name, "private": false, "default_branch": "trunk"}),
+                    serde_json::json!({"name": name, "private": private, "default_branch": "trunk"}),
                 ),
             )
             .await;

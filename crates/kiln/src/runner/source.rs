@@ -4,6 +4,12 @@
 //!
 //! git is fenced in as on the server (crates/kiln-server/src/git.rs): only the
 //! allowed URL schemes, no system or user config, no prompts, and a deadline.
+//!
+//! Repositories on the server's forge come through the server's git proxy
+//! (ADR-0014), with the job's token in an `http.extraHeader` set through
+//! the environment and scoped to the proxy's URL: it never lands in a URL,
+//! in `.git/config` or on a command line. `origin` is the repository's own
+//! URL afterwards.
 
 use std::path::Path;
 use std::process::Stdio;
@@ -14,14 +20,36 @@ use tokio::process::Command;
 /// How long a checkout may take.
 const DEADLINE: Duration = Duration::from_secs(600);
 
-/// Checks out `sha` of `url` into `dir`, a new directory, with no history
-/// beyond that commit.
+/// Where to get a job's source.
+pub(crate) struct Source<'a> {
+    /// The repository's own URL: `origin`.
+    pub(crate) url: &'a str,
+    /// The server's git proxy to fetch from instead, if not empty.
+    pub(crate) proxy_url: &'a str,
+    /// The job's token, for the proxy.
+    pub(crate) job_token: &'a str,
+    /// The commit.
+    pub(crate) sha: &'a str,
+}
+
+/// Checks out the commit of `src` into `dir`, a new directory, with no
+/// history beyond that commit.
 pub(crate) async fn checkout(
-    url: &str,
-    sha: &str,
+    src: &Source<'_>,
     dir: &Path,
     protocols: &[String],
 ) -> Result<(), String> {
+    let (url, sha) = if src.proxy_url.is_empty() {
+        (src.url, src.sha)
+    } else {
+        (src.proxy_url, src.sha)
+    };
+    let auth = (!src.proxy_url.is_empty()).then(|| {
+        (
+            format!("http.{}/.extraHeader", src.proxy_url.trim_end_matches('/')),
+            format!("Authorization: Bearer {}", src.job_token),
+        )
+    });
     let scheme = url.split_once("://").map_or("", |(s, _)| s);
     if !protocols.iter().any(|p| p == scheme) {
         return Err(format!(
@@ -36,22 +64,26 @@ pub(crate) async fn checkout(
         .await
         .map_err(|e| format!("{}: {e}", dir.display()))?;
     let deadline = tokio::time::Instant::now() + DEADLINE;
-    run(
-        dir,
-        protocols,
-        deadline,
-        &["init", "--quiet", "--template="],
-    )
-    .await?;
+    let git = |args: &'static [&'static str]| run(dir, protocols, deadline, None, args);
+    git(&["init", "--quiet", "--template="]).await?;
     let fetch = ["fetch", "--quiet", "--no-tags", "--depth=1", "--", url, sha];
-    run(dir, protocols, deadline, &fetch)
+    run(dir, protocols, deadline, auth.as_ref(), &fetch)
         .await
         .map_err(|e| format!("fetching commit {sha}: {e}"))?;
     run(
         dir,
         protocols,
         deadline,
+        None,
         &["checkout", "--quiet", "--detach", sha],
+    )
+    .await?;
+    run(
+        dir,
+        protocols,
+        deadline,
+        None,
+        &["remote", "add", "origin", src.url],
     )
     .await?;
     Ok(())
@@ -61,6 +93,7 @@ async fn run(
     dir: &Path,
     protocols: &[String],
     deadline: tokio::time::Instant,
+    config: Option<&(String, String)>,
     args: &[&str],
 ) -> Result<(), String> {
     let mut cmd = Command::new("git");
@@ -79,6 +112,11 @@ async fn run(
         .env("LC_ALL", "C")
         .stdin(Stdio::null())
         .kill_on_drop(true);
+    if let Some((key, value)) = config {
+        cmd.env("GIT_CONFIG_COUNT", "1")
+            .env("GIT_CONFIG_KEY_0", key)
+            .env("GIT_CONFIG_VALUE_0", value);
+    }
     for k in [
         "HTTPS_PROXY",
         "https_proxy",

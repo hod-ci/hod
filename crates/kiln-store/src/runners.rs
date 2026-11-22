@@ -821,6 +821,20 @@ impl Store {
         }))
     }
 
+    /// The repository URL of `job`'s run.
+    pub async fn job_repo_url(&self, org: OrgId, job: Uuid) -> Result<Option<String>> {
+        Ok(sqlx::query_scalar!(
+            r#"SELECT p.repo_url FROM jobs j
+               JOIN runs r ON r.org_id = j.org_id AND r.id = j.run_id
+               JOIN projects p ON p.org_id = r.org_id AND p.id = r.project_id
+               WHERE j.org_id = $1 AND j.id = $2"#,
+            org.0,
+            job
+        )
+        .fetch_optional(&self.pool)
+        .await?)
+    }
+
     /// Deletes the tokens of jobs that ended or moved to another lease.
     pub async fn delete_dead_job_tokens(&self) -> Result<u64> {
         Ok(sqlx::query!(

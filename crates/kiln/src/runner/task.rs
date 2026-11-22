@@ -130,8 +130,12 @@ impl Task {
         let src = self.dir.join("src");
         let source = self.a.source.as_option().cloned().unwrap_or_default();
         if let Err(e) = source::checkout(
-            &source.clone_url,
-            &source.sha,
+            &source::Source {
+                url: &source.clone_url,
+                proxy_url: &source.proxy_url,
+                job_token: &self.a.job_token,
+                sha: &source.sha,
+            },
             &src,
             &self.shared.git_protocols,
         )

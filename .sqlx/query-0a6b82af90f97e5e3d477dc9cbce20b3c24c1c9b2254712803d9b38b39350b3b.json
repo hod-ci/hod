@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT p.repo_url FROM jobs j\n               JOIN runs r ON r.org_id = j.org_id AND r.id = j.run_id\n               JOIN projects p ON p.org_id = r.org_id AND p.id = r.project_id\n               WHERE j.org_id = $1 AND j.id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "repo_url",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "repo_url"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "0a6b82af90f97e5e3d477dc9cbce20b3c24c1c9b2254712803d9b38b39350b3b"
+}

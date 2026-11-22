@@ -78,6 +78,17 @@ fn new_token(kind: crate::tokens::Kind) -> Result<String, ConnectError> {
     crate::tokens::new(kind).map_err(|e| internal(format!("random: {e}")))
 }
 
+/// Where a job clones `repo_url` from: the server's git proxy for
+/// repositories on its forge (ADR-0014), or nowhere (`""`: directly).
+fn proxy_url(app: &App, job: Uuid, repo_url: &str) -> String {
+    match &app.forge {
+        Some(f) if f.repo_for_url(repo_url).is_some() && f.git_auth().is_some() => {
+            crate::gitproxy::proxy_url(&app.public_url, job)
+        }
+        _ => String::new(),
+    }
+}
+
 /// What a runner says it is, checked.
 fn runner_info(info: Option<&ir::RunnerInfo>) -> Result<kiln_store::RunnerInfo, ConnectError> {
     let info = info.ok_or_else(|| {
@@ -400,6 +411,7 @@ impl Runners {
             job_name: data.job_name,
             needs: needs.into_iter().collect(),
             source: MessageField::some(ir::SourceRef {
+                proxy_url: proxy_url(app, job, &data.repo_url),
                 clone_url: data.repo_url,
                 sha: data.sha,
                 ..Default::default()

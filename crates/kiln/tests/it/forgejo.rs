@@ -5,6 +5,9 @@
 //! requests. Skipped when Docker or Postgres isn't available, unless
 //! `KILN_REQUIRE_DOCKER` / `KILN_REQUIRE_DB` is set.
 //!
+//! A private repository is cloned through the server's git proxy, with the
+//! job's token, and never with a forge credential (ADR-0014).
+//!
 //! With `KILN_RECORD_FIXTURES=<dir>`, the payloads Forgejo sent are written
 //! there (`just record-forgejo-fixtures`), for kiln-forge's tests.
 
@@ -44,15 +47,17 @@ jobs:
 struct Runner(Child, PathBuf);
 
 impl Runner {
-    fn start(s: &TestServer) -> Runner {
-        let work = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("runner-forgejo");
+    /// Starts a runner `name`, with work and state directories of its own:
+    /// tests run in parallel.
+    fn start(s: &TestServer, name: &str) -> Runner {
+        let work = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("runner-{name}"));
         let _ = std::fs::remove_dir_all(&work);
         // Not under the work dir: jobs leave root-owned files there, which
         // can keep it from being removed.
-        let state = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("runner-forgejo-state");
+        let state = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("runner-{name}-state"));
         let _ = std::fs::remove_dir_all(&state);
         let mut c = Command::new(env!("CARGO_BIN_EXE_kiln"));
-        c.args(["runner", "--server", &s.url, "--name", "forgejo-e2e"])
+        c.args(["runner", "--server", &s.url, "--name", name])
             .arg("--work-dir")
             .arg(&work)
             .arg("--state-dir")
@@ -231,7 +236,7 @@ async fn forgejo_pushes_and_pull_requests_run_and_report_statuses() {
             SECRET,
         )
         .await;
-    let _runner = Runner::start(&s);
+    let _runner = Runner::start(&s, "forgejo-e2e");
     let repo = GitRepo::new("forgejo-e2e", &[(".kiln/pipeline.yaml", PIPELINE)]);
     let mut e = E2e {
         s,
@@ -408,4 +413,94 @@ async fn forgejo_pushes_and_pull_requests_run_and_report_statuses() {
     if let Ok(dir) = std::env::var("KILN_RECORD_FIXTURES") {
         e.record(&dir).await;
     }
+}
+
+/// Checks the checkout came through and left no token behind.
+const PRIVATE_PIPELINE: &str = r#"
+version: 0
+on: [push]
+jobs:
+  build:
+    image: alpine:3.22
+    steps:
+      - run: test -f README && ! grep -rq kjob_ .git
+"#;
+
+/// Whether `git ls-remote url` works, with `header` as an extra HTTP header.
+fn ls_remote(url: &str, header: Option<&str>) -> bool {
+    let mut c = Command::new("git");
+    if let Some(h) = header {
+        c.args(["-c", &format!("http.extraHeader={h}")]);
+    }
+    c.args(["ls-remote", url])
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_ASKPASS", "/bin/false")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .unwrap()
+        .success()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_private_repository_is_cloned_through_the_server() {
+    let Some(forgejo) = ForgejoServer::start().await else {
+        return;
+    };
+    let Some(s) = TestServer::start_opts(TestOptions {
+        git_protocols: "http".into(),
+        forgejo: Some((forgejo.url.clone(), forgejo.token.clone(), SECRET.into())),
+        ..Default::default()
+    })
+    .await
+    else {
+        return;
+    };
+    let clone_url = forgejo.create_private_repo("secret").await;
+    forgejo
+        .add_webhook(
+            "kiln/secret",
+            &format!("{}/api/v1/orgs/acme/webhooks/forgejo", s.url),
+            SECRET,
+        )
+        .await;
+    let _runner = Runner::start(&s, "forgejo-private");
+    let repo = GitRepo::new(
+        "forgejo-private",
+        &[
+            (".kiln/pipeline.yaml", PRIVATE_PIPELINE),
+            ("README", "hi\n"),
+        ],
+    );
+    let mut e = E2e {
+        s,
+        forgejo,
+        repo,
+        clone_url: clone_url.clone(),
+        http: reqwest::Client::new(),
+        seen: 0,
+        recorded: Vec::new(),
+    };
+    e.push("HEAD:refs/heads/trunk");
+    // It is private: nobody reads it without credentials.
+    assert!(!ls_remote(&clone_url, None));
+
+    // The server read the pipeline with its forge token; the runner cloned
+    // through the proxy with the job's token.
+    let d = e.next("push").await;
+    assert_eq!(d.status, DeliveryStatus::Done, "{d:?}");
+    let run = e.ended(d.run.as_deref().unwrap()).await;
+    assert_eq!(run.result, Some(RunResult::Success), "{run:#?}");
+
+    // The proxy serves nobody without a valid token of a running job.
+    let proxy = format!("{}/git/{}", e.s.url, run.jobs[0].id);
+    assert!(!ls_remote(&proxy, None));
+    assert!(!ls_remote(
+        &proxy,
+        Some(&format!("Authorization: Bearer kjob_{}", "0".repeat(64)))
+    ));
+    assert!(!ls_remote(
+        &proxy,
+        Some(&format!("Authorization: token {}", e.forgejo.token))
+    ));
 }

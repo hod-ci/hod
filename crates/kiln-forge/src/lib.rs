@@ -57,6 +57,31 @@ pub trait Forge: Send + Sync {
 
     /// Checks that the forge answers and the token works, at startup.
     fn probe(&self) -> BoxFuture<'_, Result<ForgeInfo, StatusError>>;
+
+    /// How the server authenticates git over HTTP to this forge, to fetch
+    /// pipelines and to proxy runners' clones (ADR-0014). `None`: it can't,
+    /// and only public repositories work.
+    fn git_auth(&self) -> Option<GitAuth> {
+        None
+    }
+}
+
+/// A credential for git over HTTP, for one URL prefix only.
+#[derive(Clone, PartialEq, Eq)]
+pub struct GitAuth {
+    /// The forge's URL: the header is sent only to URLs under it.
+    pub url: String,
+    /// The `Authorization` header's value, such as `token <token>`.
+    pub authorization: String,
+}
+
+impl std::fmt::Debug for GitAuth {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Never the credential.
+        f.debug_struct("GitAuth")
+            .field("url", &self.url)
+            .finish_non_exhaustive()
+    }
 }
 
 /// What a webhook asks for.

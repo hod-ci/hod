@@ -12,6 +12,7 @@ path = "src/main.rs"
 [dependencies]
 axum.workspace = true
 buffa.workspace = true
+base64.workspace = true
 bytes.workspace = true
 clap = { workspace = true, features = ["env"] }
 connectrpc = { workspace = true, features = ["axum"] }
@@ -27,7 +28,7 @@ kiln-forge.workspace = true
 kiln-store.workspace = true
 object_store.workspace = true
 # For the test helpers in testing.rs (deliver).
-reqwest = { workspace = true, features = ["json"], optional = true }
+reqwest = { workspace = true, features = ["json"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -46,7 +47,7 @@ uuid.workspace = true
 [features]
 # The test helpers in testing.rs, for this crate's and the kiln CLI's tests.
 # Not in release builds.
-testing = ["dep:reqwest", "kiln-store/testing"]
+testing = ["kiln-store/testing"]
 
 [dev-dependencies]
 kiln-server = { workspace = true, features = ["testing"] }

@@ -98,6 +98,7 @@ pub struct Request<'a> {
 #[derive(Debug, Clone)]
 pub struct Git {
     protocols: Vec<String>,
+    auth: Option<kiln_forge::GitAuth>,
 }
 
 impl Git {
@@ -105,7 +106,15 @@ impl Git {
     pub fn new(protocols: &[String]) -> Git {
         Git {
             protocols: protocols.to_vec(),
+            auth: None,
         }
+    }
+
+    /// Authenticates to the forge with `auth`, so private repositories on it
+    /// can be read. The header goes only to URLs under the forge's.
+    pub fn with_auth(mut self, auth: Option<kiln_forge::GitAuth>) -> Git {
+        self.auth = auth;
+        self
     }
 
     /// Fetches [`PIPELINE_FILE`] at `sha` from `repo_url`. `git_ref` is a
@@ -414,6 +423,16 @@ impl Git {
             .env("LC_ALL", "C")
             .stdin(Stdio::null())
             .kill_on_drop(true);
+        // In the environment, not on the command line, where `ps` shows it;
+        // scoped to the forge's URLs, so it never goes anywhere else.
+        if let Some(a) = &self.auth {
+            cmd.env("GIT_CONFIG_COUNT", "1")
+                .env("GIT_CONFIG_KEY_0", format!("http.{}/.extraHeader", a.url))
+                .env(
+                    "GIT_CONFIG_VALUE_0",
+                    format!("Authorization: {}", a.authorization),
+                );
+        }
         // Proxies and CA bundles still apply, as for any outgoing request.
         for k in [
             "HTTPS_PROXY",

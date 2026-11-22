@@ -130,6 +130,13 @@ impl Forge for Forgejo {
         }
     }
 
+    fn git_auth(&self) -> Option<crate::GitAuth> {
+        Some(crate::GitAuth {
+            url: self.url.clone(),
+            authorization: format!("token {}", self.token),
+        })
+    }
+
     fn repo_for_url(&self, url: &str) -> Option<RepoRef> {
         let rest = url.strip_prefix(&self.url)?.strip_prefix('/')?;
         let rest = rest.strip_suffix(".git").unwrap_or(rest);

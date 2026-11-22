@@ -3533,7 +3533,7 @@ pub const __CACHE_ACCESS_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buff
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
 pub struct SourceRef {
-    /// Git clone URL.
+    /// The repository's own URL; the checkout's origin.
     ///
     /// Field 1: `clone_url`
     #[serde(
@@ -3552,6 +3552,18 @@ pub struct SourceRef {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
     )]
     pub sha: ::buffa::alloc::string::String,
+    /// For repositories on the server's forge: the server's git proxy URL to
+    /// clone from instead, authenticated by the job token (ADR-0014). Empty:
+    /// clone clone_url directly.
+    ///
+    /// Field 3: `proxy_url`
+    #[serde(
+        rename = "proxyUrl",
+        alias = "proxy_url",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub proxy_url: ::buffa::alloc::string::String,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -3561,6 +3573,7 @@ impl ::core::fmt::Debug for SourceRef {
         f.debug_struct("SourceRef")
             .field("clone_url", &self.clone_url)
             .field("sha", &self.sha)
+            .field("proxy_url", &self.proxy_url)
             .finish()
     }
 }
@@ -3597,6 +3610,9 @@ impl ::buffa::Message for SourceRef {
         if !self.sha.is_empty() {
             size += 1u64 + ::buffa::types::string_encoded_len(&self.sha) as u64;
         }
+        if !self.proxy_url.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.proxy_url) as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -3612,6 +3628,9 @@ impl ::buffa::Message for SourceRef {
         }
         if !self.sha.is_empty() {
             ::buffa::types::put_string_field(2u32, &self.sha, buf);
+        }
+        if !self.proxy_url.is_empty() {
+            ::buffa::types::put_string_field(3u32, &self.proxy_url, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -3640,6 +3659,13 @@ impl ::buffa::Message for SourceRef {
                 )?;
                 ::buffa::types::merge_string(&mut self.sha, buf)?;
             }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.proxy_url, buf)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -3650,6 +3676,7 @@ impl ::buffa::Message for SourceRef {
     fn clear(&mut self) {
         self.clone_url.clear();
         self.sha.clear();
+        self.proxy_url.clear();
         self.__buffa_unknown_fields.clear();
     }
 }
