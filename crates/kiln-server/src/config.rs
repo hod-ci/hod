@@ -34,6 +34,11 @@ pub struct Config {
     /// The Forgejo that sends webhooks and gets commit statuses
     /// (docs/design/forges.md), if any.
     pub forgejo: Option<ForgejoConfig>,
+    /// The most bytes one cache scope may hold (runner-protocol.md,
+    /// section 8): 10 GiB by default.
+    pub cache_scope_limit: u64,
+    /// Days a cache entry is kept after its last use: 7 by default.
+    pub cache_keep_days: u64,
 }
 
 /// A Forgejo (or Gitea) instance.
@@ -79,14 +84,18 @@ struct File {
     git_protocols: Option<Vec<String>>,
     runner_token: Option<String>,
     forgejo: Option<ForgejoFile>,
+    cache_scope_limit: Option<String>,
+    cache_keep_days: Option<u64>,
 }
 
 impl Config {
     /// Reads `file` (if given), then applies the environment as read by
     /// `env`: `KILN_LISTEN`, `KILN_PUBLIC_URL`, `DATABASE_URL`,
     /// `KILN_ADMIN_TOKEN`, `KILN_STORAGE`, `KILN_ORG`, `KILN_GIT_PROTOCOLS`
-    /// (comma-separated), `KILN_RUNNER_TOKEN`, and `KILN_FORGEJO_URL`,
-    /// `KILN_FORGEJO_TOKEN`, `KILN_FORGEJO_WEBHOOK_SECRET`.
+    /// (comma-separated), `KILN_RUNNER_TOKEN`, `KILN_FORGEJO_URL`,
+    /// `KILN_FORGEJO_TOKEN`, `KILN_FORGEJO_WEBHOOK_SECRET`,
+    /// `KILN_CACHE_SCOPE_LIMIT` (bytes, or with a `K`, `M`, `G` or `T`
+    /// suffix, in powers of 1024) and `KILN_CACHE_KEEP_DAYS`.
     pub fn load(
         file: Option<&Path>,
         env: impl Fn(&str) -> Option<String>,
@@ -194,6 +203,21 @@ impl Config {
                 );
             }
         };
+        let cache_scope_limit = match env("KILN_CACHE_SCOPE_LIMIT").or(f.cache_scope_limit) {
+            Some(v) => parse_size(&v).ok_or_else(|| {
+                format!("KILN_CACHE_SCOPE_LIMIT={v}: want bytes, such as 10G or 500M")
+            })?,
+            None => 10 << 30,
+        };
+        let cache_keep_days = match env("KILN_CACHE_KEEP_DAYS") {
+            Some(v) => v
+                .parse()
+                .map_err(|_| format!("KILN_CACHE_KEEP_DAYS={v}: want a number of days"))?,
+            None => f.cache_keep_days.unwrap_or(7),
+        };
+        if cache_keep_days == 0 {
+            return Err("KILN_CACHE_KEEP_DAYS must be at least 1".into());
+        }
         Ok(Config {
             listen,
             public_url,
@@ -204,8 +228,25 @@ impl Config {
             git_protocols,
             runner_token,
             forgejo,
+            cache_scope_limit,
+            cache_keep_days,
         })
     }
+}
+
+/// `10G`, `500M`, `64K`, `1T` (powers of 1024) or plain bytes.
+fn parse_size(s: &str) -> Option<u64> {
+    let s = s.trim();
+    let (num, shift) = match s.chars().last()?.to_ascii_uppercase() {
+        'K' => (&s[..s.len() - 1], 10),
+        'M' => (&s[..s.len() - 1], 20),
+        'G' => (&s[..s.len() - 1], 30),
+        'T' => (&s[..s.len() - 1], 40),
+        _ => (s, 0),
+    };
+    let n: u64 = num.trim().parse().ok()?;
+    n.checked_mul(1 << shift)
+        .filter(|&b| b > 0 && b <= i64::MAX as u64)
 }
 
 #[cfg(test)]
@@ -221,6 +262,36 @@ mod tests {
     }
 
     const TOKEN: &str = "0123456789abcdef0123456789abcdef";
+
+    #[test]
+    fn cache_limits_have_defaults_and_take_sizes() {
+        let base = [("DATABASE_URL", "x"), ("KILN_ADMIN_TOKEN", TOKEN)];
+        let c = Config::load(None, env(&base)).unwrap();
+        assert_eq!(c.cache_scope_limit, 10 << 30);
+        assert_eq!(c.cache_keep_days, 7);
+        let with = |extra: &[(&'static str, &'static str)]| {
+            let mut vars = base.to_vec();
+            vars.extend_from_slice(extra);
+            Config::load(None, env(&vars))
+        };
+        let c = with(&[
+            ("KILN_CACHE_SCOPE_LIMIT", "500M"),
+            ("KILN_CACHE_KEEP_DAYS", "3"),
+        ])
+        .unwrap();
+        assert_eq!(c.cache_scope_limit, 500 << 20);
+        assert_eq!(c.cache_keep_days, 3);
+        assert_eq!(
+            with(&[("KILN_CACHE_SCOPE_LIMIT", "4096")])
+                .unwrap()
+                .cache_scope_limit,
+            4096
+        );
+        for bad in ["G", "-1G", "0", "1.5G", "99999999999T"] {
+            assert!(with(&[("KILN_CACHE_SCOPE_LIMIT", bad)]).is_err(), "{bad:?}");
+        }
+        assert!(with(&[("KILN_CACHE_KEEP_DAYS", "0")]).is_err());
+    }
 
     #[test]
     fn defaults_and_environment() {

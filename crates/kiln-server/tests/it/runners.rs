@@ -44,7 +44,7 @@ fn client(s: &TestServer, credential: Option<&str>) -> Client {
 
 /// A registered fake runner.
 pub(crate) struct Runner {
-    c: Client,
+    pub(crate) c: Client,
     id: String,
 }
 
@@ -115,7 +115,11 @@ impl Runner {
             .map(|r| r.into_owned())
     }
 
-    async fn complete(&self, a: &ir::JobAssignment, result: &str) -> Result<(), ConnectError> {
+    pub(crate) async fn complete(
+        &self,
+        a: &ir::JobAssignment,
+        result: &str,
+    ) -> Result<(), ConnectError> {
         self.complete_with(a, result, "").await
     }
 

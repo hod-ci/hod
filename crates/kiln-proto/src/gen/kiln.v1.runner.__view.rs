@@ -3190,6 +3190,14 @@ pub struct JobAssignmentView<'a> {
     ///
     /// Field 14: `run_attempt`
     pub run_attempt: u32,
+    /// The cache scopes the job may use (docs/design/runner-protocol.md,
+    /// section 8). Unset means no cache: every step runs, and nothing is
+    /// stored.
+    ///
+    /// Field 15: `cache`
+    pub cache: ::buffa::MessageFieldView<
+        super::super::__buffa::view::CacheAccessView<'a>,
+    >,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for JobAssignmentView<'a> {
@@ -3347,6 +3355,27 @@ impl<'a> ::buffa::MessageView<'a> for JobAssignmentView<'a> {
                     ::buffa::encoding::WireType::Varint,
                 )?;
                 view.run_attempt = ::buffa::types::decode_uint32(&mut cur)?;
+            }
+            15u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.cache.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.cache = ::buffa::MessageFieldView::set(
+                            <super::super::__buffa::view::CacheAccessView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
             }
             7u32 => {
                 ::buffa::encoding::check_wire_type(
@@ -3520,6 +3549,15 @@ impl<'a> ::buffa::MessageView<'a> for JobAssignmentView<'a> {
             cancel_grace_ms: self.cancel_grace_ms,
             run_id: self.run_id.to_string(),
             run_attempt: self.run_attempt,
+            cache: match self.cache.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        super::super::CacheAccess,
+                        ::buffa::Inline<super::super::CacheAccess>,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -3608,6 +3646,14 @@ impl<'a> ::buffa::ViewEncode<'a> for JobAssignmentView<'a> {
         }
         if self.run_attempt != 0u32 {
             size += 1u64 + ::buffa::types::uint32_encoded_len(self.run_attempt) as u64;
+        }
+        if self.cache.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.cache.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
         }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
@@ -3722,6 +3768,14 @@ impl<'a> ::buffa::ViewEncode<'a> for JobAssignmentView<'a> {
         }
         if self.run_attempt != 0u32 {
             ::buffa::types::put_uint32_field(14u32, self.run_attempt, buf);
+        }
+        if self.cache.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                15u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.cache.write_to(__cache, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -3845,6 +3899,11 @@ impl<'__a> ::serde::Serialize for JobAssignmentView<'__a> {
                     "runAttempt",
                     &::buffa::json_helpers::ProtoJson(&self.run_attempt),
                 )?;
+        }
+        {
+            if let ::core::option::Option::Some(__v) = self.cache.as_option() {
+                __map.serialize_entry("cache", __v)?;
+            }
         }
         __map.end()
     }
@@ -4054,6 +4113,17 @@ impl JobAssignmentOwnedView {
     pub fn run_attempt(&self) -> u32 {
         self.0.reborrow().run_attempt
     }
+    /// The cache scopes the job may use (docs/design/runner-protocol.md,
+    /// section 8). Unset means no cache: every step runs, and nothing is
+    /// stored.
+    ///
+    /// Field 15: `cache`
+    #[must_use]
+    pub fn cache(
+        &self,
+    ) -> &::buffa::MessageFieldView<super::super::__buffa::view::CacheAccessView<'_>> {
+        &self.0.reborrow().cache
+    }
 }
 impl ::core::convert::From<::buffa::OwnedView<JobAssignmentView<'static>>>
 for JobAssignmentOwnedView {
@@ -4078,6 +4148,289 @@ impl ::buffa::HasMessageView for super::super::JobAssignment {
     type ViewHandle = JobAssignmentOwnedView;
 }
 impl ::serde::Serialize for JobAssignmentOwnedView {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        ::serde::Serialize::serialize(&self.0, __s)
+    }
+}
+/// CacheAccess is what a job may do with the step and dependency caches. The
+/// server picks it from the job's run; the runner shows it in the job's log.
+#[derive(Clone, Debug, Default)]
+pub struct CacheAccessView<'a> {
+    /// The one scope the job's entries go to, such as refs/pull/7.
+    ///
+    /// Field 1: `write_scope`
+    pub write_scope: &'a str,
+    /// The scopes lookups read, in order: the job's own first.
+    ///
+    /// Field 2: `read_scopes`
+    pub read_scopes: ::buffa::RepeatedView<'a, &'a str>,
+    pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
+}
+impl<'a> ::buffa::MessageView<'a> for CacheAccessView<'a> {
+    type Owned = super::super::CacheAccess;
+    fn decode_view(buf: &'a [u8]) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
+        let __elem = ::core::cell::Cell::new(::buffa::DEFAULT_ELEMENT_MEMORY_LIMIT);
+        <Self as ::buffa::MessageView>::decode_view_ctx(
+            buf,
+            ::buffa::DecodeContext::new(::buffa::RECURSION_LIMIT, &__limit)
+                .with_element_memory(&__elem),
+        )
+    }
+    fn decode_view_with_ctx(
+        buf: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        <Self as ::buffa::MessageView>::decode_view_ctx(buf, ctx)
+    }
+    #[inline]
+    fn merge_view_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        cur: &'a [u8],
+        before_tag: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<&'a [u8], ::buffa::DecodeError> {
+        let _ = ctx;
+        #[allow(unused_variables)]
+        let view = self;
+        let mut cur = cur;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.write_scope = ::buffa::types::borrow_str(&mut cur)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __elem = ::buffa::types::borrow_str(&mut cur)?;
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&__elem),
+                )?;
+                view.read_scopes.push(__elem);
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
+                let span_len = before_tag.len() - cur.len();
+                view.__buffa_unknown_fields.push_record(before_tag, span_len, ctx)?;
+            }
+        }
+        ::core::result::Result::Ok(cur)
+    }
+    fn to_owned_message(
+        &self,
+    ) -> ::core::result::Result<super::super::CacheAccess, ::buffa::DecodeError> {
+        self.to_owned_from_source(None)
+    }
+    #[allow(clippy::useless_conversion, clippy::needless_update)]
+    fn to_owned_from_source(
+        &self,
+        __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+    ) -> ::core::result::Result<super::super::CacheAccess, ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::alloc::string::ToString as _;
+        let _ = __buffa_src;
+        ::core::result::Result::Ok(super::super::CacheAccess {
+            write_scope: self.write_scope.to_string(),
+            read_scopes: self.read_scopes.iter().map(|s| s.to_string()).collect(),
+            __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
+            ..::core::default::Default::default()
+        })
+    }
+}
+impl<'a> ::buffa::ViewEncode<'a> for CacheAccessView<'a> {
+    #[allow(clippy::needless_borrow, clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if !self.write_scope.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.write_scope) as u64;
+        }
+        for v in &self.read_scopes {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u64;
+        ::buffa::saturate_size(size)
+    }
+    #[allow(clippy::needless_borrow)]
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if !self.write_scope.is_empty() {
+            ::buffa::types::put_string_field(1u32, &self.write_scope, buf);
+        }
+        for v in &self.read_scopes {
+            ::buffa::types::put_string_field(2u32, v, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+}
+/// Serializes this view as protobuf JSON.
+///
+/// Implicit-presence fields with default values are omitted, `required`
+/// fields are always emitted, explicit-presence (`optional`) fields are
+/// emitted only when set, bytes fields are base64-encoded, and enum
+/// values are their proto name strings.
+///
+/// This impl uses `serialize_map(None)` because the number of emitted
+/// fields depends on default-omission rules; serializers that require
+/// known map lengths (e.g. `bincode`) will return a runtime error.
+/// Use the owned message type for those formats.
+impl<'__a> ::serde::Serialize for CacheAccessView<'__a> {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        use ::serde::ser::SerializeMap as _;
+        let mut __map = __s.serialize_map(::core::option::Option::None)?;
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.write_scope) {
+            __map.serialize_entry("writeScope", self.write_scope)?;
+        }
+        if !self.read_scopes.is_empty() {
+            __map.serialize_entry("readScopes", &*self.read_scopes)?;
+        }
+        __map.end()
+    }
+}
+impl<'a> ::buffa::MessageName for CacheAccessView<'a> {
+    const PACKAGE: &'static str = "kiln.v1";
+    const NAME: &'static str = "CacheAccess";
+    const FULL_NAME: &'static str = "kiln.v1.CacheAccess";
+    const TYPE_URL: &'static str = "type.googleapis.com/kiln.v1.CacheAccess";
+}
+::buffa::impl_default_view_instance!(CacheAccessView);
+::buffa::impl_view_reborrow!(CacheAccessView);
+/** Self-contained, `'static` owned view of a `CacheAccess` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`CacheAccessView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`CacheAccessView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+#[derive(Clone, Debug)]
+pub struct CacheAccessOwnedView(::buffa::OwnedView<CacheAccessView<'static>>);
+impl CacheAccessOwnedView {
+    /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+    ///
+    /// The view borrows directly from the buffer's data; the buffer is
+    /// retained inside the returned handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+    /// protobuf data.
+    pub fn decode(
+        bytes: ::buffa::bytes::Bytes,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            CacheAccessOwnedView(::buffa::OwnedView::decode(bytes)?),
+        )
+    }
+    /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+    /// max message size).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+    /// exceeds the configured limits.
+    pub fn decode_with_options(
+        bytes: ::buffa::bytes::Bytes,
+        opts: &::buffa::DecodeOptions,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            CacheAccessOwnedView(::buffa::OwnedView::decode_with_options(bytes, opts)?),
+        )
+    }
+    /// Build from an owned message via an encode → decode round-trip.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError::MessageTooLarge`] if the
+    /// message's encoded size exceeds the 2 GiB protobuf limit, or
+    /// another [`::buffa::DecodeError`] if the re-encoded bytes are
+    /// somehow invalid (should not happen for well-formed messages).
+    pub fn from_owned(
+        msg: &super::super::CacheAccess,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            CacheAccessOwnedView(::buffa::OwnedView::from_owned(msg)?),
+        )
+    }
+    /// Borrow the full [`CacheAccessView`] with its lifetime tied to `&self`.
+    #[must_use]
+    pub fn view(&self) -> &CacheAccessView<'_> {
+        self.0.reborrow()
+    }
+    /// Convert to the owned message type.
+    ///
+    /// Infallible: this type's constructors wire-decode their
+    /// buffer, and a view produced by wire decoding always
+    /// converts. Delegates to [`::buffa::OwnedView::to_owned_message`],
+    /// whose contract also governs handles converted from a raw
+    /// [`::buffa::OwnedView`].
+    #[must_use]
+    pub fn to_owned_message(&self) -> super::super::CacheAccess {
+        self.0.to_owned_message()
+    }
+    /// The underlying bytes buffer.
+    #[must_use]
+    pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+        self.0.bytes()
+    }
+    /// Consume the handle, returning the underlying bytes buffer.
+    #[must_use]
+    pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+        self.0.into_bytes()
+    }
+    /// The one scope the job's entries go to, such as refs/pull/7.
+    ///
+    /// Field 1: `write_scope`
+    #[must_use]
+    pub fn write_scope(&self) -> &'_ str {
+        self.0.reborrow().write_scope
+    }
+    /// The scopes lookups read, in order: the job's own first.
+    ///
+    /// Field 2: `read_scopes`
+    #[must_use]
+    pub fn read_scopes(&self) -> &::buffa::RepeatedView<'_, &'_ str> {
+        &self.0.reborrow().read_scopes
+    }
+}
+impl ::core::convert::From<::buffa::OwnedView<CacheAccessView<'static>>>
+for CacheAccessOwnedView {
+    fn from(inner: ::buffa::OwnedView<CacheAccessView<'static>>) -> Self {
+        CacheAccessOwnedView(inner)
+    }
+}
+impl ::core::convert::From<CacheAccessOwnedView>
+for ::buffa::OwnedView<CacheAccessView<'static>> {
+    fn from(wrapper: CacheAccessOwnedView) -> Self {
+        wrapper.0
+    }
+}
+impl ::core::convert::AsRef<::buffa::OwnedView<CacheAccessView<'static>>>
+for CacheAccessOwnedView {
+    fn as_ref(&self) -> &::buffa::OwnedView<CacheAccessView<'static>> {
+        &self.0
+    }
+}
+impl ::buffa::HasMessageView for super::super::CacheAccess {
+    type View<'a> = CacheAccessView<'a>;
+    type ViewHandle = CacheAccessOwnedView;
+}
+impl ::serde::Serialize for CacheAccessOwnedView {
     fn serialize<__S: ::serde::Serializer>(
         &self,
         __s: __S,
@@ -7809,7 +8162,7 @@ impl ::serde::Serialize for CompleteJobResponseOwnedView {
         ::serde::Serialize::serialize(&self.0, __s)
     }
 }
-/// LookupCacheRequest asks for a step cache entry.
+/// LookupCacheRequest asks for a cache entry, in the job's read scopes.
 #[derive(Clone, Debug, Default)]
 pub struct LookupCacheRequestView<'a> {
     /// Job ID; the entry is looked up in the job's project.
@@ -7820,6 +8173,19 @@ pub struct LookupCacheRequestView<'a> {
     ///
     /// Field 2: `key`
     pub key: &'a str,
+    /// Lease ID; a stale lease fails with FAILED_PRECONDITION.
+    ///
+    /// Field 3: `lease_id`
+    pub lease_id: &'a str,
+    /// Which cache.
+    ///
+    /// Field 4: `kind`
+    pub kind: ::buffa::EnumValue<super::super::CacheKind>,
+    /// For a dependency cache: its family (hex SHA-256). Without an entry for
+    /// `key`, the newest entry of the family is returned.
+    ///
+    /// Field 5: `family`
+    pub family: &'a str,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for LookupCacheRequestView<'a> {
@@ -7866,6 +8232,29 @@ impl<'a> ::buffa::MessageView<'a> for LookupCacheRequestView<'a> {
                 )?;
                 view.key = ::buffa::types::borrow_str(&mut cur)?;
             }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.lease_id = ::buffa::types::borrow_str(&mut cur)?;
+            }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.kind = ::buffa::EnumValue::from(
+                    ::buffa::types::decode_int32(&mut cur)?,
+                );
+            }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.family = ::buffa::types::borrow_str(&mut cur)?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
                 let span_len = before_tag.len() - cur.len();
@@ -7890,6 +8279,9 @@ impl<'a> ::buffa::MessageView<'a> for LookupCacheRequestView<'a> {
         ::core::result::Result::Ok(super::super::LookupCacheRequest {
             job_id: self.job_id.to_string(),
             key: self.key.to_string(),
+            lease_id: self.lease_id.to_string(),
+            kind: self.kind,
+            family: self.family.to_string(),
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -7907,6 +8299,18 @@ impl<'a> ::buffa::ViewEncode<'a> for LookupCacheRequestView<'a> {
         if !self.key.is_empty() {
             size += 1u64 + ::buffa::types::string_encoded_len(&self.key) as u64;
         }
+        if !self.lease_id.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.lease_id) as u64;
+        }
+        {
+            let val = self.kind.to_i32();
+            if val != 0 {
+                size += 1u64 + ::buffa::types::int32_encoded_len(val) as u64;
+            }
+        }
+        if !self.family.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.family) as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -7923,6 +8327,18 @@ impl<'a> ::buffa::ViewEncode<'a> for LookupCacheRequestView<'a> {
         }
         if !self.key.is_empty() {
             ::buffa::types::put_string_field(2u32, &self.key, buf);
+        }
+        if !self.lease_id.is_empty() {
+            ::buffa::types::put_string_field(3u32, &self.lease_id, buf);
+        }
+        {
+            let val = self.kind.to_i32();
+            if val != 0 {
+                ::buffa::types::put_int32_field(4u32, val, buf);
+            }
+        }
+        if !self.family.is_empty() {
+            ::buffa::types::put_string_field(5u32, &self.family, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -7950,6 +8366,15 @@ impl<'__a> ::serde::Serialize for LookupCacheRequestView<'__a> {
         }
         if !::buffa::json_helpers::skip_if::is_empty_str(self.key) {
             __map.serialize_entry("key", self.key)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.lease_id) {
+            __map.serialize_entry("leaseId", self.lease_id)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_default_enum_value(&self.kind) {
+            __map.serialize_entry("kind", &self.kind)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.family) {
+            __map.serialize_entry("family", self.family)?;
         }
         __map.end()
     }
@@ -8060,6 +8485,28 @@ impl LookupCacheRequestOwnedView {
     pub fn key(&self) -> &'_ str {
         self.0.reborrow().key
     }
+    /// Lease ID; a stale lease fails with FAILED_PRECONDITION.
+    ///
+    /// Field 3: `lease_id`
+    #[must_use]
+    pub fn lease_id(&self) -> &'_ str {
+        self.0.reborrow().lease_id
+    }
+    /// Which cache.
+    ///
+    /// Field 4: `kind`
+    #[must_use]
+    pub fn kind(&self) -> ::buffa::EnumValue<super::super::CacheKind> {
+        self.0.reborrow().kind
+    }
+    /// For a dependency cache: its family (hex SHA-256). Without an entry for
+    /// `key`, the newest entry of the family is returned.
+    ///
+    /// Field 5: `family`
+    #[must_use]
+    pub fn family(&self) -> &'_ str {
+        self.0.reborrow().family
+    }
 }
 impl ::core::convert::From<::buffa::OwnedView<LookupCacheRequestView<'static>>>
 for LookupCacheRequestOwnedView {
@@ -8094,10 +8541,18 @@ impl ::serde::Serialize for LookupCacheRequestOwnedView {
 /// LookupCacheResponse answers a cache lookup.
 #[derive(Clone, Debug, Default)]
 pub struct LookupCacheResponseView<'a> {
-    /// The stored outputs with a download URL. Unset on a miss.
+    /// The stored entry with a download URL. Unset on a miss.
     ///
     /// Field 1: `entry`
     pub entry: ::buffa::MessageFieldView<super::super::__buffa::view::BlobView<'a>>,
+    /// Whether the entry is for the key asked for, rather than its family.
+    ///
+    /// Field 2: `exact`
+    pub exact: bool,
+    /// The scope it was found in.
+    ///
+    /// Field 3: `scope`
+    pub scope: &'a str,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for LookupCacheResponseView<'a> {
@@ -8151,6 +8606,20 @@ impl<'a> ::buffa::MessageView<'a> for LookupCacheResponseView<'a> {
                     }
                 }
             }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.exact = ::buffa::types::decode_bool(&mut cur)?;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.scope = ::buffa::types::borrow_str(&mut cur)?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
                 let span_len = before_tag.len() - cur.len();
@@ -8188,6 +8657,8 @@ impl<'a> ::buffa::MessageView<'a> for LookupCacheResponseView<'a> {
                 }
                 None => ::buffa::MessageField::none(),
             },
+            exact: self.exact,
+            scope: self.scope.to_string(),
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -8207,6 +8678,12 @@ impl<'a> ::buffa::ViewEncode<'a> for LookupCacheResponseView<'a> {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if self.exact {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
+        if !self.scope.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.scope) as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -8225,6 +8702,12 @@ impl<'a> ::buffa::ViewEncode<'a> for LookupCacheResponseView<'a> {
                 buf,
             );
             self.entry.write_to(__cache, buf);
+        }
+        if self.exact {
+            ::buffa::types::put_bool_field(2u32, self.exact, buf);
+        }
+        if !self.scope.is_empty() {
+            ::buffa::types::put_string_field(3u32, &self.scope, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -8251,6 +8734,12 @@ impl<'__a> ::serde::Serialize for LookupCacheResponseView<'__a> {
             if let ::core::option::Option::Some(__v) = self.entry.as_option() {
                 __map.serialize_entry("entry", __v)?;
             }
+        }
+        if self.exact {
+            __map.serialize_entry("exact", &self.exact)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.scope) {
+            __map.serialize_entry("scope", self.scope)?;
         }
         __map.end()
     }
@@ -8347,7 +8836,7 @@ impl LookupCacheResponseOwnedView {
     pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
         self.0.into_bytes()
     }
-    /// The stored outputs with a download URL. Unset on a miss.
+    /// The stored entry with a download URL. Unset on a miss.
     ///
     /// Field 1: `entry`
     #[must_use]
@@ -8355,6 +8844,20 @@ impl LookupCacheResponseOwnedView {
         &self,
     ) -> &::buffa::MessageFieldView<super::super::__buffa::view::BlobView<'_>> {
         &self.0.reborrow().entry
+    }
+    /// Whether the entry is for the key asked for, rather than its family.
+    ///
+    /// Field 2: `exact`
+    #[must_use]
+    pub fn exact(&self) -> bool {
+        self.0.reborrow().exact
+    }
+    /// The scope it was found in.
+    ///
+    /// Field 3: `scope`
+    #[must_use]
+    pub fn scope(&self) -> &'_ str {
+        self.0.reborrow().scope
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<LookupCacheResponseView<'static>>>
@@ -8387,7 +8890,8 @@ impl ::serde::Serialize for LookupCacheResponseOwnedView {
         ::serde::Serialize::serialize(&self.0, __s)
     }
 }
-/// CommitCacheRequest stores an uploaded blob under a cache key.
+/// CommitCacheRequest stores an uploaded blob under a cache key, in the
+/// job's write scope.
 #[derive(Clone, Debug, Default)]
 pub struct CommitCacheRequestView<'a> {
     /// Job ID.
@@ -8398,10 +8902,22 @@ pub struct CommitCacheRequestView<'a> {
     ///
     /// Field 2: `key`
     pub key: &'a str,
-    /// The uploaded blob, from PrepareUpload.
+    /// The uploaded blob, from PrepareUpload with BLOB_KIND_CACHE.
     ///
     /// Field 3: `blob`
     pub blob: ::buffa::MessageFieldView<super::super::__buffa::view::BlobView<'a>>,
+    /// Lease ID; a stale lease fails with FAILED_PRECONDITION.
+    ///
+    /// Field 4: `lease_id`
+    pub lease_id: &'a str,
+    /// Which cache.
+    ///
+    /// Field 5: `kind`
+    pub kind: ::buffa::EnumValue<super::super::CacheKind>,
+    /// For a dependency cache: its family.
+    ///
+    /// Field 6: `family`
+    pub family: &'a str,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for CommitCacheRequestView<'a> {
@@ -8469,6 +8985,29 @@ impl<'a> ::buffa::MessageView<'a> for CommitCacheRequestView<'a> {
                     }
                 }
             }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.lease_id = ::buffa::types::borrow_str(&mut cur)?;
+            }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.kind = ::buffa::EnumValue::from(
+                    ::buffa::types::decode_int32(&mut cur)?,
+                );
+            }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.family = ::buffa::types::borrow_str(&mut cur)?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
                 let span_len = before_tag.len() - cur.len();
@@ -8502,6 +9041,9 @@ impl<'a> ::buffa::MessageView<'a> for CommitCacheRequestView<'a> {
                 }
                 None => ::buffa::MessageField::none(),
             },
+            lease_id: self.lease_id.to_string(),
+            kind: self.kind,
+            family: self.family.to_string(),
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -8527,6 +9069,18 @@ impl<'a> ::buffa::ViewEncode<'a> for CommitCacheRequestView<'a> {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if !self.lease_id.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.lease_id) as u64;
+        }
+        {
+            let val = self.kind.to_i32();
+            if val != 0 {
+                size += 1u64 + ::buffa::types::int32_encoded_len(val) as u64;
+            }
+        }
+        if !self.family.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.family) as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -8551,6 +9105,18 @@ impl<'a> ::buffa::ViewEncode<'a> for CommitCacheRequestView<'a> {
                 buf,
             );
             self.blob.write_to(__cache, buf);
+        }
+        if !self.lease_id.is_empty() {
+            ::buffa::types::put_string_field(4u32, &self.lease_id, buf);
+        }
+        {
+            let val = self.kind.to_i32();
+            if val != 0 {
+                ::buffa::types::put_int32_field(5u32, val, buf);
+            }
+        }
+        if !self.family.is_empty() {
+            ::buffa::types::put_string_field(6u32, &self.family, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -8583,6 +9149,15 @@ impl<'__a> ::serde::Serialize for CommitCacheRequestView<'__a> {
             if let ::core::option::Option::Some(__v) = self.blob.as_option() {
                 __map.serialize_entry("blob", __v)?;
             }
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.lease_id) {
+            __map.serialize_entry("leaseId", self.lease_id)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_default_enum_value(&self.kind) {
+            __map.serialize_entry("kind", &self.kind)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.family) {
+            __map.serialize_entry("family", self.family)?;
         }
         __map.end()
     }
@@ -8693,7 +9268,7 @@ impl CommitCacheRequestOwnedView {
     pub fn key(&self) -> &'_ str {
         self.0.reborrow().key
     }
-    /// The uploaded blob, from PrepareUpload.
+    /// The uploaded blob, from PrepareUpload with BLOB_KIND_CACHE.
     ///
     /// Field 3: `blob`
     #[must_use]
@@ -8701,6 +9276,27 @@ impl CommitCacheRequestOwnedView {
         &self,
     ) -> &::buffa::MessageFieldView<super::super::__buffa::view::BlobView<'_>> {
         &self.0.reborrow().blob
+    }
+    /// Lease ID; a stale lease fails with FAILED_PRECONDITION.
+    ///
+    /// Field 4: `lease_id`
+    #[must_use]
+    pub fn lease_id(&self) -> &'_ str {
+        self.0.reborrow().lease_id
+    }
+    /// Which cache.
+    ///
+    /// Field 5: `kind`
+    #[must_use]
+    pub fn kind(&self) -> ::buffa::EnumValue<super::super::CacheKind> {
+        self.0.reborrow().kind
+    }
+    /// For a dependency cache: its family.
+    ///
+    /// Field 6: `family`
+    #[must_use]
+    pub fn family(&self) -> &'_ str {
+        self.0.reborrow().family
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<CommitCacheRequestView<'static>>>
@@ -8733,10 +9329,14 @@ impl ::serde::Serialize for CommitCacheRequestOwnedView {
         ::serde::Serialize::serialize(&self.0, __s)
     }
 }
-/// CommitCacheResponse acknowledges a commit. A key that already had an
-/// entry keeps it.
+/// CommitCacheResponse acknowledges a commit.
 #[derive(Clone, Debug, Default)]
 pub struct CommitCacheResponseView<'a> {
+    /// Whether the blob was stored. A key that already had an entry keeps it,
+    /// and the blob is deleted.
+    ///
+    /// Field 1: `stored`
+    pub stored: bool,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for CommitCacheResponseView<'a> {
@@ -8769,6 +9369,13 @@ impl<'a> ::buffa::MessageView<'a> for CommitCacheResponseView<'a> {
         let view = self;
         let mut cur = cur;
         match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.stored = ::buffa::types::decode_bool(&mut cur)?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
                 let span_len = before_tag.len() - cur.len();
@@ -8797,6 +9404,7 @@ impl<'a> ::buffa::MessageView<'a> for CommitCacheResponseView<'a> {
         use ::buffa::alloc::string::ToString as _;
         let _ = __buffa_src;
         ::core::result::Result::Ok(super::super::CommitCacheResponse {
+            stored: self.stored,
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -8808,6 +9416,9 @@ impl<'a> ::buffa::ViewEncode<'a> for CommitCacheResponseView<'a> {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         let mut size = 0u64;
+        if self.stored {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -8819,6 +9430,9 @@ impl<'a> ::buffa::ViewEncode<'a> for CommitCacheResponseView<'a> {
     ) {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
+        if self.stored {
+            ::buffa::types::put_bool_field(1u32, self.stored, buf);
+        }
         self.__buffa_unknown_fields.write_to(buf);
     }
 }
@@ -8840,6 +9454,9 @@ impl<'__a> ::serde::Serialize for CommitCacheResponseView<'__a> {
     ) -> ::core::result::Result<__S::Ok, __S::Error> {
         use ::serde::ser::SerializeMap as _;
         let mut __map = __s.serialize_map(::core::option::Option::None)?;
+        if self.stored {
+            __map.serialize_entry("stored", &self.stored)?;
+        }
         __map.end()
     }
 }
@@ -8934,6 +9551,14 @@ impl CommitCacheResponseOwnedView {
     #[must_use]
     pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
         self.0.into_bytes()
+    }
+    /// Whether the blob was stored. A key that already had an entry keeps it,
+    /// and the blob is deleted.
+    ///
+    /// Field 1: `stored`
+    #[must_use]
+    pub fn stored(&self) -> bool {
+        self.0.reborrow().stored
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<CommitCacheResponseView<'static>>>

@@ -20,7 +20,7 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::scheduler::{self, Completed, Dispatched};
-use crate::{App, blobs::Blobs, logs};
+use crate::{App, blobs::Blobs, cache, logs};
 
 use ir::__buffa::oneof::{job_event, runner_action};
 
@@ -28,7 +28,7 @@ use ir::__buffa::oneof::{job_event, runner_action};
 /// phase 7, so it is long; a runner whose credential lapses registers again.
 const CREDENTIAL_TTL: Duration = Duration::from_secs(30 * 24 * 3600);
 /// How long signed blob URLs in assignments and uploads are valid.
-const BLOB_URL_TTL: Duration = Duration::from_secs(6 * 3600);
+pub(crate) const BLOB_URL_TTL: Duration = Duration::from_secs(6 * 3600);
 /// Pool of runners registered with the configured token.
 pub const DEFAULT_POOL: &str = "default";
 
@@ -84,7 +84,7 @@ fn new_secret() -> Result<String, ConnectError> {
     Ok(hex::encode(b))
 }
 
-fn internal(e: impl std::fmt::Display) -> ConnectError {
+pub(crate) fn internal(e: impl std::fmt::Display) -> ConnectError {
     tracing::error!(error = %e, "runner service");
     ConnectError::internal("internal error; see the server log")
 }
@@ -264,6 +264,7 @@ impl Runners {
             .map(|j| j.steps.iter().map(step_name).collect())
             .unwrap_or_default();
         app.logs.start(job, lease.attempt, steps);
+        let (_, access) = cache::job_access(app, org, job).await?;
 
         let mut needs = Vec::new();
         let mut inputs = Vec::new();
@@ -319,6 +320,7 @@ impl Runners {
             cancel_grace_ms: millis(app.runner.cancel_grace),
             run_id: data.run.to_string(),
             run_attempt: u32::try_from(lease.run_attempt).unwrap_or(1),
+            cache: cache::assignment(&access).into(),
             ..Default::default()
         })
     }
@@ -699,22 +701,27 @@ impl RunnerService for Runners {
     async fn lookup_cache(
         &self,
         ctx: RequestContext,
-        _request: ServiceRequest<'_, ir::LookupCacheRequest>,
+        request: ServiceRequest<'_, ir::LookupCacheRequest>,
     ) -> ServiceResult<ir::LookupCacheResponse> {
-        self.runner(&ctx).await?;
-        // The step cache on the server is phase 6: every lookup misses.
-        Response::ok(ir::LookupCacheResponse::default())
+        let (org, runner) = self.runner(&ctx).await?;
+        let req = request.to_owned_message();
+        let (job, _, _) = self
+            .leased(org, &runner, &req.job_id, &req.lease_id)
+            .await?;
+        Response::ok(cache::lookup(self.app(), org, job, &req).await?)
     }
 
     async fn commit_cache(
         &self,
         ctx: RequestContext,
-        _request: ServiceRequest<'_, ir::CommitCacheRequest>,
+        request: ServiceRequest<'_, ir::CommitCacheRequest>,
     ) -> ServiceResult<ir::CommitCacheResponse> {
-        self.runner(&ctx).await?;
-        Err(ConnectError::unimplemented(
-            "the step cache on the server comes in phase 6",
-        ))
+        let (org, runner) = self.runner(&ctx).await?;
+        let req = request.to_owned_message();
+        let (job, _, _) = self
+            .leased(org, &runner, &req.job_id, &req.lease_id)
+            .await?;
+        Response::ok(cache::commit(self.app(), org, job, &req).await?)
     }
 
     async fn prepare_upload(
@@ -725,11 +732,11 @@ impl RunnerService for Runners {
         let (org, runner) = self.runner(&ctx).await?;
         let req = request.to_owned_message();
         let job = parse_uuid("job", &req.job_id)?;
-        if req.kind != EnumValue::Known(ir::BlobKind::BLOB_KIND_OUTPUTS) {
-            return Err(ConnectError::invalid_argument(
-                "only output archives can be uploaded before phase 6",
-            ));
-        }
+        let dir = match req.kind {
+            EnumValue::Known(ir::BlobKind::BLOB_KIND_OUTPUTS) => "outputs",
+            EnumValue::Known(ir::BlobKind::BLOB_KIND_CACHE) => "cache",
+            _ => return Err(ConnectError::invalid_argument("unknown blob kind")),
+        };
         let state = self
             .app()
             .store
@@ -742,8 +749,24 @@ impl RunnerService for Runners {
                 "the job isn't leased to this runner",
             ));
         }
-        let key = Blobs::key(org, &format!("outputs/{job}/{}.tar.gz", Uuid::now_v7()))
-            .map_err(internal)?;
+        if dir == "cache" {
+            let (_, access) = cache::job_access(self.app(), org, job)
+                .await
+                .map_err(internal)?;
+            if let cache::Access::Off(why) = access {
+                return Err(ConnectError::failed_precondition(format!(
+                    "the job has no cache: {why}"
+                )));
+            }
+            if req.size > self.app().cache.scope_limit {
+                return Err(ConnectError::failed_precondition(format!(
+                    "a cache entry of {} bytes is larger than a scope may hold",
+                    req.size
+                )));
+            }
+        }
+        let key =
+            Blobs::key(org, &format!("{dir}/{job}/{}.tar.gz", Uuid::now_v7())).map_err(internal)?;
         let url = self
             .app()
             .blobs

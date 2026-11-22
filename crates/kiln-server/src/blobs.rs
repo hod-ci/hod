@@ -139,6 +139,55 @@ impl Blobs {
         }
     }
 
+    /// The size of the blob at `key`, or `None` if there is none.
+    pub async fn size(&self, key: &str) -> Result<Option<u64>, Error> {
+        if !valid_key(key) {
+            return Err(format!("invalid blob key {key:?}").into());
+        }
+        match self.store.head(&self.path(key)).await {
+            Ok(meta) => Ok(Some(meta.size)),
+            Err(object_store::Error::NotFound { .. }) => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// Deletes the blob at `key`; a missing blob is not an error.
+    pub async fn delete(&self, key: &str) -> Result<(), Error> {
+        if !valid_key(key) {
+            return Err(format!("invalid blob key {key:?}").into());
+        }
+        match self.store.delete(&self.path(key)).await {
+            Ok(()) | Err(object_store::Error::NotFound { .. }) => Ok(()),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// The blobs whose keys start with `prefix` (whole segments, such as
+    /// `<org>/cache`), with when each was last written.
+    pub async fn list(&self, prefix: &str) -> Result<Vec<(String, SystemTime)>, Error> {
+        if !valid_key(prefix) {
+            return Err(format!("invalid blob prefix {prefix:?}").into());
+        }
+        let strip = if self.prefix.is_empty() {
+            String::new()
+        } else {
+            format!("{}/", self.prefix)
+        };
+        let mut out = Vec::new();
+        let mut items = self.store.list(Some(&self.path(prefix)));
+        while let Some(item) = items.next().await {
+            let meta = match item {
+                Ok(m) => m,
+                Err(object_store::Error::NotFound { .. }) => continue,
+                Err(e) => return Err(e.into()),
+            };
+            let full = meta.location.to_string();
+            let key = full.strip_prefix(&strip).unwrap_or(&full).to_string();
+            out.push((key, meta.last_modified.into()));
+        }
+        Ok(out)
+    }
+
     fn path(&self, key: &str) -> Path {
         if self.prefix.is_empty() {
             Path::from(key)

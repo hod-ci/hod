@@ -64,6 +64,8 @@ pub struct App {
     pub forge_settings: forges::ForgeSettings,
     /// The server's URL, for links in commit statuses. No trailing slash.
     pub public_url: String,
+    /// Cache limits and timings.
+    pub cache: cache::CacheSettings,
 }
 
 impl App {
@@ -110,6 +112,7 @@ impl App {
             }),
             forge_settings: forges::ForgeSettings::default(),
             public_url: config.public_url.clone(),
+            cache: cache::CacheSettings::from_config(config),
         })
     }
 }
@@ -208,6 +211,7 @@ pub async fn serve(
         tokio::spawn(runners::watch_leases(app.clone())),
         tokio::spawn(forges::process_deliveries(app.clone())),
         tokio::spawn(forges::send_statuses(app.clone())),
+        tokio::spawn(cache::collect(app.clone())),
     ];
     let _stop = AbortOnDrop(background);
     axum::serve(listener, router(app))

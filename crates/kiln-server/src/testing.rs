@@ -170,6 +170,7 @@ impl TestServer {
         let mut app = crate::App::new(store, &config).await.unwrap();
         app.runner = settings;
         app.forge_settings = opts.forge_settings;
+        app.cache = opts.cache;
         if let Some(forge) = opts.forge {
             app.forge = Some(forge);
         }
@@ -205,6 +206,8 @@ pub struct TestOptions {
     pub forge: Option<Arc<dyn Forge>>,
     /// Webhook and status timings: short ones by default.
     pub forge_settings: crate::forges::ForgeSettings,
+    /// Cache limits and timings.
+    pub cache: crate::cache::CacheSettings,
 }
 
 impl Default for TestOptions {
@@ -222,6 +225,7 @@ impl Default for TestOptions {
                 status_backoff_max: Duration::from_millis(500),
                 ..Default::default()
             },
+            cache: crate::cache::CacheSettings::default(),
         }
     }
 }
