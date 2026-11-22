@@ -1,0 +1,4 @@
+# npm's download cache (not node_modules).
+paths:
+  - ${npm_config_cache:-$HOME/.npm}
+key_files: ['**/package-lock.json', '**/npm-shrinkwrap.json']

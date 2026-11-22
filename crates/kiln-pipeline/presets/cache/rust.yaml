@@ -1,0 +1,8 @@
+# Cargo's downloads: the registry index, crate archives and git checkouts.
+# Not target/: it is large, and cargo never cleans it. Add `paths: [target]`
+# in the pipeline for that.
+paths:
+  - ${CARGO_HOME:-$HOME/.cargo}/registry/index
+  - ${CARGO_HOME:-$HOME/.cargo}/registry/cache
+  - ${CARGO_HOME:-$HOME/.cargo}/git/db
+key_files: ['**/Cargo.lock']

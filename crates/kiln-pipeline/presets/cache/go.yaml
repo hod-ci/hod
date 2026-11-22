@@ -1,0 +1,5 @@
+# Go's module cache and build cache. The golang image sets GOPATH=/go.
+paths:
+  - ${GOMODCACHE:-${GOPATH:-$HOME/go}/pkg/mod}
+  - ${GOCACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/go-build}
+key_files: ['**/go.sum']

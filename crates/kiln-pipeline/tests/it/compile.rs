@@ -199,6 +199,38 @@ const ERROR_CASES: &[(&str, &str, &[&str])] = &[
         "version: 0\non: [push]\njobs:\n  a:\n    runs-on: &l linux\n    steps: [{run: x}]\n  b:\n    runs-on: *l\n    steps: [{run: x}]\n",
         &["YAML aliases are not supported"],
     ),
+    (
+        "unknown cache preset",
+        "version: 0\non: [push]\njobs:\n  a:\n    cache: [rusty]\n    steps: [{run: x}]\n",
+        &[
+            r#"job a: cache: unknown preset "rusty" (did you mean "rust"?); built in: go, npm, pip, rust"#,
+        ],
+    ),
+    (
+        "cache not a list",
+        "version: 0\non: [push]\njobs:\n  a:\n    cache: rust\n    steps: [{run: x}]\n",
+        &["job a: cache must be a list of presets (go, npm, pip, rust)"],
+    ),
+    (
+        "cache without key files",
+        "version: 0\non: [push]\njobs:\n  a:\n    cache: [{paths: [~/.m2]}]\n    steps: [{run: x}]\n",
+        &["job a: cache: needs at least one entry in key_files"],
+    ),
+    (
+        "cache paths a shell would run",
+        "version: 0\non: [push]\njobs:\n  a:\n    cache:\n      - {paths: ['$(id)/x', ../up, /], key_files: [/etc/passwd]}\n    steps: [{run: x}]\n",
+        &[
+            r#"path "$(id)/x": $ must start $VAR or ${VAR}"#,
+            r#"path "../up" has a .. segment"#,
+            r#"path "/" is the whole root, home or workspace"#,
+            r#"key file pattern "/etc/passwd" must be relative to the workspace"#,
+        ],
+    ),
+    (
+        "cache listed twice",
+        "version: 0\non: [push]\njobs:\n  a:\n    cache: [go, go]\n    steps: [{run: x}]\n",
+        &["job a: cache: the same entry is listed twice"],
+    ),
 ];
 
 #[test]
@@ -270,4 +302,17 @@ fn docker_flag() {
             .map(|j| (j.name.as_str(), j.docker))
             .collect();
     assert_eq!(flags, [("a", true), ("b", false), ("c", false)]);
+}
+
+#[test]
+fn job_caches_expand_presets_and_keep_inline_entries() {
+    let src = "version: 0\non: [push]\njobs:\n  a:\n    cache:\n      - rust\n      - paths: [target, '${M2:-$HOME/.m2}']\n        key_files: ['**/pom.xml']\n    steps: [{run: x}]\n";
+    let p = compile_src(src).unwrap_or_else(|d| panic!("{d}"));
+    let c = &p.ir.jobs[0].dependency_caches;
+    assert_eq!(c.len(), 2);
+    assert_eq!(c[0].origin, "kiln/presets/cache/rust@builtin");
+    assert_eq!(c[0].key_files, ["**/Cargo.lock"]);
+    assert!(c[0].paths[0].starts_with("${CARGO_HOME:-$HOME/.cargo}/"));
+    assert_eq!(c[1].origin, "");
+    assert_eq!(c[1].paths, ["target", "${M2:-$HOME/.m2}"]);
 }

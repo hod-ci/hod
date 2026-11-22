@@ -30,6 +30,8 @@ pub struct Plan {
     pub vars: Vec<(String, String)>,
     /// Jobs, in an order where needed jobs come first.
     pub jobs: Vec<JobPlan>,
+    /// Show what presets expand to (`kiln plan --expand`).
+    pub expand: bool,
 }
 
 /// The plan for one job.
@@ -47,6 +49,8 @@ pub struct JobPlan {
     pub image: String,
     /// The job gets its own Docker daemon (`docker: true`).
     pub docker: bool,
+    /// Its dependency caches (job-level `cache:`), presets expanded.
+    pub caches: Vec<ir::DependencyCache>,
     /// Plans for the steps, if the job isn't skipped.
     pub steps: Vec<StepPlan>,
 }
@@ -90,6 +94,7 @@ pub fn plan(pipeline: &Pipeline, event: &ir::Event) -> Result<Plan, PlanError> {
         trigger_reason,
         vars: Vec::new(),
         jobs: Vec::new(),
+        expand: false,
     };
     if !triggered {
         return Ok(plan);
@@ -112,6 +117,7 @@ pub fn plan(pipeline: &Pipeline, event: &ir::Event) -> Result<Plan, PlanError> {
             reason: String::new(),
             image: String::new(),
             docker: job.docker,
+            caches: job.dependency_caches.clone(),
             steps: Vec::new(),
         };
         for n in &job.needs {
@@ -345,6 +351,14 @@ fn mark(s: Status) -> &'static str {
     }
 }
 
+/// A dependency cache's short name: its preset, or its first path.
+fn cache_name(c: &ir::DependencyCache) -> String {
+    match c.origin.rsplit_once('/') {
+        Some((_, name)) => name.split('@').next().unwrap_or(name).to_string(),
+        None => c.paths.first().cloned().unwrap_or_default(),
+    }
+}
+
 impl fmt::Display for Plan {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let ev = &self.event;
@@ -375,6 +389,10 @@ impl fmt::Display for Plan {
             if j.docker {
                 notes.push("docker".into());
             }
+            if !j.caches.is_empty() {
+                let names: Vec<String> = j.caches.iter().map(cache_name).collect();
+                notes.push(format!("cache {}", names.join(", ")));
+            }
             if !j.reason.is_empty() {
                 notes.push(j.reason.clone());
             }
@@ -382,6 +400,18 @@ impl fmt::Display for Plan {
                 write!(line, "  {}", notes.join("; "))?;
             }
             writeln!(f, "{}", line.trim_end())?;
+            if self.expand {
+                for c in &j.caches {
+                    let from = if c.origin.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" ({})", c.origin)
+                    };
+                    writeln!(f, "      cache {}{from}", cache_name(c))?;
+                    writeln!(f, "        paths:     {}", c.paths.join(", "))?;
+                    writeln!(f, "        key_files: {}", c.key_files.join(", "))?;
+                }
+            }
             for s in &j.steps {
                 let mut sl = format!("      {} {}", mark(s.status), s.name);
                 if s.cached {

@@ -1,0 +1,4 @@
+# pip's download and wheel cache.
+paths:
+  - ${PIP_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/pip}
+key_files: ['**/requirements*.txt', '**/pyproject.toml', '**/poetry.lock', '**/Pipfile.lock']

@@ -7,6 +7,7 @@ use kiln_cel::{COST_LIMIT, Checker, Decl};
 use kiln_proto::kiln::v1 as ir;
 
 use crate::diag::{Diagnostics, Pos};
+use crate::presets;
 use crate::yaml::{self, Kind, Node};
 use yaml_rust2::scanner::TScalarStyle;
 
@@ -16,11 +17,12 @@ const TOP_KEYS: &[&str] = &["version", "on", "vars", "jobs"];
 const TOP_FUTURE: &[&str] = &["inputs", "registries"];
 const TRIGGER_KEYS: &[&str] = &["push", "pull_request"];
 const TRIGGER_FUTURE: &[&str] = &["schedule", "manual", "api"];
-const JOB_KEYS: &[&str] = &["needs", "runs-on", "image", "if", "env", "docker", "steps"];
+const JOB_KEYS: &[&str] = &[
+    "needs", "runs-on", "image", "if", "env", "docker", "cache", "steps",
+];
 const JOB_FUTURE: &[&str] = &[
     "matrix",
     "services",
-    "cache",
     "environment",
     "secrets",
     "identity",
@@ -487,6 +489,7 @@ impl Compiler<'_> {
                         .boolean(&f.value, &format!("{what}: docker"))
                         .unwrap_or_default()
                 }
+                "cache" => j.dependency_caches = self.dependency_caches(&f.value, &what),
                 "steps" => {
                     have_steps = true;
                     match &f.value.kind {
@@ -510,6 +513,96 @@ impl Compiler<'_> {
                 .add(e.key_pos, format!("{what}: missing required key \"steps\""));
         }
         j
+    }
+
+    /// A job's `cache:`: a list of preset names and `{paths, key_files}`
+    /// mappings (pipeline-format.md, section 7).
+    fn dependency_caches(&mut self, n: &Node, job: &str) -> Vec<ir::DependencyCache> {
+        let what = format!("{job}: cache");
+        let Kind::Seq(items) = &n.kind else {
+            self.diags.add(
+                n.pos,
+                format!(
+                    "{what} must be a list of presets ({}) or {{paths, key_files}} entries",
+                    presets::cache_presets().join(", ")
+                ),
+            );
+            return Vec::new();
+        };
+        let mut out: Vec<ir::DependencyCache> = Vec::new();
+        for item in items {
+            let mut c = if let Kind::Scalar(name) = &item.kind {
+                match presets::cache_preset(&name.value) {
+                    Some(c) => c,
+                    None => {
+                        let known = presets::cache_presets();
+                        let hint = closest(&name.value, &known)
+                            .map(|s| format!(" (did you mean {s:?}?)"))
+                            .unwrap_or_default();
+                        self.diags.add(
+                            item.pos,
+                            format!(
+                                "{what}: unknown preset {:?}{hint}; built in: {}",
+                                name.value,
+                                known.join(", ")
+                            ),
+                        );
+                        continue;
+                    }
+                }
+            } else {
+                let entries = self.mapping(item, &what);
+                if entries.is_empty() {
+                    continue;
+                }
+                self.check_keys(&entries, &["paths", "key_files"], &[], &what);
+                let mut c = ir::DependencyCache::default();
+                for e in &entries {
+                    match e.key.as_str() {
+                        "paths" => c.paths = self.string_list(&e.value, &format!("{what}: paths")),
+                        "key_files" => {
+                            c.key_files = self.string_list(&e.value, &format!("{what}: key_files"))
+                        }
+                        _ => {}
+                    }
+                }
+                // Without key files an entry's key never changes, so it
+                // would be saved once and never refreshed.
+                for (key, list) in [("paths", &c.paths), ("key_files", &c.key_files)] {
+                    if list.is_empty() {
+                        self.diags.add(
+                            item.pos,
+                            format!("{what}: needs at least one entry in {key}"),
+                        );
+                    }
+                }
+                let problems: Vec<String> = c
+                    .paths
+                    .iter()
+                    .filter_map(|p| presets::check_path(p).err())
+                    .chain(
+                        c.key_files
+                            .iter()
+                            .filter_map(|k| presets::check_key_file(k).err()),
+                    )
+                    .collect();
+                for p in problems {
+                    self.diags.add(item.pos, format!("{what}: {p}"));
+                }
+                c
+            };
+            if out
+                .iter()
+                .any(|o| o.paths == c.paths && o.origin == c.origin)
+            {
+                self.diags
+                    .add(item.pos, format!("{what}: the same entry is listed twice"));
+                continue;
+            }
+            c.location = loc(item.pos);
+            out.push(c);
+        }
+        out
     }
 
     fn step(&mut self, n: &Node, job: &str, index: usize, scope: Scope<'_>) -> ir::Step {

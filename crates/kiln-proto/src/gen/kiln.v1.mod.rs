@@ -51,6 +51,7 @@ pub mod __buffa {
         reg.register_json_any(super::__TEMPLATE_JSON_ANY);
         reg.register_json_any(super::__TEMPLATE_PART_JSON_ANY);
         reg.register_json_any(super::__JOB_JSON_ANY);
+        reg.register_json_any(super::__DEPENDENCY_CACHE_JSON_ANY);
         reg.register_json_any(super::__STEP_JSON_ANY);
         reg.register_json_any(super::__STEP_CACHE_JSON_ANY);
         reg.register_json_any(super::__JOB_RESULT_JSON_ANY);
@@ -137,6 +138,10 @@ pub use self::__buffa::view::TemplatePartOwnedView;
 pub use self::__buffa::view::JobView;
 #[doc(inline)]
 pub use self::__buffa::view::JobOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::DependencyCacheView;
+#[doc(inline)]
+pub use self::__buffa::view::DependencyCacheOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::StepView;
 #[doc(inline)]

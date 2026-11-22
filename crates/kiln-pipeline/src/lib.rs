@@ -17,6 +17,7 @@ mod decide;
 mod diag;
 mod eval;
 pub mod plan;
+pub mod presets;
 mod yaml;
 
 pub use decide::{Decision, Skip, decide_job};

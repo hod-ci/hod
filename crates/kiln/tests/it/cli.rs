@@ -86,6 +86,30 @@ fn plan_event_file() {
 }
 
 #[test]
+fn plan_expand_shows_what_cache_presets_become() {
+    let f = temp_file(
+        "caches.yaml",
+        "version: 0\non: [push]\njobs:\n  a:\n    cache: [rust, {paths: [node_modules], key_files: [package-lock.json]}]\n    steps: [{run: x}]\n",
+    );
+    let plain = text(&kiln(&["plan", "--file", &f]).stdout);
+    assert!(plain.contains("a  cache rust, node_modules"), "{plain}");
+    assert!(!plain.contains("key_files"), "{plain}");
+    let out = kiln(&["plan", "--file", &f, "--expand"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let s = text(&out.stdout);
+    assert!(
+        s.contains("cache rust (kiln/presets/cache/rust@builtin)"),
+        "{s}"
+    );
+    assert!(
+        s.contains("paths:     ${CARGO_HOME:-$HOME/.cargo}/registry/index"),
+        "{s}"
+    );
+    assert!(s.contains("key_files: **/Cargo.lock"), "{s}");
+    assert!(s.contains("key_files: package-lock.json"), "{s}");
+}
+
+#[test]
 fn compile_prints_ir_json() {
     let out = kiln(&["compile"]);
     assert!(out.status.success(), "{}", text(&out.stderr));

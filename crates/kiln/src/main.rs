@@ -70,6 +70,9 @@ pub(crate) struct FileArg {
 struct PlanArgs {
     #[command(flatten)]
     file: FileArg,
+    /// Also show what cache presets expand to
+    #[arg(long)]
+    expand: bool,
     #[command(flatten)]
     event: EventArgs,
 }
@@ -153,7 +156,8 @@ fn run(cmd: Cmd) -> Result<ExitCode> {
             let Some(p) = compiled else {
                 return Ok(ExitCode::FAILURE);
             };
-            let plan = kiln_pipeline::plan::plan(&p, &event(&args.event)?)?;
+            let mut plan = kiln_pipeline::plan::plan(&p, &event(&args.event)?)?;
+            plan.expand = args.expand;
             print!("{plan}");
             Ok(ExitCode::SUCCESS)
         }

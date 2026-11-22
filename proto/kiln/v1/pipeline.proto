@@ -103,6 +103,26 @@ message Job {
   // The job gets its own Docker daemon and the docker CLI (`docker: true`).
   // Only runners that allow it run such jobs (capability "dind").
   bool docker = 9;
+  // Folders restored before the first step that runs and saved after the
+  // job succeeds (job-level `cache:`), with presets expanded.
+  repeated DependencyCache dependency_caches = 10;
+}
+
+// DependencyCache is one job-level `cache:` entry: folders a job's steps
+// fill with downloads, such as cargo's registry. It never skips a step.
+message DependencyCache {
+  // Paths, expanded in the job's environment: `$VAR`, `${VAR}`,
+  // `${VAR:-default}` and a leading `~/`. Relative paths are in the
+  // workspace.
+  repeated string paths = 1;
+  // Workspace globs whose contents make the entry's key, such as
+  // `**/Cargo.lock`.
+  repeated string key_files = 2;
+  // The preset it came from, such as `kiln/presets/cache/rust@builtin`;
+  // empty when written out in the pipeline.
+  string origin = 3;
+  // Where it is written.
+  Location location = 4;
 }
 
 // Step is one command in a job.
