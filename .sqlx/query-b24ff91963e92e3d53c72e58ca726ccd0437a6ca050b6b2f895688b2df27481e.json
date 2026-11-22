@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO kiln_pushes (org_id, repo_url, git_ref, sha, job_id)\n               VALUES ($1, $2, $3, $4, $5)\n               ON CONFLICT (org_id, repo_url, git_ref, sha) DO UPDATE SET created_at = now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b24ff91963e92e3d53c72e58ca726ccd0437a6ca050b6b2f895688b2df27481e"
+}

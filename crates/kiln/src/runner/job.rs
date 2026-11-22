@@ -132,6 +132,16 @@ fn run_job(
     // The server says which cache scopes the job may use; none (a tag run)
     // means every step runs and nothing is stored.
     opts.use_cache = a.cache.is_set();
+    // Each granted step pushes `origin` through the server's git proxy with
+    // its push token; no other step gets it (ADR-0014).
+    if let Some(src) = a.source.as_option().filter(|s| !s.proxy_url.is_empty()) {
+        for g in &a.push_grants {
+            opts.step_git_config.insert(
+                g.step as usize,
+                push_config(&src.proxy_url, &src.clone_url, &g.token),
+            );
+        }
+    }
     Ok(kiln_engine::run_job(
         JobRequest {
             pipeline: &pipeline,
@@ -147,6 +157,19 @@ fn run_job(
         Arc::new(PipeStorage(out)),
         reporter,
     )?)
+}
+
+/// The git config that sends `git push origin` (whose URL is `clone_url`)
+/// through the proxy at `proxy` with `token`.
+fn push_config(proxy: &str, clone_url: &str, token: &str) -> Vec<(String, String)> {
+    let proxy = proxy.trim_end_matches('/');
+    vec![
+        (format!("url.{proxy}.pushInsteadOf"), clone_url.to_string()),
+        (
+            format!("http.{proxy}/.extraHeader"),
+            format!("Authorization: Bearer {token}"),
+        ),
+    ]
 }
 
 /// Storage carried out by the supervisor.

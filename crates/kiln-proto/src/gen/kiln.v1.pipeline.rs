@@ -2285,6 +2285,17 @@ pub struct Step {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub location: ::buffa::MessageField<Location, ::buffa::Inline<Location>>,
+    /// Refs the step may push to, as globs on full ref names such as
+    /// "refs/tags/v*" (ADR-0014). Empty: it can't push. Never granted on pull
+    /// requests, and a step with push is never cached.
+    ///
+    /// Field 9: `push`
+    #[serde(
+        rename = "push",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub push: ::buffa::alloc::vec::Vec<::buffa::alloc::string::String>,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -2300,6 +2311,7 @@ impl ::core::fmt::Debug for Step {
             .field("cache", &self.cache)
             .field("outputs", &self.outputs)
             .field("location", &self.location)
+            .field("push", &self.push)
             .finish()
     }
 }
@@ -2372,6 +2384,9 @@ impl ::buffa::Message for Step {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        for v in &self.push {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -2422,6 +2437,9 @@ impl ::buffa::Message for Step {
                 buf,
             );
             self.location.write_to(__cache, buf);
+        }
+        for v in &self.push {
+            ::buffa::types::put_string_field(9u32, v, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -2512,6 +2530,17 @@ impl ::buffa::Message for Step {
                     ctx,
                 )?;
             }
+            9u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __elem = ::buffa::types::decode_string(buf)?;
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&__elem),
+                )?;
+                self.push.push(__elem);
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -2528,6 +2557,7 @@ impl ::buffa::Message for Step {
         self.cache = ::buffa::MessageField::none();
         self.outputs.clear();
         self.location = ::buffa::MessageField::none();
+        self.push.clear();
         self.__buffa_unknown_fields.clear();
     }
 }

@@ -210,6 +210,10 @@ pub struct Options {
     /// Run only these jobs and the jobs they need, transitively. `None` runs
     /// every job.
     pub only: Option<Vec<String>>,
+    /// Git config for single steps, by index: a runner's push grants
+    /// (ADR-0014). It goes into that step's environment only, after the
+    /// step cache key is computed, and never into a log.
+    pub step_git_config: HashMap<usize, Vec<(String, String)>>,
 }
 
 impl Options {
@@ -229,6 +233,7 @@ impl Options {
             keep_workspaces: false,
             cancel: Arc::new(AtomicBool::new(false)),
             only: None,
+            step_git_config: HashMap::new(),
         }
     }
 }
@@ -283,6 +288,8 @@ struct StepWork {
     gate: Result<(), StepOutcome>,
     cache_inputs: Option<Vec<String>>,
     outputs: Vec<String>,
+    /// Extra git config for this step alone ([`Options::step_git_config`]).
+    git_config: Vec<(String, String)>,
 }
 
 /// Shared by every job thread of a run.
@@ -649,7 +656,7 @@ fn prepare(
     );
 
     let mut steps = Vec::new();
-    for step in &job.steps {
+    for (index, step) in job.steps.iter().enumerate() {
         let mut gate = match pipeline.condition(step.condition.as_option(), &context) {
             Ok(Tri::True) => Ok(()),
             Ok(_) => Err(StepOutcome::Skipped(format!(
@@ -675,6 +682,12 @@ fn prepare(
             gate,
             cache_inputs: step.cache.as_option().map(|c| c.inputs.clone()),
             outputs: step.outputs.clone(),
+            git_config: ctx
+                .opts
+                .step_git_config
+                .get(&index)
+                .cloned()
+                .unwrap_or_default(),
         });
     }
     Ok(JobWork {
@@ -687,6 +700,29 @@ fn prepare(
         steps,
         caches: job.dependency_caches.clone(),
     })
+}
+
+/// Adds `config` to the `GIT_CONFIG_COUNT`/`KEY_n`/`VALUE_n` entries in
+/// `env`, after the ones already there.
+fn add_git_config(env: &mut Vec<(String, String)>, config: &[(String, String)]) {
+    if config.is_empty() {
+        return;
+    }
+    let count = |env: &[(String, String)]| {
+        env.iter()
+            .rev()
+            .find(|(k, _)| k == "GIT_CONFIG_COUNT")
+            .and_then(|(_, v)| v.parse::<usize>().ok())
+            .unwrap_or(0)
+    };
+    let mut n = count(env);
+    env.retain(|(k, _)| k != "GIT_CONFIG_COUNT");
+    for (k, v) in config {
+        env.push((format!("GIT_CONFIG_KEY_{n}"), k.clone()));
+        env.push((format!("GIT_CONFIG_VALUE_{n}"), v.clone()));
+        n += 1;
+    }
+    env.push(("GIT_CONFIG_COUNT".into(), n.to_string()));
 }
 
 /// Renders env templates, sorted by name.
@@ -1011,10 +1047,22 @@ fn run_step(
         log(Some(index), line)
     });
     let mut file = fs::File::create(logs.join(format!("{index:02}.log"))).ok();
+    // A grant's git config, with the git config already there, goes out of
+    // band: it carries a token.
+    let mut secret_env = Vec::new();
+    if !step.git_config.is_empty() {
+        let (git, rest): (Vec<_>, Vec<_>) = user_env
+            .into_iter()
+            .partition(|(k, _)| k.starts_with("GIT_CONFIG_"));
+        user_env = rest;
+        secret_env = git;
+        add_git_config(&mut secret_env, &step.git_config);
+    }
     let spec = StepSpec {
         script: step.script.clone(),
         dir: step.dir.clone(),
         env: user_env,
+        secret_env,
     };
     let code = match env.run(&spec, &mut |line| {
         if let Some(f) = file.as_mut() {
@@ -1105,6 +1153,32 @@ fn run_id() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn git_config_is_added_after_whats_there() {
+        let mut env = vec![
+            ("GIT_CONFIG_COUNT".to_string(), "1".to_string()),
+            ("GIT_CONFIG_KEY_0".into(), "safe.directory".into()),
+            ("GIT_CONFIG_VALUE_0".into(), "*".into()),
+        ];
+        add_git_config(&mut env, &[("a.b".into(), "c".into())]);
+        assert_eq!(
+            env,
+            [
+                ("GIT_CONFIG_KEY_0".to_string(), "safe.directory".to_string()),
+                ("GIT_CONFIG_VALUE_0".into(), "*".into()),
+                ("GIT_CONFIG_KEY_1".into(), "a.b".into()),
+                ("GIT_CONFIG_VALUE_1".into(), "c".into()),
+                ("GIT_CONFIG_COUNT".into(), "2".into()),
+            ]
+        );
+        let mut none = vec![];
+        add_git_config(&mut none, &[("x".into(), "y".into())]);
+        assert_eq!(
+            none.last().unwrap(),
+            &("GIT_CONFIG_COUNT".into(), "1".into())
+        );
+    }
 
     #[test]
     fn placement_rules() {

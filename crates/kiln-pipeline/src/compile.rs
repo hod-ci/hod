@@ -34,7 +34,9 @@ const JOB_FUTURE: &[&str] = &[
     "with",
     "post",
 ];
-const STEP_KEYS: &[&str] = &["name", "run", "dir", "env", "if", "cache", "outputs"];
+const STEP_KEYS: &[&str] = &[
+    "name", "run", "dir", "env", "if", "cache", "outputs", "push",
+];
 const STEP_FUTURE: &[&str] = &[
     "uses", "with", "id", "secrets", "identity", "reports", "annotate", "timeout", "image",
 ];
@@ -663,8 +665,34 @@ impl Compiler<'_> {
                     s.cache = MessageField::some(cache);
                 }
                 "outputs" => s.outputs = self.string_list(&f.value, &format!("{what}: outputs")),
+                "push" => {
+                    s.push = self.string_list(&f.value, &format!("{what}: push"));
+                    if s.push.is_empty() {
+                        self.diags.add(
+                            f.value.pos,
+                            format!(
+                                "{what}: push needs at least one ref pattern, such as refs/tags/v*"
+                            ),
+                        );
+                    }
+                    for p in &s.push {
+                        if let Some(e) = crate::push::pattern_error(p) {
+                            self.diags.add(f.value.pos, format!("{what}: push: {e}"));
+                        }
+                    }
+                }
                 _ => {}
             }
+        }
+        if !s.push.is_empty() && s.cache.is_set() {
+            let pos = entries
+                .iter()
+                .find(|e| e.key == "cache")
+                .map_or(n.pos, |e| e.key_pos);
+            self.diags.add(
+                pos,
+                format!("{what}: a step that pushes has side effects, so it can't have cache:"),
+            );
         }
         if !have_run && !entries.iter().any(|e| e.key == "uses") {
             self.diags

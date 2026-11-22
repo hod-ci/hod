@@ -601,6 +601,11 @@ impl JobEnv for Container {
         for (k, v) in &step.env {
             cmd.arg("--env").arg(format!("{k}={v}"));
         }
+        // `--env NAME` takes the value from the docker CLI's environment,
+        // so it isn't on the command line.
+        for (k, v) in &step.secret_env {
+            cmd.arg("--env").arg(k).env(k, v);
+        }
         cmd.args([&self.name, "sh", "-c", WRAPPER, "kiln-step", &step.script]);
         stream(cmd, log)
     }

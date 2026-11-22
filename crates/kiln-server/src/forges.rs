@@ -134,6 +134,18 @@ async fn process(app: &App, d: ClaimedDelivery) -> Result<(), kiln_store::Error>
             return Ok(());
         }
     };
+    // Kiln's own pushes, through the git proxy, start no runs (ADR-0014).
+    if hook.event.r#type != "pull_request"
+        && let Some(job) = store
+            .kiln_push(d.org, &hook.clone_url, &hook.event.r#ref, &hook.event.sha)
+            .await?
+    {
+        let why = format!("pushed by Kiln job {job}: Kiln's own pushes don't start runs");
+        store
+            .end_delivery(d.org, d.id, DeliveryStatus::Ignored, &why)
+            .await?;
+        return Ok(());
+    }
     let repo = forge.repo_for_url(&hook.clone_url);
     let sha = hook.event.sha.clone();
     let src = Source {

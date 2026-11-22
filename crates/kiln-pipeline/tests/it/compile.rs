@@ -144,6 +144,24 @@ const ERROR_CASES: &[(&str, &str, &[&str])] = &[
         &[r#"step 1: "uses" is not supported in v0 yet"#],
     ),
     (
+        "push needs full ref patterns",
+        "version: 0\non: [push]\njobs:\n  a:\n    steps:\n      - run: x\n        push: [v*, refs/**]\n",
+        &[
+            "must be a full ref name starting with refs/",
+            "** isn't supported",
+        ],
+    ),
+    (
+        "push and cache don't mix",
+        "version: 0\non: [push]\njobs:\n  a:\n    steps:\n      - run: x\n        push: [refs/tags/*]\n        cache: {inputs: [a]}\n",
+        &["a step that pushes has side effects, so it can't have cache:"],
+    ),
+    (
+        "push needs a pattern",
+        "version: 0\non: [push]\njobs:\n  a:\n    steps:\n      - run: x\n        push: []\n",
+        &["push needs at least one ref pattern"],
+    ),
+    (
         "duplicate key",
         "version: 0\non: [push]\njobs:\n  a:\n    steps: [{run: x}]\n  a:\n    steps: [{run: y}]\n",
         &[r#"6:3: jobs: duplicate key "a" (first defined at 4:3)"#],
@@ -290,6 +308,17 @@ fn templates_render() {
         .template(p.ir.jobs[0].image.as_option(), &p.context(&ev, &vars, None))
         .unwrap();
     assert_eq!((s.as_str(), known), ("img:abc-2", true));
+}
+
+#[test]
+fn push_grants_compile_to_ref_patterns() {
+    let p = compile_src(
+        "version: 0\non: [push]\njobs:\n  a:\n    steps:\n      - run: x\n        push: [refs/tags/v*, refs/heads/main]\n      - run: y\n",
+    )
+    .unwrap();
+    let steps = &p.ir.jobs[0].steps;
+    assert_eq!(steps[0].push, ["refs/tags/v*", "refs/heads/main"]);
+    assert!(steps[1].push.is_empty());
 }
 
 #[test]

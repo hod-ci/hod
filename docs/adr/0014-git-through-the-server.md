@@ -21,7 +21,7 @@ For pushes, GitHub gives `GITHUB_TOKEN` `contents: write` per job. The token is 
 - **Pushing is a step grant with ref patterns:**
 
   ```yaml
-  - run: git tag "v$VERSION" && git push origin "v$VERSION"
+  - run: git push origin "HEAD:refs/tags/v$VERSION"
     push: ["refs/tags/v*"]
   ```
 
@@ -29,7 +29,9 @@ For pushes, GitHub gives `GITHUB_TOKEN` `contents: write` per job. The token is 
   - The proxy reads the ref updates at the start of each push and refuses any ref the patterns don't match.
   - A step with `push:` is never served from the step cache.
 - **Pull request runs never get push tokens.** The grant is ignored, and the plan says so.
-- **Pushes made by Kiln don't start runs.** The forge adapter ignores push events whose pusher is the forge credential's own user. This is GitHub's loop guard, and it covers tags too: a tag Kiln pushes doesn't trigger a tag run.
+- **Pushes made by Kiln don't start runs.** The proxy records each ref and commit it forwards, for a day, before the push reaches the forge, and a push event for exactly that ref and commit is ignored. This is GitHub's loop guard, and it covers tags too: a tag Kiln pushes doesn't trigger a tag run. Matching the pusher's account instead would also ignore people who push with the account Kiln's token belongs to, as in a dev setup.
+- The proxy refuses deletions, push certificates and compressed pushes. `.git` is read-only in jobs, so steps push a commit to a new ref (`HEAD:refs/tags/v1.2.0`).
+- Push tokens (`kpush_`) are passed to the step out of band (`docker exec --env NAME`, with the value in the CLI's environment), never on a command line where `ps` would show them.
 - Repositories that aren't on the configured forge (URLs triggered by an admin) are still cloned directly and must be public.
 
 ## Consequences

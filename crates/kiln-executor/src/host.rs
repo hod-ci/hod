@@ -73,7 +73,8 @@ impl JobEnv for HostEnv {
         let mut cmd = Command::new("sh");
         cmd.args(["-c", WRAPPER, "kiln-step", &step.script])
             .current_dir(dir)
-            .envs(step.env.iter().cloned());
+            .envs(step.env.iter().cloned())
+            .envs(step.secret_env.iter().cloned());
         stream(cmd, log)
     }
 
@@ -101,6 +102,7 @@ mod tests {
             script: "pwd; echo \"$GREETING\"\nfalse\necho unreachable".into(),
             dir: "sub".into(),
             env: vec![("GREETING".into(), "hi".into())],
+            secret_env: vec![],
         };
         let code = env.run(&step, &mut |l| lines.push(l.to_string())).unwrap();
         assert_eq!(code, 1, "errexit stops at false: {lines:?}");

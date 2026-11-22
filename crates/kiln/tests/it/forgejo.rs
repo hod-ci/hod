@@ -415,15 +415,31 @@ async fn forgejo_pushes_and_pull_requests_run_and_report_statuses() {
     }
 }
 
-/// Checks the checkout came through and left no token behind.
+/// Checks the checkout came through and left no token behind, then
+/// pushes a tag back with a grant, and fails to push without one or
+/// outside it. `.git` is read-only in jobs, so the tag is made by the push.
 const PRIVATE_PIPELINE: &str = r#"
 version: 0
-on: [push]
+on:
+  push:
+    branches: [trunk]
+    tags: ["v*"]
 jobs:
   build:
-    image: alpine:3.22
+    image: alpine/git:2.49.1
+    env:
+      GIT_TERMINAL_PROMPT: "0"
     steps:
-      - run: test -f README && ! grep -rq kjob_ .git
+      - name: checked out, no token left
+        run: test -f README && ! grep -rqE 'kjob_|kpush_' .git
+      - name: push a tag
+        run: git push origin HEAD:refs/tags/v1.0.0
+        push: ["refs/tags/v*"]
+      - name: no grant, no push
+        run: "! git push origin HEAD:refs/heads/sneaky"
+      - name: only the granted refs
+        run: "! git push origin HEAD:refs/heads/other"
+        push: ["refs/tags/v*"]
 "#;
 
 /// Whether `git ls-remote url` works, with `header` as an extra HTTP header.
@@ -491,6 +507,28 @@ async fn a_private_repository_is_cloned_through_the_server() {
     assert_eq!(d.status, DeliveryStatus::Done, "{d:?}");
     let run = e.ended(d.run.as_deref().unwrap()).await;
     assert_eq!(run.result, Some(RunResult::Success), "{run:#?}");
+
+    // The tag is on the forge; the refused pushes left nothing.
+    let tags = e
+        .forgejo
+        .api(Method::GET, "/repos/kiln/secret/tags", None)
+        .await;
+    let names: Vec<&str> = tags
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["v1.0.0"]);
+    let branches = e
+        .forgejo
+        .api(Method::GET, "/repos/kiln/secret/branches", None)
+        .await;
+    assert_eq!(branches.as_array().unwrap().len(), 1, "{branches}");
+    // The tag's webhook started no run: Kiln pushed it.
+    let d = e.next("push-by-kiln").await;
+    assert_eq!(d.status, DeliveryStatus::Ignored, "{d:?}");
+    assert!(d.reason.contains("pushed by Kiln"), "{}", d.reason);
 
     // The proxy serves nobody without a valid token of a running job.
     let proxy = format!("{}/git/{}", e.s.url, run.jobs[0].id);

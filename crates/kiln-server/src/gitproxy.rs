@@ -103,6 +103,10 @@ fn token(headers: &HeaderMap) -> Option<String> {
 /// What a valid token lets the caller reach: the job's repository on the
 /// forge, and how to authenticate there.
 struct Upstream {
+    org: kiln_store::OrgId,
+    job: Uuid,
+    /// The project's repository URL, as webhooks name it.
+    project_repo_url: String,
     repo_url: String,
     authorization: String,
     /// For push tokens: the step's ref patterns.
@@ -170,6 +174,9 @@ async fn upstream(
         ));
     }
     Ok(Upstream {
+        org: t.org,
+        job,
+        project_repo_url: repo_url.clone(),
         repo_url: repo_url.trim_end_matches('/').to_string(),
         authorization: auth.authorization,
         push_refs: t.push.map(|(_, refs)| refs),
@@ -362,8 +369,24 @@ async fn service_post(app: &App, job: &str, request: Request, service: Service) 
     }
     let body = body.into_data_stream().map_err(std::io::Error::other);
     let body = match (service, up.push_refs) {
-        (Service::ReceivePack, Some(_patterns)) => {
-            return refuse(StatusCode::FORBIDDEN, "pushing isn't supported yet");
+        (Service::ReceivePack, Some(patterns)) => {
+            let (body, pushed) =
+                match crate::gitpush::check_commands(body, &parts.headers, &patterns).await {
+                    Ok(b) => b,
+                    Err(r) => return *r,
+                };
+            // Before the push reaches the forge, so its webhook can't
+            // arrive first: Kiln's own pushes start no runs.
+            for (git_ref, sha) in &pushed {
+                if let Err(e) = app
+                    .store
+                    .record_kiln_push(up.org, &up.project_repo_url, git_ref, sha, up.job)
+                    .await
+                {
+                    return internal(&e);
+                }
+            }
+            body
         }
         _ => reqwest::Body::wrap_stream(body),
     };

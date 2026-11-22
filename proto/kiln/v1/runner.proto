@@ -205,6 +205,18 @@ message JobAssignment {
   // section 8). Unset means no cache: every step runs, and nothing is
   // stored.
   CacheAccess cache = 15;
+  // A push token for each step granted `push:` that runs on this event
+  // (never on pull requests; ADR-0014).
+  repeated PushGrant push_grants = 16;
+}
+
+// PushGrant lets one step push, through the git proxy, to the refs its
+// `push:` names.
+message PushGrant {
+  // The step's index in the job.
+  uint32 step = 1;
+  // The push token, starting with kpush_.
+  string token = 2;
 }
 
 // CacheAccess is what a job may do with the step and dependency caches. The

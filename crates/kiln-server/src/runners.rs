@@ -401,8 +401,37 @@ impl Runners {
         app.store
             .put_job_token(org, job, lease.seq, &hash(&job_token), None)
             .await?;
+        // A push token for each step granted push:, for jobs that clone
+        // through the proxy, never on pull requests (ADR-0014).
+        let proxy = proxy_url(app, job, &data.repo_url);
+        let mut push_grants = Vec::new();
+        if !proxy.is_empty() && !event.pull_request.is_set() {
+            let granted = pipeline
+                .jobs
+                .iter()
+                .find(|j| j.name == data.job_name)
+                .map(|j| j.steps.as_slice())
+                .unwrap_or_default();
+            for (i, step) in granted.iter().enumerate() {
+                if step.push.is_empty() {
+                    continue;
+                }
+                let token = crate::tokens::new(crate::tokens::Kind::Push)
+                    .map_err(|e| format!("random: {e}"))?;
+                let idx = i32::try_from(i).map_err(|_| "too many steps")?;
+                app.store
+                    .put_job_token(org, job, lease.seq, &hash(&token), Some((idx, &step.push)))
+                    .await?;
+                push_grants.push(ir::PushGrant {
+                    step: u32::try_from(i).unwrap_or_default(),
+                    token,
+                    ..Default::default()
+                });
+            }
+        }
         Ok(ir::JobAssignment {
             job_token,
+            push_grants,
             job_id: job.to_string(),
             lease_id: lease.seq.to_string(),
             attempt: u32::try_from(lease.attempt).unwrap_or_default(),
@@ -411,7 +440,7 @@ impl Runners {
             job_name: data.job_name,
             needs: needs.into_iter().collect(),
             source: MessageField::some(ir::SourceRef {
-                proxy_url: proxy_url(app, job, &data.repo_url),
+                proxy_url: proxy,
                 clone_url: data.repo_url,
                 sha: data.sha,
                 ..Default::default()
@@ -1041,6 +1070,9 @@ async fn sweep(app: &App) -> Result<(), crate::Error> {
     }
     if let Err(e) = app.store.delete_dead_job_tokens().await {
         tracing::warn!(error = %e, "deleting the tokens of ended jobs");
+    }
+    if let Err(e) = app.store.delete_old_kiln_pushes().await {
+        tracing::warn!(error = %e, "forgetting old pushes by Kiln");
     }
     match app.store.mark_gone_runners(app.runner.runner_gone).await {
         Ok(0) => {}

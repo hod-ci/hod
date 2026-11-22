@@ -122,7 +122,7 @@ Statuses never hold up runs.
 - The webhook endpoint takes no admin token. Anything unsigned or wrongly signed is refused before parsing.
 - Only repositories under the forge's URL are fetched for webhooks.
 - Repositories may be private. The server reads them with its forge token, and runners clone through the server's git proxy with their job token, so the forge token never reaches a runner ([ADR-0014](../adr/0014-git-through-the-server.md)). The token needs read access to every repository Kiln builds, and write access where pipelines push.
-- Push events whose pusher is the forge token's own user are ignored ("pushed by Kiln"), so a pipeline that pushes doesn't start itself again.
+- Pushes a Kiln job made through the git proxy start no runs: the proxy records each ref and commit it forwards, and a push event for exactly that is ignored ("pushed by Kiln job …"), so a pipeline that pushes doesn't start itself again. Other pushes by the same forge user still run, so a dev setup where the admin's token is also Kiln's works.
 - Fork pull requests don't run (section 3).
 - Secrets and the forge token never appear in logs, and `ForgejoConfig`'s `Debug` leaves them out.
 

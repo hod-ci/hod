@@ -34,7 +34,7 @@ jobs:
 
 type Client = RunnerServiceClient<HttpClient>;
 
-fn client(s: &TestServer, credential: Option<&str>) -> Client {
+pub(crate) fn client(s: &TestServer, credential: Option<&str>) -> Client {
     let mut config = ClientConfig::new(s.url.parse().unwrap());
     if let Some(c) = credential {
         config = config.with_default_header("authorization", format!("Bearer {c}"));

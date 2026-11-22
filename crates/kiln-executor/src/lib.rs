@@ -54,6 +54,10 @@ pub struct StepSpec {
     pub dir: String,
     /// Environment variables, in addition to the environment's own.
     pub env: Vec<(String, String)>,
+    /// Variables whose values must stay off command lines, such as a push
+    /// grant's token (ADR-0014): executors pass them out of band, where
+    /// `ps` can't show them. They come after `env`.
+    pub secret_env: Vec<(String, String)>,
 }
 
 /// An executor error: the environment couldn't be prepared or a step couldn't

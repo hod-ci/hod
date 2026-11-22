@@ -245,6 +245,7 @@ fn expand(
         script,
         dir: String::new(),
         env: env.to_vec(),
+        secret_env: Vec::new(),
     };
     let code = job_env
         .run(&spec, &mut |l| lines.push(l.to_string()))

@@ -143,6 +143,10 @@ message Step {
   repeated string outputs = 7;
   // Where the step is defined.
   Location location = 8;
+  // Refs the step may push to, as globs on full ref names such as
+  // "refs/tags/v*" (ADR-0014). Empty: it can't push. Never granted on pull
+  // requests, and a step with push is never cached.
+  repeated string push = 9;
 }
 
 // StepCache configures content-addressed caching of a step.

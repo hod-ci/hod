@@ -614,3 +614,80 @@ async fn runs_of_repositories_off_the_forge_get_no_statuses() {
         f.forge.posted()
     );
 }
+
+const PUSHING: &str = r#"
+version: 0
+on:
+  push: {branches: [trunk]}
+  pull_request: {}
+jobs:
+  release:
+    steps:
+      - run: make
+      - run: git push origin HEAD:refs/tags/v1
+        push: ["refs/tags/v*"]
+"#;
+
+#[tokio::test]
+async fn push_grants_go_to_pushes_never_to_pull_requests() {
+    let Some(f) = Fixture::with_files(&[(".kiln/pipeline.yaml", PUSHING)]).await else {
+        return;
+    };
+    let head = f.repo.git(&["rev-parse", "HEAD"]);
+    let d = f.run_for("push", &f.push("trunk", ZERO, &head)).await;
+    assert_eq!(d.status, DeliveryStatus::Done, "{d:?}");
+    let runner = Runner::register(&f.s, &[]).await;
+    let a = runner.take().await;
+    // It clones through the proxy, and only the second step may push.
+    let src = a.source.as_option().unwrap();
+    assert_eq!(
+        src.proxy_url,
+        format!("{}/git/{}", f.s.app.public_url, a.job_id)
+    );
+    assert_eq!(a.push_grants.len(), 1);
+    assert_eq!(a.push_grants[0].step, 1);
+    assert!(a.push_grants[0].token.starts_with("kpush_"));
+    // A push token is no job token.
+    let as_job = crate::runners::client(&f.s, Some(&a.push_grants[0].token));
+    let err = as_job
+        .push_job_events(kiln_pipeline::ir::PushJobEventsRequest {
+            job_id: a.job_id.clone(),
+            lease_id: a.lease_id.clone(),
+            ..Default::default()
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, connectrpc::ErrorCode::Unauthenticated);
+    runner.complete(&a, "success").await.unwrap();
+
+    let pr = json!({
+        "action": "opened",
+        "number": 4,
+        "pull_request": {
+            "number": 4,
+            "title": "Thing",
+            "base": {"ref": "trunk", "sha": head, "repo_id": 1},
+            "head": {"ref": "thing", "sha": head, "repo_id": 1},
+            "merge_base": head,
+        },
+        "repository": f.repository(),
+        "sender": {"login": "itay"},
+    });
+    let d = f.run_for("pull_request", &pr).await;
+    assert_eq!(d.status, DeliveryStatus::Done, "{d:?}");
+    let a = runner.take().await;
+    assert!(a.push_grants.is_empty(), "pull requests never push");
+
+    // A push a Kiln job made through the proxy starts no run.
+    let job: Uuid = a.job_id.parse().unwrap();
+    let clone_url = f.forge.clone_url("kiln", "app");
+    let next = f.repo.commit(&[("VERSION", "1\n")]);
+    f.s.app
+        .store
+        .record_kiln_push(f.s.app.org, &clone_url, "refs/heads/trunk", &next, job)
+        .await
+        .unwrap();
+    let d = f.run_for("push", &f.push("trunk", &head, &next)).await;
+    assert_eq!(d.status, DeliveryStatus::Ignored, "{d:?}");
+    assert!(d.reason.contains("pushed by Kiln job"), "{}", d.reason);
+}

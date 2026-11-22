@@ -313,6 +313,10 @@ impl Forge for TestForge {
         self.forgejo.repo_for_url(url)
     }
 
+    fn git_auth(&self) -> Option<kiln_forge::GitAuth> {
+        self.forgejo.git_auth()
+    }
+
     fn set_status<'a>(
         &'a self,
         repo: &'a RepoRef,

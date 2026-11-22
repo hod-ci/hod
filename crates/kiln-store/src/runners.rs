@@ -835,6 +835,61 @@ impl Store {
         .await?)
     }
 
+    /// Records that `job` pushes `sha` to `git_ref` of `repo_url`, so the
+    /// forge's event for it starts no run.
+    pub async fn record_kiln_push(
+        &self,
+        org: OrgId,
+        repo_url: &str,
+        git_ref: &str,
+        sha: &str,
+        job: Uuid,
+    ) -> Result<()> {
+        sqlx::query!(
+            r#"INSERT INTO kiln_pushes (org_id, repo_url, git_ref, sha, job_id)
+               VALUES ($1, $2, $3, $4, $5)
+               ON CONFLICT (org_id, repo_url, git_ref, sha) DO UPDATE SET created_at = now()"#,
+            org.0,
+            repo_url,
+            git_ref,
+            sha,
+            job
+        )
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// The job that pushed `sha` to `git_ref` of `repo_url` in the last day,
+    /// if a Kiln job did.
+    pub async fn kiln_push(
+        &self,
+        org: OrgId,
+        repo_url: &str,
+        git_ref: &str,
+        sha: &str,
+    ) -> Result<Option<Uuid>> {
+        Ok(sqlx::query_scalar!(
+            r#"SELECT job_id FROM kiln_pushes
+               WHERE org_id = $1 AND repo_url = $2 AND git_ref = $3 AND sha = $4
+                 AND created_at > now() - interval '1 day'"#,
+            org.0,
+            repo_url,
+            git_ref,
+            sha
+        )
+        .fetch_optional(&self.pool)
+        .await?)
+    }
+
+    /// Forgets Kiln's pushes older than a day.
+    pub async fn delete_old_kiln_pushes(&self) -> Result<()> {
+        sqlx::query!("DELETE FROM kiln_pushes WHERE created_at < now() - interval '1 day'")
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
     /// Deletes the tokens of jobs that ended or moved to another lease.
     pub async fn delete_dead_job_tokens(&self) -> Result<u64> {
         Ok(sqlx::query!(

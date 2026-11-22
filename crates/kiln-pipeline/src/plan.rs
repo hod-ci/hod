@@ -66,6 +66,10 @@ pub struct StepPlan {
     pub reason: String,
     /// Has a step cache, so it may be skipped on a cache hit.
     pub cached: bool,
+    /// Refs it may push to (ADR-0014).
+    pub push: Vec<String>,
+    /// The push grant is withheld: pull requests never get one.
+    pub push_withheld: bool,
 }
 
 /// An error planning: an expression failed to evaluate.
@@ -164,6 +168,8 @@ pub fn plan(pipeline: &Pipeline, event: &ir::Event) -> Result<Plan, PlanError> {
                     status: Status::Run,
                     reason: String::new(),
                     cached: step.cache.is_set(),
+                    push: step.push.clone(),
+                    push_withheld: !step.push.is_empty() && event.pull_request.is_set(),
                 };
                 let what = format!("job {}: step {}: if", job.name, i + 1);
                 let cond = step.condition.as_option();
@@ -416,6 +422,11 @@ impl fmt::Display for Plan {
                 let mut sl = format!("      {} {}", mark(s.status), s.name);
                 if s.cached {
                     sl.push_str("  (cached by inputs)");
+                }
+                if s.push_withheld {
+                    write!(sl, "  (no push: pull requests can't push)")?;
+                } else if !s.push.is_empty() {
+                    write!(sl, "  (may push {})", s.push.join(", "))?;
                 }
                 if !s.reason.is_empty() {
                     write!(sl, "  {}", s.reason)?;

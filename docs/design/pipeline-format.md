@@ -158,7 +158,7 @@ steps:
 **Pushing back is a step grant.** A step that pushes (a release tag, a version bump) names the refs it may update:
 
 ```yaml
-- run: git tag "v$VERSION" && git push origin "v$VERSION"
+- run: git push origin "HEAD:refs/tags/v$VERSION"
   push: ["refs/tags/v*"]
 ```
 
@@ -166,6 +166,7 @@ steps:
 - Pull request runs never get the grant; `kiln plan` says so.
 - A step with `push:` is never served from the step cache: it has side effects.
 - Pushes made by Kiln don't start runs, tags included (GitHub's loop guard). [ADR-0014](../adr/0014-git-through-the-server.md) has the details.
+- `.git` is read-only in jobs, so push a commit to a new ref (`HEAD:refs/tags/v1.2.0`, a lightweight tag) rather than creating it locally first. A grant can't delete refs.
 
 ## 7. Core primitives, first-party components, data-only shorthands
 

@@ -3913,6 +3913,12 @@ pub struct StepView<'a> {
     pub location: ::buffa::MessageFieldView<
         super::super::__buffa::view::LocationView<'a>,
     >,
+    /// Refs the step may push to, as globs on full ref names such as
+    /// "refs/tags/v*" (ADR-0014). Empty: it can't push. Never granted on pull
+    /// requests, and a step with push is never cached.
+    ///
+    /// Field 9: `push`
+    pub push: ::buffa::RepeatedView<'a, &'a str>,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for StepView<'a> {
@@ -4040,6 +4046,17 @@ impl<'a> ::buffa::MessageView<'a> for StepView<'a> {
                 )?;
                 view.outputs.push(__elem);
             }
+            9u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __elem = ::buffa::types::borrow_str(&mut cur)?;
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&__elem),
+                )?;
+                view.push.push(__elem);
+            }
             4u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
@@ -4150,6 +4167,7 @@ impl<'a> ::buffa::MessageView<'a> for StepView<'a> {
                 }
                 None => ::buffa::MessageField::none(),
             },
+            push: self.push.iter().map(|s| s.to_string()).collect(),
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -4208,6 +4226,9 @@ impl<'a> ::buffa::ViewEncode<'a> for StepView<'a> {
             size
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
+        }
+        for v in &self.push {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
         }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
@@ -4282,6 +4303,9 @@ impl<'a> ::buffa::ViewEncode<'a> for StepView<'a> {
             );
             self.location.write_to(__cache, buf);
         }
+        for v in &self.push {
+            ::buffa::types::put_string_field(9u32, v, buf);
+        }
         self.__buffa_unknown_fields.write_to(buf);
     }
 }
@@ -4353,6 +4377,9 @@ impl<'__a> ::serde::Serialize for StepView<'__a> {
             if let ::core::option::Option::Some(__v) = self.location.as_option() {
                 __map.serialize_entry("location", __v)?;
             }
+        }
+        if !self.push.is_empty() {
+            __map.serialize_entry("push", &*self.push)?;
         }
         __map.end()
     }
@@ -4504,6 +4531,15 @@ impl StepOwnedView {
         &self,
     ) -> &::buffa::MessageFieldView<super::super::__buffa::view::LocationView<'_>> {
         &self.0.reborrow().location
+    }
+    /// Refs the step may push to, as globs on full ref names such as
+    /// "refs/tags/v*" (ADR-0014). Empty: it can't push. Never granted on pull
+    /// requests, and a step with push is never cached.
+    ///
+    /// Field 9: `push`
+    #[must_use]
+    pub fn push(&self) -> &::buffa::RepeatedView<'_, &'_ str> {
+        &self.0.reborrow().push
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<StepView<'static>>> for StepOwnedView {

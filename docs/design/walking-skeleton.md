@@ -147,7 +147,7 @@ Planned 2026-11-22 after researching GitHub, GitLab, Buildkite, Forgejo, CircleC
 - [ ] Runner identity is an Ed25519 key pair kept in a state directory; 1 h access tokens (`kacc_`) from `GetAccessToken` with a signed JWT assertion; a restarted runner keeps its identity and its jobs; `DELETE /api/v1/runners/{id}` deregisters one.
 - [ ] Job tokens (`kjob_`), valid while their job's lease is, for the job's RPCs and its clone.
 - [ ] Private repositories: runners clone through the server's git proxy with the job token; the server reads pipelines with its forge token. No forge credential reaches a runner.
-- [ ] Push-back: a step grant `push: [ref patterns]`, enforced by the proxy, never on pull requests; pushes by Kiln's forge user start no runs.
+- [ ] Push-back: a step grant `push: [ref patterns]`, enforced by the proxy, never on pull requests; pushes Kiln's jobs made through the proxy start no runs.
 - [ ] TLS:
   - [ ] `kiln` and `kiln runner` refuse plain `http://` to hosts other than localhost, unless given `--insecure-http`, so tokens never cross the network in the clear;
   - [ ] a custom CA on the clients (`--ca-cert`), as well as the system trust store, and for git;
