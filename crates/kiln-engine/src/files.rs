@@ -115,7 +115,9 @@ pub fn walk(root: &Path) -> io::Result<Vec<PathBuf>> {
 }
 
 /// Copies a file, symlink or directory tree from `src` to `dst`, creating
-/// parent directories. Permissions are kept.
+/// parent directories. Permissions and files' modification times are kept:
+/// build tools such as cargo and make decide what to rebuild by them, so a
+/// restored dependency cache would otherwise look out of date.
 pub fn copy_entry(src: &Path, dst: &Path) -> io::Result<()> {
     let meta = src.symlink_metadata()?;
     if let Some(parent) = dst.parent() {
@@ -138,6 +140,8 @@ pub fn copy_entry(src: &Path, dst: &Path) -> io::Result<()> {
             .or_else(|_| fs::write(dst, target.to_string_lossy().as_bytes()))?;
     } else {
         fs::copy(src, dst)?;
+        // Opening read-only is enough: the owner may set a file's times.
+        fs::File::open(dst)?.set_modified(meta.modified()?)?;
     }
     Ok(())
 }
@@ -260,6 +264,33 @@ mod tests {
         let mut h = Sha256::new();
         inputs.hash(ws, &mut h).unwrap();
         h.finalize().to_vec()
+    }
+
+    #[test]
+    fn copy_entry_keeps_modification_times() {
+        let d = tmp("mtime");
+        fs::create_dir_all(d.join("src/deep")).unwrap();
+        fs::write(d.join("src/deep/a"), "a").unwrap();
+        let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+        fs::File::open(d.join("src/deep/a"))
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        let mut perms = fs::metadata(d.join("src/deep/a")).unwrap().permissions();
+        perms.set_readonly(true);
+        fs::set_permissions(d.join("src/deep/a"), perms).unwrap();
+
+        copy_entry(&d.join("src"), &d.join("dst")).unwrap();
+        let copied = fs::metadata(d.join("dst/deep/a")).unwrap();
+        assert_eq!(copied.modified().unwrap(), old);
+        assert!(copied.permissions().readonly());
+        for f in ["src/deep/a", "dst/deep/a"] {
+            let mut p = fs::metadata(d.join(f)).unwrap().permissions();
+            #[allow(clippy::permissions_set_readonly_false)]
+            p.set_readonly(false);
+            fs::set_permissions(d.join(f), p).unwrap();
+        }
+        fs::remove_dir_all(d).unwrap();
     }
 
     #[test]

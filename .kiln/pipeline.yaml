@@ -48,16 +48,27 @@ jobs:
 
   # The rust image has no Go, so Rust jobs use the checker module built above
   # instead of building it in crates/kiln-cel/build.rs.
+  #
+  # The Rust jobs also cache their cargo profile directory, keyed on
+  # Cargo.lock, so third-party crates are compiled once per lock file. Only
+  # the profile directory, so target/celcheck.wasm from `celcheck` is never
+  # replaced by an old copy. trim-target.sh drops Kiln's own crates before
+  # the cache saves it: they are rebuilt on every run anyway. The script is
+  # a key file too, since it decides what an entry holds.
   lint:
     needs: [celcheck]
     image: rust:1.99
-    cache: [rust]
+    cache:
+      - rust
+      - paths: [target/debug]
+        key_files: ['**/Cargo.lock', .kiln/trim-target.sh]
     env:
       KILN_CELCHECK_WASM: target/celcheck.wasm
+      CARGO_INCREMENTAL: "0"
     steps:
       - run: rustup component add rustfmt clippy
       - run: cargo fmt --check
-      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo clippy --workspace --all-targets -- -D warnings && sh .kiln/trim-target.sh target/debug
 
   # Docker and Postgres tests start containers: the job gets its own Docker
   # daemon, and the tests fail instead of skipping without one. The step is
@@ -67,13 +78,17 @@ jobs:
     needs: [celcheck]
     image: rust:1.99
     docker: true
-    cache: [rust]
+    cache:
+      - rust
+      - paths: [target/debug]
+        key_files: ['**/Cargo.lock', .kiln/trim-target.sh]
     env:
       KILN_CELCHECK_WASM: target/celcheck.wasm
       KILN_REQUIRE_DOCKER: "1"
       KILN_REQUIRE_DB: "1"
+      CARGO_INCREMENTAL: "0"
     steps:
-      - run: cargo test --workspace
+      - run: cargo test --workspace && sh .kiln/trim-target.sh target/debug
         cache:
           inputs:
             - Cargo.toml
@@ -91,13 +106,22 @@ jobs:
   build:
     needs: [protos, celcheck, lint, test]
     image: rust:1.99
-    cache: [rust]
+    cache:
+      - rust
+      - paths: [target/release]
+        key_files: ['**/Cargo.lock', .kiln/trim-target.sh]
     env:
       KILN_VERSION: ${{ vars.version }}
       KILN_CELCHECK_WASM: target/celcheck.wasm
+      CARGO_INCREMENTAL: "0"
     steps:
-      - run: cargo build --release --workspace
-        outputs: [target/release/]
+      # Copies the binaries out first: trimming removes them.
+      - run: |
+          cargo build --release --workspace
+          mkdir -p dist
+          cp target/release/kiln target/release/kiln-server dist/
+          sh .kiln/trim-target.sh target/release
+        outputs: [dist/]
 
   release:
     needs: [build]

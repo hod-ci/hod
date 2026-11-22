@@ -215,6 +215,7 @@ cache:
 ```
 
 - The built-in presets are `rust` (cargo's registry and git checkouts, not `target/`), `go`, `npm` and `pip`.
+  - To cache compiled Rust dependencies, add a second entry for the profile directory (`paths: [target/debug]`, `key_files: ['**/Cargo.lock']`), set `CARGO_INCREMENTAL=0`, and delete the workspace's own crates at the end of the job's last step. An entry is saved only when its key changes, so it holds the third-party crates of one `Cargo.lock`. Kiln's own pipeline does this (`.kiln/trim-target.sh`).
 - `paths` are expanded in the job's environment, with its `env:`, so `$HOME` and variables the image sets (`CARGO_HOME`, `GOPATH`) work, and `~/` means `$HOME/`. Only `${VAR}`, `${VAR:-default}` and `$VAR` are allowed: no quotes, backslashes, backticks or `$(`. A relative path is inside the workspace. A path must not be `/`, the workspace or one of its parents, and has no `..` segments.
 - The entry's key is a hash of the files matched by `key_files`, the paths, the preset, the job's name and its image. Without an entry for that key, the newest entry of the same paths, job and image is restored, and a new entry is saved when the job succeeds. That is GitHub's `restore-keys` and GitLab's `fallback_keys`, without writing them by hand.
 - It is restored just before the first step that runs: a job whose steps all hit the step cache restores nothing. It never skips work; the step cache does that (`cache.inputs` on a step).
