@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM cache_entries c\n                   USING (SELECT key, (sum(size) OVER (\n                                ORDER BY last_used_at DESC, created_at DESC, key))::bigint AS total\n                          FROM cache_entries\n                          WHERE org_id = $1 AND project_id = $2 AND scope = $3) t\n                   WHERE c.org_id = $1 AND c.project_id = $2 AND c.scope = $3\n                     AND c.key = t.key AND t.total > $4 AND c.key <> $5",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b7978a2d7868eee6f4068ad761b810204c51668287ffcd4e0b72415ffd5caba4"
+}

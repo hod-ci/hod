@@ -11,12 +11,14 @@ use sqlx::migrate::Migrator;
 use sqlx::postgres::PgPoolOptions;
 use uuid::Uuid;
 
+pub mod cache;
 pub mod forges;
 pub mod runners;
 pub mod runs;
 #[cfg(feature = "testing")]
 pub mod testing;
 
+pub use cache::{CacheContext, CacheEntry, NewCacheEntry};
 pub use forges::{ClaimedDelivery, Delivery, DeliveryStatus, NewDelivery, NewStatus, StoredStatus};
 pub use runners::{NewRunner, Runner};
 pub use runs::{Ending, Job, LockedRun, NewJob, NewRun, Project, Run, RunTx};

@@ -17,6 +17,7 @@ use tower_http::trace::TraceLayer;
 pub mod api;
 pub mod auth;
 pub mod blobs;
+pub mod cache;
 pub mod config;
 pub mod forges;
 pub mod git;

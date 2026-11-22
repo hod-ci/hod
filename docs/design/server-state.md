@@ -26,7 +26,7 @@ What `kiln-server` keeps in Postgres ([ADR-0008](../adr/0008-postgres.md)), the 
 | `job_outputs` | `(org_id, job_id, blob_key)` | `size`, `sha256` |
 | `runners` | `(org_id, id)` | `pool`, `name`, `labels[]`, `capabilities[]`, `os`, `arch`, `version`, `slots`, `ephemeral`, `status`, `credential_hash`, `credential_expires_at`, `last_seen_at` |
 | `registration_tokens` | `(org_id, id)` | `pool`, `token_hash` (unique), `one_time`, `expires_at`, `used_at` |
-| `cache_entries` | `(org_id, project_id, scope, key)` | `blob_key`, `size`, `created_at`, `last_hit_at` |
+| `cache_entries` | `(org_id, project_id, scope, key)` | `kind` (`step` or `dependency`), `family` (a dependency cache's fallback, empty for steps), `blob_key` (unique), `size`, `sha256`, `job_id` (who wrote it), `created_at`, `last_used_at`: the step and dependency caches, by ref scope (Phase 6, [runner-protocol.md](runner-protocol.md) section 8). The first entry for a key wins (`ON CONFLICT DO NOTHING`) |
 | `webhook_deliveries` | `(org_id, id)` | `forge`, `delivery_id` (unique per forge), `event`, `ref`, `sha`, `body`, `status`, `reason`, `run_id`, `attempts`, `next_attempt_at`, `received_at`, `finished_at` (Phase 5, [forges.md](forges.md)) |
 | `commit_statuses` | `(org_id, id)` | `run_id` or `delivery_id`, `context` (unique per run, or per delivery), `forge`, `forge_repo`, `sha`, `state`, `description`, `target_url`, `version`, `sent_version`, `attempts`, `next_attempt_at`, `last_error`: the status Kiln wants the forge to show, and how far sending it got (Phase 5) |
 | `server_keys` | `name` | `secret`: server-wide keys, such as the one that signs blob URLs. Not org data. |
@@ -141,11 +141,12 @@ Every transition is one transaction, and two servers racing on the same row can'
   - end jobs queued for longer than `queue_timeout` (24 h) as `error` / `no_runner`. Until then, the API's job `reason` says when no online runner offers what a queued job needs.
 - **Deliveries** (Phase 5): one server at a time (`pg_try_advisory_xact_lock`, as the lease watcher) takes the oldest due `pending` delivery, leasing it by moving `next_attempt_at` forward, and processes it; woken by `pg_notify('kiln_webhooks', …)` and a 5 s poll.
 - **Statuses** (Phase 5): any server claims up to 20 rows with `version > sent_version` that are due (`FOR UPDATE SKIP LOCKED`, leased for 30 s), posts them, then sets `sent_version`, or backs off `next_attempt_at` (1 s doubling up to 5 min).
+- **Cache** (Phase 6): committing an entry evicts its scope's least recently used entries beyond the scope's cap (10 GiB), in the same transaction. Hourly, one server at a time (advisory lock `kilncach`) deletes entries unused for 7 days, evicts scopes still over the cap, and deletes cache blobs no entry refers to once they are older than a signed URL's lifetime plus an hour, so a blob still being uploaded is never deleted. A hit moves `last_used_at` forward at most once an hour.
 - **Migrations:** sqlx's Postgres migrator takes an advisory lock, so servers starting together apply migrations once.
 
 ## 5. Not yet
 
-- Retention: deleting old runs, jobs and their blobs (garbage-collection loops).
+- Retention: deleting old runs, jobs and their blobs (garbage-collection loops). Only cache entries and their blobs are collected so far.
 - Fair dispatch between projects (today: oldest queued job first).
 - Row-level security as a second guard for `org_id`.
 - Partitioning `steps` and `jobs` by time, if they grow large.

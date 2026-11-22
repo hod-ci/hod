@@ -92,7 +92,7 @@ Every table carries `org_id`, and every query filters by it ([ADR-0011](docs/adr
 | **Job** | id, run, name, needs[], runs_on labels, status, attempt, runner_id, lease_expires_at |
 | **Step** | id, job, index, name, cache_key, cache_hit, status, exit_code, timestamps |
 | **Runner** | id, name, labels, version, status, last_heartbeat |
-| **CacheEntry** | key (sha256), project, blob_ref, size, created_at, last_hit_at |
+| **CacheEntry** | org, project, scope (ref), key (sha256), kind (step or dependency), family, blob_key, size, sha256, created_at, last_used_at |
 
 Each Run stores a **snapshot of the pipeline IR** it executed, so reruns and audits reproduce the run exactly.
 
