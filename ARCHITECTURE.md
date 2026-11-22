@@ -204,7 +204,7 @@ Full design: [docs/design/runner-protocol.md](docs/design/runner-protocol.md); m
 | **Production** | 2+ servers behind a load balancer, Postgres, S3-compatible store, runner fleet | Most teams. |
 | **Kubernetes** | Helm chart, kubernetes executor with autoscaled runners | Larger fleets. |
 
-To run multiple servers, scheduling uses DB-level locking (`SELECT … FOR UPDATE SKIP LOCKED`) and live log fan-out goes through Postgres `LISTEN/NOTIFY` (NATS later if needed). There is no extra infrastructure in the default setup.
+To run multiple servers, scheduling uses DB-level locking (`SELECT … FOR UPDATE SKIP LOCKED`) and live log fan-out uses Postgres: chunks in a table and a batched `NOTIFY` wake-up per job, never a `NOTIFY` per chunk (NATS later if needed). There is no extra infrastructure in the default setup.
 
 ## Tech stack
 
@@ -257,14 +257,15 @@ docs/
 ## Milestones
 
 1. **Walking skeleton:** Kiln builds itself on its own server on every push to a local Forgejo: the server fetches and compiles the pipeline, `kiln runner` executes it, `kiln logs -f` follows it, the commit gets a status, and the server's step cache skips unchanged steps. One org, one admin token, Postgres via Compose and local disk only. No web UI. Phases: [docs/design/walking-skeleton.md](docs/design/walking-skeleton.md).
-2. **v0.1:** the GitHub App, hardening (fault tests, expiring credentials, job tokens) and the durable log hub, and `kiln` in early users' hands. `kiln run` already builds Kiln locally (2026-11-19).
+2. **v0.1:** the GitHub App, hardening (fault tests, expiring credentials, job tokens, TLS) and the durable log hub, and `kiln` in early users' hands. `kiln run` already builds Kiln locally (2026-11-19).
 3. **Differentiators:** AI failure triage, first-party setup and auth components in `kiln-components`.
-4. **Production (v0.5):** auth/RBAC, OIDC secrets, multiple servers, S3 in production.
+4. **Production (v0.5):** auth/RBAC, OIDC secrets, multiple servers (including live logs across servers), S3 in production.
 5. **v1.0:** Kubernetes executor + Helm, SLSA/Sigstore, test analytics, MCP server, policies.
 
 ## Open questions
 
 - Pipeline-format questions (event schema, cache correctness, PR trust model, dynamic pipelines) are tracked in [docs/design/pipeline-format.md](docs/design/pipeline-format.md).
+- Live logs across servers (milestone 4): is Postgres enough? The plan is chunks in a table plus a batched wake-up per job. Benchmark it alongside the scheduler before choosing. If it can't keep up, add NATS as an optional service for large installs, never a required one. Redis isn't planned: GitLab's live logs took about 60% of its shared Redis bandwidth and needed a cluster of their own, and Redis's licence has changed twice since 2024 (the open-source fork is Valkey).
 
 Resolved (2026-11-19): step-cache entries are scoped by org, project and ref; pull requests read the default branch's scope but never write it (runner-protocol.md §8).
 

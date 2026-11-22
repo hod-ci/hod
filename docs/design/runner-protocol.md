@@ -120,7 +120,7 @@ Later: secrets (sent encrypted to the runner's key pair), and the job payload si
   - step finished: outcome, exit code, duration;
   - log chunk: raw bytes, ANSI codes kept.
 - Secrets are masked on the runner before anything is sent.
-- The server appends log chunks to a hot buffer, fans them out to live viewers (with `LISTEN/NOTIFY` across servers), and flushes complete logs to blob storage (ARCHITECTURE.md, Logs).
+- The server appends log chunks to a hot buffer, fans them out to live viewers (in memory on one server; across servers in milestone 4, through a Postgres table and batched wake-ups), and flushes complete logs to blob storage (ARCHITECTURE.md, Logs).
 
 ## 7. Cancellation
 

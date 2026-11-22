@@ -69,7 +69,7 @@ The fastest path to Kiln running its own pipeline on its own server, with the mi
 - [x] Logs, the simple version:
   - [x] **one log per job**: the setup log, then each step's log, as one byte stream. Each step's start offset is stored with the step (`steps.log_offset`), so per-step views and `step#L142` addresses come from offsets (GitLab's job trace with sections). `LogChunk` offsets count from the start of the job log;
   - [x] the server keeps each running job's log in memory and writes the complete log to blob storage when the job ends;
-  - [x] one server only; fan-out across servers is phase 8.
+  - [x] one server only; fan-out across servers comes with multiple servers (milestone 4).
 - [x] CLI, on the REST API ([rest-api.md](rest-api.md)):
   - [x] `kiln runs`;
   - [x] `kiln logs <project>#<number> [-f]`: `-f` polls the log endpoint with byte offsets until the run ends;
@@ -143,6 +143,10 @@ Found along the way: Go leaves its module cache read-only, so paths are made own
 ## Phase 7: Hardening (can move into milestone 2)
 - [ ] Runner credentials that expire and are renewed through `Sync`; ephemeral runners and one-time registration tokens.
 - [ ] Job tokens scoped to one job, for clones of private repositories and the job's RPCs.
+- [ ] TLS:
+  - [ ] `kiln` and `kiln runner` refuse plain `http://` to hosts other than localhost, unless given `--insecure-http`, so tokens never cross the network in the clear;
+  - [ ] a custom CA on the clients (`--ca-cert`), as well as the system trust store;
+  - [ ] built-in TLS on the server with rustls (`KILN_TLS_CERT`, `KILN_TLS_KEY`), so the Compose setup needs no reverse proxy; one behind a proxy still works. No ACME: most CI servers aren't public.
 - [ ] `NOTIFY` wake-ups per pool, once pools exist in the org config repo.
 - [ ] Fault tests:
   - [ ] cut the runner's network: the runner fences itself before the server requeues;
@@ -152,10 +156,11 @@ Found along the way: Go leaves its module cache read-only, so paths are made own
 
 ## Phase 8: The real log hub (can move into milestone 2)
 - [ ] Logs survive a server restart: chunks are flushed to blob storage as segments while the job runs, not only at the end.
-- [ ] Several servers: chunks fan out with `LISTEN/NOTIFY`, so a viewer on any server sees a job running on any other.
-- [ ] Logs stream (Server-Sent Events) instead of polling; `kiln logs -f` uses it.
+- [ ] Logs stream (Server-Sent Events) instead of polling; `kiln logs -f` uses it. One server only: it hands chunks to its viewers in memory.
 
-**Done when:** a run can be followed live through any server, and its logs survive restarts.
+Fan-out across servers waits for multiple servers (milestone 4). It won't send a `NOTIFY` per chunk: `NOTIFY` takes a cluster-wide lock at commit, so the most frequent writes in the system would serialise commits ([Recall.ai, 2025](https://recall.ai/blog/postgres-listen-notify-does-not-scale)). Likely shape: chunks in a table, plus a batched wake-up per job that carries only its ID and latest offset, the pattern Kiln already uses for jobs, webhooks and statuses.
+
+**Done when:** a run can be followed live, and its logs survive a server restart.
 
 ## Alongside: `kiln run` for early users
 `kiln run` already works on its own: it runs Kiln pipelines locally, with the step cache. Putting it in front of a few people now tests the pipeline format, the hardest thing to change later, long before the server is ready.
