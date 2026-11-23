@@ -167,7 +167,7 @@ pub(crate) fn run_or_newest(api: &Api, org: &str, given: Option<RunRef>) -> Resu
         && let Some((_, url)) = &checkout.remote
     {
         let project = project_of(api, org, url)?;
-        let found = runs(
+        let mut found = runs(
             api,
             org,
             Some(&project),
@@ -179,6 +179,14 @@ pub(crate) fn run_or_newest(api: &Api, org: &str, given: Option<RunRef>) -> Resu
             },
             1,
         )?;
+        // A branch built only by pull request runs (refs/pull/<n>/head):
+        // HEAD's newest run.
+        if found.is_empty()
+            && checkout.branch.is_some()
+            && let Some(head) = checkout.head.as_deref()
+        {
+            found = runs(api, org, Some(&project), None, Some(head), 1)?;
+        }
         return match found.into_iter().next() {
             Some(r) => Ok((r.project, r.number)),
             None => Err(match &checkout.branch {
@@ -211,7 +219,9 @@ pub(crate) fn run_of_head(api: &Api, org: &str, wait: Duration) -> Result<RunRef
     let deadline = Instant::now() + wait;
     let mut said = false;
     loop {
-        let found = runs(
+        // A push run is on refs/heads/<branch>; a pull request's run is on
+        // refs/pull/<n>/head, so without one on the branch take any of HEAD.
+        let mut found = runs(
             api,
             org,
             Some(&project),
@@ -219,6 +229,9 @@ pub(crate) fn run_of_head(api: &Api, org: &str, wait: Duration) -> Result<RunRef
             Some(head),
             1,
         )?;
+        if found.is_empty() && checkout.branch.is_some() {
+            found = runs(api, org, Some(&project), None, Some(head), 1)?;
+        }
         if let Some(r) = found.into_iter().next() {
             return Ok((r.project, r.number));
         }

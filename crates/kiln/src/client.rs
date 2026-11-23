@@ -193,6 +193,7 @@ fn trigger(args: TriggerArgs, server: &ServerArgs) -> Result<ExitCode> {
     let (repo_url, sha, git_ref) = match (args.repo, args.sha) {
         (Some(repo), Some(sha)) => (repo, sha, args.git_ref.unwrap_or_default()),
         (repo, sha) => {
+            let repo_given = repo.is_some();
             let checkout = Checkout::here()?.ok_or(
                 "not in a git checkout: pass --repo and --sha, for example --repo https://github.com/acme/app --sha <full SHA>",
             )?;
@@ -214,7 +215,14 @@ fn trigger(args: TriggerArgs, server: &ServerArgs) -> Result<ExitCode> {
                         .ok_or("this checkout has no commits")?
                 }
             };
-            let git_ref = args.git_ref.or(checkout.branch.clone()).unwrap_or_default();
+            // With --repo, the checkout's branch may not be that
+            // repository's: the server takes its default branch.
+            let branch = if repo_given {
+                None
+            } else {
+                checkout.branch.clone()
+            };
+            let git_ref = args.git_ref.or(branch).unwrap_or_default();
             (repo, sha, git_ref)
         }
     };
@@ -927,7 +935,7 @@ impl Api {
         server
             .tls
             .check_url(&server.url)
-            .map_err(|e| format!("--server {e}"))?;
+            .map_err(|e| format!("{e} (the server came from {})", server.from))?;
         let tls = Arc::unwrap_or_clone(server.tls.client_config()?);
         let builder = || {
             Client::builder()

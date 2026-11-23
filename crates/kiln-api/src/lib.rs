@@ -711,7 +711,14 @@ pub fn repo_key(url: &str) -> Option<String> {
     };
     let host = host.rsplit_once('@').map_or(host, |(_, h)| h);
     let host = match host.rsplit_once(':') {
-        Some((h, port)) if !h.ends_with(']') && port.bytes().all(|b| b.is_ascii_digit()) => h,
+        // In `[::1]:8080` the port follows the bracket; in `[::1]` the last
+        // colon is inside it.
+        Some((h, port))
+            if (!h.starts_with('[') || h.ends_with(']'))
+                && port.bytes().all(|b| b.is_ascii_digit()) =>
+        {
+            h
+        }
         _ => host,
     };
     let path = path.trim_matches('/');
@@ -813,6 +820,9 @@ mod tests {
             repo_key("https://forge.test/group/sub/app.git").as_deref(),
             Some("forge.test/group/sub/app")
         );
+        for url in ["http://[::1]:3000/acme/app", "http://[::1]/acme/app"] {
+            assert_eq!(repo_key(url).as_deref(), Some("[::1]/acme/app"), "{url}");
+        }
         assert_eq!(
             repo_key("file:///tmp/Repo").as_deref(),
             Some("/tmp/Repo"),

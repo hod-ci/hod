@@ -39,8 +39,11 @@ pub(crate) fn run(cmd: RunnerCmd, server: &crate::client::ServerArgs) -> Result<
         RunnerCmd::Job => job::run(),
         RunnerCmd::Tokens(args) => crate::client::runner_tokens(args, server),
         RunnerCmd::Start(mut args) => {
-            args.server = server.url()?;
-            args.tls = server.tls.clone();
+            // The URL and its TLS settings together: a server `kiln login`
+            // saved keeps its --ca-cert and --insecure-http.
+            let resolved = server.resolve()?;
+            args.server = resolved.url;
+            args.tls = resolved.tls;
             supervisor::run(*args)
         }
     }

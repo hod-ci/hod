@@ -59,13 +59,18 @@ pub(crate) fn login(args: LoginArgs, server: &ServerArgs) -> Result<ExitCode> {
     let info = api.info()?;
     target.org = target.org.or(Some(info.org));
 
+    // Saved for commands run from any directory, so not relative to this one.
+    let ca_cert = match target.tls.ca_cert.clone() {
+        Some(p) => Some(std::path::absolute(&p).map_err(|e| format!("{}: {e}", p.display()))?),
+        None => None,
+    };
     let mut hosts = Hosts::load()?;
     hosts.hosts.insert(
         url.clone(),
         Host {
             token,
             org: target.org.clone(),
-            ca_cert: target.tls.ca_cert.clone(),
+            ca_cert,
             insecure_http: target.tls.insecure_http,
         },
     );

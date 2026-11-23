@@ -145,7 +145,13 @@ fn api() -> Result<(Api, String)> {
         org: var("KILN_ORG"),
         tls: crate::tls::TlsArgs {
             ca_cert: var("KILN_CA_CERT").map(Into::into),
-            insecure_http: var("KILN_INSECURE_HTTP").is_some_and(|v| v != "false" && v != "0"),
+            // As clap reads the flag's variable (FalseyValueParser).
+            insecure_http: var("KILN_INSECURE_HTTP").is_some_and(|v| {
+                !matches!(
+                    v.to_ascii_lowercase().as_str(),
+                    "n" | "no" | "f" | "false" | "off" | "0"
+                )
+            }),
         },
     };
     let api = Api::new(&args)?;
