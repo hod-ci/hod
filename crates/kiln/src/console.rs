@@ -170,6 +170,10 @@ impl Reporter for Console {
                 };
                 self.line(&job, &mark, &text);
             }
+            RunEvent::Warning { message } => {
+                let _guard = self.out.lock().unwrap_or_else(|e| e.into_inner());
+                eprintln!("kiln: warning: {message}");
+            }
         }
     }
 }

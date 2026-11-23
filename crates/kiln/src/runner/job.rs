@@ -352,6 +352,7 @@ impl Reporter for Events {
                     .into()
                 });
             }
+            RunEvent::Warning { message } => self.log(None, &format!("kiln: warning: {message}")),
             // The job's end travels in JobDone; runs are the server's.
             RunEvent::Started { .. } | RunEvent::JobFinished { .. } => {}
         }

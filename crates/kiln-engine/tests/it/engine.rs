@@ -655,3 +655,41 @@ jobs:
         logs.logs("deps")
     );
 }
+
+/// Changes `input.txt` when job `a` starts, after the run copied the source.
+struct EditOnStart {
+    file: PathBuf,
+    events: Collect,
+}
+
+impl Reporter for EditOnStart {
+    fn report(&self, e: RunEvent) {
+        if matches!(&e, RunEvent::JobStarted { job, .. } if job == "a") {
+            fs::write(&self.file, "v2").unwrap();
+        }
+        self.events.report(e);
+    }
+}
+
+#[test]
+fn jobs_start_from_the_source_as_it_was_when_the_run_started() {
+    let f = Fixture::new("snapshot");
+    let mut checker = kiln_cel::Checker::new(kiln_proto::DESCRIPTOR_SET).unwrap();
+    let p = kiln_pipeline::compile(
+        "p.yaml",
+        "version: 0\non: [push]\njobs:\n  a:\n    steps: [{run: cat input.txt}]\n  b:\n    needs: [a]\n    steps: [{run: cat input.txt}]\n",
+        &mut checker,
+    )
+    .unwrap_or_else(|d| panic!("{d}"));
+    let mut opts = Options::new(Source::from_dir(&f.src()).unwrap(), f.dir.join("state"));
+    opts.docker = Arc::new(kiln_executor::Host::new());
+    let reporter = Arc::new(EditOnStart {
+        file: f.src().join("input.txt"),
+        events: Collect::default(),
+    });
+    let r = run(&p, &ir::Event::default(), &opts, reporter.clone()).unwrap();
+    assert!(r.success(), "{r:#?}");
+    assert_eq!(reporter.events.logs("a"), ["v1"]);
+    assert_eq!(reporter.events.logs("b"), ["v1"]);
+    assert!(!r.dir.join("source").exists(), "the copy is removed");
+}

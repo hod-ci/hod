@@ -86,6 +86,109 @@ impl Source {
         }
         Ok(())
     }
+
+    /// Copies the source as it is now into `dir`: the files into
+    /// `dir/source`, the git directory into `dir/git`. Every job of a local
+    /// run starts from the copy, so edits made while it runs don't reach
+    /// later jobs. A file deleted since the source was listed is left out.
+    ///
+    /// Copying the git directory can fail (no `git`, a broken repository);
+    /// the copy then keeps the original git directory, and the second value
+    /// says why.
+    pub fn snapshot(&self, dir: &Path) -> io::Result<(Source, Option<String>)> {
+        let root = dir.join("source");
+        fs::create_dir_all(&root)?;
+        let mut files = Vec::with_capacity(self.files.len());
+        for f in &self.files {
+            match copy_entry(&self.root.join(f), &root.join(f)) {
+                Ok(()) => files.push(f.clone()),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                Err(e) => return Err(io::Error::new(e.kind(), format!("{}: {e}", f.display()))),
+            }
+        }
+        let mut warning = None;
+        let git_dir = match &self.git_dir {
+            None => None,
+            Some(git) => {
+                let copy = dir.join("git");
+                match snapshot_git(git, &copy) {
+                    Ok(()) => Some(copy),
+                    Err(e) => {
+                        let _ = fs::remove_dir_all(&copy);
+                        warning = Some(format!(
+                            "couldn't copy {}, so jobs see it as it is when they start: {e}",
+                            git.display()
+                        ));
+                        Some(git.clone())
+                    }
+                }
+            }
+        };
+        Ok((
+            Source {
+                root,
+                files,
+                git_dir,
+            },
+            warning,
+        ))
+    }
+}
+
+/// Copies the repository whose git directory is `git_dir` to `dest`: a local
+/// mirror clone (objects are hard links on the same file system), with the
+/// original's config, `HEAD` and index, so remotes, the current branch and
+/// `git status` look as they did. A worktree's own `HEAD` and index are used.
+fn snapshot_git(git_dir: &Path, dest: &Path) -> Result<(), String> {
+    let git = |args: &[&std::ffi::OsStr]| -> Result<String, String> {
+        let out = Command::new("git")
+            .args(args)
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE")
+            .env_remove("GIT_COMMON_DIR")
+            .output()
+            .map_err(|e| format!("git: {e}"))?;
+        if !out.status.success() {
+            return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    };
+    let common = git(&[
+        "--git-dir".as_ref(),
+        git_dir.as_os_str(),
+        "rev-parse".as_ref(),
+        "--path-format=absolute".as_ref(),
+        "--git-common-dir".as_ref(),
+    ])?;
+    let common = PathBuf::from(common);
+    let clone = |how: &str| {
+        git(&[
+            "clone".as_ref(),
+            "--mirror".as_ref(),
+            how.as_ref(),
+            "--quiet".as_ref(),
+            common.as_os_str(),
+            dest.as_os_str(),
+        ])
+    };
+    // Hard links fail across file systems, and git doesn't fall back to
+    // copying by itself.
+    if clone("--local").is_err() {
+        let _ = fs::remove_dir_all(dest);
+        clone("--no-hardlinks")?;
+    }
+    let copy = |from: &Path, name: &str| -> Result<(), String> {
+        let src = from.join(name);
+        if src.exists() {
+            fs::copy(&src, dest.join(name)).map_err(|e| format!("{}: {e}", src.display()))?;
+        }
+        Ok(())
+    };
+    copy(&common, "config")?;
+    copy(git_dir, "HEAD")?;
+    copy(git_dir, "index")?;
+    Ok(())
 }
 
 /// Every file (and symlink) under `root`, relative and sorted, skipping `.git`.

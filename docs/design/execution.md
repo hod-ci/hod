@@ -80,15 +80,17 @@ The **host executor** runs steps with the user's shell in the job's workspace di
 
 Every job gets a fresh workspace, a copy of the source:
 
-- **Locally**, the source is the working tree as it is on disk: tracked files plus untracked files that aren't ignored. Uncommitted changes are included, so `kiln run` tests what you have. Ignored files (`target/`, `node_modules/`) are not copied.
-- The repository's `.git` is mounted read-only at `<workspace>/.git` in containers, so tools like `git describe` and `buf breaking` work. Steps can't change the user's repository.
+- **Locally**, the source is the working tree as it is on disk when the run starts: tracked files plus untracked files that aren't ignored. Uncommitted changes are included, so `kiln run` tests what you have. Ignored files (`target/`, `node_modules/`) are not copied.
+- `kiln run` copies the source once, into `<run dir>/source/`, before any job starts, and every job's workspace is copied from there. Editing files or committing while a run goes on doesn't reach its later jobs (act does the same unless given `--bind`).
+- The repository's `.git` is copied too, into `<run dir>/git/`: a local `git clone --mirror` (objects are hard links when the run directory is on the same file system, copies otherwise) with the original's `config`, `HEAD` and index, so remotes, the current branch and `git status` look as they did. A worktree's own `HEAD` and index are used. The copy is mounted read-only at `<workspace>/.git` in containers, so tools like `git describe` and `buf breaking` work, and steps can't change the user's repository. If the copy fails (no `git`, a broken repository), the live `.git` is mounted instead, with a warning.
 - On the server, the source will be the checkout of the run's commit ([pipeline-format.md](pipeline-format.md), section 6).
 
-A pipeline at `<dir>/.kiln/pipeline.yaml` belongs to `<dir>`. Workspaces are deleted after the job unless `--keep-workspaces` is set.
+A pipeline at `<dir>/.kiln/pipeline.yaml` belongs to `<dir>`. Workspaces are deleted after the job, and the copies of the source and `.git` after the run, unless `--keep-workspaces` is set.
 
 ## 5. Outputs
 
 `outputs:` on a step lists paths (files or directories) the step produces. When the job succeeds, they are copied out of its workspace, and they are copied into the workspace of every job that **directly** needs it, at the same paths. A declared output that doesn't exist fails the job. Nothing else passes between jobs.
+
 
 ## 6. Step cache
 

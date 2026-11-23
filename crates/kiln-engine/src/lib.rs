@@ -111,6 +111,11 @@ pub enum RunEvent {
         /// How long it took.
         duration: Duration,
     },
+    /// Something went wrong that doesn't stop the run.
+    Warning {
+        /// What, for people.
+        message: String,
+    },
 }
 
 /// Receives run events. Called from several threads.
@@ -430,16 +435,27 @@ pub fn run(
     let id = run_id();
     let dir = opts.state_dir.join("runs").join(&id);
     fs::create_dir_all(&dir).map_err(|e| Error(format!("{}: {e}", dir.display())))?;
+    // Jobs start from a copy of the source taken now, not from the live
+    // working tree (docs/design/execution.md, workspaces).
+    let (source, warning) = opts
+        .source
+        .snapshot(&dir)
+        .map_err(|e| Error(format!("copying the source: {e}")))?;
     reporter.report(RunEvent::Started {
         id: id.clone(),
         dir: dir.clone(),
     });
+    if let Some(message) = warning {
+        reporter.report(RunEvent::Warning { message });
+    }
+    let mut run_opts = opts.clone();
+    run_opts.source = source;
     let ctx = Arc::new(RunCtx {
         id: id.clone(),
         attempt: 1,
         run_attempt: 1,
         dir: dir.clone(),
-        opts: opts.clone(),
+        opts: run_opts,
         reporter: reporter.clone(),
         storage: Arc::new(LocalStorage::new(&opts.state_dir, &dir)),
     });
@@ -541,6 +557,10 @@ pub fn run(
         let report = rx.recv().expect("job threads report before exiting");
         running -= 1;
         finish(report, &mut done, &mut results);
+    }
+    if !opts.keep_workspaces {
+        let _ = fs::remove_dir_all(dir.join("source"));
+        let _ = fs::remove_dir_all(dir.join("git"));
     }
     Ok(RunReport {
         id,

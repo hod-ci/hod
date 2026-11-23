@@ -347,3 +347,75 @@ jobs:
         "{logs:?}"
     );
 }
+
+/// Edits the source (a file, and a commit) when job `a` starts, after the
+/// run has copied it.
+struct EditOnStart {
+    src: std::path::PathBuf,
+    logs: Collect,
+}
+
+impl Reporter for EditOnStart {
+    fn report(&self, e: RunEvent) {
+        if matches!(&e, RunEvent::JobStarted { job, .. } if job == "a") {
+            fs::write(self.src.join("input.txt"), "v2\n").unwrap();
+            git(&self.src, &["commit", "--quiet", "-am", "during the run"]);
+        }
+        self.logs.report(e);
+    }
+}
+
+fn git(dir: &std::path::Path, args: &[&str]) -> String {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}: {out:?}");
+    String::from_utf8(out.stdout).unwrap().trim().to_string()
+}
+
+#[test]
+fn jobs_see_the_source_and_git_as_they_were_when_the_run_started() {
+    if !Docker::available_for_tests() {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("kiln-docker-snapshot-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    let src = dir.join("src");
+    fs::create_dir_all(&src).unwrap();
+    git(&src, &["init", "--quiet", "-b", "main"]);
+    fs::write(src.join("input.txt"), "v1\n").unwrap();
+    git(&src, &["add", "."]);
+    git(&src, &["commit", "--quiet", "-m", "first"]);
+    let head = git(&src, &["rev-parse", "HEAD"]);
+
+    let steps = "    image: alpine/git:2.49.1\n    steps:\n      - run: cat input.txt && git rev-parse HEAD && git status --porcelain\n";
+    let pipeline =
+        format!("version: 0\non: [push]\njobs:\n  a:\n{steps}  b:\n    needs: [a]\n{steps}");
+    let mut checker = kiln_cel::Checker::new(kiln_proto::DESCRIPTOR_SET).unwrap();
+    let p =
+        kiln_pipeline::compile("p.yaml", &pipeline, &mut checker).unwrap_or_else(|d| panic!("{d}"));
+    let opts = Options::new(Source::from_git(&src).unwrap(), dir.join("state"));
+    let reporter = Arc::new(EditOnStart {
+        src: src.clone(),
+        logs: Collect::default(),
+    });
+    let ev = ir::Event {
+        r#type: "push".into(),
+        branch: "main".into(),
+        ..Default::default()
+    };
+    let r = run(&p, &ev, &opts, reporter.clone()).unwrap();
+    let logs = reporter.logs.0.lock().unwrap().clone();
+    assert!(r.success(), "{r:#?}\n{logs:#?}");
+    assert_ne!(git(&src, &["rev-parse", "HEAD"]), head, "the edit happened");
+    for job in ["a", "b"] {
+        assert_eq!(lines(&logs, job), ["v1", head.as_str()], "{job}");
+    }
+    assert!(!r.dir.join("source").exists(), "the copy is removed");
+    assert!(!r.dir.join("git").exists(), "the copy is removed");
+    let _ = fs::remove_dir_all(&dir);
+}
