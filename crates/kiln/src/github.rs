@@ -205,7 +205,17 @@ fn setup(args: &SetupArgs, open: impl FnOnce(&str)) -> Result<()> {
     if github != "https://github.com" {
         env.push_str(&format!("KILN_GITHUB_URL={github}\n"));
     }
-    write_secret(&env_path, &env)?;
+    if let Err(e) = write_secret(&env_path, &env) {
+        // The code is spent: say where the key is rather than leave a
+        // half-written setup that a second run refuses to touch.
+        return Err(format!(
+            "{e} (the App {} was created; its key is in {}, and its webhook secret \
+             can be regenerated in its settings)",
+            app.slug,
+            pem_abs.display()
+        )
+        .into());
+    }
 
     println!(
         "Created the GitHub App {}{}.",
