@@ -27,6 +27,7 @@ jobs:
     image: alpine:3.22
     steps:
       - run: cat out/a.txt
+      - run: test -z "${KILN_RUNNER_TOKEN+set}" && echo no runner token
 "#;
 
 /// `flaky` fails on the run's first attempt, and reads `make`'s output.
@@ -263,6 +264,8 @@ async fn a_runner_runs_a_pipeline_and_logs_follow_it() {
         log.contains("use  | made by make"),
         "the output reached the job that needs it:\n{log}"
     );
+    // The runner was started with KILN_RUNNER_TOKEN; a step never sees it.
+    assert!(log.contains("use  | no runner token"), "{log}");
     assert!(log.contains(&format!("run {name} success")), "{log}");
 
     let done = get_run(&s, &run).await;

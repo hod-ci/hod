@@ -208,6 +208,9 @@ impl Task {
         // terminal's Ctrl-C reaches only the supervisor.
         let mut child = Command::new(&self.shared.exe)
             .args(["runner", "job"])
+            // Only the supervisor registers: the job process has no use for
+            // the registration token, so it doesn't get it.
+            .env_remove("KILN_RUNNER_TOKEN")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .process_group(0)
