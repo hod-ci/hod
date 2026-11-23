@@ -137,8 +137,9 @@ impl Source {
 
 /// Copies the repository whose git directory is `git_dir` to `dest`: a local
 /// mirror clone (objects are hard links on the same file system), with the
-/// original's config, `HEAD` and index, so remotes, the current branch and
-/// `git status` look as they did. A worktree's own `HEAD` and index are used.
+/// original's config, `HEAD`, index and submodules' git directories, so
+/// remotes, the current branch, `git status` and submodules look as they
+/// did. A worktree's own `HEAD` and index are used.
 fn snapshot_git(git_dir: &Path, dest: &Path) -> Result<(), String> {
     let git = |args: &[&std::ffi::OsStr]| -> Result<String, String> {
         let out = Command::new("git")
@@ -154,23 +155,27 @@ fn snapshot_git(git_dir: &Path, dest: &Path) -> Result<(), String> {
         }
         Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
     };
-    let common = git(&[
-        "--git-dir".as_ref(),
-        git_dir.as_os_str(),
-        "rev-parse".as_ref(),
-        "--path-format=absolute".as_ref(),
-        "--git-common-dir".as_ref(),
-    ])?;
-    let common = PathBuf::from(common);
+    let in_dir = |dir: &Path, args: &[&str]| {
+        let mut all: Vec<&std::ffi::OsStr> = vec!["--git-dir".as_ref(), dir.as_os_str()];
+        all.extend(args.iter().map(|a| std::ffi::OsStr::new(*a)));
+        git(&all)
+    };
+    let common = PathBuf::from(in_dir(
+        git_dir,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    )?);
+    // The copied config names the original's ref storage, so the clone must
+    // use the same one.
+    let reftable = in_dir(&common, &["config", "--get", "extensions.refstorage"])
+        .is_ok_and(|f| f.eq_ignore_ascii_case("reftable"));
     let clone = |how: &str| {
-        git(&[
-            "clone".as_ref(),
-            "--mirror".as_ref(),
-            how.as_ref(),
-            "--quiet".as_ref(),
-            common.as_os_str(),
-            dest.as_os_str(),
-        ])
+        let mut args: Vec<&std::ffi::OsStr> =
+            vec!["clone".as_ref(), "--mirror".as_ref(), how.as_ref()];
+        if reftable {
+            args.push("--ref-format=reftable".as_ref());
+        }
+        args.extend(["--quiet".as_ref(), common.as_os_str(), dest.as_os_str()]);
+        git(&args)
     };
     // Hard links fail across file systems, and git doesn't fall back to
     // copying by itself.
@@ -178,16 +183,39 @@ fn snapshot_git(git_dir: &Path, dest: &Path) -> Result<(), String> {
         let _ = fs::remove_dir_all(dest);
         clone("--no-hardlinks")?;
     }
+    // HEAD through git, not as a file: with reftable the file is a stub.
+    match in_dir(git_dir, &["symbolic-ref", "-q", "HEAD"]) {
+        Ok(name) => in_dir(dest, &["symbolic-ref", "HEAD", &name])?,
+        Err(_) => {
+            let sha = in_dir(git_dir, &["rev-parse", "--verify", "-q", "HEAD"])?;
+            in_dir(dest, &["update-ref", "--no-deref", "HEAD", &sha])?
+        }
+    };
     let copy = |from: &Path, name: &str| -> Result<(), String> {
         let src = from.join(name);
         if src.exists() {
-            fs::copy(&src, dest.join(name)).map_err(|e| format!("{}: {e}", src.display()))?;
+            copy_entry(&src, &dest.join(name)).map_err(|e| format!("{}: {e}", src.display()))?;
         }
         Ok(())
     };
     copy(&common, "config")?;
-    copy(git_dir, "HEAD")?;
     copy(git_dir, "index")?;
+    // A split index keeps most entries in sharedindex.<hash>.
+    if let Ok(entries) = fs::read_dir(git_dir) {
+        for e in entries.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.starts_with("sharedindex.") {
+                copy(git_dir, &name)?;
+            }
+        }
+    }
+    // Submodules' `.git` files point into the git directory's `modules`.
+    let modules = if git_dir.join("modules").is_dir() {
+        git_dir
+    } else {
+        &common
+    };
+    copy(modules, "modules")?;
     Ok(())
 }
 
