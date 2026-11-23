@@ -49,7 +49,7 @@ async fn trigger_queues_the_first_jobs() {
         ("lint", "pending"),
         ("test", "pending"),
         ("build", "pending"),
-        ("release", "pending"),
+        ("dist", "pending"),
     ] {
         assert!(
             stdout

@@ -80,7 +80,7 @@ fn plan_tag() {
     let s = text(&out.stdout);
     assert!(s.contains("trigger: on.push.tags matches \"v*\""), "{s}");
     assert!(s.contains("version        = \"1.0.0\""), "{s}");
-    assert!(s.contains("? release"), "{s}");
+    assert!(s.contains("✓ dist"), "{s}");
 }
 
 #[test]
