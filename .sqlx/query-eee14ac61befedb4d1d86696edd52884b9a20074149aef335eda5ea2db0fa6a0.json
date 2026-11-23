@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE job_attempts SET events_seq = $4, log_received = $5, log_len = $6\n               WHERE org_id = $1 AND job_id = $2 AND attempt = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int4",
+        "Int8",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "eee14ac61befedb4d1d86696edd52884b9a20074149aef335eda5ea2db0fa6a0"
+}

@@ -645,30 +645,9 @@ async fn get_log(
             )));
         }
     };
-    // An earlier attempt has ended; the latest one once the job has. (A
-    // job back in the queue will have a new attempt: followers keep
-    // following.)
-    let ended = attempt < job.attempt || job.status == JobStatus::Ended;
-    // While an attempt runs, its log is in memory; once it has ended, in
-    // blob storage (logs.rs). A job that never ran has an empty log.
-    let in_memory = if ended {
-        None
-    } else {
-        app.logs.read(job.id, attempt, offset)
-    };
-    let (data, complete) = match in_memory {
-        Some(data) => (data, false),
-        None if !ended => (Vec::new(), false),
-        None => {
-            let key = crate::logs::blob_key(org_id, job.id, attempt).map_err(ApiError::internal)?;
-            let stored = app.blobs.read(&key).await.map_err(ApiError::internal)?;
-            let stored = stored.unwrap_or_default();
-            let start = usize::try_from(offset)
-                .unwrap_or(usize::MAX)
-                .min(stored.len());
-            (stored[start..].to_vec(), true)
-        }
-    };
+    let (data, complete) = read_log(&app, org_id, job, attempt, offset)
+        .await
+        .map_err(ApiError::internal)?;
     let next = offset + data.len() as u64;
     Ok((
         [
@@ -682,6 +661,47 @@ async fn get_log(
         data,
     )
         .into_response())
+}
+
+/// `job`'s `attempt`'s log from `offset`, and whether that reaches the end
+/// of an attempt that has ended. A running attempt's log is in the
+/// database; an ended one's moves to blob storage (logs.rs). Any server can
+/// read either.
+pub(crate) async fn read_log(
+    app: &App,
+    org: OrgId,
+    job: &kiln_store::Job,
+    attempt: i32,
+    offset: u64,
+) -> Result<(Vec<u8>, bool), crate::Error> {
+    let Some(state) = app.store.log_state(org, job.id, attempt).await? else {
+        // Never assigned: an empty log, complete once the job has ended. (A
+        // job back in the queue will have a new attempt: followers keep
+        // following.)
+        let ended = attempt < job.attempt || job.status == JobStatus::Ended;
+        return Ok((Vec::new(), ended));
+    };
+    if !state.stored {
+        let data = app.store.read_log(org, job.id, attempt, offset).await?;
+        // Archived between the two reads: its chunks are gone, so read the
+        // blob instead.
+        let short = offset + (data.len() as u64) < state.len;
+        if !short
+            || !app
+                .store
+                .log_state(org, job.id, attempt)
+                .await?
+                .is_some_and(|s| s.stored)
+        {
+            return Ok((data, state.ended && !short));
+        }
+    }
+    let key = crate::logs::blob_key(org, job.id, attempt)?;
+    let stored = app.blobs.read(&key).await?.unwrap_or_default();
+    let start = usize::try_from(offset)
+        .unwrap_or(usize::MAX)
+        .min(stored.len());
+    Ok((stored[start..].to_vec(), true))
 }
 
 // ---- Helpers ------------------------------------------------------------

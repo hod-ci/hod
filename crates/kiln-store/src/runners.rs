@@ -313,7 +313,7 @@ fn human(d: Duration) -> String {
     }
 }
 
-fn interval(d: Duration) -> PgInterval {
+pub(crate) fn interval(d: Duration) -> PgInterval {
     PgInterval {
         months: 0,
         days: 0,
@@ -1159,73 +1159,6 @@ impl Store {
                 })
             })
             .collect()
-    }
-
-    /// Records that step `idx` of `job`'s attempt started, at `log_offset`
-    /// in the job's log. A retried report changes nothing.
-    #[allow(clippy::too_many_arguments)]
-    pub async fn step_started(
-        &self,
-        org: OrgId,
-        job: Uuid,
-        attempt: i32,
-        idx: i32,
-        name: &str,
-        started_at: OffsetDateTime,
-        log_offset: i64,
-    ) -> Result<()> {
-        sqlx::query!(
-            r#"INSERT INTO steps (org_id, job_id, attempt, idx, name, started_at, log_offset)
-               VALUES ($1, $2, $3, $4, $5, $6, $7)
-               ON CONFLICT (org_id, job_id, attempt, idx) DO NOTHING"#,
-            org.0,
-            job,
-            attempt,
-            idx,
-            name,
-            started_at,
-            log_offset
-        )
-        .execute(&self.pool)
-        .await?;
-        Ok(())
-    }
-
-    /// Records how step `idx` of `job`'s attempt ended. A step that ended
-    /// without starting (skipped) gets its row here.
-    #[allow(clippy::too_many_arguments)]
-    pub async fn step_finished(
-        &self,
-        org: OrgId,
-        job: Uuid,
-        attempt: i32,
-        idx: i32,
-        name: &str,
-        outcome: &str,
-        exit_code: Option<i32>,
-        reason: &str,
-        duration_ms: i64,
-    ) -> Result<()> {
-        sqlx::query!(
-            r#"INSERT INTO steps (org_id, job_id, attempt, idx, name, outcome, exit_code, reason,
-                                  duration_ms)
-               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-               ON CONFLICT (org_id, job_id, attempt, idx) DO UPDATE
-                 SET outcome = EXCLUDED.outcome, exit_code = EXCLUDED.exit_code,
-                     reason = EXCLUDED.reason, duration_ms = EXCLUDED.duration_ms"#,
-            org.0,
-            job,
-            attempt,
-            idx,
-            name,
-            outcome,
-            exit_code,
-            reason,
-            duration_ms
-        )
-        .execute(&self.pool)
-        .await?;
-        Ok(())
     }
 }
 

@@ -14,6 +14,7 @@ use connectrpc::{ConnectError, RequestContext, Response, ServiceRequest, Service
 use kiln_api::{JobResult, JobStatus, ReasonCode};
 use kiln_pipeline::ir;
 use kiln_proto::connect::kiln::v1::RunnerService;
+use kiln_store::logs::Event;
 use kiln_store::runners::{Output, Released};
 use kiln_store::{Ending, NewRunner, OrgId, Runner};
 use uuid::Uuid;
@@ -176,6 +177,16 @@ fn step_outcome(o: &EnumValue<ir::StepOutcome>) -> &'static str {
     }
 }
 
+/// The display names of job `name`'s steps, by index.
+fn step_names(pipeline: &ir::Pipeline, name: &str) -> Vec<String> {
+    pipeline
+        .jobs
+        .iter()
+        .find(|j| j.name == name)
+        .map(|j| j.steps.iter().map(step_name).collect())
+        .unwrap_or_default()
+}
+
 /// A step's display name: its `name:`, or the first line of its script.
 fn step_name(s: &ir::Step) -> String {
     if !s.name.is_empty() {
@@ -189,20 +200,6 @@ fn step_name(s: &ir::Step) -> String {
 fn at_ms(ms: i64) -> time::OffsetDateTime {
     time::OffsetDateTime::from_unix_timestamp_nanos(i128::from(ms) * 1_000_000)
         .unwrap_or_else(|_| time::OffsetDateTime::now_utc())
-}
-
-/// Writes an ended attempt's log from memory to blob storage, where readers
-/// look for it once the attempt has ended, then forgets it. If the write
-/// fails, the log stays in memory, so `CompleteJob`'s retry writes it.
-/// Nothing to do if this server doesn't have it.
-async fn store_log(app: &App, org: OrgId, job: Uuid, attempt: i32) -> Result<(), crate::Error> {
-    if let Some(log) = app.logs.read(job, attempt, 0) {
-        app.blobs
-            .put(&logs::blob_key(org, job, attempt)?, log)
-            .await?;
-        app.logs.remove(job, attempt);
-    }
-    Ok(())
 }
 
 /// [`scheduler::job_started`]. A failure is only logged: the job runs
@@ -226,12 +223,10 @@ async fn release(
 ) -> Result<Released, scheduler::Error> {
     let released = scheduler::release_job(&app.store, org, run, job, lease_seq, why).await?;
     if released != Released::Stale
-        && let Err(e) = store_log(app, org, job, attempt).await
+        && let Err(e) = logs::store_log(app, org, job, attempt).await
     {
-        // Nothing retries a release: drop the log rather than keep it
-        // in memory for good.
+        // The chunks stay in the database: the archiver tries again.
         tracing::warn!(%job, attempt, error = %e, "storing the log of a released attempt");
-        app.logs.remove(job, attempt);
     }
     Ok(released)
 }
@@ -333,7 +328,21 @@ impl Runners {
         Ok((job, lease, state))
     }
 
-    /// Builds the assignment for a job just leased, and starts its log.
+    /// The display names of `job`'s steps, from its run's pipeline.
+    async fn step_names(&self, org: OrgId, job: Uuid) -> Result<Vec<String>, crate::Error> {
+        let data = self
+            .app()
+            .store
+            .assignment_data(org, job)
+            .await?
+            .ok_or_else(|| format!("no job {job}"))?;
+        let pipeline = ir::Pipeline::decode_from_slice(&data.pipeline_ir)
+            .map_err(|e| format!("the run's pipeline is unreadable: {e}"))?;
+        Ok(step_names(&pipeline, &data.job_name))
+    }
+
+    /// Builds the assignment for a job just leased, and remembers its step
+    /// names.
     async fn assignment(
         &self,
         org: OrgId,
@@ -350,13 +359,8 @@ impl Runners {
             .map_err(|e| format!("the run's pipeline is unreadable: {e}"))?;
         let event = ir::Event::decode_from_slice(&data.event)
             .map_err(|e| format!("the run's event is unreadable: {e}"))?;
-        let steps = pipeline
-            .jobs
-            .iter()
-            .find(|j| j.name == data.job_name)
-            .map(|j| j.steps.iter().map(step_name).collect())
-            .unwrap_or_default();
-        app.logs.start(job, lease.attempt, steps);
+        app.logs
+            .set_steps(job, lease.attempt, step_names(&pipeline, &data.job_name));
         let (_, access) = cache::job_access(app, org, job).await?;
 
         let mut needs = Vec::new();
@@ -508,7 +512,7 @@ impl Runners {
                     )
                     .await
                     .map_err(internal)?;
-                    store_log(app, org, job, lease.attempt)
+                    logs::store_log(app, org, job, lease.attempt)
                         .await
                         .map_err(internal)?;
                 }
@@ -795,55 +799,54 @@ impl RunnerService for Runners {
         if renewed.started {
             job_started(app, org, renewed.run).await;
         }
-        for e in req.events {
-            if !app.logs.is_new(job, renewed.attempt, e.seq) {
-                continue;
+        let attempt = renewed.attempt;
+        let steps = match app.logs.steps(job, attempt) {
+            Some(steps) => steps,
+            // The server restarted, or another server dispatched the job.
+            None => {
+                let names = self.step_names(org, job).await.map_err(internal)?;
+                app.logs.set_steps(job, attempt, names)
             }
-            // Marked stored only once it is: if a write fails, the runner's
-            // retry brings the event again.
-            let seq = e.seq;
-            match e.event {
-                Some(job_event::Event::Log(c)) => {
-                    app.logs.append(job, c.offset, &c.data);
-                }
-                Some(job_event::Event::StepStarted(s)) => {
-                    let offset = app.logs.len(job);
-                    app.store
-                        .step_started(
-                            org,
-                            job,
-                            renewed.attempt,
-                            i32::try_from(s.step).unwrap_or(i32::MAX),
-                            &app.logs.step_name(job, s.step),
-                            at_ms(e.time_ms),
-                            i64::try_from(offset).unwrap_or(i64::MAX),
-                        )
-                        .await
-                        .map_err(internal)?;
-                }
-                Some(job_event::Event::StepFinished(f)) => {
-                    app.store
-                        .step_finished(
-                            org,
-                            job,
-                            renewed.attempt,
-                            i32::try_from(f.step).unwrap_or(i32::MAX),
-                            &app.logs.step_name(job, f.step),
-                            step_outcome(&f.outcome),
-                            // A step that couldn't run has no exit code.
-                            (f.exit_code != 0).then_some(f.exit_code),
-                            &f.reason,
-                            i64::try_from(f.duration_ms).unwrap_or(i64::MAX),
-                        )
-                        .await
-                        .map_err(internal)?;
-                }
-                None => {}
-            }
-            app.logs.mark(job, seq);
+        };
+        let name = |idx: u32| steps.get(idx as usize).map_or("", String::as_str);
+        let mut events = Vec::with_capacity(req.events.len());
+        for e in &req.events {
+            let event = match &e.event {
+                Some(job_event::Event::Log(c)) => Event::Log {
+                    offset: c.offset,
+                    data: &c.data,
+                },
+                Some(job_event::Event::StepStarted(s)) => Event::StepStarted {
+                    idx: i32::try_from(s.step).unwrap_or(i32::MAX),
+                    name: name(s.step),
+                    at: at_ms(e.time_ms),
+                },
+                Some(job_event::Event::StepFinished(f)) => Event::StepFinished {
+                    idx: i32::try_from(f.step).unwrap_or(i32::MAX),
+                    name: name(f.step),
+                    outcome: step_outcome(&f.outcome),
+                    // A step that couldn't run has no exit code.
+                    exit_code: (f.exit_code != 0).then_some(f.exit_code),
+                    reason: &f.reason,
+                    duration_ms: i64::try_from(f.duration_ms).unwrap_or(i64::MAX),
+                },
+                None => continue,
+            };
+            events.push((e.seq, event));
+        }
+        // One transaction: what the reply says is stored, is, so after a
+        // server restart the runner sends again only what wasn't.
+        let stored = app
+            .store
+            .store_events(org, job, attempt, &events)
+            .await
+            .map_err(internal)?
+            .ok_or_else(|| ConnectError::failed_precondition("the job's attempt has ended"))?;
+        if let Some(chunk) = stored.appended {
+            app.logs.publish(job, attempt, chunk);
         }
         Response::ok(ir::PushJobEventsResponse {
-            stored_seq: app.logs.last_seq(job),
+            stored_seq: stored.events_seq,
             cancel: renewed.cancelled,
             ..Default::default()
         })
@@ -885,16 +888,16 @@ impl RunnerService for Runners {
         }
         // The runner says which events it sent; a log missing some of
         // them was cut short (or this server restarted while it ran).
-        let stored = app.logs.last_seq(job);
+        let stored = app
+            .store
+            .log_state(org, job, state.attempt)
+            .await
+            .map_err(internal)?
+            .map_or(0, |l| l.events_seq);
         if req.last_seq > stored {
             tracing::warn!(%job, sent = req.last_seq, stored,
                 "the job completed before all its events were stored; its log may be incomplete");
         }
-        // The log first: once the job has ended, readers look for it in
-        // blob storage.
-        store_log(app, org, job, state.attempt)
-            .await
-            .map_err(internal)?;
         // The lease was checked: whoever holds it, its runner or its job
         // token, completes it as the runner it was leased to.
         let holder = state.runner.ok_or_else(|| {
@@ -905,6 +908,12 @@ impl RunnerService for Runners {
         )
         .await
         .map_err(internal)?;
+        if done != Completed::Stale
+            && let Err(e) = logs::store_log(app, org, job, state.attempt).await
+        {
+            // Readers find it in the database until the archiver stores it.
+            tracing::warn!(%job, attempt = state.attempt, error = %e, "storing a completed job's log");
+        }
         match done {
             Completed::Done => {
                 tracing::info!(%job, runner = %holder, result = %end.result,

@@ -13,6 +13,7 @@ use kiln_pipeline::ir;
 use kiln_proto::connect::kiln::v1::RunnerServiceClient;
 use kiln_server::testing::{GitRepo, TEST_RUNNER_TOKEN, TEST_TOKEN, TestServer};
 use serde_json::json;
+use uuid::Uuid;
 
 use ir::__buffa::oneof::{job_event, runner_action};
 
@@ -853,6 +854,132 @@ async fn a_run_goes_through_a_runner_with_its_log() {
     );
     // A job that never ran has an empty, complete log.
     assert_eq!(f.log(&run, "build", 99).await, (String::new(), 99, true));
+}
+
+#[tokio::test]
+async fn a_server_restart_keeps_running_logs_and_step_names() {
+    let Some(mut f) = Fixture::new("runners-log-restart").await else {
+        return;
+    };
+    let run = f.trigger().await;
+    let r = Runner::register(&f.s, &["linux"]).await;
+    let a = r.take().await;
+    let started = |seq, step| {
+        event(
+            seq,
+            ir::StepStarted {
+                step,
+                ..Default::default()
+            }
+            .into(),
+        )
+    };
+    let first = vec![
+        log(1, 0, 0, "setup\n"),
+        started(2, 0),
+        log(3, 0, 6, "make\n"),
+    ];
+    assert_eq!(r.push(&a, first.clone()).await.unwrap().stored_seq, 3);
+
+    // What the reply said is stored survives the restart: a retried batch
+    // changes nothing, and the next one carries on.
+    f.s.restart().await;
+    assert_eq!(
+        f.log(&run, "build", 0).await,
+        ("setup\nmake\n".into(), 11, false)
+    );
+    assert_eq!(r.push(&a, first).await.unwrap().stored_seq, 3);
+    let next = vec![log(4, 0, 11, "ok\n"), started(5, 1)];
+    assert_eq!(r.push(&a, next).await.unwrap().stored_seq, 5);
+    assert_eq!(
+        f.log(&run, "build", 6).await,
+        ("make\nok\n".into(), 14, false)
+    );
+    // Step names come from the pipeline, not from the old server's memory.
+    let job = f.job(&run, "build").await;
+    let steps: Vec<_> = job.attempts[0]
+        .steps
+        .iter()
+        .map(|s| s.name.as_str())
+        .collect();
+    assert_eq!(steps, ["compile", "make check"]);
+
+    // Completing archives the log to blob storage; the database keeps none.
+    r.complete(&a, "success").await.unwrap();
+    let (org, job_id) = (
+        f.s.app.store.ensure_org("acme").await.unwrap(),
+        Uuid::parse_str(&job.id).unwrap(),
+    );
+    assert!(
+        f.s.app
+            .store
+            .log_state(org, job_id, 1)
+            .await
+            .unwrap()
+            .unwrap()
+            .stored
+    );
+    assert_eq!(
+        f.log(&run, "build", 0).await,
+        ("setup\nmake\nok\n".into(), 14, true)
+    );
+    assert_eq!(
+        kiln_server::logs::archive_once(&f.s.app, Duration::ZERO)
+            .await
+            .unwrap(),
+        0
+    );
+}
+
+#[tokio::test]
+async fn the_archiver_stores_logs_left_behind() {
+    let Some(f) = Fixture::new("runners-log-archiver").await else {
+        return;
+    };
+    let run = f.trigger().await;
+    let r = Runner::register(&f.s, &["linux"]).await;
+    let a = r.take().await;
+    r.push(&a, vec![log(1, 0, 0, "left\n")]).await.unwrap();
+
+    // The attempt ends without this server archiving it, as if another
+    // server ended it and stopped.
+    let store = &f.s.app.store;
+    let org = store.ensure_org("acme").await.unwrap();
+    let job = Uuid::parse_str(&a.job_id).unwrap();
+    let lease = a.lease_id.parse::<i64>().unwrap();
+    let mut tx = store.begin(org).await.unwrap();
+    tx.lock_run(Uuid::parse_str(&run.id).unwrap())
+        .await
+        .unwrap();
+    tx.release_job(job, lease, "test").await.unwrap();
+    tx.commit().await.unwrap();
+    assert!(!store.log_state(org, job, 1).await.unwrap().unwrap().stored);
+    // Readers still find it in the database meanwhile.
+    assert_eq!(
+        f.attempt_log(&run, "build", 1).await,
+        ("left\n".into(), 5, true)
+    );
+
+    assert_eq!(
+        kiln_server::logs::archive_once(&f.s.app, Duration::from_secs(3600))
+            .await
+            .unwrap(),
+        0,
+        "too recent: the server that ended it may still be archiving it"
+    );
+    assert_eq!(
+        kiln_server::logs::archive_once(&f.s.app, Duration::ZERO)
+            .await
+            .unwrap(),
+        1
+    );
+    let state = store.log_state(org, job, 1).await.unwrap().unwrap();
+    assert!(state.stored);
+    assert!(store.read_log(org, job, 1, 0).await.unwrap().is_empty());
+    assert_eq!(
+        f.attempt_log(&run, "build", 1).await,
+        ("left\n".into(), 5, true)
+    );
 }
 
 #[tokio::test]

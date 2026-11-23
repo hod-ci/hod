@@ -208,7 +208,7 @@ impl TestServer {
 
     /// Kills the server, as a crash would, and starts a new one on the same
     /// address, database and blob storage. What only the old one held in
-    /// memory (running jobs' logs, waiting long polls) is gone.
+    /// memory (live log viewers, waiting long polls) is gone.
     pub async fn restart(&mut self) {
         self.task.abort();
         let _ = (&mut self.task).await;

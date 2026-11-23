@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO steps (org_id, job_id, attempt, idx, name, started_at,\n                                              log_offset)\n                           VALUES ($1, $2, $3, $4, $5, $6, $7)\n                           ON CONFLICT (org_id, job_id, attempt, idx) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int4",
+        "Int4",
+        "Text",
+        "Timestamptz",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b0397b9dcf1a8ad2d6231e4e4d86274245f4321768e2ea3628cc1561f133383a"
+}

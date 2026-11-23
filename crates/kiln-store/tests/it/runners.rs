@@ -5,6 +5,7 @@
 use std::time::Duration;
 
 use kiln_api::{JobStatus, ReasonCode};
+use kiln_store::logs::Event;
 use kiln_store::runners::{MAX_UNSTARTED, Output, Released};
 use kiln_store::testing::database;
 use kiln_store::{AssertionId, Ending, NewJob, NewRun, NewRunner, OrgId, RunnerInfo, Store};
@@ -618,21 +619,162 @@ async fn expired_leases_are_found_and_steps_recorded() {
     assert_eq!((expired[0].org, expired[0].job), (org, job));
 
     let now = sqlx::types::time::OffsetDateTime::now_utc();
+    let started = Event::StepStarted {
+        idx: 0,
+        name: "build",
+        at: now,
+    };
     store
-        .step_started(org, job, 1, 0, "build", now, 120)
+        .store_events(org, job, 1, &[(1, started.clone())])
         .await
+        .unwrap()
         .unwrap();
     // A retried report is harmless.
     store
-        .step_started(org, job, 1, 0, "build", now, 120)
+        .store_events(org, job, 1, &[(1, started)])
         .await
+        .unwrap()
         .unwrap();
+    let finished = |idx, name, outcome, exit_code, reason| Event::StepFinished {
+        idx,
+        name,
+        outcome,
+        exit_code,
+        reason,
+        duration_ms: 42,
+    };
     store
-        .step_finished(org, job, 1, 0, "build", "success", Some(0), "", 42)
+        .store_events(
+            org,
+            job,
+            1,
+            &[
+                (2, finished(0, "build", "success", Some(0), "")),
+                (3, finished(1, "test", "skipped", None, "if: false")),
+            ],
+        )
         .await
+        .unwrap()
         .unwrap();
-    store
-        .step_finished(org, job, 1, 1, "test", "skipped", None, "if: false", 0)
+    let steps = store.job_steps(org, job, 1).await.unwrap();
+    assert_eq!(steps.len(), 2, "{steps:?}");
+}
+
+#[tokio::test]
+async fn log_chunks_are_stored_once_and_archived() {
+    let Some(store) = database().await else {
+        return;
+    };
+    let (org, run, _) = setup(&store, &[("a", &[])]).await;
+    let (_, r) = store
+        .register_runner(b"token", runner("r", &[], b"c1"))
         .await
+        .unwrap()
         .unwrap();
+    let (job, _, lease) = dispatch(&store, org, r, &[]).await.unwrap();
+    let log = |offset, data| Event::Log { offset, data };
+    let now = sqlx::types::time::OffsetDateTime::now_utc();
+
+    let s = store
+        .store_events(
+            org,
+            job,
+            1,
+            &[
+                (1, log(0, b"setup\n".as_slice())),
+                (
+                    2,
+                    Event::StepStarted {
+                        idx: 0,
+                        name: "build",
+                        at: now,
+                    },
+                ),
+                (3, log(6, b"hello ")),
+            ],
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(s.events_seq, 3);
+    let c = s.appended.unwrap();
+    assert_eq!(
+        (c.offset, c.data.as_slice()),
+        (0, b"setup\nhello ".as_slice())
+    );
+    assert_eq!(store.job_steps(org, job, 1).await.unwrap()[0].name, "build");
+
+    // A retried batch, overlapping the next one: only new bytes and events.
+    let s = store
+        .store_events(
+            org,
+            job,
+            1,
+            &[(3, log(6, b"hello ")), (4, log(6, b"hello world\n"))],
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(s.events_seq, 4);
+    let c = s.appended.unwrap();
+    assert_eq!((c.offset, c.data.as_slice()), (12, b"world\n".as_slice()));
+    let again = store
+        .store_events(org, job, 1, &[(4, log(6, b"hello world\n"))])
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!((again.events_seq, again.appended), (4, None));
+
+    assert_eq!(
+        store.read_log(org, job, 1, 0).await.unwrap(),
+        b"setup\nhello world\n"
+    );
+    assert_eq!(
+        store.read_log(org, job, 1, 8).await.unwrap(),
+        b"llo world\n"
+    );
+    assert_eq!(store.read_log(org, job, 1, 99).await.unwrap(), b"");
+    let state = store.log_state(org, job, 1).await.unwrap().unwrap();
+    assert_eq!((state.len, state.ended, state.stored), (18, false, false));
+    assert!(
+        store
+            .unarchived_logs(Duration::ZERO, 10)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    // The attempt ends; its log waits for archiving.
+    let mut tx = store.begin(org).await.unwrap();
+    tx.lock_run(run).await.unwrap();
+    tx.release_job(job, lease, "test").await.unwrap();
+    tx.commit().await.unwrap();
+    assert!(store.log_state(org, job, 1).await.unwrap().unwrap().ended);
+    assert!(
+        store
+            .unarchived_logs(Duration::ZERO, 10)
+            .await
+            .unwrap()
+            .contains(&(org, job, 1))
+    );
+    store.mark_log_stored(org, job, 1).await.unwrap();
+    assert!(
+        store
+            .unarchived_logs(Duration::ZERO, 10)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(store.read_log(org, job, 1, 0).await.unwrap(), b"");
+    let state = store.log_state(org, job, 1).await.unwrap().unwrap();
+    assert_eq!((state.len, state.stored), (18, true));
+    // Late events change nothing once the log is archived.
+    assert!(
+        store
+            .store_events(org, job, 1, &[(5, log(18, b"late"))])
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(store.log_state(org, job, 2).await.unwrap().is_none());
 }

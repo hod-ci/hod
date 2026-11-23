@@ -1,0 +1,66 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT events_seq, log_received, log_len, log_stored FROM job_attempts\n               WHERE org_id = $1 AND job_id = $2 AND attempt = $3\n               FOR UPDATE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "events_seq",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "job_attempts",
+            "name": "events_seq"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "log_received",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "job_attempts",
+            "name": "log_received"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "log_len",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "job_attempts",
+            "name": "log_len"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "log_stored",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "job_attempts",
+            "name": "log_stored"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "aa838c72e8ea4d89af9479cc5db497987e684a52fbc06fb804543be3aab37795"
+}

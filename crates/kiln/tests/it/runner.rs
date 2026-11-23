@@ -823,6 +823,18 @@ async fn a_server_restart_mid_run_loses_no_state() {
     })
     .await;
 
+    // Wait for the first line, so the old server has stored part of the log.
+    let name = format!("{}#{}", run.project, run.number);
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    let has_line = |out: &str, line: &str| out.lines().any(|l| l.trim_end().ends_with(line));
+    while !has_line(&text(&kiln(&s, &["logs", &name]).await), "started") {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the job never started"
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+
     // The server dies and comes back within the lease: the runner keeps
     // its job, and the run finishes as if nothing happened.
     s.restart().await;
@@ -830,8 +842,10 @@ async fn a_server_restart_mid_run_loses_no_state() {
     assert_eq!(done.result, Some(RunResult::Success), "{done:#?}");
     let slow = get_job(&s, &run, "slow").await;
     assert_eq!(slow.attempt, 1, "the job wasn't run again: {slow:#?}");
-    // The log after the restart is there; what the old server held in
-    // memory may not be (phase 8 makes logs durable).
-    let out = kiln(&s, &["logs", &format!("{}#{}", run.project, run.number)]).await;
-    assert!(text(&out).contains("finished"), "{}", text(&out));
+    // The whole log is there: what the old server stored, and the rest.
+    let out = text(&kiln(&s, &["logs", &name]).await);
+    assert!(
+        has_line(&out, "started") && has_line(&out, "finished"),
+        "{out}"
+    );
 }

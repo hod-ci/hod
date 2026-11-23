@@ -222,6 +222,7 @@ pub async fn serve(
         tokio::spawn(forges::process_deliveries(app.clone())),
         tokio::spawn(forges::send_statuses(app.clone())),
         tokio::spawn(cache::collect(app.clone())),
+        tokio::spawn(logs::archive(app.clone())),
     ];
     let _stop = AbortOnDrop(background);
     let Some(files) = app.tls.clone() else {
