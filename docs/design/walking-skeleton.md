@@ -197,14 +197,21 @@ Fan-out across servers waits for multiple servers (milestone 4). It won't send a
 ## Phase 9: The GitHub App (milestone 2)
 Planned 2026-11-23 after reading GitHub's docs on Apps, check runs, webhooks and the manifest flow, and looking at Buildkite, CircleCI, Zuul and Probot ([ADR-0015](../adr/0015-github-app.md), [forges.md](forges.md) section 8).
 
-- [ ] Several forges per server: a Forgejo and a GitHub App side by side; webhooks at `…/webhooks/{forge}`; git credentials per repository, asked for when needed.
-- [ ] The status outbox posts check runs as well as commit statuses: it keeps the ID of what it posted, and each job attempt gets its own check run.
-- [ ] `kiln-forge::github`: App JWT (RS256 with `ring`), installation tokens cached in memory, webhook signatures, push and pull request payloads, check runs.
-- [ ] "Re-run" on GitHub: `check_run` and `check_suite` `rerequested` rerun jobs in Kiln.
-- [ ] A repeated delivery that failed is processed again (GitHub's "Redeliver" keeps the delivery ID).
-- [ ] `kiln github setup`: the manifest flow from the admin's machine, writing the App's key and secret and printing the server config.
-- [ ] Tests: recorded GitHub payloads, a fake GitHub API for tokens and check runs, server tests for runs, reruns, forks and signatures.
+- [x] Several forges per server: a Forgejo and a GitHub App side by side; webhooks at `…/webhooks/{forge}`; git credentials per repository, asked for when needed.
+- [x] The status outbox posts check runs as well as commit statuses: it keeps the ID of what it posted, and each job attempt gets its own check run.
+- [x] `kiln-forge::github`: App JWT (RS256 with `ring`), installation tokens cached in memory, webhook signatures, push and pull request payloads, check runs.
+- [x] "Re-run" on GitHub: `check_run` and `check_suite` `rerequested` rerun jobs in Kiln.
+- [x] A repeated delivery that failed is processed again (GitHub's "Redeliver" keeps the delivery ID).
+- [x] `kiln github setup`: the manifest flow from the admin's machine, writing the App's key and secret and printing the server config.
+- [x] Tests: recorded GitHub payloads, a fake GitHub API for tokens and check runs, server tests for runs, reruns, forks and signatures.
 - [ ] Live check on github.com: a push and a pull request get check runs, "Re-run" starts a new attempt, a private repository clones through the proxy, a `push:` grant pushes a tag that starts no run.
+
+Decisions made along the way:
+- **The webhook secret needs 20 characters, not 32.** GitHub generates the App's secret in the manifest flow, so Kiln can't choose its length.
+- **A rerun delivery is `done` with the first run it reran,** since a done delivery names a run; one that reran nothing is `ignored` with the reason.
+- **GitHub's example payloads stand in for recorded ones** until the live check records real ones: `octokit/webhooks`' examples (MIT), in `crates/kiln-forge/tests/fixtures/github/`.
+- **Git credentials are scoped to the one repository** (`http.<github>/<owner>/<name>.extraHeader`), since an installation token reaches all of the installation's repositories.
+- **`just dev-github-setup <relay>`** registers a dev App whose webhooks go through a relay (smee.io), and `just dev-server` loads it.
 
 **Done when:** a repository on GitHub with the App installed builds on every push and pull request, and shows each job as a check run that can be rerun from GitHub.
 

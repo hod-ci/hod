@@ -75,9 +75,22 @@ db:
 dev: db
     dev/forgejo.sh
 
-# Run kiln-server against the dev environment, on localhost:8090
+# Run kiln-server against the dev environment, on localhost:8090; with the
+# dev GitHub App too, once just dev-github-setup has written .dev/github-app.env
 dev-server *args:
-    . .dev/env && cargo run -p kiln-server -- {{args}}
+    #!/usr/bin/env bash
+    set -euo pipefail
+    . .dev/env
+    if [ -f .dev/github-app.env ]; then
+        set -a; . .dev/github-app.env; set +a
+        case ",$KILN_GIT_PROTOCOLS," in *,https,*) ;; *) export KILN_GIT_PROTOCOLS="$KILN_GIT_PROTOCOLS,https" ;; esac
+    fi
+    cargo run -p kiln-server -- {{args}}
+
+# Register a GitHub App for the dev server (kiln github setup) whose webhooks
+# go to RELAY, a public URL that forwards them to the dev server (README)
+dev-github-setup relay *args:
+    . .dev/env && cargo run --quiet -p kiln -- github setup --server "$KILN_PUBLIC_URL" --webhook-url "{{relay}}" --out .dev {{args}}
 
 # Run a runner for the dev server, allowed to give jobs a Docker daemon
 # (Kiln's own tests need one), on the host network (dev-machine-friendly)
