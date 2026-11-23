@@ -483,9 +483,22 @@ const STATUS_BATCH: i64 = 20;
 /// Posts every due status once. Returns whether a full batch was claimed.
 pub async fn send_due(app: &App) -> Result<bool, kiln_store::Error> {
     let s = &app.forge_settings;
+    // Only forges that have answered their probe: the others' statuses
+    // wait, untouched, without holding up these.
+    let probed: Vec<String> = app
+        .forge_wake
+        .probed
+        .lock()
+        .unwrap()
+        .iter()
+        .cloned()
+        .collect();
+    if probed.is_empty() {
+        return Ok(false);
+    }
     let batch = app
         .store
-        .next_statuses(STATUS_BATCH, s.status_lease)
+        .next_statuses(STATUS_BATCH, s.status_lease, &probed)
         .await?;
     let full = batch.len() as i64 == STATUS_BATCH;
     for row in batch {
@@ -500,12 +513,6 @@ pub async fn send_due(app: &App) -> Result<bool, kiln_store::Error> {
             app.store.status_sent(org, id, version, why, None).await?;
             continue;
         };
-        if !app.forge_wake.probed.lock().unwrap().contains(forge.kind()) {
-            // Back once the forge answers; its probe wakes the sender.
-            let why = format!("waiting for {} to answer", forge.kind());
-            app.store.status_failed(org, id, s.poll, &why).await?;
-            continue;
-        }
         let target_url = if row.status.target_url.is_empty() || org != app.org {
             String::new()
         } else {

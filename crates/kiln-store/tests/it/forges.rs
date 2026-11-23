@@ -168,6 +168,7 @@ async fn statuses_keep_only_the_newest_version_to_send() {
     let Some(store) = database().await else {
         return;
     };
+    let forgejo = ["forgejo".to_string()];
     let org = store.ensure_org("acme").await.unwrap();
     let run = run(&store, org).await;
     let set = |s: NewStatus| {
@@ -187,13 +188,26 @@ async fn statuses_keep_only_the_newest_version_to_send() {
     assert!(set(status("pending", "running")).await);
 
     let lease = Duration::from_secs(60);
-    let due = store.next_statuses(10, lease).await.unwrap();
+    // Another forge's sender leaves it alone, unclaimed.
+    let github = ["github".to_string()];
+    assert!(
+        store
+            .next_statuses(10, lease, &github)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let due = store.next_statuses(10, lease, &forgejo).await.unwrap();
     assert_eq!(due.len(), 1);
     let s = &due[0];
     assert_eq!((s.version, s.sent_version), (2, 0));
     assert_eq!(s.status.description, "running");
     assert!(
-        store.next_statuses(10, lease).await.unwrap().is_empty(),
+        store
+            .next_statuses(10, lease, &forgejo)
+            .await
+            .unwrap()
+            .is_empty(),
         "leased"
     );
 
@@ -202,7 +216,11 @@ async fn statuses_keep_only_the_newest_version_to_send() {
     // newer one is due at once.
     assert!(set(status("success", "succeeded in 3s")).await);
     assert!(
-        store.next_statuses(10, lease).await.unwrap().is_empty(),
+        store
+            .next_statuses(10, lease, &forgejo)
+            .await
+            .unwrap()
+            .is_empty(),
         "still claimed"
     );
     // The forge's ID for what it posted is kept, with its attempt, so the
@@ -211,7 +229,7 @@ async fn statuses_keep_only_the_newest_version_to_send() {
         .status_sent(org, s.id, s.version, "", Some(("check-1", 1)))
         .await
         .unwrap();
-    let due = store.next_statuses(10, lease).await.unwrap();
+    let due = store.next_statuses(10, lease, &forgejo).await.unwrap();
     assert_eq!(due.len(), 1);
     assert_eq!(
         (due[0].version, due[0].status.state.as_str()),
@@ -228,7 +246,7 @@ async fn statuses_keep_only_the_newest_version_to_send() {
         .status_failed(org, due[0].id, Duration::ZERO, "502")
         .await
         .unwrap();
-    let again = store.next_statuses(10, lease).await.unwrap();
+    let again = store.next_statuses(10, lease, &forgejo).await.unwrap();
     assert_eq!(
         (again[0].attempts, again[0].last_error.as_str()),
         (1, "502")
@@ -245,7 +263,10 @@ async fn statuses_keep_only_the_newest_version_to_send() {
         })
         .await
     );
-    let due = store.next_statuses(10, Duration::ZERO).await.unwrap();
+    let due = store
+        .next_statuses(10, Duration::ZERO, &forgejo)
+        .await
+        .unwrap();
     assert_eq!(
         (due[0].status.attempt, due[0].external_attempt),
         (2, 1),
@@ -257,7 +278,7 @@ async fn statuses_keep_only_the_newest_version_to_send() {
         .unwrap();
     assert!(
         store
-            .next_statuses(10, Duration::ZERO)
+            .next_statuses(10, Duration::ZERO, &forgejo)
             .await
             .unwrap()
             .is_empty()

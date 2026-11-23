@@ -491,14 +491,21 @@ impl Store {
     /// and that are due, in any org, and claims them for `lease`. A claimed
     /// row isn't returned again until [`Store::status_sent`] or
     /// [`Store::status_failed`] releases it, or the claim runs out, even if
-    /// a newer version makes it due meanwhile.
-    pub async fn next_statuses(&self, limit: i64, lease: Duration) -> Result<Vec<StoredStatus>> {
+    /// a newer version makes it due meanwhile. Only statuses for the forge
+    /// kinds in `forges` are taken: the others wait, untouched, until their
+    /// forge can be posted to.
+    pub async fn next_statuses(
+        &self,
+        limit: i64,
+        lease: Duration,
+        forges: &[String],
+    ) -> Result<Vec<StoredStatus>> {
         let rows = sqlx::query!(
             r#"UPDATE commit_statuses c
                SET claimed_until = now() + make_interval(secs => $2)
                FROM (SELECT org_id, id FROM commit_statuses
                      WHERE version > sent_version AND next_attempt_at <= now()
-                       AND claimed_until <= now()
+                       AND claimed_until <= now() AND forge = ANY($3)
                      ORDER BY updated_at LIMIT $1
                      FOR UPDATE SKIP LOCKED) n
                WHERE c.org_id = n.org_id AND c.id = n.id
@@ -507,7 +514,8 @@ impl Store {
                          c.version, c.sent_version, c.attempts, c.last_error, c.updated_at,
                          c.external_id, c.external_attempt"#,
             limit,
-            secs(lease)
+            secs(lease),
+            forges
         )
         .fetch_all(&self.pool)
         .await?;
