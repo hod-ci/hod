@@ -1,6 +1,8 @@
 # Prior Art: How Existing CI Engines Are Built
 
-Research for Kiln's architecture. Each project below was shallow-cloned and read at the commit listed. I read source code and in-repo design docs and did not run anything. Where a claim comes from code, the file is named.
+Research for Kiln's architecture: a snapshot as of November 2026. These projects keep moving, so a claim here holds for the commit listed, not necessarily for the project today.
+
+Each project below was shallow-cloned and read at the commit listed. I read source code and in-repo design docs and did not run anything. Where a claim comes from code, the file is named.
 
 | Project | Language | Commit read | Date |
 |---|---|---|---|
@@ -21,7 +23,7 @@ Research for Kiln's architecture. Each project below was shallow-cloned and read
 
 1. **Every successful design is "central state + pull-based agents."** No serious modern system has the server open connections to agents. Concourse comes closest, and it needs an SSH reverse tunnel to do it.
 2. **The job state machine lives in the database, not in memory.** Even Semaphore, which is written in Elixir, drives jobs with workers that poll Postgres and move rows from one state to the next, plus a watcher that rescues stuck rows. The language's in-memory fault tolerance is not what keeps it reliable. This confirms a Postgres state machine for Kiln, whatever the implementation language.
-3. **In-memory queues are the scaling ceiling.** Woodpecker's queue and pub/sub are in memory, which effectively limits it to one active server. Jenkins keeps its queue in memory and in `queue.xml` on disk. Both are cautionary examples.
+3. **In-memory queues are the scaling ceiling.** Woodpecker's queue and pub/sub are in memory, which effectively limits it to one active server. Jenkins keeps its queue in memory and in `queue.xml` on disk. Both show the limit Kiln's queue in Postgres avoids.
 4. **Logs always use two paths.** A fast, lossy live stream for people watching, plus a durable, complete log in object storage. GitHub drops live lines under pressure. GitLab and Semaphore buffer in Redis and archive to S3/GCS. Concourse stores logs in Postgres, which bloats the database.
 5. **Agents are "dumb but robust."** They retry with backoff, send heartbeats, mask secrets before sending anything, and split a long-lived listener from a separate process per job.
 6. **Security converges on per-job, short-lived credentials.** GitHub encrypts each job message with the runner's public key and uses tokens that live only as long as the job. Buildkite signs pipelines so agents can verify jobs. Tekton supports signed tasks and SPIRE identities.

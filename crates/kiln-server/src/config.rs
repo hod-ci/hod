@@ -6,7 +6,7 @@ use std::path::Path;
 use serde::Deserialize;
 
 /// Where the quick start lives, for error messages.
-const QUICK_START: &str = "see the quick start in README.md (docker compose up)";
+const QUICK_START: &str = "see the quick start in docs/self-hosting.md (docker compose up)";
 
 /// The server's configuration.
 #[derive(Debug, Clone)]

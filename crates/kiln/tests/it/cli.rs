@@ -36,20 +36,25 @@ fn validate_ok() {
     );
 }
 
-/// The pipelines in the getting-started guide compile, so the guide can't
-/// drift from the format.
+/// The pipelines in the README and the getting-started guide compile, so
+/// they can't drift from the format.
 #[test]
-fn getting_started_pipelines_validate() {
-    let guide = std::fs::read_to_string(repo().join("docs/getting-started.md")).unwrap();
-    let pipelines: Vec<&str> = guide
-        .split("```yaml\n")
-        .skip(1)
-        .filter_map(|b| b.split("```").next())
-        .filter(|b| b.starts_with("version: 0"))
-        .collect();
-    assert!(pipelines.len() >= 4, "{} pipelines", pipelines.len());
+fn doc_pipelines_validate() {
+    let mut pipelines = Vec::new();
+    for (doc, min) in [("README.md", 1), ("docs/getting-started.md", 4)] {
+        let text = std::fs::read_to_string(repo().join(doc)).unwrap();
+        let found: Vec<String> = text
+            .split("```yaml\n")
+            .skip(1)
+            .filter_map(|b| b.split("```").next())
+            .filter(|b| b.lines().any(|l| l == "version: 0"))
+            .map(str::to_owned)
+            .collect();
+        assert!(found.len() >= min, "{doc}: {} pipelines", found.len());
+        pipelines.extend(found);
+    }
     for (i, p) in pipelines.iter().enumerate() {
-        let file = temp_file(&format!("getting-started-{i}.yaml"), p);
+        let file = temp_file(&format!("doc-pipeline-{i}.yaml"), p);
         let out = kiln(&["validate", "--file", &file]);
         assert!(out.status.success(), "{p}\n{}", text(&out.stderr));
     }

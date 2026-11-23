@@ -1,0 +1,105 @@
+# Self-hosting
+
+Kiln's server isn't ready for other people yet. This is how it runs today, for development and for early testing.
+
+A Kiln install has three parts:
+
+- **`kiln-server`**: plans runs, schedules jobs, keeps logs and caches, and talks to forges.
+- **Postgres**: all of the server's state ([ADR-0008](adr/0008-postgres.md)).
+- **Runners** (`kiln runner`): run the jobs, on any machine that can reach the server.
+
+## Quick start
+
+```sh
+cp .env.example .env          # set KILN_ADMIN_TOKEN and KILN_RUNNER_TOKEN (openssl rand -hex 32)
+docker compose up --build     # Kiln, a runner and Postgres
+curl localhost:8080/readyz    # ok
+```
+
+Start a run by hand:
+
+```sh
+export KILN_TOKEN=<the admin token>
+kiln trigger --repo https://github.com/acme/app --sha <full SHA> [--ref main]
+kiln runs                     # recent runs
+kiln logs app#1 -f            # follow a run's job logs until it ends
+kiln cancel app#1
+kiln rerun app#1              # rerun its failed jobs as attempt 2 (--all: every job)
+kiln deliveries               # webhook deliveries, and the run (or reason) of each
+```
+
+`kiln trigger` asks the server for a manual run. The server fetches `.kiln/pipeline.yaml` at that commit, compiles it, and stores the run with its jobs. The project is created on the first trigger for a repository URL, and the ref defaults to the repository's default branch. `KILN_SERVER` (default `http://localhost:8080`) points the CLI at another server.
+
+## Configuration
+
+The server reads environment variables, or a TOML file with `kiln-server --config FILE`.
+
+| Variable | Default | |
+|---|---|---|
+| `DATABASE_URL` | (required) | Postgres 16+ |
+| `KILN_ADMIN_TOKEN` | (required) | 32+ characters |
+| `KILN_RUNNER_TOKEN` | | Bootstrap token runners register with; 32+ characters |
+| `KILN_LISTEN` | `0.0.0.0:8080` | |
+| `KILN_PUBLIC_URL` | | The URL forges and runners reach the server at |
+| `KILN_STORAGE` | `file:///var/lib/kiln/blobs` | Or `s3://bucket/prefix` |
+| `KILN_ORG` | `default` | |
+| `KILN_GIT_PROTOCOLS` | `https` | URL schemes the server may fetch repositories with; `http` and `file` only for trusted setups and tests |
+| `KILN_CACHE_SCOPE_LIMIT` | `10G` | Size cap per cache scope |
+| `KILN_CACHE_KEEP_DAYS` | `7` | Cache entries unused for this long are deleted |
+| `KILN_TLS_CERT`, `KILN_TLS_KEY` | | PEM files to serve https; reloaded on SIGHUP ([TLS](#tls)) |
+| `KILN_FORGEJO_*` | | [Forgejo](#forgejo-and-gitea) |
+| `KILN_GITHUB_*` | | [GitHub](#github) |
+| `RUST_LOG` | `info` | Log level |
+| `KILN_LOG_FORMAT` | | `json` for JSON logs |
+
+## Runners
+
+The Compose runner starts job containers on the host's Docker through its socket, and keeps workspaces in `/var/lib/kiln-runner`. More runners can run on any machine that reaches the server:
+
+```sh
+KILN_RUNNER_TOKEN=<token> kiln runner --server https://ci.example.com
+```
+
+See `kiln runner --help` for `--labels`, `--slots` and `--network host`.
+
+- **Registration tokens.** `kiln runner-tokens create [--pool P] [--one-time] [--expires-in 7d]`.
+- **Identity.** A runner registers once and keeps its identity, an Ed25519 key, in `--state-dir` (`~/.local/state/kiln/runner`), so it needs the registration token only the first time ([ADR-0013](adr/0013-runner-identity-and-job-tokens.md)). An admin removes a runner with `DELETE /api/v1/orgs/{org}/runners/{id}`.
+- **Ephemeral runners.** `kiln runner --ephemeral` takes one job and exits, keeping its key in memory. With a one-time token, no long-lived secret stays on the machine.
+- **Docker in jobs.** Jobs with `docker: true` get a Docker daemon of their own in a privileged container, and only run on runners started with `--allow-docker` ([ADR-0012](adr/0012-docker-in-jobs.md)). The Compose runner allows it.
+- **Lost jobs.** If a runner crashes or loses its network, its job goes back to the queue once its lease expires (about a minute), up to three attempts.
+
+## Forgejo and Gitea
+
+Forgejo (or Gitea) can start runs on every push and pull request, and shows a status per job on the commit ([forges.md](design/forges.md)).
+
+1. Set `KILN_FORGEJO_URL`, `KILN_FORGEJO_TOKEN` (an API token that may write commit statuses) and `KILN_FORGEJO_WEBHOOK_SECRET` (32+ characters).
+2. Add a webhook to the repository: URL `<KILN_PUBLIC_URL>/api/v1/orgs/default/webhooks/forgejo`, content type JSON, that secret, push and pull request events.
+
+The pipeline's `on:` decides which events start runs. `kiln deliveries` shows what each webhook did, and why one started no run. Repositories may be private: the server reads them with its token, and runners clone through the server, so the token never leaves it ([ADR-0014](adr/0014-git-through-the-server.md)). Pull requests from forks don't run yet.
+
+## GitHub
+
+Kiln runs as a GitHub App: pushes and pull requests start runs, each job shows as a check run, and "Re-run" on GitHub reruns it in Kiln ([ADR-0015](adr/0015-github-app.md)).
+
+```sh
+kiln github setup --server https://ci.example.com [--github-org <org>]
+```
+
+This registers the App through GitHub's manifest flow, writes `github-app.pem` and `github-app.env` (the `KILN_GITHUB_*` settings for the server), and prints the link that installs the App on your repositories. GitHub must reach the server for webhooks; `--webhook-url` sends them to a relay instead.
+
+## TLS
+
+`kiln` and `kiln runner` refuse plain `http://` to another machine, so tokens never cross a network in the clear. Use https, or `--insecure-http` (`KILN_INSECURE_HTTP`) on a network you trust, as the Compose file does on its own network.
+
+- **On the server:** `KILN_TLS_CERT` and `KILN_TLS_KEY`, so no reverse proxy is needed. Without them it serves plain http, for a proxy in front.
+- **On clients:** `--ca-cert FILE` (`KILN_CA_CERT`) trusts a CA besides the system's, for a server with an internal certificate. The runner passes it on to git, and to steps that push.
+
+## REST API
+
+The CLI uses the server's REST API, and scripts can too ([rest-api.md](design/rest-api.md); the OpenAPI document is in `api/openapi.json` and at `/api/v1/openapi.json`):
+
+```sh
+curl -H "Authorization: Bearer $KILN_TOKEN" localhost:8080/api/v1/orgs/default/runs
+curl -H "Authorization: Bearer $KILN_TOKEN" localhost:8080/api/v1/orgs/default/projects/app/runs/1
+curl -X POST -H "Authorization: Bearer $KILN_TOKEN" localhost:8080/api/v1/orgs/default/projects/app/runs/1/cancel
+```

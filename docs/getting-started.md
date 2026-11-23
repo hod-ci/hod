@@ -133,7 +133,7 @@ kiln run --outputs out                 # copy each job's outputs into out/<job>/
 kiln run --keep-workspaces             # keep the jobs' workspaces, to look around after
 ```
 
-`kiln plan` takes the same event flags and prints, without running anything, which jobs and steps would run and why the others wouldn't.
+`kiln plan` takes the same event flags and prints, without running anything, which jobs and steps would run and why the others wouldn't. Both also take `--event-file event.json` (a `kiln.v1.Event` in proto JSON) and `--file` for a pipeline somewhere other than `.kiln/pipeline.yaml`. `kiln compile` prints the compiled pipeline as JSON.
 
 **What a job sees.** When the run starts, Kiln copies your project once: tracked files and untracked files that aren't ignored by `.gitignore`, as they are on disk, so uncommitted changes are tested. Ignored files (`node_modules/`, `target/`) are left out. Every job starts from that copy, so editing files while a run goes on doesn't affect it. The repository's `.git` is copied too and mounted read-only, so `git describe` and `git log` work in steps.
 

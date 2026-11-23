@@ -1,0 +1,72 @@
+# Contributing
+
+Kiln is written in Rust ([ADR-0007](docs/adr/0007-rust.md)). Read [ARCHITECTURE.md](ARCHITECTURE.md) first, then the [design docs](docs/design/) for the area you're changing.
+
+## Setup
+
+You need:
+
+- **Rust**
+- **Go 1.27+**, as a build tool only: it runs buf and builds the CEL checker module. buf and the protoc plugins are pinned in `tools/go.mod` and installed by `just tools`.
+- **[just](https://github.com/casey/just)**
+- **Docker**, for the tests and `kiln run`
+
+```sh
+just          # list recipes
+just check    # generated code up to date, lint, clippy, tests, build: run before committing
+just install  # install the kiln CLI into ~/.cargo/bin
+```
+
+To build without Go, run `just celcheck` on a machine that has Go, then `KILN_CELCHECK_WASM=target/celcheck.wasm cargo build`.
+
+Kiln builds itself: `kiln run` in this repository runs `.kiln/pipeline.yaml`.
+
+## Tests
+
+- `just test` fails, rather than skips, when Docker or Postgres is missing.
+- Tests that need Postgres start a `kiln-test-postgres` container, or use `KILN_TEST_DATABASE_URL`.
+- Where Docker's bridge network doesn't work, `KILN_DOCKER_NETWORK=host` puts the tests' containers on the host network.
+- The testing rules, including what snapshot tests mean, are in [docs/design/testing.md](docs/design/testing.md).
+
+## Database queries
+
+The server keeps its state in Postgres ([ADR-0008](docs/adr/0008-postgres.md)), through sqlx, which checks every query against the schema at compile time. Builds don't need a database: they read the committed `.sqlx/` cache. After changing a query or a migration:
+
+```sh
+just db             # start a dev Postgres
+just sqlx-prepare   # refresh .sqlx/, and commit it with your change
+```
+
+`just check` fails if `.sqlx/` is out of date.
+
+## Dev environment
+
+`just dev` starts:
+
+- the dev Postgres;
+- a [Forgejo](https://forgejo.org) on `localhost:3000` (`KILN_DEV_FORGEJO_PORT`), on the host network and listening on `127.0.0.1` only. `just dev` pushes `HEAD` to its `kiln/kiln` repository, with a webhook to the dev server, and writes `.dev/env` with tokens and URLs (`dev/forgejo.sh`).
+
+Kiln itself runs from cargo on this machine:
+
+```sh
+just dev-server     # the server, on localhost:8090
+just dev-runner     # a runner that allows docker: true
+just dev-push       # push HEAD: starts a run through the webhook, and the commit shows a status per job
+just dev-trigger    # or start a run by hand
+```
+
+To remove it all:
+
+```sh
+docker rm -f kiln-dev-forgejo kiln-dev-postgres && docker volume rm kiln-dev-forgejo && rm -r .dev
+```
+
+### GitHub in development
+
+GitHub has to reach the dev server for webhooks, so they go through a relay:
+
+1. Create a channel on [smee.io](https://smee.io). The relay sees the payloads, so use a throwaway repository.
+2. Run `npx smee-client --url <channel> --target http://localhost:8090/api/v1/orgs/default/webhooks/github`.
+3. Run `just dev-github-setup <channel>` (add `--github-org <org>` to register the App under an org). It registers a private GitHub App for the dev server, writes `.dev/github-app.pem` and `.dev/github-app.env`, and prints the link that installs it. `just dev-server` picks them up.
+
+Pushes and pull requests on the repositories where the App is installed then start runs, and each job shows as a check run. When you're done, delete the App on GitHub (Settings → Developer settings → GitHub Apps) and run `rm .dev/github-app.*`.
