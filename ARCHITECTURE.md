@@ -70,6 +70,7 @@ A subcommand of the `kiln` binary, not a separate program ([ADR-0007](docs/adr/0
 ### Web UI
 - React + TanStack Router/Query, Vite. It is embedded into the server binary at build time.
 - Only uses the public API, so there are no private endpoints.
+- Live updates are SSE events that hint at changes, ordered by row versions, with a refetch after every reconnect. There is no sync engine or change log ([docs/design/ui.md](docs/design/ui.md)).
 
 ## Core data model
 
