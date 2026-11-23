@@ -427,11 +427,8 @@ impl Git {
         // scoped to the forge's URLs, so it never goes anywhere else.
         if let Some(a) = &self.auth {
             cmd.env("GIT_CONFIG_COUNT", "1")
-                .env("GIT_CONFIG_KEY_0", format!("http.{}/.extraHeader", a.url))
-                .env(
-                    "GIT_CONFIG_VALUE_0",
-                    format!("Authorization: {}", a.authorization),
-                );
+                .env("GIT_CONFIG_KEY_0", a.git_config_key())
+                .env("GIT_CONFIG_VALUE_0", a.git_config_value());
         }
         // Proxies and CA bundles still apply, as for any outgoing request.
         for k in [

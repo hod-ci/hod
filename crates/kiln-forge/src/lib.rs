@@ -141,6 +141,21 @@ pub struct GitAuth {
     pub authorization: String,
 }
 
+impl GitAuth {
+    /// The git config key that sends the header only to URLs under
+    /// [`GitAuth::url`]: `http.<url>/.extraHeader`. Git matches its URL
+    /// path segment by segment, so `<url>` must end at a `/` boundary of
+    /// the repositories' clone URLs (which end in `.git`).
+    pub fn git_config_key(&self) -> String {
+        format!("http.{}/.extraHeader", self.url.trim_end_matches('/'))
+    }
+
+    /// The git config value: the `Authorization` header.
+    pub fn git_config_value(&self) -> String {
+        format!("Authorization: {}", self.authorization)
+    }
+}
+
 impl std::fmt::Debug for GitAuth {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         // Never the credential.
