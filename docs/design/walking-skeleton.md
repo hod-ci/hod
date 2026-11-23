@@ -204,7 +204,7 @@ Planned 2026-11-23 after reading GitHub's docs on Apps, check runs, webhooks and
 - [x] A repeated delivery that failed is processed again (GitHub's "Redeliver" keeps the delivery ID).
 - [x] `kiln github setup`: the manifest flow from the admin's machine, writing the App's key and secret and printing the server config.
 - [x] Tests: recorded GitHub payloads, a fake GitHub API for tokens and check runs, server tests for runs, reruns, forks and signatures.
-- [ ] Live check on github.com: a push and a pull request get check runs, "Re-run" starts a new attempt, a private repository clones through the proxy, a `push:` grant pushes a tag that starts no run.
+- [x] Live check on github.com: a push and a pull request get check runs, "Re-run" starts a new attempt, a private repository clones through the proxy, a `push:` grant pushes a tag that starts no run.
 
 Decisions made along the way:
 - **The webhook secret needs 20 characters, not 32.** GitHub generates the App's secret in the manifest flow, so Kiln can't choose its length.
@@ -213,7 +213,7 @@ Decisions made along the way:
 - **Git credentials are scoped to the installation's account** (`http.<github>/<owner>/.extraHeader`), so the header never goes to other accounts. Not to the one repository: git matches the URL segment by segment and clone URLs end in `.git`, so `…/<owner>/<name>/` never matched (found in the live check).
 - **`just dev-github-setup <relay>`** registers a dev App whose webhooks go through a relay (smee.io), and `just dev-server` loads it.
 
-**Done when:** a repository on GitHub with the App installed builds on every push and pull request, and shows each job as a check run that can be rerun from GitHub.
+**Done when:** a repository on GitHub with the App installed builds on every push and pull request, and shows each job as a check run that can be rerun from GitHub. Done 2026-11-23: by hand on a throwaway private repository, with the dev server behind a smee.io relay (`just dev-github-setup`). A push to main and a pull request got check runs; a failing `test` showed its step's error; "Re-run" started attempt 2 with new check runs; the pipeline was fetched and the repository cloned with installation tokens; a step with `push: ["refs/tags/v*"]` pushed a tag through the git proxy, and that push started no run. The check found two bugs, fixed in 97154e9 (one forge that didn't answer held up every forge's statuses) and 6ef7cd7 (the git credential's URL scope never matched `.git` clone URLs).
 
 ## Alongside: `kiln run` for early users
 `kiln run` already works on its own: it runs Kiln pipelines locally, with the step cache. Putting it in front of a few people now tests the pipeline format, the hardest thing to change later, long before the server is ready.
