@@ -108,7 +108,9 @@ struct Upstream {
     /// The project's repository URL, as webhooks name it.
     project_repo_url: String,
     repo_url: String,
-    authorization: String,
+    /// `None`: the forge has no credential for the repository, which is
+    /// read anonymously (and must be public).
+    authorization: Option<String>,
     /// For push tokens: the step's ref patterns.
     push_refs: Option<Vec<String>>,
 }
@@ -164,23 +166,36 @@ async fn upstream(
             "the job's repository isn't on any of the server's forges: clone it directly",
         )
     })?;
-    let auth = forge
-        .git_auth(&repo)
-        .await
-        .map_err(|e| {
-            tracing::warn!(repo = %repo, error = %e, "no git credential for a proxied clone");
-            Refused::new(
-                StatusCode::BAD_GATEWAY,
-                "the server couldn't get a git credential for the repository",
-            )
-        })?
-        .ok_or_else(|| {
-            Refused::new(
+    let auth = forge.git_auth(&repo).await.map_err(|e| {
+        tracing::warn!(repo = %repo, error = %e, "no git credential for a proxied clone");
+        Refused::new(
+            StatusCode::BAD_GATEWAY,
+            "the server couldn't get a git credential for the repository",
+        )
+    })?;
+    let auth = match auth {
+        Some(a) => a,
+        // Such as a public repository the GitHub App isn't installed on:
+        // read it as anyone can; pushing needs the credential.
+        None if service == Service::UploadPack => {
+            return Ok(Upstream {
+                org: t.org,
+                job,
+                project_repo_url: repo_url.clone(),
+                repo_url: repo_url.trim_end_matches('/').to_string(),
+                authorization: None,
+                push_refs: t.push.map(|(_, refs)| refs),
+            });
+        }
+        None => {
+            return Err(Refused::new(
                 StatusCode::NOT_FOUND,
-                "the server has no git credential for its forge",
-            )
-        })?;
-    if !repo_url.starts_with(&auth.url) {
+                "the server has no git credential for the repository",
+            ));
+        }
+    };
+    // At a `/`: `…/acme` mustn't cover `…/acme-evil/…`.
+    if !repo_url.starts_with(&format!("{}/", auth.url.trim_end_matches('/'))) {
         return Err(Refused::new(
             StatusCode::NOT_FOUND,
             "the job's repository isn't on the server's forge: clone it directly",
@@ -191,7 +206,7 @@ async fn upstream(
         job,
         project_repo_url: repo_url.clone(),
         repo_url: repo_url.trim_end_matches('/').to_string(),
-        authorization: auth.authorization,
+        authorization: Some(auth.authorization),
         push_refs: t.push.map(|(_, refs)| refs),
     })
 }
@@ -335,9 +350,10 @@ async fn info_refs(
         Err(r) => return r.into_response(),
     };
     let url = format!("{}/info/refs?service={}", up.repo_url, service.name());
-    let req = http()
-        .get(url)
-        .header(header::AUTHORIZATION, &up.authorization);
+    let mut req = http().get(url);
+    if let Some(a) = &up.authorization {
+        req = req.header(header::AUTHORIZATION, a);
+    }
     forward(
         req,
         &headers,
@@ -404,10 +420,10 @@ async fn service_post(app: &App, job: &str, request: Request, service: Service) 
         _ => reqwest::Body::wrap_stream(body),
     };
     let url = format!("{}/{}", up.repo_url, service.name());
-    let req = http()
-        .post(url)
-        .header(header::AUTHORIZATION, &up.authorization)
-        .body(body);
+    let mut req = http().post(url).body(body);
+    if let Some(a) = &up.authorization {
+        req = req.header(header::AUTHORIZATION, a);
+    }
     forward(
         req,
         &parts.headers,

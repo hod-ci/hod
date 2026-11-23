@@ -178,10 +178,21 @@ impl GitHub {
 
     /// The installation of the App on `repo`.
     async fn installation(&self, repo: &RepoRef) -> Result<u64, StatusError> {
+        self.find_installation(repo)
+            .await?
+            .ok_or_else(|| StatusError {
+                retryable: false,
+                message: format!("the GitHub App isn't installed on {repo}"),
+            })
+    }
+
+    /// The installation of the App on `repo`, or `None` if it isn't
+    /// installed there.
+    async fn find_installation(&self, repo: &RepoRef) -> Result<Option<u64>, StatusError> {
         if let Some((id, at)) = self.installations.lock().unwrap().get(repo)
             && at.elapsed() < INSTALLATION_TTL
         {
-            return Ok(*id);
+            return Ok(Some(*id));
         }
         #[derive(Deserialize)]
         struct Installation {
@@ -197,10 +208,7 @@ impl GitHub {
             .await
             .map_err(|e| network(&self.api, e))?;
         if r.status() == reqwest::StatusCode::NOT_FOUND {
-            return Err(StatusError {
-                retryable: false,
-                message: format!("the GitHub App isn't installed on {repo}"),
-            });
+            return Ok(None);
         }
         let i: Installation = ok(r, &format!("finding the App's installation on {repo}"))
             .await?
@@ -211,16 +219,35 @@ impl GitHub {
             .lock()
             .unwrap()
             .insert(repo.clone(), (i.id, Instant::now()));
-        Ok(i.id)
+        Ok(Some(i.id))
     }
 
     /// An installation token for `repo`: a cached one, or a new one.
     pub async fn token(&self, repo: &RepoRef) -> Result<String, StatusError> {
         let installation = self.installation(repo).await?;
+        match self.mint(repo, installation).await? {
+            Some(token) => Ok(token),
+            // Uninstalled (and maybe installed again, with a new ID) since it
+            // was looked up: look it up again, once.
+            None => {
+                let installation = self.installation(repo).await?;
+                self.mint(repo, installation)
+                    .await?
+                    .ok_or_else(|| StatusError {
+                        retryable: true,
+                        message: format!("the GitHub App's installation on {repo} is gone"),
+                    })
+            }
+        }
+    }
+
+    /// A token for `installation`: a cached one, or a new one. `None` if
+    /// the installation is gone; `repo`'s cached installation is forgotten.
+    async fn mint(&self, repo: &RepoRef, installation: u64) -> Result<Option<String>, StatusError> {
         if let Some(t) = self.tokens.lock().unwrap().get(&installation)
             && t.expires_at - TOKEN_MARGIN > OffsetDateTime::now_utc()
         {
-            return Ok(t.token.clone());
+            return Ok(Some(t.token.clone()));
         }
         #[derive(Deserialize)]
         struct NewToken {
@@ -237,8 +264,9 @@ impl GitHub {
             .await
             .map_err(|e| network(&self.api, e))?;
         if r.status() == reqwest::StatusCode::NOT_FOUND {
-            // Uninstalled since it was looked up.
             self.installations.lock().unwrap().remove(repo);
+            self.tokens.lock().unwrap().remove(&installation);
+            return Ok(None);
         }
         let t: NewToken = ok(r, "minting an installation token")
             .await?
@@ -254,7 +282,7 @@ impl GitHub {
                 expires_at,
             },
         );
-        Ok(t.token)
+        Ok(Some(t.token))
     }
 
     /// Forgets `repo`'s token, after GitHub refused it.
@@ -517,6 +545,11 @@ impl Forge for GitHub {
         repo: &'a RepoRef,
     ) -> BoxFuture<'a, Result<Option<GitAuth>, StatusError>> {
         Box::pin(async move {
+            // Not installed there: only a public repository can be read,
+            // without a credential, as on a server with no forge.
+            if self.find_installation(repo).await?.is_none() {
+                return Ok(None);
+            }
             let token = self.token(repo).await?;
             Ok(Some(GitAuth {
                 // Only the installation's account: its token reaches nothing

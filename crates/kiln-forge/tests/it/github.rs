@@ -164,6 +164,58 @@ async fn a_repository_without_the_app_is_a_permanent_error() {
 }
 
 #[tokio::test]
+async fn a_repository_without_the_app_is_read_without_a_credential() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/app/installation"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&server)
+        .await;
+    let f = test_github(&server.uri());
+    assert_eq!(
+        f.git_auth(&repo()).await.unwrap(),
+        None,
+        "public repositories still work"
+    );
+}
+
+#[tokio::test]
+async fn a_reinstalled_app_is_found_again() {
+    let server = MockServer::start().await;
+    // The first lookup finds installation 42, which is gone by the time a
+    // token is minted; the second finds the new one, 43.
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/app/installation"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id": 42})))
+        .up_to_n_times(1)
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/app/installation"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id": 43})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/app/installations/42/access_tokens"))
+        .respond_with(ResponseTemplate::new(404))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/app/installations/43/access_tokens"))
+        .respond_with(
+            ResponseTemplate::new(201).set_body_json(token_answer(time::Duration::hours(1))),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    let f = test_github(&server.uri());
+    assert_eq!(f.token(&repo()).await.unwrap(), "ghs_test");
+}
+
+#[tokio::test]
 async fn git_authenticates_as_the_installation_for_that_account_only() {
     let server = github(time::Duration::hours(1), 1).await;
     let f = test_github(&server.uri());
@@ -189,9 +241,12 @@ fn header_git_sends(auth: &kiln_forge::GitAuth, url: &str) -> Option<String> {
         .env("GIT_CONFIG_VALUE_0", auth.git_config_value())
         .output()
         .expect("running git");
-    out.status
-        .success()
-        .then(|| String::from_utf8(out.stdout).unwrap().trim().to_string())
+    // 1 is "no value for this URL"; anything else is git rejecting the config.
+    match out.status.code() {
+        Some(0) => Some(String::from_utf8(out.stdout).unwrap().trim().to_string()),
+        Some(1) => None,
+        _ => panic!("git: {}", String::from_utf8_lossy(&out.stderr)),
+    }
 }
 
 #[tokio::test]
