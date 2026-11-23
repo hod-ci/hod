@@ -4,6 +4,7 @@ description = "Forge adapters: webhooks in, commit statuses out (docs/design/for
 edition.workspace = true
 version.workspace = true
 publish.workspace = true
+license = "AGPL-3.0-only"
 
 [dependencies]
 base64.workspace = true

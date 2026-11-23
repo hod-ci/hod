@@ -4,6 +4,7 @@ description = "The public REST API's types (docs/design/rest-api.md), shared by 
 edition.workspace = true
 version.workspace = true
 publish.workspace = true
+license = "Apache-2.0"
 
 [features]
 # utoipa schemas, for the server's OpenAPI document.

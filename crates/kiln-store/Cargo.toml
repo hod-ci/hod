@@ -4,6 +4,7 @@ description = "The server's state in Postgres: migrations and every query (ADR-0
 edition.workspace = true
 version.workspace = true
 publish.workspace = true
+license = "AGPL-3.0-only"
 
 [dependencies]
 getrandom.workspace = true

@@ -91,3 +91,7 @@ The first run compiles the embedded CEL checker (about 2 s) and caches it in `~/
 | [docs/adr/](docs/adr/) | Numbered decision records |
 | [docs/research/](docs/research/) | Prior art: how other CI systems are built |
 | [docs/examples/](docs/examples/) | Example Kiln pipelines next to their GitHub Actions equivalents |
+
+## License
+
+The `kiln` command line (including `kiln run` and `kiln runner`) and the crates it is built from are licensed under [Apache-2.0](LICENSES/Apache-2.0.txt). The server (`kiln-server`, `kiln-store`, `kiln-forge`) is licensed under [AGPL-3.0-only](LICENSES/AGPL-3.0-only.txt). [LICENSE](LICENSE) lists which is which.

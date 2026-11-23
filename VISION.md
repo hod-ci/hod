@@ -74,6 +74,6 @@ Hosted options (GitHub Actions, CircleCI, Buildkite) fixed parts of this. They a
 | Decision | Options | Leaning |
 |---|---|---|
 | Name | Kiln, Relay, Anvil, Foreman, … | Kiln, used in code from 2026-11-18; rename before v0.1 if at all |
-| License | Apache-2.0 / BSD-3-Clause / AGPL-3.0 + commercial | Deferred; repo stays private until decided |
+| License | Apache-2.0 / BSD-3-Clause / AGPL-3.0 + commercial | Decided 2026-11-23: the `kiln` CLI and the crates it is built from under Apache-2.0, the server (`kiln-server`, `kiln-store`, `kiln-forge`) under AGPL-3.0-only (LICENSE) |
 | Wedge user | GHA leavers / Jenkins refugees | GHA leavers |
 | First forge integration | GitHub / Forgejo / GitLab | Forgejo first, for the dev environment and offline tests; GitHub right after |

@@ -4,6 +4,7 @@ description = "Compiles .kiln/pipeline.yaml into the pipeline IR, type-checks it
 edition.workspace = true
 version.workspace = true
 publish.workspace = true
+license = "Apache-2.0"
 
 [dependencies]
 buffa.workspace = true

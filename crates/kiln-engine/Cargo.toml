@@ -4,6 +4,7 @@ description = "Runs pipelines: the job DAG, workspaces, outputs, the step cache 
 edition.workspace = true
 version.workspace = true
 publish.workspace = true
+license = "Apache-2.0"
 
 [dependencies]
 buffa.workspace = true

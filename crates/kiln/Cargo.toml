@@ -4,6 +4,7 @@ description = "The kiln binary: the Kiln CLI (validate, plan and run pipelines l
 edition.workspace = true
 version.workspace = true
 publish.workspace = true
+license = "Apache-2.0"
 
 [[bin]]
 name = "kiln"

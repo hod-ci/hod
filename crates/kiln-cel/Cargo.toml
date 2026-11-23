@@ -4,6 +4,7 @@ description = "CEL for Kiln: cel-go's checker in WebAssembly for type checking, 
 edition.workspace = true
 version.workspace = true
 publish.workspace = true
+license = "Apache-2.0"
 build = "build.rs"
 
 [dependencies]

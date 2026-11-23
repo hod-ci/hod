@@ -4,6 +4,7 @@ description = "The Kiln server: API, scheduling, blob storage (ARCHITECTURE.md, 
 edition.workspace = true
 version.workspace = true
 publish.workspace = true
+license = "AGPL-3.0-only"
 
 [[bin]]
 name = "kiln-server"
