@@ -81,6 +81,29 @@ async fn login_saves_the_server_for_other_commands() {
         let out = kiln(&d, &["runs"], "");
         assert!(out.status.success(), "{}", text(&out));
 
+        // A broken file stops commands that need it, and says how to
+        // recover; with the server and token given, it is only a warning.
+        let saved = std::fs::read_to_string(&file).unwrap();
+        std::fs::write(&file, "hosts: [").unwrap();
+        let out = kiln(&d, &["runs", "--all"], "");
+        assert!(!out.status.success());
+        assert!(text(&out).contains("delete it"), "{}", text(&out));
+        let mut c = crate::kiln_cmd();
+        let out = c
+            .args(["runs", "--all"])
+            .env("KILN_CONFIG_DIR", &d)
+            .env("KILN_SERVER", &url)
+            .env("KILN_TOKEN", TEST_TOKEN)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", text(&out));
+        assert!(
+            text(&out).contains("warning: ignoring saved servers"),
+            "{}",
+            text(&out)
+        );
+        std::fs::write(&file, saved).unwrap();
+
         let out = kiln(&d, &["logout"], "");
         assert!(out.status.success(), "{}", text(&out));
         let out = kiln(&d, &["runs"], "");

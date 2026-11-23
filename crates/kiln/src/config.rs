@@ -62,11 +62,15 @@ pub(crate) fn path() -> Result<PathBuf> {
 
 impl Hosts {
     /// The saved servers; empty when there's no file or no home directory.
+    /// A file that can't be read or parsed is an error that names it and
+    /// says how to recover.
     pub(crate) fn load() -> Result<Hosts> {
         let Some(dir) = dir() else {
             return Ok(Hosts::default());
         };
-        Hosts::load_from(&dir.join(FILE))
+        Hosts::load_from(&dir.join(FILE)).map_err(|e| {
+            format!("{e}\n  fix the file, or delete it and run kiln login again").into()
+        })
     }
 
     fn load_from(path: &Path) -> Result<Hosts> {

@@ -48,14 +48,37 @@ impl ServerArgs {
     /// The server's URL, without a trailing slash: `--server` or
     /// `KILN_SERVER`, else the server `kiln login` saved as current.
     pub(crate) fn url(&self) -> Result<String> {
-        Ok(self.resolve()?.url)
+        Ok(self.resolve_without_token()?.url)
+    }
+
+    /// [`ServerArgs::resolve`], for commands that don't use the admin
+    /// token (`kiln runner start`, `kiln github setup`).
+    pub(crate) fn resolve_without_token(&self) -> Result<Server> {
+        self.resolve_with(false)
     }
 
     /// The server, its token, org and TLS settings: the flags and
-    /// environment first, then what `kiln login` saved for that server.
+    /// environment first, then what `kiln login` saved for that server. A
+    /// broken `hosts.yaml` is an error, unless the server and token are
+    /// given, as in CI: then it is skipped with a warning.
     pub(crate) fn resolve(&self) -> Result<Server> {
-        let hosts = crate::config::Hosts::load()?;
-        let (url, from) = match self.server.as_deref().filter(|s| !s.is_empty()) {
+        self.resolve_with(true)
+    }
+
+    fn resolve_with(&self, uses_token: bool) -> Result<Server> {
+        let server = self.server.as_deref().filter(|s| !s.is_empty());
+        let env_token = std::env::var("KILN_TOKEN").ok().filter(|t| !t.is_empty());
+        let hosts = match crate::config::Hosts::load() {
+            Ok(h) => h,
+            // With the server and token given, as in CI and on runners, the
+            // saved servers aren't needed: a broken file doesn't stop them.
+            Err(e) if server.is_some() && (env_token.is_some() || !uses_token) => {
+                eprintln!("warning: ignoring saved servers: {e}");
+                crate::config::Hosts::default()
+            }
+            Err(e) => return Err(e),
+        };
+        let (url, from) = match server {
             Some(s) => (
                 s.trim_end_matches('/').to_string(),
                 "--server or KILN_SERVER",
@@ -71,10 +94,7 @@ impl ServerArgs {
             },
         };
         let host = hosts.hosts.get(&url).cloned().unwrap_or_default();
-        let token = std::env::var("KILN_TOKEN")
-            .ok()
-            .filter(|t| !t.is_empty())
-            .or_else(|| Some(host.token).filter(|t| !t.is_empty()));
+        let token = env_token.or_else(|| Some(host.token).filter(|t| !t.is_empty()));
         Ok(Server {
             org: self.org.clone().filter(|o| !o.is_empty()).or(host.org),
             tls: crate::tls::TlsArgs {

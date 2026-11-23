@@ -41,7 +41,7 @@ pub(crate) fn run(cmd: RunnerCmd, server: &crate::client::ServerArgs) -> Result<
         RunnerCmd::Start(mut args) => {
             // The URL and its TLS settings together: a server `kiln login`
             // saved keeps its --ca-cert and --insecure-http.
-            let resolved = server.resolve()?;
+            let resolved = server.resolve_without_token()?;
             args.server = resolved.url;
             args.tls = resolved.tls;
             supervisor::run(*args)
