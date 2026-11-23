@@ -161,7 +161,7 @@ jobs:
 ## Logs
 
 - Runners send log lines in chunks (about 64 KB or 500 ms, whichever comes first), each with a sequence number.
-- The log hub appends chunks to a hot buffer and pushes them to SSE subscribers. Completed streams are flushed to object storage as compressed segments.
+- The log hub writes chunks to a Postgres table as they arrive, so a running job's log survives a server restart, and pushes them to SSE subscribers per job. When an attempt ends, its chunks are joined into one blob in object storage and deleted from the table.
 - Lines are stored with timestamps and ANSI codes intact. Secrets are masked on the runner before they are sent.
 - Every line has a stable address (`run/job/step#L142`) for deep links and AI citations.
 

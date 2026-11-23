@@ -121,13 +121,13 @@ Later: secrets (sent encrypted to the runner's key pair), and the job payload si
 - The runner buffers the job's events and sends them in batches every 500 ms or 64 KB, whichever comes first. The server can change the interval in the reply.
 - Every event in a job has a **sequence number**. Log chunks also carry the step index, or the setup log flag for image pulls and checkout, plus their byte offset in the **job's log**.
 - A job has one log: the setup log, then each step's log, as one byte stream. The server records where each step starts, so a step's log is a range of the job's log (GitLab's job trace with sections).
-- The server stores events in order and ignores sequence numbers it already has, so a retried batch is harmless. The reply says the last sequence number stored.
+- The server stores events in order and ignores sequence numbers it already has, so a retried batch is harmless. The reply says the last sequence number stored, durably: a batch is one transaction, log chunks included. The runner keeps every event after it and sends them again, so a server restart loses nothing.
 - Event kinds:
   - step started;
   - step finished: outcome, exit code, duration;
   - log chunk: raw bytes, ANSI codes kept.
 - Secrets are masked on the runner before anything is sent.
-- The server appends log chunks to a hot buffer, fans them out to live viewers (in memory on one server; across servers in milestone 4, through a Postgres table and batched wake-ups), and flushes complete logs to blob storage (ARCHITECTURE.md, Logs).
+- The server writes log chunks to `log_chunks` ([server-state.md](server-state.md)), hands them to live viewers in memory, and joins an attempt's chunks into one blob when it ends (ARCHITECTURE.md, Logs). Viewers on other servers read the table; batched wake-ups across servers come in milestone 4.
 
 ## 7. Cancellation
 

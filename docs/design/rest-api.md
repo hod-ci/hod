@@ -62,6 +62,7 @@ Lists are paginated from the start, because adding pagination later breaks clien
 | `POST /orgs/{org}/projects/{project}/runs/{number}/rerun` | Rerun an ended run as its next `attempt`: `{"jobs": "failed"}` (the default; an empty body works too) reruns the jobs that ended with `failure`, `error`, `cancelled` or `timed_out` and every job that needs them, keeping the others' results and outputs; `{"jobs": "all"}` reruns every job. Returns the run; 409 while it is still going, 422 when nothing failed |
 | `GET /orgs/{org}/projects/{project}/runs/{number}/jobs/{job}` | A job with its `attempts`: one per assignment, with its runner, `started_at` (`null` if the runner never confirmed it), result and reason code, and its `steps` with their outcomes (`success`, `failure`, `skipped`, `cached`, `cancelled`) |
 | `GET /orgs/{org}/projects/{project}/runs/{number}/jobs/{job}/log?offset=&attempt=` | The job's log from a byte offset; the latest attempt's unless `attempt` names another |
+| `GET /orgs/{org}/projects/{project}/runs/{number}/jobs/{job}/log/stream?offset=&attempt=` | The same log as Server-Sent Events, live until the attempt ends (section 5) |
 | `POST /orgs/{org}/webhooks/forgejo` | A Forgejo webhook, signed (`X-Forgejo-Signature`) instead of the admin token. Stored and answered at once: 202 with the delivery (`pending`, or `ignored` with its `reason`); 200 with the stored one for a redelivery; 401 for a bad signature; 404 when no Forgejo is configured. Pushes and pull requests become runs in the background ([forges.md](forges.md)) |
 | `GET /orgs/{org}/webhooks/deliveries?limit=` | Webhook deliveries, newest first: `status` (`pending`, `done`, `ignored`, `failed`), `reason`, and the `run` (`project#number`) a delivery started |
 | `POST /orgs/{org}/runner-tokens` | Create a registration token: `pool` (default `default`), `one_time`, `expires_in` (seconds). The response holds the secret (`token`, `kreg_…`), the only time it is shown. 201 |
@@ -76,12 +77,20 @@ Lists are paginated from the start, because adding pagination later breaks clien
 
 Each attempt has its own log; `?attempt=` reads an earlier one.
 
-`kiln logs -f` polls with the returned offset until the log is complete. This is GitLab's job trace model. Phase 6 adds streaming (Server-Sent Events) for live viewers, and HTTP `Range` requests can be added for tools that expect them.
+This is GitLab's job trace model. HTTP `Range` requests can be added for tools that expect them.
+
+`GET …/jobs/{job}/log/stream` follows an attempt live as Server-Sent Events (Phase 8):
+- It starts at `Last-Event-ID` if the client sends one (a reconnect), otherwise at `?offset=` (default 0). The attempt is fixed when the stream opens: the latest, unless `?attempt=` names another.
+- `event: log` carries `{"offset": N, "text": "…"}`, and its `id` is the byte offset after it. Log bytes travel as JSON because SSE would split a bare `\r` (progress bars) into lines. The text is UTF-8: a character cut by a chunk boundary waits for the rest, and invalid bytes become U+FFFD; offsets still count the log's raw bytes, so a resume is exact.
+- `event: end` carries `{"attempt": n, "result": "…"}` once the attempt has ended and everything before it has been sent; then the stream closes.
+- A comment every 15 s keeps proxies from closing an idle stream, and `X-Accel-Buffering: no` keeps nginx from buffering it.
+
+`kiln logs -f` streams each running job's log, and reads ended attempts with the plain endpoint.
 
 ## 6. Not yet
 
 - Per-user and per-org tokens, and permissions.
 - Problem type URIs.
 - `ETag` and conditional requests.
-- Streaming logs and run updates (Server-Sent Events, Phase 6).
+- Streaming run updates (Server-Sent Events, [ui.md](ui.md)).
 - An HTML page rendering the OpenAPI document.

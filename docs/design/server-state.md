@@ -11,7 +11,7 @@ What `kiln-server` keeps in Postgres ([ADR-0008](../adr/0008-postgres.md)), the 
 - **Status columns are `text` with a `CHECK`**, not Postgres enums: adding a state is then a plain migration.
 - **Concurrency:** changes to a run's jobs are serialized by locking the run's row (section 4), and jobs have a `lease_seq` that fences stale runners. Runs and jobs also have a `version`, a change counter that every update adds one to. Nothing compares it yet: it is there for live views (Phase 5 and the UI), which can ask "what changed since version N" and send only that.
 - **Secrets are stored as SHA-256 hashes** (runner credentials, registration tokens), never in plain text.
-- **No logs in the database.** Log chunks go to a hot buffer and then to blob storage ([ADR-0009](../adr/0009-blob-storage.md)); the database only knows where they are.
+- **Logs are kept in blob storage** ([ADR-0009](../adr/0009-blob-storage.md)). The one exception is a running attempt's log: its chunks wait in `log_chunks`, so they survive a server restart, until the attempt ends and they are joined into one blob and deleted (Phase 8). Rows there are only inserted and deleted, never updated.
 
 ## 2. Tables
 
@@ -21,7 +21,8 @@ What `kiln-server` keeps in Postgres ([ADR-0008](../adr/0008-postgres.md)), the 
 | `projects` | `(org_id, id)` | `name` (unique per org), `repo_url` (unique per org), `default_branch`, `next_run_number` |
 | `runs` | `(org_id, id)` | `project_id`, `number` (unique per project), `status`, `result`, `attempt`, `trigger` (the event type: `manual`, `push`, `tag`, `pull_request`), `sha`, `ref`, `event` (protobuf), `pipeline_ir` (protobuf), `forge` and `forge_repo` (where its commit statuses go, Phase 5; null for repositories off the configured forge), `created_at`, `started_at`, `finished_at`, `cancelled_at`, `version` |
 | `jobs` | `(org_id, id)` | `run_id`, `name` (unique per run), `needs[]`, `runs_on[]`, `capabilities[]`, `status`, `result`, `reason_code`, `reason`, `attempt`, `run_attempt`, `max_attempts`, `retry_running`, `runner_id`, `lease_seq`, `lease_expires_at`, `queued_at`, `started_at`, `finished_at`, `version` |
-| `job_attempts` | `(org_id, job_id, attempt)` | `run_attempt`, `runner_id`, `lease_seq`, `assigned_at`, `started_at`, `finished_at`, `result`, `reason_code`, `reason`: one row per assignment, written when the job is assigned and never changed once the attempt has ended (Phase 4.5) |
+| `job_attempts` | `(org_id, job_id, attempt)` | `run_attempt`, `runner_id`, `lease_seq`, `assigned_at`, `started_at`, `finished_at`, `result`, `reason_code`, `reason`: one row per assignment, written when the job is assigned and never changed once the attempt has ended (Phase 4.5), except for its log's state: `events_seq` (the last runner event stored), `log_len` (log bytes received) and `log_stored` (the log is in blob storage, Phase 8) |
+| `log_chunks` | `(org_id, job_id, attempt, offset)` | `data`: a running attempt's log, chunk by chunk, until it is in blob storage (Phase 8) |
 | `steps` | `(org_id, job_id, attempt, idx)` | `name`, `outcome`, `exit_code`, `reason`, `started_at`, `duration_ms`, `log_offset` (where the step starts in the job's log, Phase 4) |
 | `job_outputs` | `(org_id, job_id, blob_key)` | `size`, `sha256` |
 | `runners` | `(org_id, id)` | `pool`, `name`, `labels[]`, `capabilities[]`, `os`, `arch`, `version`, `slots`, `ephemeral`, `status`, `credential_hash`, `credential_expires_at`, `last_seen_at` |

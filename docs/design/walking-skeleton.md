@@ -175,11 +175,22 @@ Decisions made along the way:
 
 **Done when:** every item above is checked. Done 2026-11-22: `just test` (240 tests) and `kiln run --network host` on Kiln's own pipeline pass.
 
-## Phase 8: The real log hub (can move into milestone 2)
-- [ ] Logs survive a server restart: chunks are flushed to blob storage as segments while the job runs, not only at the end.
-- [ ] Logs stream (Server-Sent Events) instead of polling; `kiln logs -f` uses it. One server only: it hands chunks to its viewers in memory.
+## Phase 8: The real log hub (milestone 2)
+Planned 2026-11-23 after looking at GitLab's trace chunks, Forgejo's running logs, Woodpecker, and SSE behind proxies.
 
-Fan-out across servers waits for multiple servers (milestone 4). It won't send a `NOTIFY` per chunk: `NOTIFY` takes a cluster-wide lock at commit, so the most frequent writes in the system would serialise commits ([Recall.ai, 2025](https://recall.ai/blog/postgres-listen-notify-does-not-scale)). Likely shape: chunks in a table, plus a batched wake-up per job that carries only its ID and latest offset, the pattern Kiln already uses for jobs, webhooks and statuses.
+- [ ] Durable chunks: each `PushJobEvents` batch is one transaction that writes its log chunks to `log_chunks` and bumps the attempt's `events_seq` and `log_len`. `stored_seq` is then true after a restart, and the runner's existing retry resends the rest. No protocol change.
+- [ ] Step names come from the run's pipeline, not from memory, so they survive a restart too.
+- [ ] When an attempt ends, its chunks become one blob and are deleted; a sweeper archives any an interrupted server left behind. Reads come from the blob once it is stored, otherwise from the table, on any server.
+- [ ] `GET …/jobs/{job}/log/stream`: Server-Sent Events per job, resumed by byte offset (`Last-Event-ID`), with live chunks handed over in memory. A viewer that falls behind, or whose job's runner talks to another server, reads the table.
+- [ ] `kiln logs -f` follows running jobs over the stream.
+- [ ] Fault test: a server restart mid-run leaves the job's whole log intact.
+
+Decisions:
+- **Chunks wait in Postgres, not in blob segments.** A batch is then durable when it is acknowledged, with no new protocol field and no resend buffer on the runner, and a server that didn't receive a chunk can still serve it. Prior art: GitLab's `ci_build_trace_chunks` (its database store) and Forgejo's running logs in its database file system. Rows are only inserted and deleted, so vacuum reuses their space.
+- **One stream per job.** Viewers of a popular job cost one in-memory broadcast; `kiln logs -f` opens a stream per running job.
+- **Log text is JSON in SSE events,** because SSE treats a bare `\r` as a line break.
+
+Fan-out across servers waits for multiple servers (milestone 4). It won't send a `NOTIFY` per chunk: `NOTIFY` takes a cluster-wide lock at commit, so the most frequent writes in the system would serialise commits ([Recall.ai, 2025](https://recall.ai/blog/postgres-listen-notify-does-not-scale)). Likely shape: a batched wake-up per job that carries only its ID and latest offset, the pattern Kiln already uses for jobs, webhooks and statuses. Until then, a stream whose job's runner talks to another server checks the table every second.
 
 **Done when:** a run can be followed live, and its logs survive a server restart.
 

@@ -6,7 +6,7 @@
 The server keeps all run state in a database: Runs, Jobs and Steps move through state machines in transactions, and there is no in-memory queue ([prior art](../research/prior-art.md)). The scheduler design relies on three Postgres features:
 - `SELECT … FOR UPDATE SKIP LOCKED`, so several servers can hand out jobs;
 - advisory locks, so each background loop runs on one server;
-- `LISTEN/NOTIFY`, to fan live logs out across servers.
+- `LISTEN/NOTIFY`, for batched wake-ups across servers (jobs, webhooks, statuses, and live logs in milestone 4), never one per log chunk.
 
 VISION.md first promised SQLite for single-node setups, then an embedded Postgres. Supporting SQLite as well would mean two sets of queries (sqlx checks each query against one database at compile time), two sets of migrations, a test matrix, and a second, single-writer version of every scheduler loop.
 
