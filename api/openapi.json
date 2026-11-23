@@ -385,6 +385,112 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/projects/{project}/runs/{number}/jobs/{job}/log/stream": {
+      "get": {
+        "tags": [
+          "runs"
+        ],
+        "summary": "Follow a job's log as Server-Sent Events.",
+        "description": "Sends the attempt's log from the offset, then live, as `log` events\n(`LogText`) whose `id` is the byte offset after them; reconnecting with\n`Last-Event-ID` resumes exactly there. Once the attempt has ended and\nits whole log was sent, an `end` event (`LogEnd`) closes the stream. A\ncomment every 15 s keeps idle streams open through proxies.",
+        "operationId": "stream_log",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Org name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "description": "Project name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "description": "Run number within the project",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "job",
+            "in": "path",
+            "description": "Job name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Last-Event-ID",
+            "in": "header",
+            "description": "Offset to resume from; wins over `offset`",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Byte offset to read from; 0 by default.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "attempt",
+            "in": "query",
+            "description": "Which attempt's log: the latest by default.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "`log` events with `LogText` data, then one `end` event with `LogEnd` data",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such org, project, run, job or attempt",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{org}/projects/{project}/runs/{number}/rerun": {
       "post": {
         "tags": [
@@ -1428,6 +1534,51 @@
           "canceling",
           "ended"
         ]
+      },
+      "LogEnd": {
+        "type": "object",
+        "description": "The data of a [`LOG_END_EVENT`]: the attempt has ended and its whole\nlog has been sent.",
+        "required": [
+          "attempt"
+        ],
+        "properties": {
+          "attempt": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The attempt."
+          },
+          "result": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/JobResult",
+                "description": "How it ended; `null` if it never ran."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "LogText": {
+        "type": "object",
+        "description": "The data of a [`LOG_EVENT`]: log text, which starts at `offset` in the\nattempt's log.",
+        "required": [
+          "offset",
+          "text"
+        ],
+        "properties": {
+          "offset": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Where the text starts in the log, in bytes.",
+            "minimum": 0
+          },
+          "text": {
+            "type": "string",
+            "description": "The text, ANSI codes kept. Invalid UTF-8 becomes U+FFFD; offsets\nstill count the log's bytes."
+          }
+        }
       },
       "Problem": {
         "type": "object",

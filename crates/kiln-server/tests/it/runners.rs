@@ -982,6 +982,191 @@ async fn the_archiver_stores_logs_left_behind() {
     );
 }
 
+/// One Server-Sent Event: its name, id and data.
+#[derive(Debug, PartialEq)]
+struct SseEvent {
+    event: String,
+    id: Option<String>,
+    data: serde_json::Value,
+}
+
+/// A job's log stream, read event by event.
+struct LogStream {
+    resp: reqwest::Response,
+    buf: Vec<u8>,
+}
+
+impl LogStream {
+    async fn open(f: &Fixture, run: &Run, job: &str, last_event_id: Option<u64>) -> LogStream {
+        let mut req = f
+            .http
+            .get(format!(
+                "{}/api/v1/orgs/acme/projects/{}/runs/{}/jobs/{job}/log/stream",
+                f.s.url, run.project, run.number
+            ))
+            .bearer_auth(TEST_TOKEN);
+        if let Some(id) = last_event_id {
+            req = req.header("last-event-id", id.to_string());
+        }
+        let resp = req.send().await.unwrap();
+        assert_eq!(resp.status(), 200);
+        assert_eq!(resp.headers()["content-type"], "text/event-stream");
+        assert_eq!(resp.headers()["x-accel-buffering"], "no");
+        LogStream {
+            resp,
+            buf: Vec::new(),
+        }
+    }
+
+    /// The next event, skipping comments; `None` once the stream closes.
+    async fn next(&mut self) -> Option<SseEvent> {
+        let read = async {
+            loop {
+                if let Some(at) = self.buf.windows(2).position(|w| w == b"\n\n") {
+                    let block: Vec<u8> = self.buf.drain(..at + 2).collect();
+                    let block = String::from_utf8(block).unwrap();
+                    let (mut event, mut id, mut data) = (String::new(), None, String::new());
+                    for line in block.lines() {
+                        if let Some(v) = line.strip_prefix("event: ") {
+                            event = v.into();
+                        } else if let Some(v) = line.strip_prefix("id: ") {
+                            id = Some(v.into());
+                        } else if let Some(v) = line.strip_prefix("data: ") {
+                            data.push_str(v);
+                        }
+                    }
+                    if event.is_empty() {
+                        continue; // a comment
+                    }
+                    return Some(SseEvent {
+                        event,
+                        id,
+                        data: serde_json::from_str(&data).unwrap(),
+                    });
+                }
+                match self.resp.chunk().await.unwrap() {
+                    Some(c) => self.buf.extend_from_slice(&c),
+                    None => return None,
+                }
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(10), read)
+            .await
+            .expect("no event within 10 s")
+    }
+
+    /// The next event, which must be log text at `offset`.
+    async fn text(&mut self, offset: u64) -> String {
+        let e = self.next().await.expect("a log event");
+        assert_eq!(e.event, "log", "{e:?}");
+        assert_eq!(e.data["offset"], offset, "{e:?}");
+        let text = e.data["text"].as_str().unwrap().to_string();
+        let id: u64 = e.id.unwrap().parse().unwrap();
+        assert_eq!(
+            id,
+            offset + text.len() as u64,
+            "the id is the offset after it"
+        );
+        text
+    }
+}
+
+fn bytes(seq: u64, offset: u64, data: &[u8]) -> ir::JobEvent {
+    event(
+        seq,
+        ir::LogChunk {
+            offset,
+            data: data.to_vec(),
+            ..Default::default()
+        }
+        .into(),
+    )
+}
+
+#[tokio::test]
+async fn a_log_streams_live_and_resumes_by_offset() {
+    let Some(f) = Fixture::new("runners-log-stream").await else {
+        return;
+    };
+    let run = f.trigger().await;
+    let r = Runner::register(&f.s, &["linux"]).await;
+    let a = r.take().await;
+    r.push(&a, vec![log(1, 0, 0, "a\n")]).await.unwrap();
+
+    // What's stored, then what arrives live.
+    let mut s = LogStream::open(&f, &run, "build", None).await;
+    assert_eq!(s.text(0).await, "a\n");
+    r.push(&a, vec![log(2, 0, 2, "b\n")]).await.unwrap();
+    assert_eq!(s.text(2).await, "b\n");
+    // A character cut by a chunk boundary waits for its rest; a bare \r
+    // stays a \r.
+    let e = "é".as_bytes();
+    r.push(&a, vec![bytes(3, 4, &e[..1])]).await.unwrap();
+    r.push(&a, vec![bytes(4, 5, &[e[1], b'\r', b'\n'])])
+        .await
+        .unwrap();
+    assert_eq!(s.text(4).await, "é\r\n");
+    drop(s);
+
+    // Reconnecting resumes exactly at the last id seen.
+    let mut s = LogStream::open(&f, &run, "build", Some(4)).await;
+    assert_eq!(s.text(4).await, "é\r\n");
+
+    // A chunk this server didn't receive (another server's runner) comes
+    // from the database within a second or so.
+    let store = &f.s.app.store;
+    let org = store.ensure_org("acme").await.unwrap();
+    let job = Uuid::parse_str(&a.job_id).unwrap();
+    let elsewhere = kiln_store::logs::Event::Log {
+        offset: 8,
+        data: b"elsewhere\n",
+    };
+    store
+        .store_events(org, job, 1, &[(5, elsewhere)])
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(s.text(8).await, "elsewhere\n");
+
+    // A viewer that falls behind still gets everything, in order.
+    let mut want = String::new();
+    let mut offset = 18;
+    for seq in 6..106 {
+        let line = format!("line {seq}\n");
+        r.push(&a, vec![log(seq, 0, offset, &line)]).await.unwrap();
+        offset += line.len() as u64;
+        want.push_str(&line);
+    }
+    let mut got = String::new();
+    let mut at = 18;
+    while got.len() < want.len() {
+        let text = s.text(at).await;
+        at += text.len() as u64;
+        got.push_str(&text);
+    }
+    assert_eq!(got, want);
+
+    // The attempt ends: the stream says so and closes.
+    r.complete(&a, "success").await.unwrap();
+    let end = s.next().await.unwrap();
+    assert_eq!(end.event, "end");
+    assert_eq!(end.data, json!({"attempt": 1, "result": "success"}));
+    assert!(s.next().await.is_none());
+
+    // An ended attempt's stream is its archived log, then the end.
+    let mut s = LogStream::open(&f, &run, "build", Some(offset - 9)).await;
+    assert_eq!(s.text(offset - 9).await, "line 105\n");
+    assert_eq!(s.next().await.unwrap().event, "end");
+
+    // A job that never ran ends when its run does: gpu waits for a runner
+    // with its label, and the run is cancelled.
+    let mut s = LogStream::open(&f, &run, "gpu", None).await;
+    f.cancel(&run).await;
+    let end = s.next().await.unwrap();
+    assert_eq!(end.event, "end");
+    assert_eq!(end.data["attempt"], 0);
+}
+
 #[tokio::test]
 async fn long_polls_wake_up_when_a_job_is_queued() {
     // A long poll of 5 s, well apart from a wake-up even when triggering

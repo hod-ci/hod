@@ -20,6 +20,37 @@ pub const LOG_NEXT_OFFSET: &str = "kiln-log-next-offset";
 /// and the response reaches the end of its log.
 pub const LOG_COMPLETE: &str = "kiln-log-complete";
 
+/// `GET …/jobs/{job}/log/stream`: the SSE event carrying log text
+/// ([`LogText`]). Its `id` is the byte offset after it: send it back as
+/// `Last-Event-ID` to resume.
+pub const LOG_EVENT: &str = "log";
+/// `GET …/jobs/{job}/log/stream`: the SSE event that ends the stream
+/// ([`LogEnd`]).
+pub const LOG_END_EVENT: &str = "end";
+
+/// The data of a [`LOG_EVENT`]: log text, which starts at `offset` in the
+/// attempt's log.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct LogText {
+    /// Where the text starts in the log, in bytes.
+    pub offset: u64,
+    /// The text, ANSI codes kept. Invalid UTF-8 becomes U+FFFD; offsets
+    /// still count the log's bytes.
+    pub text: String,
+}
+
+/// The data of a [`LOG_END_EVENT`]: the attempt has ended and its whole
+/// log has been sent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct LogEnd {
+    /// The attempt.
+    pub attempt: i32,
+    /// How it ended; `null` if it never ran.
+    pub result: Option<JobResult>,
+}
+
 /// The media type of error responses (RFC 9457).
 pub const PROBLEM_JSON: &str = "application/problem+json";
 

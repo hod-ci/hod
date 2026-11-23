@@ -45,7 +45,7 @@ const MAX_LIMIT: u32 = 500;
     ),
     modifiers(&AdminToken),
     security(("admin_token" = [])),
-    components(schemas(Problem)),
+    components(schemas(Problem, kiln_api::LogText, kiln_api::LogEnd)),
 )]
 struct ApiDoc;
 
@@ -73,6 +73,7 @@ fn routes() -> OpenApiRouter<Arc<App>> {
         .routes(routes!(rerun_run))
         .routes(routes!(get_job))
         .routes(routes!(get_log))
+        .routes(routes!(stream_log))
         .routes(routes!(forgejo_webhook))
         .routes(routes!(list_deliveries))
         .routes(routes!(create_runner_token, list_runner_tokens))
@@ -628,24 +629,12 @@ async fn get_log(
     ApiPath((org, project, number, job)): ApiPath<(String, String, i64, String)>,
     ApiQuery(q): ApiQuery<LogQuery>,
 ) -> Result<Response, ApiError> {
-    let org_id = org_id(&app, &org).await?;
-    let (_, jobs) = find_run(&app, org_id, &project, number).await?;
-    let job = jobs
-        .iter()
-        .find(|j| j.name == job)
-        .ok_or_else(|| ApiError::not_found(format!("run {project}#{number} has no job {job:?}")))?;
+    let (org_id, job, attempt) = log_attempt(&app, &org, &project, number, &job, q.attempt).await?;
     let offset = q.offset.unwrap_or(0);
-    let attempt = match q.attempt {
-        None => job.attempt,
-        Some(a) if (1..=job.attempt).contains(&a) => a,
-        Some(a) => {
-            return Err(ApiError::not_found(format!(
-                "job {:?} has no attempt {a} (it has {})",
-                job.name, job.attempt
-            )));
-        }
-    };
-    let (data, complete) = read_log(&app, org_id, job, attempt, offset)
+    // A job back in the queue will have a new attempt: followers keep
+    // following.
+    let ended = attempt < job.attempt || job.status == JobStatus::Ended;
+    let (data, complete) = read_log(&app, org_id, job.id, attempt, offset, ended)
         .await
         .map_err(ApiError::internal)?;
     let next = offset + data.len() as u64;
@@ -667,36 +656,115 @@ async fn get_log(
 /// of an attempt that has ended. A running attempt's log is in the
 /// database; an ended one's moves to blob storage (logs.rs). Any server can
 /// read either.
+/// The org, job and attempt a log request names: the latest attempt
+/// unless `attempt` names another.
+async fn log_attempt(
+    app: &App,
+    org: &str,
+    project: &str,
+    number: i64,
+    job: &str,
+    attempt: Option<i32>,
+) -> Result<(OrgId, kiln_store::Job, i32), ApiError> {
+    let org_id = org_id(app, org).await?;
+    let (_, jobs) = find_run(app, org_id, project, number).await?;
+    let job = jobs
+        .into_iter()
+        .find(|j| j.name == job)
+        .ok_or_else(|| ApiError::not_found(format!("run {project}#{number} has no job {job:?}")))?;
+    let attempt = match attempt {
+        None => job.attempt,
+        Some(a) if (1..=job.attempt).contains(&a) => a,
+        Some(a) => {
+            return Err(ApiError::not_found(format!(
+                "job {:?} has no attempt {a} (it has {})",
+                job.name, job.attempt
+            )));
+        }
+    };
+    Ok((org_id, job, attempt))
+}
+
+/// Follow a job's log as Server-Sent Events.
+///
+/// Sends the attempt's log from the offset, then live, as `log` events
+/// (`LogText`) whose `id` is the byte offset after them; reconnecting with
+/// `Last-Event-ID` resumes exactly there. Once the attempt has ended and
+/// its whole log was sent, an `end` event (`LogEnd`) closes the stream. A
+/// comment every 15 s keeps idle streams open through proxies.
+#[utoipa::path(
+    get,
+    path = "/orgs/{org}/projects/{project}/runs/{number}/jobs/{job}/log/stream",
+    tag = "runs",
+    params(
+        ("org" = String, Path, description = "Org name"),
+        ("project" = String, Path, description = "Project name"),
+        ("number" = i64, Path, description = "Run number within the project"),
+        ("job" = String, Path, description = "Job name"),
+        ("Last-Event-ID" = Option<u64>, Header, description = "Offset to resume from; wins over `offset`"),
+        LogQuery,
+    ),
+    responses(
+        (status = OK, content_type = "text/event-stream", body = String,
+         description = "`log` events with `LogText` data, then one `end` event with `LogEnd` data"),
+        (status = NOT_FOUND, body = Problem, content_type = "application/problem+json", description = "No such org, project, run, job or attempt"),
+    )
+)]
+async fn stream_log(
+    State(app): State<Arc<App>>,
+    _: Admin,
+    headers: axum::http::HeaderMap,
+    ApiPath((org, project, number, job)): ApiPath<(String, String, i64, String)>,
+    ApiQuery(q): ApiQuery<LogQuery>,
+) -> Result<Response, ApiError> {
+    let (org_id, job, attempt) = log_attempt(&app, &org, &project, number, &job, q.attempt).await?;
+    let offset = headers
+        .get("last-event-id")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.trim().parse().ok())
+        .or(q.offset)
+        .unwrap_or(0);
+    let sse = crate::log_stream::stream(app.clone(), org_id, job.id, attempt, offset);
+    // nginx buffers responses unless told not to.
+    Ok((
+        [(
+            HeaderName::from_static("x-accel-buffering"),
+            HeaderValue::from_static("no"),
+        )],
+        sse,
+    )
+        .into_response())
+}
+
+/// An attempt that was never assigned has an empty log, complete if
+/// `unassigned_ended`.
 pub(crate) async fn read_log(
     app: &App,
     org: OrgId,
-    job: &kiln_store::Job,
+    job: Uuid,
     attempt: i32,
     offset: u64,
+    unassigned_ended: bool,
 ) -> Result<(Vec<u8>, bool), crate::Error> {
-    let Some(state) = app.store.log_state(org, job.id, attempt).await? else {
-        // Never assigned: an empty log, complete once the job has ended. (A
-        // job back in the queue will have a new attempt: followers keep
-        // following.)
-        let ended = attempt < job.attempt || job.status == JobStatus::Ended;
-        return Ok((Vec::new(), ended));
+    let Some(state) = app.store.log_state(org, job, attempt).await? else {
+        return Ok((Vec::new(), unassigned_ended));
     };
     if !state.stored {
-        let data = app.store.read_log(org, job.id, attempt, offset).await?;
+        let data = app.store.read_log(org, job, attempt, offset).await?;
         // Archived between the two reads: its chunks are gone, so read the
         // blob instead.
         let short = offset + (data.len() as u64) < state.len;
         if !short
             || !app
                 .store
-                .log_state(org, job.id, attempt)
+                .log_state(org, job, attempt)
                 .await?
                 .is_some_and(|s| s.stored)
         {
             return Ok((data, state.ended && !short));
         }
     }
-    let key = crate::logs::blob_key(org, job.id, attempt)?;
+    let key = crate::logs::blob_key(org, job, attempt)?;
     let stored = app.blobs.read(&key).await?.unwrap_or_default();
     let start = usize::try_from(offset)
         .unwrap_or(usize::MAX)

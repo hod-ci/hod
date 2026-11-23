@@ -23,6 +23,7 @@ pub mod forges;
 pub mod git;
 pub mod gitproxy;
 mod gitpush;
+mod log_stream;
 pub mod logs;
 pub mod runners;
 pub mod scheduler;
