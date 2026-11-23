@@ -13,7 +13,7 @@ use std::process::ExitCode;
 use std::sync::mpsc;
 use std::time::Duration;
 
-use clap::{Args, ValueEnum};
+use clap::{Args, FromArgMatches, ValueEnum};
 use clap_complete::engine::CompletionCandidate;
 use time::OffsetDateTime;
 
@@ -137,23 +137,13 @@ pub(crate) fn projects() -> Vec<CompletionCandidate> {
     })
 }
 
-/// The server from the environment or `kiln login`, and its org.
+/// The server from the environment or `kiln login`, and its org. The line
+/// being completed isn't parsed, so clap reads the server flags from their
+/// variables alone, as it would for a real command.
 fn api() -> Result<(Api, String)> {
-    let var = |name| std::env::var(name).ok().filter(|v: &String| !v.is_empty());
-    let args = ServerArgs {
-        server: var("KILN_SERVER"),
-        org: var("KILN_ORG"),
-        tls: crate::tls::TlsArgs {
-            ca_cert: var("KILN_CA_CERT").map(Into::into),
-            // As clap reads the flag's variable (FalseyValueParser).
-            insecure_http: var("KILN_INSECURE_HTTP").is_some_and(|v| {
-                !matches!(
-                    v.to_ascii_lowercase().as_str(),
-                    "n" | "no" | "f" | "false" | "off" | "0"
-                )
-            }),
-        },
-    };
+    let cmd = ServerArgs::augment_args(clap::Command::new("kiln").no_binary_name(true));
+    let matches = cmd.try_get_matches_from(std::iter::empty::<&str>())?;
+    let args = ServerArgs::from_arg_matches(&matches)?;
     let api = Api::new(&args)?;
     let org = api.org()?;
     Ok((api, org))
