@@ -1,6 +1,6 @@
 # CLI experience
 
-Planned 2026-11-23. Nothing here is built yet. The open choices are listed under each phase and in section 5; none of them is decided.
+Planned 2026-11-23. Phase A was built on 2026-11-23; phases B and C aren't started. The one open choice is the dashboard's name (phase C).
 
 The CLI today is a flat list of 14 commands parsed with clap derive. It does its job, but it misses conventions people now expect: it can't tell which repository you're in, has no login, no machine-readable output, no shell completion, and no live views. This plan fixes that in three phases. Each one ends with something people can use.
 
@@ -89,8 +89,8 @@ The conventions in section 2, without any full-screen UI. No server changes exce
 - [x] **`kiln watch [RUN]`:** redraws a run's jobs in place until it ends, then leaves a summary and exits with its result, so `git push && kiln watch && deploy` works. With no run it follows the run of HEAD on this branch, and waits up to 30 s for the server to create it, since the push's webhook may not have arrived yet (decided 2026-11-23; gh, glab and bk take the newest run instead, which can be the previous push's). Piped, it prints a line per job change instead of redrawing.
 - [x] **Pickers.** On a terminal, a command that needs a run and can't infer one shows an arrow-key list of recent runs (`inquire` or `dialoguer`).
 - [x] **`-o, --output <table|json|yaml>`** (decided 2026-11-23, in kubectl's style) on every command that reads data: `runs list`, `runs view`, `runs trigger`, `runner tokens list`, `webhooks deliveries`. `table` is the default. YAML is emitted with `yaml-rust2`, which the workspace already has, from the same `serde_json::Value` as JSON, so no new dependency. More formats (`name`, `wide`, a jq filter) can come later behind the same flag.
-- [ ] **Shell completion** with `clap_complete`'s `CompleteEnv`: commands and flags, plus projects, run numbers and job names fetched from the server.
-- [ ] **Help and docs.** An Examples section in each command's help, help styled with the Ember accent, man pages (`clap_mangen`), and a generated Markdown command reference under `docs/`.
+- [x] **Shell completion** with `clap_complete`'s `CompleteEnv`: commands and flags, plus projects, run numbers and job names fetched from the server. Its dynamic engine is still behind `unstable-dynamic` (clap_complete 4.6.12), so the version is pinned exactly, as jj does (decided 2026-11-23). Users add `source <(COMPLETE=bash kiln)`, which `kiln completion bash` prints; it regenerates the glue on every shell start, so upgrades can't leave it stale. Values come from `KILN_SERVER` or the saved server within a second, else none.
+- [x] **Help and docs.** An Examples section in the main commands' help, help styled with the Ember accent and grouped into sections (clap has no subcommand groups, so `help.rs` lays out the root help), man pages (`clap_mangen`), and a generated Markdown command reference, [docs/reference/cli.md](../reference/cli.md) (`just cli-docs`; a test fails when it's stale).
 - [x] **Fix:** `kiln trigger --help` shows two defaults for `--ref`.
 
 **Done when:** in a checkout of a repository the server builds, `git push && kiln watch` follows the new run with no flags; `kiln runs list -o json | jq` works; completion offers real run numbers; and none of the commands prompts when piped.

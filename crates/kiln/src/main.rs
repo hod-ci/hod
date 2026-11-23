@@ -4,15 +4,17 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 use buffa::MessageField;
-use clap::{Args, Parser, Subcommand, ValueEnum};
+use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 use kiln_pipeline::{Pipeline, ir};
 
 mod cancel;
 mod client;
+mod complete;
 mod config;
 mod console;
 mod context;
 mod github;
+mod help;
 mod login;
 mod output;
 mod run;
@@ -25,6 +27,21 @@ const VERSION: &str = match option_env!("KILN_VERSION") {
     Some(v) => v,
     None => env!("CARGO_PKG_VERSION"),
 };
+
+/// Examples for `kiln logs` and `kiln runs logs`.
+pub(crate) const LOGS_EXAMPLES: &str = "Examples:
+  kiln logs --job test      the newest run on this branch, one job
+  kiln logs kiln#12 -f      follow a run until it ends";
+
+/// Examples for `kiln watch` and `kiln runs watch`.
+pub(crate) const WATCH_EXAMPLES: &str = "Examples:
+  git push && kiln watch && ./deploy   follow the push's run; deploy if it passed
+  kiln watch kiln#12 --interval 10";
+
+/// Examples for `kiln view` and `kiln runs view`.
+pub(crate) const VIEW_EXAMPLES: &str = "Examples:
+  kiln view                 the newest run on this branch
+  kiln view kiln#12 -o json";
 
 /// Default pipeline file, relative to the repository root.
 const DEFAULT_FILE: &str = ".kiln/pipeline.yaml";
@@ -43,22 +60,36 @@ enum Cmd {
     /// Compile a pipeline and report problems
     Validate(FileArg),
     /// Show what a pipeline would do for an event, without running it
+    #[command(after_help = "Examples:
+  kiln plan                                     a push of this branch
+  kiln plan --event pull_request --base main    a pull request into main
+  kiln plan --event tag --ref v1.2.0 --expand   a tag, with cache presets expanded")]
     Plan(PlanArgs),
     /// Run a pipeline on this machine, in Docker containers
+    #[command(after_help = "Examples:
+  kiln run                       every job a push of this branch would run
+  kiln run --job test            test and the jobs it needs
+  kiln run --network host        when containers can't reach the internet")]
     Run(run::RunArgs),
     /// Print the compiled pipeline IR (kiln.v1.Pipeline) as JSON
     Compile(FileArg),
     /// Save a server and its admin token, so other commands need neither
+    #[command(after_help = "Examples:
+  kiln login https://ci.example.com                            asks for the token
+  echo \"$TOKEN\" | kiln login https://ci.example.com --with-token")]
     Login(login::LoginArgs),
     /// Forget a saved server and its token
     Logout(login::LogoutArgs),
     /// List, follow, trigger, rerun and cancel a server's runs
     Runs(client::RunsCmd),
     /// Print a run's job logs; -f follows them (kiln runs logs)
+    #[command(after_help = LOGS_EXAMPLES)]
     Logs(client::LogsArgs),
     /// Follow a run until it ends, then exit with its result (kiln runs watch)
+    #[command(after_help = WATCH_EXAMPLES)]
     Watch(view::WatchArgs),
     /// Show a run's jobs and why the failed ones failed (kiln runs view)
+    #[command(after_help = VIEW_EXAMPLES)]
     View(view::ViewArgs),
     /// Run jobs for a server, and manage runner registration tokens
     #[command(subcommand)]
@@ -70,8 +101,18 @@ enum Cmd {
     /// See the webhook deliveries a server received
     #[command(subcommand)]
     Webhooks(client::WebhooksCmd),
+    /// Print the line that turns on shell completion, with run numbers and
+    /// job names from the server
+    #[command(after_help = "Examples:
+  source <(kiln completion bash)    try it in this shell
+  kiln completion zsh >> ~/.zshrc   for every new shell")]
+    Completion(complete::CompletionArgs),
     /// Print the version
     Version,
+    /// Write the man pages and the Markdown command reference (just
+    /// cli-docs)
+    #[command(name = "__docs", hide = true)]
+    Docs(help::DocsArgs),
 }
 
 #[derive(Args)]
@@ -126,8 +167,19 @@ enum EventType {
     Manual,
 }
 
+/// The command tree, as `kiln` parses it and documents it.
+fn cli_command() -> clap::Command {
+    help::command(Cli::command())
+}
+
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    // Before anything else: with COMPLETE set, the shell is asking for
+    // completions (complete.rs).
+    clap_complete::CompleteEnv::with_factory(cli_command).complete();
+    let cli = match Cli::from_arg_matches(&cli_command().get_matches()) {
+        Ok(cli) => cli,
+        Err(e) => e.format(&mut cli_command()).exit(),
+    };
     match run(cli.command, &cli.server) {
         Ok(code) => code,
         Err(e) => {
@@ -141,6 +193,8 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 fn run(cmd: Cmd, server: &client::ServerArgs) -> Result<ExitCode> {
     match cmd {
+        Cmd::Completion(args) => complete::completion(args),
+        Cmd::Docs(args) => help::docs(args, cli_command()),
         Cmd::Version => {
             println!("kiln {VERSION}");
             Ok(ExitCode::SUCCESS)

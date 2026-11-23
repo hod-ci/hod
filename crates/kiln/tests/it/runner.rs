@@ -922,7 +922,7 @@ async fn kiln_in_done(s: &TestServer, dir: &std::path::Path, args: &[&str]) -> O
 /// with its result, view and rerun take the newest run on the branch.
 #[tokio::test(flavor = "multi_thread")]
 async fn commands_in_a_checkout_work_out_the_run() {
-    let Some((s, repo)) = setup("e2e-checkout", FLAKY).await else {
+    let Some((s, repo)) = setup("e2e-clone", FLAKY).await else {
         return;
     };
     let clone =
@@ -949,14 +949,39 @@ async fn commands_in_a_checkout_work_out_the_run() {
         "{}",
         text(&out)
     );
-    let _runner = Runner::start(&s, "e2e-checkout");
+    let _runner = Runner::start(&s, "e2e-clone");
+
+    // Completion offers the run and its jobs, from the server.
+    let complete = |args: &[&str]| {
+        let out = crate::kiln_cmd()
+            .arg("--")
+            .arg("kiln")
+            .args(args)
+            .current_dir(&clone)
+            .env("COMPLETE", "fish")
+            .env("KILN_SERVER", &s.url)
+            .env("KILN_TOKEN", TEST_TOKEN)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let runs = complete(&["view", ""]);
+    let project = runs.lines().next().unwrap_or_default();
+    assert!(project.contains("#1\t"), "{runs}");
+    let jobs = complete(&["logs", "--job", ""]);
+    for job in ["make", "flaky", "after"] {
+        assert!(
+            jobs.lines().any(|l| l.starts_with(&format!("{job}\t"))),
+            "{jobs}"
+        );
+    }
 
     // flaky fails on the first attempt: watch exits 1 and says where.
     let out = kiln_in_done(&s, &clone, &["watch", "--interval", "1"]).await;
     assert_eq!(out.status.code(), Some(1), "{}", text(&out));
     let shown = text(&out);
     assert!(shown.contains("failure in "), "{shown}");
-    assert!(shown.contains("flaky failed at step"), "{shown}");
+    assert!(shown.contains("flaky failed (exit 1) at step:"), "{shown}");
     assert!(shown.contains("--job flaky"), "{shown}");
 
     let out = kiln_in_done(&s, &clone, &["view", "-o", "json"]).await;

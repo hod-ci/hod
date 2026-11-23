@@ -35,7 +35,11 @@ pub(crate) struct ViewArgs {
 pub(crate) struct WatchArgs {
     /// The run, as <project>#<number>, for example kiln#12 [default: the run
     /// of HEAD on this checkout's branch, waiting up to 30s for it]
-    #[arg(value_name = "PROJECT#NUMBER", value_parser = crate::client::parse_run)]
+    #[arg(
+        value_name = "PROJECT#NUMBER",
+        value_parser = crate::client::parse_run,
+        add = clap_complete::engine::ArgValueCandidates::new(crate::complete::runs)
+    )]
     run: Option<RunRef>,
     /// Seconds between refreshes
     #[arg(short, long, default_value_t = 3, value_parser = clap::value_parser!(u64).range(1..))]
@@ -261,8 +265,8 @@ fn explain(run: &Run, failures: &[Failure]) -> String {
     let mut out = String::new();
     for f in failures {
         let at = match &f.step {
-            Some((step, Some(code))) => format!(" at step {step:?} (exit {code})"),
-            Some((step, None)) => format!(" at step {step:?}"),
+            Some((step, Some(code))) => format!(" (exit {code}) at step: {step}"),
+            Some((step, None)) => format!(" at step: {step}"),
             None => String::new(),
         };
         out.push_str(&format!(
@@ -354,7 +358,7 @@ mod tests {
           ✓ build  success  45s
           ✗ test   failure  45s   step test exited with 101 (script)
 
-        test failed at step "cargo test" (exit 101)
+        test failed (exit 101) at step: cargo test
           kiln logs api#412 --job test
         "#);
     }

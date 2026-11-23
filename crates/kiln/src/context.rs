@@ -257,18 +257,22 @@ fn pick(api: &Api, org: &str) -> Result<RunRef> {
         return Err(format!("org {org} has no runs yet").into());
     }
     let now = OffsetDateTime::now_utc();
-    let items: Vec<String> = recent
+    let rows: Vec<[String; 4]> = recent
         .iter()
         .map(|r| {
-            format!(
-                "{}#{}  {}  {}  {} ago",
-                r.project,
-                r.number,
+            [
+                format!("{}#{}", r.project, r.number),
                 crate::client::run_state(r),
-                short_ref(&r.git_ref),
-                crate::client::duration(now - r.created_at)
-            )
+                short_ref(&r.git_ref).to_string(),
+                format!("{} ago", crate::client::duration(now - r.created_at)),
+            ]
         })
+        .collect();
+    let width = |i: usize| rows.iter().map(|r| r[i].chars().count()).max().unwrap_or(0);
+    let (w0, w1, w2) = (width(0), width(1), width(2));
+    let items: Vec<String> = rows
+        .iter()
+        .map(|[run, state, git_ref, age]| format!("{run:w0$}  {state:w1$}  {git_ref:w2$}  {age}"))
         .collect();
     let i = dialoguer::FuzzySelect::new()
         .with_prompt("Run")

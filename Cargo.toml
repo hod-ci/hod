@@ -26,6 +26,12 @@ cel = "0.16.0"
 # Job output archives (kiln runner).
 flate2 = "1.1.11"
 clap = { version = "4", features = ["derive"] }
+# Shell completion with values from the server (kiln's run numbers, jobs and
+# projects). Its dynamic engine is still behind unstable-dynamic, so the
+# version is pinned exactly: upgrade on purpose (docs/design/cli.md).
+clap_complete = { version = "=4.6.12", features = ["unstable-dynamic"] }
+# Man pages, generated from the command tree (just cli-docs).
+clap_mangen = "0.3.4"
 connectrpc = "0.9.1"
 # Terminal styling and redraws (kiln watch).
 console = "0.16.6"

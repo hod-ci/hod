@@ -45,6 +45,11 @@ gen-check: gen
 openapi:
     cargo run --quiet -p kiln-server -- openapi > api/openapi.json
 
+# Write the CLI's Markdown reference (docs/reference/cli.md) and man pages
+# (target/man) from its command tree
+cli-docs:
+    cargo run --quiet -p kiln -- __docs --markdown docs/reference/cli.md --man target/man
+
 # Build cel-go's checker as a WebAssembly module (ADR-0002). Cargo builds it
 # by itself (crates/kiln-cel/build.rs); this is for CI jobs without Go, which
 # pass the result in KILN_CELCHECK_WASM.
@@ -96,7 +101,7 @@ dev-github-setup relay *args:
 # Run a runner for the dev server, allowed to give jobs a Docker daemon
 # (Kiln's own tests need one), on the host network (dev-machine-friendly)
 dev-runner *args:
-    . .dev/env && cargo run -p kiln -- runner --server "$KILN_SERVER" --allow-docker --network host --work-dir "$PWD/.dev/runner" --state-dir "$PWD/.dev/runner-state" {{args}}
+    . .dev/env && cargo run -p kiln -- runner start --server "$KILN_SERVER" --allow-docker --network host --work-dir "$PWD/.dev/runner" --state-dir "$PWD/.dev/runner-state" {{args}}
 
 # Push HEAD to the dev Forgejo: its webhook starts a run on the dev server
 dev-push:
@@ -104,7 +109,7 @@ dev-push:
 
 # Push HEAD to the dev Forgejo and start a run of it
 dev-trigger: dev
-    . .dev/env && cargo run --quiet -p kiln -- trigger --repo "$KILN_DEV_REPO" --sha "$(git rev-parse HEAD)"
+    . .dev/env && cargo run --quiet -p kiln -- runs trigger --repo "$KILN_DEV_REPO" --sha "$(git rev-parse HEAD)"
 
 # Regenerate sqlx's offline query cache (.sqlx/) after changing queries or migrations
 sqlx-prepare: db

@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use clap::{Args, Subcommand};
+use clap_complete::engine::ArgValueCandidates;
 use kiln_api::{
     CreateRunnerToken, Delivery, DeliveryList, Job, JobStatus, LOG_END_EVENT, LOG_EVENT, LogText,
     PREFIX, Problem, RerunJobs, RerunRequest, Run, RunPage, RunResult, RunStatus, RunnerToken,
@@ -113,16 +114,26 @@ pub(crate) struct RunsCmd {
 #[derive(Subcommand)]
 enum RunsSub {
     /// List recent runs: this checkout's project, or with --all the org's
+    #[command(after_help = "Examples:
+  kiln runs                              this project's runs
+  kiln runs --all --branch main          the org's runs on main
+  kiln runs list -o json | jq '.runs[0]'")]
     List(RunsArgs),
     /// Show a run's jobs and, for failed ones, the failing step [default:
     /// the newest run on this branch]
+    #[command(after_help = crate::VIEW_EXAMPLES)]
     View(crate::view::ViewArgs),
     /// Follow a run until it ends, then exit with its result [default: the
     /// run of HEAD on this branch]
+    #[command(after_help = crate::WATCH_EXAMPLES)]
     Watch(crate::view::WatchArgs),
     /// Print a run's job logs; -f follows them until the run ends
+    #[command(after_help = crate::LOGS_EXAMPLES)]
     Logs(LogsArgs),
-    /// Start a run
+    /// Start a run: in a checkout, of HEAD on this branch
+    #[command(after_help = "Examples:
+  kiln runs trigger && kiln watch
+  kiln runs trigger --repo https://github.com/acme/app --sha <full SHA> --ref main")]
     Trigger(TriggerArgs),
     /// Rerun an ended run's failed jobs, or all of them, as its next attempt
     Rerun(RerunArgs),
@@ -225,7 +236,11 @@ fn trigger(args: TriggerArgs, server: &ServerArgs) -> Result<ExitCode> {
 #[derive(Args)]
 pub(crate) struct RunsArgs {
     /// Only this project's runs [default: this checkout's project]
-    #[arg(long, conflicts_with = "all")]
+    #[arg(
+        long,
+        conflicts_with = "all",
+        add = ArgValueCandidates::new(crate::complete::projects)
+    )]
     project: Option<String>,
     /// The whole org's runs, not only this checkout's project
     #[arg(long)]
@@ -267,7 +282,11 @@ fn runs(args: RunsArgs, server: &ServerArgs) -> Result<ExitCode> {
 pub(crate) struct RunArg {
     /// The run, as <project>#<number>, for example kiln#12 [default: the
     /// newest run on this checkout's branch; outside a checkout, a picker]
-    #[arg(value_name = "PROJECT#NUMBER", value_parser = parse_run)]
+    #[arg(
+        value_name = "PROJECT#NUMBER",
+        value_parser = parse_run,
+        add = ArgValueCandidates::new(crate::complete::runs)
+    )]
     pub(crate) run: Option<(String, i64)>,
 }
 
@@ -290,7 +309,7 @@ pub(crate) struct LogsArgs {
     #[command(flatten)]
     run: RunArg,
     /// Only this job's log
-    #[arg(long)]
+    #[arg(long, add = ArgValueCandidates::new(crate::complete::jobs))]
     job: Option<String>,
     /// Keep following until the run ends
     #[arg(short, long)]
