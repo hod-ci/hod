@@ -10,6 +10,7 @@ use kiln_pipeline::{Pipeline, ir};
 mod cancel;
 mod client;
 mod console;
+mod github;
 mod run;
 mod runner;
 mod tls;
@@ -58,6 +59,10 @@ enum Cmd {
     RunnerTokens(client::RunnerTokensArgs),
     /// Run jobs for a Kiln server (needs KILN_RUNNER_TOKEN)
     Runner(runner::RunnerCmd),
+    /// Connect a Kiln server to GitHub: `kiln github setup` registers its
+    /// GitHub App
+    #[command(subcommand)]
+    Github(github::GithubCmd),
     /// Print the version
     Version,
 }
@@ -173,6 +178,7 @@ fn run(cmd: Cmd) -> Result<ExitCode> {
         Cmd::Cancel(args) => client::cancel(args),
         Cmd::Rerun(args) => client::rerun(args),
         Cmd::Runner(cmd) => runner::run(cmd),
+        Cmd::Github(cmd) => github::run(cmd),
     }
 }
 
