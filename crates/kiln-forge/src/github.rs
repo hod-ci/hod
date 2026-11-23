@@ -15,6 +15,7 @@ use kiln_proto::kiln::v1 as ir;
 use ring::signature::RsaKeyPair;
 use rustls_pki_types::PrivateKeyDer;
 use rustls_pki_types::pem::PemObject;
+use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
 use subtle::ConstantTimeEq;
 use time::OffsetDateTime;
@@ -37,7 +38,7 @@ const TOKEN_MARGIN: time::Duration = time::Duration::minutes(5);
 const MAX_SUMMARY: usize = 65_535;
 
 /// A GitHub App's credentials, as `kiln github setup` writes them.
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct GitHubApp {
     /// The App's ID.
     pub app_id: String,
@@ -45,29 +46,18 @@ pub struct GitHubApp {
     /// ID is used when it is empty.
     pub client_id: String,
     /// The App's private key, PEM (PKCS#1 as GitHub gives it, or PKCS#8).
-    pub private_key: String,
+    pub private_key: SecretString,
     /// The webhook secret.
-    pub webhook_secret: String,
+    pub webhook_secret: SecretString,
     /// GitHub's web URL: `https://github.com`, or a GitHub Enterprise
     /// Server's.
     pub url: String,
 }
 
-impl std::fmt::Debug for GitHubApp {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        // Never the key or the secret.
-        f.debug_struct("GitHubApp")
-            .field("app_id", &self.app_id)
-            .field("client_id", &self.client_id)
-            .field("url", &self.url)
-            .finish_non_exhaustive()
-    }
-}
-
 /// An installation token and when it expires.
 #[derive(Clone)]
 struct Token {
-    token: String,
+    token: SecretString,
     expires_at: OffsetDateTime,
 }
 
@@ -77,7 +67,7 @@ pub struct GitHub {
     api: String,
     issuer: String,
     key: RsaKeyPair,
-    secret: String,
+    secret: SecretString,
     http: reqwest::Client,
     /// Repository → installation, and when that was looked up.
     installations: Mutex<HashMap<RepoRef, (u64, Instant)>>,
@@ -97,7 +87,7 @@ fn api_url(url: &str) -> String {
 impl GitHub {
     /// GitHub for an App. Fails if the private key can't be read.
     pub fn new(app: &GitHubApp) -> Result<GitHub, String> {
-        let key = match PrivateKeyDer::from_pem_slice(app.private_key.as_bytes()) {
+        let key = match PrivateKeyDer::from_pem_slice(app.private_key.expose_secret().as_bytes()) {
             Ok(PrivateKeyDer::Pkcs1(k)) => RsaKeyPair::from_der(k.secret_pkcs1_der()),
             Ok(PrivateKeyDer::Pkcs8(k)) => RsaKeyPair::from_pkcs8(k.secret_pkcs8_der()),
             Ok(_) => return Err("the GitHub App's private key isn't an RSA key".into()),
@@ -247,7 +237,7 @@ impl GitHub {
         if let Some(t) = self.tokens.lock().unwrap().get(&installation)
             && t.expires_at - TOKEN_MARGIN > OffsetDateTime::now_utc()
         {
-            return Ok(Some(t.token.clone()));
+            return Ok(Some(t.token.expose_secret().to_owned()));
         }
         #[derive(Deserialize)]
         struct NewToken {
@@ -278,7 +268,7 @@ impl GitHub {
         self.tokens.lock().unwrap().insert(
             installation,
             Token {
-                token: t.token.clone(),
+                token: t.token.as_str().into(),
                 expires_at,
             },
         );
@@ -487,8 +477,8 @@ impl Forge for GitHub {
         let Some(Ok(got)) = got.strip_prefix("sha256=").map(hex::decode) else {
             return Err(WebhookError::Signature("malformed signature".into()));
         };
-        let mut mac =
-            HmacSha256::new_from_slice(self.secret.as_bytes()).expect("HMAC takes any key");
+        let mut mac = HmacSha256::new_from_slice(self.secret.expose_secret().as_bytes())
+            .expect("HMAC takes any key");
         mac.update(body);
         let want = mac.finalize().into_bytes();
         if bool::from(want.as_slice().ct_eq(&got)) {

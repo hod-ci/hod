@@ -3,12 +3,13 @@
 use std::net::SocketAddr;
 use std::path::Path;
 
+use secrecy::SecretString;
 use serde::Deserialize;
 
 /// Where the quick start lives, for error messages.
 const QUICK_START: &str = "see the quick start in docs/self-hosting.md (docker compose up)";
 
-/// The server's configuration.
+/// The server's configuration. Its secrets print as `[REDACTED]`.
 #[derive(Debug, Clone)]
 pub struct Config {
     /// Address to listen on.
@@ -16,10 +17,10 @@ pub struct Config {
     /// The server's URL as runners and clients reach it, for signed blob
     /// URLs. No trailing slash.
     pub public_url: String,
-    /// Postgres URL (ADR-0008).
-    pub database_url: String,
+    /// Postgres URL (ADR-0008): a secret, as it often holds a password.
+    pub database_url: SecretString,
     /// The admin token: at least 32 characters.
-    pub admin_token: String,
+    pub admin_token: SecretString,
     /// Blob storage URL (ADR-0009): `file:///path` or `s3://bucket/prefix`.
     pub storage: String,
     /// Name of the server's org (ADR-0011).
@@ -30,7 +31,7 @@ pub struct Config {
     /// The registration token runners join with (runner-protocol.md,
     /// section 2): at least 32 characters. Without one, no runner can
     /// register.
-    pub runner_token: Option<String>,
+    pub runner_token: Option<SecretString>,
     /// The Forgejo that sends webhooks and gets commit statuses
     /// (docs/design/forges.md), if any.
     pub forgejo: Option<ForgejoConfig>,
@@ -47,27 +48,18 @@ pub struct Config {
 }
 
 /// A Forgejo (or Gitea) instance.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct ForgejoConfig {
     /// Its URL, such as `https://codeberg.org`. No trailing slash.
     pub url: String,
     /// An API token that may write commit statuses.
-    pub token: String,
+    pub token: SecretString,
     /// The secret webhooks are signed with: at least 32 characters.
-    pub webhook_secret: String,
-}
-
-impl std::fmt::Debug for ForgejoConfig {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        // Never the token or the secret.
-        f.debug_struct("ForgejoConfig")
-            .field("url", &self.url)
-            .finish_non_exhaustive()
-    }
+    pub webhook_secret: SecretString,
 }
 
 /// The file's `[forgejo]` table.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ForgejoFile {
     url: Option<String>,
@@ -76,7 +68,7 @@ struct ForgejoFile {
 }
 
 /// The file's `[github]` table.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct GitHubFile {
     app_id: Option<String>,
@@ -88,8 +80,8 @@ struct GitHubFile {
 }
 
 /// The file's shape. Every field is optional; defaults and the environment
-/// fill the rest.
-#[derive(Debug, Default, Deserialize)]
+/// fill the rest. No `Debug`: it holds secrets as plain strings.
+#[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct File {
     listen: Option<SocketAddr>,
@@ -228,8 +220,8 @@ impl Config {
                 }
                 Some(ForgejoConfig {
                     url,
-                    token,
-                    webhook_secret,
+                    token: token.into(),
+                    webhook_secret: webhook_secret.into(),
                 })
             }
             _ => {
@@ -259,12 +251,12 @@ impl Config {
         Ok(Config {
             listen,
             public_url,
-            database_url,
-            admin_token,
+            database_url: database_url.into(),
+            admin_token: admin_token.into(),
             storage,
             org,
             git_protocols,
-            runner_token,
+            runner_token: runner_token.map(Into::into),
             forgejo,
             github,
             cache_scope_limit,
@@ -340,8 +332,8 @@ fn github_app(
         client_id: env("KILN_GITHUB_CLIENT_ID")
             .or(gf.client_id)
             .unwrap_or_default(),
-        private_key,
-        webhook_secret,
+        private_key: private_key.into(),
+        webhook_secret: webhook_secret.into(),
         url,
     }))
 }
@@ -364,6 +356,7 @@ fn parse_size(s: &str) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use secrecy::ExposeSecret;
 
     fn env<'a>(vars: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
         move |k| {
@@ -406,6 +399,24 @@ mod tests {
     }
 
     #[test]
+    fn secrets_stay_out_of_debug_output() {
+        const RUNNER: &str = "a-runner-token-of-32-characters!!";
+        let c = Config::load(
+            None,
+            env(&[
+                ("DATABASE_URL", "postgres://kiln:db-password@db/kiln"),
+                ("KILN_ADMIN_TOKEN", TOKEN),
+                ("KILN_RUNNER_TOKEN", RUNNER),
+            ]),
+        )
+        .unwrap();
+        let debug = format!("{c:?}");
+        for secret in [TOKEN, RUNNER, "db-password"] {
+            assert!(!debug.contains(secret), "{secret} in {debug}");
+        }
+    }
+
+    #[test]
     fn defaults_and_environment() {
         let c = Config::load(
             None,
@@ -433,7 +444,7 @@ mod tests {
         )
         .unwrap();
         let c = Config::load(Some(&file), env(&[("DATABASE_URL", "postgres://env")])).unwrap();
-        assert_eq!(c.database_url, "postgres://env");
+        assert_eq!(c.database_url.expose_secret(), "postgres://env");
         assert_eq!(c.org, "acme");
         assert_eq!(c.public_url, "https://ci.example.com");
         let _ = std::fs::remove_dir_all(dir);
@@ -502,7 +513,11 @@ mod tests {
             (g.app_id.as_str(), g.client_id.as_str(), g.url.as_str()),
             ("123", "Iv1.abc", "https://github.com")
         );
-        assert!(g.private_key.contains("BEGIN RSA PRIVATE KEY"));
+        assert!(
+            g.private_key
+                .expose_secret()
+                .contains("BEGIN RSA PRIVATE KEY")
+        );
         assert!(kiln_forge::GitHub::new(&g).is_ok());
         let debug = format!("{g:?}");
         assert!(
@@ -536,7 +551,7 @@ mod tests {
             vars.extend_from_slice(extra);
             Config::load(None, env(&vars))
         };
-        assert_eq!(with(&[]).unwrap().forgejo, None);
+        assert!(with(&[]).unwrap().forgejo.is_none());
         let c = with(&[
             ("KILN_FORGEJO_URL", "https://forge.test/"),
             ("KILN_FORGEJO_TOKEN", "tok"),

@@ -8,6 +8,7 @@ use std::time::Duration;
 use buffa::MessageField;
 use hmac::{KeyInit, Mac};
 use kiln_proto::kiln::v1 as ir;
+use secrecy::{ExposeSecret, SecretString};
 use serde::Deserialize;
 use subtle::ConstantTimeEq;
 
@@ -25,8 +26,8 @@ const MAX_DESCRIPTION: usize = 140;
 /// webhook secret.
 pub struct Forgejo {
     url: String,
-    token: String,
-    secret: String,
+    token: SecretString,
+    secret: SecretString,
     http: reqwest::Client,
     /// Forgejo 16 and later accept the `skipped` state; before that, skipped
     /// jobs are reported as `success`. Set by [`Forge::probe`].
@@ -38,8 +39,8 @@ impl Forgejo {
     pub fn new(url: &str, token: &str, secret: &str) -> Forgejo {
         Forgejo {
             url: url.trim_end_matches('/').to_string(),
-            token: token.to_string(),
-            secret: secret.to_string(),
+            token: token.into(),
+            secret: secret.into(),
             http: reqwest::Client::builder()
                 .connect_timeout(Duration::from_secs(10))
                 .timeout(Duration::from_secs(30))
@@ -88,8 +89,8 @@ impl Forge for Forgejo {
         let Ok(got) = hex::decode(got) else {
             return Err(WebhookError::Signature("malformed signature".into()));
         };
-        let mut mac =
-            HmacSha256::new_from_slice(self.secret.as_bytes()).expect("HMAC takes any key");
+        let mut mac = HmacSha256::new_from_slice(self.secret.expose_secret().as_bytes())
+            .expect("HMAC takes any key");
         mac.update(body);
         let want = mac.finalize().into_bytes();
         if bool::from(want.as_slice().ct_eq(&got)) {
@@ -140,7 +141,7 @@ impl Forge for Forgejo {
     ) -> BoxFuture<'a, Result<Option<crate::GitAuth>, StatusError>> {
         let auth = crate::GitAuth {
             url: self.url.clone(),
-            authorization: format!("token {}", self.token),
+            authorization: format!("token {}", self.token.expose_secret()),
         };
         Box::pin(async move { Ok(Some(auth)) })
     }
@@ -187,7 +188,10 @@ impl Forge for Forgejo {
             let r = self
                 .http
                 .post(&url)
-                .header("authorization", format!("token {}", self.token))
+                .header(
+                    "authorization",
+                    format!("token {}", self.token.expose_secret()),
+                )
                 .json(&body)
                 .send()
                 .await
@@ -220,7 +224,10 @@ impl Forge for Forgejo {
             let get = |path: &str| {
                 self.http
                     .get(format!("{}/api/v1/{path}", self.url))
-                    .header("authorization", format!("token {}", self.token))
+                    .header(
+                        "authorization",
+                        format!("token {}", self.token.expose_secret()),
+                    )
                     .send()
             };
             let err = |retryable, m: String| StatusError {

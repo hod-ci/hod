@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use secrecy::{ExposeSecret, SecretString};
 use yaml_rust2::{Yaml, YamlEmitter, YamlLoader};
 
 use crate::Result;
@@ -19,10 +20,10 @@ use crate::Result;
 const FILE: &str = "hosts.yaml";
 
 /// A saved server.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct Host {
     /// The admin token.
-    pub(crate) token: String,
+    pub(crate) token: SecretString,
     /// The server's org, when login learned it.
     pub(crate) org: Option<String>,
     /// A CA certificate to trust for it, from `kiln login --ca-cert`.
@@ -33,7 +34,8 @@ pub(crate) struct Host {
 }
 
 /// What `hosts.yaml` holds.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default)]
+#[cfg_attr(test, derive(PartialEq))]
 pub(crate) struct Hosts {
     /// The server used when no flag or variable names one.
     pub(crate) current: Option<String>,
@@ -100,7 +102,7 @@ impl Hosts {
                 hosts.hosts.insert(
                     url.to_string(),
                     Host {
-                        token: token.to_string(),
+                        token: token.into(),
                         org: h["org"].as_str().map(String::from),
                         ca_cert: h["ca_cert"].as_str().map(PathBuf::from),
                         insecure_http: h["insecure_http"].as_bool().unwrap_or(false),
@@ -116,7 +118,7 @@ impl Hosts {
         let mut hosts = yaml_rust2::yaml::Hash::new();
         for (url, h) in &self.hosts {
             let mut entry = yaml_rust2::yaml::Hash::new();
-            entry.insert(s("token"), s(&h.token));
+            entry.insert(s("token"), s(h.token.expose_secret()));
             if let Some(org) = &h.org {
                 entry.insert(s("org"), s(org));
             }
@@ -170,6 +172,17 @@ impl Hosts {
             let _ = std::fs::remove_file(&tmp);
             format!("{}: {e}", path.display()).into()
         })
+    }
+}
+
+/// For tests only: a secret's `==` isn't constant-time.
+#[cfg(test)]
+impl PartialEq for Host {
+    fn eq(&self, other: &Host) -> bool {
+        self.token.expose_secret() == other.token.expose_secret()
+            && self.org == other.org
+            && self.ca_cert == other.ca_cert
+            && self.insecure_http == other.insecure_http
     }
 }
 

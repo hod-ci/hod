@@ -111,14 +111,14 @@ fn a_key_that_isnt_rsa_is_refused() {
         app_id: "1".into(),
         client_id: String::new(),
         private_key: "not a key".into(),
-        webhook_secret: "secret".into(),
+        webhook_secret: "hush-hush".into(),
         url: "https://github.com".into(),
     };
     let e = GitHub::new(&app).err().unwrap();
     assert!(e.contains("private key"), "{e}");
     let debug = format!("{app:?}");
     assert!(
-        !debug.contains("not a key") && !debug.contains("secret"),
+        !debug.contains("not a key") && !debug.contains("hush-hush"),
         "{debug}"
     );
 }

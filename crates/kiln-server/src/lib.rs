@@ -11,6 +11,7 @@ use axum::extract::State;
 use axum::http::{Request, StatusCode};
 use axum::routing::get;
 use kiln_store::{OrgId, Store};
+use secrecy::ExposeSecret;
 use tokio::net::TcpListener;
 use tower_http::trace::TraceLayer;
 
@@ -79,7 +80,7 @@ pub struct App {
 impl App {
     /// Connects to the database in `config`, then starts as [`App::new`].
     pub async fn start(config: &Config) -> Result<App, Error> {
-        let store = Store::connect(&config.database_url)
+        let store = Store::connect(config.database_url.expose_secret())
             .await
             .map_err(|e| format!("connecting to Postgres: {e}"))?;
         App::new(store, config).await
@@ -94,7 +95,11 @@ impl App {
         match &config.runner_token {
             Some(token) => {
                 store
-                    .set_registration_token(org, runners::DEFAULT_POOL, &runners::hash(token))
+                    .set_registration_token(
+                        org,
+                        runners::DEFAULT_POOL,
+                        &runners::hash(token.expose_secret()),
+                    )
                     .await?;
             }
             None => tracing::warn!("no KILN_RUNNER_TOKEN: runners can't register"),
@@ -104,8 +109,8 @@ impl App {
             tracing::info!(url = %f.url, "Forgejo webhooks, commit statuses and clones on");
             forges.set(Arc::new(kiln_forge::Forgejo::new(
                 &f.url,
-                &f.token,
-                &f.webhook_secret,
+                f.token.expose_secret(),
+                f.webhook_secret.expose_secret(),
             )));
         }
         if let Some(g) = &config.github {
@@ -117,7 +122,7 @@ impl App {
             store,
             org,
             org_name: config.org.clone(),
-            admin: auth::AdminAuth::new(&config.admin_token),
+            admin: auth::AdminAuth::new(config.admin_token.expose_secret()),
             blobs,
             git: git::Git::new(&config.git_protocols),
             runner: runners::RunnerSettings::default(),

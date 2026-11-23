@@ -18,6 +18,7 @@ use kiln_api::{
     RunnerTokenList, ServerInfo, TriggerRun,
 };
 use reqwest::blocking::{Client, RequestBuilder, Response};
+use secrecy::{ExposeSecret, SecretString};
 use time::OffsetDateTime;
 
 use crate::Result;
@@ -94,7 +95,9 @@ impl ServerArgs {
             },
         };
         let host = hosts.hosts.get(&url).cloned().unwrap_or_default();
-        let token = env_token.or_else(|| Some(host.token).filter(|t| !t.is_empty()));
+        let token = env_token
+            .map(SecretString::from)
+            .or_else(|| Some(host.token).filter(|t| !t.expose_secret().is_empty()));
         Ok(Server {
             org: self.org.clone().filter(|o| !o.is_empty()).or(host.org),
             tls: crate::tls::TlsArgs {
@@ -113,7 +116,7 @@ pub(crate) struct Server {
     /// Its URL, without a trailing slash.
     pub(crate) url: String,
     /// The admin token: `KILN_TOKEN`, else the one `kiln login` saved.
-    pub(crate) token: Option<String>,
+    pub(crate) token: Option<SecretString>,
     /// The org: `--org`, else the one `kiln login` saved.
     pub(crate) org: Option<String>,
     pub(crate) tls: crate::tls::TlsArgs,
@@ -930,7 +933,7 @@ pub(crate) struct Api {
     /// For log streams: no overall timeout.
     streams: Client,
     base: String,
-    token: String,
+    token: SecretString,
     org: Option<String>,
     /// Where the server's URL came from, for errors.
     from: &'static str,
@@ -951,7 +954,7 @@ impl Api {
     }
 
     /// A client for `server` with `token`.
-    pub(crate) fn with_token(server: &Server, token: String) -> Result<Api> {
+    pub(crate) fn with_token(server: &Server, token: SecretString) -> Result<Api> {
         server
             .tls
             .check_url(&server.url)
@@ -995,27 +998,27 @@ impl Api {
     pub(crate) fn get(&self, path: &str) -> RequestBuilder {
         self.http
             .get(format!("{}{path}", self.base))
-            .bearer_auth(&self.token)
+            .bearer_auth(self.token.expose_secret())
     }
 
     /// A Server-Sent Events request.
     fn stream(&self, path: &str) -> RequestBuilder {
         self.streams
             .get(format!("{}{path}", self.base))
-            .bearer_auth(&self.token)
+            .bearer_auth(self.token.expose_secret())
             .header("accept", "text/event-stream")
     }
 
     fn post(&self, path: &str) -> RequestBuilder {
         self.http
             .post(format!("{}{path}", self.base))
-            .bearer_auth(&self.token)
+            .bearer_auth(self.token.expose_secret())
     }
 
     fn delete(&self, path: &str) -> RequestBuilder {
         self.http
             .delete(format!("{}{path}", self.base))
-            .bearer_auth(&self.token)
+            .bearer_auth(self.token.expose_secret())
     }
 
     /// Sends a request and reads a JSON response, or the server's problem

@@ -2082,6 +2082,7 @@ dependencies = [
  "reqwest 0.12.28",
  "rustls",
  "rustls-native-certs",
+ "secrecy",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -2154,6 +2155,7 @@ dependencies = [
  "reqwest 0.12.28",
  "ring",
  "rustls-pki-types",
+ "secrecy",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -2214,6 +2216,7 @@ dependencies = [
  "rcgen",
  "reqwest 0.12.28",
  "rustls",
+ "secrecy",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -3305,6 +3308,16 @@ name = "scopeguard"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
+
+[[package]]
+name = "secrecy"
+version = "0.10.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e891af845473308773346dc847b2c23ee78fe442e0472ac50e22a18a93d3ae5a"
+dependencies = [
+ "serde",
+ "zeroize",
+]
 
 [[package]]
 name = "security-framework"

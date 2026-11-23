@@ -6,6 +6,7 @@ use std::io::{IsTerminal, Read};
 use std::process::ExitCode;
 
 use clap::Args;
+use secrecy::SecretString;
 
 use crate::Result;
 use crate::client::{Api, ServerArgs};
@@ -47,10 +48,10 @@ pub(crate) fn login(args: LoginArgs, server: &ServerArgs) -> Result<ExitCode> {
     } else {
         return Err("kiln login: no token; pipe it in with --with-token, or set KILN_TOKEN".into());
     };
-    let token = token.trim().to_string();
-    if token.is_empty() {
+    if token.trim().is_empty() {
         return Err("kiln login: the token is empty".into());
     }
+    let token = SecretString::from(token.trim());
 
     let mut with_url = server.clone();
     with_url.server = Some(url.clone());
