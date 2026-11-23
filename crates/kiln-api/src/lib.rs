@@ -261,6 +261,27 @@ pub struct RunPage {
     pub next_cursor: Option<String>,
 }
 
+/// A project: one repository's pipeline, created on the first run for its
+/// repository URL.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Project {
+    /// Project name, unique in its org.
+    pub name: String,
+    /// Repository URL the project builds.
+    pub repo_url: String,
+    /// The repository's default branch.
+    pub default_branch: String,
+}
+
+/// `GET /api/v1/orgs/{org}/projects`: an org's projects, sorted by name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ProjectList {
+    /// Projects, sorted by name.
+    pub projects: Vec<Project>,
+}
+
 /// A webhook delivery: what a forge sent, and what Kiln did with it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -659,6 +680,56 @@ pub fn is_valid_name(s: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
 }
 
+/// What identifies a repository whatever URL names it: the host, lowercased
+/// and without user or port, and the path without `.git` and outer slashes,
+/// so `git@github.com:Acme/App.git`, `ssh://git@github.com:22/acme/app` and
+/// `https://github.com/acme/app/` match. Paths are compared without case,
+/// as GitHub, GitLab and Forgejo do, except in `file://` URLs. `None` for
+/// what isn't a URL or an scp-like `host:path`.
+pub fn repo_key(url: &str) -> Option<String> {
+    let url = url.trim();
+    let (host, path, fold_case) = match url.split_once("://") {
+        Some((scheme, rest)) => {
+            if scheme.is_empty()
+                || !scheme
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'+')
+            {
+                return None;
+            }
+            let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
+            (authority, path, !scheme.eq_ignore_ascii_case("file"))
+        }
+        None => {
+            // scp-like: [user@]host:path, with no slash before the colon.
+            let (authority, path) = url.split_once(':')?;
+            if authority.is_empty() || authority.contains('/') {
+                return None;
+            }
+            (authority, path, true)
+        }
+    };
+    let host = host.rsplit_once('@').map_or(host, |(_, h)| h);
+    let host = match host.rsplit_once(':') {
+        Some((h, port)) if !h.ends_with(']') && port.bytes().all(|b| b.is_ascii_digit()) => h,
+        _ => host,
+    };
+    let path = path.trim_matches('/');
+    let path = path
+        .strip_suffix(".git")
+        .unwrap_or(path)
+        .trim_end_matches('/');
+    if path.is_empty() {
+        return None;
+    }
+    let path = if fold_case {
+        path.to_ascii_lowercase()
+    } else {
+        path.to_string()
+    };
+    Some(format!("{}/{path}", host.to_ascii_lowercase()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -718,5 +789,44 @@ mod tests {
             assert!(!is_valid_name(bad), "{bad}");
         }
         assert_eq!(run_path("o", "p", 4), "/api/v1/orgs/o/projects/p/runs/4");
+    }
+
+    #[test]
+    fn repo_keys() {
+        for url in [
+            "https://github.com/acme/app",
+            "https://github.com/acme/app.git",
+            "https://GitHub.com/Acme/App/",
+            "http://user:pw@github.com:443/acme/app",
+            "git@github.com:acme/app.git",
+            "github.com:acme/app",
+            "ssh://git@github.com:22/acme/app.git",
+            "git+ssh://git@github.com/acme/app",
+        ] {
+            assert_eq!(
+                repo_key(url).as_deref(),
+                Some("github.com/acme/app"),
+                "{url}"
+            );
+        }
+        assert_eq!(
+            repo_key("https://forge.test/group/sub/app.git").as_deref(),
+            Some("forge.test/group/sub/app")
+        );
+        assert_eq!(
+            repo_key("file:///tmp/Repo").as_deref(),
+            Some("/tmp/Repo"),
+            "file paths keep their case"
+        );
+        for bad in [
+            "",
+            "app",
+            "/tmp/repo",
+            "./x:y",
+            "https://github.com",
+            "://x/y",
+        ] {
+            assert_eq!(repo_key(bad), None, "{bad}");
+        }
     }
 }

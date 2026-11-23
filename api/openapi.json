@@ -6,6 +6,66 @@
     "version": "v1"
   },
   "paths": {
+    "/api/v1/orgs/{org}/projects": {
+      "get": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "List an org's projects, sorted by name.",
+        "operationId": "list_projects",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Org name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "repo",
+            "in": "query",
+            "description": "Only the project for this repository, whatever URL names it:\n`git@github.com:acme/app.git` finds the project for\n`https://github.com/acme/app`. Host and path are compared without\ncase, scheme, user, port or `.git`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`repo` is not a repository URL",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such org",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{org}/projects/{project}/runs": {
       "get": {
         "tags": [
@@ -28,6 +88,24 @@
             "in": "path",
             "description": "Project name",
             "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ref",
+            "in": "query",
+            "description": "Only runs for this branch (`main`) or full ref (`refs/tags/v1.0`).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sha",
+            "in": "query",
+            "description": "Only runs of this commit (the full SHA).",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -853,6 +931,24 @@
             "name": "project",
             "in": "query",
             "description": "Only this project's runs.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "ref",
+            "in": "query",
+            "description": "Only runs for this branch (`main`) or full ref (`refs/tags/v1.0`).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sha",
+            "in": "query",
+            "description": "Only runs of this commit (the full SHA).",
             "required": false,
             "schema": {
               "type": "string"
@@ -1721,6 +1817,45 @@
           "type": {
             "type": "string",
             "description": "Problem type URI; `about:blank` means the HTTP status says it all."
+          }
+        }
+      },
+      "Project": {
+        "type": "object",
+        "description": "A project: one repository's pipeline, created on the first run for its\nrepository URL.",
+        "required": [
+          "name",
+          "repo_url",
+          "default_branch"
+        ],
+        "properties": {
+          "default_branch": {
+            "type": "string",
+            "description": "The repository's default branch."
+          },
+          "name": {
+            "type": "string",
+            "description": "Project name, unique in its org."
+          },
+          "repo_url": {
+            "type": "string",
+            "description": "Repository URL the project builds."
+          }
+        }
+      },
+      "ProjectList": {
+        "type": "object",
+        "description": "`GET /api/v1/orgs/{org}/projects`: an org's projects, sorted by name.",
+        "required": [
+          "projects"
+        ],
+        "properties": {
+          "projects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Project"
+            },
+            "description": "Projects, sorted by name."
           }
         }
       },

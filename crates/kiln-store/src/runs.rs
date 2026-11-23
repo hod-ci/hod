@@ -22,6 +22,17 @@ pub struct Project {
     pub default_branch: String,
 }
 
+/// Which runs [`Store::list_runs`] returns; `None` matches any.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RunFilter<'a> {
+    /// Only this project's runs, by name.
+    pub project: Option<&'a str>,
+    /// Only runs for this full git ref (`refs/heads/main`).
+    pub git_ref: Option<&'a str>,
+    /// Only runs of this commit.
+    pub sha: Option<&'a str>,
+}
+
 /// A job to create with a run.
 #[derive(Debug, Clone)]
 pub struct NewJob {
@@ -247,7 +258,11 @@ impl Store {
 
     /// A run and its jobs (sorted by name), if it exists in `org`.
     pub async fn get_run(&self, org: OrgId, id: Uuid) -> Result<Option<(Run, Vec<Job>)>> {
-        let Some(run) = self.list(org, None, Some(id), None, 1).await?.pop() else {
+        let Some(run) = self
+            .list(org, &RunFilter::default(), Some(id), None, 1)
+            .await?
+            .pop()
+        else {
             return Ok(None);
         };
         let mut conn = self.pool.acquire().await?;
@@ -334,22 +349,34 @@ impl Store {
         .await?)
     }
 
-    /// Up to `limit` runs, newest first, optionally of one project, older
-    /// than `before` when it is given.
+    /// An org's projects, sorted by name.
+    pub async fn list_projects(&self, org: OrgId) -> Result<Vec<Project>> {
+        Ok(sqlx::query_as!(
+            Project,
+            "SELECT id, name, repo_url, default_branch FROM projects
+             WHERE org_id = $1 ORDER BY name",
+            org.0
+        )
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    /// Up to `limit` runs that match `filter`, newest first, older than
+    /// `before` when it is given.
     pub async fn list_runs(
         &self,
         org: OrgId,
-        project: Option<&str>,
+        filter: &RunFilter<'_>,
         before: Option<Uuid>,
         limit: i64,
     ) -> Result<Vec<Run>> {
-        self.list(org, project, None, before, limit).await
+        self.list(org, filter, None, before, limit).await
     }
 
     async fn list(
         &self,
         org: OrgId,
-        project: Option<&str>,
+        filter: &RunFilter<'_>,
         id: Option<Uuid>,
         before: Option<Uuid>,
         limit: i64,
@@ -363,13 +390,17 @@ impl Store {
                  AND ($2::text IS NULL OR p.name = $2)
                  AND ($3::uuid IS NULL OR r.id = $3)
                  AND ($4::uuid IS NULL OR r.id < $4)
+                 AND ($6::text IS NULL OR r.ref = $6)
+                 AND ($7::text IS NULL OR r.sha = $7)
                ORDER BY r.id DESC
                LIMIT $5"#,
             org.0,
-            project,
+            filter.project,
             id,
             before,
-            limit
+            limit,
+            filter.git_ref,
+            filter.sha
         )
         .fetch_all(&self.pool)
         .await?;

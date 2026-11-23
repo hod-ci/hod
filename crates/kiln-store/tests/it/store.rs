@@ -2,8 +2,8 @@
 //! Postgres is available.
 
 use kiln_api::{JobStatus, ReasonCode, RunResult, RunStatus};
-use kiln_store::Ending;
 use kiln_store::testing::{database, database_migrated_to};
+use kiln_store::{Ending, RunFilter};
 
 #[tokio::test]
 async fn migrations_are_idempotent() {
@@ -122,6 +122,14 @@ async fn projects_are_found_by_repo_url() {
         .unwrap();
     assert_ne!(a.id, b.id);
     assert_eq!(b.name, "app-2");
+    let names: Vec<_> = store
+        .list_projects(org)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|p| p.name)
+        .collect();
+    assert_eq!(names, ["app", "app-2"]);
 }
 
 #[tokio::test]
@@ -137,8 +145,13 @@ async fn runs_are_numbered_listed_and_org_scoped() {
         .unwrap();
     let mut ids = Vec::new();
     for i in 1..=3 {
+        let mut run = new_run(p.id, &["b", "a"]);
+        if i == 2 {
+            run.git_ref = "refs/heads/feat".into();
+            run.sha = "b".repeat(40);
+        }
         let mut tx = store.begin(org).await.unwrap();
-        let (id, number) = tx.create_run(new_run(p.id, &["b", "a"])).await.unwrap();
+        let (id, number) = tx.create_run(run).await.unwrap();
         tx.commit().await.unwrap();
         assert_eq!(number, i);
         ids.push(id);
@@ -183,16 +196,55 @@ async fn runs_are_numbered_listed_and_org_scoped() {
     assert!(store.project_exists(org, "app").await.unwrap());
     assert!(!store.project_exists(other, "app").await.unwrap());
 
-    let page = store.list_runs(org, None, None, 2).await.unwrap();
+    let all = RunFilter::default();
+    let app = RunFilter {
+        project: Some("app"),
+        ..all
+    };
+    let page = store.list_runs(org, &all, None, 2).await.unwrap();
     assert_eq!(page.iter().map(|r| r.number).collect::<Vec<_>>(), [3, 2]);
     let next = store
-        .list_runs(org, Some("app"), Some(page[1].id), 2)
+        .list_runs(org, &app, Some(page[1].id), 2)
         .await
         .unwrap();
     assert_eq!(next.iter().map(|r| r.number).collect::<Vec<_>>(), [1]);
+    let numbers = |runs: Vec<kiln_store::Run>| runs.iter().map(|r| r.number).collect::<Vec<_>>();
+    let main = RunFilter {
+        git_ref: Some("refs/heads/main"),
+        ..app
+    };
+    assert_eq!(
+        numbers(store.list_runs(org, &main, None, 10).await.unwrap()),
+        [3, 1]
+    );
+    let b = "b".repeat(40);
+    let feat_b = RunFilter {
+        git_ref: Some("refs/heads/feat"),
+        sha: Some(&b),
+        ..app
+    };
+    assert_eq!(
+        numbers(store.list_runs(org, &feat_b, None, 10).await.unwrap()),
+        [2]
+    );
+    let main_b = RunFilter {
+        sha: Some(&b),
+        ..main
+    };
     assert!(
         store
-            .list_runs(org, Some("nope"), None, 10)
+            .list_runs(org, &main_b, None, 10)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let nope = RunFilter {
+        project: Some("nope"),
+        ..all
+    };
+    assert!(
+        store
+            .list_runs(org, &nope, None, 10)
             .await
             .unwrap()
             .is_empty()
@@ -202,7 +254,7 @@ async fn runs_are_numbered_listed_and_org_scoped() {
     assert!(store.get_run(other, ids[0]).await.unwrap().is_none());
     assert!(
         store
-            .list_runs(other, None, None, 10)
+            .list_runs(other, &RunFilter::default(), None, 10)
             .await
             .unwrap()
             .is_empty()

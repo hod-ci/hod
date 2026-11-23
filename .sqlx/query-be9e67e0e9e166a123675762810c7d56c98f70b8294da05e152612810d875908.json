@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT r.id, p.name AS project, p.repo_url, r.number, r.status, r.result,\n                      r.attempt, r.trigger,\n                      r.sha, r.ref, r.created_at, r.started_at, r.finished_at, r.cancelled_at\n               FROM runs r JOIN projects p ON p.org_id = r.org_id AND p.id = r.project_id\n               WHERE r.org_id = $1\n                 AND ($2::text IS NULL OR p.name = $2)\n                 AND ($3::uuid IS NULL OR r.id = $3)\n                 AND ($4::uuid IS NULL OR r.id < $4)\n               ORDER BY r.id DESC\n               LIMIT $5",
+  "query": "SELECT r.id, p.name AS project, p.repo_url, r.number, r.status, r.result,\n                      r.attempt, r.trigger,\n                      r.sha, r.ref, r.created_at, r.started_at, r.finished_at, r.cancelled_at\n               FROM runs r JOIN projects p ON p.org_id = r.org_id AND p.id = r.project_id\n               WHERE r.org_id = $1\n                 AND ($2::text IS NULL OR p.name = $2)\n                 AND ($3::uuid IS NULL OR r.id = $3)\n                 AND ($4::uuid IS NULL OR r.id < $4)\n                 AND ($6::text IS NULL OR r.ref = $6)\n                 AND ($7::text IS NULL OR r.sha = $7)\n               ORDER BY r.id DESC\n               LIMIT $5",
   "describe": {
     "columns": [
       {
@@ -164,7 +164,9 @@
         "Text",
         "Uuid",
         "Uuid",
-        "Int8"
+        "Int8",
+        "Text",
+        "Text"
       ]
     },
     "nullable": [
@@ -184,5 +186,5 @@
       true
     ]
   },
-  "hash": "f63c2ac2d8a4e6c7fa6733f34f6567f8e45021ab491bc3186fe6345663d44e40"
+  "hash": "be9e67e0e9e166a123675762810c7d56c98f70b8294da05e152612810d875908"
 }

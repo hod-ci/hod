@@ -15,12 +15,13 @@ use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
 use kiln_api::{
     CreateRunnerToken, Delivery, DeliveryList, DeliveryStatus, Job, JobAttempt, JobStatus,
-    LOG_COMPLETE, LOG_NEXT_OFFSET, PROBLEM_JSON, Problem, RerunJobs, RerunRequest, Run, RunPage,
-    RunnerList, RunnerSummary, RunnerToken, RunnerTokenList, ServerInfo, TriggerRun,
+    LOG_COMPLETE, LOG_NEXT_OFFSET, PROBLEM_JSON, Problem, Project, ProjectList, RerunJobs,
+    RerunRequest, Run, RunPage, RunnerList, RunnerSummary, RunnerToken, RunnerTokenList,
+    ServerInfo, TriggerRun,
 };
 use kiln_forge::{Hook, WebhookError};
 use kiln_store::NewDelivery;
-use kiln_store::OrgId;
+use kiln_store::{OrgId, RunFilter};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use utoipa::openapi::security::{Http, HttpAuthScheme, SecurityScheme};
@@ -67,6 +68,7 @@ fn routes() -> OpenApiRouter<Arc<App>> {
     let v1 = OpenApiRouter::new()
         .routes(routes!(server_info))
         .routes(routes!(trigger_run, list_runs))
+        .routes(routes!(list_projects))
         .routes(routes!(list_project_runs))
         .routes(routes!(get_run))
         .routes(routes!(cancel_run))
@@ -343,10 +345,27 @@ async fn trigger_run(
 struct ListQuery {
     /// Only this project's runs.
     project: Option<String>,
+    /// Only runs for this branch (`main`) or full ref (`refs/tags/v1.0`).
+    #[serde(rename = "ref")]
+    #[param(rename = "ref")]
+    git_ref: Option<String>,
+    /// Only runs of this commit (the full SHA).
+    sha: Option<String>,
     /// Most runs to return: 50 by default, at most 500.
     limit: Option<u32>,
     /// `next_cursor` from the previous page.
     cursor: Option<String>,
+}
+
+/// The full ref a `ref` query parameter names: a bare branch name gets
+/// `refs/heads/`. Empty means any.
+fn full_ref(r: Option<&str>) -> Option<String> {
+    let r = r.filter(|r| !r.is_empty())?;
+    Some(if r.starts_with("refs/") {
+        r.to_string()
+    } else {
+        format!("refs/heads/{r}")
+    })
 }
 
 /// Paging through one project's runs.
@@ -354,6 +373,12 @@ struct ListQuery {
 #[serde(deny_unknown_fields)]
 #[into_params(parameter_in = Query)]
 struct PageQuery {
+    /// Only runs for this branch (`main`) or full ref (`refs/tags/v1.0`).
+    #[serde(rename = "ref")]
+    #[param(rename = "ref")]
+    git_ref: Option<String>,
+    /// Only runs of this commit (the full SHA).
+    sha: Option<String>,
     /// Most runs to return: 50 by default, at most 500.
     limit: Option<u32>,
     /// `next_cursor` from the previous page.
@@ -379,8 +404,13 @@ async fn list_runs(
     ApiQuery(q): ApiQuery<ListQuery>,
 ) -> Result<Json<RunPage>, ApiError> {
     let org_id = org_id(&app, &org).await?;
-    let project = q.project.as_deref().filter(|p| !p.is_empty());
-    page(&app, &org, org_id, project, q.limit, q.cursor.as_deref()).await
+    let git_ref = full_ref(q.git_ref.as_deref());
+    let filter = RunFilter {
+        project: q.project.as_deref().filter(|p| !p.is_empty()),
+        git_ref: git_ref.as_deref(),
+        sha: q.sha.as_deref().filter(|s| !s.is_empty()),
+    };
+    page(&app, &org, org_id, &filter, q.limit, q.cursor.as_deref()).await
 }
 
 /// List a project's runs, newest first, without their jobs.
@@ -409,15 +439,66 @@ async fn list_project_runs(
     if !app.store.project_exists(org_id, &project).await? {
         return Err(ApiError::not_found(format!("no project {project:?}")));
     }
-    page(
-        &app,
-        &org,
-        org_id,
-        Some(&project),
-        q.limit,
-        q.cursor.as_deref(),
+    let git_ref = full_ref(q.git_ref.as_deref());
+    let filter = RunFilter {
+        project: Some(&project),
+        git_ref: git_ref.as_deref(),
+        sha: q.sha.as_deref().filter(|s| !s.is_empty()),
+    };
+    page(&app, &org, org_id, &filter, q.limit, q.cursor.as_deref()).await
+}
+
+/// Filtering an org's projects.
+#[derive(Debug, Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+struct ProjectQuery {
+    /// Only the project for this repository, whatever URL names it:
+    /// `git@github.com:acme/app.git` finds the project for
+    /// `https://github.com/acme/app`. Host and path are compared without
+    /// case, scheme, user, port or `.git`.
+    repo: Option<String>,
+}
+
+/// List an org's projects, sorted by name.
+#[utoipa::path(
+    get,
+    path = "/orgs/{org}/projects",
+    tag = "projects",
+    params(("org" = String, Path, description = "Org name"), ProjectQuery),
+    responses(
+        (status = OK, body = ProjectList),
+        (status = BAD_REQUEST, body = Problem, content_type = "application/problem+json", description = "`repo` is not a repository URL"),
+        (status = NOT_FOUND, body = Problem, content_type = "application/problem+json", description = "No such org"),
     )
-    .await
+)]
+async fn list_projects(
+    State(app): State<Arc<App>>,
+    _: Admin,
+    ApiPath(org): ApiPath<String>,
+    ApiQuery(q): ApiQuery<ProjectQuery>,
+) -> Result<Json<ProjectList>, ApiError> {
+    let org_id = org_id(&app, &org).await?;
+    let want = match q.repo.as_deref().filter(|r| !r.is_empty()) {
+        None => None,
+        Some(r) => Some(
+            kiln_api::repo_key(r)
+                .ok_or_else(|| ApiError::bad_request(format!("{r:?} is not a repository URL")))?,
+        ),
+    };
+    let projects = app
+        .store
+        .list_projects(org_id)
+        .await?
+        .into_iter()
+        .filter(|p| want.is_none() || kiln_api::repo_key(&p.repo_url) == want)
+        .map(|p| Project {
+            name: p.name,
+            repo_url: p.repo_url,
+            default_branch: p.default_branch,
+        })
+        .collect();
+    Ok(Json(ProjectList { projects }))
 }
 
 /// Get a run and its jobs.
@@ -1228,7 +1309,7 @@ async fn page(
     app: &App,
     org: &str,
     org_id: OrgId,
-    project: Option<&str>,
+    filter: &RunFilter<'_>,
     limit: Option<u32>,
     cursor: Option<&str>,
 ) -> Result<Json<RunPage>, ApiError> {
@@ -1243,7 +1324,7 @@ async fn page(
     };
     let mut runs = app
         .store
-        .list_runs(org_id, project, before, i64::from(limit) + 1)
+        .list_runs(org_id, filter, before, i64::from(limit) + 1)
         .await?;
     let more = runs.len() > limit as usize;
     runs.truncate(limit as usize);

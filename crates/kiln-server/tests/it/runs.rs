@@ -2,7 +2,9 @@
 //! reading, listing and cancelling them, logs, and problem-details errors.
 //! Skipped when no Postgres is available.
 
-use kiln_api::{JobStatus, Problem, ReasonCode, Run, RunPage, RunResult, RunStatus, ServerInfo};
+use kiln_api::{
+    JobStatus, Problem, ProjectList, ReasonCode, Run, RunPage, RunResult, RunStatus, ServerInfo,
+};
 use kiln_server::testing::{GitRepo, TEST_TOKEN, TestServer};
 use reqwest::{Method, RequestBuilder, StatusCode};
 use serde_json::json;
@@ -317,6 +319,67 @@ async fn lists_page_newest_first() {
             .unwrap();
         problem(r, StatusCode::BAD_REQUEST).await;
     }
+}
+
+#[tokio::test]
+async fn projects_and_runs_are_found_from_a_checkout() {
+    let Some(s) = TestServer::start().await else {
+        return;
+    };
+    let api = Api::new(&s);
+    let repo = GitRepo::new("lookup", &[(".kiln/pipeline.yaml", PIPELINE)]);
+    let first: Run = api.trigger(&repo, "").await.json().await.unwrap();
+    let sha = first.sha.clone();
+    api.trigger(&repo, "feat").await;
+    let tag: Run = api
+        .trigger(&repo, "refs/tags/v1")
+        .await
+        .json()
+        .await
+        .unwrap();
+
+    // The project for a repository, by whatever URL names it.
+    let url = format!("{}.git/", repo.url());
+    let found: ProjectList = api
+        .get(&format!("/api/v1/orgs/acme/projects?repo={url}"))
+        .await;
+    let names: Vec<_> = found.projects.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, [first.project.as_str()]);
+    assert_eq!(found.projects[0].repo_url, repo.url());
+    let none: ProjectList = api
+        .get("/api/v1/orgs/acme/projects?repo=git@x.test:a/b.git")
+        .await;
+    assert!(none.projects.is_empty());
+    let all: ProjectList = api.get("/api/v1/orgs/acme/projects").await;
+    assert_eq!(all.projects.len(), 1);
+    let r = api
+        .req(Method::GET, "/api/v1/orgs/acme/projects?repo=nope")
+        .send()
+        .await
+        .unwrap();
+    problem(r, StatusCode::BAD_REQUEST).await;
+
+    // Runs by branch, full ref and commit.
+    let numbers = |p: &RunPage| p.runs.iter().map(|r| r.number).collect::<Vec<_>>();
+    let project = &first.project;
+    let feat: RunPage = api
+        .get(&format!(
+            "/api/v1/orgs/acme/projects/{project}/runs?ref=feat"
+        ))
+        .await;
+    assert_eq!(numbers(&feat), [2]);
+    let tagged: RunPage = api.get("/api/v1/orgs/acme/runs?ref=refs/tags/v1").await;
+    assert_eq!(numbers(&tagged), [tag.number]);
+    let trunk: RunPage = api
+        .get(&format!(
+            "/api/v1/orgs/acme/runs?project={project}&ref=trunk&sha={sha}"
+        ))
+        .await;
+    assert_eq!(numbers(&trunk), [1]);
+    let other: RunPage = api
+        .get(&format!("/api/v1/orgs/acme/runs?sha={}", "0".repeat(40)))
+        .await;
+    assert!(other.runs.is_empty());
 }
 
 #[tokio::test]

@@ -55,8 +55,9 @@ Lists are paginated from the start, because adding pagination later breaks clien
 |---|---|
 | `GET /server` | `{version, org}`: the server's version and default org |
 | `POST /orgs/{org}/runs` | Trigger a manual run: `{repo_url, sha, ref?}` → 201 with the run and its jobs. The project is created on the first trigger for a repository URL |
-| `GET /orgs/{org}/runs?project=&limit=&cursor=` | The org's runs, newest first, without jobs |
-| `GET /orgs/{org}/projects/{project}/runs?limit=&cursor=` | One project's runs |
+| `GET /orgs/{org}/projects?repo=` | The org's projects, by name. `repo` finds the project for a repository whatever URL names it (`git@github.com:acme/app.git` matches `https://github.com/acme/app`): host and path are compared without case, scheme, user, port or `.git` (`kiln_api::repo_key`). This is how the CLI finds the project of a checkout |
+| `GET /orgs/{org}/runs?project=&ref=&sha=&limit=&cursor=` | The org's runs, newest first, without jobs. `ref` is a branch name or a full ref; `sha` a full commit SHA |
+| `GET /orgs/{org}/projects/{project}/runs?ref=&sha=&limit=&cursor=` | One project's runs |
 | `GET /orgs/{org}/projects/{project}/runs/{number}` | A run with its jobs. A queued job that no online runner can take says so in its `reason` |
 | `POST /orgs/{org}/projects/{project}/runs/{number}/cancel` | Cancel. Idempotent; returns the run, `canceling` until its runners have stopped its jobs |
 | `POST /orgs/{org}/projects/{project}/runs/{number}/rerun` | Rerun an ended run as its next `attempt`: `{"jobs": "failed"}` (the default; an empty body works too) reruns the jobs that ended with `failure`, `error`, `cancelled` or `timed_out` and every job that needs them, keeping the others' results and outputs; `{"jobs": "all"}` reruns every job. Returns the run; 409 while it is still going, 422 when nothing failed |

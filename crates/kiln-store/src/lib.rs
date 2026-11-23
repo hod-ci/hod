@@ -24,7 +24,7 @@ pub use forges::{ClaimedDelivery, Delivery, DeliveryStatus, NewDelivery, NewStat
 pub use runners::{
     AssertionId, JobToken, NewRunner, RegistrationToken, Runner, RunnerInfo, RunnerKey, RunnerRow,
 };
-pub use runs::{Ending, Job, LockedRun, NewJob, NewRun, Project, Run, RunTx};
+pub use runs::{Ending, Job, LockedRun, NewJob, NewRun, Project, Run, RunFilter, RunTx};
 
 /// The schema's migrations, applied by [`Store::migrate`].
 pub static MIGRATOR: Migrator = sqlx::migrate!();
