@@ -22,7 +22,8 @@ use crate::Result;
 #[derive(Subcommand)]
 pub(crate) enum GithubCmd {
     /// Register a GitHub App for a Kiln server (GitHub's manifest flow) and
-    /// write its credentials for the server's config
+    /// write its credentials for the server's config. --server is the
+    /// server's public URL, which GitHub sends webhooks to
     Setup(SetupArgs),
 }
 
@@ -30,11 +31,12 @@ pub(crate) enum GithubCmd {
 #[derive(Args)]
 pub(crate) struct SetupArgs {
     /// The Kiln server's public URL, which GitHub sends webhooks to
-    /// (KILN_PUBLIC_URL)
-    #[arg(long, env = "KILN_SERVER")]
+    /// (KILN_PUBLIC_URL): the global `--server`.
+    #[arg(skip)]
     server: String,
-    /// The server's org: webhooks go to <server>/api/v1/orgs/<org>/webhooks/github
-    #[arg(long, env = "KILN_ORG", default_value = "default")]
+    /// The server's org, the global `--org` or `default`: webhooks go to
+    /// <server>/api/v1/orgs/<org>/webhooks/github.
+    #[arg(skip)]
     org: String,
     /// Register the App under this GitHub organization [default: your
     /// personal account]
@@ -63,9 +65,14 @@ pub(crate) struct SetupArgs {
 }
 
 /// Runs `kiln github`.
-pub(crate) fn run(cmd: GithubCmd) -> Result<std::process::ExitCode> {
+pub(crate) fn run(
+    cmd: GithubCmd,
+    server: &crate::client::ServerArgs,
+) -> Result<std::process::ExitCode> {
     match cmd {
-        GithubCmd::Setup(args) => {
+        GithubCmd::Setup(mut args) => {
+            args.server = server.url()?;
+            args.org = server.org.clone().unwrap_or_else(|| "default".into());
             let no_browser = args.no_browser;
             setup(&args, |url| {
                 eprintln!("Open {url} to create the GitHub App.");

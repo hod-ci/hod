@@ -22,8 +22,8 @@ How `kiln runner` and `kiln-server` talk: registration, getting work, leases, ev
 
 Background: [ADR-0013](../adr/0013-runner-identity-and-job-tokens.md).
 
-- An admin creates a **registration token** (`kreg_…`) for a pool, reusable or one-time, with an optional expiry: `POST /api/v1/runner-tokens`, or `kiln runner-tokens create`. Pools and tokens belong to one org ([ADR-0011](../adr/0011-multi-org.md)). Until pools are declared in the org config repo ([ADR-0003](../adr/0003-explicit-environments-and-runner-pools.md)), a token names its pool freely; the server's `KILN_RUNNER_TOKEN`, if set, is a bootstrap token for the pool `default`.
-- **A runner's identity is an Ed25519 key pair.** On first start, `kiln runner --server URL` (with the token in `KILN_RUNNER_TOKEN`) generates a key and calls `RegisterRunner` with:
+- An admin creates a **registration token** (`kreg_…`) for a pool, reusable or one-time, with an optional expiry: `POST /api/v1/runner-tokens`, or `kiln runner tokens create`. Pools and tokens belong to one org ([ADR-0011](../adr/0011-multi-org.md)). Until pools are declared in the org config repo ([ADR-0003](../adr/0003-explicit-environments-and-runner-pools.md)), a token names its pool freely; the server's `KILN_RUNNER_TOKEN`, if set, is a bootstrap token for the pool `default`.
+- **A runner's identity is an Ed25519 key pair.** On first start, `kiln runner start --server URL` (with the token in `KILN_RUNNER_TOKEN`) generates a key and calls `RegisterRunner` with:
   - the registration token and the public key (32 bytes);
   - its name, labels, OS and architecture;
   - its version and **capabilities**, the features it supports: today `docker` (the Docker executor) and, with `--allow-docker`, `dind` (Docker daemons for `docker: true` jobs, [ADR-0012](../adr/0012-docker-in-jobs.md)); later `host`, `outputs-v1` and so on;
@@ -33,7 +33,7 @@ Background: [ADR-0013](../adr/0013-runner-identity-and-job-tokens.md).
 - **Access tokens** (`kacc_…`) last 1 h. Before one expires (at two thirds of its life), the runner calls `GetAccessToken` with a JWT ([RFC 7523](https://www.rfc-editor.org/rfc/rfc7523)) signed with its key: `iss` and `sub` are the runner ID, `aud` the server's public URL, `exp` at most 5 minutes away, and a `jti` the server remembers until then, so an assertion can't be replayed. A runner registers again only when the server refuses its key: it was deregistered (`DELETE /api/v1/runners/{id}`) or marked `gone`.
 - Every RPC except `RegisterRunner` and `GetAccessToken` sends a bearer token. `PushJobEvents`, `CompleteJob`, `LookupCache`, `CommitCache` and `PrepareUpload` also accept the job's **job token** (section 4), so a long job can finish even if the runner's access token lapsed.
 - Tokens are random, carry a prefix (`kreg_`, `kacc_`, `kjob_`, `kpush_`) so secret scanners can recognise them, and are stored only as SHA-256 hashes.
-- **Ephemeral runners** (`kiln runner --ephemeral`) keep their key in memory, take one job and exit; the server marks them `gone` when that job ends, and refuses their key from then on. With a **one-time registration token**, an autoscaler can start a runner with no long-lived secret on the machine (GitHub's just-in-time runners). This is the default for untrusted pull requests and autoscaled pools. Binding a one-time token to one specific job comes with an autoscaler.
+- **Ephemeral runners** (`kiln runner start --ephemeral`) keep their key in memory, take one job and exit; the server marks them `gone` when that job ends, and refuses their key from then on. With a **one-time registration token**, an autoscaler can start a runner with no long-lived secret on the machine (GitHub's just-in-time runners). This is the default for untrusted pull requests and autoscaled pools. Binding a one-time token to one specific job comes with an autoscaler.
 - **Capabilities, not version checks.** The server assigns a job only to a runner whose capabilities cover what the job needs. A job with `docker: true` needs `dind`; while no online runner offers it, the queued job's reason says so. Old runners keep running the jobs they can. The server can still refuse a runner outright: `RegisterRunner` fails, or `Sync` answers `stop`.
 
 ## 3. Getting work: `Sync`
@@ -109,7 +109,7 @@ Later: secrets (sent encrypted to the runner's key pair), and the job payload si
   - goes back to the queue for free if the attempt never started (it never reached `running`), up to 10 times per run attempt, after which it ends as `error` / `runner_error`, so a broken runner can't loop forever;
   - goes back to the queue if it had started, the job allows it (the default for ordinary jobs) and fewer than `max_attempts` (3) of its attempts have started in this run attempt; otherwise it ends as `error` / `runner_lost`. Jobs in a deploy or concurrency group ([scheduling.md](scheduling.md)) will never be retried automatically once started, unless the pipeline opts in;
   - ends `cancelled` if it was `canceling`.
-- These are the only automatic retries ([Buildkite's automatic retry rules, GitLab's `retry: when`, Argo's `OnError`](../research/prior-art.md)): a job that fails, or that the runner reports as an error, is not retried. People rerun failed jobs through the API (`kiln rerun`; server-state.md, section 4).
+- These are the only automatic retries ([Buildkite's automatic retry rules, GitLab's `retry: when`, Argo's `OnError`](../research/prior-art.md)): a job that fails, or that the runner reports as an error, is not retried. People rerun failed jobs through the API (`kiln runs rerun`; server-state.md, section 4).
 - The watcher also marks runners not seen for 10 minutes `gone`, and ends jobs no runner took within 24 hours as `error` / `no_runner`.
 
 **Stale leases.**

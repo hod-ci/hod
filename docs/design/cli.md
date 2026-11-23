@@ -50,7 +50,7 @@ Sources: [dev.to: Go CLI frameworks in 2026](https://dev.to/dmaxdev/go-cli-frame
 
 The conventions in section 2, without any full-screen UI. No server changes except, possibly, a query for a project by repository URL.
 
-- [ ] **Command tree** (decided 2026-11-23). Local verbs stay at the top, server commands become noun then verb, and help shows three sections. `[RUN]` is optional: in a checkout it means the newest run on this branch, and on a terminal with nothing to infer it opens a picker.
+- [x] **Command tree** (decided 2026-11-23). Local verbs stay at the top, server commands become noun then verb, and help shows three sections. `[RUN]` is optional: in a checkout it means the newest run on this branch, and on a terminal with nothing to infer it opens a picker.
 
   ```
   kiln
@@ -82,7 +82,7 @@ The conventions in section 2, without any full-screen UI. No server changes exce
   ```
 
   Only `logs`, `watch` and `view` get top-level aliases, since they're typed many times a day; `rerun` and `cancel` live under `runs`. `kiln runner` becomes `kiln runner start`, so the Compose file, the docs and deploy scripts change with it. Nothing is released yet, so the old names go without deprecation aliases.
-- [ ] **Global server flags.** `--server`, `--org`, `--ca-cert` and `--insecure-http` become global (`global = true`) instead of copied onto each command. "(needs KILN_TOKEN)" drops out of each command's help.
+- [x] **Global server flags.** `--server`, `--org`, `--ca-cert` and `--insecure-http` become global (`global = true`) instead of copied onto each command. "(needs KILN_TOKEN)" drops out of each command's help.
 - [ ] **`kiln login` / `kiln logout`.** `login <url>` checks the token against the server and saves the server and token in `~/.config/kiln/hosts.yaml` (mode 0600, one entry per server, as gh's `hosts.yml`; decided 2026-11-23, no OS keyring). The flags and `KILN_SERVER` / `KILN_TOKEN` still win, so CI doesn't change. A browser login waits for the server to support OAuth; until then you paste a token.
 - [ ] **Git as context.** Inside a checkout, the `origin` remote picks the project, and the branch and HEAD fill the rest. `trigger` needs no flags; `runs` shows this project's runs (`--all` for the whole org); `logs`, `view`, `rerun` and `cancel` with no run use the newest run on this branch.
 - [ ] **`kiln view [RUN]`:** a run's jobs, their states and durations, and, for a failed job, its failing step and the command that shows its log.
@@ -91,7 +91,7 @@ The conventions in section 2, without any full-screen UI. No server changes exce
 - [ ] **`-o, --output <table|json|yaml>`** (decided 2026-11-23, in kubectl's style) on every command that reads data: `runs list`, `runs view`, `runs trigger`, `runner tokens list`, `webhooks deliveries`. `table` is the default. YAML is emitted with `yaml-rust2`, which the workspace already has, from the same `serde_json::Value` as JSON, so no new dependency. More formats (`name`, `wide`, a jq filter) can come later behind the same flag.
 - [ ] **Shell completion** with `clap_complete`'s `CompleteEnv`: commands and flags, plus projects, run numbers and job names fetched from the server.
 - [ ] **Help and docs.** An Examples section in each command's help, help styled with the Ember accent, man pages (`clap_mangen`), and a generated Markdown command reference under `docs/`.
-- [ ] **Fix:** `kiln trigger --help` shows two defaults for `--ref`.
+- [x] **Fix:** `kiln trigger --help` shows two defaults for `--ref`.
 
 **Done when:** in a checkout of a repository the server builds, `git push && kiln watch` follows the new run with no flags; `kiln runs list -o json | jq` works; completion offers real run numbers; and none of the commands prompts when piped.
 

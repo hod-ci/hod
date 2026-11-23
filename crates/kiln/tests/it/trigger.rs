@@ -8,7 +8,9 @@ use kiln_server::testing::{GitRepo, TEST_TOKEN, TestServer};
 
 fn kiln(server: &str, token: Option<&str>, args: &[&str]) -> Output {
     let mut c = Command::new(env!("CARGO_BIN_EXE_kiln"));
-    c.arg("trigger").args(args).env("KILN_SERVER", server);
+    c.args(["runs", "trigger"])
+        .args(args)
+        .env("KILN_SERVER", server);
     match token {
         Some(t) => c.env("KILN_TOKEN", t),
         None => c.env_remove("KILN_TOKEN"),

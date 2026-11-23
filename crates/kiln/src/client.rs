@@ -1,8 +1,8 @@
 //! Commands that talk to a Kiln server's REST API (docs/design/rest-api.md):
-//! `kiln trigger`, `kiln runs`, `kiln logs`, `kiln cancel`, `kiln rerun`,
-//! `kiln deliveries` and `kiln runner-tokens`. They need the
-//! server's URL (`--server` or `KILN_SERVER`) and the admin token
-//! (`KILN_TOKEN`; never a flag, so it doesn't show up in `ps`).
+//! `kiln runs` (`list`, `logs`, `trigger`, `rerun`, `cancel`), `kiln logs`,
+//! `kiln webhooks deliveries` and `kiln runner tokens`. They need the
+//! server's URL (the global `--server`, or `KILN_SERVER`) and the admin
+//! token (`KILN_TOKEN`; never a flag, so it doesn't show up in `ps`).
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -21,24 +21,89 @@ use time::OffsetDateTime;
 
 use crate::Result;
 
-/// Where the server is, and which org to use.
-#[derive(Args)]
+/// Where the server is, and which org to use: global flags, for every
+/// command that talks to a server.
+#[derive(Args, Clone, Default)]
 pub(crate) struct ServerArgs {
     /// Kiln server URL
-    #[arg(long, env = "KILN_SERVER", default_value = "http://localhost:8080")]
-    server: String,
+    #[arg(
+        long,
+        env = "KILN_SERVER",
+        global = true,
+        value_name = "URL",
+        help_heading = "Server options"
+    )]
+    pub(crate) server: Option<String>,
     /// Org [default: the server's org]
-    #[arg(long, env = "KILN_ORG")]
-    org: Option<String>,
+    #[arg(long, env = "KILN_ORG", global = true, help_heading = "Server options")]
+    pub(crate) org: Option<String>,
     #[command(flatten)]
-    tls: crate::tls::TlsArgs,
+    pub(crate) tls: crate::tls::TlsArgs,
 }
 
-/// `kiln trigger`.
+impl ServerArgs {
+    /// The server's URL, without a trailing slash.
+    pub(crate) fn url(&self) -> Result<String> {
+        match self.server.as_deref().filter(|s| !s.is_empty()) {
+            Some(s) => Ok(s.trim_end_matches('/').to_string()),
+            None => Err("no server: pass --server or set KILN_SERVER".into()),
+        }
+    }
+}
+
+/// `kiln runs`: with no subcommand, `kiln runs list`.
+#[derive(Args)]
+#[command(args_conflicts_with_subcommands = true)]
+pub(crate) struct RunsCmd {
+    #[command(subcommand)]
+    sub: Option<RunsSub>,
+    #[command(flatten)]
+    list: RunsArgs,
+}
+
+#[derive(Subcommand)]
+enum RunsSub {
+    /// List recent runs
+    List(RunsArgs),
+    /// Print a run's job logs; -f follows them until the run ends
+    Logs(LogsArgs),
+    /// Start a run
+    Trigger(TriggerArgs),
+    /// Rerun an ended run's failed jobs, or all of them, as its next attempt
+    Rerun(RerunArgs),
+    /// Cancel a run
+    Cancel(RunArg),
+}
+
+/// Runs `kiln runs`.
+pub(crate) fn runs_cmd(cmd: RunsCmd, server: &ServerArgs) -> Result<ExitCode> {
+    match cmd.sub {
+        None => runs(cmd.list, server),
+        Some(RunsSub::List(args)) => runs(args, server),
+        Some(RunsSub::Logs(args)) => logs(args, server),
+        Some(RunsSub::Trigger(args)) => trigger(args, server),
+        Some(RunsSub::Rerun(args)) => rerun(args, server),
+        Some(RunsSub::Cancel(args)) => cancel(args, server),
+    }
+}
+
+/// `kiln webhooks`.
+#[derive(Subcommand)]
+pub(crate) enum WebhooksCmd {
+    /// List the webhook deliveries the server received, and what each did
+    Deliveries(DeliveriesArgs),
+}
+
+/// Runs `kiln webhooks`.
+pub(crate) fn webhooks(cmd: WebhooksCmd, server: &ServerArgs) -> Result<ExitCode> {
+    match cmd {
+        WebhooksCmd::Deliveries(args) => deliveries(args, server),
+    }
+}
+
+/// `kiln runs trigger`.
 #[derive(Args)]
 pub(crate) struct TriggerArgs {
-    #[command(flatten)]
-    server: ServerArgs,
     /// Repository URL, for example https://github.com/acme/app
     #[arg(long)]
     repo: String,
@@ -47,28 +112,26 @@ pub(crate) struct TriggerArgs {
     sha: String,
     /// Branch or tag the run is for (main, refs/tags/v1.0) [default: the
     /// repository's default branch]
-    #[arg(long = "ref", value_name = "REF", default_value = "")]
-    git_ref: String,
+    #[arg(long = "ref", value_name = "REF")]
+    git_ref: Option<String>,
 }
 
 /// Starts a manual run and prints it.
-pub(crate) fn trigger(args: TriggerArgs) -> Result<ExitCode> {
-    let api = Api::new(&args.server)?;
-    let org = api.org(&args.server)?;
+fn trigger(args: TriggerArgs, server: &ServerArgs) -> Result<ExitCode> {
+    let api = Api::new(server)?;
+    let org = api.org(server)?;
     let run: Run = api.send(api.post(&format!("/orgs/{org}/runs")).json(&TriggerRun {
         repo_url: args.repo,
         sha: args.sha,
-        git_ref: args.git_ref,
+        git_ref: args.git_ref.unwrap_or_default(),
     }))?;
     print!("{}", show_run(&run));
     Ok(ExitCode::SUCCESS)
 }
 
-/// `kiln runs`.
+/// `kiln runs list`.
 #[derive(Args)]
 pub(crate) struct RunsArgs {
-    #[command(flatten)]
-    server: ServerArgs,
     /// Only this project's runs
     #[arg(long)]
     project: Option<String>,
@@ -78,9 +141,9 @@ pub(crate) struct RunsArgs {
 }
 
 /// Lists recent runs.
-pub(crate) fn runs(args: RunsArgs) -> Result<ExitCode> {
-    let api = Api::new(&args.server)?;
-    let org = api.org(&args.server)?;
+fn runs(args: RunsArgs, server: &ServerArgs) -> Result<ExitCode> {
+    let api = Api::new(server)?;
+    let org = api.org(server)?;
     let path = match &args.project {
         Some(p) => format!("/orgs/{org}/projects/{p}/runs?limit={}", args.limit),
         None => format!("/orgs/{org}/runs?limit={}", args.limit),
@@ -93,8 +156,6 @@ pub(crate) fn runs(args: RunsArgs) -> Result<ExitCode> {
 /// A run named on the command line: `<project>#<number>`.
 #[derive(Args)]
 pub(crate) struct RunArg {
-    #[command(flatten)]
-    server: ServerArgs,
     /// The run, as <project>#<number>, for example kiln#12
     #[arg(value_name = "PROJECT#NUMBER", value_parser = parse_run)]
     run: (String, i64),
@@ -113,7 +174,7 @@ fn parse_run(s: &str) -> std::result::Result<(String, i64), String> {
     Ok((project.to_string(), number))
 }
 
-/// `kiln logs`.
+/// `kiln runs logs`.
 #[derive(Args)]
 pub(crate) struct LogsArgs {
     #[command(flatten)]
@@ -130,9 +191,9 @@ pub(crate) struct LogsArgs {
 /// `--follow`, streams each running job's log (Server-Sent Events) until
 /// the run has ended and every log is complete. Exits non-zero when a
 /// followed run didn't succeed.
-pub(crate) fn logs(args: LogsArgs) -> Result<ExitCode> {
-    let api = Api::new(&args.run.server)?;
-    let org = api.org(&args.run.server)?;
+pub(crate) fn logs(args: LogsArgs, server: &ServerArgs) -> Result<ExitCode> {
+    let api = Api::new(server)?;
+    let org = api.org(server)?;
     let (project, number) = &args.run.run;
     let run_path = format!("/orgs/{org}/projects/{project}/runs/{number}");
     let mut follow = Follow::default();
@@ -356,10 +417,10 @@ fn prefix(job: &str, width: usize, text: &str, partial: &mut String) -> String {
     out
 }
 
-/// `kiln cancel`.
-pub(crate) fn cancel(args: RunArg) -> Result<ExitCode> {
-    let api = Api::new(&args.server)?;
-    let org = api.org(&args.server)?;
+/// `kiln runs cancel`.
+fn cancel(args: RunArg, server: &ServerArgs) -> Result<ExitCode> {
+    let api = Api::new(server)?;
+    let org = api.org(server)?;
     let (project, number) = &args.run;
     let run: Run = api.send(api.post(&format!(
         "/orgs/{org}/projects/{project}/runs/{number}/cancel"
@@ -368,7 +429,7 @@ pub(crate) fn cancel(args: RunArg) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// `kiln rerun`.
+/// `kiln runs rerun`.
 #[derive(Args)]
 pub(crate) struct RerunArgs {
     #[command(flatten)]
@@ -380,9 +441,9 @@ pub(crate) struct RerunArgs {
 }
 
 /// Reruns an ended run's failed jobs (or all) and prints the run.
-pub(crate) fn rerun(args: RerunArgs) -> Result<ExitCode> {
-    let api = Api::new(&args.run.server)?;
-    let org = api.org(&args.run.server)?;
+fn rerun(args: RerunArgs, server: &ServerArgs) -> Result<ExitCode> {
+    let api = Api::new(server)?;
+    let org = api.org(server)?;
     let (project, number) = &args.run.run;
     let jobs = if args.all {
         RerunJobs::All
@@ -474,20 +535,18 @@ fn table<const N: usize>(head: [&str; N], rows: &[[String; N]]) -> String {
     out
 }
 
-/// `kiln deliveries`.
+/// `kiln webhooks deliveries`.
 #[derive(Args)]
 pub(crate) struct DeliveriesArgs {
-    #[command(flatten)]
-    server: ServerArgs,
     /// How many deliveries to show, newest first
     #[arg(long, default_value_t = 20)]
     limit: u32,
 }
 
 /// Lists recent webhook deliveries and what they did.
-pub(crate) fn deliveries(args: DeliveriesArgs) -> Result<ExitCode> {
-    let api = Api::new(&args.server)?;
-    let org = api.org(&args.server)?;
+fn deliveries(args: DeliveriesArgs, server: &ServerArgs) -> Result<ExitCode> {
+    let api = Api::new(server)?;
+    let org = api.org(server)?;
     let list: DeliveryList = api.send(api.get(&format!(
         "/orgs/{org}/webhooks/deliveries?limit={}",
         args.limit
@@ -499,7 +558,7 @@ pub(crate) fn deliveries(args: DeliveriesArgs) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// `kiln runner-tokens`.
+/// `kiln runner tokens`.
 #[derive(Args)]
 pub(crate) struct RunnerTokensArgs {
     #[command(subcommand)]
@@ -510,8 +569,6 @@ pub(crate) struct RunnerTokensArgs {
 enum RunnerTokensCmd {
     /// Create a registration token and print its secret, once
     Create {
-        #[command(flatten)]
-        server: ServerArgs,
         /// The pool runners join with it
         #[arg(long, default_value = "default")]
         pool: String,
@@ -523,15 +580,10 @@ enum RunnerTokensCmd {
         expires_in: Option<Duration>,
     },
     /// List registration tokens, without their secrets
-    List {
-        #[command(flatten)]
-        server: ServerArgs,
-    },
+    List,
     /// Delete a registration token; runners that used it keep running
     Revoke {
-        #[command(flatten)]
-        server: ServerArgs,
-        /// The token's ID, from `kiln runner-tokens list`
+        /// The token's ID, from `kiln runner tokens list`
         id: String,
     },
 }
@@ -555,16 +607,15 @@ fn parse_duration(s: &str) -> std::result::Result<Duration, String> {
 }
 
 /// Creates, lists or deletes registration tokens.
-pub(crate) fn runner_tokens(args: RunnerTokensArgs) -> Result<ExitCode> {
+pub(crate) fn runner_tokens(args: RunnerTokensArgs, server: &ServerArgs) -> Result<ExitCode> {
     match args.cmd {
         RunnerTokensCmd::Create {
-            server,
             pool,
             one_time,
             expires_in,
         } => {
-            let api = Api::new(&server)?;
-            let org = api.org(&server)?;
+            let api = Api::new(server)?;
+            let org = api.org(server)?;
             let t: RunnerToken = api.send(api.post(&format!("/orgs/{org}/runner-tokens")).json(
                 &CreateRunnerToken {
                     pool,
@@ -580,15 +631,15 @@ pub(crate) fn runner_tokens(args: RunnerTokensArgs) -> Result<ExitCode> {
             );
             println!("{}", t.token.unwrap_or_default());
         }
-        RunnerTokensCmd::List { server } => {
-            let api = Api::new(&server)?;
-            let org = api.org(&server)?;
+        RunnerTokensCmd::List => {
+            let api = Api::new(server)?;
+            let org = api.org(server)?;
             let list: RunnerTokenList = api.send(api.get(&format!("/orgs/{org}/runner-tokens")))?;
             print!("{}", show_tokens(&list.tokens, OffsetDateTime::now_utc()));
         }
-        RunnerTokensCmd::Revoke { server, id } => {
-            let api = Api::new(&server)?;
-            let org = api.org(&server)?;
+        RunnerTokensCmd::Revoke { id } => {
+            let api = Api::new(server)?;
+            let org = api.org(server)?;
             let resp = api
                 .delete(&format!("/orgs/{org}/runner-tokens/{id}"))
                 .send()
@@ -737,9 +788,9 @@ impl Api {
             .ok()
             .filter(|t| !t.is_empty())
             .ok_or("set KILN_TOKEN to the server's admin token")?;
-        let server = args.server.trim_end_matches('/');
+        let server = args.url()?;
         args.tls
-            .check_url(server)
+            .check_url(&server)
             .map_err(|e| format!("--server {e}"))?;
         let tls = Arc::unwrap_or_clone(args.tls.client_config()?);
         let builder = || {

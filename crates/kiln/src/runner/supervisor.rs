@@ -46,9 +46,12 @@ pub(crate) type Client = RunnerServiceClient<HttpClient>;
 /// `kiln runner`.
 #[derive(Args)]
 pub(crate) struct RunnerArgs {
-    /// Kiln server URL
-    #[arg(long, env = "KILN_SERVER", default_value = "http://localhost:8080")]
-    server: String,
+    /// The server's URL: the global `--server`.
+    #[arg(skip)]
+    pub(crate) server: String,
+    /// The global TLS flags.
+    #[arg(skip)]
+    pub(crate) tls: crate::tls::TlsArgs,
     /// Name shown for this runner [default: the host name]
     #[arg(long)]
     name: Option<String>,
@@ -81,8 +84,6 @@ pub(crate) struct RunnerArgs {
     /// Image for jobs without image: [default: the engine's, debian:12-slim]
     #[arg(long, value_name = "IMAGE")]
     default_image: Option<String>,
-    #[command(flatten)]
-    tls: crate::tls::TlsArgs,
     /// Where the runner keeps its identity (its ID and key) [default:
     /// $XDG_STATE_HOME/kiln/runner]
     #[arg(long, env = "KILN_RUNNER_STATE_DIR", value_name = "DIR")]

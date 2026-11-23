@@ -157,7 +157,7 @@ Steps also get `CI=true`, `KILN=true`, `KILN_JOB`, `KILN_RUN_ID`, `KILN_RUN_ATTE
 kiln run                               # a push to the current branch
 kiln run --event pull_request --base main   # changed files from git diff main...HEAD
 kiln run --event tag --ref v1.2.0      # a tag
-kiln run --event manual                # a manual run, as `kiln trigger` would start on a server
+kiln run --event manual                # a manual run, as `kiln runs trigger` would start on a server
 kiln run --changed docs/a.md,docs/b.md # say which files changed
 kiln run --job build                   # only build and the jobs it needs
 kiln run -j 2                          # at most two jobs at once (default: CPUs, up to 4)

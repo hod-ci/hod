@@ -57,7 +57,7 @@ impl Runner {
         let state = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("runner-{name}-state"));
         let _ = std::fs::remove_dir_all(&state);
         let mut c = Command::new(env!("CARGO_BIN_EXE_kiln"));
-        c.args(["runner", "--server", &s.url, "--name", name])
+        c.args(["runner", "start", "--server", &s.url, "--name", name])
             .arg("--work-dir")
             .arg(&work)
             .arg("--state-dir")

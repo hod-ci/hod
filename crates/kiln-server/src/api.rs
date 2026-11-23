@@ -1083,7 +1083,7 @@ const MAX_TOKEN_SECS: u64 = 366 * 24 * 3600;
 ///
 /// The response is the only place the secret (`token`, starting with
 /// `kreg_`) appears; the server keeps only its hash. Runners register with
-/// it (`KILN_RUNNER_TOKEN=<token> kiln runner`).
+/// it (`KILN_RUNNER_TOKEN=<token> kiln runner start`).
 #[utoipa::path(
     post,
     path = "/orgs/{org}/runner-tokens",

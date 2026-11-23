@@ -64,7 +64,7 @@ A subcommand of the `kiln` binary, not a separate program ([ADR-0007](docs/adr/0
 
 ### kiln CLI
 - `kiln run`: compiles and runs a pipeline locally with the same engine, executor and IR (no server needed); see [docs/design/execution.md](docs/design/execution.md).
-- `kiln logs -f`, `kiln rerun --failed`, `kiln debug <step>`, `kiln migrate <file>`.
+- `kiln logs -f`, `kiln runs rerun`, `kiln debug <step>`, `kiln migrate <file>`.
 - Talks to the server over the same public API as the UI.
 
 ### Web UI

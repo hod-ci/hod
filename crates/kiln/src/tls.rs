@@ -16,11 +16,22 @@ use crate::Result;
 #[derive(clap::Args, Clone, Debug, Default)]
 pub(crate) struct TlsArgs {
     /// A CA certificate (PEM) to trust for the server, besides the system's
-    #[arg(long, env = "KILN_CA_CERT", value_name = "FILE")]
+    #[arg(
+        long,
+        env = "KILN_CA_CERT",
+        value_name = "FILE",
+        global = true,
+        help_heading = "Server options"
+    )]
     pub(crate) ca_cert: Option<PathBuf>,
     /// Allow plain http to a server on another machine. Tokens then cross
     /// the network in the clear: only for networks you trust
-    #[arg(long, env = "KILN_INSECURE_HTTP")]
+    #[arg(
+        long,
+        env = "KILN_INSECURE_HTTP",
+        global = true,
+        help_heading = "Server options"
+    )]
     pub(crate) insecure_http: bool,
 }
 

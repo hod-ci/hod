@@ -90,18 +90,26 @@ impl Runner {
         let state = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("runner-{name}-state"));
         let _ = std::fs::remove_dir_all(&state);
         let mut c = Command::new(env!("CARGO_BIN_EXE_kiln"));
-        c.args(["runner", "--server", url, "--name", name, "--work-dir"])
-            .arg(&work)
-            .arg("--state-dir")
-            .arg(&state)
-            .args(args)
-            .env("KILN_RUNNER_TOKEN", TEST_RUNNER_TOKEN)
-            .env("KILN_GIT_PROTOCOLS", "file")
-            .stdout(Stdio::null())
-            .stderr(match log {
-                Some(p) => Stdio::from(std::fs::File::create(p).unwrap()),
-                None => Stdio::inherit(),
-            });
+        c.args([
+            "runner",
+            "start",
+            "--server",
+            url,
+            "--name",
+            name,
+            "--work-dir",
+        ])
+        .arg(&work)
+        .arg("--state-dir")
+        .arg(&state)
+        .args(args)
+        .env("KILN_RUNNER_TOKEN", TEST_RUNNER_TOKEN)
+        .env("KILN_GIT_PROTOCOLS", "file")
+        .stdout(Stdio::null())
+        .stderr(match log {
+            Some(p) => Stdio::from(std::fs::File::create(p).unwrap()),
+            None => Stdio::inherit(),
+        });
         if std::env::var("KILN_DOCKER_NETWORK").is_err() {
             c.env_remove("KILN_DOCKER_NETWORK");
         }
@@ -290,7 +298,7 @@ async fn kiln_cancel_stops_a_running_job() {
     }
 
     let t = Instant::now();
-    let out = kiln(&s, &["cancel", &name]).await;
+    let out = kiln(&s, &["runs", "cancel", &name]).await;
     assert!(out.status.success(), "{}", text(&out));
     let done = wait_for(&s, &run, Duration::from_secs(20), ended).await;
     assert_eq!(done.result, Some(RunResult::Cancelled));
@@ -357,7 +365,7 @@ async fn kiln_rerun_reruns_only_the_failed_job_and_its_dependents() {
     );
 
     // A run that has ended can be rerun; only flaky and after run again.
-    let out = kiln(&s, &["rerun", &name]).await;
+    let out = kiln(&s, &["runs", "rerun", &name]).await;
     assert!(out.status.success(), "{}", text(&out));
     assert!(text(&out).contains("attempt 2"), "{}", text(&out));
     let second = wait_for(&s, &run, Duration::from_secs(90), ended).await;
@@ -399,7 +407,7 @@ async fn kiln_rerun_reruns_only_the_failed_job_and_its_dependents() {
     assert!(log.text().await.unwrap().contains("made on attempt 1"));
 
     // Nothing failed any more.
-    let out = kiln(&s, &["rerun", &name]).await;
+    let out = kiln(&s, &["runs", "rerun", &name]).await;
     assert!(!out.status.success());
     assert!(text(&out).contains("nothing to rerun"), "{}", text(&out));
 }
@@ -653,6 +661,7 @@ fn ephemeral(s: &TestServer, name: &str, token: &str) -> Child {
     let mut c = Command::new(env!("CARGO_BIN_EXE_kiln"));
     c.args([
         "runner",
+        "start",
         "--ephemeral",
         "--server",
         &s.url,

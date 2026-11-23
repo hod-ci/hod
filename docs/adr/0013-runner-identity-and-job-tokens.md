@@ -44,5 +44,5 @@ Current practice in other CI systems (researched 2026-11-22):
 - Runners need a writable state directory. Containerised runners should mount a volume for it, or run as ephemeral runners.
 - Each runner makes one extra call an hour, and the server keeps a small table of recent `jti`s.
 - `SyncResponse` no longer carries credentials. The field is reserved.
-- Admins manage registration tokens with `kiln runner-tokens`, and remove runners with `DELETE /api/v1/runners/{id}`.
+- Admins manage registration tokens with `kiln runner tokens`, and remove runners with `DELETE /api/v1/runners/{id}`.
 - Not yet: binding a one-time token to one specific job, which needs an autoscaler; signed job payloads; encrypting secrets to the runner's key.

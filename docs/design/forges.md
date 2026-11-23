@@ -20,7 +20,7 @@ A repository connects by adding a webhook in Forgejo (on the repository, or on a
 - the secret above;
 - the push and pull request events.
 
-`dev/forgejo.sh` does this for the dev forge. Projects are created on the first run for a repository URL, as for `kiln trigger`. Creating webhooks from Kiln, per-repository secrets and several forges come with the org config repo.
+`dev/forgejo.sh` does this for the dev forge. Projects are created on the first run for a repository URL, as for `kiln runs trigger`. Creating webhooks from Kiln, per-repository secrets and several forges come with the org config repo.
 
 ## 2. The adapter interface
 
@@ -62,7 +62,7 @@ A webhook is answered at once. Forgejo waits 5 s (`[webhook] DELIVER_TIMEOUT`) a
 2. a run candidate's clone URL must be on the configured forge (400 otherwise), so a webhook can't make the server fetch from anywhere else;
 3. store the delivery: `pending` for a run candidate, or `ignored` with the reason. A delivery ID already stored returns the stored delivery with 200 and starts nothing. A new one returns 202, including Forgejo's "Redeliver", which sends a new ID (section 3). Forgejo shows the answer, reason included, under the webhook's recent deliveries.
 
-A background loop, on one server at a time and oldest first, processes pending deliveries through the same path as `kiln trigger` (`trigger::start`):
+A background loop, on one server at a time and oldest first, processes pending deliveries through the same path as `kiln runs trigger` (`trigger::start`):
 - fetch the pipeline at the commit, with its changed files (section 5);
 - compile, then check `on:`. If it doesn't fire, the delivery is `ignored` with the reason, such as `"docs" matches none of on.push.branches ["main"]`. Triggers are checked before vars are evaluated, since vars may read fields that the events they don't fire for lack;
 - plan the run, marking the delivery `done` in the same transaction.
@@ -75,7 +75,7 @@ A background loop, on one server at a time and oldest first, processes pending d
 | A tag that doesn't point to a commit | `failed` |
 | Fetching fails, including the pipeline file's contents | retried after 1, 4, 16, 60 and 300 s, then `failed` |
 
-`GET /api/v1/orgs/{org}/webhooks/deliveries` and `kiln deliveries` list them. Ended deliveries are deleted after 30 days.
+`GET /api/v1/orgs/{org}/webhooks/deliveries` and `kiln webhooks deliveries` list them. Ended deliveries are deleted after 30 days.
 
 ## 5. Changed files
 
@@ -92,7 +92,7 @@ When there is nothing to compare with, every file in the commit counts as change
 
 ## 6. Commit statuses
 
-Runs of repositories on the configured forge (from webhooks, and from `kiln trigger` when the URL is on the forge) get one status per job, context `kiln/<job> (<trigger>)` with the run's trigger (`push`, `tag`, `pull_request` or `manual`), like GitHub Actions' `CI / test (push)`. Branch protection can then require specific jobs, such as `kiln/test (pull_request)`.
+Runs of repositories on the configured forge (from webhooks, and from `kiln runs trigger` when the URL is on the forge) get one status per job, context `kiln/<job> (<trigger>)` with the run's trigger (`push`, `tag`, `pull_request` or `manual`), like GitHub Actions' `CI / test (push)`. Branch protection can then require specific jobs, such as `kiln/test (pull_request)`.
 
 The trigger keeps runs of the same commit apart. A push to a branch with an open pull request starts a push run and a pull request run, and a release pushes a branch and a tag. With one context per job, whichever run posted last would hide the other's result. Runs with the same trigger on one commit share contexts: a rerun replaces the statuses of the run it reruns, and the newest post wins.
 

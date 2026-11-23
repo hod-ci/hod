@@ -29,6 +29,8 @@ const DEFAULT_FILE: &str = ".kiln/pipeline.yaml";
 struct Cli {
     #[command(subcommand)]
     command: Cmd,
+    #[command(flatten)]
+    server: client::ServerArgs,
 }
 
 #[derive(Subcommand)]
@@ -41,28 +43,20 @@ enum Cmd {
     Run(run::RunArgs),
     /// Print the compiled pipeline IR (kiln.v1.Pipeline) as JSON
     Compile(FileArg),
-    /// Start a run on a Kiln server (needs KILN_TOKEN)
-    Trigger(client::TriggerArgs),
-    /// List a Kiln server's recent runs (needs KILN_TOKEN)
-    Runs(client::RunsArgs),
-    /// Print a run's job logs; -f follows them until the run ends (needs KILN_TOKEN)
+    /// List, follow, trigger, rerun and cancel a server's runs
+    Runs(client::RunsCmd),
+    /// Print a run's job logs; -f follows them (kiln runs logs)
     Logs(client::LogsArgs),
-    /// Cancel a run (needs KILN_TOKEN)
-    Cancel(client::RunArg),
-    /// Rerun an ended run's failed jobs, or all of them, as its next attempt
-    /// (needs KILN_TOKEN)
-    Rerun(client::RerunArgs),
-    /// List the webhook deliveries a Kiln server received, and what each did
-    /// (needs KILN_TOKEN)
-    Deliveries(client::DeliveriesArgs),
-    /// Create, list and delete runner registration tokens (needs KILN_TOKEN)
-    RunnerTokens(client::RunnerTokensArgs),
-    /// Run jobs for a Kiln server (needs KILN_RUNNER_TOKEN)
+    /// Run jobs for a server, and manage runner registration tokens
+    #[command(subcommand)]
     Runner(runner::RunnerCmd),
     /// Connect a Kiln server to GitHub: `kiln github setup` registers its
     /// GitHub App
     #[command(subcommand)]
     Github(github::GithubCmd),
+    /// See the webhook deliveries a server received
+    #[command(subcommand)]
+    Webhooks(client::WebhooksCmd),
     /// Print the version
     Version,
 }
@@ -121,7 +115,7 @@ enum EventType {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    match run(cli.command) {
+    match run(cli.command, &cli.server) {
         Ok(code) => code,
         Err(e) => {
             eprintln!("kiln: {e}");
@@ -132,7 +126,7 @@ fn main() -> ExitCode {
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-fn run(cmd: Cmd) -> Result<ExitCode> {
+fn run(cmd: Cmd, server: &client::ServerArgs) -> Result<ExitCode> {
     match cmd {
         Cmd::Version => {
             println!("kiln {VERSION}");
@@ -170,15 +164,11 @@ fn run(cmd: Cmd) -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         Cmd::Run(args) => run::run(args),
-        Cmd::Trigger(args) => client::trigger(args),
-        Cmd::Runs(args) => client::runs(args),
-        Cmd::Deliveries(args) => client::deliveries(args),
-        Cmd::RunnerTokens(args) => client::runner_tokens(args),
-        Cmd::Logs(args) => client::logs(args),
-        Cmd::Cancel(args) => client::cancel(args),
-        Cmd::Rerun(args) => client::rerun(args),
-        Cmd::Runner(cmd) => runner::run(cmd),
-        Cmd::Github(cmd) => github::run(cmd),
+        Cmd::Runs(cmd) => client::runs_cmd(cmd, server),
+        Cmd::Logs(args) => client::logs(args, server),
+        Cmd::Runner(cmd) => runner::run(cmd, server),
+        Cmd::Github(cmd) => github::run(cmd, server),
+        Cmd::Webhooks(cmd) => client::webhooks(cmd, server),
     }
 }
 

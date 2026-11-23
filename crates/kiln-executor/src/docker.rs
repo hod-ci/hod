@@ -499,7 +499,8 @@ impl Executor for Docker {
         }
         if job.docker && !self.allow_dind {
             return Err(Error(
-                "docker: true isn't allowed on this runner (kiln runner --allow-docker)".into(),
+                "docker: true isn't allowed on this runner (kiln runner start --allow-docker)"
+                    .into(),
             ));
         }
         let mut id = self.image_id(&job.image, log)?;

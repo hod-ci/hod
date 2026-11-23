@@ -5,7 +5,7 @@
 
 use std::process::ExitCode;
 
-use clap::{Args, Subcommand};
+use clap::Subcommand;
 
 use crate::Result;
 
@@ -17,27 +17,27 @@ mod source;
 mod supervisor;
 mod task;
 
-/// `kiln runner [job]`.
-#[derive(Args)]
-#[command(args_conflicts_with_subcommands = true)]
-pub(crate) struct RunnerCmd {
-    #[command(subcommand)]
-    sub: Option<RunnerSub>,
-    #[command(flatten)]
-    args: supervisor::RunnerArgs,
-}
-
+/// `kiln runner`.
 #[derive(Subcommand)]
-enum RunnerSub {
+pub(crate) enum RunnerCmd {
+    /// Run jobs for a Kiln server (needs KILN_RUNNER_TOKEN to register)
+    Start(Box<supervisor::RunnerArgs>),
+    /// Create, list and revoke runner registration tokens
+    Tokens(crate::client::RunnerTokensArgs),
     /// Run one job for the runner supervisor: the job comes on stdin, events
     /// go to stdout (internal)
     #[command(hide = true)]
     Job,
 }
 
-pub(crate) fn run(cmd: RunnerCmd) -> Result<ExitCode> {
-    match cmd.sub {
-        Some(RunnerSub::Job) => job::run(),
-        None => supervisor::run(cmd.args),
+pub(crate) fn run(cmd: RunnerCmd, server: &crate::client::ServerArgs) -> Result<ExitCode> {
+    match cmd {
+        RunnerCmd::Job => job::run(),
+        RunnerCmd::Tokens(args) => crate::client::runner_tokens(args, server),
+        RunnerCmd::Start(mut args) => {
+            args.server = server.url()?;
+            args.tls = server.tls.clone();
+            supervisor::run(*args)
+        }
     }
 }

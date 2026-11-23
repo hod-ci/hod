@@ -723,7 +723,7 @@
           "runners"
         ],
         "summary": "Create a registration token for a runner pool.",
-        "description": "The response is the only place the secret (`token`, starting with\n`kreg_`) appears; the server keeps only its hash. Runners register with\nit (`KILN_RUNNER_TOKEN=<token> kiln runner`).",
+        "description": "The response is the only place the secret (`token`, starting with\n`kreg_`) appears; the server keeps only its hash. Runners register with\nit (`KILN_RUNNER_TOKEN=<token> kiln runner start`).",
         "operationId": "create_runner_token",
         "parameters": [
           {

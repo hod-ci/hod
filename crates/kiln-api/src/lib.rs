@@ -55,7 +55,7 @@ pub struct LogEnd {
 pub const PROBLEM_JSON: &str = "application/problem+json";
 
 /// The runner capability `docker: true` jobs need: the runner starts a Docker
-/// daemon per job (`kiln runner --allow-docker`, ADR-0012).
+/// daemon per job (`kiln runner start --allow-docker`, ADR-0012).
 pub const CAPABILITY_DIND: &str = "dind";
 
 /// `GET /api/v1/server`: what the server is.

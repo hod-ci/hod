@@ -51,7 +51,7 @@ Hosted options (GitHub Actions, CircleCI, Buildkite) fixed parts of this. They a
 - Color only carries state: pass, fail, flaky, running. One accent color.
 - The run page is the product: a live DAG on top and structured, searchable, streaming logs below. On a failed run, the explanation sits above the logs.
 - Real-time everywhere, so there is no refresh button.
-- The CLI is as good as the UI: `kiln logs -f`, `kiln rerun --failed`, `kiln debug <step>` (a shell in the failed step's exact environment).
+- The CLI is as good as the UI: `kiln logs -f`, `kiln runs rerun`, `kiln debug <step>` (a shell in the failed step's exact environment).
 
 ## Non-goals (v1)
 
