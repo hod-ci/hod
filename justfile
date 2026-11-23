@@ -168,3 +168,41 @@ install:
 
 # Full check; run before committing
 check: gen-check sqlx-check lint test build
+
+# Tags v<version> on master, builds the release archives with Kiln's own
+# `dist` job (kiln run, from a clean worktree of the tag), pushes the tag to
+# the `github` remote (itayporezky/kiln) and creates a GitHub release with
+# the archives, SHA256SUMS and install.sh. Versions with a pre-release part
+# (0.0.1-alpha.1) become pre-releases. Extra arguments go to kiln run.
+# Release the kiln CLI on GitHub: just release 0.0.1-alpha.1 [--network host]
+release version *kiln_run_args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    version={{version}}
+    tag=v$version
+    [ "$(git branch --show-current)" = master ] || { echo "release from master"; exit 1; }
+    git diff --quiet HEAD || { echo "commit or stash your changes first"; exit 1; }
+    git fetch --quiet github
+    [ "$(git rev-parse HEAD)" = "$(git rev-parse github/master)" ] || { echo "push master to github first"; exit 1; }
+    if git rev-parse -q --verify "refs/tags/$tag" >/dev/null || git ls-remote --exit-code --tags github "refs/tags/$tag" >/dev/null; then
+        echo "$tag exists already"; exit 1
+    fi
+    command -v gh >/dev/null || { echo "the release needs the GitHub CLI (gh)"; exit 1; }
+    cargo build --quiet -p kiln
+    kiln=$PWD/target/debug/kiln
+    tmp=$(mktemp -d)
+    cleanup() { git worktree remove --force "$tmp/src" 2>/dev/null || true; rm -rf "$tmp"; }
+    trap cleanup EXIT
+    git tag -a "$tag" -m "kiln $version"
+    # Build from exactly what is tagged: a worktree has no untracked files.
+    git worktree add --quiet --detach "$tmp/src" "$tag"
+    if ! (cd "$tmp/src" && "$kiln" run --event tag --ref "$tag" --job dist --outputs "$tmp/out" {{kiln_run_args}}); then
+        git tag -d "$tag" >/dev/null
+        echo "the dist job failed; $tag was deleted"; exit 1
+    fi
+    git push --quiet github "refs/tags/$tag"
+    prerelease=()
+    [[ $version == *-* ]] && prerelease=(--prerelease)
+    gh release create "$tag" -R itayporezky/kiln --verify-tag "${prerelease[@]}" --title "kiln $version" \
+        --notes "Static Linux binaries of the kiln CLI (x86_64 and aarch64). Install with: \`gh release download $tag -R itayporezky/kiln -p install.sh -O - | KILN_VERSION=$version sh\`. See docs/getting-started.md." \
+        "$tmp"/out/dist/dist/*.tar.gz "$tmp/out/dist/dist/SHA256SUMS" install.sh
