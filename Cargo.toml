@@ -27,6 +27,8 @@ cel = "0.16.0"
 flate2 = "1.1.11"
 clap = { version = "4", features = ["derive"] }
 connectrpc = "0.9.1"
+# Terminal styling and redraws (kiln watch).
+console = "0.16.6"
 # Prompts and pickers on a terminal (kiln login, kiln view with no run).
 dialoguer = { version = "0.12.0", default-features = false, features = ["password", "fuzzy-select"] }
 # termination: SIGTERM and SIGHUP too, for `kiln runner job` (ADR-0010).

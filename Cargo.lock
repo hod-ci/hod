@@ -2031,6 +2031,7 @@ dependencies = [
  "buffa",
  "clap",
  "connectrpc",
+ "console",
  "ctrlc",
  "dialoguer",
  "flate2",

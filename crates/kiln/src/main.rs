@@ -11,11 +11,14 @@ mod cancel;
 mod client;
 mod config;
 mod console;
+mod context;
 mod github;
 mod login;
+mod output;
 mod run;
 mod runner;
 mod tls;
+mod view;
 
 /// Version, from KILN_VERSION at build time (set by Kiln's own pipeline).
 const VERSION: &str = match option_env!("KILN_VERSION") {
@@ -53,6 +56,10 @@ enum Cmd {
     Runs(client::RunsCmd),
     /// Print a run's job logs; -f follows them (kiln runs logs)
     Logs(client::LogsArgs),
+    /// Follow a run until it ends, then exit with its result (kiln runs watch)
+    Watch(view::WatchArgs),
+    /// Show a run's jobs and why the failed ones failed (kiln runs view)
+    View(view::ViewArgs),
     /// Run jobs for a server, and manage runner registration tokens
     #[command(subcommand)]
     Runner(runner::RunnerCmd),
@@ -174,6 +181,8 @@ fn run(cmd: Cmd, server: &client::ServerArgs) -> Result<ExitCode> {
         Cmd::Logout(args) => login::logout(args),
         Cmd::Runs(cmd) => client::runs_cmd(cmd, server),
         Cmd::Logs(args) => client::logs(args, server),
+        Cmd::Watch(args) => view::watch(args, server),
+        Cmd::View(args) => view::view(args, server),
         Cmd::Runner(cmd) => runner::run(cmd, server),
         Cmd::Github(cmd) => github::run(cmd, server),
         Cmd::Webhooks(cmd) => client::webhooks(cmd, server),

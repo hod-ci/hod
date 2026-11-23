@@ -28,6 +28,19 @@ kiln runs rerun app#1         # rerun its failed jobs as attempt 2 (--all: every
 kiln webhooks deliveries      # webhook deliveries, and the run (or reason) of each
 ```
 
+In a checkout of a repository the server builds, the CLI works out the project from the `origin` remote, and the branch and commit from git, so most commands need no arguments:
+
+```sh
+git push && kiln watch        # follow the run of HEAD (waiting for its webhook), exit with its result
+kiln view                     # the newest run on this branch: its jobs, and where failed ones failed
+kiln logs --job test          # its log
+kiln runs rerun               # rerun its failed jobs
+kiln runs trigger             # a manual run of HEAD on this branch
+kiln runs list -o json        # this project's runs, as the REST API's JSON (-o yaml too); --all for the org
+```
+
+Outside a checkout, a command that needs a run offers a list of recent ones on a terminal, and when piped says which to pass; it never waits for input.
+
 `kiln runs trigger` asks the server for a manual run. The server fetches `.kiln/pipeline.yaml` at that commit, compiles it, and stores the run with its jobs. The project is created on the first trigger for a repository URL, and the ref defaults to the repository's default branch. `kiln login` saves the server and its token (mode 0600) and makes it the current server; `kiln logout` forgets it. `--server` or `KILN_SERVER`, and `KILN_TOKEN`, win over what's saved, so CI sets those instead. Scripts can log in with `echo $TOKEN | kiln login URL --with-token`.
 
 ## Configuration

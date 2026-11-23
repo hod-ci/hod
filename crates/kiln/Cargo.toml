@@ -13,6 +13,7 @@ path = "src/main.rs"
 [dependencies]
 buffa.workspace = true
 clap = { workspace = true, features = ["env"] }
+console.workspace = true
 connectrpc = { workspace = true, features = ["client", "client-tls"] }
 ctrlc.workspace = true
 dialoguer.workspace = true

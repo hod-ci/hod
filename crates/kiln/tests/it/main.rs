@@ -7,11 +7,13 @@ mod login;
 mod runner;
 mod runner_job;
 mod trigger;
-/// The kiln binary, kept from the developer's own `kiln login`: its config
-/// directory is an empty one, and the server variables are unset (tests set
+/// The kiln binary, kept from the developer's own `kiln login` and from
+/// Kiln's own checkout: its config directory is an empty one, it runs
+/// outside any git checkout, and the server variables are unset (tests set
 /// what they need).
 pub(crate) fn kiln_cmd() -> std::process::Command {
     let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_kiln"));
+    c.current_dir(std::env::temp_dir());
     c.env(
         "KILN_CONFIG_DIR",
         std::env::temp_dir().join(format!("kiln-test-config-{}", std::process::id())),

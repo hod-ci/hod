@@ -876,3 +876,122 @@ async fn a_server_restart_mid_run_loses_no_state() {
     );
     assert!(has_line(&out, "finished"), "{out}");
 }
+
+/// Runs git in `dir`, panicking if it fails.
+fn git_in(dir: &std::path::Path, args: &[&str]) -> String {
+    let out = std::process::Command::new("git")
+        .args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "git {args:?}: {}", text(&out));
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// The kiln CLI against `s`, in `dir`, with stdin not a terminal.
+fn kiln_in(s: &TestServer, dir: &std::path::Path, args: &[&str]) -> std::process::Child {
+    crate::kiln_cmd()
+        .args(args)
+        .current_dir(dir)
+        .env("KILN_SERVER", &s.url)
+        .env("KILN_TOKEN", TEST_TOKEN)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap()
+}
+
+async fn kiln_in_done(s: &TestServer, dir: &std::path::Path, args: &[&str]) -> Output {
+    let child = kiln_in(s, dir, args);
+    tokio::task::spawn_blocking(move || child.wait_with_output().unwrap())
+        .await
+        .unwrap()
+}
+
+/// In a clone of the repository, the CLI needs no flags: trigger builds
+/// HEAD, watch follows its run (waiting for one triggered later) and exits
+/// with its result, view and rerun take the newest run on the branch.
+#[tokio::test(flavor = "multi_thread")]
+async fn commands_in_a_checkout_work_out_the_run() {
+    let Some((s, repo)) = setup("e2e-checkout", FLAKY).await else {
+        return;
+    };
+    let clone =
+        PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("checkout-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&clone);
+    git_in(
+        repo.path(),
+        &["clone", "--quiet", &repo.url(), clone.to_str().unwrap()],
+    );
+    // Outside a checkout and piped, a command that needs a run says which
+    // to pass instead of prompting.
+    let out = kiln_in_done(&s, &std::env::temp_dir(), &["view"]).await;
+    assert!(!out.status.success());
+    assert!(text(&out).contains("kiln#12"), "{}", text(&out));
+    // A checkout the server never ran says so.
+    let out = kiln_in_done(&s, &clone, &["runs"]).await;
+    assert!(!out.status.success());
+    assert!(text(&out).contains("no project for"), "{}", text(&out));
+
+    let out = kiln_in_done(&s, &clone, &["runs", "trigger"]).await;
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(
+        text(&out).contains("#1 queued: refs/heads/trunk"),
+        "{}",
+        text(&out)
+    );
+    let _runner = Runner::start(&s, "e2e-checkout");
+
+    // flaky fails on the first attempt: watch exits 1 and says where.
+    let out = kiln_in_done(&s, &clone, &["watch", "--interval", "1"]).await;
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    let shown = text(&out);
+    assert!(shown.contains("failure in "), "{shown}");
+    assert!(shown.contains("flaky failed at step"), "{shown}");
+    assert!(shown.contains("--job flaky"), "{shown}");
+
+    let out = kiln_in_done(&s, &clone, &["view", "-o", "json"]).await;
+    assert!(out.status.success(), "{}", text(&out));
+    let run: Run = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!((run.number, run.result), (1, Some(RunResult::Failure)));
+    let out = kiln_in_done(&s, &clone, &["runs", "list", "-o", "json"]).await;
+    let page: kiln_api::RunPage = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(page.runs.len(), 1);
+    let out = kiln_in_done(&s, &clone, &["runs", "-o", "yaml"]).await;
+    assert!(String::from_utf8_lossy(&out.stdout).contains("number: 1"));
+
+    // Rerun the newest run; watch follows its second attempt to success.
+    let out = kiln_in_done(&s, &clone, &["runs", "rerun"]).await;
+    assert!(out.status.success(), "{}", text(&out));
+    let out = kiln_in_done(&s, &clone, &["watch", "--interval", "1"]).await;
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    assert!(text(&out).contains("success in "), "{}", text(&out));
+
+    // A new commit on a new branch: watch waits for its run.
+    git_in(&clone, &["checkout", "--quiet", "-b", "feat"]);
+    std::fs::write(clone.join("README"), "feat\n").unwrap();
+    git_in(&clone, &["add", "README"]);
+    git_in(&clone, &["commit", "--quiet", "-m", "feat"]);
+    git_in(&clone, &["push", "--quiet", "-u", "origin", "feat"]);
+    let watcher = kiln_in(&s, &clone, &["watch", "--interval", "1"]);
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let out = kiln_in_done(&s, &clone, &["runs", "trigger"]).await;
+    assert!(text(&out).contains("refs/heads/feat"), "{}", text(&out));
+    let out = tokio::task::spawn_blocking(move || watcher.wait_with_output().unwrap())
+        .await
+        .unwrap();
+    let shown = text(&out);
+    assert!(shown.contains("waiting for a run of"), "{shown}");
+    assert!(shown.contains("#2"), "{shown}");
+    assert_eq!(out.status.code(), Some(1), "{shown}");
+    let _ = std::fs::remove_dir_all(&clone);
+}

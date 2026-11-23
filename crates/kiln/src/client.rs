@@ -20,6 +20,8 @@ use reqwest::blocking::{Client, RequestBuilder, Response};
 use time::OffsetDateTime;
 
 use crate::Result;
+use crate::context::{self, Checkout};
+use crate::output::OutputArg;
 
 /// Where the server is, and which org to use: global flags, for every
 /// command that talks to a server.
@@ -110,8 +112,14 @@ pub(crate) struct RunsCmd {
 
 #[derive(Subcommand)]
 enum RunsSub {
-    /// List recent runs
+    /// List recent runs: this checkout's project, or with --all the org's
     List(RunsArgs),
+    /// Show a run's jobs and, for failed ones, the failing step [default:
+    /// the newest run on this branch]
+    View(crate::view::ViewArgs),
+    /// Follow a run until it ends, then exit with its result [default: the
+    /// run of HEAD on this branch]
+    Watch(crate::view::WatchArgs),
     /// Print a run's job logs; -f follows them until the run ends
     Logs(LogsArgs),
     /// Start a run
@@ -127,6 +135,8 @@ pub(crate) fn runs_cmd(cmd: RunsCmd, server: &ServerArgs) -> Result<ExitCode> {
     match cmd.sub {
         None => runs(cmd.list, server),
         Some(RunsSub::List(args)) => runs(args, server),
+        Some(RunsSub::View(args)) => crate::view::view(args, server),
+        Some(RunsSub::Watch(args)) => crate::view::watch(args, server),
         Some(RunsSub::Logs(args)) => logs(args, server),
         Some(RunsSub::Trigger(args)) => trigger(args, server),
         Some(RunsSub::Rerun(args)) => rerun(args, server),
@@ -151,64 +161,117 @@ pub(crate) fn webhooks(cmd: WebhooksCmd, server: &ServerArgs) -> Result<ExitCode
 /// `kiln runs trigger`.
 #[derive(Args)]
 pub(crate) struct TriggerArgs {
-    /// Repository URL, for example https://github.com/acme/app
+    /// Repository URL, for example https://github.com/acme/app [default:
+    /// this checkout's origin]
     #[arg(long)]
-    repo: String,
-    /// Full commit SHA to build
+    repo: Option<String>,
+    /// Full commit SHA to build [default: this checkout's HEAD]
     #[arg(long)]
-    sha: String,
-    /// Branch or tag the run is for (main, refs/tags/v1.0) [default: the
-    /// repository's default branch]
+    sha: Option<String>,
+    /// Branch or tag the run is for (main, refs/tags/v1.0) [default: this
+    /// checkout's branch; with --repo, the repository's default branch]
     #[arg(long = "ref", value_name = "REF")]
     git_ref: Option<String>,
+    #[command(flatten)]
+    output: OutputArg,
 }
 
-/// Starts a manual run and prints it.
+/// Starts a manual run and prints it. In a checkout, the repository,
+/// commit and branch come from git.
 fn trigger(args: TriggerArgs, server: &ServerArgs) -> Result<ExitCode> {
+    let (repo_url, sha, git_ref) = match (args.repo, args.sha) {
+        (Some(repo), Some(sha)) => (repo, sha, args.git_ref.unwrap_or_default()),
+        (repo, sha) => {
+            let checkout = Checkout::here()?.ok_or(
+                "not in a git checkout: pass --repo and --sha, for example --repo https://github.com/acme/app --sha <full SHA>",
+            )?;
+            let repo = match repo {
+                Some(r) => r,
+                None => checkout.remote_url()?.to_string(),
+            };
+            let sha = match sha {
+                Some(s) => s,
+                None => {
+                    if !checkout.head_is_pushed() {
+                        eprintln!(
+                            "warning: HEAD isn't on any remote branch, so the server may not find it; git push first"
+                        );
+                    }
+                    checkout
+                        .head
+                        .clone()
+                        .ok_or("this checkout has no commits")?
+                }
+            };
+            let git_ref = args.git_ref.or(checkout.branch.clone()).unwrap_or_default();
+            (repo, sha, git_ref)
+        }
+    };
     let api = Api::new(server)?;
     let org = api.org()?;
     let run: Run = api.send(api.post(&format!("/orgs/{org}/runs")).json(&TriggerRun {
-        repo_url: args.repo,
-        sha: args.sha,
-        git_ref: args.git_ref.unwrap_or_default(),
+        repo_url,
+        sha,
+        git_ref,
     }))?;
-    print!("{}", show_run(&run));
+    args.output.print(&run, || show_run(&run))?;
+    if args.output.is_table() {
+        eprintln!("follow it with: kiln watch {}#{}", run.project, run.number);
+    }
     Ok(ExitCode::SUCCESS)
 }
 
 /// `kiln runs list`.
 #[derive(Args)]
 pub(crate) struct RunsArgs {
-    /// Only this project's runs
-    #[arg(long)]
+    /// Only this project's runs [default: this checkout's project]
+    #[arg(long, conflicts_with = "all")]
     project: Option<String>,
+    /// The whole org's runs, not only this checkout's project
+    #[arg(long)]
+    all: bool,
+    /// Only runs for this branch, or a full ref such as refs/tags/v1.0
+    #[arg(long, value_name = "BRANCH")]
+    branch: Option<String>,
     /// How many runs to show, newest first
     #[arg(long, default_value_t = 20)]
     limit: u32,
+    #[command(flatten)]
+    output: OutputArg,
 }
 
 /// Lists recent runs.
 fn runs(args: RunsArgs, server: &ServerArgs) -> Result<ExitCode> {
     let api = Api::new(server)?;
     let org = api.org()?;
-    let path = match &args.project {
-        Some(p) => format!("/orgs/{org}/projects/{p}/runs?limit={}", args.limit),
-        None => format!("/orgs/{org}/runs?limit={}", args.limit),
+    let project = if args.all {
+        None
+    } else {
+        context::project(&api, &org, args.project.as_deref())?
     };
-    let page: RunPage = api.send(api.get(&path))?;
-    print!("{}", show_runs(&page.runs, OffsetDateTime::now_utc()));
+    let mut query = vec![("limit", args.limit.to_string())];
+    if let Some(p) = &project {
+        query.push(("project", p.clone()));
+    }
+    if let Some(b) = &args.branch {
+        query.push(("ref", b.clone()));
+    }
+    let page: RunPage = api.send(api.get(&format!("/orgs/{org}/runs")).query(&query))?;
+    args.output
+        .print(&page, || show_runs(&page.runs, OffsetDateTime::now_utc()))?;
     Ok(ExitCode::SUCCESS)
 }
 
 /// A run named on the command line: `<project>#<number>`.
 #[derive(Args)]
 pub(crate) struct RunArg {
-    /// The run, as <project>#<number>, for example kiln#12
+    /// The run, as <project>#<number>, for example kiln#12 [default: the
+    /// newest run on this checkout's branch; outside a checkout, a picker]
     #[arg(value_name = "PROJECT#NUMBER", value_parser = parse_run)]
-    run: (String, i64),
+    pub(crate) run: Option<(String, i64)>,
 }
 
-fn parse_run(s: &str) -> std::result::Result<(String, i64), String> {
+pub(crate) fn parse_run(s: &str) -> std::result::Result<(String, i64), String> {
     let (project, number) = s
         .rsplit_once('#')
         .ok_or_else(|| format!("{s:?}: want <project>#<number>, for example kiln#12"))?;
@@ -241,7 +304,7 @@ pub(crate) struct LogsArgs {
 pub(crate) fn logs(args: LogsArgs, server: &ServerArgs) -> Result<ExitCode> {
     let api = Api::new(server)?;
     let org = api.org()?;
-    let (project, number) = &args.run.run;
+    let (project, number) = &context::run_or_newest(&api, &org, args.run.run.clone())?;
     let run_path = format!("/orgs/{org}/projects/{project}/runs/{number}");
     let mut follow = Follow::default();
     loop {
@@ -335,7 +398,7 @@ pub(crate) fn logs(args: LogsArgs, server: &ServerArgs) -> Result<ExitCode> {
 }
 
 /// Writes to stdout in one call, so lines from jobs' streams don't mix.
-fn print_out(s: &str) -> std::io::Result<()> {
+pub(crate) fn print_out(s: &str) -> std::io::Result<()> {
     let mut out = std::io::stdout().lock();
     out.write_all(s.as_bytes())?;
     out.flush()
@@ -462,7 +525,7 @@ fn prefix(job: &str, width: usize, text: &str, partial: &mut String) -> String {
 fn cancel(args: RunArg, server: &ServerArgs) -> Result<ExitCode> {
     let api = Api::new(server)?;
     let org = api.org()?;
-    let (project, number) = &args.run;
+    let (project, number) = &context::run_or_newest(&api, &org, args.run)?;
     let run: Run = api.send(api.post(&format!(
         "/orgs/{org}/projects/{project}/runs/{number}/cancel"
     )))?;
@@ -485,7 +548,7 @@ pub(crate) struct RerunArgs {
 fn rerun(args: RerunArgs, server: &ServerArgs) -> Result<ExitCode> {
     let api = Api::new(server)?;
     let org = api.org()?;
-    let (project, number) = &args.run.run;
+    let (project, number) = &context::run_or_newest(&api, &org, args.run.run)?;
     let jobs = if args.all {
         RerunJobs::All
     } else {
@@ -502,7 +565,7 @@ fn rerun(args: RerunArgs, server: &ServerArgs) -> Result<ExitCode> {
 }
 
 /// Where a run is, or how it ended once it has.
-fn run_state(r: &Run) -> String {
+pub(crate) fn run_state(r: &Run) -> String {
     match (r.status, r.result) {
         (RunStatus::Ended, Some(result)) => result.to_string(),
         (status, _) => status.to_string(),
@@ -510,7 +573,7 @@ fn run_state(r: &Run) -> String {
 }
 
 /// Where a job is, or how it ended once it has.
-fn job_state(j: &Job) -> String {
+pub(crate) fn job_state(j: &Job) -> String {
     match (j.status, j.result) {
         (JobStatus::Ended, Some(result)) => result.to_string(),
         (status, _) => status.to_string(),
@@ -549,7 +612,7 @@ fn show_runs(runs: &[Run], now: OffsetDateTime) -> String {
 }
 
 /// Rows under a header, in columns padded to their widest cell.
-fn table<const N: usize>(head: [&str; N], rows: &[[String; N]]) -> String {
+pub(crate) fn table<const N: usize>(head: [&str; N], rows: &[[String; N]]) -> String {
     let mut widths = head.map(str::len);
     for row in rows {
         for (w, c) in widths.iter_mut().zip(row) {
@@ -582,6 +645,8 @@ pub(crate) struct DeliveriesArgs {
     /// How many deliveries to show, newest first
     #[arg(long, default_value_t = 20)]
     limit: u32,
+    #[command(flatten)]
+    output: OutputArg,
 }
 
 /// Lists recent webhook deliveries and what they did.
@@ -592,10 +657,9 @@ fn deliveries(args: DeliveriesArgs, server: &ServerArgs) -> Result<ExitCode> {
         "/orgs/{org}/webhooks/deliveries?limit={}",
         args.limit
     )))?;
-    print!(
-        "{}",
+    args.output.print(&list, || {
         show_deliveries(&list.deliveries, OffsetDateTime::now_utc())
-    );
+    })?;
     Ok(ExitCode::SUCCESS)
 }
 
@@ -621,7 +685,10 @@ enum RunnerTokensCmd {
         expires_in: Option<Duration>,
     },
     /// List registration tokens, without their secrets
-    List,
+    List {
+        #[command(flatten)]
+        output: OutputArg,
+    },
     /// Delete a registration token; runners that used it keep running
     Revoke {
         /// The token's ID, from `kiln runner tokens list`
@@ -672,11 +739,13 @@ pub(crate) fn runner_tokens(args: RunnerTokensArgs, server: &ServerArgs) -> Resu
             );
             println!("{}", t.token.unwrap_or_default());
         }
-        RunnerTokensCmd::List => {
+        RunnerTokensCmd::List { output } => {
             let api = Api::new(server)?;
             let org = api.org()?;
             let list: RunnerTokenList = api.send(api.get(&format!("/orgs/{org}/runner-tokens")))?;
-            print!("{}", show_tokens(&list.tokens, OffsetDateTime::now_utc()));
+            output.print(&list, || {
+                show_tokens(&list.tokens, OffsetDateTime::now_utc())
+            })?;
         }
         RunnerTokensCmd::Revoke { id } => {
             let api = Api::new(server)?;
@@ -766,7 +835,7 @@ fn show_deliveries(deliveries: &[Delivery], now: OffsetDateTime) -> String {
 }
 
 /// A duration, short: 42s, 3m12s, 2h05m, 4d.
-fn duration(d: time::Duration) -> String {
+pub(crate) fn duration(d: time::Duration) -> String {
     let s = d.whole_seconds().max(0);
     match s {
         0..60 => format!("{s}s"),
@@ -777,7 +846,7 @@ fn duration(d: time::Duration) -> String {
 }
 
 /// A run and its jobs, for people.
-fn show_run(run: &Run) -> String {
+pub(crate) fn show_run(run: &Run) -> String {
     let short = &run.sha[..run.sha.len().min(12)];
     let attempt = if run.attempt > 1 {
         format!(", attempt {}", run.attempt)
@@ -876,7 +945,7 @@ impl Api {
         self.send(self.get("/server"))
     }
 
-    fn get(&self, path: &str) -> RequestBuilder {
+    pub(crate) fn get(&self, path: &str) -> RequestBuilder {
         self.http
             .get(format!("{}{path}", self.base))
             .bearer_auth(&self.token)
@@ -911,7 +980,7 @@ impl Api {
 
     /// Sends a request; a failed response becomes an error that says how to
     /// fix it.
-    fn request(&self, req: RequestBuilder) -> Result<Response> {
+    pub(crate) fn request(&self, req: RequestBuilder) -> Result<Response> {
         let resp = req.send().map_err(|e| {
             let server = self.base.strip_suffix(PREFIX).unwrap_or(&self.base);
             let mut msg = format!("{server}: {e}");
