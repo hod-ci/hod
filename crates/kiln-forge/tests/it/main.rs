@@ -2,4 +2,5 @@
 
 mod forgejo_status;
 mod forgejo_webhooks;
+mod github;
 mod recorded;

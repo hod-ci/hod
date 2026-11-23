@@ -2086,6 +2086,7 @@ dependencies = [
 name = "kiln-forge"
 version = "0.0.0"
 dependencies = [
+ "base64 0.23.1",
  "buffa",
  "hex",
  "hmac",
@@ -2093,6 +2094,8 @@ dependencies = [
  "kiln-api",
  "kiln-proto",
  "reqwest 0.12.28",
+ "ring",
+ "rustls-pki-types",
  "serde",
  "serde_json",
  "sha2 0.11.1",

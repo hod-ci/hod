@@ -7,8 +7,8 @@
 //! deliveries, fetches the pipeline with git and decides whether a run
 //! starts.
 //!
-//! Only Forgejo exists so far ([`Forgejo`]); GitHub, GitLab and Bitbucket come
-//! behind the same trait.
+//! Forgejo ([`Forgejo`]) and GitHub ([`GitHub`]) exist so far; GitLab and
+//! Bitbucket come behind the same trait.
 
 use std::fmt;
 use std::future::Future;
@@ -18,8 +18,12 @@ use kiln_proto::kiln::v1 as ir;
 pub use reqwest::header::HeaderMap;
 
 mod forgejo;
+mod github;
 
 pub use forgejo::{Forgejo, signature as forgejo_signature};
+pub use github::{
+    GitHub, GitHubApp, check_run_body, check_run_name, signature as github_signature,
+};
 
 /// A boxed future, so [`Forge`] can be used as `dyn Forge`.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;

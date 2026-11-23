@@ -1,15 +1,18 @@
 //! The payloads a real Forgejo sent (recorded by `just
-//! record-forgejo-fixtures` into tests/fixtures/forgejo/), converted. This
-//! is what checks the event schema against real payloads (pipeline-format.md,
-//! open question 1).
+//! record-forgejo-fixtures` into tests/fixtures/forgejo/) and GitHub's
+//! examples (tests/fixtures/github/README.md), converted. This is what checks
+//! the event schema against real payloads (pipeline-format.md, open
+//! question 1).
 
 use std::fmt::Write;
 use std::path::PathBuf;
 
-use kiln_forge::{DiffBase, Forge, Forgejo, Hook, RerunTarget};
+use kiln_forge::{DiffBase, Forge, Forgejo, GitHub, GitHubApp, Hook, RerunTarget};
 
-fn fixtures() -> Vec<(String, String, Vec<u8>)> {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/forgejo");
+fn fixtures(forge: &str) -> Vec<(String, String, Vec<u8>)> {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(forge);
     let mut out: Vec<_> = std::fs::read_dir(&dir)
         .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
         .filter_map(|e| {
@@ -97,7 +100,7 @@ fn summary(name: &str, hook: &Hook) -> String {
 fn recorded_payloads() {
     let f = Forgejo::new("http://127.0.0.1", "token", "secret");
     let mut lines = Vec::new();
-    for (name, event, body) in fixtures() {
+    for (name, event, body) in fixtures("forgejo") {
         let hook = f
             .parse(&event, &body)
             .unwrap_or_else(|e| panic!("{name}: {e}"));
@@ -130,5 +133,59 @@ fn recorded_payloads() {
     push-branch-with-pr: push refs/heads/change @fa3fb26 branch=change diff=before 17c05f5 messages=["commit"] repo=kiln/app(trunk, forgejo) actor=kiln
     push-new-branch: push refs/heads/feature/fail @d1fcfd0 branch=feature/fail diff=default branch messages=["commit"] repo=kiln/app(trunk, forgejo) actor=kiln
     push-new-default-branch: push refs/heads/trunk @d8cb494 branch=trunk diff=default branch messages=["commit"] repo=kiln/app(trunk, forgejo) actor=kiln
+    "#);
+}
+
+/// A GitHub with the test App (tests/fixtures/github/README.md).
+pub fn test_github(api: &str) -> GitHub {
+    let key = std::fs::read_to_string(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/github/test-app-key.pem"),
+    )
+    .unwrap();
+    GitHub::new(&GitHubApp {
+        app_id: "1".into(),
+        client_id: "Iv1.test".into(),
+        private_key: key,
+        webhook_secret: "secret".into(),
+        url: "https://github.com".into(),
+    })
+    .unwrap()
+    .with_api_url(api)
+}
+
+#[test]
+fn github_example_payloads() {
+    let f = test_github("http://127.0.0.1:1");
+    let mut lines = Vec::new();
+    for (name, event, body) in fixtures("github") {
+        let hook = f
+            .parse(&event, &body)
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        if let Hook::Run(r) = &hook {
+            assert!(
+                f.repo_for_url(&r.clone_url).is_some(),
+                "{name}: {}",
+                r.clone_url
+            );
+            assert_eq!(r.event.sha.len(), 40, "{name}");
+        }
+        lines.push(summary(&name, &hook));
+    }
+    assert_eq!(lines.len(), 14, "every example payload: {lines:#?}");
+    insta::assert_snapshot!(lines.join("\n"), @r#"
+    check-run-completed: ignored: check run action "completed" needs nothing from Kiln
+    check-run-rerequested: ignored: check run "randscape" isn't one of Kiln's jobs
+    check-suite-requested: ignored: check suite action "requested" needs nothing from Kiln
+    check-suite-rerequested: rerun Codertocat/Hello-World failed jobs @ec26c3e
+    installation-created: ignored: installation events need nothing from Kiln: it finds installations when it needs them
+    ping: ignored: ping: the webhook reaches Kiln
+    pull-request-closed: ignored: pull request action "closed" doesn't start runs
+    pull-request-labeled: ignored: pull request action "labeled" doesn't start runs
+    pull-request-opened: pull_request refs/pull/2/head @ec26c3e pr=#2 master<-changes fork=false draft=false diff=before f95f852 repo=Codertocat/Hello-World(master, github) actor=Codertocat
+    pull-request-reopened: pull_request refs/pull/2/head @ec26c3e pr=#2 master<-changes fork=false draft=false diff=before f95f852 repo=Codertocat/Hello-World(master, github) actor=Codertocat
+    pull-request-synchronize: pull_request refs/pull/2/head @ec26c3e pr=#2 master<-changes fork=false draft=false diff=before f95f852 repo=Codertocat/Hello-World(master, github) actor=Codertocat
+    push: ignored: refs/tags/simple-tag was deleted
+    push-new-branch: push refs/heads/master @6113728 branch=master diff=default branch messages=["Initial commit"] repo=Codertocat/Hello-World(master, github) actor=Codertocat
+    push-with-installation: ignored: refs/tags/simple-tag was deleted
     "#);
 }

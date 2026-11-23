@@ -1,0 +1,461 @@
+//! The GitHub App client against a fake GitHub (wiremock): JWTs,
+//! installation tokens, check runs, and webhook parsing.
+
+use std::path::PathBuf;
+
+use base64::Engine;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+use kiln_forge::{
+    CommitStatus, DiffBase, Forge, GitHub, GitHubApp, HeaderMap, Hook, RepoRef, RerunTarget,
+    StatusState, check_run_body, github_signature,
+};
+use serde_json::{Value, json};
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
+use wiremock::matchers::{body_partial_json, header, method, path};
+use wiremock::{Mock, MockServer, Request, ResponseTemplate};
+
+use crate::recorded::test_github;
+
+const SHA: &str = "2222222222222222222222222222222222222222";
+
+fn fixture(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/github")
+        .join(name)
+}
+
+fn repo() -> RepoRef {
+    RepoRef::parse("acme/app").unwrap()
+}
+
+fn token_answer(expires_in: time::Duration) -> Value {
+    json!({
+        "token": "ghs_test",
+        "expires_at": (OffsetDateTime::now_utc() + expires_in).format(&Rfc3339).unwrap(),
+        "permissions": {"checks": "write", "contents": "write"},
+    })
+}
+
+/// A fake GitHub where the App is installed on acme/app as installation 42,
+/// minting tokens that expire after `expires_in`; `mints` tokens are expected.
+async fn github(expires_in: time::Duration, mints: u64) -> MockServer {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/app/installation"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id": 42})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/app/installations/42/access_tokens"))
+        .respond_with(ResponseTemplate::new(201).set_body_json(token_answer(expires_in)))
+        .expect(mints)
+        .mount(&server)
+        .await;
+    server
+}
+
+fn status(state: StatusState) -> CommitStatus {
+    CommitStatus {
+        context: "kiln/test (push)".into(),
+        state,
+        description: "running".into(),
+        target_url: "https://kiln.example.com/api/v1/orgs/acme/projects/app/runs/1/jobs/test"
+            .into(),
+        external_id: "01a2-run/test".into(),
+        started_at: None,
+        completed_at: None,
+    }
+}
+
+#[test]
+fn the_jwt_is_rs256_signed_by_the_apps_key() {
+    let f = test_github("http://127.0.0.1:1");
+    let jwt = f.jwt();
+    let parts: Vec<&str> = jwt.split('.').collect();
+    assert_eq!(parts.len(), 3);
+    let header: Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(parts[0]).unwrap()).unwrap();
+    assert_eq!(header["alg"], "RS256");
+    let claims: Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(parts[1]).unwrap()).unwrap();
+    assert_eq!(
+        claims["iss"], "Iv1.test",
+        "the client ID, as GitHub recommends"
+    );
+    let now = OffsetDateTime::now_utc().unix_timestamp();
+    let (iat, exp) = (
+        claims["iat"].as_i64().unwrap(),
+        claims["exp"].as_i64().unwrap(),
+    );
+    assert!(
+        iat <= now - 59 && iat >= now - 65,
+        "issued a minute ago: {iat} vs {now}"
+    );
+    assert!(
+        exp > now && exp - now <= 600,
+        "GitHub allows at most ten minutes: {exp}"
+    );
+
+    let public = std::fs::read(fixture("test-app-key.pub.der")).unwrap();
+    ring::signature::UnparsedPublicKey::new(&ring::signature::RSA_PKCS1_2048_8192_SHA256, public)
+        .verify(
+            format!("{}.{}", parts[0], parts[1]).as_bytes(),
+            &URL_SAFE_NO_PAD.decode(parts[2]).unwrap(),
+        )
+        .expect("a valid signature");
+}
+
+#[test]
+fn a_key_that_isnt_rsa_is_refused() {
+    let app = GitHubApp {
+        app_id: "1".into(),
+        client_id: String::new(),
+        private_key: "not a key".into(),
+        webhook_secret: "secret".into(),
+        url: "https://github.com".into(),
+    };
+    let e = GitHub::new(&app).err().unwrap();
+    assert!(e.contains("private key"), "{e}");
+    let debug = format!("{app:?}");
+    assert!(
+        !debug.contains("not a key") && !debug.contains("secret"),
+        "{debug}"
+    );
+}
+
+#[tokio::test]
+async fn tokens_are_minted_once_and_reused() {
+    let server = github(time::Duration::hours(1), 1).await;
+    let f = test_github(&server.uri());
+    assert_eq!(f.token(&repo()).await.unwrap(), "ghs_test");
+    assert_eq!(f.token(&repo()).await.unwrap(), "ghs_test");
+    // Both calls to GitHub authenticated as the App, with a JWT.
+    for r in server.received_requests().await.unwrap() {
+        let auth = r.headers.get("authorization").unwrap().to_str().unwrap();
+        assert!(auth.starts_with("Bearer ey"), "{auth}");
+        assert_eq!(r.headers.get("x-github-api-version").unwrap(), "2022-11-28");
+        assert!(
+            r.headers.get("user-agent").is_some(),
+            "GitHub refuses requests without one"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_token_about_to_expire_is_replaced() {
+    let server = github(time::Duration::minutes(2), 2).await;
+    let f = test_github(&server.uri());
+    f.token(&repo()).await.unwrap();
+    f.token(&repo()).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_repository_without_the_app_is_a_permanent_error() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/repos/acme/app/installation"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&server)
+        .await;
+    let f = test_github(&server.uri());
+    let e = f.token(&repo()).await.unwrap_err();
+    assert!(!e.retryable);
+    assert!(e.message.contains("isn't installed on acme/app"), "{e}");
+}
+
+#[tokio::test]
+async fn git_authenticates_as_the_installation_for_that_repository_only() {
+    let server = github(time::Duration::hours(1), 1).await;
+    let f = test_github(&server.uri());
+    assert!(f.proxies_git());
+    let auth = f.git_auth(&repo()).await.unwrap().unwrap();
+    assert_eq!(auth.url, "https://github.com/acme/app");
+    let basic = auth.authorization.strip_prefix("Basic ").unwrap();
+    assert_eq!(STANDARD.decode(basic).unwrap(), b"x-access-token:ghs_test");
+}
+
+#[tokio::test]
+async fn check_runs_are_created_then_updated() {
+    let server = github(time::Duration::hours(1), 1).await;
+    Mock::given(method("POST"))
+        .and(path("/repos/acme/app/check-runs"))
+        .and(header("authorization", "Bearer ghs_test"))
+        .and(body_partial_json(json!({
+            "name": "test (push)",
+            "head_sha": SHA,
+            "status": "queued",
+            "external_id": "01a2-run/test",
+        })))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({"id": 7})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("PATCH"))
+        .and(path("/repos/acme/app/check-runs/7"))
+        .and(body_partial_json(
+            json!({"status": "completed", "conclusion": "failure"}),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"id": 7})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let f = test_github(&server.uri());
+    let id = f
+        .set_status(&repo(), SHA, &status(StatusState::Pending), None)
+        .await
+        .unwrap();
+    assert_eq!(id.as_deref(), Some("7"));
+    let id = f
+        .set_status(&repo(), SHA, &status(StatusState::Failure), Some("7"))
+        .await
+        .unwrap();
+    assert_eq!(id.as_deref(), Some("7"));
+}
+
+#[tokio::test]
+async fn a_check_run_that_is_gone_is_made_again() {
+    let server = github(time::Duration::hours(1), 1).await;
+    Mock::given(method("PATCH"))
+        .and(path("/repos/acme/app/check-runs/7"))
+        .respond_with(ResponseTemplate::new(404))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/repos/acme/app/check-runs"))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({"id": 8})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let f = test_github(&server.uri());
+    let id = f
+        .set_status(&repo(), SHA, &status(StatusState::Success), Some("7"))
+        .await
+        .unwrap();
+    assert_eq!(id.as_deref(), Some("8"));
+}
+
+#[tokio::test]
+async fn refused_check_runs_say_whether_to_retry() {
+    for (code, retryable) in [(422, false), (403, true), (502, true)] {
+        let server = github(time::Duration::hours(1), 1).await;
+        Mock::given(method("POST"))
+            .and(path("/repos/acme/app/check-runs"))
+            .respond_with(ResponseTemplate::new(code).set_body_string("nope"))
+            .mount(&server)
+            .await;
+        let f = test_github(&server.uri());
+        let e = f
+            .set_status(&repo(), SHA, &status(StatusState::Success), None)
+            .await
+            .unwrap_err();
+        assert_eq!(e.retryable, retryable, "{code}: {e}");
+    }
+}
+
+#[test]
+fn check_run_bodies() {
+    let t = |s: &str| OffsetDateTime::parse(s, &Rfc3339).unwrap();
+    let running = CommitStatus {
+        started_at: Some(t("2026-11-23T10:00:00.123Z")),
+        ..status(StatusState::Pending)
+    };
+    insta::assert_json_snapshot!(check_run_body(SHA, &running), @r#"
+    {
+      "details_url": "https://kiln.example.com/api/v1/orgs/acme/projects/app/runs/1/jobs/test",
+      "external_id": "01a2-run/test",
+      "head_sha": "2222222222222222222222222222222222222222",
+      "name": "test (push)",
+      "output": {
+        "summary": "running\n\nhttps://kiln.example.com/api/v1/orgs/acme/projects/app/runs/1/jobs/test",
+        "title": "running"
+      },
+      "started_at": "2026-11-23T10:00:00Z",
+      "status": "in_progress"
+    }
+    "#);
+    let cancelled = CommitStatus {
+        description: "cancelled".into(),
+        target_url: "http://localhost:8090/x".into(),
+        started_at: Some(t("2026-11-23T10:00:00Z")),
+        completed_at: Some(t("2026-11-23T10:03:12Z")),
+        ..status(StatusState::Cancelled)
+    };
+    insta::assert_json_snapshot!(check_run_body(SHA, &cancelled), @r#"
+    {
+      "completed_at": "2026-11-23T10:03:12Z",
+      "conclusion": "cancelled",
+      "external_id": "01a2-run/test",
+      "head_sha": "2222222222222222222222222222222222222222",
+      "name": "test (push)",
+      "output": {
+        "summary": "cancelled\n\nhttp://localhost:8090/x",
+        "title": "cancelled"
+      },
+      "started_at": "2026-11-23T10:00:00Z",
+      "status": "completed"
+    }
+    "#);
+    for (state, conclusion) in [
+        (StatusState::Success, "success"),
+        (StatusState::Failure, "failure"),
+        (StatusState::Error, "failure"),
+        (StatusState::Skipped, "skipped"),
+        (StatusState::TimedOut, "timed_out"),
+    ] {
+        assert_eq!(
+            check_run_body(SHA, &status(state))["conclusion"],
+            conclusion
+        );
+    }
+    let pipeline = CommitStatus {
+        context: "kiln".into(),
+        ..status(StatusState::Failure)
+    };
+    assert_eq!(check_run_body(SHA, &pipeline)["name"], "pipeline");
+}
+
+#[tokio::test]
+async fn probe_names_the_app() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/app"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"slug": "kiln-acme", "owner": {"login": "acme"}})),
+        )
+        .mount(&server)
+        .await;
+    let info = test_github(&server.uri()).probe().await.unwrap();
+    assert_eq!(
+        (info.version.as_str(), info.user.as_str()),
+        ("App kiln-acme", "acme")
+    );
+    let jwt = |r: &Request| {
+        r.headers
+            .get("authorization")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_string()
+    };
+    assert!(jwt(&server.received_requests().await.unwrap()[0]).starts_with("Bearer ey"));
+}
+
+// --- Webhooks ---
+
+fn headers(event: &str, body: &[u8], secret: &str) -> HeaderMap {
+    let mut h = HeaderMap::new();
+    h.insert("x-github-event", event.parse().unwrap());
+    h.insert(
+        "x-github-delivery",
+        "72d3162e-cc78-11e3-81ab-4c9367dc0958".parse().unwrap(),
+    );
+    h.insert(
+        "x-hub-signature-256",
+        github_signature(secret, body).parse().unwrap(),
+    );
+    h
+}
+
+fn payload(name: &str) -> Value {
+    serde_json::from_slice(&std::fs::read(fixture(&format!("{name}.json"))).unwrap()).unwrap()
+}
+
+fn parse(event: &str, p: &Value) -> Hook {
+    let f = test_github("http://127.0.0.1:1");
+    f.parse(event, &serde_json::to_vec(p).unwrap()).unwrap()
+}
+
+fn ignored(h: Hook) -> String {
+    match h {
+        Hook::Ignore(why) => why,
+        other => panic!("not ignored: {other:?}"),
+    }
+}
+
+#[test]
+fn signatures() {
+    let f = test_github("http://127.0.0.1:1");
+    let body = br#"{"zen":"Keep it logically awesome."}"#;
+    f.verify(&headers("ping", body, "secret"), body).unwrap();
+    assert_eq!(
+        f.event_name(&headers("ping", body, "secret")).unwrap(),
+        "ping"
+    );
+    assert_eq!(
+        f.delivery_id(&headers("ping", body, "secret")).unwrap(),
+        "72d3162e-cc78-11e3-81ab-4c9367dc0958"
+    );
+    assert!(
+        f.verify(&headers("ping", body, "other secret"), body)
+            .is_err()
+    );
+    assert!(
+        f.verify(&headers("ping", body, "secret"), b"{}").is_err(),
+        "another body"
+    );
+    let mut h = headers("ping", body, "secret");
+    h.remove("x-hub-signature-256");
+    assert!(f.verify(&h, body).is_err(), "unsigned");
+    // The legacy SHA-1 header alone isn't enough.
+    h.insert("x-hub-signature", "sha1=0000".parse().unwrap());
+    assert!(f.verify(&h, body).is_err());
+}
+
+#[test]
+fn pushes() {
+    let mut p = payload("push-new-branch");
+    // A branch that already existed: compared with the commit before.
+    p["created"] = false.into();
+    p["before"] = "1".repeat(40).into();
+    let Hook::Run(r) = parse("push", &p) else {
+        panic!("not a run")
+    };
+    assert_eq!(r.diff, DiffBase::Before("1".repeat(40)));
+    assert_eq!(r.event.before_sha, "1".repeat(40));
+    assert!(!r.peel_tag);
+
+    // A tag: peeled, since an annotated tag's ref names the tag object.
+    p["ref"] = "refs/tags/v1.0.0".into();
+    let Hook::Run(r) = parse("push", &p) else {
+        panic!("not a run")
+    };
+    assert_eq!(
+        (r.event.r#type.as_str(), r.event.tag.as_str()),
+        ("tag", "v1.0.0")
+    );
+    assert!(r.peel_tag);
+    assert_eq!(r.diff, DiffBase::None);
+
+    p["ref"] = "refs/heads/gone".into();
+    p["deleted"] = true.into();
+    assert_eq!(ignored(parse("push", &p)), "refs/heads/gone was deleted");
+}
+
+#[test]
+fn pull_requests_from_forks_are_ignored() {
+    let mut p = payload("pull-request-opened");
+    p["pull_request"]["head"]["repo"]["id"] = 1.into();
+    assert!(ignored(parse("pull_request", &p)).contains("forks"));
+    // The fork was deleted.
+    p["pull_request"]["head"]["repo"] = Value::Null;
+    assert!(ignored(parse("pull_request", &p)).contains("forks"));
+}
+
+#[test]
+fn rerunning_one_of_kilns_check_runs() {
+    let mut p = payload("check-run-rerequested");
+    p["check_run"]["external_id"] = "01a2-run/build".into();
+    let Hook::Rerun(r) = parse("check_run", &p) else {
+        panic!("not a rerun")
+    };
+    assert_eq!(r.repo.to_string(), "github/hello-world");
+    assert_eq!(
+        r.target,
+        RerunTarget::Job {
+            run: "01a2-run".into(),
+            job: "build".into()
+        }
+    );
+}
