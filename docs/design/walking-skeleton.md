@@ -37,7 +37,7 @@ Order (revised 2026-11-19): the shortest path to something useful comes first. R
 **Demo:** `docker compose up` starts Kiln and Postgres; the server creates its org, answers `/readyz`, and stores and serves a blob through a signed URL. Done 2026-11-19: `compose.yaml`, and `crates/kiln-server/tests/it/server.rs` for blobs.
 
 ## Phase 3: Trigger and plan
-- [x] Design the public API: REST and JSON ([rest-api.md](rest-api.md), `api/openapi.json`), to trigger, get, list and cancel runs and to read a job's log from a byte offset (polled by `kiln logs -f`; streaming comes in phase 6). First built as Connect RPCs, then moved to REST before Phase 4.
+- [x] Design the public API: REST and JSON ([rest-api.md](rest-api.md), `api/openapi.json`), to trigger, get, list and cancel runs and to read a job's log from a byte offset (polled by `kiln logs -f` at first; Phase 8 added streaming). First built as Connect RPCs, then moved to REST before Phase 4.
 - [x] The server fetches `.kiln/pipeline.yaml` at the commit with a shallow `git fetch`, compiles it in `spawn_blocking`, and stores the Run with its IR snapshot and its Jobs.
 - [x] Scheduler (no background loop: it runs inside every transaction that changes a job, server-state.md §4):
   - [x] queues jobs whose `needs` are done;
@@ -53,7 +53,7 @@ Decisions made along the way: a new `manual` event type, always allowed for now 
 The fastest path to Kiln running its own pipeline on its own server, with the minimum needed to watch and stop a run. Cut down on 2026-11-19: the step cache, credential rotation, ephemeral runners and job tokens moved to phases 6 and 7.
 
 - [x] Test tooling ([testing.md](testing.md)): `insta` for snapshot tests, a nextest config with timeouts for hung tests.
-- [x] Dev environment: `just dev` starts the dev Postgres and a Forgejo container, seeded by `dev/forgejo.sh` (admin user, token, Kiln's repository pushed into it); `kiln-server` and the runner run from cargo on the host, so every URL is `localhost`. Phase 4 uses Forgejo only as the git host: runs clone over HTTP, and Kiln's repository stays off public hosting until the license is decided (VISION.md). Throwaway Forgejo containers in tests come with the adapter in Phase 5.
+- [x] Dev environment: `just dev` starts the dev Postgres and a Forgejo container, seeded by `dev/forgejo.sh` (admin user, token, Kiln's repository pushed into it); `kiln-server` and the runner run from cargo on the host, so every URL is `localhost`. Phase 4 uses Forgejo only as the git host: runs clone over HTTP. Throwaway Forgejo containers in tests come with the adapter in Phase 5.
 - [x] `RunnerService` on the server (`crates/kiln-server/src/runners.rs`):
   - [x] `RegisterRunner`: the registration token from `KILN_RUNNER_TOKEN`, stored hashed, exchanged for a runner credential; labels and capabilities;
   - [x] `Sync`: long poll woken by `NOTIFY` (one channel, the org in the payload), dispatch by `runs-on` labels and capabilities (jobs have no pool: a pool is runner-side configuration), lease renewal, lost-reply requeue;

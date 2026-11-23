@@ -1,6 +1,6 @@
 # Web UI
 
-**Status:** draft, 2026-11-22. Nothing here is built yet. Background: [VISION.md](../../VISION.md) ("Look and feel"), [ARCHITECTURE.md](../../ARCHITECTURE.md) ("Web UI"), and [research on live updates](../research/live-updates.md).
+Nothing here is built yet. Background: [VISION.md](../../VISION.md) ("Look and feel"), [ARCHITECTURE.md](../../ARCHITECTURE.md) ("Web UI"), and [research on live updates](../research/live-updates.md).
 
 ## 1. Principles
 

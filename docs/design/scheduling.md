@@ -1,7 +1,5 @@
 # Scheduling and Operational Pipelines
 
-**Status:** draft · **Started:** 2026-11-18 · **Related:** [pipeline-format.md](pipeline-format.md)
-
 How Kiln runs pipelines that start from a schedule, a button or an API call instead of a push: nightly tests, performance sweeps, VM reboots, cleanup jobs and other operational work. Jenkins is strong here today, and Jenkins users will expect it.
 
 An ops pipeline is an ordinary pipeline. It lives in a git repo (often a dedicated ops repo), compiles to the same IR, and uses the same runners, components and CEL. What's new is how it starts, how runs are kept from colliding, and what happens to its results.

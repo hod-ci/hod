@@ -62,7 +62,7 @@ fn plans_kilns_own_pipeline() {
         changed_files: vec!["proto/kiln/v1/event.proto".into()],
         pull_request: MessageField::some(ir::PullRequest {
             number: 7,
-            base_branch: "master".into(),
+            base_branch: "main".into(),
             ..Default::default()
         }),
         ..Default::default()
@@ -71,8 +71,8 @@ fn plans_kilns_own_pipeline() {
     type Case<'a> = (&'a str, ir::Event, bool, Vec<(&'a str, Status)>);
     let cases: Vec<Case> = vec![
         (
-            "push to master",
-            push("master"),
+            "push to main",
+            push("main"),
             true,
             vec![
                 ("protos", Run),
@@ -163,7 +163,7 @@ fn evaluation_errors_name_the_expression() {
 
 #[test]
 fn manual_runs_ignore_on_filters() {
-    // Kiln's own pipeline only runs on pushes to master, but a manual run of
+    // Kiln's own pipeline only runs on pushes to main, but a manual run of
     // any branch is planned.
     let p = kiln_pipeline();
     let ev = ir::Event {

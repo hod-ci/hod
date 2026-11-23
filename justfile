@@ -100,7 +100,7 @@ dev-runner *args:
 
 # Push HEAD to the dev Forgejo: its webhook starts a run on the dev server
 dev-push:
-    . .dev/env && git -c "http.extraHeader=Authorization: token $KILN_FORGEJO_TOKEN" push --force "$KILN_DEV_REPO" "HEAD:refs/heads/$(git rev-parse --abbrev-ref HEAD | sed 's/^HEAD$/master/')"
+    . .dev/env && git -c "http.extraHeader=Authorization: token $KILN_FORGEJO_TOKEN" push --force "$KILN_DEV_REPO" "HEAD:refs/heads/$(git rev-parse --abbrev-ref HEAD | sed 's/^HEAD$/main/')"
 
 # Push HEAD to the dev Forgejo and start a run of it
 dev-trigger: dev
@@ -128,7 +128,7 @@ lint:
 
 # Check protos and the REST API (api/openapi.json) for breaking changes
 # against a git branch
-breaking against="master":
+breaking against="main":
     {{buf}} breaking --against '.git#branch={{against}}'
     if git cat-file -e '{{against}}:api/openapi.json' 2>/dev/null; then \
         mkdir -p target && git show '{{against}}:api/openapi.json' > target/openapi-base.json && \
@@ -169,7 +169,7 @@ install:
 # Full check; run before committing
 check: gen-check sqlx-check lint test build
 
-# Tags v<version> on master, builds the release archives with Kiln's own
+# Tags v<version> on main, builds the release archives with Kiln's own
 # `dist` job (kiln run, from a clean worktree of the tag), pushes the tag to
 # the `github` remote (itayporezky/kiln) and creates a GitHub release with
 # the archives, SHA256SUMS and install.sh. Versions with a pre-release part
@@ -180,10 +180,10 @@ release version *kiln_run_args:
     set -euo pipefail
     version={{version}}
     tag=v$version
-    [ "$(git branch --show-current)" = master ] || { echo "release from master"; exit 1; }
+    [ "$(git branch --show-current)" = main ] || { echo "release from main"; exit 1; }
     git diff --quiet HEAD || { echo "commit or stash your changes first"; exit 1; }
     git fetch --quiet github
-    [ "$(git rev-parse HEAD)" = "$(git rev-parse github/master)" ] || { echo "push master to github first"; exit 1; }
+    [ "$(git rev-parse HEAD)" = "$(git rev-parse github/main)" ] || { echo "push main to github first"; exit 1; }
     if git rev-parse -q --verify "refs/tags/$tag" >/dev/null || git ls-remote --exit-code --tags github "refs/tags/$tag" >/dev/null; then
         echo "$tag exists already"; exit 1
     fi

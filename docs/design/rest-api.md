@@ -12,7 +12,7 @@ The public API of `kiln-server`: what the `kiln` CLI, the web UI, scripts and in
 ## 1. Conventions
 
 - **Base path and versioning:** everything is under `/api/v1`. Additive changes (new fields, endpoints, enum values) stay in v1, so clients must ignore fields they don't know.
-  - **Until Kiln 0.1, v1 may break.** Nothing outside this repository calls the API yet, so a breaking change changes v1 in place, and `just breaking` is expected to flag it once (Phase 4.5's job model was the first).
+  - **Until Kiln 0.1, v1 may break.** Nothing outside this repository calls the API yet, so a breaking change changes v1 in place, and `just breaking` is expected to flag it once.
   - From 0.1, a breaking change means `/api/v2`, served alongside v1 for a while.
 - **Resources are named by people's names, not IDs:** `/orgs/{org}/projects/{project}/runs/{number}`, as Buildkite does. Runs still have UUIDs (`id`), but URLs use the project's run number. Org and project names are `[A-Za-z0-9._-]`, so they appear in paths unescaped.
 - **Auth:** `Authorization: Bearer <token>`. For now the only token is the admin token. Per-user and per-org tokens come later, without changing paths. `/healthz`, `/readyz`, `/api/v1/openapi.json` and signed blob URLs need no token. Forge webhooks (`POST /orgs/{org}/webhooks/forgejo`) carry no token either: the forge signs their body with the webhook secret instead ([forges.md](forges.md)).
@@ -79,7 +79,7 @@ Each attempt has its own log; `?attempt=` reads an earlier one.
 
 This is GitLab's job trace model. HTTP `Range` requests can be added for tools that expect them.
 
-`GET …/jobs/{job}/log/stream` follows an attempt live as Server-Sent Events (Phase 8):
+`GET …/jobs/{job}/log/stream` follows an attempt live as Server-Sent Events:
 - It starts at `Last-Event-ID` if the client sends one (a reconnect), otherwise at `?offset=` (default 0). The attempt is fixed when the stream opens: the latest, unless `?attempt=` names another.
 - `event: log` carries `{"offset": N, "text": "…"}`, and its `id` is the byte offset after it. Log bytes travel as JSON because SSE would split a bare `\r` (progress bars) into lines. The text is UTF-8: a character cut by a chunk boundary waits for the rest, and invalid bytes become U+FFFD; offsets still count the log's raw bytes, so a resume is exact.
 - `event: end` carries `{"attempt": n, "result": "…"}` once the attempt has ended and everything before it has been sent; then the stream closes.

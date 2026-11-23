@@ -79,7 +79,7 @@ auth=(-H "Authorization: token $token")
 
 # The repository; 409 means it exists already.
 code=$(curl -s -o /dev/null -w '%{http_code}' "${auth[@]}" -H 'Content-Type: application/json' \
-    -d '{"name":"kiln","private":false,"default_branch":"master"}' "$forge/api/v1/user/repos")
+    -d '{"name":"kiln","private":false,"default_branch":"main"}' "$forge/api/v1/user/repos")
 case $code in 201 | 409) ;; *) echo "creating kiln/kiln failed: HTTP $code" >&2; exit 1 ;; esac
 
 # Kiln's own tokens and the webhook secret, generated once.
@@ -108,7 +108,7 @@ fi
 # git config.
 repo=$forge/kiln/kiln.git
 branch=$(git rev-parse --abbrev-ref HEAD)
-[ "$branch" = HEAD ] && branch=master
+[ "$branch" = HEAD ] && branch=main
 git -c "http.extraHeader=Authorization: token $token" push --quiet --force "$repo" "HEAD:refs/heads/$branch"
 
 cat > "$state/env" <<EOF

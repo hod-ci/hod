@@ -2102,7 +2102,6 @@ dependencies = [
  "subtle",
  "time",
  "tokio",
- "tracing",
  "url",
  "wiremock",
 ]

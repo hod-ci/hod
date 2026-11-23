@@ -9,9 +9,9 @@ What `kiln-server` keeps in Postgres ([ADR-0008](../adr/0008-postgres.md)), the 
 - **Timestamps** are `timestamptz`. Durations are milliseconds in `bigint`.
 - **Protobuf in the database:** a run's event and pipeline IR are stored as encoded protobuf (`bytea`), the exact bytes the runner receives. Fields we filter or sort on (`sha`, `ref`, job names) are copied into columns.
 - **Status columns are `text` with a `CHECK`**, not Postgres enums: adding a state is then a plain migration.
-- **Concurrency:** changes to a run's jobs are serialized by locking the run's row (section 4), and jobs have a `lease_seq` that fences stale runners. Runs and jobs also have a `version`, a change counter that every update adds one to. Nothing compares it yet: it is there for live views (Phase 5 and the UI), which can ask "what changed since version N" and send only that.
+- **Concurrency:** changes to a run's jobs are serialized by locking the run's row (section 4), and jobs have a `lease_seq` that fences stale runners. Runs and jobs also have a `version`, a change counter that every update adds one to. Nothing compares it yet: it is there for live views such as the UI, which can ask "what changed since version N" and send only that.
 - **Secrets are stored as SHA-256 hashes** (runner credentials, registration tokens), never in plain text.
-- **Logs are kept in blob storage** ([ADR-0009](../adr/0009-blob-storage.md)). The one exception is a running attempt's log: its chunks wait in `log_chunks`, so they survive a server restart, until the attempt ends and they are joined into one blob and deleted (Phase 8). Rows there are only inserted and deleted, never updated.
+- **Logs are kept in blob storage** ([ADR-0009](../adr/0009-blob-storage.md)). The one exception is a running attempt's log: its chunks wait in `log_chunks`, so they survive a server restart, until the attempt ends and they are joined into one blob and deleted. Rows there are only inserted and deleted, never updated.
 
 ## 2. Tables
 
@@ -19,17 +19,17 @@ What `kiln-server` keeps in Postgres ([ADR-0008](../adr/0008-postgres.md)), the 
 |---|---|---|
 | `orgs` | `id` | `name` (unique) |
 | `projects` | `(org_id, id)` | `name` (unique per org), `repo_url` (unique per org), `default_branch`, `next_run_number` |
-| `runs` | `(org_id, id)` | `project_id`, `number` (unique per project), `status`, `result`, `attempt`, `trigger` (the event type: `manual`, `push`, `tag`, `pull_request`), `sha`, `ref`, `event` (protobuf), `pipeline_ir` (protobuf), `forge` and `forge_repo` (where its commit statuses go, Phase 5; null for repositories off the configured forge), `created_at`, `started_at`, `finished_at`, `cancelled_at`, `version` |
+| `runs` | `(org_id, id)` | `project_id`, `number` (unique per project), `status`, `result`, `attempt`, `trigger` (the event type: `manual`, `push`, `tag`, `pull_request`), `sha`, `ref`, `event` (protobuf), `pipeline_ir` (protobuf), `forge` and `forge_repo` (where its commit statuses go; null for repositories off the configured forge), `created_at`, `started_at`, `finished_at`, `cancelled_at`, `version` |
 | `jobs` | `(org_id, id)` | `run_id`, `name` (unique per run), `needs[]`, `runs_on[]`, `capabilities[]`, `status`, `result`, `reason_code`, `reason`, `attempt`, `run_attempt`, `max_attempts`, `retry_running`, `runner_id`, `lease_seq`, `lease_expires_at`, `queued_at`, `started_at`, `finished_at`, `version` |
-| `job_attempts` | `(org_id, job_id, attempt)` | `run_attempt`, `runner_id`, `lease_seq`, `assigned_at`, `started_at`, `finished_at`, `result`, `reason_code`, `reason`: one row per assignment, written when the job is assigned and never changed once the attempt has ended (Phase 4.5), except for its log's state: `events_seq` (the last runner event stored), `log_len` (log bytes received) and `log_stored` (the log is in blob storage, Phase 8) |
-| `log_chunks` | `(org_id, job_id, attempt, offset)` | `data`: a running attempt's log, chunk by chunk, until it is in blob storage (Phase 8) |
-| `steps` | `(org_id, job_id, attempt, idx)` | `name`, `outcome`, `exit_code`, `reason`, `started_at`, `duration_ms`, `log_offset` (where the step starts in the job's log, Phase 4) |
+| `job_attempts` | `(org_id, job_id, attempt)` | `run_attempt`, `runner_id`, `lease_seq`, `assigned_at`, `started_at`, `finished_at`, `result`, `reason_code`, `reason`: one row per assignment, written when the job is assigned and never changed once the attempt has ended, except for its log's state: `events_seq` (the last runner event stored), `log_len` (log bytes received) and `log_stored` (the log is in blob storage) |
+| `log_chunks` | `(org_id, job_id, attempt, offset)` | `data`: a running attempt's log, chunk by chunk, until it is in blob storage |
+| `steps` | `(org_id, job_id, attempt, idx)` | `name`, `outcome`, `exit_code`, `reason`, `started_at`, `duration_ms`, `log_offset` (where the step starts in the job's log) |
 | `job_outputs` | `(org_id, job_id, blob_key)` | `size`, `sha256` |
 | `runners` | `(org_id, id)` | `pool`, `name`, `labels[]`, `capabilities[]`, `os`, `arch`, `version`, `slots`, `ephemeral`, `status`, `credential_hash`, `credential_expires_at`, `last_seen_at` |
 | `registration_tokens` | `(org_id, id)` | `pool`, `token_hash` (unique), `one_time`, `expires_at`, `used_at` |
-| `cache_entries` | `(org_id, project_id, scope, key)` | `kind` (`step` or `dependency`), `family` (a dependency cache's fallback, empty for steps), `blob_key` (unique), `size`, `sha256`, `job_id` (who wrote it), `created_at`, `last_used_at`: the step and dependency caches, by ref scope (Phase 6, [runner-protocol.md](runner-protocol.md) section 8). The first entry for a key wins (`ON CONFLICT DO NOTHING`) |
-| `webhook_deliveries` | `(org_id, id)` | `forge`, `delivery_id` (unique per forge), `event`, `ref`, `sha`, `body`, `status`, `reason`, `run_id`, `attempts`, `next_attempt_at`, `received_at`, `finished_at` (Phase 5, [forges.md](forges.md)) |
-| `commit_statuses` | `(org_id, id)` | `run_id` or `delivery_id`, `context` (unique per run, or per delivery), `forge`, `forge_repo`, `sha`, `state`, `description`, `target_url`, `version`, `sent_version`, `attempts`, `next_attempt_at`, `last_error`: the status Kiln wants the forge to show, and how far sending it got (Phase 5) |
+| `cache_entries` | `(org_id, project_id, scope, key)` | `kind` (`step` or `dependency`), `family` (a dependency cache's fallback, empty for steps), `blob_key` (unique), `size`, `sha256`, `job_id` (who wrote it), `created_at`, `last_used_at`: the step and dependency caches, by ref scope ([runner-protocol.md](runner-protocol.md) section 8). The first entry for a key wins (`ON CONFLICT DO NOTHING`) |
+| `webhook_deliveries` | `(org_id, id)` | `forge`, `delivery_id` (unique per forge), `event`, `ref`, `sha`, `body`, `status`, `reason`, `run_id`, `attempts`, `next_attempt_at`, `received_at`, `finished_at` ([forges.md](forges.md)) |
+| `commit_statuses` | `(org_id, id)` | `run_id` or `delivery_id`, `context` (unique per run, or per delivery), `forge`, `forge_repo`, `sha`, `state`, `description`, `target_url`, `version`, `sent_version`, `attempts`, `next_attempt_at`, `last_error`: the status Kiln wants the forge to show, and how far sending it got |
 | `server_keys` | `name` | `secret`: server-wide keys, such as the one that signs blob URLs. Not org data. |
 
 Indexes beyond the keys:
@@ -102,9 +102,9 @@ A job's **status** says where it is; once it has ended, its **result** says how,
 
 **Run attempt**: `runs.attempt`, from 1. Rerunning an ended run's jobs starts its next attempt (GitHub's `run_attempt`): the jobs rerun get `run_attempt` set to it, and the engine passes it to steps as `KILN_RUN_ATTEMPT`. Jobs not rerun keep their results, outputs and `run_attempt`.
 
-**Webhook delivery** (Phase 5): `pending` when stored, then `done` (it started a run; `run_id` set in the run's own transaction), `ignored` (an event that doesn't start runs, stored that way at once; or `on:` doesn't fire, or no pipeline file) or `failed` (the pipeline doesn't compile, or fetching failed after its retries). Ended deliveries are deleted after 30 days.
+**Webhook delivery**: `pending` when stored, then `done` (it started a run; `run_id` set in the run's own transaction), `ignored` (an event that doesn't start runs, stored that way at once; or `on:` doesn't fire, or no pipeline file) or `failed` (the pipeline doesn't compile, or fetching failed after its retries). Ended deliveries are deleted after 30 days.
 
-**Commit status** (Phase 5): every change Kiln wants shown bumps `version`; the sender posts the newest version and records it in `sent_version`. `version > sent_version` means "to send". A status it gives up on (not retryable, or unsent for 24 h) is marked sent with its `last_error`.
+**Commit status**: every change Kiln wants shown bumps `version`; the sender posts the newest version and records it in `sent_version`. `version > sent_version` means "to send". A status it gives up on (not retryable, or unsent for 24 h) is marked sent with its `last_error`.
 
 **Runner**:
 - `online` after `RegisterRunner`;
@@ -115,19 +115,19 @@ A job's **status** says where it is; once it has ended, its **result** says how,
 
 Every transition is one transaction, and two servers racing on the same row can't both win.
 
-- **Plan a run** (Phase 3): take the run's number from its project (`UPDATE projects SET next_run_number = next_run_number + 1`, which also serializes concurrent triggers), insert the run and all its jobs as `pending`, then advance it. One transaction, so a run is never half-created. Projects are found by repository URL, and created on the first trigger. A run from a webhook marks its delivery `done` in the same transaction, only if it is still `pending`; otherwise the transaction rolls back, so a delivery never starts two runs.
-- **Advance a run** (`kiln-server/src/scheduler.rs`, Phase 3):
+- **Plan a run**: take the run's number from its project (`UPDATE projects SET next_run_number = next_run_number + 1`, which also serializes concurrent triggers), insert the run and all its jobs as `pending`, then advance it. One transaction, so a run is never half-created. Projects are found by repository URL, and created on the first trigger. A run from a webhook marks its delivery `done` in the same transaction, only if it is still `pending`; otherwise the transaction rolls back, so a delivery never starts two runs.
+- **Advance a run** (`kiln-server/src/scheduler.rs`):
   - lock the run's row (`SELECT … FOR UPDATE`), so changes to one run's jobs are decided one at a time;
   - decide each `pending` job whose needs are all terminal with `kiln_pipeline::decide_job`, the rules `kiln run` uses: queue it, skip it, or fail it (an `if:` that doesn't evaluate). Repeat until nothing changes, so skips cascade;
   - in a cancelled run instead: end `pending` and `queued` jobs as `cancelled`, and move `assigned` and `running` ones to `canceling`;
   - recompute the run's status and result;
-  - for a run on a forge, upsert each job's desired commit status (`kiln/<job>`) when it changed, and `pg_notify('kiln_statuses', …)` (Phase 5, [forges.md](forges.md)).
+  - for a run on a forge, upsert each job's desired commit status (`kiln/<job>`) when it changed, and `pg_notify('kiln_statuses', …)` ([forges.md](forges.md)).
 
   There is no background loop: advancing runs in the same transaction as whatever changed a job (planning, cancelling, a job's completion), so no change is missed.
-- **Cancel a run** (Phase 3): set `cancelled_at`, then advance. `canceling` jobs are left to their runners, which `Sync` and `PushJobEvents` tell to stop.
-- **Rerun a run** (Phase 4.5; `scheduler::rerun`): lock the run, which must have ended (otherwise 409); add one to `attempt` and clear `cancelled_at`; reset the chosen jobs to `pending` (clearing their result, reason, timestamps and `job_outputs`, with `run_attempt` set to the new attempt); advance. With `failed`, the chosen jobs are those whose result is `failure`, `error`, `cancelled` or `timed_out`, and every job that needs them, transitively; with `all`, every job. Jobs that succeeded keep their outputs, so the jobs that need them get them as before.
+- **Cancel a run**: set `cancelled_at`, then advance. `canceling` jobs are left to their runners, which `Sync` and `PushJobEvents` tell to stop.
+- **Rerun a run** (`scheduler::rerun`): lock the run, which must have ended (otherwise 409); add one to `attempt` and clear `cancelled_at`; reset the chosen jobs to `pending` (clearing their result, reason, timestamps and `job_outputs`, with `run_attempt` set to the new attempt); advance. With `failed`, the chosen jobs are those whose result is `failure`, `error`, `cancelled` or `timed_out`, and every job that needs them, transitively; with `all`, every job. Jobs that succeeded keep their outputs, so the jobs that need them get them as before.
 - **Lock order.** Every transaction that changes a job's status locks the job's run first, then the job, as `advance` does. Two transactions then never wait on each other in a cycle. Renewing a lease and recording steps touch only the job's own rows and take no run lock.
-- **Dispatch** (`Sync`, Phase 4; `scheduler::dispatch`), which also inserts the attempt's `job_attempts` row:
+- **Dispatch** (`Sync`; `scheduler::dispatch`), which also inserts the attempt's `job_attempts` row:
   - read the oldest queued jobs whose `runs-on` labels and capabilities the runner covers (`runs_on <@ $labels AND capabilities <@ $caps`), without locking them;
   - for each candidate, in its own transaction: lock its run with `FOR UPDATE SKIP LOCKED`, moving on to the next candidate if another transaction holds it; then `UPDATE jobs SET status = 'assigned', runner_id, lease_seq = lease_seq + 1, attempt = attempt + 1, lease_expires_at = now() + $ttl WHERE … AND status = 'queued'`, which matches nothing if another server took the job first; then advance the run (it is `running` from its first assignment).
 
@@ -140,9 +140,9 @@ Every transition is one transaction, and two servers racing on the same row can'
   - for each expired lease: lock the run, close the attempt, then requeue the job or end it (the attempt rules in section 3), but only if the lease is still the one that expired (`… AND lease_seq = $seq`), so a sweep racing a `CompleteJob` changes nothing. A lost reply (a `Sync` that doesn't list a job leased to the runner) is handled the same way, at once;
   - mark runners not seen for `runner_gone` (10 min) `gone`;
   - end jobs queued for longer than `queue_timeout` (24 h) as `error` / `no_runner`. Until then, the API's job `reason` says when no online runner offers what a queued job needs.
-- **Deliveries** (Phase 5): one server at a time (`pg_try_advisory_xact_lock`, as the lease watcher) takes the oldest due `pending` delivery, leasing it by moving `next_attempt_at` forward, and processes it; woken by `pg_notify('kiln_webhooks', …)` and a 5 s poll.
-- **Statuses** (Phase 5): any server claims up to 20 rows with `version > sent_version` that are due (`FOR UPDATE SKIP LOCKED`, leased for 30 s), posts them, then sets `sent_version`, or backs off `next_attempt_at` (1 s doubling up to 5 min).
-- **Cache** (Phase 6): committing an entry evicts its scope's least recently used entries beyond the scope's cap (10 GiB), in the same transaction. Hourly, one server at a time (advisory lock `kilncach`) deletes entries unused for 7 days, evicts scopes still over the cap, and deletes cache blobs no entry refers to once they are older than a signed URL's lifetime plus an hour, so a blob still being uploaded is never deleted. A hit moves `last_used_at` forward at most once an hour.
+- **Deliveries**: one server at a time (`pg_try_advisory_xact_lock`, as the lease watcher) takes the oldest due `pending` delivery, leasing it by moving `next_attempt_at` forward, and processes it; woken by `pg_notify('kiln_webhooks', …)` and a 5 s poll.
+- **Statuses**: any server claims up to 20 rows with `version > sent_version` that are due (`FOR UPDATE SKIP LOCKED`, leased for 30 s), posts them, then sets `sent_version`, or backs off `next_attempt_at` (1 s doubling up to 5 min).
+- **Cache**: committing an entry evicts its scope's least recently used entries beyond the scope's cap (10 GiB), in the same transaction. Hourly, one server at a time (advisory lock `kilncach`) deletes entries unused for 7 days, evicts scopes still over the cap, and deletes cache blobs no entry refers to once they are older than a signed URL's lifetime plus an hour, so a blob still being uploaded is never deleted. A hit moves `last_used_at` forward at most once an hour.
 - **Migrations:** sqlx's Postgres migrator takes an advisory lock, so servers starting together apply migrations once.
 
 ## 5. Not yet
@@ -151,7 +151,7 @@ Every transition is one transaction, and two servers racing on the same row can'
 - Fair dispatch between projects (today: oldest queued job first).
 - Row-level security as a second guard for `org_id`.
 - Partitioning `steps` and `jobs` by time, if they grow large.
-- Fetching pipelines (Phase 3 shells out to `git`; `kiln-server/src/git.rs`):
-  - only public repositories: clone credentials (the forge token, job tokens) come in phase 7, and URLs with credentials in them are refused;
+- Fetching pipelines (the server shells out to `git`; `kiln-server/src/git.rs`):
+  - URLs with credentials in them are refused; private repositories are read with the forge's own credentials ([ADR-0014](../adr/0014-git-through-the-server.md));
   - `https` URLs can still reach hosts on the server's own network. Webhooks only name repositories on the configured forge (their clone URL must start with its URL), and only the admin can trigger other URLs; admins restricting hosts comes later;
   - the server doesn't check that the commit is on the ref it is run for.

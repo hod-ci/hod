@@ -1,6 +1,6 @@
 # Kiln — Architecture
 
-Status: **draft v0**; development started 2026-11-18. This covers the decisions that are hard to reverse. Detailed API specs live in `proto/` (IR and runner protocol) and `api/openapi.json` (the public REST API). Each major choice gets an ADR in [`docs/adr/`](docs/adr/), and longer designs live in [`docs/design/`](docs/design/).
+This covers the decisions that are hard to reverse. Detailed API specs live in `proto/` (IR and runner protocol) and `api/openapi.json` (the public REST API). Each major choice gets an ADR in [`docs/adr/`](docs/adr/), and longer designs live in [`docs/design/`](docs/design/).
 
 ## Overview
 
@@ -42,7 +42,7 @@ One Rust binary. Every subsystem runs in-process so a single node works with no 
 - **API.** REST and JSON for the CLI, UI and scripts ([docs/design/rest-api.md](docs/design/rest-api.md)), with an OpenAPI document generated from the code. ConnectRPC for runners (protobuf, unary). Server-Sent Events for live UI updates.
 - **Engine.** Turns a trigger into a Run, plans Jobs from the pipeline IR, schedules them onto runners, and drives the state machine. All state transitions are transactional writes to the database. The database is the source of truth and there is no in-memory-only state.
 - **Log hub.** Receives log chunks from runners, fans them out to live viewers, and flushes them to object storage.
-- **Forge adapters** (`kiln-forge`, [docs/design/forges.md](docs/design/forges.md)). Forgejo first (the dev forge, testable offline: [docs/design/testing.md](docs/design/testing.md); done in phase 5), then GitHub as a GitHub App with check runs ([ADR-0015](docs/adr/0015-github-app.md), phase 9), then GitLab and Bitbucket, all behind one adapter interface. A server can have several at once. They handle webhooks in, and commit statuses and check runs out. Runners clone through the server's git proxy, so forge credentials stay on the server ([ADR-0014](docs/adr/0014-git-through-the-server.md)).
+- **Forge adapters** (`kiln-forge`, [docs/design/forges.md](docs/design/forges.md)). Forgejo first (the dev forge, testable offline: [docs/design/testing.md](docs/design/testing.md)), then GitHub as a GitHub App with check runs ([ADR-0015](docs/adr/0015-github-app.md)), then GitLab and Bitbucket, all behind one adapter interface. A server can have several at once. They handle webhooks in, and commit statuses and check runs out. Runners clone through the server's git proxy, so forge credentials stay on the server ([ADR-0014](docs/adr/0014-git-through-the-server.md)).
 - **Cache index.** Maps step cache keys to stored outputs.
 - **AI layer.** Failure triage, migration and an MCP server. It is optional and has no effect on correctness when disabled.
 

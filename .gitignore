@@ -4,3 +4,6 @@ target/
 /tools/rust/
 .env
 /.dev/
+
+# UI mockups (FigCraft), kept out of git for now
+/docs/design/mockups/

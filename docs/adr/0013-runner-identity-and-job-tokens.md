@@ -3,7 +3,7 @@
 **Status:** Accepted · **Date:** 2026-11-22
 
 ## Context
-Until phase 7, a runner exchanged the server's one `KILN_RUNNER_TOKEN` for a random bearer credential that lasted 30 days and was never renewed. Jobs had no credentials at all, so repositories had to be public. A runner that registered again lost the jobs it was running, because they belonged to its old ID.
+Before this decision, a runner exchanged the server's one `KILN_RUNNER_TOKEN` for a random bearer credential that lasted 30 days and was never renewed. Jobs had no credentials at all, so repositories had to be public. A runner that registered again lost the jobs it was running, because they belonged to its old ID.
 
 Current practice in other CI systems (researched 2026-11-22):
 - **GitHub Actions:** the runner makes an RSA key pair and registers the public half. It gets short-lived OAuth access tokens by signing a JWT assertion (`.credentials_rsaparams`, `VssOAuthJwtBearerAssertion` in `actions/runner`). Ephemeral runners use single-use just-in-time configs.

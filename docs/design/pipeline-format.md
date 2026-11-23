@@ -1,8 +1,6 @@
 # Pipeline Format
 
-**Status:** accepted for v0 · **Started:** 2026-11-18 · **Decisions:** [ADR-0001](../adr/0001-protobuf-ir.md) to [ADR-0006](../adr/0006-components.md)
-
-The design of Kiln's pipeline format. Each section says what we chose, why, and what we rejected. This doc keeps evolving; the ADRs record each decision as it was made. Worked examples live in [`docs/examples/`](../examples/):
+The design of Kiln's pipeline format. Each section says what we chose, why, and what we rejected. This doc keeps evolving; the ADRs ([ADR-0001](../adr/0001-protobuf-ir.md) to [ADR-0006](../adr/0006-components.md)) record each decision as it was made. Worked examples live in [`docs/examples/`](../examples/):
 
 | File | What it shows |
 |---|---|

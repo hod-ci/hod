@@ -151,7 +151,7 @@ The runner can't tell the difference.
 - It asks `PrepareUpload` for a URL, uploads the archive, and lists the archives in `CompleteJob`.
 - Jobs that need this one receive download URLs in their assignment.
 
-**Caches** (phase 6). Two kinds of entry go through the same RPCs, told apart by `kind`:
+**Caches**. Two kinds of entry go through the same RPCs, told apart by `kind`:
 - **Step cache:** for a step with `cache.inputs`, the runner computes the key as the engine does locally and calls `LookupCache`. On a hit, the reply has a download URL for the stored outputs, and the step is skipped. On a miss, the runner runs the step, uploads its outputs (`PrepareUpload` with `BLOB_KIND_CACHE`) and calls `CommitCache`.
 - **Dependency cache:** for a job with `cache:` ([pipeline-format.md](pipeline-format.md), section 7), the lookup also sends the entry's `family`. Without an entry for the exact key, the server returns the newest entry of the same family, with `exact` false, and the runner saves a new entry after the job.
 - The first commit for a key wins, so runners racing on the same key are harmless; the loser's blob is deleted.
