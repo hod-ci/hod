@@ -55,7 +55,10 @@ pub(crate) fn run(args: RunArgs) -> Result<ExitCode> {
     let event = event(&args.event)?;
 
     let root = project_root(&path);
-    let source = source(&root)?;
+    let (source, from_git) = source(&root)?;
+    if let Some(dir) = &args.outputs {
+        check_outputs_dir(&root, dir, from_git)?;
+    }
     let state = kiln_cel::cache_dir().ok_or("no cache directory: set KILN_CACHE_DIR")?;
     let mut opts = Options::new(source, state.clone());
     opts.default_image = args.default_image;
@@ -153,10 +156,70 @@ fn project_root(pipeline: &Path) -> PathBuf {
     git(&["-C", &dir.to_string_lossy(), "rev-parse", "--show-toplevel"]).map_or(dir, PathBuf::from)
 }
 
+/// Refuses an `--outputs` directory that the next run would copy as part of
+/// the project, or whose `<job>` directories could be the user's own: one
+/// inside the project, unless git ignores it (`out/` in `.gitignore`).
+fn check_outputs_dir(root: &Path, dir: &Path, from_git: bool) -> Result<()> {
+    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let abs = absolute(dir)?;
+    if !abs.starts_with(&root) {
+        return Ok(());
+    }
+    // With a trailing slash too: `out/` in .gitignore only matches
+    // directories, and the directory may not exist yet.
+    let mut as_dir = abs.clone().into_os_string();
+    as_dir.push("/");
+    let ignored = from_git
+        && abs != root
+        && std::process::Command::new("git")
+            .arg("-C")
+            .arg(&root)
+            .args(["check-ignore", "--"])
+            .arg(&abs)
+            .arg(&as_dir)
+            .stdout(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+    if ignored {
+        return Ok(());
+    }
+    Err(format!(
+        "--outputs {}: that is inside the project ({}), where a job's outputs could replace your own files. \
+         Pick a directory outside it, or one that .gitignore ignores (such as out/).",
+        dir.display(),
+        root.display()
+    )
+    .into())
+}
+
+/// `path` made absolute, with symlinks resolved as far as it exists.
+fn absolute(path: &Path) -> Result<PathBuf> {
+    let path = std::env::current_dir()?.join(path);
+    let mut existing = path.as_path();
+    let mut rest = Vec::new();
+    while !existing.exists() {
+        let Some(parent) = existing.parent() else {
+            break;
+        };
+        rest.push(existing.file_name().unwrap_or_default().to_os_string());
+        existing = parent;
+    }
+    let mut abs = existing.canonicalize()?;
+    for part in rest.into_iter().rev() {
+        if part == ".." {
+            abs.pop();
+        } else if part != "." && !part.is_empty() {
+            abs.push(part);
+        }
+    }
+    Ok(abs)
+}
+
 /// The files of the project at `root`: git's view (tracked and untracked but
-/// not ignored) when `root` is in a repository, else every file. `.git` is
-/// only mounted when `root` is the repository's top level.
-fn source(root: &Path) -> Result<Source> {
+/// not ignored) when `root` is in a repository, else every file, and whether
+/// git listed them. `.git` is only mounted when `root` is the repository's
+/// top level.
+fn source(root: &Path) -> Result<(Source, bool)> {
     let top = git(&[
         "-C",
         &root.to_string_lossy(),
@@ -165,15 +228,15 @@ fn source(root: &Path) -> Result<Source> {
     ])
     .map(PathBuf::from);
     let Some(top) = top else {
-        return Ok(Source::from_dir(root)?);
+        return Ok((Source::from_dir(root)?, false));
     };
     let mut source = Source::from_git(root)?;
     if source.files.is_empty() {
         // The project is ignored by the enclosing repository (e.g. under target/).
-        return Ok(Source::from_dir(root)?);
+        return Ok((Source::from_dir(root)?, false));
     }
     if top.canonicalize().ok() != root.canonicalize().ok() {
         source.git_dir = None;
     }
-    Ok(source)
+    Ok((source, true))
 }

@@ -129,7 +129,7 @@ kiln run --changed docs/a.md,docs/b.md # say which files changed
 kiln run --job build                   # only build and the jobs it needs
 kiln run -j 2                          # at most two jobs at once (default: CPUs, up to 4)
 kiln run --no-cache                    # run every step: ignore the step cache
-kiln run --outputs out                 # copy each job's outputs into out/<job>/
+kiln run --outputs out                 # copy each job's outputs into out/<job>/ (out/ in .gitignore)
 kiln run --keep-workspaces             # keep the jobs' workspaces, to look around after
 ```
 
