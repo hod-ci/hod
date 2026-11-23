@@ -124,11 +124,12 @@ jobs:
         outputs: [dist/]
 
   # The release archives of the kiln CLI (static Linux binaries), for tags
-  # and manual runs. `just release` runs this job with
-  # `kiln run --outputs` and publishes what it outputs. .kiln/dist.sh pins
-  # zig and cargo-zigbuild; the tools are cached under /opt/kiln-dist.
+  # and manual runs, once lint and the tests pass. `just release` runs this
+  # job with `kiln run --outputs` and publishes what it outputs.
+  # .kiln/dist.sh pins zig and cargo-zigbuild; the tools are cached under
+  # /opt/kiln-dist.
   dist:
-    needs: [celcheck]
+    needs: [celcheck, lint, test]
     if: vars.is_release || event.type == "manual"
     image: rust:1.99
     cache:

@@ -118,7 +118,7 @@ fn release_tag_renders_vars() {
     );
     let out = r.to_string();
     assert!(
-        out.contains("✓ dist      needs celcheck; image rust:1.99"),
+        out.contains("✓ dist      needs celcheck, lint, test; image rust:1.99"),
         "{out}"
     );
 }
