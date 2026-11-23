@@ -126,7 +126,7 @@ What each part does:
 | Files under some paths changed | `changed("api/**", "proto/**", "buf.yaml")` |
 | A pull request into `main` | `has(event.pull_request) && event.pull_request.base_branch == "main"` |
 
-`changed()` takes up to ten string patterns, with the same rules as `cache.inputs`: `*` stays within a directory, `**` crosses directories, and a directory name (`docs`) covers everything under it. When Kiln doesn't know what changed (tags, manual runs, `kiln run` without `--changed`), `changed()` is true, so the work runs.
+`changed()` takes up to ten string patterns, with the same rules as `cache.inputs`: `*` stays within a directory, `**` crosses directories, a directory name (`docs`) covers everything under it, and `./src` is the same as `src`. When Kiln doesn't know what changed (tags, manual runs, `kiln run` without `--changed`), `changed()` is true, so the work runs.
 
 ### Values Kiln gives you
 
@@ -138,7 +138,7 @@ In expressions (`if:`, `vars`, `${{ }}`) the event is `event`, and in every step
 | `event.ref` | `"refs/heads/main"` | `KILN_REF` |
 | `event.sha` | `"3f9c2a1…"` | `KILN_SHA` |
 | `event.short_sha` | `"3f9c2a1"` | |
-| `event.branch` | `"main"` (pushes only) | `KILN_BRANCH` |
+| `event.branch` | `"main"` (pushes, and manual runs on a branch) | `KILN_BRANCH` |
 | `event.is_default_branch` | `true` for a push to the default branch | |
 | `event.tag` | `"v1.2.0"` (tags only) | `KILN_TAG` |
 | `event.semver` | set for version tags: `prefix`, `major`, `minor`, `patch`, `prerelease`, `build`, `version` (`"1.2.0-rc.1"`, without `v` or prefix) | |

@@ -156,23 +156,17 @@ fn describe(e: &ExecutionError) -> String {
 /// Compiled `changed()` patterns, shared by every evaluation.
 type Patterns = Arc<Mutex<HashMap<String, Pattern>>>;
 
-/// `event.changed_files`, or an empty list if `event` has none.
-fn changed_files(event: &Value) -> Arc<Vec<String>> {
+/// `event.changed_files`, or an empty list if `event` has none. Shares the
+/// event's list rather than copying it, since this runs for every
+/// evaluation and the list can hold every file in the repository.
+fn changed_files(event: &Value) -> Arc<Vec<Value>> {
     let Value::Map(m) = event else {
         return Arc::default();
     };
     let Some(Value::List(files)) = m.map.get(&Key::from("changed_files")) else {
         return Arc::default();
     };
-    Arc::new(
-        files
-            .iter()
-            .filter_map(|f| match f {
-                Value::String(s) => Some(s.to_string()),
-                _ => None,
-            })
-            .collect(),
-    )
+    files.clone()
 }
 
 /// `changed(patterns...)`: whether a changed file matches one of the
@@ -180,7 +174,7 @@ fn changed_files(event: &Value) -> Arc<Vec<String>> {
 /// tag, a manual run, `kiln run`), since skipping work that should have run
 /// is the worse mistake.
 fn changed(
-    files: &[String],
+    files: &[Value],
     patterns: &Mutex<HashMap<String, Pattern>>,
     args: &[Value],
 ) -> Result<bool, ExecutionError> {
@@ -209,5 +203,8 @@ fn changed(
     if files.is_empty() {
         return Ok(true);
     }
-    Ok(files.iter().any(|f| compiled.iter().any(|p| p.matches(f))))
+    Ok(files.iter().any(|f| match f {
+        Value::String(f) => compiled.iter().any(|p| p.matches(f.as_str())),
+        _ => false,
+    }))
 }

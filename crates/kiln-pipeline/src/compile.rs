@@ -963,6 +963,16 @@ impl Compiler<'_> {
                 None => {
                     Some("changed() takes string literals, such as changed(\"proto/**\")".into())
                 }
+                // Changed files are paths inside the repository, so these
+                // would never match and silently skip work. (`./src` is
+                // fine: `.` segments are dropped.)
+                Some(p)
+                    if p.is_empty() || p.starts_with('/') || p.split('/').any(|s| s == "..") =>
+                {
+                    Some(format!(
+                        "changed({p:?}): patterns are relative to the repository root, with no leading \"/\" and no \"..\""
+                    ))
+                }
                 Some(p) => kiln_cel::paths::Pattern::new(p)
                     .err()
                     .map(|e| format!("changed({p:?}): {e}")),

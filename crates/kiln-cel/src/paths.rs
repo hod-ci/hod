@@ -1,6 +1,7 @@
 //! Path patterns, as `cache.inputs` and `changed()` read them: `*` and `?`
 //! stay within one path segment, `**` crosses segments, and a pattern naming
-//! a directory (`proto`, `proto/`) matches every file under it.
+//! a directory (`proto`, `proto/`) matches every file under it. `.` segments
+//! are dropped, so `./src` is `src` and `.` is every file.
 
 use globset::{GlobBuilder, GlobMatcher};
 use std::path::Path;
@@ -15,7 +16,22 @@ pub struct Pattern {
 impl Pattern {
     /// Compiles `text`. The error says what is wrong with it.
     pub fn new(text: &str) -> Result<Pattern, String> {
-        let glob = GlobBuilder::new(text.trim_end_matches('/'))
+        // Paths are matched as git lists them (`src/app.ts`), never with
+        // `.` segments.
+        let normalized = text
+            .trim_end_matches('/')
+            .split('/')
+            .enumerate()
+            .filter(|&(i, s)| s != "." && !(i > 0 && s.is_empty()))
+            .map(|(_, s)| s)
+            .collect::<Vec<_>>()
+            .join("/");
+        let normalized = if normalized.is_empty() && !text.is_empty() {
+            "**".to_string()
+        } else {
+            normalized
+        };
+        let glob = GlobBuilder::new(&normalized)
             .literal_separator(true)
             .build()
             .map_err(|e| e.kind().to_string())?;
@@ -62,6 +78,17 @@ mod tests {
         assert!(m("**/*.md", "docs/README.md"));
         assert!(m("**/Cargo.lock", "Cargo.lock"));
         assert!(!m("proto", "protocol.txt"));
+    }
+
+    #[test]
+    fn dot_segments_are_dropped() {
+        assert!(m("./src", "src/app.ts"));
+        assert!(m("./src/**/*.ts", "src/lib/app.ts"));
+        assert!(m("src/./lib", "src/lib/app.ts"));
+        assert!(m("./Cargo.lock", "Cargo.lock"));
+        assert!(m(".", "anything/at/all.txt"));
+        assert!(m("./", "README.md"));
+        assert!(!m("./src", "docs/src.md"));
     }
 
     #[test]

@@ -114,6 +114,15 @@ const ERROR_CASES: &[(&str, &str, &[&str])] = &[
         &[r#"job a: if: changed("[a-"): unclosed character class"#],
     ),
     (
+        "changed() with a pattern that never matches",
+        "version: 0\non: [push]\njobs:\n  a:\n    if: changed(\"../src\", \"/docs\", \"\", \"./ok\")\n    steps: [{run: x}]\n",
+        &[
+            r#"job a: if: changed("../src"): patterns are relative"#,
+            r#"job a: if: changed("/docs"): patterns are relative"#,
+            r#"job a: if: changed(""): patterns are relative"#,
+        ],
+    ),
+    (
         "Kiln's own variables can't be set",
         "version: 0\non: [push]\njobs:\n  a:\n    env: {KILN_SHA: x, KILN_SERVER: x, CI: 'false'}\n    steps:\n      - run: x\n        env: {KILN: x}\n",
         &[
