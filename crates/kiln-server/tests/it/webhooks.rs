@@ -1,16 +1,19 @@
 //! Forge webhooks through the server: deliveries stored and processed into
 //! runs, `on:` filtering, changed files from git, and commit statuses. The
-//! forge is a [`TestForge`]: Forgejo's parsing and signatures over local
-//! repositories. The real Forgejo is in the kiln crate's `forgejo` tests.
+//! forge is a [`TestForge`]: Forgejo's or GitHub's parsing and signatures
+//! over local repositories. The real Forgejo is in the kiln crate's
+//! `forgejo` tests.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use buffa::Message;
 use kiln_api::{Delivery, DeliveryList, DeliveryStatus, Run};
-use kiln_forge::{StatusError, StatusState};
+use kiln_forge::{Forge, StatusError, StatusState};
 use kiln_pipeline::ir;
-use kiln_server::testing::{GitRepo, TEST_TOKEN, TestForge, TestOptions, TestServer, deliver};
+use kiln_server::testing::{
+    GitRepo, TEST_TOKEN, TestForge, TestOptions, TestServer, deliver, deliver_github,
+};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -46,7 +49,15 @@ impl Fixture {
     }
 
     async fn with_files(files: &[(&str, &str)]) -> Option<Fixture> {
-        let forge = TestForge::new();
+        Fixture::on(TestForge::new(), files).await
+    }
+
+    /// A fixture whose forge is GitHub.
+    async fn github() -> Option<Fixture> {
+        Fixture::on(TestForge::github(), &[(".kiln/pipeline.yaml", PIPELINE)]).await
+    }
+
+    async fn on(forge: Arc<TestForge>, files: &[(&str, &str)]) -> Option<Fixture> {
         let s = TestServer::start_opts(TestOptions {
             forge: Some(forge.clone()),
             ..Default::default()
@@ -81,9 +92,39 @@ impl Fixture {
     }
 
     async fn send(&self, event: &str, payload: &Value) -> (u16, Delivery) {
-        let r = deliver(&self.s, event, &Uuid::now_v7().to_string(), payload).await;
+        self.send_as(event, &Uuid::now_v7().to_string(), payload)
+            .await
+    }
+
+    /// Delivers with this delivery ID, signed as the fixture's forge signs.
+    async fn send_as(&self, event: &str, delivery: &str, payload: &Value) -> (u16, Delivery) {
+        let r = if self.forge.kind() == "github" {
+            deliver_github(&self.s, event, delivery, payload).await
+        } else {
+            deliver(&self.s, event, delivery, payload).await
+        };
         let code = r.status().as_u16();
         (code, r.json().await.unwrap())
+    }
+
+    /// Cancels run `number` of app and waits until it has ended.
+    async fn cancel(&self, number: i64) {
+        let r = self
+            .http
+            .post(format!(
+                "{}/api/v1/orgs/acme/projects/app/runs/{number}/cancel",
+                self.s.url
+            ))
+            .bearer_auth(TEST_TOKEN)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 200);
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while self.get_run(&format!("app#{number}")).await.status != kiln_api::RunStatus::Ended {
+            assert!(Instant::now() < deadline, "run {number} didn't end");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
     }
 
     async fn deliveries(&self) -> Vec<Delivery> {
@@ -691,4 +732,245 @@ async fn push_grants_go_to_pushes_never_to_pull_requests() {
     let d = f.run_for("push", &f.push("trunk", &head, &next)).await;
     assert_eq!(d.status, DeliveryStatus::Ignored, "{d:?}");
     assert!(d.reason.contains("pushed by Kiln job"), "{}", d.reason);
+}
+
+// ---- GitHub -------------------------------------------------------------
+
+#[tokio::test]
+async fn github_pushes_get_check_runs_that_are_updated_in_place() {
+    let Some(f) = Fixture::github().await else {
+        return;
+    };
+    let first = f.repo.git(&["rev-parse", "HEAD"]);
+    let second = f.repo.commit(&[("src/lib.rs", "fn main() {}\n")]);
+    let d = f.run_for("push", &f.push("trunk", &first, &second)).await;
+    assert_eq!(d.status, DeliveryStatus::Done, "{d:?}");
+    assert_eq!(d.forge, "github");
+    let run = f.get_run("app#1").await;
+    assert_eq!(f.event(&run).await.repository.forge, "github");
+    f.statuses(
+        &second,
+        &[
+            ("kiln/build (push)", StatusState::Pending),
+            ("kiln/test (push)", StatusState::Pending),
+        ],
+    )
+    .await;
+    let build = f
+        .forge
+        .posted()
+        .into_iter()
+        .find(|(_, _, s)| s.context == "kiln/build (push)")
+        .unwrap()
+        .2;
+    assert_eq!(build.external_id, format!("{}/build", run.id));
+
+    // Running, then cancelled: the same check run each time.
+    let runner = Runner::register(&f.s, &["linux"]).await;
+    let a = runner.take().await;
+    runner.push(&a, vec![]).await.unwrap();
+    f.described(&second, "kiln/build (push)", "running").await;
+    f.cancel(1).await;
+    f.statuses(&second, &[("kiln/build (push)", StatusState::Cancelled)])
+        .await;
+    let posts = f.forge.posted();
+    let ids = f.forge.ids();
+    let build_ids: Vec<_> = posts
+        .iter()
+        .zip(&ids)
+        .filter(|((_, _, s), _)| s.context == "kiln/build (push)")
+        .map(|(_, id)| id.clone())
+        .collect();
+    assert!(build_ids.len() >= 3, "{build_ids:?}");
+    let first_id = build_ids[0].1.clone();
+    assert_eq!(build_ids[0].0, None, "the first post creates the check run");
+    assert!(
+        build_ids[1..]
+            .iter()
+            .all(|(prev, id)| prev == &first_id && id == &first_id),
+        "later posts update it: {build_ids:?}"
+    );
+    let ended = posts
+        .iter()
+        .rev()
+        .find(|(_, _, s)| s.context == "kiln/build (push)")
+        .unwrap();
+    assert!(ended.2.started_at.is_some() && ended.2.completed_at.is_some());
+}
+
+#[tokio::test]
+async fn rerunning_a_github_check_run_reruns_that_job_with_new_check_runs() {
+    let Some(f) = Fixture::github().await else {
+        return;
+    };
+    let first = f.repo.git(&["rev-parse", "HEAD"]);
+    let second = f.repo.commit(&[("src/lib.rs", "fn main() {}\n")]);
+    f.run_for("push", &f.push("trunk", &first, &second)).await;
+    let run = f.get_run("app#1").await;
+    f.cancel(1).await;
+    f.statuses(&second, &[("kiln/test (push)", StatusState::Cancelled)])
+        .await;
+    let posts_before = f.forge.posted().len();
+
+    let rerequest = |external_id: String| {
+        json!({
+            "action": "rerequested",
+            "check_run": {"name": "build (push)", "external_id": external_id},
+            "repository": f.repository(),
+        })
+    };
+    // Another repository's run, or no run of Kiln's: nothing happens.
+    let d = f.run_for("check_run", &rerequest("not-kiln".into())).await;
+    assert_eq!(d.status, DeliveryStatus::Ignored, "{d:?}");
+    let mut other = rerequest(format!("{}/build", run.id));
+    other["repository"]["full_name"] = "someone/else".into();
+    let d = f.run_for("check_run", &other).await;
+    assert_eq!(d.status, DeliveryStatus::Ignored, "{d:?}");
+    assert!(d.reason.contains("isn't one of someone/else's"), "{d:?}");
+
+    let d = f
+        .run_for("check_run", &rerequest(format!("{}/build", run.id)))
+        .await;
+    assert_eq!(d.status, DeliveryStatus::Done, "{d:?}");
+    assert_eq!(d.run.as_deref(), Some("app#1"));
+    assert!(d.reason.contains("attempt 2"), "{d:?}");
+    // build and test (which needs it) go back to pending, as attempt 2:
+    // new check runs, so GitHub shows both attempts.
+    f.statuses(
+        &second,
+        &[
+            ("kiln/build (push)", StatusState::Pending),
+            ("kiln/test (push)", StatusState::Pending),
+        ],
+    )
+    .await;
+    let ids = f.forge.ids();
+    let new: Vec<_> = f.forge.posted()[posts_before..]
+        .iter()
+        .zip(&ids[posts_before..])
+        .map(|((_, _, s), (prev, _))| (s.context.clone(), prev.clone()))
+        .collect();
+    for ctx in ["kiln/build (push)", "kiln/test (push)"] {
+        let first_post = new.iter().find(|(c, _)| c == ctx).unwrap();
+        assert_eq!(first_post.1, None, "{ctx}: a new check run: {new:?}");
+    }
+
+    // A rerun while the run is going does nothing.
+    let d = f
+        .run_for("check_run", &rerequest(format!("{}/build", run.id)))
+        .await;
+    assert_eq!(d.status, DeliveryStatus::Ignored, "{d:?}");
+    assert!(d.reason.contains("only an ended run"), "{d:?}");
+}
+
+#[tokio::test]
+async fn rerunning_a_github_check_suite_reruns_the_failed_jobs_of_the_commit() {
+    let Some(f) = Fixture::github().await else {
+        return;
+    };
+    let first = f.repo.git(&["rev-parse", "HEAD"]);
+    let second = f.repo.commit(&[("src/lib.rs", "fn main() {}\n")]);
+    f.run_for("push", &f.push("trunk", &first, &second)).await;
+    f.cancel(1).await;
+    let suite = |sha: &str| {
+        json!({
+            "action": "rerequested",
+            "check_suite": {"head_sha": sha},
+            "repository": f.repository(),
+        })
+    };
+    let d = f.run_for("check_suite", &suite(&first)).await;
+    assert_eq!(
+        d.status,
+        DeliveryStatus::Ignored,
+        "no runs of that commit: {d:?}"
+    );
+    let d = f.run_for("check_suite", &suite(&second)).await;
+    assert_eq!(d.status, DeliveryStatus::Done, "{d:?}");
+    assert_eq!(f.get_run("app#1").await.attempt, 2);
+}
+
+#[tokio::test]
+async fn github_webhooks_need_the_apps_signature_and_fork_pull_requests_dont_run() {
+    let Some(f) = Fixture::github().await else {
+        return;
+    };
+    // Signed with another secret: refused. No Forgejo is configured.
+    let body = b"{}".to_vec();
+    let r = f
+        .http
+        .post(format!("{}/api/v1/orgs/acme/webhooks/github", f.s.url))
+        .header("x-github-event", "push")
+        .header("x-github-delivery", "x")
+        .header(
+            "x-hub-signature-256",
+            kiln_forge::github_signature("not the secret, not the secret!!", &body),
+        )
+        .body(body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 401);
+    assert_eq!(deliver(&f.s, "push", "x", &json!({})).await.status(), 404);
+
+    let head = f.repo.git(&["rev-parse", "HEAD"]);
+    let pr = |head_repo: Value| {
+        json!({
+            "action": "opened",
+            "number": 3,
+            "pull_request": {
+                "number": 3,
+                "title": "a change",
+                "base": {"ref": "trunk", "sha": head, "repo": {"id": 1}},
+                "head": {"ref": "change", "sha": head, "repo": head_repo},
+            },
+            "repository": f.repository(),
+        })
+    };
+    let (code, d) = f.send("pull_request", &pr(json!({"id": 2}))).await;
+    assert_eq!((code, d.status), (202, DeliveryStatus::Ignored), "{d:?}");
+    assert!(d.reason.contains("forks"), "{d:?}");
+    let d = f.run_for("pull_request", &pr(json!({"id": 1}))).await;
+    assert_eq!(d.status, DeliveryStatus::Done, "{d:?}");
+    f.statuses(
+        &head,
+        &[("kiln/build (pull_request)", StatusState::Pending)],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_repeated_delivery_that_failed_is_processed_again() {
+    let Some(f) = Fixture::on(
+        TestForge::github(),
+        &[(
+            ".kiln/pipeline.yaml",
+            "version: 0\njobs: {build: {steps: [{run: [}]}}\n",
+        )],
+    )
+    .await
+    else {
+        return;
+    };
+    let first = f.repo.git(&["rev-parse", "HEAD"]);
+    let second = f.repo.commit(&[("src/lib.rs", "fn main() {}\n")]);
+    let payload = f.push("trunk", &first, &second);
+    let id = Uuid::now_v7().to_string();
+    let (code, d) = f.send_as("push", &id, &payload).await;
+    assert_eq!(code, 202);
+    let d = f.processed(&d.id).await;
+    assert_eq!(d.status, DeliveryStatus::Failed, "{d:?}");
+    f.statuses(&second, &[("kiln", StatusState::Failure)]).await;
+
+    // GitHub's "Redeliver" repeats the ID: processed again.
+    let (code, again) = f.send_as("push", &id, &payload).await;
+    assert_eq!(code, 202, "{again:?}");
+    assert_eq!(again.id, d.id);
+    let again = f.processed(&d.id).await;
+    assert_eq!(
+        again.status,
+        DeliveryStatus::Failed,
+        "still broken: {again:?}"
+    );
+    assert_eq!(f.deliveries().await.len(), 1);
 }

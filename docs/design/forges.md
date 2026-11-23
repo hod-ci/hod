@@ -142,7 +142,7 @@ The server's config:
 KILN_GITHUB_APP_ID=<the App's ID>
 KILN_GITHUB_CLIENT_ID=<the App's client ID>
 KILN_GITHUB_PRIVATE_KEY_FILE=<path to the PEM>   # or KILN_GITHUB_PRIVATE_KEY, the PEM itself
-KILN_GITHUB_WEBHOOK_SECRET=<32+ characters>
+KILN_GITHUB_WEBHOOK_SECRET=<20+ characters; the one GitHub generated>
 KILN_GITHUB_URL=https://github.com              # optional; GitHub Enterprise Server is untested
 ```
 
@@ -162,7 +162,7 @@ KILN_GITHUB_URL=https://github.com              # optional; GitHub Enterprise Se
 | `check_suite` `rerequested` | A rerun of the failed jobs of every ended run of that commit |
 | `ping`, `installation`, `check_suite` `requested`, anything else | Ignored, with the reason |
 
-A rerun of a run that hasn't ended is ignored, with the reason. A pull request's payload doesn't carry the merge base, so `base.sha` stands in: when the base branch has moved on, files changed there count as changed too, which runs more, the safe mistake.
+A delivery that reran something is `done`, with the (first) run it reran; one that found nothing to rerun, such as a run that hasn't ended or a check run that isn't Kiln's, is `ignored` with the reason. A pull request's payload doesn't carry the merge base, so `base.sha` stands in: when the base branch has moved on, files changed there count as changed too, which runs more, the safe mistake.
 
 **Check runs.** Each job of a run on GitHub gets a check run per attempt, named `<job> (<trigger>)` (section 6's context without `kiln/`, since GitHub shows the App's name), and a pipeline that doesn't compile gets one named `pipeline`. The outbox (section 6) posts them: the first post of an attempt creates the check run (`POST /repos/{owner}/{repo}/check-runs`, with `external_id` `<run>/<job>`) and stores its ID; later ones update it (`PATCH …/check-runs/{id}`). A rerun creates new check runs, so GitHub shows every attempt.
 

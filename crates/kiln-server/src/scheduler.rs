@@ -94,13 +94,16 @@ pub async fn cancel_run(store: &Store, org: OrgId, run: Uuid) -> Result<(), Erro
 }
 
 /// Which jobs [`rerun`] runs again.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Rerun {
     /// The jobs that didn't succeed (`failure`, `error`, `cancelled`,
     /// `timed_out`) and every job that needs them, transitively.
     Failed,
     /// Every job.
     All,
+    /// One job, whatever its result, and every job that needs it,
+    /// transitively (GitHub's "Re-run" on one check run).
+    Job(String),
 }
 
 /// Starts the next attempt of an ended run, in one transaction: the chosen
@@ -117,7 +120,12 @@ pub async fn rerun(store: &Store, org: OrgId, run: Uuid, which: Rerun) -> Result
         )));
     }
     let jobs = tx.jobs(run).await?;
-    let picked = rerun_set(&jobs, which);
+    if let Rerun::Job(name) = &which
+        && !jobs.iter().any(|j| &j.name == name)
+    {
+        return Err(Error::NotFound);
+    }
+    let picked = rerun_set(&jobs, &which);
     if picked.is_empty() {
         return Err(Error::Nothing("no job failed: nothing to rerun".into()));
     }
@@ -134,14 +142,15 @@ pub async fn rerun(store: &Store, org: OrgId, run: Uuid, which: Rerun) -> Result
 }
 
 /// The jobs a rerun resets.
-fn rerun_set(jobs: &[Job], which: Rerun) -> HashSet<Uuid> {
-    if which == Rerun::All {
+fn rerun_set(jobs: &[Job], which: &Rerun) -> HashSet<Uuid> {
+    if *which == Rerun::All {
         return jobs.iter().map(|j| j.id).collect();
     }
     let mut names: HashSet<&str> = jobs
         .iter()
-        .filter(|j| {
-            matches!(
+        .filter(|j| match which {
+            Rerun::Job(name) => &j.name == name,
+            _ => matches!(
                 j.result,
                 Some(
                     JobResult::Failure
@@ -149,7 +158,7 @@ fn rerun_set(jobs: &[Job], which: Rerun) -> HashSet<Uuid> {
                         | JobResult::Cancelled
                         | JobResult::TimedOut
                 )
-            )
+            ),
         })
         .map(|j| j.name.as_str())
         .collect();
@@ -690,11 +699,16 @@ mod tests {
             n
         };
         assert_eq!(
-            names(rerun_set(&jobs, Rerun::Failed)),
+            names(rerun_set(&jobs, &Rerun::Failed)),
             ["cancelled", "deploy", "flaky", "test"]
         );
-        assert_eq!(names(rerun_set(&jobs, Rerun::All)).len(), jobs.len());
+        assert_eq!(names(rerun_set(&jobs, &Rerun::All)).len(), jobs.len());
+        // One job, even one that succeeded, and what needs it.
+        assert_eq!(
+            names(rerun_set(&jobs, &Rerun::Job("build".into()))),
+            ["build", "deploy", "flaky", "lint", "test"]
+        );
         let ok = [job("a", "ended:success", 1), job("b", "ended:skipped", 0)];
-        assert!(rerun_set(&ok, Rerun::Failed).is_empty());
+        assert!(rerun_set(&ok, &Rerun::Failed).is_empty());
     }
 }

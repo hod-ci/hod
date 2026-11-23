@@ -278,6 +278,51 @@ impl Store {
         }
     }
 
+    /// The runs of commit `sha` that report to repository `forge_repo` on
+    /// forge `forge` (its name compared ignoring case, as GitHub's are),
+    /// oldest first.
+    pub async fn forge_runs_of_commit(
+        &self,
+        org: OrgId,
+        forge: &str,
+        forge_repo: &str,
+        sha: &str,
+    ) -> Result<Vec<Uuid>> {
+        Ok(sqlx::query_scalar!(
+            r#"SELECT id FROM runs
+               WHERE org_id = $1 AND forge = $2 AND lower(forge_repo) = lower($3) AND sha = $4
+               ORDER BY number"#,
+            org.0,
+            forge,
+            forge_repo,
+            sha
+        )
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
+    /// Whether run `run` reports to repository `forge_repo` on forge `forge`
+    /// (its name compared ignoring case).
+    pub async fn run_is_on_forge(
+        &self,
+        org: OrgId,
+        run: Uuid,
+        forge: &str,
+        forge_repo: &str,
+    ) -> Result<bool> {
+        Ok(sqlx::query_scalar!(
+            r#"SELECT EXISTS (SELECT 1 FROM runs
+                              WHERE org_id = $1 AND id = $2 AND forge = $3
+                                AND lower(forge_repo) = lower($4)) AS "e!""#,
+            org.0,
+            run,
+            forge,
+            forge_repo
+        )
+        .fetch_one(&self.pool)
+        .await?)
+    }
+
     /// Whether a project named `name` exists in `org`.
     pub async fn project_exists(&self, org: OrgId, name: &str) -> Result<bool> {
         Ok(sqlx::query_scalar!(

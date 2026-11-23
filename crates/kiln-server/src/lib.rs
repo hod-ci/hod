@@ -108,6 +108,11 @@ impl App {
                 &f.webhook_secret,
             )));
         }
+        if let Some(g) = &config.github {
+            let github = kiln_forge::GitHub::new(g)?;
+            tracing::info!(url = %g.url, app = %g.app_id, "GitHub App webhooks, check runs and clones on");
+            forges.set(Arc::new(github));
+        }
         Ok(App {
             store,
             org,

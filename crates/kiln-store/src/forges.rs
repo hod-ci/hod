@@ -152,8 +152,9 @@ fn secs(d: Duration) -> f64 {
 
 impl Store {
     /// Stores a delivery, unless one with the same forge and delivery ID is
-    /// already stored. Returns the stored one and whether it is new. A new
-    /// pending one is announced on [`WEBHOOKS_CHANNEL`].
+    /// already stored. Returns the stored one and whether it is new, or a
+    /// failed one that will be processed again. A new pending one is
+    /// announced on [`WEBHOOKS_CHANNEL`].
     pub async fn insert_delivery(&self, org: OrgId, d: NewDelivery) -> Result<(Delivery, bool)> {
         let mut tx = self.pool.begin().await?;
         let id = Uuid::now_v7();
@@ -180,6 +181,25 @@ impl Store {
         .await?
         .rows_affected()
             == 1;
+        // A repeat of a delivery that failed is processed again: GitHub's
+        // "Redeliver" keeps the delivery ID, and is how an admin retries one
+        // after fixing what made it fail. Other repeats change nothing.
+        let requeued = !inserted
+            && d.status == DeliveryStatus::Pending
+            && sqlx::query!(
+                r#"UPDATE webhook_deliveries
+                   SET status = 'pending', reason = '', attempts = 0, next_attempt_at = now(),
+                       finished_at = NULL
+                   WHERE org_id = $1 AND forge = $2 AND delivery_id = $3 AND status = 'failed'"#,
+                org.0,
+                d.forge,
+                d.delivery_id,
+            )
+            .execute(&mut *tx)
+            .await?
+            .rows_affected()
+                == 1;
+        let inserted = inserted || requeued;
         if inserted && d.status == DeliveryStatus::Pending {
             sqlx::query!(
                 "SELECT pg_notify($1, $2)",
@@ -347,6 +367,30 @@ impl Store {
             org.0,
             id,
             status.as_str(),
+            reason
+        )
+        .execute(&self.pool)
+        .await?
+        .rows_affected()
+            == 1)
+    }
+
+    /// Ends a pending delivery that reran `run` (a "Re-run" from the forge),
+    /// noting what it did. Returns whether it was still pending.
+    pub async fn delivery_reran(
+        &self,
+        org: OrgId,
+        id: Uuid,
+        run: Uuid,
+        reason: &str,
+    ) -> Result<bool> {
+        Ok(sqlx::query!(
+            r#"UPDATE webhook_deliveries
+               SET status = 'done', run_id = $3, reason = $4, finished_at = now()
+               WHERE org_id = $1 AND id = $2 AND status = 'pending'"#,
+            org.0,
+            id,
+            run,
             reason
         )
         .execute(&self.pool)

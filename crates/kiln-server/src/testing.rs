@@ -385,15 +385,21 @@ pub fn test_certificates(dir: &Path) -> (PathBuf, PathBuf, PathBuf) {
 /// The webhook secret of a [`TestForge`].
 pub const TEST_WEBHOOK_SECRET: &str = "test-webhook-secret-0123456789abcdef";
 
-/// A forge for server tests: webhooks are parsed and signed as Forgejo's,
-/// its repositories are local `file://` ones under [`TestForge::root`], and
-/// the statuses it is sent are recorded.
+/// A forge for server tests: webhooks are parsed and signed as Forgejo's
+/// ([`TestForge::new`]) or GitHub's ([`TestForge::github`]), its
+/// repositories are local `file://` ones under [`TestForge::root`], and the
+/// statuses it is sent are recorded.
 pub struct TestForge {
     forgejo: Forgejo,
+    /// Parses and verifies webhooks as GitHub's, if set.
+    github: Option<kiln_forge::GitHub>,
     root: PathBuf,
     url: String,
     /// Statuses posted, in order: repository, commit, status.
     pub posted: Mutex<Vec<(String, String, CommitStatus)>>,
+    /// For each post, in order: the ID of the post it updates, if any, and
+    /// the ID it returned (GitHub's check runs: new IDs from 1).
+    pub ids: Mutex<Vec<(Option<String>, Option<String>)>>,
     /// Errors to answer posts with, first to last, before accepting them.
     pub failures: Mutex<Vec<StatusError>>,
 }
@@ -406,11 +412,38 @@ impl TestForge {
         let url = format!("file://{}", root.display());
         Arc::new(TestForge {
             forgejo: Forgejo::new(&url, "token", TEST_WEBHOOK_SECRET),
+            github: None,
             root,
             url,
             posted: Mutex::new(Vec::new()),
+            ids: Mutex::new(Vec::new()),
             failures: Mutex::new(Vec::new()),
         })
+    }
+
+    /// A forge whose webhooks are GitHub's, signed with
+    /// [`TEST_WEBHOOK_SECRET`], and whose posts return check run IDs.
+    pub fn github() -> Arc<TestForge> {
+        let mut forge = Arc::into_inner(TestForge::new()).unwrap();
+        forge.github = Some(
+            kiln_forge::GitHub::new(&kiln_forge::GitHubApp {
+                app_id: "1".into(),
+                client_id: "Iv1.test".into(),
+                private_key: TEST_GITHUB_KEY.into(),
+                webhook_secret: TEST_WEBHOOK_SECRET.into(),
+                url: "https://github.com".into(),
+            })
+            .unwrap(),
+        );
+        Arc::new(forge)
+    }
+
+    /// The webhooks it parses: GitHub's or Forgejo's.
+    fn hooks(&self) -> &dyn Forge {
+        match &self.github {
+            Some(g) => g,
+            None => &self.forgejo,
+        }
     }
 
     /// Where its repositories are.
@@ -432,6 +465,11 @@ impl TestForge {
     pub fn posted(&self) -> Vec<(String, String, CommitStatus)> {
         self.posted.lock().unwrap().clone()
     }
+
+    /// For each post so far: the ID it updated, and the ID it returned.
+    pub fn ids(&self) -> Vec<(Option<String>, Option<String>)> {
+        self.ids.lock().unwrap().clone()
+    }
 }
 
 impl Drop for TestForge {
@@ -442,23 +480,23 @@ impl Drop for TestForge {
 
 impl Forge for TestForge {
     fn kind(&self) -> &'static str {
-        self.forgejo.kind()
+        self.hooks().kind()
     }
 
     fn verify(&self, headers: &HeaderMap, body: &[u8]) -> Result<(), WebhookError> {
-        self.forgejo.verify(headers, body)
+        self.hooks().verify(headers, body)
     }
 
     fn delivery_id(&self, headers: &HeaderMap) -> Result<String, WebhookError> {
-        self.forgejo.delivery_id(headers)
+        self.hooks().delivery_id(headers)
     }
 
     fn event_name(&self, headers: &HeaderMap) -> Result<String, WebhookError> {
-        self.forgejo.event_name(headers)
+        self.hooks().event_name(headers)
     }
 
     fn parse(&self, event: &str, body: &[u8]) -> Result<Hook, WebhookError> {
-        self.forgejo.parse(event, body)
+        self.hooks().parse(event, body)
     }
 
     fn repo_for_url(&self, url: &str) -> Option<RepoRef> {
@@ -481,7 +519,7 @@ impl Forge for TestForge {
         repo: &'a RepoRef,
         sha: &'a str,
         status: &'a CommitStatus,
-        _prev: Option<&'a str>,
+        prev: Option<&'a str>,
     ) -> BoxFuture<'a, Result<Option<String>, StatusError>> {
         Box::pin(async move {
             let mut failures = self.failures.lock().unwrap();
@@ -489,11 +527,18 @@ impl Forge for TestForge {
                 return Err(failures.remove(0));
             }
             drop(failures);
+            let mut ids = self.ids.lock().unwrap();
+            // GitHub updates the check run it is given, or makes a new one.
+            let id = self.github.as_ref().map(|_| match prev {
+                Some(p) => p.to_string(),
+                None => (ids.iter().filter(|(p, _)| p.is_none()).count() + 1).to_string(),
+            });
+            ids.push((prev.map(str::to_string), id.clone()));
             self.posted
                 .lock()
                 .unwrap()
                 .push((repo.to_string(), sha.to_string(), status.clone()));
-            Ok(None)
+            Ok(id)
         })
     }
 
@@ -505,6 +550,34 @@ impl Forge for TestForge {
             })
         })
     }
+}
+
+/// The throwaway private key of the GitHub App in tests
+/// (crates/kiln-forge/tests/fixtures/github/README.md).
+pub const TEST_GITHUB_KEY: &str =
+    include_str!("../../kiln-forge/tests/fixtures/github/test-app-key.pem");
+
+/// Sends a signed GitHub webhook to `server`.
+pub async fn deliver_github(
+    server: &TestServer,
+    event: &str,
+    delivery: &str,
+    payload: &serde_json::Value,
+) -> reqwest::Response {
+    let body = serde_json::to_vec(payload).unwrap();
+    reqwest::Client::new()
+        .post(format!("{}/api/v1/orgs/acme/webhooks/github", server.url))
+        .header("content-type", "application/json")
+        .header("x-github-event", event)
+        .header("x-github-delivery", delivery)
+        .header(
+            "x-hub-signature-256",
+            kiln_forge::github_signature(TEST_WEBHOOK_SECRET, &body),
+        )
+        .body(body)
+        .send()
+        .await
+        .unwrap()
 }
 
 /// Sends a signed Forgejo webhook to `server`.

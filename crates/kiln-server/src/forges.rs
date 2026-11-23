@@ -121,15 +121,16 @@ async fn process(app: &App, d: ClaimedDelivery) -> Result<(), kiln_store::Error>
     };
     let hook = match forge.parse(&d.event, &d.body) {
         Ok(Hook::Run(r)) => *r,
-        Ok(Hook::Rerun(_)) => {
-            store
-                .end_delivery(
-                    d.org,
-                    d.id,
-                    DeliveryStatus::Ignored,
-                    "reruns from the forge aren't supported yet",
-                )
-                .await?;
+        Ok(Hook::Rerun(r)) => {
+            let (reran, why) = rerun(app, d.org, forge.kind(), &r).await?;
+            match reran {
+                Some(run) => store.delivery_reran(d.org, d.id, run, &why).await?,
+                None => {
+                    store
+                        .end_delivery(d.org, d.id, DeliveryStatus::Ignored, &why)
+                        .await?
+                }
+            };
             return Ok(());
         }
         Ok(Hook::Ignore(why)) => {
@@ -234,6 +235,59 @@ async fn process(app: &App, d: ClaimedDelivery) -> Result<(), kiln_store::Error>
         }
     }
     Ok(())
+}
+
+/// Reruns what the forge asked to ("Re-run" on GitHub): one job of a run
+/// and the jobs that need it, or the failed jobs of every ended run of a
+/// commit. Returns the first run it reran, if any, and what it did. A run
+/// that hasn't ended, or that isn't the repository's, is left alone.
+async fn rerun(
+    app: &App,
+    org: kiln_store::OrgId,
+    forge: &str,
+    r: &kiln_forge::Rerun,
+) -> Result<(Option<Uuid>, String), kiln_store::Error> {
+    use crate::scheduler::{self, Error as SchedError, Rerun};
+    use kiln_forge::RerunTarget;
+    let repo = r.repo.to_string();
+    let (runs, which) = match &r.target {
+        RerunTarget::Job { run, job } => {
+            let Ok(id) = run.parse::<Uuid>() else {
+                return Ok((None, format!("{run:?} isn't a Kiln run")));
+            };
+            if !app.store.run_is_on_forge(org, id, forge, &repo).await? {
+                return Ok((None, format!("run {id} isn't one of {repo}'s")));
+            }
+            (vec![id], Rerun::Job(job.clone()))
+        }
+        RerunTarget::Commit { sha } => {
+            let runs = app
+                .store
+                .forge_runs_of_commit(org, forge, &repo, sha)
+                .await?;
+            if runs.is_empty() {
+                return Ok((None, format!("no runs of {repo}@{sha} to rerun")));
+            }
+            (runs, Rerun::Failed)
+        }
+    };
+    let mut reran = None;
+    let mut notes = Vec::new();
+    for run in runs {
+        match scheduler::rerun(&app.store, org, run, which.clone()).await {
+            Ok(attempt) => {
+                tracing::info!(run = %run, attempt, ?which, "rerun from the forge");
+                reran = reran.or(Some(run));
+                notes.push(format!("run {run}: attempt {attempt}"));
+            }
+            Err(SchedError::Store(e)) => return Err(e),
+            Err(SchedError::NotFound) => notes.push(format!("run {run}: no such job")),
+            Err(e) => notes.push(format!("run {run}: {e}")),
+        }
+    }
+    // A rerun that found nothing to do (a run still going, nothing failed)
+    // is no failure of the delivery's: it is ignored, with the reason.
+    Ok((reran, notes.join("; ")))
 }
 
 // ---- Desired statuses ---------------------------------------------------

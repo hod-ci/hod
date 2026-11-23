@@ -34,6 +34,9 @@ pub struct Config {
     /// The Forgejo that sends webhooks and gets commit statuses
     /// (docs/design/forges.md), if any.
     pub forgejo: Option<ForgejoConfig>,
+    /// The GitHub App that sends webhooks and gets check runs
+    /// (docs/design/forges.md, section 8), if any.
+    pub github: Option<kiln_forge::GitHubApp>,
     /// The most bytes one cache scope may hold (runner-protocol.md,
     /// section 8): 10 GiB by default.
     pub cache_scope_limit: u64,
@@ -72,6 +75,18 @@ struct ForgejoFile {
     webhook_secret: Option<String>,
 }
 
+/// The file's `[github]` table.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GitHubFile {
+    app_id: Option<String>,
+    client_id: Option<String>,
+    private_key: Option<String>,
+    private_key_file: Option<std::path::PathBuf>,
+    webhook_secret: Option<String>,
+    url: Option<String>,
+}
+
 /// The file's shape. Every field is optional; defaults and the environment
 /// fill the rest.
 #[derive(Debug, Default, Deserialize)]
@@ -86,6 +101,7 @@ struct File {
     git_protocols: Option<Vec<String>>,
     runner_token: Option<String>,
     forgejo: Option<ForgejoFile>,
+    github: Option<GitHubFile>,
     cache_scope_limit: Option<String>,
     cache_keep_days: Option<u64>,
     tls_cert: Option<std::path::PathBuf>,
@@ -97,7 +113,9 @@ impl Config {
     /// `env`: `KILN_LISTEN`, `KILN_PUBLIC_URL`, `DATABASE_URL`,
     /// `KILN_ADMIN_TOKEN`, `KILN_STORAGE`, `KILN_ORG`, `KILN_GIT_PROTOCOLS`
     /// (comma-separated), `KILN_RUNNER_TOKEN`, `KILN_FORGEJO_URL`,
-    /// `KILN_FORGEJO_TOKEN`, `KILN_FORGEJO_WEBHOOK_SECRET`,
+    /// `KILN_FORGEJO_TOKEN`, `KILN_FORGEJO_WEBHOOK_SECRET`, `KILN_GITHUB_APP_ID`,
+    /// `KILN_GITHUB_CLIENT_ID`, `KILN_GITHUB_PRIVATE_KEY_FILE` (or
+    /// `KILN_GITHUB_PRIVATE_KEY`), `KILN_GITHUB_WEBHOOK_SECRET`, `KILN_GITHUB_URL`,
     /// `KILN_CACHE_SCOPE_LIMIT` (bytes, or with a `K`, `M`, `G` or `T`
     /// suffix, in powers of 1024), `KILN_CACHE_KEEP_DAYS`, and
     /// `KILN_TLS_CERT` and `KILN_TLS_KEY` (PEM files, both or neither).
@@ -222,6 +240,7 @@ impl Config {
                 );
             }
         };
+        let github = github_app(f.github.unwrap_or_default(), &env, &git_protocols)?;
         let cache_scope_limit = match env("KILN_CACHE_SCOPE_LIMIT").or(f.cache_scope_limit) {
             Some(v) => parse_size(&v).ok_or_else(|| {
                 format!("KILN_CACHE_SCOPE_LIMIT={v}: want bytes, such as 10G or 500M")
@@ -247,11 +266,84 @@ impl Config {
             git_protocols,
             runner_token,
             forgejo,
+            github,
             cache_scope_limit,
             cache_keep_days,
             tls,
         })
     }
+}
+
+/// The GitHub App from `KILN_GITHUB_*` and the `[github]` table: all of its
+/// ID, private key and webhook secret, or none of them.
+fn github_app(
+    gf: GitHubFile,
+    env: &impl Fn(&str) -> Option<String>,
+    git_protocols: &[String],
+) -> Result<Option<kiln_forge::GitHubApp>, String> {
+    let key_file = env("KILN_GITHUB_PRIVATE_KEY_FILE")
+        .map(std::path::PathBuf::from)
+        .or(gf.private_key_file);
+    let key = match (env("KILN_GITHUB_PRIVATE_KEY").or(gf.private_key), key_file) {
+        (Some(_), Some(_)) => {
+            return Err(
+                "set the GitHub App's private key or its file (KILN_GITHUB_PRIVATE_KEY_FILE), \
+                 not both"
+                    .into(),
+            );
+        }
+        (Some(k), None) => Some(k),
+        (None, Some(path)) => Some(std::fs::read_to_string(&path).map_err(|e| {
+            format!(
+                "reading the GitHub App's private key {}: {e}",
+                path.display()
+            )
+        })?),
+        (None, None) => None,
+    };
+    let (app_id, secret) = (
+        env("KILN_GITHUB_APP_ID").or(gf.app_id),
+        env("KILN_GITHUB_WEBHOOK_SECRET").or(gf.webhook_secret),
+    );
+    let (app_id, private_key, webhook_secret) = match (app_id, key, secret) {
+        (None, None, None) => return Ok(None),
+        (Some(a), Some(k), Some(s)) => (a, k, s),
+        _ => {
+            return Err(
+                "the GitHub App needs all of KILN_GITHUB_APP_ID, KILN_GITHUB_PRIVATE_KEY_FILE \
+                 (or KILN_GITHUB_PRIVATE_KEY) and KILN_GITHUB_WEBHOOK_SECRET"
+                    .into(),
+            );
+        }
+    };
+    if webhook_secret.len() < 20 {
+        return Err("the GitHub App's webhook secret must be at least 20 characters".into());
+    }
+    let url = env("KILN_GITHUB_URL")
+        .or(gf.url)
+        .unwrap_or_else(|| "https://github.com".into())
+        .trim_end_matches('/')
+        .to_string();
+    let parsed = url::Url::parse(&url).map_err(|e| format!("KILN_GITHUB_URL={url}: {e}"))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err(format!("KILN_GITHUB_URL={url}: want an http or https URL"));
+    }
+    if !git_protocols.iter().any(|p| p == parsed.scheme()) {
+        return Err(format!(
+            "KILN_GITHUB_URL is {url}, but KILN_GIT_PROTOCOLS doesn't allow {:?}: \
+             the server couldn't fetch its repositories",
+            parsed.scheme()
+        ));
+    }
+    Ok(Some(kiln_forge::GitHubApp {
+        app_id,
+        client_id: env("KILN_GITHUB_CLIENT_ID")
+            .or(gf.client_id)
+            .unwrap_or_default(),
+        private_key,
+        webhook_secret,
+        url,
+    }))
 }
 
 /// `10G`, `500M`, `64K`, `1T` (powers of 1024) or plain bytes.
@@ -382,6 +474,57 @@ mod tests {
         )
         .unwrap_err();
         assert!(e.contains("runner token"), "{e}");
+    }
+
+    #[test]
+    fn github() {
+        const SECRET: &str = "a-github-webhook-secret";
+        let key = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../kiln-forge/tests/fixtures/github/test-app-key.pem"
+        );
+        let base = [("DATABASE_URL", "x"), ("KILN_ADMIN_TOKEN", TOKEN)];
+        let with = |extra: &[(&'static str, &'static str)]| {
+            let mut vars = base.to_vec();
+            vars.extend_from_slice(extra);
+            Config::load(None, env(&vars))
+        };
+        assert!(with(&[]).unwrap().github.is_none());
+        let c = with(&[
+            ("KILN_GITHUB_APP_ID", "123"),
+            ("KILN_GITHUB_CLIENT_ID", "Iv1.abc"),
+            ("KILN_GITHUB_PRIVATE_KEY_FILE", key),
+            ("KILN_GITHUB_WEBHOOK_SECRET", SECRET),
+        ])
+        .unwrap();
+        let g = c.github.unwrap();
+        assert_eq!(
+            (g.app_id.as_str(), g.client_id.as_str(), g.url.as_str()),
+            ("123", "Iv1.abc", "https://github.com")
+        );
+        assert!(g.private_key.contains("BEGIN RSA PRIVATE KEY"));
+        assert!(kiln_forge::GitHub::new(&g).is_ok());
+        let debug = format!("{g:?}");
+        assert!(
+            !debug.contains(SECRET) && !debug.contains("PRIVATE"),
+            "secrets stay out of logs: {debug}"
+        );
+        let e = with(&[("KILN_GITHUB_APP_ID", "123")]).unwrap_err();
+        assert!(e.contains("all of"), "{e}");
+        let e = with(&[
+            ("KILN_GITHUB_APP_ID", "123"),
+            ("KILN_GITHUB_PRIVATE_KEY_FILE", "/nonexistent/key.pem"),
+            ("KILN_GITHUB_WEBHOOK_SECRET", SECRET),
+        ])
+        .unwrap_err();
+        assert!(e.contains("/nonexistent/key.pem"), "{e}");
+        let e = with(&[
+            ("KILN_GITHUB_APP_ID", "123"),
+            ("KILN_GITHUB_PRIVATE_KEY", "pem"),
+            ("KILN_GITHUB_WEBHOOK_SECRET", "short"),
+        ])
+        .unwrap_err();
+        assert!(e.contains("at least 20"), "{e}");
     }
 
     #[test]

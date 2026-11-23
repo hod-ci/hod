@@ -75,6 +75,7 @@ fn routes() -> OpenApiRouter<Arc<App>> {
         .routes(routes!(get_log))
         .routes(routes!(stream_log))
         .routes(routes!(forgejo_webhook))
+        .routes(routes!(github_webhook))
         .routes(routes!(list_deliveries))
         .routes(routes!(create_runner_token, list_runner_tokens))
         .routes(routes!(delete_runner_token))
@@ -523,7 +524,7 @@ async fn rerun_run(
         RerunJobs::Failed => scheduler::Rerun::Failed,
         RerunJobs::All => scheduler::Rerun::All,
     };
-    let attempt = scheduler::rerun(&app.store, org_id, run.id, which)
+    let attempt = scheduler::rerun(&app.store, org_id, run.id, which.clone())
         .await
         .map_err(ApiError::from_scheduler)?;
     tracing::info!(run = %run.id, attempt, ?which, "run rerun");
@@ -820,6 +821,52 @@ async fn forgejo_webhook(
         &org,
         "forgejo",
         "no Forgejo is configured: set KILN_FORGEJO_URL, KILN_FORGEJO_TOKEN and KILN_FORGEJO_WEBHOOK_SECRET",
+        &headers,
+        &body,
+    )
+    .await
+}
+
+/// Receive a GitHub App's webhook (docs/design/forges.md, section 8).
+///
+/// Signed with the App's webhook secret. Answered at once: pushes and pull
+/// requests are stored and become runs in the background; "Re-run" on a
+/// check run or suite reruns jobs. A repeat of a delivery that failed (GitHub's
+/// "Redeliver" keeps the ID) is processed again.
+#[utoipa::path(
+    post,
+    path = "/orgs/{org}/webhooks/github",
+    tag = "webhooks",
+    security(()),
+    params(
+        ("org" = String, Path, description = "Org name"),
+        ("X-Hub-Signature-256" = String, Header, description = "`sha256=` and the hex HMAC-SHA256 of the body, keyed by the App's webhook secret"),
+        ("X-GitHub-Event" = String, Header, description = "The event: push, pull_request, check_run, check_suite, …"),
+        ("X-GitHub-Delivery" = String, Header, description = "The delivery's ID; a redelivery repeats it"),
+    ),
+    request_body(content = String, description = "GitHub's JSON payload", content_type = "application/json"),
+    responses(
+        (status = ACCEPTED, body = Delivery, description = "Stored: pending, or ignored with the reason; or a failed delivery, to process again"),
+        (status = OK, body = Delivery, description = "A delivery already received"),
+        (status = BAD_REQUEST, body = Problem, content_type = "application/problem+json",
+         description = "Not a webhook GitHub sends, or a repository elsewhere"),
+        (status = UNAUTHORIZED, body = Problem, content_type = "application/problem+json",
+         description = "Missing or wrong signature"),
+        (status = NOT_FOUND, body = Problem, content_type = "application/problem+json",
+         description = "No such org, or no GitHub App configured"),
+    )
+)]
+async fn github_webhook(
+    State(app): State<Arc<App>>,
+    ApiPath(org): ApiPath<String>,
+    headers: axum::http::HeaderMap,
+    body: axum::body::Bytes,
+) -> Result<Response, ApiError> {
+    receive_webhook(
+        &app,
+        &org,
+        "github",
+        "no GitHub App is configured: set KILN_GITHUB_APP_ID, KILN_GITHUB_PRIVATE_KEY_FILE and KILN_GITHUB_WEBHOOK_SECRET (kiln github setup prints them)",
         &headers,
         &body,
     )
