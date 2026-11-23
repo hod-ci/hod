@@ -674,6 +674,16 @@ fn prepare(
         ("KILN_EVENT".into(), event.r#type.clone()),
         ("KILN_REF".into(), event.r#ref.clone()),
         ("KILN_SHA".into(), event.sha.clone()),
+        ("KILN_BRANCH".into(), event.branch.clone()),
+        ("KILN_TAG".into(), event.tag.clone()),
+        (
+            "KILN_BASE_BRANCH".into(),
+            event
+                .pull_request
+                .as_option()
+                .map(|pr| pr.base_branch.clone())
+                .unwrap_or_default(),
+        ),
         ("KILN_WORKSPACE".into(), workspace_var),
     ];
     if executor.name() == "docker" {
@@ -1161,7 +1171,11 @@ fn cache_key(
     ));
     let mut env: Vec<&(String, String)> = env
         .iter()
-        .filter(|(k, _)| k != "CI" && !k.starts_with("KILN") && !k.starts_with("GIT_CONFIG"))
+        .filter(|(k, _)| {
+            k != "CI"
+                && !kiln_pipeline::BUILTIN_ENV.contains(&k.as_str())
+                && !k.starts_with("GIT_CONFIG")
+        })
         .collect();
     env.sort();
     for (k, v) in env {

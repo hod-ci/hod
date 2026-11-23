@@ -31,42 +31,51 @@ fn statuses(p: &Plan) -> HashMap<String, Status> {
     m
 }
 
+/// `ev` with the fields Kiln works out, as the server and the CLI fill them.
+fn derived(mut ev: ir::Event) -> ir::Event {
+    kiln_pipeline::event::derive(&mut ev);
+    ev
+}
+
 fn push(branch: &str) -> ir::Event {
-    ir::Event {
+    derived(ir::Event {
         r#type: "push".into(),
         branch: branch.into(),
         r#ref: format!("refs/heads/{branch}"),
         sha: "abcdef0123".into(),
         ..Default::default()
-    }
+    })
 }
 
 fn tag(name: &str) -> ir::Event {
-    ir::Event {
+    derived(ir::Event {
         r#type: "tag".into(),
         tag: name.into(),
         r#ref: format!("refs/tags/{name}"),
         sha: "abcdef0123".into(),
         ..Default::default()
-    }
+    })
 }
 
-#[test]
-fn plans_kilns_own_pipeline() {
-    use Status::*;
-    let p = kiln_pipeline();
-    let pr = ir::Event {
+fn pull_request(changed: &[&str]) -> ir::Event {
+    derived(ir::Event {
         r#type: "pull_request".into(),
         r#ref: "refs/pull/7/head".into(),
         sha: "abcdef0123".into(),
-        changed_files: vec!["proto/kiln/v1/event.proto".into()],
+        changed_files: changed.iter().map(|f| f.to_string()).collect(),
         pull_request: MessageField::some(ir::PullRequest {
             number: 7,
             base_branch: "main".into(),
             ..Default::default()
         }),
         ..Default::default()
-    };
+    })
+}
+
+#[test]
+fn plans_kilns_own_pipeline() {
+    use Status::*;
+    let p = kiln_pipeline();
     // (name, event, triggered, expected statuses)
     type Case<'a> = (&'a str, ir::Event, bool, Vec<(&'a str, Status)>);
     let cases: Vec<Case> = vec![
@@ -85,15 +94,34 @@ fn plans_kilns_own_pipeline() {
         ("push to other branch", push("feature"), false, vec![]),
         (
             "pull request changing protos",
-            pr,
+            pull_request(&["proto/kiln/v1/event.proto"]),
             true,
-            vec![("protos/buf breaking", Run), ("dist", Skip)],
+            vec![
+                ("protos/buf breaking", Run),
+                ("protos/REST API breaking changes", Skip),
+                ("dist", Skip),
+            ],
+        ),
+        (
+            "pull request changing docs",
+            pull_request(&["docs/getting-started.md"]),
+            true,
+            vec![
+                ("protos/buf breaking", Skip),
+                ("protos/REST API breaking changes", Skip),
+            ],
         ),
         (
             "release tag",
             tag("v1.0.0"),
             true,
             vec![("build", Run), ("dist", Run)],
+        ),
+        (
+            "release candidate tag",
+            tag("v1.0.0-rc.1"),
+            true,
+            vec![("build", Run), ("dist", Skip)],
         ),
         ("tag not matching", tag("nightly"), false, vec![]),
     ];
@@ -121,6 +149,22 @@ fn release_tag_renders_vars() {
         out.contains("✓ dist      needs celcheck, lint, test; image rust:1.99"),
         "{out}"
     );
+}
+
+#[test]
+fn versions_of_release_candidates_and_branches() {
+    let version = |ev: &ir::Event| {
+        let r = plan(&kiln_pipeline(), ev).unwrap();
+        r.vars
+            .iter()
+            .find(|(k, _)| k == "version")
+            .map(|(_, v)| v.clone())
+    };
+    assert_eq!(
+        version(&tag("v1.0.0-rc.1")).as_deref(),
+        Some("\"1.0.0-rc.1\"")
+    );
+    assert_eq!(version(&push("main")).as_deref(), Some("\"0.0.0-abcdef0\""));
 }
 
 #[test]

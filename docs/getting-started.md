@@ -69,12 +69,11 @@ on:
   pull_request: {}
 
 vars:
-  is_release: event.type == "tag" && event.tag.startsWith("v")
-  docs_only: event.changed_files.size() > 0 && event.changed_files.all(f, f.startsWith("docs/"))
+  is_release: has(event.semver) && event.semver.prerelease == ""
 
 jobs:
   test:
-    if: '!vars.docs_only'
+    if: changed("src/**", "test/**", "package.json", "package-lock.json")
     image: node:22
     cache: [npm]
     steps:
@@ -101,7 +100,7 @@ jobs:
       - name: tarball
         run: mkdir -p release && tar -czf "release/app-$VERSION.tar.gz" dist/
         env:
-          VERSION: ${{ event.tag }}
+          VERSION: ${{ event.semver.version }}
         outputs: [release/]
 ```
 
@@ -116,7 +115,41 @@ What each part does:
 - **`cache: [npm]`** on a job keeps npm's download cache between runs. Presets exist for `npm`, `pip`, `go` and `rust` (`kiln plan --expand` shows what one becomes). Your own: `cache: [{paths: [$HOME/.m2/repository], key_files: [pom.xml]}]`; paths are expanded in the job's shell, so `$HOME` is the container's.
 - **`cache.inputs`** on a step is the step cache: when nothing the step depends on changed (the files matching the inputs, its script, env, image, and the outputs it got from needed jobs), the step is skipped and its declared outputs are restored. Use it on steps whose result only depends on those inputs.
 
-Every job gets `CI=true`, `KILN=true`, `KILN_JOB`, `KILN_RUN_ID`, `KILN_EVENT`, `KILN_REF`, `KILN_SHA` and `KILN_WORKSPACE`.
+### Common conditions
+
+| You want | Write |
+|---|---|
+| A push to the default branch | `event.type == "push" && event.is_default_branch` |
+| A release tag (`v1.2.0`, not `v1.2.0-rc.1`) | `has(event.semver) && event.semver.prerelease == ""` |
+| Any version tag, release candidates too | `has(event.semver)` |
+| A release of one package in a monorepo (`api/v1.2.0`) | `has(event.semver) && event.semver.prefix == "api/"` |
+| Files under some paths changed | `changed("api/**", "proto/**", "buf.yaml")` |
+| A pull request into `main` | `has(event.pull_request) && event.pull_request.base_branch == "main"` |
+
+`changed()` takes up to ten string patterns, with the same rules as `cache.inputs`: `*` stays within a directory, `**` crosses directories, and a directory name (`docs`) covers everything under it. When Kiln doesn't know what changed (tags, manual runs, `kiln run` without `--changed`), `changed()` is true, so the work runs.
+
+### Values Kiln gives you
+
+In expressions (`if:`, `vars`, `${{ }}`) the event is `event`, and in every step's environment Kiln sets the variables in the last column:
+
+| Event field | Example | Environment variable |
+|---|---|---|
+| `event.type` | `"push"`, `"pull_request"`, `"tag"`, `"manual"` | `KILN_EVENT` |
+| `event.ref` | `"refs/heads/main"` | `KILN_REF` |
+| `event.sha` | `"3f9c2a1…"` | `KILN_SHA` |
+| `event.short_sha` | `"3f9c2a1"` | |
+| `event.branch` | `"main"` (pushes only) | `KILN_BRANCH` |
+| `event.is_default_branch` | `true` for a push to the default branch | |
+| `event.tag` | `"v1.2.0"` (tags only) | `KILN_TAG` |
+| `event.semver` | set for version tags: `prefix`, `major`, `minor`, `patch`, `prerelease`, `build`, `version` (`"1.2.0-rc.1"`, without `v` or prefix) | |
+| `event.before_sha` | the commit before a push | |
+| `event.changed_files` | `["src/app.ts"]` | |
+| `event.commit_messages` | the pushed commits' messages | |
+| `event.repository` | `full_name`, `default_branch`, `forge` | |
+| `event.actor` | `login` | |
+| `event.pull_request` | set for pull requests: `number`, `title`, `base_branch`, `head_branch`, `from_fork`, `draft`, `labels` | `KILN_BASE_BRANCH` (`base_branch`) |
+
+Steps also get `CI=true`, `KILN=true`, `KILN_JOB`, `KILN_RUN_ID`, `KILN_RUN_ATTEMPT` and `KILN_WORKSPACE`. Kiln's own variables (`KILN` and the `KILN_*` names in this section) can't be set in `env:`; other names, such as `KILN_SERVER` for a job that calls `kiln`, can.
 
 ## Running it
 
@@ -181,8 +214,10 @@ Kiln looks like GitHub Actions on purpose, but it isn't compatible with it, and 
 | `if: github.event_name == 'push'` | `if: event.type == "push"` |
 | `startsWith(github.ref, 'refs/heads/release/')` | `event.branch.startsWith("release/")` |
 | `contains(github.event.pull_request.labels.*.name, 'ci')` | `"ci" in event.pull_request.labels` |
-| `${{ github.sha }}` in `run:` | `env: {SHA: "${{ event.sha }}"}`, then `"$SHA"` in the script |
-| `GITHUB_SHA`, `GITHUB_REF` | `KILN_SHA`, `KILN_REF` |
+| `${{ github.sha }}` in `run:` | `"$KILN_SHA"` in the script; other values through `env: {TITLE: "${{ event.pull_request.title }}"}`, then `"$TITLE"` |
+| `GITHUB_SHA`, `GITHUB_REF`, `GITHUB_REF_NAME` | `KILN_SHA`, `KILN_REF`, `KILN_BRANCH` or `KILN_TAG` |
+| `github.base_ref`, `GITHUB_BASE_REF` | `event.pull_request.base_branch`, `KILN_BASE_BRANCH` |
+| `dorny/paths-filter` | `changed("src/**", "go.mod")` |
 | `needs.build.result == 'failure'` | `jobs.build.result == "failure"` |
 | `strategy.matrix`, `services`, `secrets`, `environment`, `uses:` | not in v0 yet |
 

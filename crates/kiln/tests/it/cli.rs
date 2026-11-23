@@ -60,6 +60,41 @@ fn doc_pipelines_validate() {
     }
 }
 
+/// The getting-started guide's table lists every event field and every
+/// variable Kiln sets.
+#[test]
+fn getting_started_lists_every_event_field_and_variable() {
+    let guide = std::fs::read_to_string(repo().join("docs/getting-started.md")).unwrap();
+    let proto = std::fs::read_to_string(repo().join("proto/kiln/v1/event.proto")).unwrap();
+    let event = proto
+        .split("message Event {")
+        .nth(1)
+        .and_then(|m| m.split("\n}").next())
+        .unwrap();
+    let fields: Vec<&str> = event
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.starts_with("//") && l.ends_with(';') && l.contains(" = "))
+        .filter_map(|l| l.split(" = ").next()?.split_whitespace().last())
+        .collect();
+    assert!(fields.len() > 10, "{fields:?}");
+    let mut missing: Vec<String> = fields
+        .iter()
+        .map(|f| format!("`event.{f}`"))
+        .filter(|f| !guide.contains(f.as_str()))
+        .collect();
+    missing.extend(
+        kiln_pipeline::BUILTIN_ENV
+            .iter()
+            .map(|v| format!("`{v}`"))
+            .filter(|v| !guide.contains(v.as_str())),
+    );
+    assert!(
+        missing.is_empty(),
+        "missing from getting-started.md: {missing:?}"
+    );
+}
+
 #[test]
 fn validate_reports_problems() {
     let f = temp_file(

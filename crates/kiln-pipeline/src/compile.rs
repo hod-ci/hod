@@ -719,6 +719,13 @@ impl Compiler<'_> {
                 );
                 continue;
             }
+            if crate::BUILTIN_ENV.contains(&e.key.as_str()) {
+                self.diags.add(
+                    e.key_pos,
+                    format!("{what}: {} is set by Kiln and can't be changed", e.key),
+                );
+                continue;
+            }
             if let Some(t) = self.template(&e.value, format!("{what}.{}", e.key), scope) {
                 out.insert(e.key, t);
             }

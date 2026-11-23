@@ -213,7 +213,7 @@ jobs:
       SHA: ${{ vars.short }}
       WHERE: job
     steps:
-      - run: echo "$SHA $WHERE $GREETING $CI $KILN_JOB $KILN_EVENT $KILN_REF $KILN_RUN_ATTEMPT"
+      - run: echo "$SHA $WHERE $GREETING $CI $KILN_JOB $KILN_EVENT $KILN_REF $KILN_RUN_ATTEMPT [$KILN_BRANCH|$KILN_TAG|$KILN_BASE_BRANCH]"
         env:
           WHERE: step
           GREETING: 'hello ${{ event.branch }}'
@@ -223,8 +223,29 @@ jobs:
     assert!(r.success(), "{r:#?}");
     assert_eq!(
         logs.logs("show"),
-        ["abc step hello main true show push refs/heads/main 1"]
+        ["abc step hello main true show push refs/heads/main 1 [main||]"]
     );
+}
+
+#[test]
+fn every_builtin_variable_is_set() {
+    let f = Fixture::new("builtins");
+    let names = kiln_pipeline::BUILTIN_ENV.join(" ");
+    let (r, logs) = f.run(
+        &format!(
+            r#"
+version: 0
+on: [push]
+jobs:
+  show:
+    steps:
+      - run: for v in {names}; do printenv $v > /dev/null || echo "$v is not set"; done; echo checked
+"#
+        ),
+        |_| {},
+    );
+    assert!(r.success(), "{r:#?}");
+    assert_eq!(logs.logs("show"), ["checked"]);
 }
 
 #[test]

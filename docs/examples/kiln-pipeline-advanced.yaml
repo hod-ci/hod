@@ -11,8 +11,8 @@ on:
   pull_request: {}
 
 vars:
-  is_tag: event.ref.startsWith("refs/tags/v")
-  version: 'vars.is_tag ? event.ref.substring(11) : "0.0.0-" + event.sha.substring(0, 7)'  # quoted: ' : ' is YAML syntax
+  is_tag: has(event.semver)                     # v1.2.0, v1.2.0-rc.1; not v1 or nightly
+  version: 'vars.is_tag ? event.semver.version : "0.0.0-" + event.short_sha'  # quoted: ' : ' is YAML syntax
 
 jobs:
   test:

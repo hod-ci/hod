@@ -27,18 +27,18 @@ fn compiles_kilns_own_pipeline() {
         "sorted by name"
     );
     let vars: Vec<&str> = p.ir.vars.iter().map(|v| v.name.as_str()).collect();
-    // version depends on is_release, so is_release comes first.
     assert_eq!(vars, ["is_release", "protos_changed", "version"]);
     assert_eq!(p.ir.vars[2].expr.as_option().unwrap().result_type, "string");
     assert_eq!(p.ir.source_path, ".kiln/pipeline.yaml");
 
-    let ev = ir::Event {
+    let mut ev = ir::Event {
         r#type: "tag".into(),
         tag: "v1.2.0".into(),
         r#ref: "refs/tags/v1.2.0".into(),
         sha: "abcdef0123".into(),
         ..Default::default()
     };
+    kiln_pipeline::event::derive(&mut ev);
     let vars = p.eval_vars(&ev).unwrap();
     assert_eq!(kiln_cel::display(vars.get("version").unwrap()), "\"1.2.0\"");
 }
@@ -112,6 +112,14 @@ const ERROR_CASES: &[(&str, &str, &[&str])] = &[
         "changed() with a bad pattern",
         "version: 0\non: [push]\njobs:\n  a:\n    if: changed(\"[a-\")\n    steps: [{run: x}]\n",
         &[r#"job a: if: changed("[a-"): unclosed character class"#],
+    ),
+    (
+        "Kiln's own variables can't be set",
+        "version: 0\non: [push]\njobs:\n  a:\n    env: {KILN_SHA: x, KILN_SERVER: x, CI: 'false'}\n    steps:\n      - run: x\n        env: {KILN: x}\n",
+        &[
+            "job a: env: KILN_SHA is set by Kiln and can't be changed",
+            "env: KILN is set by Kiln",
+        ],
     ),
     (
         "var cycle",
