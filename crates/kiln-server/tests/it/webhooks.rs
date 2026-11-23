@@ -983,3 +983,35 @@ async fn a_repeated_delivery_that_failed_is_processed_again() {
     );
     assert_eq!(f.deliveries().await.len(), 1);
 }
+
+#[tokio::test]
+async fn a_forge_that_doesnt_answer_holds_up_only_its_own_statuses() {
+    let forgejo = TestForge::new();
+    forgejo
+        .unreachable
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    let github = TestForge::github();
+    let Some(s) = TestServer::start_opts(TestOptions {
+        forge: Some(github.clone()),
+        more_forges: vec![forgejo.clone()],
+        ..Default::default()
+    })
+    .await
+    else {
+        return;
+    };
+    let repo = github.repo("kiln", "app", &[(".kiln/pipeline.yaml", PIPELINE)]);
+    let f = Fixture {
+        s,
+        forge: github,
+        repo,
+        http: reqwest::Client::new(),
+    };
+    let first = f.repo.git(&["rev-parse", "HEAD"]);
+    let second = f.repo.commit(&[("src/lib.rs", "fn main() {}\n")]);
+    let d = f.run_for("push", &f.push("trunk", &first, &second)).await;
+    assert_eq!(d.status, DeliveryStatus::Done, "{d:?}");
+    f.statuses(&second, &[("kiln/build (push)", StatusState::Pending)])
+        .await;
+    assert!(forgejo.posted().is_empty());
+}

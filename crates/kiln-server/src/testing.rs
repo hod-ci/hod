@@ -191,7 +191,7 @@ impl TestServer {
         app.runner = settings;
         app.forge_settings = opts.forge_settings;
         app.cache = opts.cache;
-        if let Some(forge) = opts.forge {
+        for forge in opts.forge.into_iter().chain(opts.more_forges) {
             app.forges.set(forge);
         }
         let app = std::sync::Arc::new(app);
@@ -322,6 +322,8 @@ pub struct TestOptions {
     /// A forge to use instead of the configured one of its kind, such as
     /// [`TestForge`].
     pub forge: Option<Arc<dyn Forge>>,
+    /// More forges, of other kinds.
+    pub more_forges: Vec<Arc<dyn Forge>>,
     /// Webhook and status timings: short ones by default.
     pub forge_settings: crate::forges::ForgeSettings,
     /// Cache limits and timings.
@@ -339,6 +341,7 @@ impl Default for TestOptions {
             git_protocols: "file".into(),
             forgejo: None,
             forge: None,
+            more_forges: Vec::new(),
             forge_settings: crate::forges::ForgeSettings {
                 poll: Duration::from_millis(200),
                 fetch_retries: vec![Duration::from_millis(200), Duration::from_millis(200)],
@@ -400,6 +403,8 @@ pub struct TestForge {
     /// For each post, in order: the ID of the post it updates, if any, and
     /// the ID it returned (GitHub's check runs: new IDs from 1).
     pub ids: Mutex<Vec<(Option<String>, Option<String>)>>,
+    /// While set, its probe fails as an unreachable forge's does.
+    pub unreachable: std::sync::atomic::AtomicBool,
     /// Errors to answer posts with, first to last, before accepting them.
     pub failures: Mutex<Vec<StatusError>>,
 }
@@ -417,6 +422,7 @@ impl TestForge {
             url,
             posted: Mutex::new(Vec::new()),
             ids: Mutex::new(Vec::new()),
+            unreachable: std::sync::atomic::AtomicBool::new(false),
             failures: Mutex::new(Vec::new()),
         })
     }
@@ -544,6 +550,12 @@ impl Forge for TestForge {
 
     fn probe(&self) -> BoxFuture<'_, Result<ForgeInfo, StatusError>> {
         Box::pin(async {
+            if self.unreachable.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err(StatusError {
+                    retryable: true,
+                    message: "connection refused".into(),
+                });
+            }
             Ok(ForgeInfo {
                 version: "test".into(),
                 user: "kiln".into(),

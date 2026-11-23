@@ -64,6 +64,9 @@ pub struct ForgeWake {
     pub deliveries: Notify,
     /// A status changed.
     pub statuses: Notify,
+    /// The forges that have answered their probe: statuses for the others
+    /// wait, without holding up these.
+    pub probed: std::sync::Mutex<std::collections::HashSet<String>>,
 }
 
 /// Waits until woken or `poll` has passed.
@@ -419,7 +422,20 @@ pub async fn send_statuses(app: Arc<App>) {
     if app.forges.is_empty() {
         return;
     }
-    futures_util::future::join_all(app.forges.iter().map(|f| probe(&app, f.as_ref()))).await;
+    // Each forge's statuses wait for its own probe only: a Forgejo that is
+    // down doesn't hold up GitHub's check runs.
+    for forge in app.forges.iter() {
+        let (app, forge) = (app.clone(), forge.clone());
+        tokio::spawn(async move {
+            probe(&app, forge.as_ref()).await;
+            app.forge_wake
+                .probed
+                .lock()
+                .unwrap()
+                .insert(forge.kind().to_string());
+            app.forge_wake.statuses.notify_one();
+        });
+    }
     loop {
         match send_due(&app).await {
             // A full batch: there may be more.
@@ -433,8 +449,8 @@ pub async fn send_statuses(app: Arc<App>) {
 
 /// Probes the forge, which tells the adapter what it supports (such as
 /// Forgejo's `skipped` state), retrying with backoff while the forge can't
-/// be reached. Statuses wait for it: they couldn't be posted meanwhile, and
-/// one posted on a wrong guess might be refused for good.
+/// be reached. Its statuses wait for it: they couldn't be posted meanwhile,
+/// and one posted on a wrong guess might be refused for good.
 async fn probe(app: &App, forge: &dyn kiln_forge::Forge) {
     let mut backoff = Duration::from_secs(1);
     loop {
@@ -484,6 +500,12 @@ pub async fn send_due(app: &App) -> Result<bool, kiln_store::Error> {
             app.store.status_sent(org, id, version, why, None).await?;
             continue;
         };
+        if !app.forge_wake.probed.lock().unwrap().contains(forge.kind()) {
+            // Back once the forge answers; its probe wakes the sender.
+            let why = format!("waiting for {} to answer", forge.kind());
+            app.store.status_failed(org, id, s.poll, &why).await?;
+            continue;
+        }
         let target_url = if row.status.target_url.is_empty() || org != app.org {
             String::new()
         } else {

@@ -89,8 +89,9 @@ dev-server *args:
 
 # Register a GitHub App for the dev server (kiln github setup) whose webhooks
 # go to RELAY, a public URL that forwards them to the dev server (README)
+[positional-arguments]
 dev-github-setup relay *args:
-    . .dev/env && cargo run --quiet -p kiln -- github setup --server "$KILN_PUBLIC_URL" --webhook-url "{{relay}}" --out .dev {{args}}
+    . .dev/env && relay="$1" && shift && cargo run --quiet -p kiln -- github setup --server "$KILN_PUBLIC_URL" --webhook-url "$relay" --out .dev "$@"
 
 # Run a runner for the dev server, allowed to give jobs a Docker daemon
 # (Kiln's own tests need one), on the host network (dev-machine-friendly)
