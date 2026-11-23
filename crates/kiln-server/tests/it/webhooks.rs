@@ -603,17 +603,26 @@ async fn statuses_are_retried_and_only_the_newest_is_sent() {
         ],
     )
     .await;
+    // The forge records a post before the server marks it sent: wait for
+    // the rows to catch up.
     let app = &f.s.app;
     let run = f.get_run("app#1").await;
-    let rows = app
-        .store
-        .run_statuses(app.org, run.id.parse().unwrap())
-        .await
-        .unwrap();
-    assert_eq!(rows.len(), 2);
-    for r in &rows {
-        assert_eq!(r.version, r.sent_version, "{r:?}");
-        assert_eq!(r.last_error, "", "{r:?}");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let rows = app
+            .store
+            .run_statuses(app.org, run.id.parse().unwrap())
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 2);
+        if rows
+            .iter()
+            .all(|r| r.version == r.sent_version && r.last_error.is_empty())
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "not all sent: {rows:#?}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }
 
