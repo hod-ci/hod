@@ -12,6 +12,8 @@ mod eval;
 mod refs;
 mod value;
 
+pub mod paths;
+
 pub use check::{Checked, Checker, Cost, Decl, Issue, cache_dir};
 pub use eval::{Activation, EvalError, Evaluator, Outcome};
 pub use refs::{References, references};

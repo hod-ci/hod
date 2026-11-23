@@ -10,6 +10,7 @@ build = "build.rs"
 [dependencies]
 base64.workspace = true
 cel.workspace = true
+globset.workspace = true
 prost-reflect.workspace = true
 serde.workspace = true
 serde_json.workspace = true

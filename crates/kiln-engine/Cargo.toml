@@ -8,14 +8,13 @@ license = "Apache-2.0"
 
 [dependencies]
 buffa.workspace = true
-globset.workspace = true
 kiln-api.workspace = true
+kiln-cel.workspace = true
 kiln-executor.workspace = true
 kiln-pipeline.workspace = true
 sha2.workspace = true
 
 [dev-dependencies]
-kiln-cel.workspace = true
 kiln-proto.workspace = true
 
 [lints]

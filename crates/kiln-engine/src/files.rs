@@ -6,7 +6,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use globset::{GlobBuilder, GlobMatcher};
+use kiln_cel::paths::Pattern;
 use sha2::{Digest, Sha256};
 
 /// The files a run starts from: a directory and the paths in it to copy into
@@ -293,11 +293,10 @@ pub fn relative(path: &str) -> Result<PathBuf, String> {
     Ok(p.to_path_buf())
 }
 
-/// Matches `cache.inputs` patterns against workspace files. `*` and `?` stay
-/// within one path segment, `**` crosses segments, and a pattern naming a
-/// directory (`proto`, `proto/`) matches every file under it.
+/// Matches `cache.inputs` patterns against workspace files, with the rules
+/// of [`kiln_cel::paths::Pattern`].
 pub struct Inputs {
-    patterns: Vec<(String, GlobMatcher)>,
+    patterns: Vec<Pattern>,
 }
 
 impl Inputs {
@@ -305,14 +304,7 @@ impl Inputs {
     pub fn new(patterns: &[String]) -> Result<Inputs, String> {
         let patterns = patterns
             .iter()
-            .map(|p| {
-                let trimmed = p.trim_end_matches('/');
-                let glob = GlobBuilder::new(trimmed)
-                    .literal_separator(true)
-                    .build()
-                    .map_err(|e| format!("cache input {p:?}: {e}"))?;
-                Ok((p.clone(), glob.compile_matcher()))
-            })
+            .map(|p| Pattern::new(p).map_err(|e| format!("cache input {p:?}: {e}")))
             .collect::<Result<_, String>>()?;
         Ok(Inputs { patterns })
     }
@@ -321,14 +313,10 @@ impl Inputs {
     /// in `workspace`, in a stable order.
     pub fn hash(&self, workspace: &Path, h: &mut Sha256) -> io::Result<()> {
         let files = walk(workspace)?;
-        for (pattern, m) in &self.patterns {
-            h.update(format!("input {pattern}\n"));
+        for pattern in &self.patterns {
+            h.update(format!("input {}\n", pattern.as_str()));
             for f in &files {
-                let matched = f
-                    .ancestors()
-                    .filter(|a| !a.as_os_str().is_empty())
-                    .any(|a| m.is_match(a));
-                if matched {
+                if pattern.matches(f) {
                     h.update(format!("{}\n", slash(f)));
                     hash_file(&workspace.join(f), h)?;
                 }

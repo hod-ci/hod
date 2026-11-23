@@ -2053,6 +2053,7 @@ dependencies = [
  "base64 0.23.1",
  "buffa",
  "cel",
+ "globset",
  "kiln-proto",
  "prost-reflect",
  "serde",
@@ -2066,7 +2067,6 @@ name = "kiln-engine"
 version = "0.0.0"
 dependencies = [
  "buffa",
- "globset",
  "kiln-api",
  "kiln-cel",
  "kiln-executor",

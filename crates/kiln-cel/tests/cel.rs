@@ -155,3 +155,60 @@ fn text_conversion() {
     assert_eq!(kiln_cel::to_text(&Value::UInt(3)).as_deref(), Some("3"));
     assert_eq!(kiln_cel::to_text(&Value::List(Default::default())), None);
 }
+
+#[test]
+fn changed_checks_as_bool_with_one_to_ten_patterns() {
+    let mut c = checker();
+    for src in [
+        "changed('proto/**')",
+        "changed('proto/**', 'buf.yaml')",
+        "changed('a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j')",
+        "vars.is_tag || changed('docs')",
+    ] {
+        let r = c.check(src, &event_decls()).unwrap();
+        assert!(r.issues.is_empty(), "{src}: {:?}", r.issues);
+        assert_eq!(r.result_type.as_deref(), Some("bool"), "{src}");
+    }
+    for src in [
+        "changed()",
+        "changed(1)",
+        "changed(['proto/**'])",
+        "changed('a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k')",
+    ] {
+        let r = c.check(src, &event_decls()).unwrap();
+        assert!(!r.issues.is_empty(), "{src} should not check");
+    }
+}
+
+#[test]
+fn changed_matches_changed_files() {
+    let e = Evaluator::new();
+    let eval = |files: &[&str], src: &str| {
+        let ev = Event {
+            changed_files: files.iter().map(|f| f.to_string()).collect(),
+            ..Default::default()
+        };
+        let act = Activation::new().set("event", event_value(&ev));
+        e.eval(src, &act).unwrap()
+    };
+    let yes = Outcome::Value(Value::Bool(true));
+    let no = Outcome::Value(Value::Bool(false));
+    let files = ["proto/kiln/v1/event.proto", "README.md"];
+    assert_eq!(eval(&files, "changed('proto/**')"), yes);
+    assert_eq!(eval(&files, "changed('proto')"), yes, "a directory");
+    assert_eq!(eval(&files, "changed('buf.yaml', '*.md')"), yes);
+    assert_eq!(eval(&files, "changed('docs/**')"), no);
+    assert_eq!(
+        eval(&files, "changed('*.proto')"),
+        no,
+        "* stays in one segment"
+    );
+    assert_eq!(eval(&files, "changed('**/*.proto')"), yes);
+    // Kiln doesn't know what changed: run.
+    assert_eq!(eval(&[], "changed('docs/**')"), yes);
+    // A bad pattern is an evaluation error (the pipeline compiler catches
+    // it earlier).
+    let ev = Event::default();
+    let act = Activation::new().set("event", event_value(&ev));
+    assert!(e.eval("changed('[a-')", &act).is_err());
+}

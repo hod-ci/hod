@@ -951,6 +951,20 @@ impl Compiler<'_> {
         };
         let what = &site.what;
         let mut ok = true;
+        for p in &refs.patterns {
+            let problem = match p {
+                None => {
+                    Some("changed() takes string literals, such as changed(\"proto/**\")".into())
+                }
+                Some(p) => kiln_cel::paths::Pattern::new(p)
+                    .err()
+                    .map(|e| format!("changed({p:?}): {e}")),
+            };
+            if let Some(problem) = problem {
+                self.diags.add(site.pos, format!("{what}: {problem}"));
+                ok = false;
+            }
+        }
         for v in &refs.vars {
             if !self.var_names.contains(v) {
                 let hint = closest(v, &self.var_names)

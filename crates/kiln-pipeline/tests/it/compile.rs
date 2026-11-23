@@ -104,6 +104,16 @@ const ERROR_CASES: &[(&str, &str, &[&str])] = &[
         &[r#"unknown var "vars.is_tga" (did you mean "vars.is_tag"?)"#],
     ),
     (
+        "changed() takes literals",
+        "version: 0\non: [push]\nvars:\n  dir: '\"docs\"'\njobs:\n  a:\n    if: changed(vars.dir)\n    steps: [{run: x}]\n",
+        &["job a: if: changed() takes string literals"],
+    ),
+    (
+        "changed() with a bad pattern",
+        "version: 0\non: [push]\njobs:\n  a:\n    if: changed(\"[a-\")\n    steps: [{run: x}]\n",
+        &[r#"job a: if: changed("[a-"): unclosed character class"#],
+    ),
+    (
         "var cycle",
         "version: 0\non: [push]\nvars:\n  a: vars.b\n  b: vars.a\njobs:\n  x:\n    steps: [{run: x}]\n",
         &["vars: cycle: a -> b -> a"],

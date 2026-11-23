@@ -1,4 +1,5 @@
-//! Which `vars.*` and `jobs.*` an expression reads, from cel-rust's AST.
+//! Which `vars.*` and `jobs.*` an expression reads, and the patterns its
+//! `changed()` calls take, from cel-rust's AST.
 
 use cel::common::ast::{EntryExpr, Expr, IdedExpr, LiteralValue};
 
@@ -9,6 +10,9 @@ pub struct References {
     pub vars: Vec<String>,
     /// `jobs.<name>` references, in order of appearance, without duplicates.
     pub jobs: Vec<String>,
+    /// The arguments of `changed()` calls, in order: the text of string
+    /// literals, `None` for anything else.
+    pub patterns: Vec<Option<String>>,
 }
 
 /// The references in `source`, or `None` if it doesn't parse (the checker
@@ -55,6 +59,12 @@ fn walk(e: &IdedExpr, scope: &mut Vec<String>, refs: &mut References) {
                 add(&mut refs.jobs, name.inner());
                 return;
             }
+            if c.func_name == "changed" && c.target.is_none() {
+                refs.patterns.extend(c.args.iter().map(|a| match &a.expr {
+                    Expr::Literal(LiteralValue::String(p)) => Some(p.inner().to_string()),
+                    _ => None,
+                }));
+            }
             c.target.iter().for_each(|t| walk(t, scope, refs));
             c.args.iter().for_each(|a| walk(a, scope, refs));
         }
@@ -89,6 +99,16 @@ fn walk(e: &IdedExpr, scope: &mut Vec<String>, refs: &mut References) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_changed_patterns() {
+        let r = references("changed('proto/**', \"buf.yaml\") || changed(vars.dir)").unwrap();
+        assert_eq!(
+            r.patterns,
+            [Some("proto/**".into()), Some("buf.yaml".into()), None]
+        );
+        assert_eq!(r.vars, ["dir"]);
+    }
 
     #[test]
     fn finds_vars_and_jobs() {

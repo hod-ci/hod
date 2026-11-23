@@ -4,7 +4,11 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use cel::extractors::Arguments;
+use cel::objects::Key;
 use cel::{Context, Deadline, Env, ExecutionError, Program, RuntimeOptions, Value};
+
+use crate::paths::Pattern;
 
 /// How long one evaluation may run.
 const DEADLINE: Duration = Duration::from_millis(250);
@@ -68,6 +72,7 @@ impl std::error::Error for EvalError {}
 /// are compiled once per source text and cached.
 pub struct Evaluator {
     env: Arc<Env>,
+    patterns: Patterns,
     programs: Mutex<HashMap<String, Arc<Program>>>,
 }
 
@@ -86,6 +91,7 @@ impl Evaluator {
         env.set_options(RuntimeOptions::default().with_max_iterations(MAX_ITERATIONS));
         Evaluator {
             env: Arc::new(env),
+            patterns: Patterns::default(),
             programs: Mutex::new(HashMap::new()),
         }
     }
@@ -97,6 +103,18 @@ impl Evaluator {
         let mut ctx = Context::with_env(self.env.clone());
         for (name, value) in &act.values {
             ctx.add_variable_from_value(name.clone(), value.clone());
+        }
+        let files = act
+            .values
+            .iter()
+            .find(|(name, _)| name == "event")
+            .map(|(_, ev)| changed_files(ev));
+        if let Some(files) = files {
+            let patterns = self.patterns.clone();
+            ctx.add_function("changed", move |Arguments(args): Arguments| {
+                changed(&files, &patterns, &args)
+            })
+            .map_err(|e| EvalError(e.to_string()))?;
         }
         ctx.set_interrupt(&deadline);
         match program.execute(&ctx) {
@@ -133,4 +151,63 @@ fn describe(e: &ExecutionError) -> String {
         ExecutionError::Interrupted => format!("evaluation took longer than {DEADLINE:?}"),
         e => e.to_string(),
     }
+}
+
+/// Compiled `changed()` patterns, shared by every evaluation.
+type Patterns = Arc<Mutex<HashMap<String, Pattern>>>;
+
+/// `event.changed_files`, or an empty list if `event` has none.
+fn changed_files(event: &Value) -> Arc<Vec<String>> {
+    let Value::Map(m) = event else {
+        return Arc::default();
+    };
+    let Some(Value::List(files)) = m.map.get(&Key::from("changed_files")) else {
+        return Arc::default();
+    };
+    Arc::new(
+        files
+            .iter()
+            .filter_map(|f| match f {
+                Value::String(s) => Some(s.to_string()),
+                _ => None,
+            })
+            .collect(),
+    )
+}
+
+/// `changed(patterns...)`: whether a changed file matches one of the
+/// patterns. True when Kiln doesn't know what changed (no changed files: a
+/// tag, a manual run, `kiln run`), since skipping work that should have run
+/// is the worse mistake.
+fn changed(
+    files: &[String],
+    patterns: &Mutex<HashMap<String, Pattern>>,
+    args: &[Value],
+) -> Result<bool, ExecutionError> {
+    let fail = |msg: String| ExecutionError::function_error("changed", msg);
+    if args.is_empty() {
+        return Err(fail("needs at least one pattern".into()));
+    }
+    let mut compiled = Vec::with_capacity(args.len());
+    {
+        let mut cache = patterns.lock().unwrap_or_else(|e| e.into_inner());
+        for a in args {
+            let Value::String(text) = a else {
+                return Err(fail(format!("patterns are strings, not {a:?}")));
+            };
+            let p = match cache.get(text.as_str()) {
+                Some(p) => p.clone(),
+                None => {
+                    let p = Pattern::new(text).map_err(|e| fail(format!("{text:?}: {e}")))?;
+                    cache.insert(text.to_string(), p.clone());
+                    p
+                }
+            };
+            compiled.push(p);
+        }
+    }
+    if files.is_empty() {
+        return Ok(true);
+    }
+    Ok(files.iter().any(|f| compiled.iter().any(|p| p.matches(f))))
 }

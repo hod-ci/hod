@@ -77,12 +77,30 @@ func initEnv(descs []byte) response {
 	if err := proto.Unmarshal(descs, &fds); err != nil {
 		return response{Fatal: err.Error()}
 	}
-	env, err := cel.NewEnv(cel.TypeDescs(&fds), ext.Strings(), ext.Bindings())
+	env, err := cel.NewEnv(cel.TypeDescs(&fds), ext.Strings(), ext.Bindings(), changed())
 	if err != nil {
 		return response{Fatal: err.Error()}
 	}
 	base = env
 	return response{}
+}
+
+// maxChangedPatterns is how many patterns one changed() call takes.
+const maxChangedPatterns = 10
+
+// changed declares Kiln's changed("proto/**", "buf.yaml"): whether a file in
+// event.changed_files matches one of the patterns. Only the declaration is
+// here; kiln-cel evaluates it. CEL has no variadic functions, so there is an
+// overload for each number of patterns.
+func changed() cel.EnvOption {
+	overloads := make([]cel.FunctionOpt, 0, maxChangedPatterns)
+	args := make([]*cel.Type, 0, maxChangedPatterns)
+	for n := 1; n <= maxChangedPatterns; n++ {
+		args = append(args, cel.StringType)
+		id := "changed_" + strings.Repeat("string_", n-1) + "string"
+		overloads = append(overloads, cel.Overload(id, append([]*cel.Type(nil), args...), cel.BoolType))
+	}
+	return cel.Function("changed", overloads...)
 }
 
 // parseType reads "bool", "kiln.v1.Event", "list(T)", "map(K,V)".
