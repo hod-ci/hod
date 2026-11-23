@@ -220,5 +220,9 @@ Decisions made along the way:
 
 - [x] `kiln run` copies the working tree and `.git` once, when the run starts: edits made during a run no longer reach its later jobs (execution.md, section 4).
 - [x] `kiln run --outputs <dir>` copies each job's `outputs:` into `<dir>/<job>/` when the run ends.
+- [x] Static Linux binaries: a `dist` job in `.kiln/pipeline.yaml` (tags and manual runs) builds `kiln` for `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl` with cargo-zigbuild (`.kiln/dist.sh` pins zig and cargo-zigbuild) into `dist/kiln-<version>-<target>.tar.gz` and `dist/SHA256SUMS`. The `release` placeholder job is gone: publishing needs a GitHub token, so it's done by hand until Kiln has secrets.
 - [ ] Release binaries of `kiln` (Linux and macOS) and a short getting-started guide for writing `.kiln/pipeline.yaml`.
 - [ ] Collect feedback on the format; record changes in `docs/design/pipeline-format.md`.
+
+Decisions made along the way:
+- **musl, not glibc.** Static musl binaries run on any distribution, so there's no oldest-glibc question. wasmtime, ring and rustls built for musl under zig without changes. Had they not, the fallback was `x86_64-unknown-linux-gnu.2.28` (and the aarch64 one), built by zigbuild against an old glibc.

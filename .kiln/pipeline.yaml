@@ -123,11 +123,27 @@ jobs:
           sh .kiln/trim-target.sh target/release
         outputs: [dist/]
 
-  release:
-    needs: [build]
-    if: vars.is_release && jobs.build.result == "success"
+  # The release archives of the kiln CLI (static Linux binaries), for tags
+  # and manual runs. `just release` runs this job with
+  # `kiln run --outputs` and publishes what it outputs. .kiln/dist.sh pins
+  # zig and cargo-zigbuild; the tools are cached under /opt/kiln-dist.
+  dist:
+    needs: [celcheck]
+    if: vars.is_release || event.type == "manual"
     image: rust:1.99
+    cache:
+      - rust
+      - paths: [/opt/kiln-dist]
+        key_files: [.kiln/dist.sh]
+      - paths: [target/x86_64-unknown-linux-musl/release, target/aarch64-unknown-linux-musl/release]
+        key_files: ['**/Cargo.lock', .kiln/trim-target.sh]
+    env:
+      KILN_VERSION: ${{ vars.version }}
+      KILN_CELCHECK_WASM: target/celcheck.wasm
+      CARGO_INCREMENTAL: "0"
     steps:
-      - run: echo "release $VERSION"
-        env:
-          VERSION: ${{ vars.version }}
+      - run: |
+          sh .kiln/dist.sh "$KILN_VERSION"
+          sh .kiln/trim-target.sh target/x86_64-unknown-linux-musl/release
+          sh .kiln/trim-target.sh target/aarch64-unknown-linux-musl/release
+        outputs: [dist/]

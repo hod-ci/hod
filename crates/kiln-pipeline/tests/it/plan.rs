@@ -79,7 +79,7 @@ fn plans_kilns_own_pipeline() {
                 ("protos/buf breaking", Skip),
                 ("test", Run),
                 ("build", Run),
-                ("release", Skip),
+                ("dist", Skip),
             ],
         ),
         ("push to other branch", push("feature"), false, vec![]),
@@ -87,13 +87,13 @@ fn plans_kilns_own_pipeline() {
             "pull request changing protos",
             pr,
             true,
-            vec![("protos/buf breaking", Run), ("release", Skip)],
+            vec![("protos/buf breaking", Run), ("dist", Skip)],
         ),
         (
             "release tag",
             tag("v1.0.0"),
             true,
-            vec![("build", Run), ("release", Runtime)],
+            vec![("build", Run), ("dist", Run)],
         ),
         ("tag not matching", tag("nightly"), false, vec![]),
     ];
@@ -117,7 +117,26 @@ fn release_tag_renders_vars() {
         r.vars
     );
     let out = r.to_string();
-    assert!(out.contains("? release   needs build; image rust:1.99; if: vars.is_release && jobs.build.result == \"success\" depends on job results"), "{out}");
+    assert!(
+        out.contains("✓ dist      needs celcheck; image rust:1.99"),
+        "{out}"
+    );
+}
+
+#[test]
+fn conditions_on_job_results_wait_for_the_run() {
+    use Status::*;
+    let src = "version: 0\non: [push]\njobs:\n  build:\n    steps: [{run: x}]\n  notify:\n    needs: [build]\n    if: jobs.build.result == \"failure\"\n    steps: [{run: x}]\n";
+    let p = compile("p.yaml", src, &mut checker()).unwrap_or_else(|d| panic!("{d}"));
+    let r = plan(&p, &push("main")).unwrap();
+    assert_eq!(statuses(&r).get("notify"), Some(&Runtime), "{r}");
+    let out = r.to_string();
+    assert!(
+        out.contains(
+            "? notify  needs build; if: jobs.build.result == \"failure\" depends on job results"
+        ),
+        "{out}"
+    );
 }
 
 #[test]
