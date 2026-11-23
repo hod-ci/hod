@@ -68,7 +68,7 @@ impl ServerArgs {
 
     fn resolve_with(&self, uses_token: bool) -> Result<Server> {
         let server = self.server.as_deref().filter(|s| !s.is_empty());
-        let env_token = std::env::var("KILN_TOKEN").ok().filter(|t| !t.is_empty());
+        let env_token = env_token();
         let hosts = match crate::config::Hosts::load() {
             Ok(h) => h,
             // With the server and token given, as in CI and on runners, the
@@ -95,9 +95,8 @@ impl ServerArgs {
             },
         };
         let host = hosts.hosts.get(&url).cloned().unwrap_or_default();
-        let token = env_token
-            .map(SecretString::from)
-            .or_else(|| Some(host.token).filter(|t| !t.expose_secret().is_empty()));
+        let token =
+            env_token.or_else(|| Some(host.token).filter(|t| !t.expose_secret().is_empty()));
         Ok(Server {
             org: self.org.clone().filter(|o| !o.is_empty()).or(host.org),
             tls: crate::tls::TlsArgs {
@@ -109,6 +108,15 @@ impl ServerArgs {
             from,
         })
     }
+}
+
+/// The admin token in `KILN_TOKEN`, if set and not empty. It is read from
+/// the environment only, never a flag, so it doesn't show up in `ps`.
+pub(crate) fn env_token() -> Option<SecretString> {
+    std::env::var("KILN_TOKEN")
+        .ok()
+        .filter(|t| !t.is_empty())
+        .map(SecretString::from)
 }
 
 /// A server to talk to, resolved by [`ServerArgs::resolve`].

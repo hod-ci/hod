@@ -6,10 +6,10 @@ use std::io::{IsTerminal, Read};
 use std::process::ExitCode;
 
 use clap::Args;
-use secrecy::SecretString;
+use secrecy::{ExposeSecret, SecretString};
 
 use crate::Result;
-use crate::client::{Api, ServerArgs};
+use crate::client::{Api, ServerArgs, env_token};
 use crate::config::{Host, Hosts};
 
 /// `kiln login`.
@@ -18,7 +18,8 @@ pub(crate) struct LoginArgs {
     /// The server's URL [default: --server or KILN_SERVER]
     #[arg(value_name = "URL")]
     url: Option<String>,
-    /// Read the token from stdin instead of asking for it
+    /// Read the token from stdin. Without it, the token comes from
+    /// KILN_TOKEN, else a prompt
     #[arg(long)]
     with_token: bool,
 }
@@ -39,8 +40,8 @@ pub(crate) fn login(args: LoginArgs, server: &ServerArgs) -> Result<ExitCode> {
         let mut t = String::new();
         std::io::stdin().read_to_string(&mut t)?;
         t
-    } else if let Some(t) = std::env::var("KILN_TOKEN").ok().filter(|t| !t.is_empty()) {
-        t
+    } else if let Some(t) = env_token() {
+        t.expose_secret().to_owned()
     } else if std::io::stdin().is_terminal() && std::io::stderr().is_terminal() {
         dialoguer::Password::new()
             .with_prompt(format!("Admin token for {url}"))

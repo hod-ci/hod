@@ -290,7 +290,7 @@ Arguments:
 
 Options:
       --with-token
-          Read the token from stdin instead of asking for it
+          Read the token from stdin. Without it, the token comes from KILN_TOKEN, else a prompt
 
   -h, --help
           Print help
