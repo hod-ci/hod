@@ -278,6 +278,8 @@ async fn a_push_starts_a_run_once_and_reports_statuses() {
     assert_eq!(ev.before_sha, first);
     assert_eq!(ev.repository.forge, "forgejo");
     assert_eq!(ev.actor.login, "itay");
+    assert!(ev.is_default_branch);
+    assert!(!ev.semver.is_set());
 
     // Every job gets a pending status, with a link to it.
     f.statuses(
@@ -560,7 +562,15 @@ async fn pull_requests_and_tags() {
         (run.trigger.as_str(), run.sha.as_str()),
         ("tag", base.as_str())
     );
-    assert_eq!(f.event(&run).await.tag, "v1.0.0");
+    let ev = f.event(&run).await;
+    assert_eq!(ev.tag, "v1.0.0");
+    // The derived fields are stored with the run.
+    assert_eq!(ev.short_sha, base[..7]);
+    assert!(!ev.is_default_branch);
+    assert_eq!(
+        ev.semver.as_option().map(|v| v.version.as_str()),
+        Some("1.0.0")
+    );
 }
 
 #[tokio::test]

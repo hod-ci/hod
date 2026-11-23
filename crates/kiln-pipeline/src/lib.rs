@@ -16,6 +16,7 @@ mod compile;
 mod decide;
 mod diag;
 mod eval;
+pub mod event;
 pub mod plan;
 pub mod presets;
 pub mod push;

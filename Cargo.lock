@@ -2113,6 +2113,7 @@ dependencies = [
  "buffa",
  "kiln-cel",
  "kiln-proto",
+ "semver",
  "yaml-rust2",
 ]
 

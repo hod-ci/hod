@@ -178,6 +178,7 @@ pub async fn start(app: &App, org: OrgId, src: Source) -> Result<Started, Error>
         repository.default_branch = fetched.default_branch.clone();
     }
     let full_name = repository.full_name.clone();
+    kiln_pipeline::event::derive(&mut event);
     let compiled = compile(fetched.pipeline, event).await?;
     let (pipeline_ir, event) = match compiled {
         Compiled::Ready(ready) => *ready,

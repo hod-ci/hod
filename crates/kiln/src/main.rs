@@ -184,15 +184,17 @@ fn run(cmd: Cmd) -> Result<ExitCode> {
 
 /// The event from `--event-file`, or from the flags and local git state.
 pub(crate) fn event(args: &EventArgs) -> Result<ir::Event> {
-    match &args.event_file {
+    let mut ev = match &args.event_file {
         Some(path) => {
             let data =
                 std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-            Ok(serde_json::from_str::<ir::Event>(&data)
-                .map_err(|e| format!("{}: {e}", path.display()))?)
+            serde_json::from_str::<ir::Event>(&data)
+                .map_err(|e| format!("{}: {e}", path.display()))?
         }
-        None => event_from_flags(args),
-    }
+        None => event_from_flags(args)?,
+    };
+    kiln_pipeline::event::derive(&mut ev);
+    Ok(ev)
 }
 
 /// Compiles the pipeline file. Prints diagnostics and returns `None` if it
@@ -259,6 +261,10 @@ fn event_from_flags(a: &EventArgs) -> Result<ir::Event> {
         sha: git(&["rev-parse", "HEAD"]).unwrap_or_else(|| "0".repeat(40)),
         actor: MessageField::some(ir::Actor {
             login: git(&["config", "user.name"]).unwrap_or_default(),
+            ..Default::default()
+        }),
+        repository: MessageField::some(ir::Repository {
+            default_branch: default_branch(),
             ..Default::default()
         }),
         ..Default::default()
@@ -328,6 +334,14 @@ fn event_from_flags(a: &EventArgs) -> Result<ir::Event> {
         (None, _) => Vec::new(),
     };
     Ok(ev)
+}
+
+/// The default branch of the `origin` remote, as the local clone last saw
+/// it, or "main".
+fn default_branch() -> String {
+    git(&["symbolic-ref", "--short", "refs/remotes/origin/HEAD"])
+        .and_then(|r| r.strip_prefix("origin/").map(String::from))
+        .unwrap_or_else(|| "main".into())
 }
 
 /// Runs git and returns its trimmed output, or `None` if it fails.

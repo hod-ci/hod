@@ -33,6 +33,36 @@ message Event {
   Actor actor = 10;
   // Set only for pull request events. Use `has(event.pull_request)`.
   PullRequest pull_request = 11;
+
+  // The fields below are worked out by Kiln from the ones above.
+
+  // The first 7 characters of sha.
+  string short_sha = 12;
+  // True when branch is the repository's default branch: a push to it, or
+  // a manual run on it. False for tags and pull requests.
+  bool is_default_branch = 13;
+  // Set only when the tag is a semantic version. Use `has(event.semver)`.
+  Semver semver = 14;
+}
+
+// Semver is a tag parsed as a semantic version (semver.org): an optional
+// prefix ending in "/" or "@", an optional "v", then MAJOR.MINOR.PATCH with
+// an optional -prerelease and +build. "v1.2.0", "1.2.0-rc.1",
+// "api/v1.2.0" and "@scope/pkg@1.2.0" are versions; "v1", "v1.2",
+// "01.2.0" and "release-42" are not.
+message Semver {
+  // Text before the version, up to and including the last "/" or "@":
+  // "api/" for "api/v1.2.0". Empty for "v1.2.0".
+  string prefix = 1;
+  int64 major = 2;
+  int64 minor = 3;
+  int64 patch = 4;
+  // "rc.1" for "v1.2.0-rc.1". Empty for a release.
+  string prerelease = 5;
+  // "build.5" for "v1.2.0+build.5". Empty when there is none.
+  string build = 6;
+  // The version without prefix or "v": "1.2.0-rc.1".
+  string version = 7;
 }
 
 // Repository identifies the repository an event happened in.

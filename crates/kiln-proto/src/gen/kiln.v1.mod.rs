@@ -39,6 +39,7 @@ pub mod __buffa {
     /// Register this package's `Any` type entries and extension entries.
     pub fn register_types(reg: &mut ::buffa::type_registry::TypeRegistry) {
         reg.register_json_any(super::__EVENT_JSON_ANY);
+        reg.register_json_any(super::__SEMVER_JSON_ANY);
         reg.register_json_any(super::__REPOSITORY_JSON_ANY);
         reg.register_json_any(super::__ACTOR_JSON_ANY);
         reg.register_json_any(super::__PULL_REQUEST_JSON_ANY);
@@ -94,6 +95,10 @@ pub mod __buffa {
 pub use self::__buffa::view::EventView;
 #[doc(inline)]
 pub use self::__buffa::view::EventOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::SemverView;
+#[doc(inline)]
+pub use self::__buffa::view::SemverOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::RepositoryView;
 #[doc(inline)]

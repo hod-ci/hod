@@ -113,6 +113,37 @@ pub struct Event {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub pull_request: ::buffa::MessageField<PullRequest, ::buffa::Inline<PullRequest>>,
+    /// The fields below are worked out by Kiln from the ones above.
+    ///
+    /// The first 7 characters of sha.
+    ///
+    /// Field 12: `short_sha`
+    #[serde(
+        rename = "shortSha",
+        alias = "short_sha",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub short_sha: ::buffa::alloc::string::String,
+    /// True when branch is the repository's default branch: a push to it, or
+    /// a manual run on it. False for tags and pull requests.
+    ///
+    /// Field 13: `is_default_branch`
+    #[serde(
+        rename = "isDefaultBranch",
+        alias = "is_default_branch",
+        with = "::buffa::json_helpers::proto_bool",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
+    )]
+    pub is_default_branch: bool,
+    /// Set only when the tag is a semantic version. Use `has(event.semver)`.
+    ///
+    /// Field 14: `semver`
+    #[serde(
+        rename = "semver",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub semver: ::buffa::MessageField<Semver, ::buffa::Inline<Semver>>,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -131,6 +162,9 @@ impl ::core::fmt::Debug for Event {
             .field("repository", &self.repository)
             .field("actor", &self.actor)
             .field("pull_request", &self.pull_request)
+            .field("short_sha", &self.short_sha)
+            .field("is_default_branch", &self.is_default_branch)
+            .field("semver", &self.semver)
             .finish()
     }
 }
@@ -209,6 +243,20 @@ impl ::buffa::Message for Event {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if !self.short_sha.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.short_sha) as u64;
+        }
+        if self.is_default_branch {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
+        if self.semver.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.semver.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -266,6 +314,20 @@ impl ::buffa::Message for Event {
                 buf,
             );
             self.pull_request.write_to(__cache, buf);
+        }
+        if !self.short_sha.is_empty() {
+            ::buffa::types::put_string_field(12u32, &self.short_sha, buf);
+        }
+        if self.is_default_branch {
+            ::buffa::types::put_bool_field(13u32, self.is_default_branch, buf);
+        }
+        if self.semver.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                14u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.semver.write_to(__cache, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -377,6 +439,31 @@ impl ::buffa::Message for Event {
                     ctx,
                 )?;
             }
+            12u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.short_sha, buf)?;
+            }
+            13u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.is_default_branch = ::buffa::types::decode_bool(buf)?;
+            }
+            14u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.semver.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -396,6 +483,9 @@ impl ::buffa::Message for Event {
         self.repository = ::buffa::MessageField::none();
         self.actor = ::buffa::MessageField::none();
         self.pull_request = ::buffa::MessageField::none();
+        self.short_sha.clear();
+        self.is_default_branch = false;
+        self.semver = ::buffa::MessageField::none();
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -426,6 +516,278 @@ pub const __EVENT_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type
     type_url: "type.googleapis.com/kiln.v1.Event",
     to_json: ::buffa::type_registry::any_to_json::<Event>,
     from_json: ::buffa::type_registry::any_from_json::<Event>,
+    is_wkt: false,
+};
+/// Semver is a tag parsed as a semantic version (semver.org): an optional
+/// prefix ending in "/" or "@", an optional "v", then MAJOR.MINOR.PATCH with
+/// an optional -prerelease and +build. "v1.2.0", "1.2.0-rc.1",
+/// "api/v1.2.0" and "@scope/pkg@1.2.0" are versions; "v1", "v1.2",
+/// "01.2.0" and "release-42" are not.
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct Semver {
+    /// Text before the version, up to and including the last "/" or "@":
+    /// "api/" for "api/v1.2.0". Empty for "v1.2.0".
+    ///
+    /// Field 1: `prefix`
+    #[serde(
+        rename = "prefix",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub prefix: ::buffa::alloc::string::String,
+    /// Field 2: `major`
+    #[serde(
+        rename = "major",
+        with = "::buffa::json_helpers::int64",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_i64"
+    )]
+    pub major: i64,
+    /// Field 3: `minor`
+    #[serde(
+        rename = "minor",
+        with = "::buffa::json_helpers::int64",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_i64"
+    )]
+    pub minor: i64,
+    /// Field 4: `patch`
+    #[serde(
+        rename = "patch",
+        with = "::buffa::json_helpers::int64",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_i64"
+    )]
+    pub patch: i64,
+    /// "rc.1" for "v1.2.0-rc.1". Empty for a release.
+    ///
+    /// Field 5: `prerelease`
+    #[serde(
+        rename = "prerelease",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub prerelease: ::buffa::alloc::string::String,
+    /// "build.5" for "v1.2.0+build.5". Empty when there is none.
+    ///
+    /// Field 6: `build`
+    #[serde(
+        rename = "build",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub build: ::buffa::alloc::string::String,
+    /// The version without prefix or "v": "1.2.0-rc.1".
+    ///
+    /// Field 7: `version`
+    #[serde(
+        rename = "version",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub version: ::buffa::alloc::string::String,
+    #[serde(skip)]
+    #[doc(hidden)]
+    pub __buffa_unknown_fields: ::buffa::UnknownFields,
+}
+impl ::core::fmt::Debug for Semver {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("Semver")
+            .field("prefix", &self.prefix)
+            .field("major", &self.major)
+            .field("minor", &self.minor)
+            .field("patch", &self.patch)
+            .field("prerelease", &self.prerelease)
+            .field("build", &self.build)
+            .field("version", &self.version)
+            .finish()
+    }
+}
+impl Semver {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/kiln.v1.Semver";
+}
+::buffa::impl_default_instance!(Semver);
+impl ::buffa::MessageName for Semver {
+    const PACKAGE: &'static str = "kiln.v1";
+    const NAME: &'static str = "Semver";
+    const FULL_NAME: &'static str = "kiln.v1.Semver";
+    const TYPE_URL: &'static str = "type.googleapis.com/kiln.v1.Semver";
+}
+impl ::buffa::Message for Semver {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if !self.prefix.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.prefix) as u64;
+        }
+        if self.major != 0i64 {
+            size += 1u64 + ::buffa::types::int64_encoded_len(self.major) as u64;
+        }
+        if self.minor != 0i64 {
+            size += 1u64 + ::buffa::types::int64_encoded_len(self.minor) as u64;
+        }
+        if self.patch != 0i64 {
+            size += 1u64 + ::buffa::types::int64_encoded_len(self.patch) as u64;
+        }
+        if !self.prerelease.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.prerelease) as u64;
+        }
+        if !self.build.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.build) as u64;
+        }
+        if !self.version.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.version) as u64;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u64;
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if !self.prefix.is_empty() {
+            ::buffa::types::put_string_field(1u32, &self.prefix, buf);
+        }
+        if self.major != 0i64 {
+            ::buffa::types::put_int64_field(2u32, self.major, buf);
+        }
+        if self.minor != 0i64 {
+            ::buffa::types::put_int64_field(3u32, self.minor, buf);
+        }
+        if self.patch != 0i64 {
+            ::buffa::types::put_int64_field(4u32, self.patch, buf);
+        }
+        if !self.prerelease.is_empty() {
+            ::buffa::types::put_string_field(5u32, &self.prerelease, buf);
+        }
+        if !self.build.is_empty() {
+            ::buffa::types::put_string_field(6u32, &self.build, buf);
+        }
+        if !self.version.is_empty() {
+            ::buffa::types::put_string_field(7u32, &self.version, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.prefix, buf)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.major = ::buffa::types::decode_int64(buf)?;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.minor = ::buffa::types::decode_int64(buf)?;
+            }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.patch = ::buffa::types::decode_int64(buf)?;
+            }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.prerelease, buf)?;
+            }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.build, buf)?;
+            }
+            7u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.version, buf)?;
+            }
+            _ => {
+                self.__buffa_unknown_fields
+                    .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.prefix.clear();
+        self.major = 0i64;
+        self.minor = 0i64;
+        self.patch = 0i64;
+        self.prerelease.clear();
+        self.build.clear();
+        self.version.clear();
+        self.__buffa_unknown_fields.clear();
+    }
+}
+impl ::buffa::ExtensionSet for Semver {
+    const PROTO_FQN: &'static str = "kiln.v1.Semver";
+    fn unknown_fields(&self) -> &::buffa::UnknownFields {
+        &self.__buffa_unknown_fields
+    }
+    fn unknown_fields_mut(&mut self) -> &mut ::buffa::UnknownFields {
+        &mut self.__buffa_unknown_fields
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for Semver {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __SEMVER_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/kiln.v1.Semver",
+    to_json: ::buffa::type_registry::any_to_json::<Semver>,
+    from_json: ::buffa::type_registry::any_from_json::<Semver>,
     is_wkt: false,
 };
 /// Repository identifies the repository an event happened in.
