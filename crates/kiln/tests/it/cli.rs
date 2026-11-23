@@ -36,6 +36,25 @@ fn validate_ok() {
     );
 }
 
+/// The pipelines in the getting-started guide compile, so the guide can't
+/// drift from the format.
+#[test]
+fn getting_started_pipelines_validate() {
+    let guide = std::fs::read_to_string(repo().join("docs/getting-started.md")).unwrap();
+    let pipelines: Vec<&str> = guide
+        .split("```yaml\n")
+        .skip(1)
+        .filter_map(|b| b.split("```").next())
+        .filter(|b| b.starts_with("version: 0"))
+        .collect();
+    assert!(pipelines.len() >= 4, "{} pipelines", pipelines.len());
+    for (i, p) in pipelines.iter().enumerate() {
+        let file = temp_file(&format!("getting-started-{i}.yaml"), p);
+        let out = kiln(&["validate", "--file", &file]);
+        assert!(out.status.success(), "{p}\n{}", text(&out.stderr));
+    }
+}
+
 #[test]
 fn validate_reports_problems() {
     let f = temp_file(

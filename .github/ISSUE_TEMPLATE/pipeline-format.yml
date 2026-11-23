@@ -1,0 +1,34 @@
+name: Pipeline format
+description: Something you tried to express in .kiln/pipeline.yaml that was hard, impossible or confusing
+title: "Pipeline format: "
+labels: [pipeline-format]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for trying Kiln. The pipeline format is the hardest thing to change later, so this is the feedback we want most. Changes it leads to are recorded in docs/design/pipeline-format.md.
+  - type: textarea
+    id: goal
+    attributes:
+      label: What were you trying to express?
+      description: The CI behaviour you wanted, in your own words. If you're coming from another CI system, how you did it there helps too.
+    validations:
+      required: true
+  - type: textarea
+    id: pipeline
+    attributes:
+      label: What did you write?
+      description: Your .kiln/pipeline.yaml, or the part that matters.
+      render: yaml
+  - type: textarea
+    id: confusing
+    attributes:
+      label: What was confusing or missing?
+      description: An error message, a key's name, how CEL expressions work, a feature that isn't in v0 yet, what kiln run did.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: kiln version
+      description: The output of `kiln version`.

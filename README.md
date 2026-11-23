@@ -4,6 +4,16 @@ Self-hosted, open-source CI/CD that feels like Linear, configures like Terraform
 
 > **Status:** early development, private. "Kiln" is a working name.
 
+## Try it
+
+`kiln run` runs Kiln pipelines on your machine, in Docker. To try the pipeline format on a project of yours, install `kiln` on Linux (x86_64 or arm64) with the GitHub CLI logged in:
+
+```
+gh release download -R itayporezky/kiln -p install.sh -O - | sh
+```
+
+Then follow [docs/getting-started.md](docs/getting-started.md): a first `.kiln/pipeline.yaml`, `kiln validate`, `plan` and `run`, and how GitHub Actions workflows map to Kiln. Tell us what was hard to express with the "Pipeline format" issue template.
+
 ## Develop
 
 Kiln is written in Rust ([ADR-0007](docs/adr/0007-rust.md)). Needs Rust, Go 1.27+ (a build tool only: it runs buf and builds the CEL checker module) and [just](https://github.com/casey/just). buf and the protoc plugins are pinned (`tools/go.mod`, `just tools`).

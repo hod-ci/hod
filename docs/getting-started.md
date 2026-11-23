@@ -1,0 +1,247 @@
+# Getting started with `kiln run`
+
+Kiln is a CI/CD system in early development. Its server isn't ready for other people yet, but the `kiln` command line already runs Kiln pipelines on your machine, in Docker, with the same engine the server uses. This guide is for the first people trying the pipeline format: write a `.kiln/pipeline.yaml` for a project of yours, run it, and tell us what was hard to express ([Feedback](#feedback)).
+
+The format is version 0. It will change, partly because of what you tell us.
+
+## Install
+
+You need:
+
+- **Linux**, on x86_64 or arm64. There are no macOS or Windows binaries yet.
+- **Docker**, running, and usable by your user (`docker ps` works without sudo).
+- **git**. Projects don't have to be git repositories, but Kiln uses git to decide which files a job gets.
+- **A GitHub account with access to [itayporezky/kiln](https://github.com/itayporezky/kiln)**. The repository is private for now, so downloads need you to be logged in.
+
+With the [GitHub CLI](https://cli.github.com) logged in (`gh auth login`):
+
+```sh
+gh release download -R itayporezky/kiln -p install.sh -O - | sh
+```
+
+Without it, use a token that can read the repository (a fine-grained token with read access to its contents, or a classic one with `repo`) and curl:
+
+```sh
+export GITHUB_TOKEN=<token>
+curl -fsSL -H "Authorization: Bearer $GITHUB_TOKEN" -H 'Accept: application/vnd.github.raw' \
+  https://api.github.com/repos/itayporezky/kiln/contents/install.sh | sh
+```
+
+`install.sh` downloads the newest release for your machine, checks its SHA-256 against the release's `SHA256SUMS`, and puts `kiln` in `~/.local/bin`. It says so if that directory isn't on your `PATH`. `KILN_VERSION=0.0.1-alpha.1` installs a given version, and `KILN_INSTALL_DIR` puts it elsewhere. Run it again to update.
+
+```sh
+kiln version
+```
+
+The binaries are static, so they run on any Linux distribution.
+
+## A first pipeline
+
+A pipeline lives in `.kiln/pipeline.yaml` at the root of your project. The smallest one:
+
+```yaml
+version: 0
+on: [push]
+jobs:
+  hello:
+    image: alpine:3.22
+    steps:
+      - run: echo "hello from $KILN_JOB at $KILN_SHA"
+```
+
+Every job names the container image it runs in. There's no default "runner VM" with tools preinstalled: pick an image that has your toolchain (`node:22`, `golang:1.23`, `rust:1.90`, `python:3.13`). Steps run in order in one container, with `bash -eo pipefail` if the image has bash, else `sh -e`. The job starts in `/workspace`, which holds a copy of your project.
+
+```sh
+kiln validate   # compile the pipeline and report every problem with file:line:col
+kiln plan       # what would run for a push to the current branch, and why
+kiln run        # run it, in Docker
+```
+
+A pipeline for a Node project with tests, a build and a release step:
+
+```yaml
+version: 0
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request: {}
+
+vars:
+  is_release: event.type == "tag" && event.tag.startsWith("v")
+  docs_only: event.changed_files.size() > 0 && event.changed_files.all(f, f.startsWith("docs/"))
+
+jobs:
+  test:
+    if: '!vars.docs_only'
+    image: node:22
+    cache: [npm]
+    steps:
+      - run: npm ci
+      - run: npm test
+        cache:
+          inputs: [package-lock.json, src/, test/]
+
+  build:
+    needs: [test]
+    image: node:22
+    cache: [npm]
+    env:
+      NODE_ENV: production
+    steps:
+      - run: npm ci && npm run build
+        outputs: [dist/]
+
+  package:
+    needs: [build]
+    if: vars.is_release
+    image: alpine:3.22
+    steps:
+      - name: tarball
+        run: mkdir -p release && tar -czf "release/app-$VERSION.tar.gz" dist/
+        env:
+          VERSION: ${{ event.tag }}
+        outputs: [release/]
+```
+
+What each part does:
+
+- **`on`** says which events a forge would start runs for: pushes to `main` and tags starting with `v`, and pull requests. `kiln run` runs your jobs whatever `on` says, so you can try any event; `kiln plan` shows whether it would trigger.
+- **`vars`** are named [CEL](https://cel.dev) expressions, computed once per run, that other expressions read as `vars.<name>`.
+- **`if`** on a job or a step is a CEL expression. Every expression is type-checked when the pipeline is compiled, so a typo in a field name is an error from `kiln validate`, not a job that silently never runs. Quote expressions that start with `!` or contain `: ` (YAML would read them otherwise).
+- **`needs`** orders jobs. A job runs when every job it needs succeeded, and is skipped otherwise, unless its `if` reads their results (`if: jobs.test.result == "failure"` runs a job when `test` failed). Jobs without `needs` between them run at the same time.
+- **`outputs`** on a step lists files or directories it produces. When the job succeeds, they are copied into every job that directly `needs` it, at the same paths. Nothing else passes between jobs: each job starts from a fresh copy of your project.
+- **`env`** sets environment variables, on a job or a step. `${{ ... }}` is a CEL expression whose value is put into the variable. Values from the event reach scripts only through variables like this, never pasted into the script, so a branch name can't inject shell code.
+- **`cache: [npm]`** on a job keeps npm's download cache between runs. Presets exist for `npm`, `pip`, `go` and `rust` (`kiln plan --expand` shows what one becomes). Your own: `cache: [{paths: [$HOME/.m2/repository], key_files: [pom.xml]}]`; paths are expanded in the job's shell, so `$HOME` is the container's.
+- **`cache.inputs`** on a step is the step cache: when nothing the step depends on changed (the files matching the inputs, its script, env, image, and the outputs it got from needed jobs), the step is skipped and its declared outputs are restored. Use it on steps whose result only depends on those inputs.
+
+Every job gets `CI=true`, `KILN=true`, `KILN_JOB`, `KILN_RUN_ID`, `KILN_EVENT`, `KILN_REF`, `KILN_SHA` and `KILN_WORKSPACE`.
+
+## Running it
+
+```sh
+kiln run                               # a push to the current branch
+kiln run --event pull_request --base main   # changed files from git diff main...HEAD
+kiln run --event tag --ref v1.2.0      # a tag
+kiln run --event manual                # a manual run, as `kiln trigger` would start on a server
+kiln run --changed docs/a.md,docs/b.md # say which files changed
+kiln run --job build                   # only build and the jobs it needs
+kiln run -j 2                          # at most two jobs at once (default: CPUs, up to 4)
+kiln run --no-cache                    # run every step: ignore the step cache
+kiln run --outputs out                 # copy each job's outputs into out/<job>/
+kiln run --keep-workspaces             # keep the jobs' workspaces, to look around after
+```
+
+`kiln plan` takes the same event flags and prints, without running anything, which jobs and steps would run and why the others wouldn't.
+
+**What a job sees.** When the run starts, Kiln copies your project once: tracked files and untracked files that aren't ignored by `.gitignore`, as they are on disk, so uncommitted changes are tested. Ignored files (`node_modules/`, `target/`) are left out. Every job starts from that copy, so editing files while a run goes on doesn't affect it. The repository's `.git` is copied too and mounted read-only, so `git describe` and `git log` work in steps.
+
+**Docker in a job.** `docker: true` on a job gives it its own Docker daemon, in a privileged container next to the job's. Steps can `docker build` and `docker run` without touching your machine's Docker:
+
+```yaml
+version: 0
+on: [push]
+jobs:
+  image:
+    image: docker:29-cli
+    docker: true
+    steps:
+      - run: docker build -t app .
+```
+
+**Logs** are printed as the run goes, prefixed with the job's name, and kept in `~/.cache/kiln/runs/<run>/logs/<job>/`, one file per step. The last 20 runs are kept. The step cache and dependency caches are in `~/.cache/kiln` too; `KILN_CACHE_DIR` moves all of it.
+
+## Troubleshooting
+
+- **"Docker isn't available"**: start Docker, and check that `docker ps` works as your user (add yourself to the `docker` group, then log in again).
+- **Steps can't reach the internet** (`npm ci` or `apt-get` hang or can't resolve names): Docker's default bridge network doesn't work on some machines. Try `kiln run --network host`.
+- **A step can't find a tool**: the job's image doesn't have it. Pick an image that does, or install it in a step.
+- **Files are owned by root afterwards**: they aren't in your project; jobs work on a copy. Only `--outputs` copies files back, owned by you.
+- **`not supported in v0 yet`**: the key is part of the design but not built yet (`matrix`, `services`, `secrets`, `uses`, `timeout` and others). Tell us which ones you missed.
+- **A step was skipped as `(cached)`** when you didn't expect it: its inputs didn't change. `--no-cache` runs everything.
+
+## Coming from GitHub Actions
+
+Kiln looks like GitHub Actions on purpose, but it isn't compatible with it, and there's no converter. The main differences: each job names an image instead of a runner VM, the checkout is automatic, expressions are CEL, and caching and artifacts are keys of a step or job instead of actions.
+
+| GitHub Actions | Kiln |
+|---|---|
+| `on: push: branches: [main]` | the same |
+| `on: pull_request:` | `pull_request: {}` |
+| `runs-on: ubuntu-latest` | `image: <an image with your tools>` |
+| `uses: actions/checkout@v4` | nothing: every job starts with a copy of the repository |
+| `uses: actions/setup-go@v5` with `go-version` | `image: golang:1.23` |
+| `uses: actions/cache@v4` with `path` and `key: ...hashFiles(...)` | `cache: [go]`, or `cache: [{paths: [...], key_files: [...]}]` |
+| (nothing) | `cache.inputs` on a step: skip it when its inputs didn't change |
+| `actions/upload-artifact` and `download-artifact` | `outputs:` on a step; jobs that `needs` it get them |
+| `needs: [test]` | the same |
+| `env:` | the same, on jobs and steps |
+| `working-directory: web` | `dir: web` |
+| `if: github.event_name == 'push'` | `if: event.type == "push"` |
+| `startsWith(github.ref, 'refs/heads/release/')` | `event.branch.startsWith("release/")` |
+| `contains(github.event.pull_request.labels.*.name, 'ci')` | `"ci" in event.pull_request.labels` |
+| `${{ github.sha }}` in `run:` | `env: {SHA: "${{ event.sha }}"}`, then `"$SHA"` in the script |
+| `GITHUB_SHA`, `GITHUB_REF` | `KILN_SHA`, `KILN_REF` |
+| `needs.build.result == 'failure'` | `jobs.build.result == "failure"` |
+| `strategy.matrix`, `services`, `secrets`, `environment`, `uses:` | not in v0 yet |
+
+The workflow in [docs/examples/github-ci.yml](examples/github-ci.yml), without its matrix, its Postgres service and its deploy credentials (not in v0 yet), becomes:
+
+```yaml
+version: 0
+
+on:
+  push:
+    branches: [main, "release/*"]
+  pull_request: {}
+
+vars:
+  is_deploy: event.type == "push" && (event.branch == "main" || event.branch.startsWith("release/"))
+
+jobs:
+  test:
+    image: golang:1.23
+    cache: [go]
+    steps:
+      - run: go test ./...
+        cache:
+          inputs: [go.mod, go.sum, "**/*.go"]
+
+  lint:
+    image: golangci/golangci-lint:v1.61
+    cache: [go]
+    steps:
+      - run: golangci-lint run
+
+  build:
+    needs: [test, lint]
+    image: golang:1.23
+    cache: [go]
+    steps:
+      - run: go build -o dist/app ./cmd/app
+        outputs: [dist/]
+
+  deploy:
+    needs: [build]
+    if: vars.is_deploy
+    image: alpine:3.22
+    steps:
+      - run: ./scripts/deploy.sh "$SHA"
+        env:
+          SHA: ${{ event.sha }}
+```
+
+[docs/examples/kiln-pipeline.yaml](examples/kiln-pipeline.yaml) shows where the format is going, with the keys that v0 doesn't have yet.
+
+## Feedback
+
+The pipeline format is the thing that's hardest to change later, so this is the feedback we want most:
+
+- what you tried to express and couldn't, or could only awkwardly;
+- what you wrote, and what was confusing about it: an error message, a key's name, how CEL works;
+- what you expected `kiln run` to do and what it did.
+
+Open an issue with the **Pipeline format** template on [itayporezky/kiln](https://github.com/itayporezky/kiln/issues/new/choose). Pasting your pipeline helps most. Bugs in `kiln` itself are welcome too.
+
+More detail: [the pipeline format's design](design/pipeline-format.md) and [how jobs run](design/execution.md).
