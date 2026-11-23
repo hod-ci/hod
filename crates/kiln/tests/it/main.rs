@@ -3,6 +3,21 @@
 
 mod cli;
 mod forgejo;
+mod login;
 mod runner;
 mod runner_job;
 mod trigger;
+/// The kiln binary, kept from the developer's own `kiln login`: its config
+/// directory is an empty one, and the server variables are unset (tests set
+/// what they need).
+pub(crate) fn kiln_cmd() -> std::process::Command {
+    let mut c = std::process::Command::new(env!("CARGO_BIN_EXE_kiln"));
+    c.env(
+        "KILN_CONFIG_DIR",
+        std::env::temp_dir().join(format!("kiln-test-config-{}", std::process::id())),
+    );
+    for var in ["KILN_SERVER", "KILN_TOKEN", "KILN_ORG", "CI"] {
+        c.env_remove(var);
+    }
+    c
+}

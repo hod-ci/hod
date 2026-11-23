@@ -2,12 +2,12 @@
 //! repository holding Kiln's own pipeline. Skipped when no Postgres is
 //! available.
 
-use std::process::{Command, Output};
+use std::process::Output;
 
 use kiln_server::testing::{GitRepo, TEST_TOKEN, TestServer};
 
 fn kiln(server: &str, token: Option<&str>, args: &[&str]) -> Output {
-    let mut c = Command::new(env!("CARGO_BIN_EXE_kiln"));
+    let mut c = crate::kiln_cmd();
     c.args(["runs", "trigger"])
         .args(args)
         .env("KILN_SERVER", server);

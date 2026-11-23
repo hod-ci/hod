@@ -19,7 +19,7 @@ curl localhost:8080/readyz    # ok
 Start a run by hand:
 
 ```sh
-export KILN_SERVER=http://localhost:8080 KILN_TOKEN=<the admin token>
+kiln login http://localhost:8080   # asks for the admin token; saved in ~/.config/kiln/hosts.yaml
 kiln runs trigger --repo https://github.com/acme/app --sha <full SHA> [--ref main]
 kiln runs                     # recent runs
 kiln logs app#1 -f            # follow a run's job logs until it ends
@@ -28,7 +28,7 @@ kiln runs rerun app#1         # rerun its failed jobs as attempt 2 (--all: every
 kiln webhooks deliveries      # webhook deliveries, and the run (or reason) of each
 ```
 
-`kiln runs trigger` asks the server for a manual run. The server fetches `.kiln/pipeline.yaml` at that commit, compiles it, and stores the run with its jobs. The project is created on the first trigger for a repository URL, and the ref defaults to the repository's default branch. `--server` or `KILN_SERVER` says which server the CLI talks to.
+`kiln runs trigger` asks the server for a manual run. The server fetches `.kiln/pipeline.yaml` at that commit, compiles it, and stores the run with its jobs. The project is created on the first trigger for a repository URL, and the ref defaults to the repository's default branch. `kiln login` saves the server and its token (mode 0600) and makes it the current server; `kiln logout` forgets it. `--server` or `KILN_SERVER`, and `KILN_TOKEN`, win over what's saved, so CI sets those instead. Scripts can log in with `echo $TOKEN | kiln login URL --with-token`.
 
 ## Configuration
 

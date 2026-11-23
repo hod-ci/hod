@@ -9,8 +9,10 @@ use kiln_pipeline::{Pipeline, ir};
 
 mod cancel;
 mod client;
+mod config;
 mod console;
 mod github;
+mod login;
 mod run;
 mod runner;
 mod tls;
@@ -43,6 +45,10 @@ enum Cmd {
     Run(run::RunArgs),
     /// Print the compiled pipeline IR (kiln.v1.Pipeline) as JSON
     Compile(FileArg),
+    /// Save a server and its admin token, so other commands need neither
+    Login(login::LoginArgs),
+    /// Forget a saved server and its token
+    Logout(login::LogoutArgs),
     /// List, follow, trigger, rerun and cancel a server's runs
     Runs(client::RunsCmd),
     /// Print a run's job logs; -f follows them (kiln runs logs)
@@ -164,6 +170,8 @@ fn run(cmd: Cmd, server: &client::ServerArgs) -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         Cmd::Run(args) => run::run(args),
+        Cmd::Login(args) => login::login(args, server),
+        Cmd::Logout(args) => login::logout(args),
         Cmd::Runs(cmd) => client::runs_cmd(cmd, server),
         Cmd::Logs(args) => client::logs(args, server),
         Cmd::Runner(cmd) => runner::run(cmd, server),

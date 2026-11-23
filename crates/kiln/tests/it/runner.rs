@@ -6,7 +6,7 @@
 //! `KILN_REQUIRE_DOCKER` / `KILN_REQUIRE_DB` are set.
 
 use std::path::PathBuf;
-use std::process::{Child, Command, Output, Stdio};
+use std::process::{Child, Output, Stdio};
 use std::time::{Duration, Instant};
 
 use kiln_api::{Job, JobResult, JobStatus, ReasonCode, Run, RunResult, RunStatus};
@@ -89,7 +89,7 @@ impl Runner {
         // can keep it from being removed.
         let state = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("runner-{name}-state"));
         let _ = std::fs::remove_dir_all(&state);
-        let mut c = Command::new(env!("CARGO_BIN_EXE_kiln"));
+        let mut c = crate::kiln_cmd();
         c.args([
             "runner",
             "start",
@@ -147,7 +147,7 @@ fn kiln_started(s: &TestServer, args: &[&str]) -> tokio::task::JoinHandle<Output
     let server = s.url.clone();
     let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
     tokio::task::spawn_blocking(move || {
-        Command::new(env!("CARGO_BIN_EXE_kiln"))
+        crate::kiln_cmd()
             .args(&args)
             .env("KILN_SERVER", server)
             .env("KILN_TOKEN", TEST_TOKEN)
@@ -631,7 +631,7 @@ async fn the_cli_reaches_an_https_server_with_its_ca() {
     assert!(!out.status.success(), "{}", text(&out));
     // Plain http to another machine is refused before anything is sent.
     let out = tokio::task::spawn_blocking(|| {
-        Command::new(env!("CARGO_BIN_EXE_kiln"))
+        crate::kiln_cmd()
             .args(["runs", "--server", "http://ci.example.invalid"])
             .env("KILN_TOKEN", TEST_TOKEN)
             .output()
@@ -658,7 +658,7 @@ jobs:
 fn ephemeral(s: &TestServer, name: &str, token: &str) -> Child {
     let work = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("runner-{name}"));
     let _ = std::fs::remove_dir_all(&work);
-    let mut c = Command::new(env!("CARGO_BIN_EXE_kiln"));
+    let mut c = crate::kiln_cmd();
     c.args([
         "runner",
         "start",

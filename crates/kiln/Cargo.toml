@@ -15,6 +15,7 @@ buffa.workspace = true
 clap = { workspace = true, features = ["env"] }
 connectrpc = { workspace = true, features = ["client", "client-tls"] }
 ctrlc.workspace = true
+dialoguer.workspace = true
 getrandom.workspace = true
 flate2.workspace = true
 hex.workspace = true
@@ -36,6 +37,7 @@ tokio = { workspace = true, features = ["process", "sync"] }
 time.workspace = true
 tokio-util.workspace = true
 url.workspace = true
+yaml-rust2.workspace = true
 
 [dev-dependencies]
 insta.workspace = true

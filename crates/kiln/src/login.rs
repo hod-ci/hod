@@ -1,0 +1,116 @@
+//! `kiln login` and `kiln logout`: save a server and its admin token in
+//! `hosts.yaml` (config.rs), so other commands need neither `--server` nor
+//! `KILN_TOKEN`. Those still win when set, so CI doesn't change.
+
+use std::io::{IsTerminal, Read};
+use std::process::ExitCode;
+
+use clap::Args;
+
+use crate::Result;
+use crate::client::{Api, ServerArgs};
+use crate::config::{Host, Hosts};
+
+/// `kiln login`.
+#[derive(Args)]
+pub(crate) struct LoginArgs {
+    /// The server's URL [default: --server or KILN_SERVER]
+    #[arg(value_name = "URL")]
+    url: Option<String>,
+    /// Read the token from stdin instead of asking for it
+    #[arg(long)]
+    with_token: bool,
+}
+
+/// Checks a token against the server, then saves both as the current
+/// server. The token comes from stdin with `--with-token`, else from
+/// `KILN_TOKEN`, else from a prompt on a terminal.
+pub(crate) fn login(args: LoginArgs, server: &ServerArgs) -> Result<ExitCode> {
+    let url = match args.url.or_else(|| server.server.clone()) {
+        Some(u) if !u.is_empty() => u.trim_end_matches('/').to_string(),
+        _ => {
+            return Err(
+                "kiln login: which server? For example: kiln login https://ci.example.com".into(),
+            );
+        }
+    };
+    let token = if args.with_token {
+        let mut t = String::new();
+        std::io::stdin().read_to_string(&mut t)?;
+        t
+    } else if let Some(t) = std::env::var("KILN_TOKEN").ok().filter(|t| !t.is_empty()) {
+        t
+    } else if std::io::stdin().is_terminal() && std::io::stderr().is_terminal() {
+        dialoguer::Password::new()
+            .with_prompt(format!("Admin token for {url}"))
+            .interact()?
+    } else {
+        return Err("kiln login: no token; pipe it in with --with-token, or set KILN_TOKEN".into());
+    };
+    let token = token.trim().to_string();
+    if token.is_empty() {
+        return Err("kiln login: the token is empty".into());
+    }
+
+    let mut with_url = server.clone();
+    with_url.server = Some(url.clone());
+    let mut target = with_url.resolve()?;
+    let api = Api::with_token(&target, token.clone())?;
+    let info = api.info()?;
+    target.org = target.org.or(Some(info.org));
+
+    let mut hosts = Hosts::load()?;
+    hosts.hosts.insert(
+        url.clone(),
+        Host {
+            token,
+            org: target.org.clone(),
+            ca_cert: target.tls.ca_cert.clone(),
+            insecure_http: target.tls.insecure_http,
+        },
+    );
+    hosts.current = Some(url.clone());
+    let path = hosts.save()?;
+    eprintln!(
+        "logged in to {url} (kiln {}, org {}); saved in {}",
+        info.version,
+        target.org.unwrap_or_default(),
+        path.display()
+    );
+    Ok(ExitCode::SUCCESS)
+}
+
+/// `kiln logout`.
+#[derive(Args)]
+pub(crate) struct LogoutArgs {
+    /// The server to forget [default: the current one]
+    #[arg(value_name = "URL")]
+    url: Option<String>,
+}
+
+/// Forgets a saved server and its token.
+pub(crate) fn logout(args: LogoutArgs) -> Result<ExitCode> {
+    let mut hosts = Hosts::load()?;
+    let url = match args.url.or_else(|| hosts.current.clone()) {
+        Some(u) => u.trim_end_matches('/').to_string(),
+        None => return Err("kiln logout: not logged in to any server".into()),
+    };
+    if hosts.hosts.remove(&url).is_none() {
+        let known: Vec<_> = hosts.hosts.keys().map(String::as_str).collect();
+        return Err(if known.is_empty() {
+            format!("kiln logout: not logged in to {url}")
+        } else {
+            format!(
+                "kiln logout: not logged in to {url}; logged in to {}",
+                known.join(", ")
+            )
+        }
+        .into());
+    }
+    if hosts.current.as_deref() == Some(&url) {
+        hosts.current = None;
+    }
+    hosts.save()?;
+    eprintln!("logged out of {url}");
+    Ok(ExitCode::SUCCESS)
+}

@@ -42,13 +42,60 @@ pub(crate) struct ServerArgs {
 }
 
 impl ServerArgs {
-    /// The server's URL, without a trailing slash.
+    /// The server's URL, without a trailing slash: `--server` or
+    /// `KILN_SERVER`, else the server `kiln login` saved as current.
     pub(crate) fn url(&self) -> Result<String> {
-        match self.server.as_deref().filter(|s| !s.is_empty()) {
-            Some(s) => Ok(s.trim_end_matches('/').to_string()),
-            None => Err("no server: pass --server or set KILN_SERVER".into()),
-        }
+        Ok(self.resolve()?.url)
     }
+
+    /// The server, its token, org and TLS settings: the flags and
+    /// environment first, then what `kiln login` saved for that server.
+    pub(crate) fn resolve(&self) -> Result<Server> {
+        let hosts = crate::config::Hosts::load()?;
+        let (url, from) = match self.server.as_deref().filter(|s| !s.is_empty()) {
+            Some(s) => (
+                s.trim_end_matches('/').to_string(),
+                "--server or KILN_SERVER",
+            ),
+            None => match &hosts.current {
+                Some(c) => (c.clone(), "kiln login"),
+                None => {
+                    return Err(
+                        "no server: run `kiln login <url>`, or pass --server or set KILN_SERVER"
+                            .into(),
+                    );
+                }
+            },
+        };
+        let host = hosts.hosts.get(&url).cloned().unwrap_or_default();
+        let token = std::env::var("KILN_TOKEN")
+            .ok()
+            .filter(|t| !t.is_empty())
+            .or_else(|| Some(host.token).filter(|t| !t.is_empty()));
+        Ok(Server {
+            org: self.org.clone().filter(|o| !o.is_empty()).or(host.org),
+            tls: crate::tls::TlsArgs {
+                ca_cert: self.tls.ca_cert.clone().or(host.ca_cert),
+                insecure_http: self.tls.insecure_http || host.insecure_http,
+            },
+            url,
+            token,
+            from,
+        })
+    }
+}
+
+/// A server to talk to, resolved by [`ServerArgs::resolve`].
+pub(crate) struct Server {
+    /// Its URL, without a trailing slash.
+    pub(crate) url: String,
+    /// The admin token: `KILN_TOKEN`, else the one `kiln login` saved.
+    pub(crate) token: Option<String>,
+    /// The org: `--org`, else the one `kiln login` saved.
+    pub(crate) org: Option<String>,
+    pub(crate) tls: crate::tls::TlsArgs,
+    /// Where the URL came from, for errors.
+    from: &'static str,
 }
 
 /// `kiln runs`: with no subcommand, `kiln runs list`.
@@ -119,7 +166,7 @@ pub(crate) struct TriggerArgs {
 /// Starts a manual run and prints it.
 fn trigger(args: TriggerArgs, server: &ServerArgs) -> Result<ExitCode> {
     let api = Api::new(server)?;
-    let org = api.org(server)?;
+    let org = api.org()?;
     let run: Run = api.send(api.post(&format!("/orgs/{org}/runs")).json(&TriggerRun {
         repo_url: args.repo,
         sha: args.sha,
@@ -143,7 +190,7 @@ pub(crate) struct RunsArgs {
 /// Lists recent runs.
 fn runs(args: RunsArgs, server: &ServerArgs) -> Result<ExitCode> {
     let api = Api::new(server)?;
-    let org = api.org(server)?;
+    let org = api.org()?;
     let path = match &args.project {
         Some(p) => format!("/orgs/{org}/projects/{p}/runs?limit={}", args.limit),
         None => format!("/orgs/{org}/runs?limit={}", args.limit),
@@ -193,7 +240,7 @@ pub(crate) struct LogsArgs {
 /// followed run didn't succeed.
 pub(crate) fn logs(args: LogsArgs, server: &ServerArgs) -> Result<ExitCode> {
     let api = Api::new(server)?;
-    let org = api.org(server)?;
+    let org = api.org()?;
     let (project, number) = &args.run.run;
     let run_path = format!("/orgs/{org}/projects/{project}/runs/{number}");
     let mut follow = Follow::default();
@@ -261,16 +308,10 @@ pub(crate) fn logs(args: LogsArgs, server: &ServerArgs) -> Result<ExitCode> {
                 }
                 continue;
             }
-            let resp = api
-                .get(&format!(
-                    "{run_path}/jobs/{}/log?attempt={}",
-                    job.name, job.attempt
-                ))
-                .send()
-                .map_err(|e| format!("{}: {e}", api.base))?;
-            if !resp.status().is_success() {
-                return Err(error(resp).into());
-            }
+            let resp = api.request(api.get(&format!(
+                "{run_path}/jobs/{}/log?attempt={}",
+                job.name, job.attempt
+            )))?;
             let body = resp.bytes()?;
             let mut text = String::from_utf8_lossy(&body).into_owned();
             if !text.is_empty() && !text.ends_with('\n') {
@@ -420,7 +461,7 @@ fn prefix(job: &str, width: usize, text: &str, partial: &mut String) -> String {
 /// `kiln runs cancel`.
 fn cancel(args: RunArg, server: &ServerArgs) -> Result<ExitCode> {
     let api = Api::new(server)?;
-    let org = api.org(server)?;
+    let org = api.org()?;
     let (project, number) = &args.run;
     let run: Run = api.send(api.post(&format!(
         "/orgs/{org}/projects/{project}/runs/{number}/cancel"
@@ -443,7 +484,7 @@ pub(crate) struct RerunArgs {
 /// Reruns an ended run's failed jobs (or all) and prints the run.
 fn rerun(args: RerunArgs, server: &ServerArgs) -> Result<ExitCode> {
     let api = Api::new(server)?;
-    let org = api.org(server)?;
+    let org = api.org()?;
     let (project, number) = &args.run.run;
     let jobs = if args.all {
         RerunJobs::All
@@ -546,7 +587,7 @@ pub(crate) struct DeliveriesArgs {
 /// Lists recent webhook deliveries and what they did.
 fn deliveries(args: DeliveriesArgs, server: &ServerArgs) -> Result<ExitCode> {
     let api = Api::new(server)?;
-    let org = api.org(server)?;
+    let org = api.org()?;
     let list: DeliveryList = api.send(api.get(&format!(
         "/orgs/{org}/webhooks/deliveries?limit={}",
         args.limit
@@ -615,7 +656,7 @@ pub(crate) fn runner_tokens(args: RunnerTokensArgs, server: &ServerArgs) -> Resu
             expires_in,
         } => {
             let api = Api::new(server)?;
-            let org = api.org(server)?;
+            let org = api.org()?;
             let t: RunnerToken = api.send(api.post(&format!("/orgs/{org}/runner-tokens")).json(
                 &CreateRunnerToken {
                     pool,
@@ -633,20 +674,14 @@ pub(crate) fn runner_tokens(args: RunnerTokensArgs, server: &ServerArgs) -> Resu
         }
         RunnerTokensCmd::List => {
             let api = Api::new(server)?;
-            let org = api.org(server)?;
+            let org = api.org()?;
             let list: RunnerTokenList = api.send(api.get(&format!("/orgs/{org}/runner-tokens")))?;
             print!("{}", show_tokens(&list.tokens, OffsetDateTime::now_utc()));
         }
         RunnerTokensCmd::Revoke { id } => {
             let api = Api::new(server)?;
-            let org = api.org(server)?;
-            let resp = api
-                .delete(&format!("/orgs/{org}/runner-tokens/{id}"))
-                .send()
-                .map_err(|e| format!("{}: {e}", api.base))?;
-            if !resp.status().is_success() {
-                return Err(error(resp).into());
-            }
+            let org = api.org()?;
+            api.request(api.delete(&format!("/orgs/{org}/runner-tokens/{id}")))?;
             eprintln!("deleted registration token {id}");
         }
     }
@@ -774,25 +809,38 @@ fn show_run(run: &Run) -> String {
 
 /// A client for the server's REST API.
 #[derive(Clone)]
-struct Api {
+pub(crate) struct Api {
     http: Client,
     /// For log streams: no overall timeout.
     streams: Client,
     base: String,
     token: String,
+    org: Option<String>,
+    /// Where the server's URL came from, for errors.
+    from: &'static str,
 }
 
 impl Api {
-    fn new(args: &ServerArgs) -> Result<Api> {
-        let token = std::env::var("KILN_TOKEN")
-            .ok()
-            .filter(|t| !t.is_empty())
-            .ok_or("set KILN_TOKEN to the server's admin token")?;
-        let server = args.url()?;
-        args.tls
-            .check_url(&server)
+    /// A client for the server the flags, the environment or `kiln login`
+    /// name, with its token.
+    pub(crate) fn new(args: &ServerArgs) -> Result<Api> {
+        let server = args.resolve()?;
+        let token = server.token.clone().ok_or_else(|| {
+            format!(
+                "not logged in to {}: run `kiln login {}`, or set KILN_TOKEN to its admin token",
+                server.url, server.url
+            )
+        })?;
+        Api::with_token(&server, token)
+    }
+
+    /// A client for `server` with `token`.
+    pub(crate) fn with_token(server: &Server, token: String) -> Result<Api> {
+        server
+            .tls
+            .check_url(&server.url)
             .map_err(|e| format!("--server {e}"))?;
-        let tls = Arc::unwrap_or_clone(args.tls.client_config()?);
+        let tls = Arc::unwrap_or_clone(server.tls.client_config()?);
         let builder = || {
             Client::builder()
                 .use_preconfigured_tls(tls.clone())
@@ -808,17 +856,24 @@ impl Api {
         Ok(Api {
             http,
             streams,
-            base: format!("{server}{PREFIX}"),
+            base: format!("{}{PREFIX}", server.url),
             token,
+            org: server.org.clone(),
+            from: server.from,
         })
     }
 
-    /// The org from the flags, or else the server's.
-    fn org(&self, args: &ServerArgs) -> Result<String> {
-        match &args.org {
-            Some(o) if !o.is_empty() => Ok(o.clone()),
-            _ => Ok(self.send::<ServerInfo>(self.get("/server"))?.org),
+    /// The org: `--org` or the saved one, else the server's.
+    pub(crate) fn org(&self) -> Result<String> {
+        match &self.org {
+            Some(o) => Ok(o.clone()),
+            None => Ok(self.info()?.org),
         }
+    }
+
+    /// What the server is; also checks the token.
+    pub(crate) fn info(&self) -> Result<ServerInfo> {
+        self.send(self.get("/server"))
     }
 
     fn get(&self, path: &str) -> RequestBuilder {
@@ -849,12 +904,37 @@ impl Api {
 
     /// Sends a request and reads a JSON response, or the server's problem
     /// details as the error.
-    fn send<T: serde::de::DeserializeOwned>(&self, req: RequestBuilder) -> Result<T> {
-        let resp = req.send().map_err(|e| format!("{}: {e}", self.base))?;
+    pub(crate) fn send<T: serde::de::DeserializeOwned>(&self, req: RequestBuilder) -> Result<T> {
+        let resp = self.request(req)?;
+        Ok(resp.json()?)
+    }
+
+    /// Sends a request; a failed response becomes an error that says how to
+    /// fix it.
+    fn request(&self, req: RequestBuilder) -> Result<Response> {
+        let resp = req.send().map_err(|e| {
+            let server = self.base.strip_suffix(PREFIX).unwrap_or(&self.base);
+            let mut msg = format!("{server}: {e}");
+            if e.is_connect() || e.is_timeout() {
+                msg.push_str(&format!(
+                    "\n  is the server running? (this server came from {})",
+                    self.from
+                ));
+            }
+            msg
+        })?;
         if resp.status().is_success() {
-            return Ok(resp.json()?);
+            return Ok(resp);
         }
-        Err(error(resp).into())
+        let status = resp.status();
+        let mut msg = error(resp);
+        if matches!(status.as_u16(), 401 | 403) {
+            let server = self.base.strip_suffix(PREFIX).unwrap_or(&self.base);
+            msg.push_str(&format!(
+                "\n  run `kiln login {server}`, or set KILN_TOKEN to its admin token"
+            ));
+        }
+        Err(msg.into())
     }
 }
 

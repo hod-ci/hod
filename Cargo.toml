@@ -27,6 +27,8 @@ cel = "0.16.0"
 flate2 = "1.1.11"
 clap = { version = "4", features = ["derive"] }
 connectrpc = "0.9.1"
+# Prompts and pickers on a terminal (kiln login, kiln view with no run).
+dialoguer = { version = "0.12.0", default-features = false, features = ["password", "fuzzy-select"] }
 # termination: SIGTERM and SIGHUP too, for `kiln runner job` (ADR-0010).
 ctrlc = { version = "=3.5.2", features = ["termination"] }
 # Runner identity: Ed25519 keys and signed assertions (ADR-0013).

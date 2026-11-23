@@ -120,7 +120,7 @@ impl Fixture {
         allow_docker: bool,
         cache: bool,
     ) -> Supervisor {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_kiln"))
+        let mut child = crate::kiln_cmd()
             .args(["runner", "job"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

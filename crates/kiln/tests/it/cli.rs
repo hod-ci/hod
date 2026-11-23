@@ -8,7 +8,7 @@ fn repo() -> PathBuf {
 }
 
 fn kiln(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_kiln"))
+    crate::kiln_cmd()
         .args(args)
         .current_dir(repo())
         .output()
@@ -195,7 +195,7 @@ fn run_pipeline(name: &str, pipeline: &str, extra: &[&str]) -> Output {
     let file = dir.join(".kiln/pipeline.yaml");
     let mut args = vec!["run", "--file", file.to_str().unwrap()];
     args.extend_from_slice(extra);
-    Command::new(env!("CARGO_BIN_EXE_kiln"))
+    crate::kiln_cmd()
         .args(&args)
         .env("KILN_CACHE_DIR", dir.join("cache"))
         .env("NO_COLOR", "1")
@@ -229,7 +229,7 @@ fn run_pipeline_again(name: &str, extra: &[&str]) -> Output {
     let file = dir.join(".kiln/pipeline.yaml");
     let mut args = vec!["run", "--file", file.to_str().unwrap()];
     args.extend_from_slice(extra);
-    Command::new(env!("CARGO_BIN_EXE_kiln"))
+    crate::kiln_cmd()
         .args(&args)
         .env("KILN_CACHE_DIR", dir.join("cache"))
         .env("NO_COLOR", "1")
@@ -302,7 +302,7 @@ fn run_refuses_outputs_inside_the_project() {
         .unwrap();
     assert!(git.success());
     let run = |dir: &str| {
-        Command::new(env!("CARGO_BIN_EXE_kiln"))
+        crate::kiln_cmd()
             .args(["run", "--job", "nope", "--outputs", dir])
             .env("KILN_CACHE_DIR", root.join("cache"))
             .current_dir(&root)
