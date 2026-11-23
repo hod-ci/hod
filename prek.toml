@@ -1,0 +1,35 @@
+# Git hooks, run by prek (https://prek.j178.dev). Install them with `just hooks`.
+# pre-commit: file hygiene and rustfmt, which take well under a second.
+# pre-push: clippy, the same command as `just lint` and the pipeline's lint job.
+minimum_prek_version = "0.5.11"
+default_install_hook_types = ["pre-commit", "pre-push"]
+default_stages = ["pre-commit"]
+# Generated files must stay byte-for-byte what their generator writes
+# (just gen, just openapi, just cli-docs, just sqlx-prepare).
+exclude = '^(crates/kiln-proto/src/(gen|connect)/|crates/kiln-proto/descriptors\.binpb|\.sqlx/|api/openapi\.json|docs/reference/cli\.md)'
+
+[[repos]]
+repo = "builtin"
+hooks = [
+  { id = "trailing-whitespace", args = ["--markdown-linebreak-ext=md"] },
+  { id = "end-of-file-fixer" },
+  { id = "mixed-line-ending", args = ["--fix=lf"] },
+  { id = "check-merge-conflict" },
+  { id = "check-case-conflict" },
+  { id = "check-added-large-files", args = ["--maxkb=1024"] },
+  { id = "check-yaml" },
+  { id = "check-toml" },
+  { id = "check-json" },
+  # The GitHub App test key is a throwaway made for the tests; the two source
+  # files only have PEM headers in their tests.
+  { id = "detect-private-key", exclude = '^(crates/kiln-forge/tests/fixtures/|crates/kiln-server/src/config\.rs$|crates/kiln/src/github\.rs$)' },
+  { id = "check-executables-have-shebangs" },
+  { id = "check-shebang-scripts-are-executable" },
+]
+
+[[repos]]
+repo = "local"
+hooks = [
+  { id = "cargo-fmt", name = "cargo fmt", language = "system", entry = "cargo fmt --all --check", types = ["rust"], pass_filenames = false },
+  { id = "cargo-clippy", name = "cargo clippy", language = "system", entry = "cargo clippy --workspace --all-targets -- -D warnings", types = ["rust"], pass_filenames = false, stages = ["pre-push"] },
+]

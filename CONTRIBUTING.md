@@ -10,12 +10,16 @@ You need:
 - **Go 1.27+**, as a build tool only: it runs buf and builds the CEL checker module. buf and the protoc plugins are pinned in `tools/go.mod` and installed by `just tools`.
 - **[just](https://github.com/casey/just)**
 - **Docker**, for the tests and `kiln run`
+- **[prek](https://prek.j178.dev)** 0.5.11 or later, for the git hooks: `cargo binstall prek`, `mise use prek`, `brew install prek` or `cargo install --locked prek`
 
 ```sh
+just hooks    # install the git hooks in prek.toml: file hygiene and rustfmt on commit, clippy on push
 just          # list recipes
 just check    # generated code up to date, lint, clippy, tests, build: run before committing
 just install  # install the kiln CLI into ~/.cargo/bin
 ```
+
+`prek run --all-files` runs the commit hooks on every file. To skip one hook, set `SKIP`, as in `SKIP=cargo-clippy git push`.
 
 To build without Go, run `just celcheck` on a machine that has Go, then `KILN_CELCHECK_WASM=target/celcheck.wasm cargo build`.
 

@@ -119,6 +119,11 @@ sqlx-prepare: db
 sqlx-check: db
     DATABASE_URL={{db_url}} PATH="$PWD/tools/rust/bin:$PATH" cargo sqlx prepare --workspace --check -- --all-targets
 
+# Install the git hooks in prek.toml (pre-commit: file hygiene and rustfmt;
+# pre-push: clippy). Needs prek on PATH, see CONTRIBUTING.md.
+hooks:
+    prek install
+
 # Format protos and Rust code
 fmt:
     {{buf}} format -w
