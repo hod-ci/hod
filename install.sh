@@ -64,7 +64,8 @@ version=${tag#v}
 archive=kiln-$version-$target.tar.gz
 
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT INT TERM
+trap 'rm -rf "$tmp"' EXIT
+trap 'exit 130' INT TERM
 
 say "downloading kiln $version for $target"
 if [ $via = gh ]; then
@@ -81,7 +82,8 @@ else
     done
 fi
 
-line=$(grep " $archive\$" "$tmp/SHA256SUMS") || die "SHA256SUMS has no line for $archive"
+line=$(awk -v want="$archive" '$2 == want' "$tmp/SHA256SUMS")
+[ -n "$line" ] || die "SHA256SUMS has no line for $archive"
 if command -v sha256sum >/dev/null 2>&1; then
     (cd "$tmp" && printf '%s\n' "$line" | sha256sum -c - >/dev/null) || die "$archive doesn't match its SHA-256 in SHA256SUMS"
 elif command -v shasum >/dev/null 2>&1; then

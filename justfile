@@ -191,16 +191,23 @@ release version *kiln_run_args:
     cargo build --quiet -p kiln
     kiln=$PWD/target/debug/kiln
     tmp=$(mktemp -d)
-    cleanup() { git worktree remove --force "$tmp/src" 2>/dev/null || true; rm -rf "$tmp"; }
+    pushed=0
+    # Until the tag is pushed, a failed or interrupted release deletes it, so
+    # the release can be retried.
+    cleanup() {
+        git worktree remove --force "$tmp/src" 2>/dev/null || true
+        rm -rf "$tmp"
+        [ "$pushed" = 1 ] || git tag -d "$tag" >/dev/null 2>&1 || true
+    }
     trap cleanup EXIT
     git tag -a "$tag" -m "kiln $version"
     # Build from exactly what is tagged: a worktree has no untracked files.
     git worktree add --quiet --detach "$tmp/src" "$tag"
     if ! (cd "$tmp/src" && "$kiln" run --event tag --ref "$tag" --job dist --outputs "$tmp/out" {{kiln_run_args}}); then
-        git tag -d "$tag" >/dev/null
         echo "the dist job failed; $tag was deleted"; exit 1
     fi
     git push --quiet github "refs/tags/$tag"
+    pushed=1
     prerelease=()
     [[ $version == *-* ]] && prerelease=(--prerelease)
     gh release create "$tag" -R itayporezky/kiln --verify-tag "${prerelease[@]}" --title "kiln $version" \
