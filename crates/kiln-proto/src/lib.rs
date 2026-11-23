@@ -48,6 +48,10 @@ mod tests {
             registration_token: "kreg_secret-registration".into(),
             ..Default::default()
         };
+        let assertion = ir::GetAccessTokenRequest {
+            assertion: "eyJ.secret-assertion.sig".into(),
+            ..Default::default()
+        };
         let blob = ir::Blob {
             key: "cache/abc".into(),
             url: "https://blobs.test/cache/abc?sig=secret-signature".into(),
@@ -58,7 +62,8 @@ mod tests {
             url: "https://blobs.test/out/abc?sig=secret-upload".into(),
             ..Default::default()
         };
-        let debug = format!("{assignment:?} {credential:?} {register:?} {blob:?} {upload:?}");
+        let debug =
+            format!("{assignment:?} {credential:?} {register:?} {assertion:?} {blob:?} {upload:?}");
         assert!(!debug.contains("secret"), "{debug}");
         assert!(
             debug.contains("step: 3") && debug.contains("cache/abc"),

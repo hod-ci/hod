@@ -1216,7 +1216,7 @@ pub struct GetAccessTokenRequest {
 impl ::core::fmt::Debug for GetAccessTokenRequest {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("GetAccessTokenRequest")
-            .field("assertion", &self.assertion)
+            .field("assertion", &::core::format_args!("[REDACTED]"))
             .field("info", &self.info)
             .finish()
     }

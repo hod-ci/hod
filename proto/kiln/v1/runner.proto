@@ -87,7 +87,7 @@ message GetAccessTokenRequest {
   // A JWT (RFC 7523) signed with the runner's key (EdDSA): iss and sub are the
   // runner ID, aud the audience from RegisterRunnerResponse, exp at most 5
   // minutes away, and jti unique; the server refuses a jti it has seen.
-  string assertion = 1;
+  string assertion = 1 [debug_redact = true];
   // What the runner is now.
   RunnerInfo info = 2;
 }

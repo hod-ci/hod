@@ -29,6 +29,8 @@ pub(crate) struct TlsArgs {
     #[arg(
         long,
         env = "KILN_INSECURE_HTTP",
+        // KILN_INSECURE_HTTP=1 or =yes is on, =0 or =no off.
+        value_parser = clap::builder::FalseyValueParser::new(),
         global = true,
         help_heading = "Server options"
     )]

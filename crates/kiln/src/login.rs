@@ -36,23 +36,25 @@ pub(crate) fn login(args: LoginArgs, server: &ServerArgs) -> Result<ExitCode> {
             );
         }
     };
-    let token = if args.with_token {
+    let token: SecretString = if args.with_token {
         let mut t = String::new();
         std::io::stdin().read_to_string(&mut t)?;
-        t
+        t.into()
     } else if let Some(t) = env_token() {
-        t.expose_secret().to_owned()
+        t
     } else if std::io::stdin().is_terminal() && std::io::stderr().is_terminal() {
         dialoguer::Password::new()
             .with_prompt(format!("Admin token for {url}"))
             .interact()?
+            .into()
     } else {
         return Err("kiln login: no token; pipe it in with --with-token, or set KILN_TOKEN".into());
     };
-    if token.trim().is_empty() {
+    let trimmed = token.expose_secret().trim();
+    if trimmed.is_empty() {
         return Err("kiln login: the token is empty".into());
     }
-    let token = SecretString::from(token.trim());
+    let token = SecretString::from(trimmed);
 
     let mut with_url = server.clone();
     with_url.server = Some(url.clone());

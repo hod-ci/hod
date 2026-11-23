@@ -1191,7 +1191,7 @@ impl ::serde::Serialize for RegisterRunnerResponseOwnedView {
     }
 }
 /// GetAccessTokenRequest proves the runner holds its private key.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct GetAccessTokenRequestView<'a> {
     /// A JWT (RFC 7523) signed with the runner's key (EdDSA): iss and sub are the
     /// runner ID, aud the audience from RegisterRunnerResponse, exp at most 5
@@ -1204,6 +1204,14 @@ pub struct GetAccessTokenRequestView<'a> {
     /// Field 2: `info`
     pub info: ::buffa::MessageFieldView<super::super::__buffa::view::RunnerInfoView<'a>>,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
+}
+impl<'a> ::core::fmt::Debug for GetAccessTokenRequestView<'a> {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("GetAccessTokenRequestView")
+            .field("assertion", &::core::format_args!("[REDACTED]"))
+            .field("info", &self.info)
+            .finish()
+    }
 }
 impl<'a> ::buffa::MessageView<'a> for GetAccessTokenRequestView<'a> {
     type Owned = super::super::GetAccessTokenRequest;
