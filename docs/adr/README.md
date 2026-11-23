@@ -20,6 +20,7 @@ One file per decision, numbered. Longer reasoning lives in [`docs/design/`](../d
 | [0012](0012-docker-in-jobs.md) | Docker in jobs: a daemon per job | Accepted | 2026-11-21 |
 | [0013](0013-runner-identity-and-job-tokens.md) | Runner identity is a key pair; jobs get tokens of their own | Accepted | 2026-11-22 |
 | [0014](0014-git-through-the-server.md) | Git goes through the server; pushes need a step grant | Accepted | 2026-11-22 |
+| [0015](0015-github-app.md) | GitHub through an App: check runs, tokens in memory, setup from the CLI | Accepted | 2026-11-23 |
 
 ## Template
 

@@ -1,10 +1,10 @@
 # Forges
 
-How Kiln hears about pushes and pull requests, and reports back on commits (walking-skeleton.md, phase 5). The code: `crates/kiln-forge` (the adapters, no database), `crates/kiln-server/src/forges.rs` (deliveries and statuses in the server), `crates/kiln-store/src/forges.rs` (their tables). Prior art: Woodpecker's forge interface and Forgejo driver, GitLab's and Buildkite's commit statuses, Buildkite's `if_changed`, Forgejo's `hook.go`, `pull.go` and `commit_status.go`.
+How Kiln hears about pushes and pull requests, and reports back on commits (walking-skeleton.md, phases 5 and 9). The code: `crates/kiln-forge` (the adapters, no database), `crates/kiln-server/src/forges.rs` (deliveries and statuses in the server), `crates/kiln-store/src/forges.rs` (their tables). Prior art: Woodpecker's forge interface and Forgejo driver, Buildkite's, CircleCI's and Zuul's GitHub Apps, Probot's manifest flow, GitLab's and Buildkite's commit statuses, Buildkite's `if_changed`, Forgejo's `hook.go`, `pull.go` and `commit_status.go`.
 
-## 1. One forge, in the server's config
+## 1. Forges, in the server's config
 
-The milestone-1 server has one Forgejo (or Gitea):
+A server has at most one Forgejo (or Gitea) and at most one GitHub App (section 8), and may have both. A webhook's URL says which forge sent it, and a repository's URL picks the forge that fetches, clones and reports for it. The Forgejo:
 
 ```
 KILN_FORGEJO_URL=https://forge.example.com
@@ -30,9 +30,10 @@ A repository connects by adding a webhook in Forgejo (on the repository, or on a
 |---|---|
 | `verify(headers, body)` | Checks the signature against the raw body |
 | `delivery_id(headers)`, `event_name(headers)` | The forge's ID for the delivery and the event (`push`, `pull_request`) |
-| `parse(event, body)` | `Hook::Run(HookRun)`: an event, the clone URL, what to diff, whether to peel a tag. Or `Hook::Ignore(reason)`. It needs only the event name and the body, so a stored delivery can be parsed again |
+| `parse(event, body)` | `Hook::Run(HookRun)`: an event, the clone URL, what to diff, whether to peel a tag. `Hook::Rerun`: a run, or a commit's runs, to rerun (GitHub's "Re-run"). Or `Hook::Ignore(reason)`. It needs only the event name and the body, so a stored delivery can be parsed again |
 | `repo_for_url(url)` | `owner/name` when a clone URL is on this forge |
-| `set_status(repo, sha, status)` | Posts a commit status. Errors say whether retrying may help |
+| `set_status(repo, sha, status, prev)` | Posts a job's result: a commit status, or a check run, created or updated (`prev` is the ID returned by the attempt's previous post). Returns the forge's ID for it, if any. Errors say whether retrying may help |
+| `git_auth(repo)` | The credential for git over HTTP to a repository: a fixed token, or an installation token minted on demand |
 | `probe()` | The forge's version and the token's user |
 
 ## 3. Forgejo
@@ -123,13 +124,67 @@ Statuses never hold up runs.
 - Only repositories under the forge's URL are fetched for webhooks.
 - Repositories may be private. The server reads them with its forge token, and runners clone through the server's git proxy with their job token, so the forge token never reaches a runner ([ADR-0014](../adr/0014-git-through-the-server.md)). The token needs read access to every repository Kiln builds, and write access where pipelines push.
 - Pushes a Kiln job made through the git proxy start no runs: the proxy records each ref and commit it forwards, and a push event for exactly that is ignored ("pushed by Kiln job …"), so a pipeline that pushes doesn't start itself again. Other pushes by the same forge user still run, so a dev setup where the admin's token is also Kiln's works.
-- Fork pull requests don't run (section 3).
+- Fork pull requests don't run (sections 3 and 8).
 - Secrets and the forge token never appear in logs, and `ForgejoConfig`'s `Debug` leaves them out.
 
-## 8. Not yet
+## 8. GitHub
 
-- GitHub (a GitHub App: installation tokens, check runs), GitLab and Bitbucket adapters.
-- Webhooks created by Kiln, per-project secrets, several forges per org (org config repo).
+Kiln talks to GitHub as a GitHub App ([ADR-0015](../adr/0015-github-app.md)).
+
+**Setup.** `kiln github setup --server-url <KILN_PUBLIC_URL> [--org <github org>]` runs GitHub's manifest flow from the admin's machine:
+1. It listens on `127.0.0.1` and opens the browser on a page that posts the manifest to `github.com/settings/apps/new` (or the org's `organizations/<org>/settings/apps/new`) with a random `state`.
+2. The manifest asks for `contents: write` (clones, and `push:` grants), `checks: write`, `pull_requests: read` and `metadata: read`, and the events `push`, `pull_request`, `check_run` and `check_suite`. The webhook goes to `<KILN_PUBLIC_URL>/api/v1/orgs/<org>/webhooks/github`, or to `--webhook-url` (a relay, in development). The App is private.
+3. The person confirms on GitHub, which redirects back to the CLI with a code. The CLI checks `state`, exchanges the code (`POST /app-manifests/{code}/conversions`, within an hour), writes `github-app.pem` and `github-app.env` readable only by the admin, and prints the server config and the link that installs the App on repositories.
+
+The server's config:
+
+```
+KILN_GITHUB_APP_ID=<the App's ID>
+KILN_GITHUB_CLIENT_ID=<the App's client ID>
+KILN_GITHUB_PRIVATE_KEY_FILE=<path to the PEM>   # or KILN_GITHUB_PRIVATE_KEY, the PEM itself
+KILN_GITHUB_WEBHOOK_SECRET=<32+ characters>
+KILN_GITHUB_URL=https://github.com              # optional; GitHub Enterprise Server is untested
+```
+
+(or a `[github]` table with `app_id`, `client_id`, `private_key_file` or `private_key`, `webhook_secret` and `url`). All of them or none, except `url`.
+
+**Tokens.** The server signs a JWT (RS256, `iss` the client ID, issued 60 s in the past, valid 9 minutes) with the App's key, finds a repository's installation (`GET /repos/{owner}/{repo}/installation`, remembered for an hour) and exchanges the JWT for an installation token (`POST /app/installations/{id}/access_tokens`). Tokens are kept in memory per installation and reused until five minutes before they expire. Git uses them as `x-access-token` over HTTPS, for pipeline fetches and the git proxy; no GitHub credential reaches a runner ([ADR-0014](../adr/0014-git-through-the-server.md)). At startup the server checks the App (`GET /app`) and logs its name.
+
+**Webhooks.** `X-Hub-Signature-256` is the hex HMAC-SHA256 of the raw body, compared in constant time; `X-GitHub-Delivery` and `X-GitHub-Event` give the delivery and the event. GitHub waits 10 s and never retries by itself. Its "Redeliver" keeps the delivery ID: a repeat of a delivery that `failed` is processed again (after a config fix, say), and any other repeat starts nothing.
+
+| Payload | Becomes |
+|---|---|
+| `push` to a branch or tag | as on Forgejo (section 3); `actor` = the pusher |
+| `push` with `deleted` | Ignored |
+| `pull_request` `opened`, `synchronize`, `reopened` | `pull_request`, compared with `base.sha` (section 5) |
+| a pull request from a fork, or whose head repository is gone | Ignored, as on Forgejo |
+| `check_run` `rerequested` | A rerun of that job and the jobs that need it, in the run the check run belongs to |
+| `check_suite` `rerequested` | A rerun of the failed jobs of every ended run of that commit |
+| `ping`, `installation`, `check_suite` `requested`, anything else | Ignored, with the reason |
+
+A rerun of a run that hasn't ended is ignored, with the reason. A pull request's payload doesn't carry the merge base, so `base.sha` stands in: when the base branch has moved on, files changed there count as changed too, which runs more, the safe mistake.
+
+**Check runs.** Each job of a run on GitHub gets a check run per attempt, named `<job> (<trigger>)` (section 6's context without `kiln/`, since GitHub shows the App's name), and a pipeline that doesn't compile gets one named `pipeline`. The outbox (section 6) posts them: the first post of an attempt creates the check run (`POST /repos/{owner}/{repo}/check-runs`, with `external_id` `<run>/<job>`) and stores its ID; later ones update it (`PATCH …/check-runs/{id}`). A rerun creates new check runs, so GitHub shows every attempt.
+
+| Job | `status` | `conclusion` |
+|---|---|---|
+| pending, queued, assigned | `queued` | |
+| running, canceling | `in_progress` | |
+| success | `completed` | `success` |
+| failure | `completed` | `failure` |
+| error | `completed` | `failure` |
+| timed out | `completed` | `timed_out` |
+| cancelled | `completed` | `cancelled` |
+| skipped | `completed` | `skipped` |
+
+The output's title is section 6's description, and its summary adds the link. `details_url` is the job's link when the server's public URL is `https`. `started_at` and `completed_at` are the job's.
+
+## 9. Not yet
+
+- GitLab and Bitbucket adapters.
+- Webhooks created by Kiln, per-project secrets, several forges of one kind per org (org config repo).
+- Annotations on check runs from failing steps, and `requested_action` buttons.
+- The real merge base of a GitHub pull request.
 - Approving fork pull requests, and an untrusted runner pool for them.
 - Commit statuses for runs started by `kiln run`, and links to a web UI.
 - Superseding: a new push to a branch doesn't cancel the branch's older runs yet (scheduling.md, concurrency groups).
