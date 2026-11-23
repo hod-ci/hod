@@ -197,6 +197,27 @@ fn run_failure_exits_1_with_summary() {
 }
 
 #[test]
+fn run_copies_outputs_out() {
+    if !kiln_executor::Docker::available_for_tests() {
+        return;
+    }
+    let pipeline = "version: 0\non: [push]\njobs:\n  build:\n    image: alpine:3.22\n    steps:\n      - run: mkdir -p dist && cp input.txt dist/app\n        outputs: [dist/]\n  check:\n    image: alpine:3.22\n    steps: [{run: 'true'}]\n";
+    let out = run_pipeline("outputs", pipeline, &["--outputs", "out"]);
+    let s = text(&out.stdout);
+    assert!(out.status.success(), "{s}\n{}", text(&out.stderr));
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("run-outputs/out");
+    assert!(s.contains("outputs: out"), "{s}");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("build/dist/app")).unwrap(),
+        "data\n"
+    );
+    assert!(
+        !dir.join("check").exists(),
+        "jobs without outputs get no directory"
+    );
+}
+
+#[test]
 fn run_unknown_job() {
     let out = run_pipeline(
         "unknown",

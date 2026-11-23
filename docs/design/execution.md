@@ -91,6 +91,7 @@ A pipeline at `<dir>/.kiln/pipeline.yaml` belongs to `<dir>`. Workspaces are del
 
 `outputs:` on a step lists paths (files or directories) the step produces. When the job succeeds, they are copied out of its workspace, and they are copied into the workspace of every job that **directly** needs it, at the same paths. A declared output that doesn't exist fails the job. Nothing else passes between jobs.
 
+Locally they are kept in `<run dir>/outputs/<job>/`, laid out like the workspace. `kiln run --outputs <dir>` copies them into `<dir>/<job>/` when the run ends (replacing that job's directory from an earlier run), so a local build's artifacts are easy to get at.
 
 ## 6. Step cache
 

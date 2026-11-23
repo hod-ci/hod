@@ -219,5 +219,6 @@ Decisions made along the way:
 `kiln run` already works on its own: it runs Kiln pipelines locally, with the step cache. Putting it in front of a few people now tests the pipeline format, the hardest thing to change later, long before the server is ready.
 
 - [x] `kiln run` copies the working tree and `.git` once, when the run starts: edits made during a run no longer reach its later jobs (execution.md, section 4).
+- [x] `kiln run --outputs <dir>` copies each job's `outputs:` into `<dir>/<job>/` when the run ends.
 - [ ] Release binaries of `kiln` (Linux and macOS) and a short getting-started guide for writing `.kiln/pipeline.yaml`.
 - [ ] Collect feedback on the format; record changes in `docs/design/pipeline-format.md`.

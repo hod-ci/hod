@@ -32,6 +32,9 @@ pub(crate) struct RunArgs {
     /// Keep job workspaces in the run directory, for debugging
     #[arg(long)]
     keep_workspaces: bool,
+    /// Copy each job's `outputs:` into DIR/<job>/ when the run ends
+    #[arg(long, value_name = "DIR")]
+    outputs: Option<PathBuf>,
     /// Image for jobs without `image:` (that don't target macOS or Windows)
     #[arg(long, value_name = "IMAGE", default_value = "debian:12-slim")]
     default_image: String,
@@ -94,12 +97,44 @@ pub(crate) fn run(args: RunArgs) -> Result<ExitCode> {
     let console = Arc::new(Console::new(&names));
     let report = kiln_engine::run(&pipeline, &event, &opts, console.clone())?;
     console.summary(&report);
+    if let Some(dir) = &args.outputs {
+        copy_outputs(&report, dir)?;
+    }
     kiln_engine::prune_runs(&state, KEEP_RUNS);
     Ok(if report.success() {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
     })
+}
+
+/// Copies the outputs of the run's jobs into `dir/<job>/`, replacing what an
+/// earlier run left there for the same job. Jobs that stored no outputs
+/// (they declare none, or didn't succeed) are left out.
+fn copy_outputs(report: &kiln_engine::RunReport, dir: &Path) -> Result<()> {
+    let mut copied = 0;
+    for job in &report.jobs {
+        let from = report.dir.join("outputs").join(&job.name);
+        if !from.is_dir() {
+            continue;
+        }
+        let to = dir.join(&job.name);
+        if to.exists() {
+            std::fs::remove_dir_all(&to).map_err(|e| format!("{}: {e}", to.display()))?;
+        }
+        kiln_engine::copy_entry(&from, &to).map_err(|e| {
+            format!(
+                "copying the outputs of {} to {}: {e}",
+                job.name,
+                to.display()
+            )
+        })?;
+        copied += 1;
+    }
+    if copied > 0 {
+        println!("outputs: {}", dir.display());
+    }
+    Ok(())
 }
 
 /// The project a pipeline belongs to: `<dir>` for `<dir>/.kiln/pipeline.yaml`,
