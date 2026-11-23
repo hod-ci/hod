@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use clap::{Args, Subcommand};
 use kiln_api::{
-    CreateRunnerToken, Delivery, DeliveryList, Job, JobStatus, LOG_COMPLETE, LOG_NEXT_OFFSET,
+    CreateRunnerToken, Delivery, DeliveryList, Job, JobStatus, LOG_END_EVENT, LOG_EVENT, LogText,
     PREFIX, Problem, RerunJobs, RerunRequest, Run, RunPage, RunResult, RunStatus, RunnerToken,
     RunnerTokenList, ServerInfo, TriggerRun,
 };
@@ -127,15 +127,15 @@ pub(crate) struct LogsArgs {
 }
 
 /// Prints a run's job logs, each line prefixed with its job; with
-/// `--follow`, polls until the run has ended and every log is complete.
-/// Exits non-zero when a followed run didn't succeed.
+/// `--follow`, streams each running job's log (Server-Sent Events) until
+/// the run has ended and every log is complete. Exits non-zero when a
+/// followed run didn't succeed.
 pub(crate) fn logs(args: LogsArgs) -> Result<ExitCode> {
     let api = Api::new(&args.run.server)?;
     let org = api.org(&args.run.server)?;
     let (project, number) = &args.run.run;
     let run_path = format!("/orgs/{org}/projects/{project}/runs/{number}");
     let mut follow = Follow::default();
-    let mut out = std::io::stdout().lock();
     loop {
         let run: Run = api.send(api.get(&run_path))?;
         if let Some(j) = &args.job
@@ -157,57 +157,70 @@ pub(crate) fn logs(args: LogsArgs) -> Result<ExitCode> {
                 continue;
             }
             let log = follow.jobs.entry(job.name.clone()).or_default();
+            // A stream that has finished: its attempt's log is complete.
+            if log.stream.as_ref().is_some_and(|s| s.is_finished())
+                && let Some(s) = log.stream.take()
+            {
+                s.join().map_err(|_| "a log stream panicked")??;
+                log.complete = true;
+            }
             if log.attempt != job.attempt {
+                if log.stream.is_some() {
+                    // The earlier attempt's stream ends first.
+                    all_complete = false;
+                    continue;
+                }
                 *log = JobLog {
                     attempt: job.attempt,
                     ..Default::default()
                 };
                 if job.attempt > 1 {
                     let line = format!("--- attempt {} ---\n", job.attempt);
-                    out.write_all(prefix(&job.name, width, &line, &mut String::new()).as_bytes())?;
+                    print_out(&prefix(&job.name, width, &line, &mut String::new()))?;
                 }
             }
             if log.complete {
                 continue;
             }
+            all_complete = false;
+            if args.follow {
+                if log.stream.is_none() {
+                    let stream = LogStream {
+                        api: api.clone(),
+                        path: format!(
+                            "{run_path}/jobs/{}/log/stream?attempt={}",
+                            job.name, job.attempt
+                        ),
+                        job: job.name.clone(),
+                        width,
+                    };
+                    log.stream = Some(std::thread::spawn(move || {
+                        stream.follow().map_err(|e| e.to_string())
+                    }));
+                }
+                continue;
+            }
             let resp = api
                 .get(&format!(
-                    "{run_path}/jobs/{}/log?offset={}",
-                    job.name, log.offset
+                    "{run_path}/jobs/{}/log?attempt={}",
+                    job.name, job.attempt
                 ))
                 .send()
                 .map_err(|e| format!("{}: {e}", api.base))?;
             if !resp.status().is_success() {
                 return Err(error(resp).into());
             }
-            let header = |name: &str| {
-                resp.headers()
-                    .get(name)
-                    .and_then(|v| v.to_str().ok())
-                    .map(str::to_string)
-            };
-            let next = header(LOG_NEXT_OFFSET).and_then(|v| v.parse().ok());
-            let complete = header(LOG_COMPLETE).as_deref() == Some("true");
             let body = resp.bytes()?;
-            let text = String::from_utf8_lossy(&body);
-            out.write_all(prefix(&job.name, width, &text, &mut log.partial).as_bytes())?;
-            log.offset = next.unwrap_or(log.offset + body.len() as u64);
-            if complete {
-                log.complete = true;
-                if !log.partial.is_empty() {
-                    let rest = std::mem::take(&mut log.partial) + "\n";
-                    out.write_all(prefix(&job.name, width, &rest, &mut String::new()).as_bytes())?;
-                }
-            } else {
-                all_complete = false;
+            let mut text = String::from_utf8_lossy(&body).into_owned();
+            if !text.is_empty() && !text.ends_with('\n') {
+                text.push('\n');
             }
+            print_out(&prefix(&job.name, width, &text, &mut String::new()))?;
         }
-        out.flush()?;
-        let ended = run.status == RunStatus::Ended;
         if !args.follow {
             return Ok(ExitCode::SUCCESS);
         }
-        if ended && all_complete {
+        if run.status == RunStatus::Ended && all_complete {
             eprintln!("run {project}#{number} {}", run_state(&run));
             return Ok(if run.result == Some(RunResult::Success) {
                 ExitCode::SUCCESS
@@ -219,6 +232,13 @@ pub(crate) fn logs(args: LogsArgs) -> Result<ExitCode> {
     }
 }
 
+/// Writes to stdout in one call, so lines from jobs' streams don't mix.
+fn print_out(s: &str) -> std::io::Result<()> {
+    let mut out = std::io::stdout().lock();
+    out.write_all(s.as_bytes())?;
+    out.flush()
+}
+
 /// What `kiln logs` has printed of each job's log.
 #[derive(Default)]
 struct Follow {
@@ -228,10 +248,99 @@ struct Follow {
 #[derive(Default)]
 struct JobLog {
     attempt: i32,
-    offset: u64,
-    /// The start of a line whose end hasn't arrived yet.
-    partial: String,
+    /// The thread streaming this attempt's log, with `--follow`.
+    stream: Option<std::thread::JoinHandle<std::result::Result<(), String>>>,
     complete: bool,
+}
+
+/// One attempt's log stream, printed as it comes.
+struct LogStream {
+    api: Api,
+    /// The stream's path, with its attempt.
+    path: String,
+    job: String,
+    width: usize,
+}
+
+impl LogStream {
+    /// Prints the log until its `end` event, reconnecting from the last
+    /// event's id when the connection drops.
+    fn follow(self) -> Result<()> {
+        let mut last_id: Option<String> = None;
+        let mut partial = String::new();
+        let mut failures = 0;
+        loop {
+            let mut req = self.api.stream(&self.path);
+            if let Some(id) = &last_id {
+                req = req.header("last-event-id", id);
+            }
+            let err = match req.send() {
+                Ok(resp) if resp.status().is_success() => {
+                    match self.read(resp, &mut last_id, &mut partial) {
+                        Ok(true) => return Ok(()),
+                        Ok(false) => "the stream closed early".to_string(),
+                        Err(e) => e.to_string(),
+                    }
+                }
+                Ok(resp) if resp.status().is_client_error() => return Err(error(resp).into()),
+                Ok(resp) => error(resp),
+                Err(e) => e.to_string(),
+            };
+            failures += 1;
+            if failures >= 30 {
+                return Err(format!("following {}'s log: {err}", self.job).into());
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    }
+
+    /// Reads events until the stream closes. True if it ended with `end`.
+    fn read(
+        &self,
+        resp: Response,
+        last_id: &mut Option<String>,
+        partial: &mut String,
+    ) -> Result<bool> {
+        let mut lines = std::io::BufReader::new(resp);
+        let (mut event, mut id, mut data) = (String::new(), None, String::new());
+        let mut line = String::new();
+        loop {
+            line.clear();
+            if std::io::BufRead::read_line(&mut lines, &mut line)? == 0 {
+                return Ok(false);
+            }
+            let l = line.trim_end_matches(['\r', '\n']);
+            if !l.is_empty() {
+                if let Some(v) = l.strip_prefix("event:") {
+                    event = v.trim_start().to_string();
+                } else if let Some(v) = l.strip_prefix("id:") {
+                    id = Some(v.trim_start().to_string());
+                } else if let Some(v) = l.strip_prefix("data:") {
+                    data.push_str(v.strip_prefix(' ').unwrap_or(v));
+                }
+                continue;
+            }
+            // A blank line ends an event.
+            match event.as_str() {
+                LOG_EVENT => {
+                    let t: LogText = serde_json::from_str(&data)?;
+                    print_out(&prefix(&self.job, self.width, &t.text, partial))?;
+                    if id.is_some() {
+                        *last_id = id.take();
+                    }
+                }
+                LOG_END_EVENT => {
+                    if !partial.is_empty() {
+                        let rest = std::mem::take(partial) + "\n";
+                        print_out(&prefix(&self.job, self.width, &rest, &mut String::new()))?;
+                    }
+                    return Ok(true);
+                }
+                _ => {}
+            }
+            (event, id, data) = (String::new(), None, String::new());
+        }
+    }
 }
 
 /// Complete lines of `text`, after what is left in `partial`, each prefixed
@@ -613,8 +722,11 @@ fn show_run(run: &Run) -> String {
 }
 
 /// A client for the server's REST API.
+#[derive(Clone)]
 struct Api {
     http: Client,
+    /// For log streams: no overall timeout.
+    streams: Client,
     base: String,
     token: String,
 }
@@ -629,15 +741,22 @@ impl Api {
         args.tls
             .check_url(server)
             .map_err(|e| format!("--server {e}"))?;
-        let http = Client::builder()
-            .use_preconfigured_tls(Arc::unwrap_or_clone(args.tls.client_config()?))
-            .user_agent(concat!("kiln/", env!("CARGO_PKG_VERSION")))
-            .connect_timeout(Duration::from_secs(10))
-            // Triggering fetches the repository, which can take a while.
-            .timeout(Duration::from_secs(120))
-            .build()?;
+        let tls = Arc::unwrap_or_clone(args.tls.client_config()?);
+        let builder = || {
+            Client::builder()
+                .use_preconfigured_tls(tls.clone())
+                .user_agent(concat!("kiln/", env!("CARGO_PKG_VERSION")))
+                .connect_timeout(Duration::from_secs(10))
+        };
+        // Triggering fetches the repository, which can take a while.
+        let http = builder().timeout(Duration::from_secs(120)).build()?;
+        // A stream lasts as long as its job. A blocking response applies
+        // the timeout to each read of its body, and the server sends a
+        // comment every 15 s, so only a dead connection times out.
+        let streams = builder().timeout(Duration::from_secs(60)).build()?;
         Ok(Api {
             http,
+            streams,
             base: format!("{server}{PREFIX}"),
             token,
         })
@@ -655,6 +774,14 @@ impl Api {
         self.http
             .get(format!("{}{path}", self.base))
             .bearer_auth(&self.token)
+    }
+
+    /// A Server-Sent Events request.
+    fn stream(&self, path: &str) -> RequestBuilder {
+        self.streams
+            .get(format!("{}{path}", self.base))
+            .bearer_auth(&self.token)
+            .header("accept", "text/event-stream")
     }
 
     fn post(&self, path: &str) -> RequestBuilder {

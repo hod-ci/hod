@@ -131,6 +131,11 @@ impl Drop for Runner {
 
 /// Runs the kiln CLI against `s` on a blocking thread.
 async fn kiln(s: &TestServer, args: &[&str]) -> Output {
+    kiln_started(s, args).await.unwrap()
+}
+
+/// Starts the kiln CLI against `s` on a blocking thread.
+fn kiln_started(s: &TestServer, args: &[&str]) -> tokio::task::JoinHandle<Output> {
     let server = s.url.clone();
     let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
     tokio::task::spawn_blocking(move || {
@@ -141,8 +146,6 @@ async fn kiln(s: &TestServer, args: &[&str]) -> Output {
             .output()
             .unwrap()
     })
-    .await
-    .unwrap()
 }
 
 fn text(out: &Output) -> String {
@@ -835,6 +838,10 @@ async fn a_server_restart_mid_run_loses_no_state() {
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
 
+    // A follower reconnects across the restart.
+    let follower = kiln_started(&s, &["logs", &name, "-f"]);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
     // The server dies and comes back within the lease: the runner keeps
     // its job, and the run finishes as if nothing happened.
     s.restart().await;
@@ -848,4 +855,15 @@ async fn a_server_restart_mid_run_loses_no_state() {
         has_line(&out, "started") && has_line(&out, "finished"),
         "{out}"
     );
+    let followed = follower.await.unwrap();
+    let out = text(&followed);
+    assert!(followed.status.success(), "{out}");
+    assert_eq!(
+        out.lines()
+            .filter(|l| l.trim_end().ends_with("| started"))
+            .count(),
+        1,
+        "each line once, none missing:\n{out}"
+    );
+    assert!(has_line(&out, "finished"), "{out}");
 }
