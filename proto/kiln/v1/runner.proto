@@ -40,7 +40,7 @@ message RegisterRunnerRequest {
   reserved 2 to 8;
   reserved "name", "labels", "os", "arch", "version", "slots", "capabilities";
   // Registration token of the pool, created by an admin.
-  string registration_token = 1;
+  string registration_token = 1 [debug_redact = true];
   // True for a runner that takes one job and exits. The server deregisters it
   // when that job ends.
   bool ephemeral = 9;
@@ -101,7 +101,7 @@ message GetAccessTokenResponse {
 // Credential is a short-lived runner access token.
 message Credential {
   // Bearer token, starting with kacc_.
-  string token = 1;
+  string token = 1 [debug_redact = true];
   // When it expires, in Unix milliseconds.
   int64 expires_at_ms = 2;
 }
@@ -192,7 +192,7 @@ message JobAssignment {
   string default_image = 10;
   // Token valid only for this job, until it ends. Authenticates the clone
   // and, instead of the runner credential, the job's own RPCs.
-  string job_token = 11;
+  string job_token = 11 [debug_redact = true];
   // Milliseconds between SIGTERM and SIGKILL when the job is cancelled.
   uint32 cancel_grace_ms = 12;
   // ID of the run the job belongs to (`KILN_RUN_ID`).
@@ -216,7 +216,7 @@ message PushGrant {
   // The step's index in the job.
   uint32 step = 1;
   // The push token, starting with kpush_.
-  string token = 2;
+  string token = 2 [debug_redact = true];
 }
 
 // CacheAccess is what a job may do with the step and dependency caches. The
@@ -255,7 +255,7 @@ message Blob {
   // SHA-256 of the content, hex.
   string sha256 = 3;
   // Presigned download URL, when the receiver should fetch it.
-  string url = 4;
+  string url = 4 [debug_redact = true];
 }
 
 // PushJobEventsRequest is a batch of one job's events.
@@ -457,5 +457,5 @@ message PrepareUploadResponse {
   // The blob's object key, for CompleteJob or CommitCache.
   string key = 1;
   // Presigned URL to PUT the content to.
-  string url = 2;
+  string url = 2 [debug_redact = true];
 }

@@ -2,7 +2,7 @@
 // source: kiln/v1/runner.proto
 
 /// RegisterRunnerRequest registers a new runner identity.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct RegisterRunnerRequestView<'a> {
     /// Registration token of the pool, created by an admin.
     ///
@@ -23,6 +23,16 @@ pub struct RegisterRunnerRequestView<'a> {
     /// Field 11: `info`
     pub info: ::buffa::MessageFieldView<super::super::__buffa::view::RunnerInfoView<'a>>,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
+}
+impl<'a> ::core::fmt::Debug for RegisterRunnerRequestView<'a> {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("RegisterRunnerRequestView")
+            .field("registration_token", &::core::format_args!("[REDACTED]"))
+            .field("ephemeral", &self.ephemeral)
+            .field("public_key", &self.public_key)
+            .field("info", &self.info)
+            .finish()
+    }
 }
 impl<'a> ::buffa::MessageView<'a> for RegisterRunnerRequestView<'a> {
     type Owned = super::super::RegisterRunnerRequest;
@@ -1807,7 +1817,7 @@ impl ::serde::Serialize for GetAccessTokenResponseOwnedView {
     }
 }
 /// Credential is a short-lived runner access token.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct CredentialView<'a> {
     /// Bearer token, starting with kacc_.
     ///
@@ -1818,6 +1828,14 @@ pub struct CredentialView<'a> {
     /// Field 2: `expires_at_ms`
     pub expires_at_ms: i64,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
+}
+impl<'a> ::core::fmt::Debug for CredentialView<'a> {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("CredentialView")
+            .field("token", &::core::format_args!("[REDACTED]"))
+            .field("expires_at_ms", &self.expires_at_ms)
+            .finish()
+    }
 }
 impl<'a> ::buffa::MessageView<'a> for CredentialView<'a> {
     type Owned = super::super::Credential;
@@ -4025,7 +4043,7 @@ impl ::serde::Serialize for StopRunnerOwnedView {
     }
 }
 /// JobAssignment is everything a runner needs to run one job.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct JobAssignmentView<'a> {
     /// Job ID.
     ///
@@ -4117,6 +4135,28 @@ pub struct JobAssignmentView<'a> {
         super::super::__buffa::view::PushGrantView<'a>,
     >,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
+}
+impl<'a> ::core::fmt::Debug for JobAssignmentView<'a> {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("JobAssignmentView")
+            .field("job_id", &self.job_id)
+            .field("lease_id", &self.lease_id)
+            .field("attempt", &self.attempt)
+            .field("pipeline", &self.pipeline)
+            .field("event", &self.event)
+            .field("job_name", &self.job_name)
+            .field("needs", &self.needs)
+            .field("source", &self.source)
+            .field("inputs", &self.inputs)
+            .field("default_image", &self.default_image)
+            .field("job_token", &::core::format_args!("[REDACTED]"))
+            .field("cancel_grace_ms", &self.cancel_grace_ms)
+            .field("run_id", &self.run_id)
+            .field("run_attempt", &self.run_attempt)
+            .field("cache", &self.cache)
+            .field("push_grants", &self.push_grants)
+            .finish()
+    }
 }
 impl<'a> ::buffa::MessageView<'a> for JobAssignmentView<'a> {
     type Owned = super::super::JobAssignment;
@@ -5127,7 +5167,7 @@ impl ::serde::Serialize for JobAssignmentOwnedView {
 }
 /// PushGrant lets one step push, through the git proxy, to the refs its
 /// `push:` names.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct PushGrantView<'a> {
     /// The step's index in the job.
     ///
@@ -5138,6 +5178,14 @@ pub struct PushGrantView<'a> {
     /// Field 2: `token`
     pub token: &'a str,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
+}
+impl<'a> ::core::fmt::Debug for PushGrantView<'a> {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("PushGrantView")
+            .field("step", &self.step)
+            .field("token", &::core::format_args!("[REDACTED]"))
+            .finish()
+    }
 }
 impl<'a> ::buffa::MessageView<'a> for PushGrantView<'a> {
     type Owned = super::super::PushGrant;
@@ -6276,7 +6324,7 @@ impl ::serde::Serialize for JobOutputsOwnedView {
     }
 }
 /// Blob is a file in object storage.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct BlobView<'a> {
     /// Object key.
     ///
@@ -6295,6 +6343,16 @@ pub struct BlobView<'a> {
     /// Field 4: `url`
     pub url: &'a str,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
+}
+impl<'a> ::core::fmt::Debug for BlobView<'a> {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("BlobView")
+            .field("key", &self.key)
+            .field("size", &self.size)
+            .field("sha256", &self.sha256)
+            .field("url", &::core::format_args!("[REDACTED]"))
+            .finish()
+    }
 }
 impl<'a> ::buffa::MessageView<'a> for BlobView<'a> {
     type Owned = super::super::Blob;
@@ -11227,7 +11285,7 @@ impl ::serde::Serialize for PrepareUploadRequestOwnedView {
     }
 }
 /// PrepareUploadResponse says where to upload.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct PrepareUploadResponseView<'a> {
     /// The blob's object key, for CompleteJob or CommitCache.
     ///
@@ -11238,6 +11296,14 @@ pub struct PrepareUploadResponseView<'a> {
     /// Field 2: `url`
     pub url: &'a str,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
+}
+impl<'a> ::core::fmt::Debug for PrepareUploadResponseView<'a> {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("PrepareUploadResponseView")
+            .field("key", &self.key)
+            .field("url", &::core::format_args!("[REDACTED]"))
+            .finish()
+    }
 }
 impl<'a> ::buffa::MessageView<'a> for PrepareUploadResponseView<'a> {
     type Owned = super::super::PrepareUploadResponse;

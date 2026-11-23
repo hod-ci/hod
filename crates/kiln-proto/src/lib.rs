@@ -22,3 +22,47 @@ pub mod identity;
 /// The `kiln.v1` protobuf descriptors as a serialized `FileDescriptorSet`
 /// (a `buf build` image), for CEL type checking and reflection.
 pub const DESCRIPTOR_SET: &[u8] = include_bytes!("../descriptors.binpb");
+
+#[cfg(test)]
+mod tests {
+    use crate::kiln::v1 as ir;
+
+    /// Fields marked `[debug_redact = true]` in runner.proto stay out of
+    /// `Debug`, so logging a message can't leak a token or a signed URL.
+    #[test]
+    fn secrets_stay_out_of_debug_output() {
+        let assignment = ir::JobAssignment {
+            job_token: "kjob_secret-job-token".into(),
+            push_grants: vec![ir::PushGrant {
+                step: 3,
+                token: "kpush_secret-grant".into(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let credential = ir::Credential {
+            token: "kacc_secret-access".into(),
+            ..Default::default()
+        };
+        let register = ir::RegisterRunnerRequest {
+            registration_token: "kreg_secret-registration".into(),
+            ..Default::default()
+        };
+        let blob = ir::Blob {
+            key: "cache/abc".into(),
+            url: "https://blobs.test/cache/abc?sig=secret-signature".into(),
+            ..Default::default()
+        };
+        let upload = ir::PrepareUploadResponse {
+            key: "out/abc".into(),
+            url: "https://blobs.test/out/abc?sig=secret-upload".into(),
+            ..Default::default()
+        };
+        let debug = format!("{assignment:?} {credential:?} {register:?} {blob:?} {upload:?}");
+        assert!(!debug.contains("secret"), "{debug}");
+        assert!(
+            debug.contains("step: 3") && debug.contains("cache/abc"),
+            "{debug}"
+        );
+    }
+}

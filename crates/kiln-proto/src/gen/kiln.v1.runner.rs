@@ -540,7 +540,7 @@ pub struct RegisterRunnerRequest {
 impl ::core::fmt::Debug for RegisterRunnerRequest {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("RegisterRunnerRequest")
-            .field("registration_token", &self.registration_token)
+            .field("registration_token", &::core::format_args!("[REDACTED]"))
             .field("ephemeral", &self.ephemeral)
             .field("public_key", &self.public_key)
             .field("info", &self.info)
@@ -1526,7 +1526,7 @@ pub struct Credential {
 impl ::core::fmt::Debug for Credential {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("Credential")
-            .field("token", &self.token)
+            .field("token", &::core::format_args!("[REDACTED]"))
             .field("expires_at_ms", &self.expires_at_ms)
             .finish()
     }
@@ -2994,7 +2994,7 @@ impl ::core::fmt::Debug for JobAssignment {
             .field("source", &self.source)
             .field("inputs", &self.inputs)
             .field("default_image", &self.default_image)
-            .field("job_token", &self.job_token)
+            .field("job_token", &::core::format_args!("[REDACTED]"))
             .field("cancel_grace_ms", &self.cancel_grace_ms)
             .field("run_id", &self.run_id)
             .field("run_attempt", &self.run_attempt)
@@ -3441,7 +3441,7 @@ impl ::core::fmt::Debug for PushGrant {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("PushGrant")
             .field("step", &self.step)
-            .field("token", &self.token)
+            .field("token", &::core::format_args!("[REDACTED]"))
             .finish()
     }
 }
@@ -4097,7 +4097,7 @@ impl ::core::fmt::Debug for Blob {
             .field("key", &self.key)
             .field("size", &self.size)
             .field("sha256", &self.sha256)
-            .field("url", &self.url)
+            .field("url", &::core::format_args!("[REDACTED]"))
             .finish()
     }
 }
@@ -7076,7 +7076,7 @@ impl ::core::fmt::Debug for PrepareUploadResponse {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("PrepareUploadResponse")
             .field("key", &self.key)
-            .field("url", &self.url)
+            .field("url", &::core::format_args!("[REDACTED]"))
             .finish()
     }
 }

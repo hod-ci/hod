@@ -44,8 +44,8 @@ pub struct JobSpec {
     pub docker: bool,
 }
 
-/// One step to run.
-#[derive(Debug, Clone)]
+/// One step to run. Its `Debug` shows `secret_env`'s names, never values.
+#[derive(Clone)]
 pub struct StepSpec {
     /// The shell script. Runs with `bash -eo pipefail` if the environment has
     /// bash, else `sh -e`.
@@ -58,6 +58,18 @@ pub struct StepSpec {
     /// grant's token (ADR-0014): executors pass them out of band, where
     /// `ps` can't show them. They come after `env`.
     pub secret_env: Vec<(String, String)>,
+}
+
+impl std::fmt::Debug for StepSpec {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let secret_names: Vec<&str> = self.secret_env.iter().map(|(k, _)| k.as_str()).collect();
+        f.debug_struct("StepSpec")
+            .field("script", &self.script)
+            .field("dir", &self.dir)
+            .field("env", &self.env)
+            .field("secret_env", &secret_names)
+            .finish()
+    }
 }
 
 /// An executor error: the environment couldn't be prepared or a step couldn't
@@ -234,6 +246,19 @@ pub(crate) fn join_dir(base: &Path, dir: &str) -> Result<PathBuf, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn step_debug_shows_secret_names_not_values() {
+        let step = StepSpec {
+            script: "git push".into(),
+            dir: String::new(),
+            env: vec![("CI".into(), "true".into())],
+            secret_env: vec![("GIT_CONFIG_VALUE_0".into(), "Bearer kjob_secret".into())],
+        };
+        let debug = format!("{step:?}");
+        assert!(debug.contains("GIT_CONFIG_VALUE_0"), "{debug}");
+        assert!(!debug.contains("kjob_secret"), "{debug}");
+    }
 
     #[test]
     fn stream_merges_output_and_reports_exit_code() {
