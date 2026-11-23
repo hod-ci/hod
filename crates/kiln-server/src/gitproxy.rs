@@ -152,22 +152,35 @@ async fn upstream(
             "pushing needs a step with a push: grant (ADR-0014)",
         ));
     }
-    let forge = app.forge.as_ref().ok_or_else(|| {
-        Refused::new(StatusCode::NOT_FOUND, "the server has no forge to proxy to")
-    })?;
-    let auth = forge.git_auth().ok_or_else(|| {
-        Refused::new(
-            StatusCode::NOT_FOUND,
-            "the server has no git credential for its forge",
-        )
-    })?;
     let repo_url = app
         .store
         .job_repo_url(t.org, job)
         .await
         .map_err(|e| Refused::internal(&e))?
         .ok_or_else(|| Refused::new(StatusCode::NOT_FOUND, "no such job"))?;
-    if forge.repo_for_url(&repo_url).is_none() || !repo_url.starts_with(&auth.url) {
+    let (forge, repo) = app.forges.for_url(&repo_url).ok_or_else(|| {
+        Refused::new(
+            StatusCode::NOT_FOUND,
+            "the job's repository isn't on any of the server's forges: clone it directly",
+        )
+    })?;
+    let auth = forge
+        .git_auth(&repo)
+        .await
+        .map_err(|e| {
+            tracing::warn!(repo = %repo, error = %e, "no git credential for a proxied clone");
+            Refused::new(
+                StatusCode::BAD_GATEWAY,
+                "the server couldn't get a git credential for the repository",
+            )
+        })?
+        .ok_or_else(|| {
+            Refused::new(
+                StatusCode::NOT_FOUND,
+                "the server has no git credential for its forge",
+            )
+        })?;
+    if !repo_url.starts_with(&auth.url) {
         return Err(Refused::new(
             StatusCode::NOT_FOUND,
             "the job's repository isn't on the server's forge: clone it directly",

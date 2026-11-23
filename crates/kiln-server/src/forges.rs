@@ -75,7 +75,7 @@ async fn wait(notify: &Notify, poll: Duration) {
 
 /// Processes pending deliveries until the server stops.
 pub async fn process_deliveries(app: Arc<App>) {
-    if app.forge.is_none() {
+    if app.forges.is_empty() {
         return;
     }
     let mut last_prune: Option<tokio::time::Instant> = None;
@@ -112,7 +112,7 @@ pub async fn process_pending(app: &App) -> Result<(), kiln_store::Error> {
 
 async fn process(app: &App, d: ClaimedDelivery) -> Result<(), kiln_store::Error> {
     let store = &app.store;
-    let Some(forge) = app.forge.as_ref().filter(|f| f.kind() == d.forge) else {
+    let Some(forge) = app.forges.by_kind(&d.forge) else {
         let why = format!("no {} forge is configured", d.forge);
         store
             .end_delivery(d.org, d.id, DeliveryStatus::Failed, &why)
@@ -121,6 +121,17 @@ async fn process(app: &App, d: ClaimedDelivery) -> Result<(), kiln_store::Error>
     };
     let hook = match forge.parse(&d.event, &d.body) {
         Ok(Hook::Run(r)) => *r,
+        Ok(Hook::Rerun(_)) => {
+            store
+                .end_delivery(
+                    d.org,
+                    d.id,
+                    DeliveryStatus::Ignored,
+                    "reruns from the forge aren't supported yet",
+                )
+                .await?;
+            return Ok(());
+        }
         Ok(Hook::Ignore(why)) => {
             store
                 .end_delivery(d.org, d.id, DeliveryStatus::Ignored, &why)
@@ -190,6 +201,10 @@ async fn process(app: &App, d: ClaimedDelivery) -> Result<(), kiln_store::Error>
                             state: StatusState::Failure,
                             description: first.to_string(),
                             target_url: String::new(),
+                            job: String::new(),
+                            attempt: 1,
+                            started_at: None,
+                            completed_at: None,
                         },
                     )
                     .await?;
@@ -259,6 +274,10 @@ pub async fn update_statuses(
                     "projects/{}/runs/{}/jobs/{}",
                     locked.project, locked.number, j.name
                 ),
+                job: j.name.clone(),
+                attempt: j.run_attempt,
+                started_at: j.started_at,
+                completed_at: j.finished_at.filter(|_| j.status == JobStatus::Ended),
             }
         })
         .collect();
@@ -321,9 +340,9 @@ pub fn job_status(j: &Job, jobs: &[Job]) -> (StatusState, String) {
                 };
                 (StatusState::Skipped, d)
             }
-            Some(JobResult::Cancelled) => (StatusState::Failure, "cancelled".into()),
+            Some(JobResult::Cancelled) => (StatusState::Cancelled, "cancelled".into()),
             Some(JobResult::Error) => (StatusState::Error, reason("error")),
-            Some(JobResult::TimedOut) => (StatusState::Failure, reason("timed out")),
+            Some(JobResult::TimedOut) => (StatusState::TimedOut, reason("timed out")),
             Some(JobResult::Failure) | None => (StatusState::Failure, reason("failed")),
         },
     }
@@ -343,10 +362,10 @@ fn duration(d: time::Duration) -> String {
 
 /// Posts changed statuses until the server stops.
 pub async fn send_statuses(app: Arc<App>) {
-    if app.forge.is_none() {
+    if app.forges.is_empty() {
         return;
     }
-    probe(&app).await;
+    futures_util::future::join_all(app.forges.iter().map(|f| probe(&app, f.as_ref()))).await;
     loop {
         match send_due(&app).await {
             // A full batch: there may be more.
@@ -362,10 +381,7 @@ pub async fn send_statuses(app: Arc<App>) {
 /// Forgejo's `skipped` state), retrying with backoff while the forge can't
 /// be reached. Statuses wait for it: they couldn't be posted meanwhile, and
 /// one posted on a wrong guess might be refused for good.
-async fn probe(app: &App) {
-    let Some(forge) = &app.forge else {
-        return;
-    };
+async fn probe(app: &App, forge: &dyn kiln_forge::Forge) {
     let mut backoff = Duration::from_secs(1);
     loop {
         match forge.probe().await {
@@ -396,9 +412,6 @@ const STATUS_BATCH: i64 = 20;
 
 /// Posts every due status once. Returns whether a full batch was claimed.
 pub async fn send_due(app: &App) -> Result<bool, kiln_store::Error> {
-    let Some(forge) = &app.forge else {
-        return Ok(false);
-    };
     let s = &app.forge_settings;
     let batch = app
         .store
@@ -411,10 +424,10 @@ pub async fn send_due(app: &App) -> Result<bool, kiln_store::Error> {
         } = row;
         let repo = RepoRef::parse(&row.status.forge_repo);
         let state = row.status.state;
-        let (Some(repo), true) = (repo, row.status.forge == forge.kind()) else {
+        let (Some(repo), Some(forge)) = (repo, app.forges.by_kind(&row.status.forge)) else {
             let why = "not a status this server can post";
             tracing::warn!(status = %id, "{why}");
-            app.store.status_sent(org, id, version, why).await?;
+            app.store.status_sent(org, id, version, why, None).await?;
             continue;
         };
         let target_url = if row.status.target_url.is_empty() || org != app.org {
@@ -433,9 +446,26 @@ pub async fn send_due(app: &App) -> Result<bool, kiln_store::Error> {
             state,
             description: row.status.description.clone(),
             target_url,
+            external_id: match row.run {
+                Some(run) if !row.status.job.is_empty() => format!("{run}/{}", row.status.job),
+                _ => String::new(),
+            },
+            started_at: row.status.started_at,
+            completed_at: row.status.completed_at,
         };
-        match forge.set_status(&repo, &row.status.sha, &status).await {
-            Ok(()) => app.store.status_sent(org, id, version, "").await?,
+        // What an earlier post for this attempt made, to update it; a new
+        // attempt gets a report of its own.
+        let attempt = row.status.attempt;
+        let prev = (!row.external_id.is_empty() && row.external_attempt == attempt)
+            .then_some(row.external_id.as_str());
+        match forge
+            .set_status(&repo, &row.status.sha, &status, prev)
+            .await
+        {
+            Ok(posted) => {
+                let posted = posted.as_deref().map(|p| (p, attempt));
+                app.store.status_sent(org, id, version, "", posted).await?
+            }
             Err(e) => {
                 let age = OffsetDateTime::now_utc() - row.updated_at;
                 if !e.retryable || age > s.status_give_up {
@@ -443,7 +473,9 @@ pub async fn send_due(app: &App) -> Result<bool, kiln_store::Error> {
                         context = %status.context, sha = %row.status.sha, error = %e,
                         "giving up on a commit status"
                     );
-                    app.store.status_sent(org, id, version, &e.message).await?;
+                    app.store
+                        .status_sent(org, id, version, &e.message, None)
+                        .await?;
                 } else {
                     let after = backoff(row.attempts, s.status_backoff_max);
                     tracing::info!(
@@ -519,7 +551,7 @@ mod tests {
         let cancelled = job("x", JobStatus::Ended, Some(JobResult::Cancelled), &[]);
         assert_eq!(
             job_status(&cancelled, &[]),
-            (StatusState::Failure, "cancelled".into())
+            (StatusState::Cancelled, "cancelled".into())
         );
         let skipped = job("x", JobStatus::Ended, Some(JobResult::Skipped), &[]);
         assert_eq!(job_status(&skipped, &[]).0, StatusState::Skipped);

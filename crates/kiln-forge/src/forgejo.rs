@@ -130,11 +130,19 @@ impl Forge for Forgejo {
         }
     }
 
-    fn git_auth(&self) -> Option<crate::GitAuth> {
-        Some(crate::GitAuth {
+    fn proxies_git(&self) -> bool {
+        true
+    }
+
+    fn git_auth<'a>(
+        &'a self,
+        _repo: &'a RepoRef,
+    ) -> BoxFuture<'a, Result<Option<crate::GitAuth>, StatusError>> {
+        let auth = crate::GitAuth {
             url: self.url.clone(),
             authorization: format!("token {}", self.token),
-        })
+        };
+        Box::pin(async move { Ok(Some(auth)) })
     }
 
     fn repo_for_url(&self, url: &str) -> Option<RepoRef> {
@@ -148,10 +156,15 @@ impl Forge for Forgejo {
         repo: &'a RepoRef,
         sha: &'a str,
         status: &'a CommitStatus,
-    ) -> BoxFuture<'a, Result<(), StatusError>> {
+        _prev: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<Option<String>, StatusError>> {
         Box::pin(async move {
             let mut state = status.state;
             let mut description = status.description.clone();
+            // Forgejo has no such states.
+            if matches!(state, StatusState::Cancelled | StatusState::TimedOut) {
+                state = StatusState::Failure;
+            }
             if state == StatusState::Skipped && !self.skipped.load(Ordering::Relaxed) {
                 state = StatusState::Success;
                 if description.is_empty() {
@@ -184,7 +197,7 @@ impl Forge for Forgejo {
                 })?;
             let code = r.status();
             if code.is_success() {
-                return Ok(());
+                return Ok(None);
             }
             let text = r.text().await.unwrap_or_default();
             Err(StatusError {

@@ -156,6 +156,10 @@ fn status(state: &str, description: &str) -> NewStatus {
         state,
         description: description.into(),
         target_url: "projects/app/runs/1/jobs/build".into(),
+        job: "build".into(),
+        attempt: 1,
+        started_at: None,
+        completed_at: None,
     }
 }
 
@@ -201,13 +205,24 @@ async fn statuses_keep_only_the_newest_version_to_send() {
         store.next_statuses(10, lease).await.unwrap().is_empty(),
         "still claimed"
     );
-    store.status_sent(org, s.id, s.version, "").await.unwrap();
+    // The forge's ID for what it posted is kept, with its attempt, so the
+    // next post updates it.
+    store
+        .status_sent(org, s.id, s.version, "", Some(("check-1", 1)))
+        .await
+        .unwrap();
     let due = store.next_statuses(10, lease).await.unwrap();
     assert_eq!(due.len(), 1);
     assert_eq!(
         (due[0].version, due[0].status.state.as_str()),
         (3, "success")
     );
+    assert_eq!(
+        (due[0].external_id.as_str(), due[0].external_attempt),
+        ("check-1", 1)
+    );
+    assert_eq!(due[0].run, Some(run));
+    assert_eq!(due[0].status.job, "build");
 
     store
         .status_failed(org, due[0].id, Duration::ZERO, "502")
@@ -218,7 +233,28 @@ async fn statuses_keep_only_the_newest_version_to_send() {
         (again[0].attempts, again[0].last_error.as_str()),
         (1, "502")
     );
-    store.status_sent(org, again[0].id, 3, "").await.unwrap();
+    store
+        .status_sent(org, again[0].id, 3, "", None)
+        .await
+        .unwrap();
+    // A rerun's new attempt is a change, even with the same state.
+    assert!(
+        set(NewStatus {
+            attempt: 2,
+            ..status("success", "succeeded in 3s")
+        })
+        .await
+    );
+    let due = store.next_statuses(10, Duration::ZERO).await.unwrap();
+    assert_eq!(
+        (due[0].status.attempt, due[0].external_attempt),
+        (2, 1),
+        "posted for the old attempt, kept"
+    );
+    store
+        .status_sent(org, due[0].id, due[0].version, "", None)
+        .await
+        .unwrap();
     assert!(
         store
             .next_statuses(10, Duration::ZERO)
@@ -229,6 +265,6 @@ async fn statuses_keep_only_the_newest_version_to_send() {
     let rows = store.run_statuses(org, run).await.unwrap();
     assert_eq!(
         (rows[0].version, rows[0].sent_version, rows[0].attempts),
-        (3, 3, 0)
+        (4, 4, 0)
     );
 }

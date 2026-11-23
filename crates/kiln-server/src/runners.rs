@@ -82,10 +82,8 @@ fn new_token(kind: crate::tokens::Kind) -> Result<String, ConnectError> {
 /// Where a job clones `repo_url` from: the server's git proxy for
 /// repositories on its forge (ADR-0014), or nowhere (`""`: directly).
 fn proxy_url(app: &App, job: Uuid, repo_url: &str) -> String {
-    match &app.forge {
-        Some(f) if f.repo_for_url(repo_url).is_some() && f.git_auth().is_some() => {
-            crate::gitproxy::proxy_url(&app.public_url, job)
-        }
+    match app.forges.for_url(repo_url) {
+        Some((f, _)) if f.proxies_git() => crate::gitproxy::proxy_url(&app.public_url, job),
         _ => String::new(),
     }
 }

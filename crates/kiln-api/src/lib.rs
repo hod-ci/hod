@@ -487,6 +487,10 @@ status_enum! {
         Error = "error",
         /// Didn't run because it wasn't needed.
         Skipped = "skipped",
+        /// Cancelled. Forges without the state show `failure`.
+        Cancelled = "cancelled",
+        /// Ran out of time. Forges without the state show `failure`.
+        TimedOut = "timed_out",
     }
 }
 

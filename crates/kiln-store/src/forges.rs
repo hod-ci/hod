@@ -107,6 +107,15 @@ pub struct NewStatus {
     pub description: String,
     /// Where to see more.
     pub target_url: String,
+    /// The job a run's status is about; empty for a delivery's.
+    pub job: String,
+    /// The job's run attempt, from 1. A new attempt gets a new report on
+    /// forges that keep one per attempt (GitHub's check runs).
+    pub attempt: i32,
+    /// When the job started, if it has.
+    pub started_at: Option<OffsetDateTime>,
+    /// When the job ended, if it has.
+    pub completed_at: Option<OffsetDateTime>,
 }
 
 /// A commit status as stored.
@@ -116,6 +125,8 @@ pub struct StoredStatus {
     pub org: OrgId,
     /// Kiln's ID for it.
     pub id: Uuid,
+    /// The run it is about, if any.
+    pub run: Option<Uuid>,
     /// What Kiln wants shown.
     pub status: NewStatus,
     /// Changes so far; the newest is the one to post.
@@ -128,6 +139,11 @@ pub struct StoredStatus {
     pub last_error: String,
     /// When it last changed.
     pub updated_at: OffsetDateTime,
+    /// The forge's ID for what was last posted, such as a check run's;
+    /// empty if none.
+    pub external_id: String,
+    /// The attempt `external_id` was posted for.
+    pub external_attempt: i32,
 }
 
 fn secs(d: Duration) -> f64 {
@@ -398,11 +414,13 @@ impl Store {
         let mut tx = self.pool.begin().await?;
         sqlx::query!(
             r#"INSERT INTO commit_statuses (org_id, id, delivery_id, context, forge, forge_repo,
-                                            sha, state, description, target_url)
-               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+                                            sha, state, description, target_url, attempt,
+                                            started_at, completed_at)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
                ON CONFLICT (org_id, delivery_id, context) WHERE delivery_id IS NOT NULL
                DO UPDATE SET state = excluded.state, description = excluded.description,
-                   target_url = excluded.target_url, version = commit_statuses.version + 1,
+                   target_url = excluded.target_url, started_at = excluded.started_at,
+                   completed_at = excluded.completed_at, version = commit_statuses.version + 1,
                    attempts = 0, next_attempt_at = now(), last_error = '', updated_at = now()"#,
             org.0,
             Uuid::now_v7(),
@@ -413,7 +431,10 @@ impl Store {
             s.sha,
             s.state.as_str(),
             s.description,
-            s.target_url
+            s.target_url,
+            s.attempt,
+            s.started_at,
+            s.completed_at
         )
         .execute(&mut *tx)
         .await?;
@@ -438,8 +459,9 @@ impl Store {
                      FOR UPDATE SKIP LOCKED) n
                WHERE c.org_id = n.org_id AND c.id = n.id
                RETURNING c.org_id, c.id, c.context, c.forge, c.forge_repo, c.sha, c.state,
-                         c.description, c.target_url, c.version, c.sent_version, c.attempts,
-                         c.last_error, c.updated_at"#,
+                         c.description, c.target_url, c.run_id, c.job, c.attempt, c.started_at, c.completed_at,
+                         c.version, c.sent_version, c.attempts, c.last_error, c.updated_at,
+                         c.external_id, c.external_attempt"#,
             limit,
             secs(lease)
         )
@@ -450,6 +472,7 @@ impl Store {
                 Ok(StoredStatus {
                     org: OrgId(r.org_id),
                     id: r.id,
+                    run: r.run_id,
                     status: NewStatus {
                         context: r.context,
                         forge: r.forge,
@@ -458,29 +481,48 @@ impl Store {
                         state: parse(&r.state)?,
                         description: r.description,
                         target_url: r.target_url,
+                        job: r.job,
+                        attempt: r.attempt,
+                        started_at: r.started_at,
+                        completed_at: r.completed_at,
                     },
                     version: r.version,
                     sent_version: r.sent_version,
                     attempts: r.attempts,
                     last_error: r.last_error,
                     updated_at: r.updated_at,
+                    external_id: r.external_id,
+                    external_attempt: r.external_attempt,
                 })
             })
             .collect()
     }
 
     /// Records that `version` of a status was posted, or given up on with
-    /// `error`. A newer version, if one came meanwhile, is due at once.
-    pub async fn status_sent(&self, org: OrgId, id: Uuid, version: i64, error: &str) -> Result<()> {
+    /// `error`. `posted` is the forge's ID for what was posted and the
+    /// attempt it was for, when the forge returned one. A newer version, if
+    /// one came meanwhile, is due at once.
+    pub async fn status_sent(
+        &self,
+        org: OrgId,
+        id: Uuid,
+        version: i64,
+        error: &str,
+        posted: Option<(&str, i32)>,
+    ) -> Result<()> {
         sqlx::query!(
             r#"UPDATE commit_statuses
                SET sent_version = greatest(sent_version, $3), attempts = 0, last_error = $4,
-                   next_attempt_at = now(), claimed_until = '-infinity'
+                   next_attempt_at = now(), claimed_until = '-infinity',
+                   external_id = coalesce($5, external_id),
+                   external_attempt = coalesce($6, external_attempt)
                WHERE org_id = $1 AND id = $2"#,
             org.0,
             id,
             version,
-            error
+            error,
+            posted.map(|p| p.0),
+            posted.map(|p| p.1)
         )
         .execute(&self.pool)
         .await?;
@@ -514,7 +556,8 @@ impl Store {
     pub async fn run_statuses(&self, org: OrgId, run: Uuid) -> Result<Vec<StoredStatus>> {
         let rows = sqlx::query!(
             r#"SELECT org_id, id, context, forge, forge_repo, sha, state, description, target_url,
-                      version, sent_version, attempts, last_error, updated_at
+                      run_id, job, attempt, started_at, completed_at, version, sent_version, attempts,
+                      last_error, updated_at, external_id, external_attempt
                FROM commit_statuses WHERE org_id = $1 AND run_id = $2 ORDER BY context"#,
             org.0,
             run
@@ -526,6 +569,7 @@ impl Store {
                 Ok(StoredStatus {
                     org: OrgId(r.org_id),
                     id: r.id,
+                    run: r.run_id,
                     status: NewStatus {
                         context: r.context,
                         forge: r.forge,
@@ -534,12 +578,18 @@ impl Store {
                         state: parse(&r.state)?,
                         description: r.description,
                         target_url: r.target_url,
+                        job: r.job,
+                        attempt: r.attempt,
+                        started_at: r.started_at,
+                        completed_at: r.completed_at,
                     },
                     version: r.version,
                     sent_version: r.sent_version,
                     attempts: r.attempts,
                     last_error: r.last_error,
                     updated_at: r.updated_at,
+                    external_id: r.external_id,
+                    external_attempt: r.external_attempt,
                 })
             })
             .collect()
@@ -589,21 +639,29 @@ impl RunTx {
         let ids: Vec<Uuid> = statuses.iter().map(|_| Uuid::now_v7()).collect();
         Ok(sqlx::query!(
             r#"INSERT INTO commit_statuses (org_id, id, run_id, context, forge, forge_repo, sha,
-                                            state, description, target_url)
+                                            state, description, target_url, job, attempt,
+                                            started_at, completed_at)
                SELECT $1, n.id, $2, n.context, n.forge, n.forge_repo, n.sha, n.state,
-                      n.description, n.target_url
+                      n.description, n.target_url, n.job, n.attempt, n.started_at,
+                      n.completed_at
                FROM unnest($3::uuid[], $4::text[], $5::text[], $6::text[], $7::text[],
-                           $8::text[], $9::text[], $10::text[])
-                    AS n(id, context, forge, forge_repo, sha, state, description, target_url)
+                           $8::text[], $9::text[], $10::text[], $14::text[], $11::int4[],
+                           $12::timestamptz[], $13::timestamptz[])
+                    AS n(id, context, forge, forge_repo, sha, state, description, target_url,
+                         job, attempt, started_at, completed_at)
                ON CONFLICT (org_id, run_id, context) WHERE run_id IS NOT NULL
                DO UPDATE SET state = excluded.state, description = excluded.description,
                    target_url = excluded.target_url, sha = excluded.sha,
+                   attempt = excluded.attempt, started_at = excluded.started_at,
+                   completed_at = excluded.completed_at,
                    version = commit_statuses.version + 1, attempts = 0, next_attempt_at = now(),
                    last_error = '', updated_at = now()
                WHERE (commit_statuses.state, commit_statuses.description,
-                      commit_statuses.target_url, commit_statuses.sha)
+                      commit_statuses.target_url, commit_statuses.sha, commit_statuses.attempt,
+                      commit_statuses.started_at, commit_statuses.completed_at)
                      IS DISTINCT FROM
-                     (excluded.state, excluded.description, excluded.target_url, excluded.sha)"#,
+                     (excluded.state, excluded.description, excluded.target_url, excluded.sha,
+                      excluded.attempt, excluded.started_at, excluded.completed_at)"#,
             self.org.0,
             run,
             &ids,
@@ -614,6 +672,12 @@ impl RunTx {
             &col(|s| s.state.as_str()),
             &col(|s| &s.description),
             &col(|s| &s.target_url),
+            &statuses.iter().map(|s| s.attempt).collect::<Vec<_>>(),
+            &statuses.iter().map(|s| s.started_at).collect::<Vec<_>>()
+                as &[Option<OffsetDateTime>],
+            &statuses.iter().map(|s| s.completed_at).collect::<Vec<_>>()
+                as &[Option<OffsetDateTime>],
+            &col(|s| &s.job),
         )
         .execute(&mut *self.tx)
         .await?

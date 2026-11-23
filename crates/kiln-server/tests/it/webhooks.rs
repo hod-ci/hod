@@ -292,8 +292,9 @@ async fn a_push_starts_a_run_once_and_reports_statuses() {
     f.statuses(
         &second,
         &[
-            ("kiln/build (push)", StatusState::Failure),
-            ("kiln/test (push)", StatusState::Failure),
+            // Forgejo shows `failure` (kiln-forge's forgejo_status test).
+            ("kiln/build (push)", StatusState::Cancelled),
+            ("kiln/test (push)", StatusState::Cancelled),
         ],
     )
     .await;

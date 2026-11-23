@@ -192,7 +192,7 @@ impl TestServer {
         app.forge_settings = opts.forge_settings;
         app.cache = opts.cache;
         if let Some(forge) = opts.forge {
-            app.forge = Some(forge);
+            app.forges.set(forge);
         }
         let app = std::sync::Arc::new(app);
         let task = tokio::spawn(crate::serve(app.clone(), listener, std::future::pending()));
@@ -230,7 +230,7 @@ impl TestServer {
         app.runner = old.runner.clone();
         app.forge_settings = old.forge_settings.clone();
         app.cache = old.cache.clone();
-        app.forge = old.forge.clone();
+        app.forges = old.forges.clone();
         self.app = std::sync::Arc::new(app);
         self.task = tokio::spawn(crate::serve(
             self.app.clone(),
@@ -319,7 +319,8 @@ pub struct TestOptions {
     pub git_protocols: String,
     /// A Forgejo to configure: URL, token, webhook secret.
     pub forgejo: Option<(String, String, String)>,
-    /// A forge to use instead of the configured one, such as [`TestForge`].
+    /// A forge to use instead of the configured one of its kind, such as
+    /// [`TestForge`].
     pub forge: Option<Arc<dyn Forge>>,
     /// Webhook and status timings: short ones by default.
     pub forge_settings: crate::forges::ForgeSettings,
@@ -464,8 +465,15 @@ impl Forge for TestForge {
         self.forgejo.repo_for_url(url)
     }
 
-    fn git_auth(&self) -> Option<kiln_forge::GitAuth> {
-        self.forgejo.git_auth()
+    fn proxies_git(&self) -> bool {
+        self.forgejo.proxies_git()
+    }
+
+    fn git_auth<'a>(
+        &'a self,
+        repo: &'a RepoRef,
+    ) -> BoxFuture<'a, Result<Option<kiln_forge::GitAuth>, StatusError>> {
+        self.forgejo.git_auth(repo)
     }
 
     fn set_status<'a>(
@@ -473,7 +481,8 @@ impl Forge for TestForge {
         repo: &'a RepoRef,
         sha: &'a str,
         status: &'a CommitStatus,
-    ) -> BoxFuture<'a, Result<(), StatusError>> {
+        _prev: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<Option<String>, StatusError>> {
         Box::pin(async move {
             let mut failures = self.failures.lock().unwrap();
             if !failures.is_empty() {
@@ -484,7 +493,7 @@ impl Forge for TestForge {
                 .lock()
                 .unwrap()
                 .push((repo.to_string(), sha.to_string(), status.clone()));
-            Ok(())
+            Ok(None)
         })
     }
 

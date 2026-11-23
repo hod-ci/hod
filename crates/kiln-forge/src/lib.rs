@@ -1,4 +1,5 @@
-//! Forge adapters (docs/design/forges.md): webhooks in, commit statuses out.
+//! Forge adapters (docs/design/forges.md): webhooks in, commit statuses and
+//! check runs out.
 //!
 //! A [`Forge`] verifies a webhook's signature, turns its payload into a
 //! [`kiln.v1.Event`](ir::Event) or a reason to ignore it, and posts commit
@@ -47,22 +48,83 @@ pub trait Forge: Send + Sync {
     /// The repository a clone URL names, if it is on this forge.
     fn repo_for_url(&self, url: &str) -> Option<RepoRef>;
 
-    /// Posts a commit status.
+    /// Posts a job's result: a commit status, or a check run. `prev` is the
+    /// ID a previous post for the same job attempt returned, so the forge can
+    /// update what it made instead of making another. Returns the forge's ID
+    /// for what it posted, if it has one.
     fn set_status<'a>(
         &'a self,
         repo: &'a RepoRef,
         sha: &'a str,
         status: &'a CommitStatus,
-    ) -> BoxFuture<'a, Result<(), StatusError>>;
+        prev: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<Option<String>, StatusError>>;
 
     /// Checks that the forge answers and the token works, at startup.
     fn probe(&self) -> BoxFuture<'_, Result<ForgeInfo, StatusError>>;
 
-    /// How the server authenticates git over HTTP to this forge, to fetch
+    /// Whether the server can authenticate git to this forge's
+    /// repositories, so runners clone them through its proxy (ADR-0014).
+    fn proxies_git(&self) -> bool {
+        false
+    }
+
+    /// How the server authenticates git over HTTP to `repo`, to fetch
     /// pipelines and to proxy runners' clones (ADR-0014). `None`: it can't,
     /// and only public repositories work.
-    fn git_auth(&self) -> Option<GitAuth> {
-        None
+    fn git_auth<'a>(
+        &'a self,
+        repo: &'a RepoRef,
+    ) -> BoxFuture<'a, Result<Option<GitAuth>, StatusError>> {
+        let _ = repo;
+        Box::pin(async { Ok(None) })
+    }
+}
+
+/// The forges a server talks to: at most one of each kind.
+#[derive(Clone, Default)]
+pub struct Forges(Vec<std::sync::Arc<dyn Forge>>);
+
+impl Forges {
+    /// No forges.
+    pub fn new() -> Forges {
+        Forges::default()
+    }
+
+    /// Adds `forge`, replacing one of the same kind.
+    pub fn set(&mut self, forge: std::sync::Arc<dyn Forge>) {
+        self.0.retain(|f| f.kind() != forge.kind());
+        self.0.push(forge);
+    }
+
+    /// The forge of this kind (`forgejo`, `github`).
+    pub fn by_kind(&self, kind: &str) -> Option<&std::sync::Arc<dyn Forge>> {
+        self.0.iter().find(|f| f.kind() == kind)
+    }
+
+    /// The forge a repository URL is on, and the repository.
+    pub fn for_url(&self, url: &str) -> Option<(&std::sync::Arc<dyn Forge>, RepoRef)> {
+        self.0
+            .iter()
+            .find_map(|f| f.repo_for_url(url).map(|r| (f, r)))
+    }
+
+    /// Whether there are none.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// All of them.
+    pub fn iter(&self) -> impl Iterator<Item = &std::sync::Arc<dyn Forge>> {
+        self.0.iter()
+    }
+}
+
+impl fmt::Debug for Forges {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_list()
+            .entries(self.0.iter().map(|f| f.kind()))
+            .finish()
     }
 }
 
@@ -89,8 +151,38 @@ impl std::fmt::Debug for GitAuth {
 pub enum Hook {
     /// Maybe a run: the server fetches the pipeline and checks `on:`.
     Run(Box<HookRun>),
+    /// Run jobs again, as asked on the forge (GitHub's "Re-run").
+    Rerun(Rerun),
     /// Nothing to do, and why.
     Ignore(String),
+}
+
+/// A request from the forge to run jobs again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rerun {
+    /// The repository it came from.
+    pub repo: RepoRef,
+    /// Which jobs.
+    pub target: RerunTarget,
+}
+
+/// Which jobs a [`Rerun`] is for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RerunTarget {
+    /// One job of one run, and the jobs that need it: the run's ID and the
+    /// job's name, as Kiln gave them to the forge
+    /// ([`CommitStatus::external_id`]).
+    Job {
+        /// The run, as Kiln's ID.
+        run: String,
+        /// The job's name.
+        job: String,
+    },
+    /// The failed jobs of every ended run of a commit.
+    Commit {
+        /// The commit.
+        sha: String,
+    },
 }
 
 /// A webhook that may start a run.
@@ -167,6 +259,13 @@ pub struct CommitStatus {
     pub description: String,
     /// Where to see more, if anywhere.
     pub target_url: String,
+    /// Kiln's own ID for what it is about, `<run>/<job>`, for forges that
+    /// send it back (GitHub's `external_id`); empty if none.
+    pub external_id: String,
+    /// When the job started, if it has.
+    pub started_at: Option<time::OffsetDateTime>,
+    /// When the job ended, if it has.
+    pub completed_at: Option<time::OffsetDateTime>,
 }
 
 /// Commit status states, as forges show them.

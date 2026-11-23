@@ -815,10 +815,28 @@ async fn forgejo_webhook(
     headers: axum::http::HeaderMap,
     body: axum::body::Bytes,
 ) -> Result<Response, ApiError> {
-    let Some(forge) = app.forge.as_ref().filter(|f| f.kind() == "forgejo") else {
-        return Err(ApiError::not_found(
-            "no Forgejo is configured: set KILN_FORGEJO_URL, KILN_FORGEJO_TOKEN and KILN_FORGEJO_WEBHOOK_SECRET",
-        ));
+    receive_webhook(
+        &app,
+        &org,
+        "forgejo",
+        "no Forgejo is configured: set KILN_FORGEJO_URL, KILN_FORGEJO_TOKEN and KILN_FORGEJO_WEBHOOK_SECRET",
+        &headers,
+        &body,
+    )
+    .await
+}
+
+/// Verifies, parses and stores a webhook from the forge of kind `kind`.
+async fn receive_webhook(
+    app: &App,
+    org: &str,
+    kind: &str,
+    not_configured: &str,
+    headers: &axum::http::HeaderMap,
+    body: &[u8],
+) -> Result<Response, ApiError> {
+    let Some(forge) = app.forges.by_kind(kind) else {
+        return Err(ApiError::not_found(not_configured));
     };
     let reject = |e: WebhookError| match e {
         WebhookError::Signature(m) => {
@@ -829,10 +847,10 @@ async fn forgejo_webhook(
     };
     // The signature first: callers that can't sign learn nothing, not even
     // which orgs exist.
-    forge.verify(&headers, &body).map_err(reject)?;
-    let org_id = org_id(&app, &org).await?;
-    let delivery_id = forge.delivery_id(&headers).map_err(reject)?;
-    let event = forge.event_name(&headers).map_err(reject)?;
+    forge.verify(headers, body).map_err(reject)?;
+    let org_id = org_id(app, org).await?;
+    let delivery_id = forge.delivery_id(headers).map_err(reject)?;
+    let event = forge.event_name(headers).map_err(reject)?;
     let mut new = NewDelivery {
         forge: forge.kind().into(),
         delivery_id,
@@ -843,15 +861,17 @@ async fn forgejo_webhook(
         status: DeliveryStatus::Pending,
         reason: String::new(),
     };
-    match forge.parse(&event, &body).map_err(reject)? {
+    match forge.parse(&event, body).map_err(reject)? {
         Hook::Ignore(why) => {
             new.status = DeliveryStatus::Ignored;
             new.reason = why;
         }
+        // Checked against the run when it is processed.
+        Hook::Rerun(_) => {}
         Hook::Run(r) => {
             if forge.repo_for_url(&r.clone_url).is_none() {
                 return Err(ApiError::bad_request(format!(
-                    "repository {} is not on this server's Forgejo",
+                    "repository {} is not on this server's {kind} forge",
                     r.clone_url
                 )));
             }

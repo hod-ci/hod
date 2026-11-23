@@ -63,8 +63,9 @@ pub struct App {
     pub wake: runners::Wake,
     /// The webhook and status loops, waiting for work.
     pub forge_wake: forges::ForgeWake,
-    /// The forge that sends webhooks and gets commit statuses, if any.
-    pub forge: Option<Arc<dyn kiln_forge::Forge>>,
+    /// The forges that send webhooks and get commit statuses or check
+    /// runs, at most one of each kind.
+    pub forges: kiln_forge::Forges,
     /// Timings of webhook processing and status sending.
     pub forge_settings: forges::ForgeSettings,
     /// The server's URL, for links in commit statuses. No trailing slash.
@@ -98,27 +99,27 @@ impl App {
             }
             None => tracing::warn!("no KILN_RUNNER_TOKEN: runners can't register"),
         }
-        let forge = config.forgejo.as_ref().map(|f| {
+        let mut forges = kiln_forge::Forges::new();
+        if let Some(f) = &config.forgejo {
             tracing::info!(url = %f.url, "Forgejo webhooks, commit statuses and clones on");
-            Arc::new(kiln_forge::Forgejo::new(
+            forges.set(Arc::new(kiln_forge::Forgejo::new(
                 &f.url,
                 &f.token,
                 &f.webhook_secret,
-            )) as Arc<dyn kiln_forge::Forge>
-        });
+            )));
+        }
         Ok(App {
             store,
             org,
             org_name: config.org.clone(),
             admin: auth::AdminAuth::new(&config.admin_token),
             blobs,
-            git: git::Git::new(&config.git_protocols)
-                .with_auth(forge.as_ref().and_then(|f| f.git_auth())),
+            git: git::Git::new(&config.git_protocols),
             runner: runners::RunnerSettings::default(),
             logs: logs::LogHub::default(),
             wake: runners::Wake::default(),
             forge_wake: forges::ForgeWake::default(),
-            forge,
+            forges,
             forge_settings: forges::ForgeSettings::default(),
             public_url: config.public_url.clone(),
             cache: cache::CacheSettings::from_config(config),

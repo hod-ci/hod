@@ -13,6 +13,9 @@ fn status(state: StatusState) -> CommitStatus {
         state,
         description: "running".into(),
         target_url: "http://kiln.test/x".into(),
+        external_id: String::new(),
+        started_at: None,
+        completed_at: None,
     }
 }
 
@@ -51,7 +54,7 @@ async fn posts_a_status() {
         .mount(&server)
         .await;
     let f = Forgejo::new(&server.uri(), "tok", "secret");
-    f.set_status(&repo(), SHA, &status(StatusState::Pending))
+    f.set_status(&repo(), SHA, &status(StatusState::Pending), None)
         .await
         .unwrap();
 }
@@ -73,7 +76,7 @@ async fn errors_say_whether_to_retry() {
             .await;
         let f = Forgejo::new(&server.uri(), "tok", "secret");
         let e = f
-            .set_status(&repo(), SHA, &status(StatusState::Success))
+            .set_status(&repo(), SHA, &status(StatusState::Success), None)
             .await
             .unwrap_err();
         assert_eq!(e.retryable, retryable, "{code}: {e}");
@@ -82,7 +85,7 @@ async fn errors_say_whether_to_retry() {
     // Nothing listening: retry.
     let f = Forgejo::new("http://127.0.0.1:9", "tok", "secret");
     let e = f
-        .set_status(&repo(), SHA, &status(StatusState::Success))
+        .set_status(&repo(), SHA, &status(StatusState::Success), None)
         .await
         .unwrap_err();
     assert!(e.retryable, "{e}");
@@ -113,9 +116,30 @@ async fn skipped_becomes_success_before_forgejo_16() {
             (info.version.as_str(), info.user.as_str()),
             (version, "kiln")
         );
-        f.set_status(&repo(), SHA, &status(StatusState::Skipped))
+        f.set_status(&repo(), SHA, &status(StatusState::Skipped), None)
             .await
             .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn cancelled_and_timed_out_are_failures_on_forgejo() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(body_json(json!({
+            "context": "kiln/test",
+            "state": "failure",
+            "description": "running",
+            "target_url": "http://kiln.test/x"
+        })))
+        .respond_with(ResponseTemplate::new(201))
+        .expect(2)
+        .mount(&server)
+        .await;
+    let f = Forgejo::new(&server.uri(), "tok", "secret");
+    for state in [StatusState::Cancelled, StatusState::TimedOut] {
+        let posted = f.set_status(&repo(), SHA, &status(state), None).await;
+        assert_eq!(posted, Ok(None), "commit statuses have no ID to keep");
     }
 }
 

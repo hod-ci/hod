@@ -45,13 +45,14 @@ fn run(h: Hook) -> kiln_forge::HookRun {
     match h {
         Hook::Run(r) => *r,
         Hook::Ignore(why) => panic!("ignored: {why}"),
+        other => panic!("not a run: {other:?}"),
     }
 }
 
 fn ignored(h: Hook) -> String {
     match h {
         Hook::Ignore(why) => why,
-        Hook::Run(r) => panic!("not ignored: {r:?}"),
+        other => panic!("not ignored: {other:?}"),
     }
 }
 

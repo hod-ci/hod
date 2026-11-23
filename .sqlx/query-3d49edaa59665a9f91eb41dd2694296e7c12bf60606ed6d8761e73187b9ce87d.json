@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE commit_statuses c\n               SET claimed_until = now() + make_interval(secs => $2)\n               FROM (SELECT org_id, id FROM commit_statuses\n                     WHERE version > sent_version AND next_attempt_at <= now()\n                       AND claimed_until <= now()\n                     ORDER BY updated_at LIMIT $1\n                     FOR UPDATE SKIP LOCKED) n\n               WHERE c.org_id = n.org_id AND c.id = n.id\n               RETURNING c.org_id, c.id, c.context, c.forge, c.forge_repo, c.sha, c.state,\n                         c.description, c.target_url, c.version, c.sent_version, c.attempts,\n                         c.last_error, c.updated_at",
+  "query": "UPDATE commit_statuses c\n               SET claimed_until = now() + make_interval(secs => $2)\n               FROM (SELECT org_id, id FROM commit_statuses\n                     WHERE version > sent_version AND next_attempt_at <= now()\n                       AND claimed_until <= now()\n                     ORDER BY updated_at LIMIT $1\n                     FOR UPDATE SKIP LOCKED) n\n               WHERE c.org_id = n.org_id AND c.id = n.id\n               RETURNING c.org_id, c.id, c.context, c.forge, c.forge_repo, c.sha, c.state,\n                         c.description, c.target_url, c.run_id, c.job, c.attempt, c.started_at, c.completed_at,\n                         c.version, c.sent_version, c.attempts, c.last_error, c.updated_at,\n                         c.external_id, c.external_attempt",
   "describe": {
     "columns": [
       {
@@ -104,6 +104,61 @@
       },
       {
         "ordinal": 9,
+        "name": "run_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "commit_statuses",
+            "name": "run_id"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "job",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "commit_statuses",
+            "name": "job"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "attempt",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "commit_statuses",
+            "name": "attempt"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "started_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "commit_statuses",
+            "name": "started_at"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "completed_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "commit_statuses",
+            "name": "completed_at"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
         "name": "version",
         "type_info": "Int8",
         "origin": {
@@ -114,7 +169,7 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 15,
         "name": "sent_version",
         "type_info": "Int8",
         "origin": {
@@ -125,7 +180,7 @@
         }
       },
       {
-        "ordinal": 11,
+        "ordinal": 16,
         "name": "attempts",
         "type_info": "Int4",
         "origin": {
@@ -136,7 +191,7 @@
         }
       },
       {
-        "ordinal": 12,
+        "ordinal": 17,
         "name": "last_error",
         "type_info": "Text",
         "origin": {
@@ -147,13 +202,35 @@
         }
       },
       {
-        "ordinal": 13,
+        "ordinal": 18,
         "name": "updated_at",
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
             "table": "commit_statuses",
             "name": "updated_at"
+          }
+        }
+      },
+      {
+        "ordinal": 19,
+        "name": "external_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "commit_statuses",
+            "name": "external_id"
+          }
+        }
+      },
+      {
+        "ordinal": 20,
+        "name": "external_attempt",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "commit_statuses",
+            "name": "external_attempt"
           }
         }
       }
@@ -174,6 +251,13 @@
       false,
       false,
       false,
+      true,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
       false,
       false,
       false,
@@ -181,5 +265,5 @@
       false
     ]
   },
-  "hash": "7f2df5618f22f342e2c3e6b20c189630025a79583b0234e17db5947a58af7020"
+  "hash": "3d49edaa59665a9f91eb41dd2694296e7c12bf60606ed6d8761e73187b9ce87d"
 }

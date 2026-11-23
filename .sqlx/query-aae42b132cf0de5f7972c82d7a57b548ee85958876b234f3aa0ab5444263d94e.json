@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO commit_statuses (org_id, id, delivery_id, context, forge, forge_repo,\n                                            sha, state, description, target_url, attempt,\n                                            started_at, completed_at)\n               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)\n               ON CONFLICT (org_id, delivery_id, context) WHERE delivery_id IS NOT NULL\n               DO UPDATE SET state = excluded.state, description = excluded.description,\n                   target_url = excluded.target_url, started_at = excluded.started_at,\n                   completed_at = excluded.completed_at, version = commit_statuses.version + 1,\n                   attempts = 0, next_attempt_at = now(), last_error = '', updated_at = now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Int4",
+        "Timestamptz",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "aae42b132cf0de5f7972c82d7a57b548ee85958876b234f3aa0ab5444263d94e"
+}

@@ -6,7 +6,7 @@
 use std::fmt::Write;
 use std::path::PathBuf;
 
-use kiln_forge::{DiffBase, Forge, Forgejo, Hook};
+use kiln_forge::{DiffBase, Forge, Forgejo, Hook, RerunTarget};
 
 fn fixtures() -> Vec<(String, String, Vec<u8>)> {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/forgejo");
@@ -39,6 +39,14 @@ fn short(sha: &str) -> &str {
 fn summary(name: &str, hook: &Hook) -> String {
     match hook {
         Hook::Ignore(why) => format!("{name}: ignored: {why}"),
+        Hook::Rerun(r) => match &r.target {
+            RerunTarget::Job { run, job } => {
+                format!("{name}: rerun {} job {job} of run {run}", r.repo)
+            }
+            RerunTarget::Commit { sha } => {
+                format!("{name}: rerun {} failed jobs @{}", r.repo, short(sha))
+            }
+        },
         Hook::Run(r) => {
             let e = &r.event;
             let mut s = format!("{name}: {} {} @{}", e.r#type, e.r#ref, short(&e.sha));

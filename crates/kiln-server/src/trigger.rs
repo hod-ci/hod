@@ -128,8 +128,18 @@ pub async fn trigger(
 
 /// Fetches, compiles and checks the pipeline for `src`, then plans the run.
 pub async fn start(app: &App, org: OrgId, src: Source) -> Result<Started, Error> {
+    let on_forge = app.forges.for_url(&src.repo_url);
+    let auth = match &on_forge {
+        Some((f, repo)) => f
+            .git_auth(repo)
+            .await
+            .map_err(|e| Error::Fetch(format!("getting a git credential for {repo}: {e}")))?,
+        None => None,
+    };
     let fetched = app
         .git
+        .clone()
+        .with_auth(auth)
         .fetch(&git::Request {
             repo_url: &src.repo_url,
             sha: &src.event.sha,
@@ -180,12 +190,7 @@ pub async fn start(app: &App, org: OrgId, src: Source) -> Result<Started, Error>
         .ensure_project(org, &src.repo_url, &name, &fetched.default_branch)
         .await
         .map_err(|e| Error::Internal(e.to_string()))?;
-    let forge = app.forge.as_ref().and_then(|f| {
-        Some((
-            f.kind().to_string(),
-            f.repo_for_url(&src.repo_url)?.to_string(),
-        ))
-    });
+    let forge = on_forge.map(|(f, repo)| (f.kind().to_string(), repo.to_string()));
     let run = NewRun {
         project_id: project.id,
         trigger: event.r#type.clone(),
