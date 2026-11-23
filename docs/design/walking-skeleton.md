@@ -210,7 +210,7 @@ Decisions made along the way:
 - **The webhook secret needs 20 characters, not 32.** GitHub generates the App's secret in the manifest flow, so Kiln can't choose its length.
 - **A rerun delivery is `done` with the first run it reran,** since a done delivery names a run; one that reran nothing is `ignored` with the reason.
 - **GitHub's example payloads stand in for recorded ones** until the live check records real ones: `octokit/webhooks`' examples (MIT), in `crates/kiln-forge/tests/fixtures/github/`.
-- **Git credentials are scoped to the one repository** (`http.<github>/<owner>/<name>.extraHeader`), since an installation token reaches all of the installation's repositories.
+- **Git credentials are scoped to the installation's account** (`http.<github>/<owner>/.extraHeader`), so the header never goes to other accounts. Not to the one repository: git matches the URL segment by segment and clone URLs end in `.git`, so `…/<owner>/<name>/` never matched (found in the live check).
 - **`just dev-github-setup <relay>`** registers a dev App whose webhooks go through a relay (smee.io), and `just dev-server` loads it.
 
 **Done when:** a repository on GitHub with the App installed builds on every push and pull request, and shows each job as a check run that can be rerun from GitHub.

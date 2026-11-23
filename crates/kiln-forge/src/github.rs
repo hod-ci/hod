@@ -519,9 +519,11 @@ impl Forge for GitHub {
         Box::pin(async move {
             let token = self.token(repo).await?;
             Ok(Some(GitAuth {
-                // Only this repository: a token is the installation's, and
-                // the header shouldn't go to other repositories on GitHub.
-                url: format!("{}/{}/{}", self.url, repo.owner, repo.name),
+                // Only the installation's account: its token reaches nothing
+                // else, and the header shouldn't go to other accounts on
+                // GitHub. (Not the repository's own URL: git matches it
+                // segment by segment, and clone URLs end in `.git`.)
+                url: format!("{}/{}", self.url, repo.owner),
                 authorization: format!(
                     "Basic {}",
                     STANDARD.encode(format!("x-access-token:{token}"))

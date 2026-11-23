@@ -164,12 +164,12 @@ async fn a_repository_without_the_app_is_a_permanent_error() {
 }
 
 #[tokio::test]
-async fn git_authenticates_as_the_installation_for_that_repository_only() {
+async fn git_authenticates_as_the_installation_for_that_account_only() {
     let server = github(time::Duration::hours(1), 1).await;
     let f = test_github(&server.uri());
     assert!(f.proxies_git());
     let auth = f.git_auth(&repo()).await.unwrap().unwrap();
-    assert_eq!(auth.url, "https://github.com/acme/app");
+    assert_eq!(auth.url, "https://github.com/acme");
     let basic = auth.authorization.strip_prefix("Basic ").unwrap();
     assert_eq!(STANDARD.decode(basic).unwrap(), b"x-access-token:ghs_test");
 }
