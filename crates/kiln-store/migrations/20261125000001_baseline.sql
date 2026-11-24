@@ -1,3 +1,6 @@
+-- squawk-ignore-file
+-- (The baseline creates every table, empty: nothing to lock out.)
+--
 -- The server's state (docs/design/server-state.md), as one baseline: the
 -- migrations written before the first release, squashed. From the first
 -- release on, migrations only go forward (CONTRIBUTING.md, Migrations).

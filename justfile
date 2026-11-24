@@ -137,6 +137,12 @@ lint:
     cargo fmt --all --check
     cargo clippy --workspace --all-targets -- -D warnings
 
+# Lint the Postgres migrations with squawk (.squawk.toml; CONTRIBUTING.md,
+# Migrations): locks that would block traffic on a big table
+lint-migrations:
+    sh .kiln/install-squawk.sh tools/rust/bin >/dev/null
+    tools/rust/bin/squawk crates/kiln-store/migrations/*.sql
+
 # Check protos and the REST API (api/openapi.json) for breaking changes
 # against a git branch
 breaking against="main":
@@ -178,7 +184,7 @@ install:
     cargo install --locked --path crates/kiln
 
 # Full check; run before committing
-check: gen-check sqlx-check lint test build
+check: gen-check sqlx-check lint lint-migrations test build
 
 # Tags v<version> on main, builds the release archives with Kiln's own
 # `dist` job (kiln run, from a clean worktree of the tag), pushes the tag to

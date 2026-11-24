@@ -1,0 +1,17 @@
+# squawk, the migration linter (just lint-migrations; CONTRIBUTING.md,
+# Migrations).
+pg_version = "18.0"
+# sqlx runs each migration in a transaction, unless it starts with
+# `-- no-transaction` (needed for CREATE INDEX CONCURRENTLY).
+assume_in_transaction = true
+excluded_rules = [
+    # sqlx records a migration only once it has committed: a failed one is
+    # rolled back whole and runs again, so IF NOT EXISTS buys nothing.
+    "prefer-robust-stmts",
+    # integer and smallint are chosen on purpose (attempt counts, indexes).
+    "prefer-bigint-over-int",
+    "prefer-bigint-over-smallint",
+    # Migrations run with statement_timeout = 0 (Store::migrate): they may
+    # take long; lock_timeout is what keeps them from blocking traffic.
+    "require-statement-timeout",
+]

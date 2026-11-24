@@ -43,6 +43,15 @@ just sqlx-prepare   # refresh .sqlx/, and commit it with your change
 
 `just check` fails if `.sqlx/` is out of date.
 
+Migrations run while servers serve traffic, on tables that may hold millions of rows, so a migration must not lock a busy table for long. `just lint-migrations` (part of `just check`, and a pipeline job) runs [squawk](https://squawkhq.com) on them; its settings are in `.squawk.toml`. The rules:
+
+- **Start with `SET LOCAL lock_timeout = '5s'`.** A migration waiting for a lock blocks every query behind it; better that it fails and the server restarts and tries again.
+- **Add constraints `NOT VALID`, then `VALIDATE CONSTRAINT`** in the next migration. Adding one checks every row under a lock that blocks writes; validating checks them under one that doesn't. Postgres 18 can do this for `NOT NULL` too.
+- **Create indexes `CONCURRENTLY`**, alone in a migration that starts with `-- no-transaction` (sqlx then runs it outside a transaction, which `CONCURRENTLY` needs).
+- **New columns** are nullable or have a constant default: Postgres then adds them without rewriting the table.
+- **No backfills** of whole tables in a migration: the server does them in batches, or the code copes with both shapes.
+- **A new reason code** is an `INSERT INTO reason_codes`, with its `kiln_api::ReasonCode` variant (a test compares them).
+
 ## Dev environment
 
 `just dev` starts:

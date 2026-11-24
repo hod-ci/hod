@@ -32,6 +32,17 @@ jobs:
             echo "$KILN_BASE_BRANCH has no api/openapi.json: nothing to compare"
           fi
 
+  # squawk lints the Postgres migrations (CONTRIBUTING.md, Migrations).
+  migrations:
+    image: debian:13-slim
+    steps:
+      - name: squawk
+        if: changed("crates/kiln-store/migrations/**", ".squawk.toml", ".kiln/install-squawk.sh")
+        run: |
+          apt-get update -qq && apt-get install -qq -y curl ca-certificates >/dev/null
+          sh .kiln/install-squawk.sh /usr/local/bin
+          squawk crates/kiln-store/migrations/*.sql
+
   celcheck:
     image: golang:1.27
     cache: [go]
@@ -107,7 +118,7 @@ jobs:
             - target/celcheck.wasm
 
   build:
-    needs: [protos, celcheck, lint, test]
+    needs: [protos, migrations, celcheck, lint, test]
     image: rust:1.99
     cache:
       - rust
