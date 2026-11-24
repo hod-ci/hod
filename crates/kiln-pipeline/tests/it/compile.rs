@@ -23,7 +23,15 @@ fn compiles_kilns_own_pipeline() {
     let jobs: Vec<&str> = p.ir.jobs.iter().map(|j| j.name.as_str()).collect();
     assert_eq!(
         jobs,
-        ["build", "celcheck", "dist", "lint", "protos", "test"],
+        [
+            "build",
+            "celcheck",
+            "dist",
+            "lint",
+            "migrations",
+            "protos",
+            "test"
+        ],
         "sorted by name"
     );
     let vars: Vec<&str> = p.ir.vars.iter().map(|v| v.name.as_str()).collect();
