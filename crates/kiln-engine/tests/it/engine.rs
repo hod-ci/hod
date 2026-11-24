@@ -1053,6 +1053,24 @@ jobs:
 }
 
 #[test]
+fn a_retried_instance_frees_its_max_parallel_slot() {
+    let f = Fixture::new("retry-max-parallel");
+    let mark = f.dir.join("failed-once");
+    let src = format!(
+        "version: 0\non: [push]\njobs:\n  t:\n    matrix: {{x: [a, b]}}\n    max_parallel: 1\n    retry: 1\n    env: {{MARK: '{}'}}\n    steps: [{{run: 'if [ ! -f \"$MARK\" ]; then touch \"$MARK\"; exit 1; fi'}}]\n",
+        mark.display()
+    );
+    let (r, _) = f.run(&src, |o| o.parallelism = 4);
+    let failed_first = ["t (a)", "t (b)"]
+        .into_iter()
+        .map(|n| r.job(n).unwrap())
+        .find(|j| j.attempts == 2)
+        .expect("one instance was retried");
+    assert_eq!(failed_first.result, JobResult::Success, "{failed_first:#?}");
+    assert!(r.success(), "{r:#?}");
+}
+
+#[test]
 fn fail_fast_waits_for_a_retry_to_fail() {
     let f = Fixture::new("retry-fail-fast");
     let mark = f.dir.join("failed-once");

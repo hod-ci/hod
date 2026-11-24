@@ -318,11 +318,17 @@ pub fn new_jobs(ir: &ir::Pipeline) -> Vec<NewJob> {
                 max_parallel: m.map_or(0, |m| m.max_parallel as i32),
                 group: None,
                 error: None,
-                timeout_ms: i64::try_from(j.timeout_ms).unwrap_or(i64::MAX),
+                // At most a century: the lease watcher's query turns it into
+                // a Postgres interval, which a larger one overflows, failing
+                // the sweep for every job.
+                timeout_ms: i64::try_from(j.timeout_ms.min(MAX_TIMEOUT_MS)).unwrap_or(i64::MAX),
             }
         })
         .collect()
 }
+
+/// The longest job `timeout:` the server stores: 100 years.
+const MAX_TIMEOUT_MS: u64 = 100 * 365 * 86_400_000;
 
 /// Evaluates a run's concurrency groups (pipeline-format.md, section 12):
 /// sets each job's, and returns the run's: its pipeline's, or the built-in

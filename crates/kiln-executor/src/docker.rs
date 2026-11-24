@@ -628,7 +628,7 @@ impl JobEnv for Container {
         // container: the step's shell records its ID, so a timeout can stop
         // its whole process group there. Signalling the docker CLI wouldn't
         // reach it.
-        let wrapper = format!("echo $$ > {STEP_PID} 2>/dev/null; {WRAPPER}");
+        let wrapper = format!("echo $$ 2>/dev/null >{STEP_PID}; {WRAPPER}");
         cmd.args([&self.name, "sh", "-c", &wrapper, "kiln-step", &step.script]);
         let (docker, name) = (self.docker.clone(), self.name.clone());
         let signal = move |_pid: u32, kill: bool| {

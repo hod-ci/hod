@@ -90,6 +90,7 @@ impl Executor for Host {
         }
         Ok(Box::new(HostEnv {
             name: job.name.clone(),
+            groups: Vec::new(),
             workspace: job.workspace.clone(),
             identity: format!("host:{}/{}", Host::os_label(), Host::arch_label()),
         }))
@@ -112,6 +113,9 @@ impl Executor for Host {
 
 struct HostEnv {
     name: String,
+    /// The process groups of the steps it ran: what they left running in
+    /// the background is stopped when the job ends ([`JobEnv::finish`]).
+    groups: Vec<u32>,
     workspace: PathBuf,
     identity: String,
 }
@@ -145,17 +149,27 @@ impl JobEnv for HostEnv {
             signal: &|pid, kill| signal_group(pid, kill),
         };
         let name = self.name.clone();
-        let register = move |pid: u32| -> Box<dyn std::any::Any> {
+        let spawned = std::cell::Cell::new(None);
+        let register = |pid: u32| -> Box<dyn std::any::Any> {
+            spawned.set(Some(pid));
             GROUPS
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .push((name.clone(), pid));
             Box::new(Registered(pid))
         };
-        stream(cmd, log, &stop, &register)
+        let exit = stream(cmd, log, &stop, &register);
+        self.groups.extend(spawned.get());
+        exit
     }
 
-    fn finish(&mut self) {}
+    /// Each step runs in a process group of its own, which a signal to the
+    /// job's process group doesn't reach: end what the steps left running.
+    fn finish(&mut self) {
+        for g in self.groups.drain(..) {
+            signal_group(g, true);
+        }
+    }
 }
 
 #[cfg(test)]

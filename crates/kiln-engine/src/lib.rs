@@ -766,6 +766,9 @@ pub fn run(
                 if let Some(Ok(g)) = groups.get(report.name.as_str()) {
                     busy.remove(g);
                 }
+                // Free its `max_parallel` slot: it takes one again when it
+                // starts.
+                matrices.retrying(&report.name);
                 pending.insert(0, def);
                 continue;
             }
@@ -943,15 +946,36 @@ impl Matrices {
         }
     }
 
+    /// The matrix group of instance `name`, if it has one.
+    fn instance_group(&mut self, name: &str) -> Option<&mut Group> {
+        self.groups
+            .iter_mut()
+            .find(|(k, _)| {
+                name.strip_prefix(k.as_str())
+                    .is_some_and(|r| r.starts_with(" ("))
+            })
+            .map(|(_, g)| g)
+    }
+
+    /// Notes that an instance stopped running and goes back to pending to
+    /// be retried: it no longer holds a `max_parallel` slot.
+    fn retrying(&mut self, name: &str) {
+        let Some(g) = self.instance_group(name) else {
+            return;
+        };
+        g.running.remove(name);
+        if let Some(f) = &g.fail_fast {
+            f.running
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(name);
+        }
+    }
+
     /// Notes that a job ended; a failed instance with `fail_fast` cancels
     /// its siblings and interrupts the running ones.
     fn finished(&mut self, report: &JobReport, ctx: &RunCtx) {
-        let Some((_, g)) = self.groups.iter_mut().find(|(k, _)| {
-            report
-                .name
-                .strip_prefix(k.as_str())
-                .is_some_and(|r| r.starts_with(" ("))
-        }) else {
+        let Some(g) = self.instance_group(&report.name) else {
             return;
         };
         g.running.remove(&report.name);

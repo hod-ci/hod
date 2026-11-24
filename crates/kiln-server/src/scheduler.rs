@@ -340,11 +340,21 @@ pub async fn complete_job(
     }
     drop(tx);
     let now = store.job_lease(org, job).await?.ok_or(Error::NotFound)?;
-    let again = if now.status == JobStatus::Ended {
-        now.result == Some(end.result) && now.lease_seq == lease_seq && now.runner == Some(runner)
+    // A runner's `cancelled` ends a job the lease watcher timed out as
+    // `timed_out` (finish_leased_job).
+    let same = |r: Option<JobResult>| {
+        r == Some(end.result)
+            || (end.result == JobResult::Cancelled && r == Some(JobResult::TimedOut))
+    };
+    let again = if now.status == JobStatus::Ended
+        && now.lease_seq == lease_seq
+        && now.runner == Some(runner)
+    {
+        same(now.result)
     } else {
-        // Retried: the attempt with this lease ended so.
-        store.attempt_result(org, job, lease_seq).await? == Some(end.result)
+        // Retried (and maybe ended since, in a later attempt): the attempt
+        // with this lease ended so.
+        same(store.attempt_result(org, job, lease_seq).await?)
     };
     Ok(if again {
         Completed::Again
