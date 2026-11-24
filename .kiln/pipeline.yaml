@@ -84,7 +84,13 @@ jobs:
       KILN_REQUIRE_DB: "1"
       CARGO_INCREMENTAL: "0"
     steps:
-      - run: cargo test --workspace && sh .kiln/trim-target.sh target/debug
+      # nextest runs every test binary at once; cargo test runs them one
+      # after another. It doesn't run doc tests, so those follow.
+      - run: >-
+          sh .kiln/install-nextest.sh &&
+          cargo nextest run --workspace --profile ci &&
+          cargo test --workspace --doc &&
+          sh .kiln/trim-target.sh target/debug
         cache:
           inputs:
             - Cargo.toml
@@ -95,6 +101,7 @@ jobs:
             - .sqlx/
             - .kiln/
             - .cargo/
+            - .config/
             - buf.yaml
             - buf.gen.yaml
             - target/celcheck.wasm

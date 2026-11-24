@@ -12,6 +12,7 @@ oasdiff := `go -C tools tool -n oasdiff`
 buffa_version := "0.9.2"
 connect_version := "0.9.0"
 sqlx_version := "0.9.1"
+# Also pinned, with checksums, in .kiln/install-nextest.sh (the pipeline).
 nextest_version := "0.9.152"
 insta_version := "1.49.0"
 
