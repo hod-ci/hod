@@ -22,7 +22,7 @@ use uuid::Uuid;
 use crate::scheduler::{self, Completed, Dispatched};
 use crate::{App, blobs::Blobs, cache, logs};
 
-use ir::__buffa::oneof::{job_event, runner_action};
+use ir::__buffa::oneof::{job_event, log_chunk, runner_action};
 
 /// How long signed blob URLs in assignments and uploads are valid.
 pub(crate) const BLOB_URL_TTL: Duration = Duration::from_secs(6 * 3600);
@@ -181,6 +181,14 @@ fn reported_ending(
         }
     };
     Ok(Ending::new(code, reason))
+}
+
+/// The service whose log a chunk is from; `None` for the job's log.
+fn log_service(c: &ir::LogChunk) -> Option<&str> {
+    match &c.stream {
+        Some(log_chunk::Stream::Service(s)) => Some(s),
+        _ => None,
+    }
 }
 
 fn step_outcome(o: &EnumValue<ir::StepOutcome>) -> &'static str {
@@ -442,11 +450,8 @@ impl Runners {
             }),
             inputs: inputs.into_iter().collect(),
             cancel_grace_ms: millis(app.runner.cancel_grace),
-            job_timeout_ms: app.runner.job_timeout.as_millis() as u64,
-            max_job_timeout_ms: app
-                .runner
-                .max_job_timeout
-                .map_or(0, |d| d.as_millis() as u64),
+            job_timeout_ms: millis(app.runner.job_timeout),
+            max_job_timeout_ms: app.runner.max_job_timeout.map_or(0, millis),
             run_id: data.run.to_string(),
             run_attempt: u32::try_from(lease.run_attempt).unwrap_or(1),
             cache: cache::assignment(&access).into(),
@@ -533,8 +538,8 @@ fn cancel(job: Uuid, reason: &str) -> ir::RunnerAction {
     })))
 }
 
-fn millis(d: Duration) -> u32 {
-    u32::try_from(d.as_millis()).unwrap_or(u32::MAX)
+fn millis(d: Duration) -> u64 {
+    u64::try_from(d.as_millis()).unwrap_or(u64::MAX)
 }
 
 // The handlers return their concrete message types, where the trait only
@@ -811,9 +816,7 @@ impl RunnerService for Runners {
             // A service's name becomes part of its log's blob key: one that
             // can't be would stop the attempt's logs from being archived.
             let service = match &e.event {
-                Some(job_event::Event::Log(c)) => {
-                    Some(c.service.as_str()).filter(|s| !s.is_empty())
-                }
+                Some(job_event::Event::Log(c)) => log_service(c),
                 Some(job_event::Event::ServiceReady(r)) => Some(r.service.as_str()),
                 Some(job_event::Event::ServiceExited(x)) => Some(x.service.as_str()),
                 _ => None,
@@ -827,11 +830,13 @@ impl RunnerService for Runners {
                 continue;
             }
             let event = match &e.event {
-                Some(job_event::Event::Log(c)) if !c.service.is_empty() => Event::ServiceLog {
-                    service: &c.service,
-                    offset: c.offset,
-                    data: &c.data,
-                },
+                Some(job_event::Event::Log(c)) if let Some(service) = log_service(c) => {
+                    Event::ServiceLog {
+                        service,
+                        offset: c.offset,
+                        data: &c.data,
+                    }
+                }
                 Some(job_event::Event::Log(c)) => Event::Log {
                     offset: c.offset,
                     data: &c.data,
@@ -856,8 +861,7 @@ impl RunnerService for Runners {
                     name: name(f.step),
                     outcome: step_outcome(&f.outcome),
                     allowed: f.allowed,
-                    // A step that couldn't run has no exit code.
-                    exit_code: (f.exit_code != 0).then_some(f.exit_code),
+                    exit_code: f.exit_code,
                     reason: &f.reason,
                     duration_ms: i64::try_from(f.duration_ms).unwrap_or(i64::MAX),
                 },

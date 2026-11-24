@@ -155,3 +155,36 @@ pub mod job_event {
         }
     }
 }
+pub mod log_chunk {
+    #[allow(unused_imports)]
+    use super::*;
+    /// Whose output it is.
+    #[derive(Clone, PartialEq, Debug)]
+    pub enum Stream {
+        Step(u32),
+        Setup(bool),
+        Service(::buffa::alloc::string::String),
+    }
+    impl ::buffa::Oneof for Stream {}
+    impl ::serde::Serialize for Stream {
+        fn serialize<S: ::serde::Serializer>(
+            &self,
+            s: S,
+        ) -> ::core::result::Result<S::Ok, S::Error> {
+            use ::serde::ser::SerializeMap;
+            let mut map = s.serialize_map(Some(1))?;
+            match self {
+                Self::Step(v) => {
+                    map.serialize_entry("step", &::buffa::json_helpers::ProtoJson(v))?;
+                }
+                Self::Setup(v) => {
+                    map.serialize_entry("setup", v)?;
+                }
+                Self::Service(v) => {
+                    map.serialize_entry("service", v)?;
+                }
+            }
+            map.end()
+        }
+    }
+}

@@ -2275,10 +2275,10 @@ pub struct SyncResponse {
     #[serde(
         rename = "nextSyncMs",
         alias = "next_sync_ms",
-        with = "::buffa::json_helpers::uint32",
-        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u32"
+        with = "::buffa::json_helpers::uint64",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u64"
     )]
-    pub next_sync_ms: u32,
+    pub next_sync_ms: u64,
     /// Milliseconds the leases of the jobs listed in the request are renewed
     /// for, counted by the runner from when it sent the request. A runner that
     /// can't sync again before then cancels those jobs itself.
@@ -2287,10 +2287,10 @@ pub struct SyncResponse {
     #[serde(
         rename = "leaseTtlMs",
         alias = "lease_ttl_ms",
-        with = "::buffa::json_helpers::uint32",
-        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u32"
+        with = "::buffa::json_helpers::uint64",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u64"
     )]
-    pub lease_ttl_ms: u32,
+    pub lease_ttl_ms: u64,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -2339,11 +2339,11 @@ impl ::buffa::Message for SyncResponse {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
-        if self.next_sync_ms != 0u32 {
-            size += 1u64 + ::buffa::types::uint32_encoded_len(self.next_sync_ms) as u64;
+        if self.next_sync_ms != 0u64 {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(self.next_sync_ms) as u64;
         }
-        if self.lease_ttl_ms != 0u32 {
-            size += 1u64 + ::buffa::types::uint32_encoded_len(self.lease_ttl_ms) as u64;
+        if self.lease_ttl_ms != 0u64 {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(self.lease_ttl_ms) as u64;
         }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
@@ -2363,11 +2363,11 @@ impl ::buffa::Message for SyncResponse {
             );
             v.write_to(__cache, buf);
         }
-        if self.next_sync_ms != 0u32 {
-            ::buffa::types::put_uint32_field(2u32, self.next_sync_ms, buf);
+        if self.next_sync_ms != 0u64 {
+            ::buffa::types::put_uint64_field(2u32, self.next_sync_ms, buf);
         }
-        if self.lease_ttl_ms != 0u32 {
-            ::buffa::types::put_uint32_field(3u32, self.lease_ttl_ms, buf);
+        if self.lease_ttl_ms != 0u64 {
+            ::buffa::types::put_uint64_field(3u32, self.lease_ttl_ms, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -2399,14 +2399,14 @@ impl ::buffa::Message for SyncResponse {
                     tag,
                     ::buffa::encoding::WireType::Varint,
                 )?;
-                self.next_sync_ms = ::buffa::types::decode_uint32(buf)?;
+                self.next_sync_ms = ::buffa::types::decode_uint64(buf)?;
             }
             3u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
                     ::buffa::encoding::WireType::Varint,
                 )?;
-                self.lease_ttl_ms = ::buffa::types::decode_uint32(buf)?;
+                self.lease_ttl_ms = ::buffa::types::decode_uint64(buf)?;
             }
             _ => {
                 self.__buffa_unknown_fields
@@ -2417,8 +2417,8 @@ impl ::buffa::Message for SyncResponse {
     }
     fn clear(&mut self) {
         self.actions.clear();
-        self.next_sync_ms = 0u32;
-        self.lease_ttl_ms = 0u32;
+        self.next_sync_ms = 0u64;
+        self.lease_ttl_ms = 0u64;
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -3185,10 +3185,10 @@ pub struct JobAssignment {
     #[serde(
         rename = "cancelGraceMs",
         alias = "cancel_grace_ms",
-        with = "::buffa::json_helpers::uint32",
-        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u32"
+        with = "::buffa::json_helpers::uint64",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u64"
     )]
-    pub cancel_grace_ms: u32,
+    pub cancel_grace_ms: u64,
     /// ID of the run the job belongs to (`KILN_RUN_ID`).
     ///
     /// Field 13: `run_id`
@@ -3363,10 +3363,10 @@ impl ::buffa::Message for JobAssignment {
         if !self.job_token.is_empty() {
             size += 1u64 + ::buffa::types::string_encoded_len(&self.job_token) as u64;
         }
-        if self.cancel_grace_ms != 0u32 {
+        if self.cancel_grace_ms != 0u64 {
             size
                 += 1u64
-                    + ::buffa::types::uint32_encoded_len(self.cancel_grace_ms) as u64;
+                    + ::buffa::types::uint64_encoded_len(self.cancel_grace_ms) as u64;
         }
         if !self.run_id.is_empty() {
             size += 1u64 + ::buffa::types::string_encoded_len(&self.run_id) as u64;
@@ -3461,8 +3461,8 @@ impl ::buffa::Message for JobAssignment {
         if !self.job_token.is_empty() {
             ::buffa::types::put_string_field(11u32, &self.job_token, buf);
         }
-        if self.cancel_grace_ms != 0u32 {
-            ::buffa::types::put_uint32_field(12u32, self.cancel_grace_ms, buf);
+        if self.cancel_grace_ms != 0u64 {
+            ::buffa::types::put_uint64_field(12u32, self.cancel_grace_ms, buf);
         }
         if !self.run_id.is_empty() {
             ::buffa::types::put_string_field(13u32, &self.run_id, buf);
@@ -3607,7 +3607,7 @@ impl ::buffa::Message for JobAssignment {
                     tag,
                     ::buffa::encoding::WireType::Varint,
                 )?;
-                self.cancel_grace_ms = ::buffa::types::decode_uint32(buf)?;
+                self.cancel_grace_ms = ::buffa::types::decode_uint64(buf)?;
             }
             13u32 => {
                 ::buffa::encoding::check_wire_type(
@@ -3679,7 +3679,7 @@ impl ::buffa::Message for JobAssignment {
         self.inputs.clear();
         self.default_image.clear();
         self.job_token.clear();
-        self.cancel_grace_ms = 0u32;
+        self.cancel_grace_ms = 0u64;
         self.run_id.clear();
         self.run_attempt = 0u32;
         self.cache = ::buffa::MessageField::none();
@@ -4387,7 +4387,8 @@ pub struct Blob {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
     )]
     pub sha256: ::buffa::alloc::string::String,
-    /// Presigned download URL, when the receiver should fetch it.
+    /// Presigned download URL: set only in what the server sends, when the
+    /// receiver should fetch it.
     ///
     /// Field 4: `url`
     #[serde(
@@ -5732,16 +5733,16 @@ pub struct StepFinished {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_default_enum_value"
     )]
     pub outcome: ::buffa::EnumValue<StepOutcome>,
-    /// Exit code, when the step ran.
+    /// Exit code; unset when the step didn't run.
     ///
     /// Field 3: `exit_code`
     #[serde(
         rename = "exitCode",
         alias = "exit_code",
-        with = "::buffa::json_helpers::int32",
-        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_i32"
+        with = "::buffa::json_helpers::opt_int32",
+        skip_serializing_if = "::core::option::Option::is_none"
     )]
-    pub exit_code: i32,
+    pub exit_code: ::core::option::Option<i32>,
     /// How long it took, in milliseconds.
     ///
     /// Field 4: `duration_ms`
@@ -5793,6 +5794,15 @@ impl StepFinished {
     /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
     pub const TYPE_URL: &'static str = "type.googleapis.com/kiln.v1.StepFinished";
 }
+impl StepFinished {
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::exit_code`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_exit_code(mut self, value: i32) -> Self {
+        self.exit_code = Some(value);
+        self
+    }
+}
 ::buffa::impl_default_instance!(StepFinished);
 impl ::buffa::MessageName for StepFinished {
     const PACKAGE: &'static str = "kiln.v1";
@@ -5822,8 +5832,8 @@ impl ::buffa::Message for StepFinished {
                 size += 1u64 + ::buffa::types::int32_encoded_len(val) as u64;
             }
         }
-        if self.exit_code != 0i32 {
-            size += 1u64 + ::buffa::types::int32_encoded_len(self.exit_code) as u64;
+        if let Some(v) = self.exit_code {
+            size += 1u64 + ::buffa::types::int32_encoded_len(v) as u64;
         }
         if self.duration_ms != 0u64 {
             size += 1u64 + ::buffa::types::uint64_encoded_len(self.duration_ms) as u64;
@@ -5853,8 +5863,8 @@ impl ::buffa::Message for StepFinished {
                 ::buffa::types::put_int32_field(2u32, val, buf);
             }
         }
-        if self.exit_code != 0i32 {
-            ::buffa::types::put_int32_field(3u32, self.exit_code, buf);
+        if let Some(v) = self.exit_code {
+            ::buffa::types::put_int32_field(3u32, v, buf);
         }
         if self.duration_ms != 0u64 {
             ::buffa::types::put_uint64_field(4u32, self.duration_ms, buf);
@@ -5899,7 +5909,9 @@ impl ::buffa::Message for StepFinished {
                     tag,
                     ::buffa::encoding::WireType::Varint,
                 )?;
-                self.exit_code = ::buffa::types::decode_int32(buf)?;
+                self.exit_code = ::core::option::Option::Some(
+                    ::buffa::types::decode_int32(buf)?,
+                );
             }
             4u32 => {
                 ::buffa::encoding::check_wire_type(
@@ -5932,7 +5944,7 @@ impl ::buffa::Message for StepFinished {
     fn clear(&mut self) {
         self.step = 0u32;
         self.outcome = ::buffa::EnumValue::from(0);
-        self.exit_code = 0i32;
+        self.exit_code = ::core::option::Option::None;
         self.duration_ms = 0u64;
         self.reason.clear();
         self.allowed = false;
@@ -5973,22 +5985,12 @@ pub const __STEP_FINISHED_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buf
 /// step's output in order. Each service has a log of its own, written while
 /// the steps run.
 #[derive(Clone, PartialEq, Default)]
-#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[derive(::serde::Serialize)]
 #[serde(default)]
 pub struct LogChunk {
-    /// Step index in the job whose output this is. Ignored when `setup` is
-    /// true or `service` is set.
-    ///
-    /// Field 1: `step`
-    #[serde(
-        rename = "step",
-        with = "::buffa::json_helpers::uint32",
-        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u32"
-    )]
-    pub step: u32,
     /// Byte offset of `data` in its log: the job's, or the service's.
     ///
-    /// Field 2: `offset`
+    /// Field 1: `offset`
     #[serde(
         rename = "offset",
         with = "::buffa::json_helpers::uint64",
@@ -5997,31 +5999,15 @@ pub struct LogChunk {
     pub offset: u64,
     /// Raw bytes, ANSI codes kept, secrets already masked.
     ///
-    /// Field 3: `data`
+    /// Field 2: `data`
     #[serde(
         rename = "data",
         with = "::buffa::json_helpers::bytes",
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_bytes"
     )]
     pub data: ::buffa::alloc::vec::Vec<u8>,
-    /// True for the job's setup log (image pulls, checkout).
-    ///
-    /// Field 4: `setup`
-    #[serde(
-        rename = "setup",
-        with = "::buffa::json_helpers::proto_bool",
-        skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
-    )]
-    pub setup: bool,
-    /// The service whose output this is; empty for the job's log.
-    ///
-    /// Field 5: `service`
-    #[serde(
-        rename = "service",
-        with = "::buffa::json_helpers::proto_string",
-        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
-    )]
-    pub service: ::buffa::alloc::string::String,
+    #[serde(flatten)]
+    pub stream: ::core::option::Option<__buffa::oneof::log_chunk::Stream>,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -6029,11 +6015,9 @@ pub struct LogChunk {
 impl ::core::fmt::Debug for LogChunk {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("LogChunk")
-            .field("step", &self.step)
             .field("offset", &self.offset)
             .field("data", &self.data)
-            .field("setup", &self.setup)
-            .field("service", &self.service)
+            .field("stream", &self.stream)
             .finish()
     }
 }
@@ -6064,20 +6048,24 @@ impl ::buffa::Message for LogChunk {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         let mut size = 0u64;
-        if self.step != 0u32 {
-            size += 1u64 + ::buffa::types::uint32_encoded_len(self.step) as u64;
-        }
         if self.offset != 0u64 {
             size += 1u64 + ::buffa::types::uint64_encoded_len(self.offset) as u64;
         }
         if !self.data.is_empty() {
             size += 1u64 + ::buffa::types::bytes_encoded_len(&self.data) as u64;
         }
-        if self.setup {
-            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
-        }
-        if !self.service.is_empty() {
-            size += 1u64 + ::buffa::types::string_encoded_len(&self.service) as u64;
+        if let ::core::option::Option::Some(ref v) = self.stream {
+            match v {
+                __buffa::oneof::log_chunk::Stream::Step(v) => {
+                    size += 1u64 + ::buffa::types::uint32_encoded_len(*v) as u64;
+                }
+                __buffa::oneof::log_chunk::Stream::Setup(_x) => {
+                    size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+                }
+                __buffa::oneof::log_chunk::Stream::Service(x) => {
+                    size += 1u64 + ::buffa::types::string_encoded_len(x) as u64;
+                }
+            }
         }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
@@ -6089,20 +6077,24 @@ impl ::buffa::Message for LogChunk {
     ) {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
-        if self.step != 0u32 {
-            ::buffa::types::put_uint32_field(1u32, self.step, buf);
-        }
         if self.offset != 0u64 {
-            ::buffa::types::put_uint64_field(2u32, self.offset, buf);
+            ::buffa::types::put_uint64_field(1u32, self.offset, buf);
         }
         if !self.data.is_empty() {
-            ::buffa::types::put_shared_bytes_field(3u32, &self.data, buf);
+            ::buffa::types::put_shared_bytes_field(2u32, &self.data, buf);
         }
-        if self.setup {
-            ::buffa::types::put_bool_field(4u32, self.setup, buf);
-        }
-        if !self.service.is_empty() {
-            ::buffa::types::put_string_field(5u32, &self.service, buf);
+        if let ::core::option::Option::Some(ref v) = self.stream {
+            match v {
+                __buffa::oneof::log_chunk::Stream::Step(x) => {
+                    ::buffa::types::put_uint32_field(3u32, *x, buf);
+                }
+                __buffa::oneof::log_chunk::Stream::Setup(x) => {
+                    ::buffa::types::put_bool_field(4u32, *x, buf);
+                }
+                __buffa::oneof::log_chunk::Stream::Service(x) => {
+                    ::buffa::types::put_string_field(5u32, x, buf);
+                }
+            }
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -6122,35 +6114,47 @@ impl ::buffa::Message for LogChunk {
                     tag,
                     ::buffa::encoding::WireType::Varint,
                 )?;
-                self.step = ::buffa::types::decode_uint32(buf)?;
-            }
-            2u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::Varint,
-                )?;
                 self.offset = ::buffa::types::decode_uint64(buf)?;
             }
-            3u32 => {
+            2u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
                 ::buffa::types::merge_bytes(&mut self.data, buf)?;
             }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.stream = ::core::option::Option::Some(
+                    __buffa::oneof::log_chunk::Stream::Step(
+                        ::buffa::types::decode_uint32(buf)?,
+                    ),
+                );
+            }
             4u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
                     ::buffa::encoding::WireType::Varint,
                 )?;
-                self.setup = ::buffa::types::decode_bool(buf)?;
+                self.stream = ::core::option::Option::Some(
+                    __buffa::oneof::log_chunk::Stream::Setup(
+                        ::buffa::types::decode_bool(buf)?,
+                    ),
+                );
             }
             5u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
-                ::buffa::types::merge_string(&mut self.service, buf)?;
+                self.stream = ::core::option::Option::Some(
+                    __buffa::oneof::log_chunk::Stream::Service(
+                        ::buffa::types::decode_string(buf)?,
+                    ),
+                );
             }
             _ => {
                 self.__buffa_unknown_fields
@@ -6160,11 +6164,9 @@ impl ::buffa::Message for LogChunk {
         ::core::result::Result::Ok(())
     }
     fn clear(&mut self) {
-        self.step = 0u32;
         self.offset = 0u64;
         self.data.clear();
-        self.setup = false;
-        self.service.clear();
+        self.stream = ::core::option::Option::None;
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -6175,6 +6177,155 @@ impl ::buffa::ExtensionSet for LogChunk {
     }
     fn unknown_fields_mut(&mut self) -> &mut ::buffa::UnknownFields {
         &mut self.__buffa_unknown_fields
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for LogChunk {
+    fn deserialize<D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        struct _V;
+        impl<'de> ::serde::de::Visitor<'de> for _V {
+            type Value = LogChunk;
+            fn expecting(
+                &self,
+                f: &mut ::core::fmt::Formatter<'_>,
+            ) -> ::core::fmt::Result {
+                f.write_str("struct LogChunk")
+            }
+            #[allow(clippy::field_reassign_with_default)]
+            fn visit_map<A: ::serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> ::core::result::Result<LogChunk, A::Error> {
+                let mut __f_offset: ::core::option::Option<u64> = None;
+                let mut __f_data: ::core::option::Option<::buffa::alloc::vec::Vec<u8>> = None;
+                let mut __oneof_stream: ::core::option::Option<
+                    __buffa::oneof::log_chunk::Stream,
+                > = None;
+                while let Some(key) = map.next_key::<::buffa::alloc::string::String>()? {
+                    match key.as_str() {
+                        "offset" => {
+                            __f_offset = Some({
+                                struct _S;
+                                impl<'de> ::serde::de::DeserializeSeed<'de> for _S {
+                                    type Value = u64;
+                                    fn deserialize<D: ::serde::Deserializer<'de>>(
+                                        self,
+                                        d: D,
+                                    ) -> ::core::result::Result<u64, D::Error> {
+                                        ::buffa::json_helpers::uint64::deserialize(d)
+                                    }
+                                }
+                                map.next_value_seed(_S)?
+                            });
+                        }
+                        "data" => {
+                            __f_data = Some({
+                                struct _S;
+                                impl<'de> ::serde::de::DeserializeSeed<'de> for _S {
+                                    type Value = ::buffa::alloc::vec::Vec<u8>;
+                                    fn deserialize<D: ::serde::Deserializer<'de>>(
+                                        self,
+                                        d: D,
+                                    ) -> ::core::result::Result<
+                                        ::buffa::alloc::vec::Vec<u8>,
+                                        D::Error,
+                                    > {
+                                        ::buffa::json_helpers::bytes::deserialize(d)
+                                    }
+                                }
+                                map.next_value_seed(_S)?
+                            });
+                        }
+                        "step" => {
+                            struct _DeserSeed;
+                            impl<'de> ::serde::de::DeserializeSeed<'de> for _DeserSeed {
+                                type Value = u32;
+                                fn deserialize<D: ::serde::Deserializer<'de>>(
+                                    self,
+                                    d: D,
+                                ) -> ::core::result::Result<u32, D::Error> {
+                                    ::buffa::json_helpers::uint32::deserialize(d)
+                                }
+                            }
+                            let v: ::core::option::Option<u32> = map
+                                .next_value_seed(
+                                    ::buffa::json_helpers::NullableDeserializeSeed(_DeserSeed),
+                                )?;
+                            if let Some(v) = v {
+                                if __oneof_stream.is_some() {
+                                    return Err(
+                                        ::serde::de::Error::custom(
+                                            "multiple oneof fields set for 'stream'",
+                                        ),
+                                    );
+                                }
+                                __oneof_stream = Some(
+                                    __buffa::oneof::log_chunk::Stream::Step(v),
+                                );
+                            }
+                        }
+                        "setup" => {
+                            let v: ::core::option::Option<bool> = map
+                                .next_value_seed(
+                                    ::buffa::json_helpers::NullableDeserializeSeed(
+                                        ::buffa::json_helpers::DefaultDeserializeSeed::<bool>::new(),
+                                    ),
+                                )?;
+                            if let Some(v) = v {
+                                if __oneof_stream.is_some() {
+                                    return Err(
+                                        ::serde::de::Error::custom(
+                                            "multiple oneof fields set for 'stream'",
+                                        ),
+                                    );
+                                }
+                                __oneof_stream = Some(
+                                    __buffa::oneof::log_chunk::Stream::Setup(v),
+                                );
+                            }
+                        }
+                        "service" => {
+                            let v: ::core::option::Option<
+                                ::buffa::alloc::string::String,
+                            > = map
+                                .next_value_seed(
+                                    ::buffa::json_helpers::NullableDeserializeSeed(
+                                        ::buffa::json_helpers::DefaultDeserializeSeed::<
+                                            ::buffa::alloc::string::String,
+                                        >::new(),
+                                    ),
+                                )?;
+                            if let Some(v) = v {
+                                if __oneof_stream.is_some() {
+                                    return Err(
+                                        ::serde::de::Error::custom(
+                                            "multiple oneof fields set for 'stream'",
+                                        ),
+                                    );
+                                }
+                                __oneof_stream = Some(
+                                    __buffa::oneof::log_chunk::Stream::Service(v),
+                                );
+                            }
+                        }
+                        _ => {
+                            map.next_value::<::serde::de::IgnoredAny>()?;
+                        }
+                    }
+                }
+                let mut __r = <LogChunk as ::core::default::Default>::default();
+                if let ::core::option::Option::Some(v) = __f_offset {
+                    __r.offset = v;
+                }
+                if let ::core::option::Option::Some(v) = __f_data {
+                    __r.data = v;
+                }
+                __r.stream = __oneof_stream;
+                Ok(__r)
+            }
+        }
+        d.deserialize_map(_V)
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for LogChunk {
@@ -6197,6 +6348,14 @@ pub const __LOG_CHUNK_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::
     from_json: ::buffa::type_registry::any_from_json::<LogChunk>,
     is_wkt: false,
 };
+pub mod log_chunk {
+    #[allow(unused_imports)]
+    use super::*;
+    #[doc(inline)]
+    pub use super::__buffa::oneof::log_chunk::Stream;
+    #[doc(inline)]
+    pub use super::__buffa::view::oneof::log_chunk::Stream as StreamView;
+}
 /// PushJobEventsResponse acknowledges a batch.
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
@@ -6227,10 +6386,10 @@ pub struct PushJobEventsResponse {
     #[serde(
         rename = "flushIntervalMs",
         alias = "flush_interval_ms",
-        with = "::buffa::json_helpers::uint32",
-        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u32"
+        with = "::buffa::json_helpers::uint64",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u64"
     )]
-    pub flush_interval_ms: u32,
+    pub flush_interval_ms: u64,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -6277,10 +6436,10 @@ impl ::buffa::Message for PushJobEventsResponse {
         if self.cancel {
             size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
         }
-        if self.flush_interval_ms != 0u32 {
+        if self.flush_interval_ms != 0u64 {
             size
                 += 1u64
-                    + ::buffa::types::uint32_encoded_len(self.flush_interval_ms) as u64;
+                    + ::buffa::types::uint64_encoded_len(self.flush_interval_ms) as u64;
         }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
@@ -6298,8 +6457,8 @@ impl ::buffa::Message for PushJobEventsResponse {
         if self.cancel {
             ::buffa::types::put_bool_field(2u32, self.cancel, buf);
         }
-        if self.flush_interval_ms != 0u32 {
-            ::buffa::types::put_uint32_field(3u32, self.flush_interval_ms, buf);
+        if self.flush_interval_ms != 0u64 {
+            ::buffa::types::put_uint64_field(3u32, self.flush_interval_ms, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -6333,7 +6492,7 @@ impl ::buffa::Message for PushJobEventsResponse {
                     tag,
                     ::buffa::encoding::WireType::Varint,
                 )?;
-                self.flush_interval_ms = ::buffa::types::decode_uint32(buf)?;
+                self.flush_interval_ms = ::buffa::types::decode_uint64(buf)?;
             }
             _ => {
                 self.__buffa_unknown_fields
@@ -6345,7 +6504,7 @@ impl ::buffa::Message for PushJobEventsResponse {
     fn clear(&mut self) {
         self.stored_seq = 0u64;
         self.cancel = false;
-        self.flush_interval_ms = 0u32;
+        self.flush_interval_ms = 0u64;
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -6946,43 +7105,21 @@ pub const __LOOKUP_CACHE_REQUEST_JSON_ANY: ::buffa::type_registry::JsonAnyEntry 
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
 pub struct LookupCacheResponse {
-    /// The stored entry with a download URL. Unset on a miss.
+    /// The entry found; unset on a miss.
     ///
-    /// Field 1: `entry`
+    /// Field 1: `hit`
     #[serde(
-        rename = "entry",
+        rename = "hit",
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
-    pub entry: ::buffa::MessageField<Blob, ::buffa::Inline<Blob>>,
-    /// Whether the entry is for the key asked for, rather than its family.
-    ///
-    /// Field 2: `exact`
-    #[serde(
-        rename = "exact",
-        with = "::buffa::json_helpers::proto_bool",
-        skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
-    )]
-    pub exact: bool,
-    /// The scope it was found in.
-    ///
-    /// Field 3: `scope`
-    #[serde(
-        rename = "scope",
-        with = "::buffa::json_helpers::proto_string",
-        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
-    )]
-    pub scope: ::buffa::alloc::string::String,
+    pub hit: ::buffa::MessageField<CacheHit, ::buffa::Inline<CacheHit>>,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
 }
 impl ::core::fmt::Debug for LookupCacheResponse {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        f.debug_struct("LookupCacheResponse")
-            .field("entry", &self.entry)
-            .field("exact", &self.exact)
-            .field("scope", &self.scope)
-            .finish()
+        f.debug_struct("LookupCacheResponse").field("hit", &self.hit).finish()
     }
 }
 impl LookupCacheResponse {
@@ -7012,19 +7149,13 @@ impl ::buffa::Message for LookupCacheResponse {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         let mut size = 0u64;
-        if self.entry.is_set() {
+        if self.hit.is_set() {
             let __slot = __cache.reserve();
-            let inner_size = self.entry.compute_size(__cache);
+            let inner_size = self.hit.compute_size(__cache);
             __cache.set(__slot, inner_size);
             size
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
-        }
-        if self.exact {
-            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
-        }
-        if !self.scope.is_empty() {
-            size += 1u64 + ::buffa::types::string_encoded_len(&self.scope) as u64;
         }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
@@ -7036,19 +7167,13 @@ impl ::buffa::Message for LookupCacheResponse {
     ) {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
-        if self.entry.is_set() {
+        if self.hit.is_set() {
             ::buffa::types::put_len_delimited_header(
                 1u32,
                 u64::from(__cache.consume_next()),
                 buf,
             );
-            self.entry.write_to(__cache, buf);
-        }
-        if self.exact {
-            ::buffa::types::put_bool_field(2u32, self.exact, buf);
-        }
-        if !self.scope.is_empty() {
-            ::buffa::types::put_string_field(3u32, &self.scope, buf);
+            self.hit.write_to(__cache, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -7069,24 +7194,10 @@ impl ::buffa::Message for LookupCacheResponse {
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
                 ::buffa::Message::merge_length_delimited(
-                    self.entry.get_or_insert_default(),
+                    self.hit.get_or_insert_default(),
                     buf,
                     ctx,
                 )?;
-            }
-            2u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::Varint,
-                )?;
-                self.exact = ::buffa::types::decode_bool(buf)?;
-            }
-            3u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
-                ::buffa::types::merge_string(&mut self.scope, buf)?;
             }
             _ => {
                 self.__buffa_unknown_fields
@@ -7096,9 +7207,7 @@ impl ::buffa::Message for LookupCacheResponse {
         ::core::result::Result::Ok(())
     }
     fn clear(&mut self) {
-        self.entry = ::buffa::MessageField::none();
-        self.exact = false;
-        self.scope.clear();
+        self.hit = ::buffa::MessageField::none();
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -7129,6 +7238,196 @@ pub const __LOOKUP_CACHE_RESPONSE_JSON_ANY: ::buffa::type_registry::JsonAnyEntry
     type_url: "type.googleapis.com/kiln.v1.LookupCacheResponse",
     to_json: ::buffa::type_registry::any_to_json::<LookupCacheResponse>,
     from_json: ::buffa::type_registry::any_from_json::<LookupCacheResponse>,
+    is_wkt: false,
+};
+/// CacheHit is a cache entry found by LookupCache.
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct CacheHit {
+    /// The stored entry, with a download URL.
+    ///
+    /// Field 1: `blob`
+    #[serde(
+        rename = "blob",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub blob: ::buffa::MessageField<Blob, ::buffa::Inline<Blob>>,
+    /// Whether it is for the key asked for, rather than its family.
+    ///
+    /// Field 2: `exact`
+    #[serde(
+        rename = "exact",
+        with = "::buffa::json_helpers::proto_bool",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
+    )]
+    pub exact: bool,
+    /// The scope it was found in.
+    ///
+    /// Field 3: `scope`
+    #[serde(
+        rename = "scope",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub scope: ::buffa::alloc::string::String,
+    #[serde(skip)]
+    #[doc(hidden)]
+    pub __buffa_unknown_fields: ::buffa::UnknownFields,
+}
+impl ::core::fmt::Debug for CacheHit {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("CacheHit")
+            .field("blob", &self.blob)
+            .field("exact", &self.exact)
+            .field("scope", &self.scope)
+            .finish()
+    }
+}
+impl CacheHit {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/kiln.v1.CacheHit";
+}
+::buffa::impl_default_instance!(CacheHit);
+impl ::buffa::MessageName for CacheHit {
+    const PACKAGE: &'static str = "kiln.v1";
+    const NAME: &'static str = "CacheHit";
+    const FULL_NAME: &'static str = "kiln.v1.CacheHit";
+    const TYPE_URL: &'static str = "type.googleapis.com/kiln.v1.CacheHit";
+}
+impl ::buffa::Message for CacheHit {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if self.blob.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.blob.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.exact {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
+        if !self.scope.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.scope) as u64;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u64;
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if self.blob.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                1u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.blob.write_to(__cache, buf);
+        }
+        if self.exact {
+            ::buffa::types::put_bool_field(2u32, self.exact, buf);
+        }
+        if !self.scope.is_empty() {
+            ::buffa::types::put_string_field(3u32, &self.scope, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.blob.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.exact = ::buffa::types::decode_bool(buf)?;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.scope, buf)?;
+            }
+            _ => {
+                self.__buffa_unknown_fields
+                    .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.blob = ::buffa::MessageField::none();
+        self.exact = false;
+        self.scope.clear();
+        self.__buffa_unknown_fields.clear();
+    }
+}
+impl ::buffa::ExtensionSet for CacheHit {
+    const PROTO_FQN: &'static str = "kiln.v1.CacheHit";
+    fn unknown_fields(&self) -> &::buffa::UnknownFields {
+        &self.__buffa_unknown_fields
+    }
+    fn unknown_fields_mut(&mut self) -> &mut ::buffa::UnknownFields {
+        &mut self.__buffa_unknown_fields
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for CacheHit {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __CACHE_HIT_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/kiln.v1.CacheHit",
+    to_json: ::buffa::type_registry::any_to_json::<CacheHit>,
+    from_json: ::buffa::type_registry::any_from_json::<CacheHit>,
     is_wkt: false,
 };
 /// CommitCacheRequest stores an uploaded blob under a cache key, in the

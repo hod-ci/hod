@@ -55,3 +55,13 @@ pub mod job_event {
         ),
     }
 }
+pub mod log_chunk {
+    #[allow(unused_imports)]
+    use super::*;
+    #[derive(Clone, Debug)]
+    pub enum Stream<'a> {
+        Step(u32),
+        Setup(bool),
+        Service(&'a str),
+    }
+}

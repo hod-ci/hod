@@ -311,7 +311,12 @@ impl Supervisor {
         let mut offset = 0;
         for e in &self.events {
             if let Some(ir::__buffa::oneof::job_event::Event::Log(c)) = &e.event {
-                let key = (!c.setup).then_some(c.step);
+                use ir::__buffa::oneof::log_chunk::Stream;
+                let key = match &c.stream {
+                    Some(Stream::Step(step)) => Some(*step),
+                    Some(Stream::Setup(_)) => None,
+                    other => panic!("a chunk of the job's log from {other:?}"),
+                };
                 assert_eq!(c.offset, offset, "chunks are contiguous in the job's log");
                 offset += c.data.len() as u64;
                 logs.entry(key)

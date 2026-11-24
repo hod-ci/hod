@@ -2750,13 +2750,13 @@ pub struct SyncResponseView<'a> {
     /// frees up.
     ///
     /// Field 2: `next_sync_ms`
-    pub next_sync_ms: u32,
+    pub next_sync_ms: u64,
     /// Milliseconds the leases of the jobs listed in the request are renewed
     /// for, counted by the runner from when it sent the request. A runner that
     /// can't sync again before then cancels those jobs itself.
     ///
     /// Field 3: `lease_ttl_ms`
-    pub lease_ttl_ms: u32,
+    pub lease_ttl_ms: u64,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for SyncResponseView<'a> {
@@ -2794,14 +2794,14 @@ impl<'a> ::buffa::MessageView<'a> for SyncResponseView<'a> {
                     tag,
                     ::buffa::encoding::WireType::Varint,
                 )?;
-                view.next_sync_ms = ::buffa::types::decode_uint32(&mut cur)?;
+                view.next_sync_ms = ::buffa::types::decode_uint64(&mut cur)?;
             }
             3u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
                     ::buffa::encoding::WireType::Varint,
                 )?;
-                view.lease_ttl_ms = ::buffa::types::decode_uint32(&mut cur)?;
+                view.lease_ttl_ms = ::buffa::types::decode_uint64(&mut cur)?;
             }
             1u32 => {
                 ::buffa::encoding::check_wire_type(
@@ -2871,11 +2871,11 @@ impl<'a> ::buffa::ViewEncode<'a> for SyncResponseView<'a> {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
-        if self.next_sync_ms != 0u32 {
-            size += 1u64 + ::buffa::types::uint32_encoded_len(self.next_sync_ms) as u64;
+        if self.next_sync_ms != 0u64 {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(self.next_sync_ms) as u64;
         }
-        if self.lease_ttl_ms != 0u32 {
-            size += 1u64 + ::buffa::types::uint32_encoded_len(self.lease_ttl_ms) as u64;
+        if self.lease_ttl_ms != 0u64 {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(self.lease_ttl_ms) as u64;
         }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
@@ -2896,11 +2896,11 @@ impl<'a> ::buffa::ViewEncode<'a> for SyncResponseView<'a> {
             );
             v.write_to(__cache, buf);
         }
-        if self.next_sync_ms != 0u32 {
-            ::buffa::types::put_uint32_field(2u32, self.next_sync_ms, buf);
+        if self.next_sync_ms != 0u64 {
+            ::buffa::types::put_uint64_field(2u32, self.next_sync_ms, buf);
         }
-        if self.lease_ttl_ms != 0u32 {
-            ::buffa::types::put_uint32_field(3u32, self.lease_ttl_ms, buf);
+        if self.lease_ttl_ms != 0u64 {
+            ::buffa::types::put_uint64_field(3u32, self.lease_ttl_ms, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -2926,14 +2926,14 @@ impl<'__a> ::serde::Serialize for SyncResponseView<'__a> {
         if !self.actions.is_empty() {
             __map.serialize_entry("actions", &*self.actions)?;
         }
-        if !::buffa::json_helpers::skip_if::is_zero_u32(&self.next_sync_ms) {
+        if !::buffa::json_helpers::skip_if::is_zero_u64(&self.next_sync_ms) {
             __map
                 .serialize_entry(
                     "nextSyncMs",
                     &::buffa::json_helpers::ProtoJson(&self.next_sync_ms),
                 )?;
         }
-        if !::buffa::json_helpers::skip_if::is_zero_u32(&self.lease_ttl_ms) {
+        if !::buffa::json_helpers::skip_if::is_zero_u64(&self.lease_ttl_ms) {
             __map
                 .serialize_entry(
                     "leaseTtlMs",
@@ -3045,7 +3045,7 @@ impl SyncResponseOwnedView {
     ///
     /// Field 2: `next_sync_ms`
     #[must_use]
-    pub fn next_sync_ms(&self) -> u32 {
+    pub fn next_sync_ms(&self) -> u64 {
         self.0.reborrow().next_sync_ms
     }
     /// Milliseconds the leases of the jobs listed in the request are renewed
@@ -3054,7 +3054,7 @@ impl SyncResponseOwnedView {
     ///
     /// Field 3: `lease_ttl_ms`
     #[must_use]
-    pub fn lease_ttl_ms(&self) -> u32 {
+    pub fn lease_ttl_ms(&self) -> u64 {
         self.0.reborrow().lease_ttl_ms
     }
 }
@@ -4119,7 +4119,7 @@ pub struct JobAssignmentView<'a> {
     /// Milliseconds between SIGTERM and SIGKILL when the job is cancelled.
     ///
     /// Field 12: `cancel_grace_ms`
-    pub cancel_grace_ms: u32,
+    pub cancel_grace_ms: u64,
     /// ID of the run the job belongs to (`KILN_RUN_ID`).
     ///
     /// Field 13: `run_id`
@@ -4321,7 +4321,7 @@ impl<'a> ::buffa::MessageView<'a> for JobAssignmentView<'a> {
                     tag,
                     ::buffa::encoding::WireType::Varint,
                 )?;
-                view.cancel_grace_ms = ::buffa::types::decode_uint32(&mut cur)?;
+                view.cancel_grace_ms = ::buffa::types::decode_uint64(&mut cur)?;
             }
             13u32 => {
                 ::buffa::encoding::check_wire_type(
@@ -4656,10 +4656,10 @@ impl<'a> ::buffa::ViewEncode<'a> for JobAssignmentView<'a> {
         if !self.job_token.is_empty() {
             size += 1u64 + ::buffa::types::string_encoded_len(&self.job_token) as u64;
         }
-        if self.cancel_grace_ms != 0u32 {
+        if self.cancel_grace_ms != 0u64 {
             size
                 += 1u64
-                    + ::buffa::types::uint32_encoded_len(self.cancel_grace_ms) as u64;
+                    + ::buffa::types::uint64_encoded_len(self.cancel_grace_ms) as u64;
         }
         if !self.run_id.is_empty() {
             size += 1u64 + ::buffa::types::string_encoded_len(&self.run_id) as u64;
@@ -4797,8 +4797,8 @@ impl<'a> ::buffa::ViewEncode<'a> for JobAssignmentView<'a> {
         if !self.job_token.is_empty() {
             ::buffa::types::put_string_field(11u32, &self.job_token, buf);
         }
-        if self.cancel_grace_ms != 0u32 {
-            ::buffa::types::put_uint32_field(12u32, self.cancel_grace_ms, buf);
+        if self.cancel_grace_ms != 0u64 {
+            ::buffa::types::put_uint64_field(12u32, self.cancel_grace_ms, buf);
         }
         if !self.run_id.is_empty() {
             ::buffa::types::put_string_field(13u32, &self.run_id, buf);
@@ -4938,7 +4938,7 @@ impl<'__a> ::serde::Serialize for JobAssignmentView<'__a> {
         if !::buffa::json_helpers::skip_if::is_empty_str(self.job_token) {
             __map.serialize_entry("jobToken", self.job_token)?;
         }
-        if !::buffa::json_helpers::skip_if::is_zero_u32(&self.cancel_grace_ms) {
+        if !::buffa::json_helpers::skip_if::is_zero_u64(&self.cancel_grace_ms) {
             __map
                 .serialize_entry(
                     "cancelGraceMs",
@@ -5166,7 +5166,7 @@ impl JobAssignmentOwnedView {
     ///
     /// Field 12: `cancel_grace_ms`
     #[must_use]
-    pub fn cancel_grace_ms(&self) -> u32 {
+    pub fn cancel_grace_ms(&self) -> u64 {
         self.0.reborrow().cancel_grace_ms
     }
     /// ID of the run the job belongs to (`KILN_RUN_ID`).
@@ -6425,7 +6425,8 @@ pub struct BlobView<'a> {
     ///
     /// Field 3: `sha256`
     pub sha256: &'a str,
-    /// Presigned download URL, when the receiver should fetch it.
+    /// Presigned download URL: set only in what the server sends, when the
+    /// receiver should fetch it.
     ///
     /// Field 4: `url`
     pub url: &'a str,
@@ -6713,7 +6714,8 @@ impl BlobOwnedView {
     pub fn sha256(&self) -> &'_ str {
         self.0.reborrow().sha256
     }
-    /// Presigned download URL, when the receiver should fetch it.
+    /// Presigned download URL: set only in what the server sends, when the
+    /// receiver should fetch it.
     ///
     /// Field 4: `url`
     #[must_use]
@@ -8514,10 +8516,10 @@ pub struct StepFinishedView<'a> {
     ///
     /// Field 2: `outcome`
     pub outcome: ::buffa::EnumValue<super::super::StepOutcome>,
-    /// Exit code, when the step ran.
+    /// Exit code; unset when the step didn't run.
     ///
     /// Field 3: `exit_code`
-    pub exit_code: i32,
+    pub exit_code: ::core::option::Option<i32>,
     /// How long it took, in milliseconds.
     ///
     /// Field 4: `duration_ms`
@@ -8583,7 +8585,7 @@ impl<'a> ::buffa::MessageView<'a> for StepFinishedView<'a> {
                     tag,
                     ::buffa::encoding::WireType::Varint,
                 )?;
-                view.exit_code = ::buffa::types::decode_int32(&mut cur)?;
+                view.exit_code = Some(::buffa::types::decode_int32(&mut cur)?);
             }
             4u32 => {
                 ::buffa::encoding::check_wire_type(
@@ -8654,8 +8656,8 @@ impl<'a> ::buffa::ViewEncode<'a> for StepFinishedView<'a> {
                 size += 1u64 + ::buffa::types::int32_encoded_len(val) as u64;
             }
         }
-        if self.exit_code != 0i32 {
-            size += 1u64 + ::buffa::types::int32_encoded_len(self.exit_code) as u64;
+        if let Some(v) = self.exit_code {
+            size += 1u64 + ::buffa::types::int32_encoded_len(v) as u64;
         }
         if self.duration_ms != 0u64 {
             size += 1u64 + ::buffa::types::uint64_encoded_len(self.duration_ms) as u64;
@@ -8686,8 +8688,8 @@ impl<'a> ::buffa::ViewEncode<'a> for StepFinishedView<'a> {
                 ::buffa::types::put_int32_field(2u32, val, buf);
             }
         }
-        if self.exit_code != 0i32 {
-            ::buffa::types::put_int32_field(3u32, self.exit_code, buf);
+        if let Some(v) = self.exit_code {
+            ::buffa::types::put_int32_field(3u32, v, buf);
         }
         if self.duration_ms != 0u64 {
             ::buffa::types::put_uint64_field(4u32, self.duration_ms, buf);
@@ -8726,12 +8728,8 @@ impl<'__a> ::serde::Serialize for StepFinishedView<'__a> {
         if !::buffa::json_helpers::skip_if::is_default_enum_value(&self.outcome) {
             __map.serialize_entry("outcome", &self.outcome)?;
         }
-        if !::buffa::json_helpers::skip_if::is_zero_i32(&self.exit_code) {
-            __map
-                .serialize_entry(
-                    "exitCode",
-                    &::buffa::json_helpers::ProtoJson(&self.exit_code),
-                )?;
+        if let ::core::option::Option::Some(__v) = self.exit_code {
+            __map.serialize_entry("exitCode", &::buffa::json_helpers::ProtoJson(&__v))?;
         }
         if !::buffa::json_helpers::skip_if::is_zero_u64(&self.duration_ms) {
             __map
@@ -8851,11 +8849,11 @@ impl StepFinishedOwnedView {
     pub fn outcome(&self) -> ::buffa::EnumValue<super::super::StepOutcome> {
         self.0.reborrow().outcome
     }
-    /// Exit code, when the step ran.
+    /// Exit code; unset when the step didn't run.
     ///
     /// Field 3: `exit_code`
     #[must_use]
-    pub fn exit_code(&self) -> i32 {
+    pub fn exit_code(&self) -> ::core::option::Option<i32> {
         self.0.reborrow().exit_code
     }
     /// How long it took, in milliseconds.
@@ -8916,27 +8914,17 @@ impl ::serde::Serialize for StepFinishedOwnedView {
 /// the steps run.
 #[derive(Clone, Debug, Default)]
 pub struct LogChunkView<'a> {
-    /// Step index in the job whose output this is. Ignored when `setup` is
-    /// true or `service` is set.
-    ///
-    /// Field 1: `step`
-    pub step: u32,
     /// Byte offset of `data` in its log: the job's, or the service's.
     ///
-    /// Field 2: `offset`
+    /// Field 1: `offset`
     pub offset: u64,
     /// Raw bytes, ANSI codes kept, secrets already masked.
     ///
-    /// Field 3: `data`
+    /// Field 2: `data`
     pub data: &'a [u8],
-    /// True for the job's setup log (image pulls, checkout).
-    ///
-    /// Field 4: `setup`
-    pub setup: bool,
-    /// The service whose output this is; empty for the job's log.
-    ///
-    /// Field 5: `service`
-    pub service: &'a str,
+    pub stream: ::core::option::Option<
+        super::super::__buffa::view::oneof::log_chunk::Stream<'a>,
+    >,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for LogChunkView<'a> {
@@ -8974,35 +8962,47 @@ impl<'a> ::buffa::MessageView<'a> for LogChunkView<'a> {
                     tag,
                     ::buffa::encoding::WireType::Varint,
                 )?;
-                view.step = ::buffa::types::decode_uint32(&mut cur)?;
-            }
-            2u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::Varint,
-                )?;
                 view.offset = ::buffa::types::decode_uint64(&mut cur)?;
             }
-            3u32 => {
+            2u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
                 view.data = ::buffa::types::borrow_bytes(&mut cur)?;
             }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.stream = Some(
+                    super::super::__buffa::view::oneof::log_chunk::Stream::Step(
+                        ::buffa::types::decode_uint32(&mut cur)?,
+                    ),
+                );
+            }
             4u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
                     ::buffa::encoding::WireType::Varint,
                 )?;
-                view.setup = ::buffa::types::decode_bool(&mut cur)?;
+                view.stream = Some(
+                    super::super::__buffa::view::oneof::log_chunk::Stream::Setup(
+                        ::buffa::types::decode_bool(&mut cur)?,
+                    ),
+                );
             }
             5u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
-                view.service = ::buffa::types::borrow_str(&mut cur)?;
+                view.stream = Some(
+                    super::super::__buffa::view::oneof::log_chunk::Stream::Service(
+                        ::buffa::types::borrow_str(&mut cur)?,
+                    ),
+                );
             }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
@@ -9026,11 +9026,24 @@ impl<'a> ::buffa::MessageView<'a> for LogChunkView<'a> {
         use ::buffa::alloc::string::ToString as _;
         let _ = __buffa_src;
         ::core::result::Result::Ok(super::super::LogChunk {
-            step: self.step,
             offset: self.offset,
             data: (self.data).to_vec(),
-            setup: self.setup,
-            service: self.service.to_string(),
+            stream: self
+                .stream
+                .as_ref()
+                .map(|v| match v {
+                    super::super::__buffa::view::oneof::log_chunk::Stream::Step(v) => {
+                        super::super::__buffa::oneof::log_chunk::Stream::Step(*v)
+                    }
+                    super::super::__buffa::view::oneof::log_chunk::Stream::Setup(v) => {
+                        super::super::__buffa::oneof::log_chunk::Stream::Setup(*v)
+                    }
+                    super::super::__buffa::view::oneof::log_chunk::Stream::Service(v) => {
+                        super::super::__buffa::oneof::log_chunk::Stream::Service(
+                            v.to_string(),
+                        )
+                    }
+                }),
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -9042,20 +9055,24 @@ impl<'a> ::buffa::ViewEncode<'a> for LogChunkView<'a> {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         let mut size = 0u64;
-        if self.step != 0u32 {
-            size += 1u64 + ::buffa::types::uint32_encoded_len(self.step) as u64;
-        }
         if self.offset != 0u64 {
             size += 1u64 + ::buffa::types::uint64_encoded_len(self.offset) as u64;
         }
         if !self.data.is_empty() {
             size += 1u64 + ::buffa::types::bytes_encoded_len(&self.data) as u64;
         }
-        if self.setup {
-            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
-        }
-        if !self.service.is_empty() {
-            size += 1u64 + ::buffa::types::string_encoded_len(&self.service) as u64;
+        if let ::core::option::Option::Some(ref v) = self.stream {
+            match v {
+                super::super::__buffa::view::oneof::log_chunk::Stream::Step(v) => {
+                    size += 1u64 + ::buffa::types::uint32_encoded_len(*v) as u64;
+                }
+                super::super::__buffa::view::oneof::log_chunk::Stream::Setup(_x) => {
+                    size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+                }
+                super::super::__buffa::view::oneof::log_chunk::Stream::Service(x) => {
+                    size += 1u64 + ::buffa::types::string_encoded_len(x) as u64;
+                }
+            }
         }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
@@ -9068,20 +9085,24 @@ impl<'a> ::buffa::ViewEncode<'a> for LogChunkView<'a> {
     ) {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
-        if self.step != 0u32 {
-            ::buffa::types::put_uint32_field(1u32, self.step, buf);
-        }
         if self.offset != 0u64 {
-            ::buffa::types::put_uint64_field(2u32, self.offset, buf);
+            ::buffa::types::put_uint64_field(1u32, self.offset, buf);
         }
         if !self.data.is_empty() {
-            ::buffa::types::put_shared_bytes_field(3u32, &self.data, buf);
+            ::buffa::types::put_shared_bytes_field(2u32, &self.data, buf);
         }
-        if self.setup {
-            ::buffa::types::put_bool_field(4u32, self.setup, buf);
-        }
-        if !self.service.is_empty() {
-            ::buffa::types::put_string_field(5u32, &self.service, buf);
+        if let ::core::option::Option::Some(ref v) = self.stream {
+            match v {
+                super::super::__buffa::view::oneof::log_chunk::Stream::Step(x) => {
+                    ::buffa::types::put_uint32_field(3u32, *x, buf);
+                }
+                super::super::__buffa::view::oneof::log_chunk::Stream::Setup(x) => {
+                    ::buffa::types::put_bool_field(4u32, *x, buf);
+                }
+                super::super::__buffa::view::oneof::log_chunk::Stream::Service(x) => {
+                    ::buffa::types::put_string_field(5u32, x, buf);
+                }
+            }
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -9104,10 +9125,6 @@ impl<'__a> ::serde::Serialize for LogChunkView<'__a> {
     ) -> ::core::result::Result<__S::Ok, __S::Error> {
         use ::serde::ser::SerializeMap as _;
         let mut __map = __s.serialize_map(::core::option::Option::None)?;
-        if !::buffa::json_helpers::skip_if::is_zero_u32(&self.step) {
-            __map
-                .serialize_entry("step", &::buffa::json_helpers::ProtoJson(&self.step))?;
-        }
         if !::buffa::json_helpers::skip_if::is_zero_u64(&self.offset) {
             __map
                 .serialize_entry(
@@ -9118,11 +9135,18 @@ impl<'__a> ::serde::Serialize for LogChunkView<'__a> {
         if !::buffa::json_helpers::skip_if::is_empty_bytes(self.data) {
             __map.serialize_entry("data", &::buffa::json_helpers::BytesJson(self.data))?;
         }
-        if self.setup {
-            __map.serialize_entry("setup", &self.setup)?;
-        }
-        if !::buffa::json_helpers::skip_if::is_empty_str(self.service) {
-            __map.serialize_entry("service", self.service)?;
+        if let ::core::option::Option::Some(ref __ov) = self.stream {
+            match __ov {
+                super::super::__buffa::view::oneof::log_chunk::Stream::Step(v) => {
+                    __map.serialize_entry("step", &::buffa::json_helpers::ProtoJson(v))?;
+                }
+                super::super::__buffa::view::oneof::log_chunk::Stream::Setup(v) => {
+                    __map.serialize_entry("setup", v)?;
+                }
+                super::super::__buffa::view::oneof::log_chunk::Stream::Service(v) => {
+                    __map.serialize_entry("service", v)?;
+                }
+            }
         }
         __map.end()
     }
@@ -9213,41 +9237,28 @@ impl LogChunkOwnedView {
     pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
         self.0.into_bytes()
     }
-    /// Step index in the job whose output this is. Ignored when `setup` is
-    /// true or `service` is set.
-    ///
-    /// Field 1: `step`
-    #[must_use]
-    pub fn step(&self) -> u32 {
-        self.0.reborrow().step
-    }
     /// Byte offset of `data` in its log: the job's, or the service's.
     ///
-    /// Field 2: `offset`
+    /// Field 1: `offset`
     #[must_use]
     pub fn offset(&self) -> u64 {
         self.0.reborrow().offset
     }
     /// Raw bytes, ANSI codes kept, secrets already masked.
     ///
-    /// Field 3: `data`
+    /// Field 2: `data`
     #[must_use]
     pub fn data(&self) -> &'_ [u8] {
         self.0.reborrow().data
     }
-    /// True for the job's setup log (image pulls, checkout).
-    ///
-    /// Field 4: `setup`
+    /// Oneof `stream`.
     #[must_use]
-    pub fn setup(&self) -> bool {
-        self.0.reborrow().setup
-    }
-    /// The service whose output this is; empty for the job's log.
-    ///
-    /// Field 5: `service`
-    #[must_use]
-    pub fn service(&self) -> &'_ str {
-        self.0.reborrow().service
+    pub fn stream(
+        &self,
+    ) -> ::core::option::Option<
+        &super::super::__buffa::view::oneof::log_chunk::Stream<'_>,
+    > {
+        self.0.reborrow().stream.as_ref()
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<LogChunkView<'static>>>
@@ -9294,7 +9305,7 @@ pub struct PushJobEventsResponseView<'a> {
     /// Milliseconds between batches the server wants; 0 keeps the current.
     ///
     /// Field 3: `flush_interval_ms`
-    pub flush_interval_ms: u32,
+    pub flush_interval_ms: u64,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for PushJobEventsResponseView<'a> {
@@ -9346,7 +9357,7 @@ impl<'a> ::buffa::MessageView<'a> for PushJobEventsResponseView<'a> {
                     tag,
                     ::buffa::encoding::WireType::Varint,
                 )?;
-                view.flush_interval_ms = ::buffa::types::decode_uint32(&mut cur)?;
+                view.flush_interval_ms = ::buffa::types::decode_uint64(&mut cur)?;
             }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
@@ -9396,10 +9407,10 @@ impl<'a> ::buffa::ViewEncode<'a> for PushJobEventsResponseView<'a> {
         if self.cancel {
             size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
         }
-        if self.flush_interval_ms != 0u32 {
+        if self.flush_interval_ms != 0u64 {
             size
                 += 1u64
-                    + ::buffa::types::uint32_encoded_len(self.flush_interval_ms) as u64;
+                    + ::buffa::types::uint64_encoded_len(self.flush_interval_ms) as u64;
         }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
@@ -9418,8 +9429,8 @@ impl<'a> ::buffa::ViewEncode<'a> for PushJobEventsResponseView<'a> {
         if self.cancel {
             ::buffa::types::put_bool_field(2u32, self.cancel, buf);
         }
-        if self.flush_interval_ms != 0u32 {
-            ::buffa::types::put_uint32_field(3u32, self.flush_interval_ms, buf);
+        if self.flush_interval_ms != 0u64 {
+            ::buffa::types::put_uint64_field(3u32, self.flush_interval_ms, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -9452,7 +9463,7 @@ impl<'__a> ::serde::Serialize for PushJobEventsResponseView<'__a> {
         if self.cancel {
             __map.serialize_entry("cancel", &self.cancel)?;
         }
-        if !::buffa::json_helpers::skip_if::is_zero_u32(&self.flush_interval_ms) {
+        if !::buffa::json_helpers::skip_if::is_zero_u64(&self.flush_interval_ms) {
             __map
                 .serialize_entry(
                     "flushIntervalMs",
@@ -9572,7 +9583,7 @@ impl PushJobEventsResponseOwnedView {
     ///
     /// Field 3: `flush_interval_ms`
     #[must_use]
-    pub fn flush_interval_ms(&self) -> u32 {
+    pub fn flush_interval_ms(&self) -> u64 {
         self.0.reborrow().flush_interval_ms
     }
 }
@@ -10609,18 +10620,10 @@ impl ::serde::Serialize for LookupCacheRequestOwnedView {
 /// LookupCacheResponse answers a cache lookup.
 #[derive(Clone, Debug, Default)]
 pub struct LookupCacheResponseView<'a> {
-    /// The stored entry with a download URL. Unset on a miss.
+    /// The entry found; unset on a miss.
     ///
-    /// Field 1: `entry`
-    pub entry: ::buffa::MessageFieldView<super::super::__buffa::view::BlobView<'a>>,
-    /// Whether the entry is for the key asked for, rather than its family.
-    ///
-    /// Field 2: `exact`
-    pub exact: bool,
-    /// The scope it was found in.
-    ///
-    /// Field 3: `scope`
-    pub scope: &'a str,
+    /// Field 1: `hit`
+    pub hit: ::buffa::MessageFieldView<super::super::__buffa::view::CacheHitView<'a>>,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for LookupCacheResponseView<'a> {
@@ -10660,33 +10663,19 @@ impl<'a> ::buffa::MessageView<'a> for LookupCacheResponseView<'a> {
                 )?;
                 let __sub_ctx = ctx.descend()?;
                 let sub = ::buffa::types::borrow_bytes(&mut cur)?;
-                match view.entry.as_mut() {
+                match view.hit.as_mut() {
                     Some(existing) => {
                         ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
                     }
                     None => {
-                        view.entry = ::buffa::MessageFieldView::set(
-                            <super::super::__buffa::view::BlobView as ::buffa::MessageView>::decode_view_ctx(
+                        view.hit = ::buffa::MessageFieldView::set(
+                            <super::super::__buffa::view::CacheHitView as ::buffa::MessageView>::decode_view_ctx(
                                 sub,
                                 __sub_ctx,
                             )?,
                         );
                     }
                 }
-            }
-            2u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::Varint,
-                )?;
-                view.exact = ::buffa::types::decode_bool(&mut cur)?;
-            }
-            3u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
-                view.scope = ::buffa::types::borrow_str(&mut cur)?;
             }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
@@ -10716,17 +10705,15 @@ impl<'a> ::buffa::MessageView<'a> for LookupCacheResponseView<'a> {
         use ::buffa::alloc::string::ToString as _;
         let _ = __buffa_src;
         ::core::result::Result::Ok(super::super::LookupCacheResponse {
-            entry: match self.entry.as_option() {
+            hit: match self.hit.as_option() {
                 Some(v) => {
                     ::buffa::MessageField::<
-                        super::super::Blob,
-                        ::buffa::Inline<super::super::Blob>,
+                        super::super::CacheHit,
+                        ::buffa::Inline<super::super::CacheHit>,
                     >::some(v.to_owned_from_source(__buffa_src)?)
                 }
                 None => ::buffa::MessageField::none(),
             },
-            exact: self.exact,
-            scope: self.scope.to_string(),
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -10738,19 +10725,13 @@ impl<'a> ::buffa::ViewEncode<'a> for LookupCacheResponseView<'a> {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         let mut size = 0u64;
-        if self.entry.is_set() {
+        if self.hit.is_set() {
             let __slot = __cache.reserve();
-            let inner_size = self.entry.compute_size(__cache);
+            let inner_size = self.hit.compute_size(__cache);
             __cache.set(__slot, inner_size);
             size
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
-        }
-        if self.exact {
-            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
-        }
-        if !self.scope.is_empty() {
-            size += 1u64 + ::buffa::types::string_encoded_len(&self.scope) as u64;
         }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
@@ -10763,19 +10744,13 @@ impl<'a> ::buffa::ViewEncode<'a> for LookupCacheResponseView<'a> {
     ) {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
-        if self.entry.is_set() {
+        if self.hit.is_set() {
             ::buffa::types::put_len_delimited_header(
                 1u32,
                 u64::from(__cache.consume_next()),
                 buf,
             );
-            self.entry.write_to(__cache, buf);
-        }
-        if self.exact {
-            ::buffa::types::put_bool_field(2u32, self.exact, buf);
-        }
-        if !self.scope.is_empty() {
-            ::buffa::types::put_string_field(3u32, &self.scope, buf);
+            self.hit.write_to(__cache, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -10799,15 +10774,9 @@ impl<'__a> ::serde::Serialize for LookupCacheResponseView<'__a> {
         use ::serde::ser::SerializeMap as _;
         let mut __map = __s.serialize_map(::core::option::Option::None)?;
         {
-            if let ::core::option::Option::Some(__v) = self.entry.as_option() {
-                __map.serialize_entry("entry", __v)?;
+            if let ::core::option::Option::Some(__v) = self.hit.as_option() {
+                __map.serialize_entry("hit", __v)?;
             }
-        }
-        if self.exact {
-            __map.serialize_entry("exact", &self.exact)?;
-        }
-        if !::buffa::json_helpers::skip_if::is_empty_str(self.scope) {
-            __map.serialize_entry("scope", self.scope)?;
         }
         __map.end()
     }
@@ -10904,28 +10873,14 @@ impl LookupCacheResponseOwnedView {
     pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
         self.0.into_bytes()
     }
-    /// The stored entry with a download URL. Unset on a miss.
+    /// The entry found; unset on a miss.
     ///
-    /// Field 1: `entry`
+    /// Field 1: `hit`
     #[must_use]
-    pub fn entry(
+    pub fn hit(
         &self,
-    ) -> &::buffa::MessageFieldView<super::super::__buffa::view::BlobView<'_>> {
-        &self.0.reborrow().entry
-    }
-    /// Whether the entry is for the key asked for, rather than its family.
-    ///
-    /// Field 2: `exact`
-    #[must_use]
-    pub fn exact(&self) -> bool {
-        self.0.reborrow().exact
-    }
-    /// The scope it was found in.
-    ///
-    /// Field 3: `scope`
-    #[must_use]
-    pub fn scope(&self) -> &'_ str {
-        self.0.reborrow().scope
+    ) -> &::buffa::MessageFieldView<super::super::__buffa::view::CacheHitView<'_>> {
+        &self.0.reborrow().hit
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<LookupCacheResponseView<'static>>>
@@ -10951,6 +10906,346 @@ impl ::buffa::HasMessageView for super::super::LookupCacheResponse {
     type ViewHandle = LookupCacheResponseOwnedView;
 }
 impl ::serde::Serialize for LookupCacheResponseOwnedView {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        ::serde::Serialize::serialize(&self.0, __s)
+    }
+}
+/// CacheHit is a cache entry found by LookupCache.
+#[derive(Clone, Debug, Default)]
+pub struct CacheHitView<'a> {
+    /// The stored entry, with a download URL.
+    ///
+    /// Field 1: `blob`
+    pub blob: ::buffa::MessageFieldView<super::super::__buffa::view::BlobView<'a>>,
+    /// Whether it is for the key asked for, rather than its family.
+    ///
+    /// Field 2: `exact`
+    pub exact: bool,
+    /// The scope it was found in.
+    ///
+    /// Field 3: `scope`
+    pub scope: &'a str,
+    pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
+}
+impl<'a> ::buffa::MessageView<'a> for CacheHitView<'a> {
+    type Owned = super::super::CacheHit;
+    fn decode_view(buf: &'a [u8]) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
+        let __elem = ::core::cell::Cell::new(::buffa::DEFAULT_ELEMENT_MEMORY_LIMIT);
+        <Self as ::buffa::MessageView>::decode_view_ctx(
+            buf,
+            ::buffa::DecodeContext::new(::buffa::RECURSION_LIMIT, &__limit)
+                .with_element_memory(&__elem),
+        )
+    }
+    fn decode_view_with_ctx(
+        buf: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        <Self as ::buffa::MessageView>::decode_view_ctx(buf, ctx)
+    }
+    #[inline]
+    fn merge_view_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        cur: &'a [u8],
+        before_tag: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<&'a [u8], ::buffa::DecodeError> {
+        let _ = ctx;
+        #[allow(unused_variables)]
+        let view = self;
+        let mut cur = cur;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.blob.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.blob = ::buffa::MessageFieldView::set(
+                            <super::super::__buffa::view::BlobView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.exact = ::buffa::types::decode_bool(&mut cur)?;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.scope = ::buffa::types::borrow_str(&mut cur)?;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
+                let span_len = before_tag.len() - cur.len();
+                view.__buffa_unknown_fields.push_record(before_tag, span_len, ctx)?;
+            }
+        }
+        ::core::result::Result::Ok(cur)
+    }
+    fn to_owned_message(
+        &self,
+    ) -> ::core::result::Result<super::super::CacheHit, ::buffa::DecodeError> {
+        self.to_owned_from_source(None)
+    }
+    #[allow(clippy::useless_conversion, clippy::needless_update)]
+    fn to_owned_from_source(
+        &self,
+        __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+    ) -> ::core::result::Result<super::super::CacheHit, ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::alloc::string::ToString as _;
+        let _ = __buffa_src;
+        ::core::result::Result::Ok(super::super::CacheHit {
+            blob: match self.blob.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        super::super::Blob,
+                        ::buffa::Inline<super::super::Blob>,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
+            exact: self.exact,
+            scope: self.scope.to_string(),
+            __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
+            ..::core::default::Default::default()
+        })
+    }
+}
+impl<'a> ::buffa::ViewEncode<'a> for CacheHitView<'a> {
+    #[allow(clippy::needless_borrow, clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if self.blob.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.blob.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.exact {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
+        if !self.scope.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.scope) as u64;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u64;
+        ::buffa::saturate_size(size)
+    }
+    #[allow(clippy::needless_borrow)]
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if self.blob.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                1u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.blob.write_to(__cache, buf);
+        }
+        if self.exact {
+            ::buffa::types::put_bool_field(2u32, self.exact, buf);
+        }
+        if !self.scope.is_empty() {
+            ::buffa::types::put_string_field(3u32, &self.scope, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+}
+/// Serializes this view as protobuf JSON.
+///
+/// Implicit-presence fields with default values are omitted, `required`
+/// fields are always emitted, explicit-presence (`optional`) fields are
+/// emitted only when set, bytes fields are base64-encoded, and enum
+/// values are their proto name strings.
+///
+/// This impl uses `serialize_map(None)` because the number of emitted
+/// fields depends on default-omission rules; serializers that require
+/// known map lengths (e.g. `bincode`) will return a runtime error.
+/// Use the owned message type for those formats.
+impl<'__a> ::serde::Serialize for CacheHitView<'__a> {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        use ::serde::ser::SerializeMap as _;
+        let mut __map = __s.serialize_map(::core::option::Option::None)?;
+        {
+            if let ::core::option::Option::Some(__v) = self.blob.as_option() {
+                __map.serialize_entry("blob", __v)?;
+            }
+        }
+        if self.exact {
+            __map.serialize_entry("exact", &self.exact)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.scope) {
+            __map.serialize_entry("scope", self.scope)?;
+        }
+        __map.end()
+    }
+}
+impl<'a> ::buffa::MessageName for CacheHitView<'a> {
+    const PACKAGE: &'static str = "kiln.v1";
+    const NAME: &'static str = "CacheHit";
+    const FULL_NAME: &'static str = "kiln.v1.CacheHit";
+    const TYPE_URL: &'static str = "type.googleapis.com/kiln.v1.CacheHit";
+}
+::buffa::impl_default_view_instance!(CacheHitView);
+::buffa::impl_view_reborrow!(CacheHitView);
+/** Self-contained, `'static` owned view of a `CacheHit` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`CacheHitView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`CacheHitView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+#[derive(Clone, Debug)]
+pub struct CacheHitOwnedView(::buffa::OwnedView<CacheHitView<'static>>);
+impl CacheHitOwnedView {
+    /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+    ///
+    /// The view borrows directly from the buffer's data; the buffer is
+    /// retained inside the returned handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+    /// protobuf data.
+    pub fn decode(
+        bytes: ::buffa::bytes::Bytes,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(CacheHitOwnedView(::buffa::OwnedView::decode(bytes)?))
+    }
+    /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+    /// max message size).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+    /// exceeds the configured limits.
+    pub fn decode_with_options(
+        bytes: ::buffa::bytes::Bytes,
+        opts: &::buffa::DecodeOptions,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            CacheHitOwnedView(::buffa::OwnedView::decode_with_options(bytes, opts)?),
+        )
+    }
+    /// Build from an owned message via an encode → decode round-trip.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError::MessageTooLarge`] if the
+    /// message's encoded size exceeds the 2 GiB protobuf limit, or
+    /// another [`::buffa::DecodeError`] if the re-encoded bytes are
+    /// somehow invalid (should not happen for well-formed messages).
+    pub fn from_owned(
+        msg: &super::super::CacheHit,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            CacheHitOwnedView(::buffa::OwnedView::from_owned(msg)?),
+        )
+    }
+    /// Borrow the full [`CacheHitView`] with its lifetime tied to `&self`.
+    #[must_use]
+    pub fn view(&self) -> &CacheHitView<'_> {
+        self.0.reborrow()
+    }
+    /// Convert to the owned message type.
+    ///
+    /// Infallible: this type's constructors wire-decode their
+    /// buffer, and a view produced by wire decoding always
+    /// converts. Delegates to [`::buffa::OwnedView::to_owned_message`],
+    /// whose contract also governs handles converted from a raw
+    /// [`::buffa::OwnedView`].
+    #[must_use]
+    pub fn to_owned_message(&self) -> super::super::CacheHit {
+        self.0.to_owned_message()
+    }
+    /// The underlying bytes buffer.
+    #[must_use]
+    pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+        self.0.bytes()
+    }
+    /// Consume the handle, returning the underlying bytes buffer.
+    #[must_use]
+    pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+        self.0.into_bytes()
+    }
+    /// The stored entry, with a download URL.
+    ///
+    /// Field 1: `blob`
+    #[must_use]
+    pub fn blob(
+        &self,
+    ) -> &::buffa::MessageFieldView<super::super::__buffa::view::BlobView<'_>> {
+        &self.0.reborrow().blob
+    }
+    /// Whether it is for the key asked for, rather than its family.
+    ///
+    /// Field 2: `exact`
+    #[must_use]
+    pub fn exact(&self) -> bool {
+        self.0.reborrow().exact
+    }
+    /// The scope it was found in.
+    ///
+    /// Field 3: `scope`
+    #[must_use]
+    pub fn scope(&self) -> &'_ str {
+        self.0.reborrow().scope
+    }
+}
+impl ::core::convert::From<::buffa::OwnedView<CacheHitView<'static>>>
+for CacheHitOwnedView {
+    fn from(inner: ::buffa::OwnedView<CacheHitView<'static>>) -> Self {
+        CacheHitOwnedView(inner)
+    }
+}
+impl ::core::convert::From<CacheHitOwnedView>
+for ::buffa::OwnedView<CacheHitView<'static>> {
+    fn from(wrapper: CacheHitOwnedView) -> Self {
+        wrapper.0
+    }
+}
+impl ::core::convert::AsRef<::buffa::OwnedView<CacheHitView<'static>>>
+for CacheHitOwnedView {
+    fn as_ref(&self) -> &::buffa::OwnedView<CacheHitView<'static>> {
+        &self.0
+    }
+}
+impl ::buffa::HasMessageView for super::super::CacheHit {
+    type View<'a> = CacheHitView<'a>;
+    type ViewHandle = CacheHitOwnedView;
+}
+impl ::serde::Serialize for CacheHitOwnedView {
     fn serialize<__S: ::serde::Serializer>(
         &self,
         __s: __S,

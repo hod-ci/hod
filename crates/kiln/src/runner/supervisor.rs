@@ -530,7 +530,7 @@ async fn supervise(args: RunnerArgs, server: String, token: Option<String>) -> R
             Ok(r) => {
                 backoff = Duration::from_secs(1);
                 let r = r.into_owned();
-                let ttl = Duration::from_millis(u64::from(r.lease_ttl_ms));
+                let ttl = Duration::from_millis(r.lease_ttl_ms);
                 for id in &listed {
                     if let Some(j) = jobs.get_mut(id) {
                         j.deadline = lease_deadline(sent, ttl, j.grace);
@@ -582,7 +582,7 @@ async fn supervise(args: RunnerArgs, server: String, token: Option<String>) -> R
                 // come back for the heartbeat. A job ending cuts either wait
                 // short.
                 if free == 0 || stops > 0 {
-                    wait = Some(Duration::from_millis(u64::from(r.next_sync_ms.max(100))));
+                    wait = Some(Duration::from_millis(r.next_sync_ms.max(100)));
                 } else if cancelling {
                     wait = Some(Duration::from_secs(1));
                 }

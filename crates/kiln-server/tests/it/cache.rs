@@ -155,7 +155,7 @@ async fn lookup(
     r: &Runner,
     a: &ir::JobAssignment,
     key: &str,
-) -> Result<ir::LookupCacheResponse, connectrpc::ConnectError> {
+) -> Result<Option<ir::CacheHit>, connectrpc::ConnectError> {
     lookup_kind(r, a, key, ir::CacheKind::CACHE_KIND_STEP, "").await
 }
 
@@ -165,7 +165,7 @@ async fn lookup_kind(
     key: &str,
     kind: ir::CacheKind,
     family: &str,
-) -> Result<ir::LookupCacheResponse, connectrpc::ConnectError> {
+) -> Result<Option<ir::CacheHit>, connectrpc::ConnectError> {
     r.job(a)
         .lookup_cache(ir::LookupCacheRequest {
             job_id: a.job_id.clone(),
@@ -175,7 +175,7 @@ async fn lookup_kind(
             ..Default::default()
         })
         .await
-        .map(|r| r.into_owned())
+        .map(|r| r.into_owned().hit.into_option())
 }
 
 fn scopes(a: &ir::JobAssignment) -> (String, Vec<String>) {
@@ -192,17 +192,17 @@ async fn an_entry_a_run_stores_is_restored_by_the_next() {
     f.on_main().await;
     let a = r.take().await;
     assert_eq!(scopes(&a), (MAIN.into(), vec![MAIN.into()]));
-    assert!(lookup(&r, &a, &key(1)).await.unwrap().entry.is_unset());
+    assert!(lookup(&r, &a, &key(1)).await.unwrap().is_none());
     let blob = f.upload(&r, &a, "outputs").await;
     assert!(commit(&r, &a, &key(1), &blob).await.unwrap());
     r.complete(&a, "success").await.unwrap();
 
     f.on_main().await;
     let b = r.take().await;
-    let hit = lookup(&r, &b, &key(1)).await.unwrap();
+    let hit = lookup(&r, &b, &key(1)).await.unwrap().unwrap();
     assert!(hit.exact);
     assert_eq!(hit.scope, MAIN);
-    let entry = hit.entry.as_option().unwrap();
+    let entry = hit.blob.as_option().unwrap();
     assert_eq!(
         (entry.key.as_str(), entry.sha256.as_str()),
         (blob.key.as_str(), blob.sha256.as_str())
@@ -220,17 +220,17 @@ async fn an_entry_a_run_stores_is_restored_by_the_next() {
     );
     let near = lookup_kind(&r, &b, &key(3), kind, &family(1))
         .await
+        .unwrap()
         .unwrap();
     assert!(!near.exact);
-    assert_eq!(near.entry.as_option().unwrap().key, dep.key);
+    assert_eq!(near.blob.as_option().unwrap().key, dep.key);
     assert!(
         lookup_kind(&r, &b, &key(3), kind, &family(2))
             .await
             .unwrap()
-            .entry
-            .is_unset()
+            .is_none()
     );
-    assert!(lookup(&r, &b, &key(2)).await.unwrap().entry.is_unset());
+    assert!(lookup(&r, &b, &key(2)).await.unwrap().is_none());
 }
 
 #[tokio::test]
@@ -251,8 +251,8 @@ async fn two_runners_racing_on_one_key_store_one_entry() {
     // The loser's blob is gone; the winner's is what both read.
     assert!(f.exists(&blob_a.key).await);
     assert!(!f.exists(&blob_b.key).await);
-    let hit = lookup(&r2, &b, &key(1)).await.unwrap();
-    assert_eq!(hit.entry.as_option().unwrap().key, blob_a.key);
+    let hit = lookup(&r2, &b, &key(1)).await.unwrap().unwrap();
+    assert_eq!(hit.blob.as_option().unwrap().key, blob_a.key);
 }
 
 #[tokio::test]
@@ -287,7 +287,7 @@ async fn a_fork_pull_request_never_writes_the_default_branchs_scope() {
         )
     );
     // It reads the default branch's entries...
-    let hit = lookup(&r, &a, &key(1)).await.unwrap();
+    let hit = lookup(&r, &a, &key(1)).await.unwrap().unwrap();
     assert_eq!(hit.scope, MAIN);
     // ...but what it stores, even for a key the default branch will look
     // up, stays in its own scope.
@@ -301,9 +301,9 @@ async fn a_fork_pull_request_never_writes_the_default_branchs_scope() {
 
     f.on_main().await;
     let b = r.take().await;
-    assert!(lookup(&r, &b, &key(2)).await.unwrap().entry.is_unset());
-    let hit = lookup(&r, &b, &key(1)).await.unwrap();
-    assert_eq!(hit.entry.as_option().unwrap().key, shared.key);
+    assert!(lookup(&r, &b, &key(2)).await.unwrap().is_none());
+    let hit = lookup(&r, &b, &key(1)).await.unwrap().unwrap();
+    assert_eq!(hit.blob.as_option().unwrap().key, shared.key);
 }
 
 #[tokio::test]
@@ -458,6 +458,6 @@ async fn garbage_collection_removes_unused_entries_and_orphaned_blobs() {
     assert!(f.exists(&kept.key).await);
     assert!(!f.exists(&old.key).await);
     assert!(!f.exists(&orphan.key).await);
-    assert!(lookup(&r, &a, &key(2)).await.unwrap().entry.is_unset());
-    assert!(lookup(&r, &a, &key(1)).await.unwrap().entry.is_set());
+    assert!(lookup(&r, &a, &key(2)).await.unwrap().is_none());
+    assert!(lookup(&r, &a, &key(1)).await.unwrap().is_some());
 }

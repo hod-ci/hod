@@ -53,7 +53,7 @@ pub(crate) enum Control {
 /// How long a job gets to stop after SIGTERM before SIGKILL: the server's
 /// cancel grace, at least 1 s.
 pub(crate) fn grace(a: &ir::JobAssignment) -> Duration {
-    Duration::from_millis(u64::from(a.cancel_grace_ms.max(1000)))
+    Duration::from_millis(a.cancel_grace_ms.max(1000))
 }
 
 /// Runs one assigned job to its end. Never fails: problems end the job as
@@ -148,7 +148,7 @@ impl Task {
                 time_ms: now_ms(),
                 event: Some(
                     ir::LogChunk {
-                        setup: true,
+                        stream: Some(ir::__buffa::oneof::log_chunk::Stream::Setup(true)),
                         data: msg.into_bytes(),
                         ..Default::default()
                     }
@@ -543,8 +543,11 @@ impl StorageCtx {
             .await
             .map_err(|e| format!("looking the cache up: {e}"))?
             .into_owned();
-        let Some(entry) = hit.entry.as_option() else {
+        let Some(hit) = hit.hit.as_option() else {
             return Ok(None);
+        };
+        let Some(entry) = hit.blob.as_option() else {
+            return Err("a cache hit without a blob".into());
         };
         let file = self.dir.join(format!("cache-{id}.tar.gz"));
         let dir = self.dir.join("cache").join(id.to_string());

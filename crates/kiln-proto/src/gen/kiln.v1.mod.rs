@@ -94,6 +94,7 @@ pub mod __buffa {
         reg.register_json_any(super::__COMPLETE_JOB_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__LOOKUP_CACHE_REQUEST_JSON_ANY);
         reg.register_json_any(super::__LOOKUP_CACHE_RESPONSE_JSON_ANY);
+        reg.register_json_any(super::__CACHE_HIT_JSON_ANY);
         reg.register_json_any(super::__COMMIT_CACHE_REQUEST_JSON_ANY);
         reg.register_json_any(super::__COMMIT_CACHE_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__PREPARE_UPLOAD_REQUEST_JSON_ANY);
@@ -324,6 +325,10 @@ pub use self::__buffa::view::LookupCacheRequestOwnedView;
 pub use self::__buffa::view::LookupCacheResponseView;
 #[doc(inline)]
 pub use self::__buffa::view::LookupCacheResponseOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::CacheHitView;
+#[doc(inline)]
+pub use self::__buffa::view::CacheHitOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::CommitCacheRequestView;
 #[doc(inline)]

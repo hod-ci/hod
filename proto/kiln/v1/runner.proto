@@ -134,11 +134,11 @@ message SyncResponse {
   repeated RunnerAction actions = 1;
   // Milliseconds until the next Sync. The runner syncs sooner when a slot
   // frees up.
-  uint32 next_sync_ms = 2;
+  uint64 next_sync_ms = 2;
   // Milliseconds the leases of the jobs listed in the request are renewed
   // for, counted by the runner from when it sent the request. A runner that
   // can't sync again before then cancels those jobs itself.
-  uint32 lease_ttl_ms = 3;
+  uint64 lease_ttl_ms = 3;
 }
 
 // RunnerAction is one thing the server asks the runner to do.
@@ -196,7 +196,7 @@ message JobAssignment {
   // the clone and the job's own RPCs.
   string job_token = 11 [debug_redact = true];
   // Milliseconds between SIGTERM and SIGKILL when the job is cancelled.
-  uint32 cancel_grace_ms = 12;
+  uint64 cancel_grace_ms = 12;
   // ID of the run the job belongs to (`KILN_RUN_ID`).
   string run_id = 13;
   // The run's attempt, from 1 (`KILN_RUN_ATTEMPT`). Rerunning a run's failed
@@ -261,7 +261,8 @@ message Blob {
   int64 size = 2;
   // SHA-256 of the content, hex.
   string sha256 = 3;
-  // Presigned download URL, when the receiver should fetch it.
+  // Presigned download URL: set only in what the server sends, when the
+  // receiver should fetch it.
   string url = 4 [debug_redact = true];
 }
 
@@ -324,8 +325,8 @@ message StepFinished {
   uint32 step = 1;
   // How it ended.
   StepOutcome outcome = 2;
-  // Exit code, when the step ran.
-  int32 exit_code = 3;
+  // Exit code; unset when the step didn't run.
+  optional int32 exit_code = 3;
   // How long it took, in milliseconds.
   uint64 duration_ms = 4;
   // Why it was skipped or couldn't run. Empty otherwise.
@@ -357,17 +358,19 @@ enum StepOutcome {
 // step's output in order. Each service has a log of its own, written while
 // the steps run.
 message LogChunk {
-  // Step index in the job whose output this is. Ignored when `setup` is
-  // true or `service` is set.
-  uint32 step = 1;
   // Byte offset of `data` in its log: the job's, or the service's.
-  uint64 offset = 2;
+  uint64 offset = 1;
   // Raw bytes, ANSI codes kept, secrets already masked.
-  bytes data = 3;
-  // True for the job's setup log (image pulls, checkout).
-  bool setup = 4;
-  // The service whose output this is; empty for the job's log.
-  string service = 5;
+  bytes data = 2;
+  // Whose output it is.
+  oneof stream {
+    // A step's, by its index in the job.
+    uint32 step = 3;
+    // The job's setup: image pulls, checkout. Always true.
+    bool setup = 4;
+    // A service's, by its name.
+    string service = 5;
+  }
 }
 
 // PushJobEventsResponse acknowledges a batch.
@@ -377,7 +380,7 @@ message PushJobEventsResponse {
   // True if the job is cancelled: stop it and complete it as cancelled.
   bool cancel = 2;
   // Milliseconds between batches the server wants; 0 keeps the current.
-  uint32 flush_interval_ms = 3;
+  uint64 flush_interval_ms = 3;
 }
 
 // CompleteJobRequest reports how a job ended.
@@ -455,9 +458,15 @@ message LookupCacheRequest {
 
 // LookupCacheResponse answers a cache lookup.
 message LookupCacheResponse {
-  // The stored entry with a download URL. Unset on a miss.
-  Blob entry = 1;
-  // Whether the entry is for the key asked for, rather than its family.
+  // The entry found; unset on a miss.
+  CacheHit hit = 1;
+}
+
+// CacheHit is a cache entry found by LookupCache.
+message CacheHit {
+  // The stored entry, with a download URL.
+  Blob blob = 1;
+  // Whether it is for the key asked for, rather than its family.
   bool exact = 2;
   // The scope it was found in.
   string scope = 3;

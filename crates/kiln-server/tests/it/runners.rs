@@ -227,7 +227,7 @@ fn log(seq: u64, step: u32, offset: u64, data: &str) -> ir::JobEvent {
     event(
         seq,
         ir::LogChunk {
-            step,
+            stream: Some(ir::__buffa::oneof::log_chunk::Stream::Step(step)),
             offset,
             data: data.as_bytes().to_vec(),
             ..Default::default()

@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use ir::__buffa::oneof::log_chunk;
 use kiln_engine::{
     JobRequest, Options, ReasonCode, Reporter, RunEvent, Source, StepOutcome, Storage,
 };
@@ -151,7 +152,7 @@ fn run_job(
     opts.max_job_timeout =
         (a.max_job_timeout_ms > 0).then(|| std::time::Duration::from_millis(a.max_job_timeout_ms));
     if a.cancel_grace_ms > 0 {
-        opts.stop_grace = std::time::Duration::from_millis(a.cancel_grace_ms.into());
+        opts.stop_grace = std::time::Duration::from_millis(a.cancel_grace_ms);
     }
     // The server says which cache scopes the job may use; none (a tag run)
     // means every step runs and nothing is stored.
@@ -302,8 +303,10 @@ impl Events {
         let data = format!("{line}\n").into_bytes();
         self.emit(|state| {
             let chunk = ir::LogChunk {
-                step: step.unwrap_or_default(),
-                setup: step.is_none(),
+                stream: Some(match step {
+                    Some(step) => log_chunk::Stream::Step(step),
+                    None => log_chunk::Stream::Setup(true),
+                }),
                 offset: state.offset,
                 data: data.clone(),
                 ..Default::default()
@@ -321,7 +324,7 @@ impl Events {
                 .entry(service.to_string())
                 .or_default();
             let chunk = ir::LogChunk {
-                service: service.to_string(),
+                stream: Some(log_chunk::Stream::Service(service.to_string())),
                 offset: *offset,
                 data: data.clone(),
                 ..Default::default()
@@ -395,13 +398,15 @@ impl Reporter for Events {
             } => {
                 use ir::StepOutcome as O;
                 let (outcome, exit_code, reason) = match outcome {
-                    StepOutcome::Success => (O::STEP_OUTCOME_SUCCESS, 0, String::new()),
-                    StepOutcome::Cached => (O::STEP_OUTCOME_CACHED, 0, String::new()),
-                    StepOutcome::Failure(code) => (O::STEP_OUTCOME_FAILURE, code, String::new()),
-                    StepOutcome::Error(e) => (O::STEP_OUTCOME_FAILURE, 0, e),
-                    StepOutcome::Skipped(r) => (O::STEP_OUTCOME_SKIPPED, 0, r),
-                    StepOutcome::Cancelled => (O::STEP_OUTCOME_CANCELLED, 0, String::new()),
-                    StepOutcome::TimedOut => (O::STEP_OUTCOME_TIMED_OUT, 0, String::new()),
+                    StepOutcome::Success => (O::STEP_OUTCOME_SUCCESS, Some(0), String::new()),
+                    StepOutcome::Cached => (O::STEP_OUTCOME_CACHED, None, String::new()),
+                    StepOutcome::Failure(code) => {
+                        (O::STEP_OUTCOME_FAILURE, Some(code), String::new())
+                    }
+                    StepOutcome::Error(e) => (O::STEP_OUTCOME_FAILURE, None, e),
+                    StepOutcome::Skipped(r) => (O::STEP_OUTCOME_SKIPPED, None, r),
+                    StepOutcome::Cancelled => (O::STEP_OUTCOME_CANCELLED, None, String::new()),
+                    StepOutcome::TimedOut => (O::STEP_OUTCOME_TIMED_OUT, None, String::new()),
                 };
                 self.emit(|_| {
                     ir::StepFinished {

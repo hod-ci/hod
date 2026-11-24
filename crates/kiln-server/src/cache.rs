@@ -197,15 +197,18 @@ pub(crate) async fn lookup(
         .await
         .map_err(internal)?;
     Ok(ir::LookupCacheResponse {
-        entry: buffa::MessageField::some(ir::Blob {
-            key: e.blob_key,
-            size: e.size,
-            sha256: e.sha256,
-            url,
+        hit: buffa::MessageField::some(ir::CacheHit {
+            blob: buffa::MessageField::some(ir::Blob {
+                key: e.blob_key,
+                size: e.size,
+                sha256: e.sha256,
+                url,
+                ..Default::default()
+            }),
+            exact,
+            scope: e.scope,
             ..Default::default()
         }),
-        exact,
-        scope: e.scope,
         ..Default::default()
     })
 }
