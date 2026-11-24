@@ -482,7 +482,9 @@ impl Store {
             job,
             attempt,
             name,
-            offset as i64
+            // An offset past i64 would wrap to a negative one and read
+            // everything.
+            offset.min(i64::MAX as u64) as i64
         )
         .fetch_all(&self.pool)
         .await?;
@@ -531,7 +533,9 @@ impl Store {
             org.0,
             job,
             attempt,
-            offset as i64
+            // An offset past i64 would wrap to a negative one and read
+            // everything.
+            offset.min(i64::MAX as u64) as i64
         )
         .fetch_all(&self.pool)
         .await?;

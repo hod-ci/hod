@@ -2142,9 +2142,8 @@ fn edit_distance(a: &str, b: &str) -> usize {
     d[a.len()][b.len()]
 }
 
-/// The first line of `s`, shortened to `max` characters.
 /// A service name: a DNS label, so it can be the service's hostname.
-fn is_service_name(name: &str) -> bool {
+pub fn is_service_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 63
         && !name.starts_with('-')
@@ -2154,6 +2153,7 @@ fn is_service_name(name: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
+/// The first line of `s`, shortened to `max` characters.
 fn first_line(s: &str, max: usize) -> String {
     let s = s.trim();
     let mut line = match s.split_once('\n') {

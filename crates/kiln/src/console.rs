@@ -25,8 +25,15 @@ pub(crate) struct Console {
     tails: Mutex<HashMap<String, Vec<ServiceTail>>>,
 }
 
-/// A service's name and its last lines.
-type ServiceTail = (String, VecDeque<String>);
+/// A service's last lines.
+#[derive(Default)]
+struct ServiceTail {
+    name: String,
+    /// It got ready. A service that didn't fails its job's setup, and its
+    /// last lines are in the setup log already.
+    ready: bool,
+    lines: VecDeque<String>,
+}
 
 impl Console {
     pub(crate) fn new(jobs: &[String]) -> Console {
@@ -51,22 +58,31 @@ impl Console {
         self
     }
 
-    /// Keeps a service's line for [`Console::print_tails`].
-    fn keep(&self, job: &str, service: &str, line: &str) {
+    /// The kept tail of a job's service, made if new.
+    fn with_tail(&self, job: &str, service: &str, f: impl FnOnce(&mut ServiceTail)) {
         let mut tails = self.tails.lock().unwrap_or_else(|e| e.into_inner());
         let services = tails.entry(job.to_string()).or_default();
-        let i = match services.iter().position(|(s, _)| s == service) {
+        let i = match services.iter().position(|t| t.name == service) {
             Some(i) => i,
             None => {
-                services.push((service.to_string(), VecDeque::new()));
+                services.push(ServiceTail {
+                    name: service.to_string(),
+                    ..Default::default()
+                });
                 services.len() - 1
             }
         };
-        let lines = &mut services[i].1;
-        if lines.len() == SERVICE_TAIL {
-            lines.pop_front();
-        }
-        lines.push_back(line.to_string());
+        f(&mut services[i]);
+    }
+
+    /// Keeps a service's line for [`Console::print_tails`].
+    fn keep(&self, job: &str, service: &str, line: &str) {
+        self.with_tail(job, service, |t| {
+            if t.lines.len() == SERVICE_TAIL {
+                t.lines.pop_front();
+            }
+            t.lines.push_back(line.to_string());
+        });
     }
 
     /// Prints the last lines of a failed job's services, unless they were
@@ -81,7 +97,15 @@ impl Console {
         if !failed || self.service_logs {
             return;
         }
-        for (service, lines) in services {
+        for ServiceTail {
+            name: service,
+            ready,
+            lines,
+        } in services
+        {
+            if !ready {
+                continue;
+            }
             self.line(
                 job,
                 "◦",
@@ -206,7 +230,10 @@ impl Reporter for Console {
             }
             // The setup log says when they're ready, and the step's log
             // when one stops.
-            RunEvent::ServiceReady { .. } | RunEvent::ServiceExited { .. } => {}
+            RunEvent::ServiceReady { job, service, .. } => {
+                self.with_tail(&job, &service, |t| t.ready = true)
+            }
+            RunEvent::ServiceExited { .. } => {}
             RunEvent::StepFinished {
                 job,
                 name,

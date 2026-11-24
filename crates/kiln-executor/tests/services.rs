@@ -229,3 +229,29 @@ fn services_share_the_namespace_of_a_jobs_docker_daemon() {
     let (exit, out) = run(&mut env, &script);
     assert_eq!(exit, Exit::code(0), "{out:?}");
 }
+
+#[test]
+fn a_hanging_ready_script_is_cut_off_at_the_ready_timeout() {
+    if !Docker::available_for_tests() {
+        return;
+    }
+    let mut svc = service("hang", IMAGE);
+    svc.command = vec!["sleep".into(), "300".into()];
+    svc.ready = Some("sleep 300".into());
+    svc.ready_timeout = Duration::from_secs(2);
+    let (job, _) = spec("hang", vec![svc]);
+    let start = std::time::Instant::now();
+    let err = Docker::new()
+        .start(&job, &mut |_| {})
+        .err()
+        .expect("the start fails");
+    assert_eq!(
+        err.0,
+        "service hang wasn't ready after 2s (its ready script)"
+    );
+    assert!(
+        start.elapsed() < Duration::from_secs(30),
+        "{:?}",
+        start.elapsed()
+    );
+}

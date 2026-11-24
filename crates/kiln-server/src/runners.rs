@@ -830,6 +830,24 @@ impl RunnerService for Runners {
         let name = |idx: u32| steps.get(idx as usize).map_or("", String::as_str);
         let mut events = Vec::with_capacity(req.events.len());
         for e in &req.events {
+            // A service's name becomes part of its log's blob key: one that
+            // can't be would stop the attempt's logs from being archived.
+            let service = match &e.event {
+                Some(job_event::Event::Log(c)) => {
+                    Some(c.service.as_str()).filter(|s| !s.is_empty())
+                }
+                Some(job_event::Event::ServiceReady(r)) => Some(r.service.as_str()),
+                Some(job_event::Event::ServiceExited(x)) => Some(x.service.as_str()),
+                _ => None,
+            };
+            // Dropped, not refused: a refused batch would be sent again
+            // forever, and the job's log would stop with it.
+            if let Some(s) = service
+                && !kiln_pipeline::is_service_name(s)
+            {
+                tracing::warn!(%job, service = s, "dropped an event of a service with an invalid name");
+                continue;
+            }
             let event = match &e.event {
                 Some(job_event::Event::Log(c)) if !c.service.is_empty() => Event::ServiceLog {
                     service: &c.service,

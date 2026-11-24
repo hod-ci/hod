@@ -507,9 +507,12 @@ struct Follow {
 }
 
 /// Whether a log exists: false when the server says 404 (a job without
-/// that service).
+/// that service). Asks from past any log's end, so no log is downloaded.
 fn exists(api: &Api, path: &str) -> Result<bool> {
-    let resp = api.get(path).send().map_err(|e| e.to_string())?;
+    let resp = api
+        .get(&format!("{path}?offset={}", i64::MAX))
+        .send()
+        .map_err(|e| e.to_string())?;
     if resp.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(false);
     }

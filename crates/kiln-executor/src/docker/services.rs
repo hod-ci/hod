@@ -47,6 +47,28 @@ pub(super) fn add_hosts(job: &JobSpec) -> Vec<String> {
         .collect()
 }
 
+/// Whether the docker CLI reads the environment variable `name` itself, so
+/// it can't carry a service's value through the CLI's environment.
+fn affects_cli(name: &str) -> bool {
+    const NAMES: &[&str] = &[
+        "PATH",
+        "HOME",
+        "TMPDIR",
+        "XDG_CONFIG_HOME",
+        "XDG_RUNTIME_DIR",
+        "LD_PRELOAD",
+        "LD_LIBRARY_PATH",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "NO_PROXY",
+        "ALL_PROXY",
+    ];
+    let upper = name.to_ascii_uppercase();
+    upper.starts_with("DOCKER_") || NAMES.contains(&upper.as_str())
+}
+
 /// A job's started services.
 #[derive(Debug, Default)]
 pub(super) struct Services {
@@ -117,9 +139,15 @@ impl Docker {
             cmd.args(["--label", &format!("{JOB_NAME_LABEL}={}", job.name)]);
             cmd.args(["--network", &format!("container:{owner}")]);
             // `--env NAME` takes the value from the CLI's environment, so
-            // values (secrets, later) stay off the command line.
+            // values (secrets, later) stay off the command line. Not for
+            // variables the CLI itself reads (PATH, DOCKER_HOST, proxies):
+            // setting those would change where and how it runs.
             for (k, v) in &s.env {
-                cmd.arg("--env").arg(k).env(k, v);
+                if affects_cli(k) {
+                    cmd.arg("--env").arg(format!("{k}={v}"));
+                } else {
+                    cmd.arg("--env").arg(k).env(k, v);
+                }
             }
             if let Some((first, _)) = s.entrypoint.split_first() {
                 cmd.args(["--entrypoint", first]);
@@ -198,10 +226,22 @@ impl Docker {
                         s.name
                     )));
                 }
+                if self
+                    .output(&["inspect", "--format", "{{.Id}}", &name])
+                    .is_err()
+                {
+                    // Removed, such as by a cancel: it never gets ready.
+                    return Err(Error(format!(
+                        "service {} was removed before it was ready",
+                        s.name
+                    )));
+                }
                 let ready = match &check {
-                    Check::Script(script) => {
-                        self.output(&["exec", &name, "sh", "-c", script]).is_ok()
-                    }
+                    Check::Script(script) => self.ready_script(
+                        &name,
+                        script,
+                        s.ready_timeout.saturating_sub(start.elapsed()),
+                    ),
                     Check::Health => {
                         let status = self
                             .output(&["inspect", "--format", "{{.State.Health.Status}}", &name])
@@ -243,6 +283,32 @@ impl Docker {
             }
         }
         Ok(())
+    }
+
+    /// Runs a service's ready script once; false if it fails or is still
+    /// running after `limit`, so a hanging script can't outlast the
+    /// service's ready timeout.
+    fn ready_script(&self, container: &str, script: &str, limit: Duration) -> bool {
+        let child = self
+            .cli()
+            .args(["exec", container, "sh", "-c", script])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+        let Ok(mut child) = child else { return false };
+        let deadline = Instant::now() + limit;
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => return status.success(),
+                Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(50)),
+                _ => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return false;
+                }
+            }
+        }
     }
 
     fn check_for<'a>(&self, s: &'a ServiceSpec, name: &str) -> Check<'a> {

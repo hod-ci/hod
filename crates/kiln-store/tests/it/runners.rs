@@ -885,6 +885,15 @@ async fn services_and_their_logs_are_stored_per_service() {
         b"ready\nmore\n"
     );
     assert_eq!(store.read_log(org, job, 1, 0).await.unwrap(), b"job\n");
+    // An offset past i64 doesn't wrap around to the start.
+    assert_eq!(
+        store
+            .read_service_log(org, job, 1, "redis", u64::MAX)
+            .await
+            .unwrap(),
+        b""
+    );
+    assert_eq!(store.read_log(org, job, 1, u64::MAX).await.unwrap(), b"");
     let services = store.job_services(org, job, 1).await.unwrap();
     let summary: Vec<(&str, &str, &str, Option<i32>)> = services
         .iter()
