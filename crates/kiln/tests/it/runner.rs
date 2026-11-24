@@ -764,14 +764,16 @@ async fn logged(log: &std::path::Path, line: &str, limit: Duration) -> time::Off
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_runner_cut_off_stops_its_job_before_it_runs_elsewhere() {
-    // Longer than the fence takes (two thirds of the 10 s lease).
+    // Longer than the fence takes (two thirds of the 10 s lease, so about
+    // 7 s after the cut), with room for a loaded machine. Both attempts run
+    // it, so it is most of this test's time.
     const LONG: &str = r#"version: 0
 on: [push]
 jobs:
   slow:
     image: alpine:3.22
     steps:
-      - run: echo started && sleep 30 && echo finished
+      - run: echo started && sleep 15 && echo finished
 "#;
     let Some((s, repo)) = setup("e2e-cut", LONG).await else {
         return;
