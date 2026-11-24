@@ -2,8 +2,37 @@
 
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::Mutex;
 
-use crate::{Error, Executor, JobEnv, JobSpec, StepSpec, WRAPPER, join_dir, stream};
+use crate::{Error, Executor, Exit, JobEnv, JobSpec, StepSpec, Stop, WRAPPER, join_dir, stream};
+
+/// The process groups of running host steps, with their job's name. Each
+/// step runs in a group of its own, so it can be stopped with everything
+/// it started; a terminal's Ctrl-C then doesn't reach it, so
+/// [`Host::interrupt_all`] passes cancels on.
+static GROUPS: Mutex<Vec<(String, u32)>> = Mutex::new(Vec::new());
+
+/// Sends `pgid`'s whole process group SIGTERM, or SIGKILL with `kill`.
+fn signal_group(pgid: u32, kill: bool) {
+    #[cfg(unix)]
+    {
+        let sig = if kill { libc::SIGKILL } else { libc::SIGTERM };
+        // SAFETY: kill(2) on a process group this process started.
+        unsafe { libc::kill(-(pgid as i32), sig) };
+    }
+    #[cfg(not(unix))]
+    let _ = (pgid, kill);
+}
+
+/// Unregisters a step's group when dropped.
+struct Registered(u32);
+
+impl Drop for Registered {
+    fn drop(&mut self) {
+        let mut groups = GROUPS.lock().unwrap_or_else(|e| e.into_inner());
+        groups.retain(|(_, g)| *g != self.0);
+    }
+}
 
 /// Runs steps on this machine, in the job's workspace, with the user's own
 /// environment plus the step's. There is no isolation beyond the separate
@@ -15,6 +44,20 @@ impl Host {
     /// The host executor.
     pub fn new() -> Self {
         Host
+    }
+
+    /// Passes a cancel on to every running host step: SIGTERM, or SIGKILL
+    /// with `kill` (a second Ctrl-C). For the CLI's signal handler.
+    pub fn interrupt_all(kill: bool) {
+        let groups: Vec<u32> = GROUPS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .map(|(_, g)| *g)
+            .collect();
+        for g in groups {
+            signal_group(g, kill);
+        }
     }
 
     /// This machine's OS label, as used in `runs-on`: `linux`, `macos` or `windows`.
@@ -46,13 +89,29 @@ impl Executor for Host {
             return Err(Error("docker: true needs a container job".into()));
         }
         Ok(Box::new(HostEnv {
+            name: job.name.clone(),
             workspace: job.workspace.clone(),
             identity: format!("host:{}/{}", Host::os_label(), Host::arch_label()),
         }))
     }
+
+    /// Stops the job's running step (SIGTERM to its process group).
+    fn interrupt(&self, name: &str) {
+        let groups: Vec<u32> = GROUPS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|(n, _)| n == name)
+            .map(|(_, g)| *g)
+            .collect();
+        for g in groups {
+            signal_group(g, false);
+        }
+    }
 }
 
 struct HostEnv {
+    name: String,
     workspace: PathBuf,
     identity: String,
 }
@@ -62,7 +121,7 @@ impl JobEnv for HostEnv {
         &self.identity
     }
 
-    fn run(&mut self, step: &StepSpec, log: &mut dyn FnMut(&str)) -> Result<i32, Error> {
+    fn run(&mut self, step: &StepSpec, log: &mut dyn FnMut(&str)) -> Result<Exit, Error> {
         let dir = join_dir(&self.workspace, &step.dir)?;
         if !dir.is_dir() {
             return Err(Error(format!(
@@ -75,7 +134,25 @@ impl JobEnv for HostEnv {
             .current_dir(dir)
             .envs(step.env.iter().cloned())
             .envs(step.secret_env.iter().cloned());
-        stream(cmd, log)
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            cmd.process_group(0);
+        }
+        let stop = Stop {
+            timeout: step.timeout,
+            grace: step.grace,
+            signal: &|pid, kill| signal_group(pid, kill),
+        };
+        let name = self.name.clone();
+        let register = move |pid: u32| -> Box<dyn std::any::Any> {
+            GROUPS
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push((name.clone(), pid));
+            Box::new(Registered(pid))
+        };
+        stream(cmd, log, &stop, &register)
     }
 
     fn finish(&mut self) {}
@@ -102,12 +179,82 @@ mod tests {
             script: "pwd; echo \"$GREETING\"\nfalse\necho unreachable".into(),
             dir: "sub".into(),
             env: vec![("GREETING".into(), "hi".into())],
-            secret_env: vec![],
+            ..Default::default()
         };
-        let code = env.run(&step, &mut |l| lines.push(l.to_string())).unwrap();
-        assert_eq!(code, 1, "errexit stops at false: {lines:?}");
+        let exit = env.run(&step, &mut |l| lines.push(l.to_string())).unwrap();
+        assert_eq!(exit, Exit::code(1), "errexit stops at false: {lines:?}");
         assert!(lines[0].ends_with("/sub"), "{lines:?}");
         assert_eq!(lines[1..], ["hi"]);
+        std::fs::remove_dir_all(ws).unwrap();
+    }
+}
+
+#[cfg(all(test, unix))]
+mod stop_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    fn env(name: &str) -> (Box<dyn JobEnv>, PathBuf) {
+        let ws = std::env::temp_dir().join(format!("kiln-host-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&ws).unwrap();
+        let job = JobSpec {
+            name: name.into(),
+            image: String::new(),
+            workspace: ws.clone(),
+            git_dir: None,
+            docker: false,
+        };
+        (Host.start(&job, &mut |_| {}).unwrap(), ws)
+    }
+
+    #[test]
+    fn a_timeout_stops_the_step_and_what_it_started() {
+        let (mut env, ws) = env("timeout");
+        let step = StepSpec {
+            // The child would outlive the shell if only the shell were
+            // signalled.
+            script: "sleep 30 & echo $! > child; wait".into(),
+            timeout: Some(Duration::from_millis(500)),
+            grace: Duration::from_secs(1),
+            ..Default::default()
+        };
+        let t = Instant::now();
+        let exit = env.run(&step, &mut |_| {}).unwrap();
+        assert!(exit.timed_out, "{exit:?}");
+        assert!(t.elapsed() < Duration::from_secs(10), "{:?}", t.elapsed());
+        let child: i32 = std::fs::read_to_string(ws.join("child"))
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        // SAFETY: signal 0 only checks that the process exists.
+        assert_ne!(
+            unsafe { libc::kill(child, 0) },
+            0,
+            "the step's child was stopped too"
+        );
+        std::fs::remove_dir_all(ws).unwrap();
+    }
+
+    #[test]
+    fn interrupting_a_job_stops_its_running_step() {
+        let (mut env, ws) = env("interrupt");
+        let stopper = std::thread::spawn(|| {
+            std::thread::sleep(Duration::from_millis(300));
+            Host.interrupt("interrupt");
+        });
+        let step = StepSpec {
+            script: "sleep 30".into(),
+            ..Default::default()
+        };
+        let t = Instant::now();
+        let exit = env.run(&step, &mut |_| {}).unwrap();
+        stopper.join().unwrap();
+        assert_eq!(exit.code, 128 + libc::SIGTERM);
+        assert!(!exit.timed_out);
+        assert!(t.elapsed() < Duration::from_secs(10), "{:?}", t.elapsed());
+        assert!(GROUPS.lock().unwrap().iter().all(|(n, _)| n != "interrupt"));
         std::fs::remove_dir_all(ws).unwrap();
     }
 }

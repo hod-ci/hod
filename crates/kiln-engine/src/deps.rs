@@ -245,11 +245,12 @@ fn expand(
         script,
         dir: String::new(),
         env: env.to_vec(),
-        secret_env: Vec::new(),
+        ..Default::default()
     };
     let code = job_env
         .run(&spec, &mut |l| lines.push(l.to_string()))
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| e.to_string())?
+        .code;
     if code != 0 || lines.len() != paths.len() + 1 {
         return Err(format!(
             "expanding the paths failed (exit code {code}): {}",

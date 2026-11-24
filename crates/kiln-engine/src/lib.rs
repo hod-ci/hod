@@ -1434,6 +1434,7 @@ fn run_step(
         dir: step.dir.clone(),
         env: user_env,
         secret_env,
+        ..Default::default()
     };
     let code = match env.run(&spec, &mut |line| {
         if let Some(f) = file.as_mut() {
@@ -1441,7 +1442,7 @@ fn run_step(
         }
         log(Some(index), line);
     }) {
-        Ok(code) => code,
+        Ok(exit) => exit.code,
         Err(e) => return StepOutcome::Error(e.to_string()),
     };
     if code != 0 {

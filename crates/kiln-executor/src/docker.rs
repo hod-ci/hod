@@ -12,7 +12,14 @@ use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use crate::{Error, Executor, JobEnv, JobSpec, StepSpec, WORKSPACE, WRAPPER, join_dir, stream};
+use crate::{
+    Error, Executor, Exit, JobEnv, JobSpec, StepSpec, Stop, WORKSPACE, WRAPPER, join_dir, nothing,
+    stream,
+};
+
+/// Where a step's shell records its process ID in the container, so a
+/// timeout can stop it.
+const STEP_PID: &str = "/tmp/.kiln-step.pid";
 
 /// The default image of a job's Docker daemon: the same Docker version as
 /// the CLI in Kiln's own image.
@@ -300,8 +307,13 @@ impl Docker {
         let mut cmd = Command::new(&self.program);
         cmd.args(["pull", "--quiet", image]);
         let mut pull_log = Vec::new();
-        let code = stream(cmd, &mut |l| pull_log.push(l.to_string()))?;
-        if code != 0 {
+        let exit = stream(
+            cmd,
+            &mut |l| pull_log.push(l.to_string()),
+            &Stop::never(),
+            &nothing,
+        )?;
+        if exit.code != 0 {
             return Err(Error(format!(
                 "pulling {image} failed: {}",
                 pull_log.join("; ")
@@ -600,7 +612,7 @@ impl JobEnv for Container {
         &self.identity
     }
 
-    fn run(&mut self, step: &StepSpec, log: &mut dyn FnMut(&str)) -> Result<i32, Error> {
+    fn run(&mut self, step: &StepSpec, log: &mut dyn FnMut(&str)) -> Result<Exit, Error> {
         let dir = join_dir(std::path::Path::new(WORKSPACE), &step.dir)?;
         let mut cmd = self.docker.cli();
         cmd.arg("exec").arg("--workdir").arg(&dir);
@@ -612,8 +624,24 @@ impl JobEnv for Container {
         for (k, v) in &step.secret_env {
             cmd.arg("--env").arg(k).env(k, v);
         }
-        cmd.args([&self.name, "sh", "-c", WRAPPER, "kiln-step", &step.script]);
-        stream(cmd, log)
+        // A `docker exec` process leads a session of its own in the
+        // container: the step's shell records its ID, so a timeout can stop
+        // its whole process group there. Signalling the docker CLI wouldn't
+        // reach it.
+        let wrapper = format!("echo $$ > {STEP_PID} 2>/dev/null; {WRAPPER}");
+        cmd.args([&self.name, "sh", "-c", &wrapper, "kiln-step", &step.script]);
+        let (docker, name) = (self.docker.clone(), self.name.clone());
+        let signal = move |_pid: u32, kill: bool| {
+            let sig = if kill { "KILL" } else { "TERM" };
+            let script = format!("kill -{sig} -- -$(cat {STEP_PID}) 2>/dev/null");
+            let _ = docker.output(&["exec", "--user", "0", &name, "sh", "-c", &script]);
+        };
+        let stop = Stop {
+            timeout: step.timeout,
+            grace: step.grace,
+            signal: &signal,
+        };
+        stream(cmd, log, &stop, &nothing)
     }
 
     fn can_copy(&self) -> bool {

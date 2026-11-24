@@ -45,7 +45,7 @@ pub struct JobSpec {
 }
 
 /// One step to run. Its `Debug` shows `secret_env`'s names, never values.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct StepSpec {
     /// The shell script. Runs with `bash -eo pipefail` if the environment has
     /// bash, else `sh -e`.
@@ -58,6 +58,31 @@ pub struct StepSpec {
     /// grant's token (ADR-0014): executors pass them out of band, where
     /// `ps` can't show them. They come after `env`.
     pub secret_env: Vec<(String, String)>,
+    /// Stop the step once it has run this long: its processes get SIGTERM,
+    /// then SIGKILL after `grace`. `None`: no limit.
+    pub timeout: Option<Duration>,
+    /// How long a stopped step gets between SIGTERM and SIGKILL.
+    pub grace: Duration,
+}
+
+/// How a step's process ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Exit {
+    /// Its exit code; a signal is reported as 128 + its number, or -1 when
+    /// unknown.
+    pub code: i32,
+    /// It ran out of time ([`StepSpec::timeout`]) and was stopped.
+    pub timed_out: bool,
+}
+
+impl Exit {
+    /// An exit with `code`, in time.
+    pub fn code(code: i32) -> Exit {
+        Exit {
+            code,
+            timed_out: false,
+        }
+    }
 }
 
 impl std::fmt::Debug for StepSpec {
@@ -68,6 +93,7 @@ impl std::fmt::Debug for StepSpec {
             .field("dir", &self.dir)
             .field("env", &self.env)
             .field("secret_env", &secret_names)
+            .field("timeout", &self.timeout)
             .finish()
     }
 }
@@ -110,9 +136,9 @@ pub trait JobEnv: Send {
     fn identity(&self) -> &str;
 
     /// Runs one step, sending each output line (stdout and stderr merged) to
-    /// `log`. Returns the exit code; a signal is reported as 128 + its number,
-    /// or -1 when unknown.
-    fn run(&mut self, step: &StepSpec, log: &mut dyn FnMut(&str)) -> Result<i32, Error>;
+    /// `log`, and stops it at its [`StepSpec::timeout`]. Returns how it
+    /// exited.
+    fn run(&mut self, step: &StepSpec, log: &mut dyn FnMut(&str)) -> Result<Exit, Error>;
 
     /// Tears the environment down. Called once, also after failures.
     fn finish(&mut self);
@@ -155,10 +181,39 @@ enum Out {
     Exited(std::io::Result<std::process::ExitStatus>),
 }
 
+/// How [`stream`] stops a step that runs out of time.
+pub(crate) struct Stop<'a> {
+    /// The step's time limit, if any.
+    pub timeout: Option<Duration>,
+    /// Time between SIGTERM and SIGKILL.
+    pub grace: Duration,
+    /// Sends the step SIGTERM (`kill` false) or SIGKILL, given its
+    /// process's ID.
+    pub signal: &'a dyn Fn(u32, bool),
+}
+
+impl Stop<'_> {
+    /// No time limit.
+    pub(crate) fn never() -> Stop<'static> {
+        Stop {
+            timeout: None,
+            grace: Duration::ZERO,
+            signal: &|_, _| {},
+        }
+    }
+}
+
 /// Runs `cmd` with stdout and stderr streamed line by line to `log`, and
-/// returns its exit code once it has exited and its output is read (or
-/// [`DRAIN`] has passed since it exited).
-pub(crate) fn stream(mut cmd: Command, log: &mut dyn FnMut(&str)) -> Result<i32, Error> {
+/// returns how it exited once it has and its output is read (or [`DRAIN`]
+/// has passed since it exited). `stop` stops it if it runs too long;
+/// `spawned` gets its process ID, and what it returns is dropped once the
+/// process has exited.
+pub(crate) fn stream(
+    mut cmd: Command,
+    log: &mut dyn FnMut(&str),
+    stop: &Stop<'_>,
+    spawned: &dyn Fn(u32) -> Box<dyn std::any::Any>,
+) -> Result<Exit, Error> {
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -166,6 +221,9 @@ pub(crate) fn stream(mut cmd: Command, log: &mut dyn FnMut(&str)) -> Result<i32,
     let mut child: Child = cmd
         .spawn()
         .map_err(|e| Error(format!("running {program}: {e}")))?;
+    let pid = child.id();
+    let guard = spawned(pid);
+    let started = Instant::now();
     let (tx, rx) = mpsc::channel::<Out>();
     let readers = [
         child
@@ -199,27 +257,73 @@ pub(crate) fn stream(mut cmd: Command, log: &mut dyn FnMut(&str)) -> Result<i32,
     // exited, only for a little longer.
     let mut status = None;
     let mut drain_until: Option<Instant> = None;
+    // When to send SIGTERM, then SIGKILL, while the process runs.
+    let mut term_at = stop.timeout.map(|t| started + t);
+    let mut kill_at: Option<Instant> = None;
+    let mut timed_out = false;
     loop {
-        let msg = match drain_until {
-            None => rx.recv().ok(),
-            Some(until) => {
-                let left = until.saturating_duration_since(Instant::now());
-                rx.recv_timeout(left).ok()
-            }
+        let wake = [drain_until, term_at, kill_at].into_iter().flatten().min();
+        let msg = match wake {
+            None => rx.recv().map_err(|_| mpsc::RecvTimeoutError::Disconnected),
+            Some(at) => rx.recv_timeout(at.saturating_duration_since(Instant::now())),
         };
         match msg {
-            Some(Out::Line(line)) => log(&line),
-            Some(Out::Exited(s)) => {
+            Ok(Out::Line(line)) => log(&line),
+            Ok(Out::Exited(s)) => {
                 status = Some(s);
                 drain_until = Some(Instant::now() + DRAIN);
+                term_at = None;
+                kill_at = None;
             }
-            None => break,
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                let now = Instant::now();
+                if drain_until.is_some_and(|t| now >= t) {
+                    break;
+                }
+                if term_at.is_some_and(|t| now >= t) {
+                    term_at = None;
+                    timed_out = true;
+                    log(&format!(
+                        "kiln: the step ran out of time ({}): stopping it",
+                        human(stop.timeout.unwrap_or_default())
+                    ));
+                    (stop.signal)(pid, false);
+                    kill_at = Some(now + stop.grace);
+                } else if kill_at.is_some_and(|t| now >= t) {
+                    kill_at = None;
+                    (stop.signal)(pid, true);
+                }
+            }
         }
     }
+    drop(guard);
     let status = status
         .ok_or_else(|| Error(format!("waiting for {program}: no exit status")))?
         .map_err(|e| Error(format!("waiting for {program}: {e}")))?;
-    Ok(exit_code(status))
+    Ok(Exit {
+        code: exit_code(status),
+        timed_out,
+    })
+}
+
+/// `d` for people, in whole seconds: `1h30m`, `90s` reads `1m30s`.
+fn human(d: Duration) -> String {
+    let mut secs = d.as_secs().max(1);
+    let mut out = String::new();
+    for (unit, size) in [("d", 86_400), ("h", 3600), ("m", 60), ("s", 1)] {
+        if secs >= size {
+            out.push_str(&format!("{}{unit}", secs / size));
+            secs %= size;
+        }
+    }
+    out
+}
+
+/// Nothing to drop: for [`stream`]'s `spawned` when there is nothing to
+/// register.
+pub(crate) fn nothing(_: u32) -> Box<dyn std::any::Any> {
+    Box::new(())
 }
 
 fn exit_code(status: std::process::ExitStatus) -> i32 {
@@ -262,6 +366,7 @@ mod tests {
             dir: String::new(),
             env: vec![("CI".into(), "true".into())],
             secret_env: vec![("GIT_CONFIG_VALUE_0".into(), "Bearer kjob_secret".into())],
+            ..Default::default()
         };
         let debug = format!("{step:?}");
         assert!(debug.contains("GIT_CONFIG_VALUE_0"), "{debug}");
@@ -273,8 +378,14 @@ mod tests {
         let mut cmd = Command::new("sh");
         cmd.args(["-c", "echo out; echo err >&2; printf 'no newline'; exit 3"]);
         let mut lines = Vec::new();
-        let code = stream(cmd, &mut |l| lines.push(l.to_string())).unwrap();
-        assert_eq!(code, 3);
+        let exit = stream(
+            cmd,
+            &mut |l| lines.push(l.to_string()),
+            &Stop::never(),
+            &nothing,
+        )
+        .unwrap();
+        assert_eq!(exit, Exit::code(3));
         lines.sort();
         assert_eq!(lines, ["err", "no newline", "out"]);
     }
@@ -285,9 +396,48 @@ mod tests {
         cmd.args(["-c", "sleep 30 & echo started"]);
         let mut lines = Vec::new();
         let t = Instant::now();
-        let code = stream(cmd, &mut |l| lines.push(l.to_string())).unwrap();
-        assert_eq!(code, 0);
+        let exit = stream(
+            cmd,
+            &mut |l| lines.push(l.to_string()),
+            &Stop::never(),
+            &nothing,
+        )
+        .unwrap();
+        assert_eq!(exit, Exit::code(0));
         assert_eq!(lines, ["started"]);
+        assert!(t.elapsed() < Duration::from_secs(10), "{:?}", t.elapsed());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_step_that_runs_out_of_time_is_stopped() {
+        use std::sync::Mutex;
+        let mut cmd = Command::new("sh");
+        // Ignores SIGTERM, so only SIGKILL ends it.
+        cmd.args(["-c", "trap '' TERM; echo started; sleep 30"]);
+        let sent = Mutex::new(Vec::new());
+        let signal = |pid: u32, kill: bool| {
+            sent.lock().unwrap().push(kill);
+            let sig = if kill { libc::SIGKILL } else { libc::SIGTERM };
+            // SAFETY: kill(2) with a pid we spawned.
+            unsafe { libc::kill(pid as i32, sig) };
+        };
+        let stop = Stop {
+            timeout: Some(Duration::from_millis(300)),
+            grace: Duration::from_millis(300),
+            signal: &signal,
+        };
+        let mut lines = Vec::new();
+        let t = Instant::now();
+        let exit = stream(cmd, &mut |l| lines.push(l.to_string()), &stop, &nothing).unwrap();
+        assert!(exit.timed_out, "{exit:?}");
+        assert_eq!(exit.code, 128 + libc::SIGKILL);
+        assert_eq!(*sent.lock().unwrap(), [false, true]);
+        assert_eq!(lines[0], "started");
+        assert!(
+            lines[1].starts_with("kiln: the step ran out of time (1s)"),
+            "{lines:?}"
+        );
         assert!(t.elapsed() < Duration::from_secs(10), "{:?}", t.elapsed());
     }
 
