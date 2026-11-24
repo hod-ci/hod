@@ -66,6 +66,8 @@ pub struct JobPlan {
     pub image: String,
     /// The job gets its own Docker daemon (`docker: true`).
     pub docker: bool,
+    /// Its services: names and rendered images.
+    pub services: Vec<(String, String)>,
     /// Its dependency caches (job-level `cache:`), presets expanded.
     pub caches: Vec<ir::DependencyCache>,
     /// Plans for the steps, if the job isn't skipped.
@@ -169,6 +171,7 @@ pub fn plan(pipeline: &Pipeline, event: &ir::Event) -> Result<Plan, PlanError> {
             reason: String::new(),
             image: String::new(),
             docker: job.docker,
+            services: Vec::new(),
             caches: job.dependency_caches.clone(),
             steps: Vec::new(),
         };
@@ -226,6 +229,14 @@ pub fn plan(pipeline: &Pipeline, event: &ir::Event) -> Result<Plan, PlanError> {
                 .template(job.image.as_option(), &ctx)
                 .map_err(|error| PlanError { what, error })?
                 .0;
+            for svc in &job.services {
+                let what = format!("job {}: services.{}: image", job.name, svc.name);
+                let image = pipeline
+                    .template(svc.image.as_option(), &ctx)
+                    .map_err(|error| PlanError { what, error })?
+                    .0;
+                jp.services.push((svc.name.clone(), image));
+            }
             for (i, step) in job.steps.iter().enumerate() {
                 let mut sp = StepPlan {
                     name: step.name.clone(),
@@ -477,6 +488,14 @@ impl fmt::Display for Plan {
             }
             if j.docker {
                 notes.push("docker".into());
+            }
+            if !j.services.is_empty() {
+                let list: Vec<String> = j
+                    .services
+                    .iter()
+                    .map(|(n, i)| format!("{n} ({i})"))
+                    .collect();
+                notes.push(format!("services {}", list.join(", ")));
             }
             if j.fail_fast {
                 notes.push("fail_fast".into());

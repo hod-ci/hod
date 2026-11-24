@@ -368,3 +368,21 @@ fn plans_timeouts_retries_and_allowed_failures() {
         "unexpected plan:\n{text}"
     );
 }
+
+#[test]
+fn plans_show_services_with_rendered_images() {
+    let src = "version: 0\non: [push]\njobs:\n  t:\n    matrix: {pg: ['17']}\n    services:\n      postgres: 'postgres:${{ matrix.pg }}'\n      redis: redis:7\n    steps: [{run: x}]\n";
+    let p = compile("p.yaml", src, &mut checker()).unwrap_or_else(|d| panic!("{d}"));
+    let pl = plan(&p, &push("main")).unwrap();
+    assert_eq!(
+        pl.jobs[0].services,
+        [
+            ("postgres".to_string(), "postgres:17".to_string()),
+            ("redis".to_string(), "redis:7".to_string())
+        ]
+    );
+    assert!(
+        pl.to_string()
+            .contains("services postgres (postgres:17), redis (redis:7)")
+    );
+}

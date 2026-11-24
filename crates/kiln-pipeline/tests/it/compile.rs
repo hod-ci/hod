@@ -83,8 +83,8 @@ const ERROR_CASES: &[(&str, &str, &[&str])] = &[
     ),
     (
         "future key",
-        "version: 0\non: [push]\njobs:\n  a:\n    services: {db: postgres}\n    steps: [{run: x}]\n",
-        &[r#"job a: "services" is not supported in v0 yet"#],
+        "version: 0\non: [push]\njobs:\n  a:\n    environment: prod\n    steps: [{run: x}]\n",
+        &[r#"job a: "environment" is not supported in v0 yet"#],
     ),
     (
         "future trigger",
@@ -456,6 +456,20 @@ const ERROR_CASES: &[(&str, &str, &[&str])] = &[
             r#"job b: needs "a (linux)": needing one instance of a matrix isn't supported; need "a""#,
         ],
     ),
+    (
+        "bad services",
+        "version: 0\non: [push]\njobs:\n  a:\n    services:\n      Postgres: postgres:17\n      localhost: redis\n      db: {env: {A: b}}\n      q: {image: x, command: run me, ports: [0, http], ready: {}, foo: 1}\n    steps: [{run: x}]\n",
+        &[
+            r#"job a: services: "Postgres" is not a valid service name"#,
+            "job a: services: a service can't be named localhost",
+            r#"job a: services.db: missing required key "image""#,
+            "job a: services.q: command must be a list of arguments",
+            r#"job a: services.q: ports: "0" is not a port number"#,
+            r#"job a: services.q: ports: "http" is not a port number"#,
+            "job a: services.q: ready: needs run or timeout",
+            r#"unknown key "foo""#,
+        ],
+    ),
 ];
 
 #[test]
@@ -542,6 +556,33 @@ fn docker_flag() {
             .map(|j| (j.name.as_str(), j.docker))
             .collect();
     assert_eq!(flags, [("a", true), ("b", false), ("c", false)]);
+}
+
+#[test]
+fn services_compile_with_the_short_form_and_matrix_values() {
+    let src = "version: 0\non: [push]\njobs:\n  t:\n    matrix: {pg: ['16', '17']}\n    services:\n      postgres:\n        image: 'postgres:${{ matrix.pg }}'\n        env: {POSTGRES_PASSWORD: kiln}\n        command: [-c, fsync=off]\n        ports: [5432]\n        ready: {run: pg_isready, timeout: 2m}\n      redis: redis:7\n    steps: [{run: x}]\n";
+    let p = compile_src(src).unwrap_or_else(|d| panic!("{d}"));
+    let ev = ir::Event::default();
+    let vars = p.eval_vars(&ev).unwrap();
+    let job = &p.ir.jobs[1];
+    let ctx = p.context(Some(job), &ev, &vars, None);
+    let names: Vec<&str> = job.services.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names, ["postgres", "redis"]);
+    let pg = &job.services[0];
+    assert_eq!(
+        p.template(pg.image.as_option(), &ctx).unwrap().0,
+        "postgres:17"
+    );
+    assert_eq!(pg.command.len(), 2);
+    assert_eq!(pg.ports, [5432]);
+    assert_eq!(pg.ready.as_option().unwrap().run, "pg_isready");
+    assert_eq!(pg.ready_timeout_ms, 120_000);
+    let redis = &job.services[1];
+    assert_eq!(
+        p.template(redis.image.as_option(), &ctx).unwrap().0,
+        "redis:7"
+    );
+    assert!(redis.ready.as_option().is_none());
 }
 
 #[test]

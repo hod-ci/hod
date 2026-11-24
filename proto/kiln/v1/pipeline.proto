@@ -126,6 +126,41 @@ message Job {
   repeated RetryRule retry = 14;
   // Failures that don't fail the run (`allow_failure:`). Unset: none.
   AllowFailure allow_failure = 15;
+  // Containers that run beside the job for as long as it runs
+  // (`services:`), in the order written. They share the job's network
+  // namespace: steps reach them at localhost and at their name.
+  repeated Service services = 16;
+}
+
+// Service is one `services:` entry: a container, such as a database, that
+// is started and ready before the job's first step and removed with it.
+message Service {
+  // Its name, a DNS label: also its hostname in the job.
+  string name = 1;
+  // Its image.
+  Template image = 2;
+  // Its environment.
+  map<string, Template> env = 3;
+  // Replaces the image's CMD when not empty.
+  repeated Template command = 4;
+  // Replaces the image's ENTRYPOINT when not empty.
+  repeated Template entrypoint = 5;
+  // Ports that must be listening before it counts as ready, when it has
+  // no `ready:` and its image no HEALTHCHECK. Empty: the image's EXPOSE.
+  repeated uint32 ports = 6;
+  // A command run in the service until it succeeds (`ready:`). Unset: the
+  // image's HEALTHCHECK, else its ports.
+  ServiceReady ready = 7;
+  // How long it may take to be ready, in milliseconds; 0 means 60 s.
+  uint64 ready_timeout_ms = 8;
+  // Where it is defined.
+  Location location = 9;
+}
+
+// ServiceReady is a service's `ready:` check.
+message ServiceReady {
+  // Shell script run in the service with `sh -c`; ready once it exits 0.
+  string run = 1;
 }
 
 // RetryRule is one `retry:` rule.
