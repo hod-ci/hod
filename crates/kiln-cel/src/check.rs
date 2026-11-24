@@ -1,12 +1,13 @@
 //! cel-go's type checker, running as a WASI reactor module in wasmtime.
 //!
 //! The module (built from `celcheck/`) is embedded in the binary. wasmtime
-//! compiles it to machine code on first use, about a second and a half, and
-//! caches the result in the user's cache directory; later loads take about a
+//! compiles it to machine code on first use, a few seconds, and caches the
+//! result in the user's cache directory; later loads take about a
 //! millisecond.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
@@ -185,34 +186,109 @@ fn wasm_err(e: wasmtime::Error) -> Error {
 
 /// Compiles the embedded module, or loads it from the cache.
 fn load_module(engine: &Engine) -> Result<Module, Error> {
+    load_module_in(engine, module_cache_dir().as_deref())
+}
+
+/// Loads the compiled module from `dir`, or compiles it and saves it there.
+///
+/// Compiling takes about 20 CPU-seconds, so processes that start at once (a
+/// parallel test run) must not all do it: the first takes a lock on the
+/// module's lock file, and the others wait for it and then load what it
+/// saved. Without a usable `dir`, every call compiles.
+fn load_module_in(engine: &Engine, dir: Option<&Path>) -> Result<Module, Error> {
     let mut h = DefaultHasher::new();
     MODULE.hash(&mut h);
     engine.precompile_compatibility_hash().hash(&mut h);
-    let cached = cache_dir().map(|d| d.join(format!("celcheck-{:016x}.cwasm", h.finish())));
-
-    // SAFETY: the file was written by `Module::serialize` below for this module
-    // and engine configuration (the name hashes both), and deserialize checks
-    // the wasmtime version and settings. It lives in the user's own cache
-    // directory.
-    if let Some(path) = &cached
-        && path.exists()
-        && let Ok(m) = unsafe { Module::deserialize_file(engine, path) }
-    {
+    let name = format!("celcheck-{:016x}", h.finish());
+    let Some(dir) = dir else {
+        return Module::new(engine, MODULE).map_err(wasm_err);
+    };
+    let path = dir.join(format!("{name}.cwasm"));
+    if let Some(m) = load_cached(engine, &path) {
         return Ok(m);
     }
 
-    let module = Module::new(engine, MODULE).map_err(wasm_err)?;
-
-    // Best effort: without a cache, every run compiles the module again.
-    if let (Some(path), Ok(bytes)) = (&cached, module.serialize())
-        && let Some(dir) = path.parent()
+    // Best effort from here: a cache that can't be written only costs time.
+    let lock = std::fs::create_dir_all(dir)
+        .and_then(|()| {
+            std::fs::OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(dir.join(format!("{name}.lock")))
+        })
+        .and_then(|f| f.lock().map(|()| f));
+    // Another process may have saved it while this one waited.
+    if lock.is_ok()
+        && let Some(m) = load_cached(engine, &path)
     {
+        return Ok(m);
+    }
+    let module = Module::new(engine, MODULE).map_err(wasm_err)?;
+    if let Ok(bytes) = module.serialize() {
         let tmp = path.with_extension(format!("tmp{}", std::process::id()));
-        if std::fs::create_dir_all(dir).is_ok() && std::fs::write(&tmp, bytes).is_ok() {
-            let _ = std::fs::rename(&tmp, path);
+        if std::fs::write(&tmp, bytes).is_ok() && std::fs::rename(&tmp, &path).is_ok() {
+            prune(dir, &name, SystemTime::now() - PRUNE_AFTER);
         }
     }
+    drop(lock);
     Ok(module)
+}
+
+/// Compiled modules not used for this long are deleted when a new one is
+/// saved. Each build of Kiln has its own (an installed `kiln` and a
+/// development build at once), so old ones go by age, not all at once.
+const PRUNE_AFTER: Duration = Duration::from_secs(7 * 24 * 3600);
+
+/// The module saved at `path`, marked as used, if there is a usable one.
+fn load_cached(engine: &Engine, path: &Path) -> Option<Module> {
+    if !path.exists() {
+        return None;
+    }
+    // SAFETY: the file was written by `Module::serialize` in `load_module_in`
+    // for this module and engine configuration (the name hashes both), and
+    // deserialize checks the wasmtime version and settings. It lives in the
+    // user's own cache directory.
+    let m = unsafe { Module::deserialize_file(engine, path) }.ok()?;
+    if let Ok(f) = std::fs::File::options().write(true).open(path) {
+        let _ = f.set_modified(SystemTime::now());
+    }
+    Some(m)
+}
+
+/// Deletes the compiled modules in `dir` last used before `before`, with
+/// their lock files and leftover temporary files, except those of the module
+/// named `keep`.
+fn prune(dir: &Path, keep: &str, before: SystemTime) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        let ours = name.split('.').next() == Some(keep);
+        if ours || !name.starts_with("celcheck-") {
+            continue;
+        }
+        let old = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .is_ok_and(|t| t < before);
+        if old {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+}
+
+/// Where the compiled checker module is kept: `$KILN_CELCHECK_CACHE`, else
+/// [`cache_dir`]. Tests that give each run its own `KILN_CACHE_DIR` set it
+/// to one shared directory, so they don't each compile the module.
+fn module_cache_dir() -> Option<PathBuf> {
+    std::env::var_os("KILN_CELCHECK_CACHE")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(cache_dir)
 }
 
 /// Kiln's cache directory: `$KILN_CACHE_DIR`, else `$XDG_CACHE_HOME/kiln`,
@@ -227,4 +303,73 @@ pub fn cache_dir() -> Option<PathBuf> {
         .or_else(|| var("XDG_CACHE_HOME").map(|d| d.join("kiln")))
         .or_else(|| var("HOME").map(|d| d.join(".cache/kiln")))
         .or_else(|| var("LOCALAPPDATA").map(|d| d.join("kiln")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("kiln-cel-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    /// Loads that start at once compile the module once: one saved module,
+    /// and every load works.
+    #[test]
+    fn concurrent_loads_share_one_compiled_module() {
+        let dir = temp_dir("concurrent");
+        let loads: Vec<_> = (0..4)
+            .map(|_| {
+                let dir = dir.clone();
+                std::thread::spawn(move || load_module_in(&Engine::default(), Some(&dir)).is_ok())
+            })
+            .collect();
+        for l in loads {
+            assert!(l.join().unwrap());
+        }
+        let saved: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .filter(|n| n.ends_with(".cwasm") || n.contains(".tmp"))
+            .collect();
+        assert_eq!(saved.len(), 1, "{saved:?}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn modules_unused_for_a_week_are_pruned() {
+        let dir = temp_dir("prune");
+        std::fs::create_dir_all(&dir).unwrap();
+        let now = SystemTime::now();
+        let file = |name: &str, age_days: u64| {
+            let path = dir.join(name);
+            let f = std::fs::File::create(&path).unwrap();
+            f.set_modified(now - Duration::from_secs(age_days * 24 * 3600))
+                .unwrap();
+        };
+        file("celcheck-old.cwasm", 8);
+        file("celcheck-old.lock", 8);
+        file("celcheck-recent.cwasm", 2);
+        file("celcheck-mine.cwasm", 30);
+        file("celcheck-mine.lock", 30);
+        file("runs-not-ours", 30);
+        prune(&dir, "celcheck-mine", now - PRUNE_AFTER);
+        let mut left: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        left.sort();
+        assert_eq!(
+            left,
+            [
+                "celcheck-mine.cwasm",
+                "celcheck-mine.lock",
+                "celcheck-recent.cwasm",
+                "runs-not-ours"
+            ]
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

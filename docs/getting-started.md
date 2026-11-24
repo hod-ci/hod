@@ -183,7 +183,7 @@ jobs:
       - run: docker build -t app .
 ```
 
-**Logs** are printed as the run goes, prefixed with the job's name, and kept in `~/.cache/kiln/runs/<run>/logs/<job>/`, one file per step. The last 20 runs are kept. The step cache and dependency caches are in `~/.cache/kiln` too; `KILN_CACHE_DIR` moves all of it.
+**Logs** are printed as the run goes, prefixed with the job's name, and kept in `~/.cache/kiln/runs/<run>/logs/<job>/`, one file per step. The last 20 runs are kept. The step cache and dependency caches are in `~/.cache/kiln` too; `KILN_CACHE_DIR` moves all of it. Kiln also keeps its compiled CEL checker there (`KILN_CELCHECK_CACHE` moves just that); unused copies are deleted after a week.
 
 ## Troubleshooting
 

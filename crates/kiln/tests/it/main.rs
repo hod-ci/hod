@@ -21,5 +21,12 @@ pub(crate) fn kiln_cmd() -> std::process::Command {
     for var in ["KILN_SERVER", "KILN_TOKEN", "KILN_ORG", "CI"] {
         c.env_remove(var);
     }
+    // One compiled CEL checker for every test, also those that give `kiln`
+    // its own KILN_CACHE_DIR: compiling it takes about 20 CPU-seconds.
+    if std::env::var_os("KILN_CELCHECK_CACHE").is_none()
+        && let Some(dir) = kiln_cel::cache_dir()
+    {
+        c.env("KILN_CELCHECK_CACHE", dir);
+    }
     c
 }
