@@ -22,6 +22,7 @@ A job that runs and doesn't succeed ends with one of these reason codes:
 | `expression` | the job's `image:` or `env:`, or a step's `if:` or `env:`, couldn't be evaluated |
 | `missing_output` | a step's declared output doesn't exist |
 | `output_conflict` | two jobs it needs output the same path with different contents (section 5) |
+| `timeout` | the job, or one of its steps, ran out of time (`timed_out`; [pipeline-format.md](pipeline-format.md), section 13) |
 | `setup` | preparing the job failed: the image pull, the container, the workspace, storing outputs |
 | `cancelled` | the run was cancelled while it ran |
 
@@ -40,6 +41,8 @@ notify:
 Jobs that are ready run in parallel, up to `-j` (the number of CPUs, at most 4, by default). When a job fails, independent jobs keep running; only the jobs that need it are affected.
 
 **Matrices** ([pipeline-format.md](pipeline-format.md), section 11) are compiled into one job per instance, named `test (linux, 1.22)`. `needs: [test]` waits for every instance, and `jobs.test` reads their results as one. `kiln run --job test` runs every instance (and what they need); `--job 'test (linux, 1.22)'` runs one. A matrix's `max_parallel` caps how many instances run at once, within `-j`. With `fail_fast`, the first instance to fail cancels the others: pending ones end `cancelled` ("fail_fast: test (linux, 1.22) failed"), and running ones are stopped, Docker jobs by removing their container, host jobs at their next step. Directories and container names use `kiln_pipeline::path_name`, a safe form of the name (`test.linux-1.22.<hash>`); `KILN_JOB` is the name itself.
+
+**Timeouts, retries and allowed failures** ([pipeline-format.md](pipeline-format.md), section 13): each job has a watchdog that, at its time limit, interrupts it through its executor, as `fail_fast` does, and a step's limit stops just that step; host steps run in process groups of their own, and Ctrl-C reaches them through `kiln`'s signal handler. `kiln run` retries a job in the same run, and `-j` slot, as the server would: its report counts `attempts`. An allowed failure reads as `success` to the jobs that need it.
 
 **Concurrency groups** ([pipeline-format.md](pipeline-format.md), section 12) act between runs, so `kiln run` ignores the pipeline's group and the policies. Jobs whose own groups evaluate to the same name run one at a time, in pipeline order, as the server queues one run's members of a group; a group that doesn't evaluate fails its job (`expression`). On the server, a job that a newer member of its group supersedes ends `cancelled` with reason code `superseded`.
 
@@ -151,7 +154,7 @@ On a runner, each job runs in its own process, `kiln runner job`:
 
 ## 10. Not yet
 
-- `checkout: false`, services, timeouts, retries and `post:` steps.
+- `checkout: false`, services and `post:` steps.
 - Matrices built from a job's output.
 - Resource limits on containers.
 - Images for `docker: true` jobs kept between runs: each job's daemon pulls what it uses.

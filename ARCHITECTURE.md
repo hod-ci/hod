@@ -109,13 +109,13 @@ Each Run stores a **snapshot of the pipeline IR** it executed, so reruns and aud
    │   met)     │   leased)  │   ack)    │                                   error     (infrastructure's fault)
    │            │            │           └─ cancel ─► canceling ─────►        cancelled
    │            └── runner lost: free if it never started, else ──┘           skipped
-   │                counted, up to max_attempts started                       timed_out (reserved)
+   │                counted, up to max_attempts started                       timed_out (a timeout)
    └─► ended: skipped (dependency failed or condition false)
 ```
 
 Rules:
 - Only the engine changes state, and every transition is a single DB transaction (details: [docs/design/server-state.md](docs/design/server-state.md)).
-- Runners hold a **lease** on a job and renew it with heartbeats. Only infrastructure errors are retried automatically: an expired lease requeues the job, for free when it never started, and up to `max_attempts` started attempts otherwise. Every attempt keeps its own record.
+- Runners hold a **lease** on a job and renew it with heartbeats. An expired lease requeues the job, for free when it never started, and up to `max_attempts` started attempts otherwise; other retries come only from the pipeline's `retry:` rules ([pipeline-format.md](docs/design/pipeline-format.md), section 13). Every attempt keeps its own record.
 - A Run's status (`queued`, `running`, `canceling`, `ended`) and result are derived from its Jobs and never set directly. Rerunning a run's failed jobs starts its next attempt; jobs that succeeded keep their results and outputs.
 
 ## Pipeline definition and IR
@@ -260,7 +260,7 @@ docs/
 1. **Walking skeleton:** Kiln builds itself on its own server on every push to a local Forgejo: the server fetches and compiles the pipeline, `kiln runner` executes it, `kiln logs -f` follows it, the commit gets a status, and the server's step cache skips unchanged steps. One org, one admin token, Postgres via Compose and local disk only. No web UI. Phases: [docs/design/walking-skeleton.md](docs/design/walking-skeleton.md).
 2. **v0.1:** the GitHub App, hardening (fault tests, expiring credentials, job tokens, TLS) and the durable log hub, and `kiln` in early users' hands. `kiln run` already builds Kiln locally (2026-11-19).
 
-   **Then the pipeline engine** (chosen 2026-11-24, from what the CI-migration research found every project needs): build matrices (done 2026-11-24: [pipeline-format.md](docs/design/pipeline-format.md), section 11, with `fail_fast`, `max_parallel` and one status per run), then concurrency groups and cancelling superseded runs (done 2026-11-24: [pipeline-format.md](docs/design/pipeline-format.md), section 12, org-wide groups, pull requests superseded by default), timeouts, retries and `continue-on-error`, service containers, schedules, and typed job outputs.
+   **Then the pipeline engine** (chosen 2026-11-24, from what the CI-migration research found every project needs): build matrices (done 2026-11-24: [pipeline-format.md](docs/design/pipeline-format.md), section 11, with `fail_fast`, `max_parallel` and one status per run), then concurrency groups and cancelling superseded runs (done 2026-11-24: [pipeline-format.md](docs/design/pipeline-format.md), section 12, org-wide groups, pull requests superseded by default), timeouts, retries and allowed failures (done 2026-11-24: section 13, `timeout:`, Buildkite-style `retry:` rules, `allow_failure:`), service containers, schedules, and typed job outputs.
 3. **Differentiators:** AI failure triage, first-party setup and auth components in `kiln-components`, and the secrets those components need: per-step grants, in `kiln run` and on the server (research: [docs/research/secrets.md](docs/research/secrets.md); which kinds, and whether OIDC federation moves up from milestone 4, is decided when the milestone is planned).
 4. **Production (v0.5):** auth/RBAC, OIDC secrets, multiple servers (including live logs across servers), S3 in production.
 5. **v1.0:** Kubernetes executor + Helm, SLSA/Sigstore, test analytics, MCP server, policies.

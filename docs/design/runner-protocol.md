@@ -109,7 +109,7 @@ Later: secrets (sent encrypted to the runner's key pair), and the job payload si
   - goes back to the queue for free if the attempt never started (it never reached `running`), up to 10 times per run attempt, after which it ends as `error` / `runner_error`, so a broken runner can't loop forever;
   - goes back to the queue if it had started, the job allows it (the default for ordinary jobs) and fewer than `max_attempts` (3) of its attempts have started in this run attempt; otherwise it ends as `error` / `runner_lost`. Jobs in a deploy or concurrency group ([scheduling.md](scheduling.md)) will never be retried automatically once started, unless the pipeline opts in;
   - ends `cancelled` if it was `canceling`.
-- These are the only automatic retries ([Buildkite's automatic retry rules, GitLab's `retry: when`, Argo's `OnError`](../research/prior-art.md)): a job that fails, or that the runner reports as an error, is not retried. People rerun failed jobs through the API (`kiln runs rerun`; server-state.md, section 4).
+- A job the runner completes with `failure`, `timed_out` or `error` is retried only by its pipeline's `retry:` rules ([pipeline-format.md](pipeline-format.md), section 13; [Buildkite's automatic retry rules, GitLab's `retry: when`](../research/prior-art.md)): the server queues it again as a new attempt. People rerun failed jobs through the API (`kiln runs rerun`; server-state.md, section 4).
 - The watcher also marks runners not seen for 10 minutes `gone`, and ends jobs no runner took within 24 hours as `error` / `no_runner`.
 
 **Stale leases.**
@@ -183,7 +183,7 @@ Scopes live inside an org and project ([ADR-0011](../adr/0011-multi-org.md)). Re
   - a failure without a code is a `script` failure; a code that isn't a failure or an error is refused with `INVALID_ARGUMENT`.
 
   The codes and their results are listed in server-state.md, section 3.
-- It is idempotent. A retry after a lost reply returns OK if this lease already completed the job with the same result. A different result, or a stale lease, fails with `FAILED_PRECONDITION`.
+- It is idempotent. A retry after a lost reply returns OK if this lease already completed the job with the same result (also when the job was queued again by a `retry:` rule). A different result, or a stale lease, fails with `FAILED_PRECONDITION`.
 
 ## 10. The runner process
 

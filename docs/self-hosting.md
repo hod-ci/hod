@@ -59,6 +59,8 @@ The server reads environment variables, or a TOML file with `kiln-server --confi
 | `KILN_GIT_PROTOCOLS` | `https` | URL schemes the server may fetch repositories with; `http` and `file` only for trusted setups and tests |
 | `KILN_CACHE_SCOPE_LIMIT` | `10G` | Size cap per cache scope |
 | `KILN_CACHE_KEEP_DAYS` | `7` | Cache entries unused for this long are deleted |
+| `KILN_JOB_TIMEOUT` | `6h` | How long a job without `timeout:` may run (a duration: `90m`, `1d12h`) |
+| `KILN_MAX_JOB_TIMEOUT` | | The longest any job may run, whatever its `timeout:`; no cap by default |
 | `KILN_TLS_CERT`, `KILN_TLS_KEY` | | PEM files to serve https; reloaded on SIGHUP ([TLS](#tls)) |
 | `KILN_FORGEJO_*` | | [Forgejo](#forgejo-and-gitea) |
 | `KILN_GITHUB_*` | | [GitHub](#github) |

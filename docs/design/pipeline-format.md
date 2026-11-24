@@ -23,6 +23,7 @@ The design of Kiln's pipeline format. Each section says what we chose, why, and 
 10. **Kiln components are the reuse mechanism:** typed step components (OCI images) and template components (expanded at compile time). Kiln maintains popular ones in a separate `kiln-components` repo.
 11. **Matrices expand at compile time** into one job per combination of values, named `test (linux, 1.22)`.
 12. **Concurrency groups** run a group's runs or jobs one at a time, across the org; a new push to a pull request supersedes its older runs by default.
+13. **Failure handling:** `timeout:` on jobs and steps (6 h for a job by default), `retry:` rules on jobs, and `allow_failure:` on jobs and steps.
 
 ---
 
@@ -440,7 +441,42 @@ jobs:
 - **`kiln run`** runs one run, so the pipeline's group and the policies don't apply; jobs whose groups have the same name run one at a time, as on the server.
 - **Not yet:** GitLab's `interruptible:` (jobs that superseding leaves alone), limits above one (Buildkite's `concurrency: N`), Buildkite's `eager` ordering, and resource pools ([scheduling.md](scheduling.md), section 4).
 
-**Prior art:** GitHub's `concurrency` (one pending run by default, `queue: max` since May 2026, `cancel-in-progress`; uv works around reruns cancelling the newest run with `run_attempt == 1 && ref || sha` in the group name), GitLab's `interruptible` with `workflow:auto_cancel` and `resource_group` with its `process_mode`s, Buildkite's cancel and skip intermediate builds and step `concurrency_group` (org-wide, `ordered` or `eager`), Temporal's overlap policies.
+**Prior art (concurrency):** GitHub's `concurrency` (one pending run by default, `queue: max` since May 2026, `cancel-in-progress`; uv works around reruns cancelling the newest run with `run_attempt == 1 && ref || sha` in the group name), GitLab's `interruptible` with `workflow:auto_cancel` and `resource_group` with its `process_mode`s, Buildkite's cancel and skip intermediate builds and step `concurrency_group` (org-wide, `ordered` or `eager`), Temporal's overlap policies.
+
+## 13. Failure handling
+
+```yaml
+jobs:
+  test:
+    timeout: 30m                  # the job's limit; 6h by default
+    retry:                        # rules, in order: the first that matches and has attempts left
+      - {exit_codes: [137], max: 2}
+      - {when: [timeout, error]}
+    steps:
+      - run: ./flaky-integration-tests
+        timeout: 10m
+  lint:
+    allow_failure: true           # reported, but doesn't fail the run
+    steps:
+      - run: cargo clippy
+      - run: ./check-links
+        allow_failure: {exit_codes: [2]}
+```
+
+- **`timeout:`** is a duration (`90s`, `30m`, `1h30m`, `2d`) on a job or a step. When it runs out, the running step gets SIGTERM, then SIGKILL after 10 s (the server's cancel grace), with everything it started: a host step runs in a process group of its own, and a container step's group is killed inside the container. A step that runs out of time ends `timed_out` and fails its job; a job that does ends `timed_out`. Both have reason code `timeout`, and read as `failure` in CEL.
+- **Default and cap.** A job without `timeout:` gets 6 h (GitHub's default), the server's `KILN_JOB_TIMEOUT`; `KILN_MAX_JOB_TIMEOUT` caps every job (no cap by default). Runners enforce the limit; the server's lease watcher stops a job a runner lets run past it by the grace and two lease renewals.
+- **`retry:`** runs a job that didn't succeed again, as a new attempt on any runner (Buildkite's `retry.automatic`). It is a list of rules `{when, exit_codes, max}`:
+  - `when` is one or more of `failure` (the pipeline's: a step failed), `timeout` and `error` (setup, checkout, the runner); a rule without `when` or `exit_codes` matches all three;
+  - `exit_codes` matches failures of a step with one of those codes (so `when` must include `failure`, if given);
+  - `max` is how many more attempts the rule allows: 2 by default, at most 10, counted per run attempt;
+  - the first rule that matches and has attempts left runs the job again; `retry: 3` is short for `[{max: 3}]`.
+
+  Cancelled and superseded jobs are never retried. A runner that disappears keeps its own free retries (server-state.md, section 3). `fail_fast` waits for a failure that is final.
+- **`allow_failure:`** is `true` (every failure, timeout and error) or `{exit_codes: [...]}` (failures of a step with one of those codes). On a step, its failure doesn't fail the job: later steps run. On a job, the job keeps its real result, marked allowed (`failure (allowed)` in the CLI, `allowed: true` in the API, a success commit status "failed, allowed: …"), and reads as a success everywhere else: the jobs that need it run, `jobs.<name>.result` is `"success"`, a matrix's result and `fail_fast` ignore it, and the run can succeed (GitHub's `continue-on-error`). Retries come first: only a failure no rule retries is allowed.
+- **`kiln run`** does the same: timeouts, `allow_failure:`, and `retry:` within the run, with each attempt's logs in `logs/<job>/attempt-N/`.
+- **Not yet:** `post:` cleanup steps that run on failure, timeout and cancel; a run-level timeout; `retry.manual` (who may rerun, such as no reruns of a deploy); GitLab's `allow_failure` warnings in the UI.
+
+**Prior art (failure handling):** GitHub's `timeout-minutes` (jobs and steps, 360 by default) and `continue-on-error` (an allowed failure reads as success), GitLab's `timeout`, `retry: {max, when, exit_codes}` and `allow_failure: {exit_codes}`, Buildkite's `timeout_in_minutes`, `retry.automatic` rules (`exit_status`, `limit` up to 10) and `soft_fail`, Tekton's `timeout`, `retries` and `onError: continue`.
 
 ---
 
@@ -454,4 +490,4 @@ jobs:
 6. ~~**Matrix overrides.**~~ Answered (2026-11-24): no overrides and no `include`; a matrix is a list of entries (section 11).
 7. **Job environment interface.** The exact typed format components use to export `PATH`, env vars and files to later steps.
 8. **Component startup cost.** Pulling an image for a short step is slow. How aggressively should runners cache component images?
-9. **Still to design:** cross-repo triggers (concurrency groups are in section 12; schedules, manual inputs and resource pools in [scheduling.md](scheduling.md)), failure handling (timeouts, retries, cleanup steps), environments and approvals, test-result parsing, resource requests, typed step and job outputs.
+9. **Still to design:** cross-repo triggers (concurrency groups are in section 12, timeouts and retries in section 13; schedules, manual inputs and resource pools in [scheduling.md](scheduling.md)), cleanup steps (`post:`), environments and approvals, test-result parsing, resource requests, typed step and job outputs.

@@ -104,7 +104,8 @@ The trigger keeps runs of the same commit apart. A push to a branch with an open
 | queued, assigned, running | pending | `queued`, `starting`, `running` (once the runner has started it), with `(attempt 2)` on retries |
 | canceling | pending | `cancelling` |
 | success | success | `succeeded in 3m12s` |
-| failure, timed out | failure | the reason, such as `step 1 (make) failed with exit code 2` |
+| failure, timed out | failure | the reason, such as `step 1 (make) failed with exit code 2` or `the job ran out of time (30m)` |
+| failure its `allow_failure:` allows | success | `failed, allowed: ` and the reason |
 | error | error | the reason, such as a setup or runner problem |
 | cancelled | failure | `cancelled` |
 | skipped | skipped | the reason |
