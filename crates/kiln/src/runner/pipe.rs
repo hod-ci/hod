@@ -157,7 +157,7 @@ mod tests {
     #[test]
     fn frames_round_trip_and_end_cleanly() {
         let msg = pipe::JobDone {
-            result: "success".into(),
+            outcome: kiln_pipeline::ir::JobOutcome::JOB_OUTCOME_SUCCESS.into(),
             last_seq: 7,
             ..Default::default()
         };

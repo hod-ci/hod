@@ -156,36 +156,31 @@ fn token_job(token: &kiln_store::JobToken, job_id: &str) -> Result<Uuid, Connect
     Ok(job)
 }
 
-/// How a job ended, from what its runner reports: `success`, `failure` or
-/// `cancelled`, and a reason code. The code decides between `failure` and
-/// `error` (runner-protocol.md, section 6); a failure without one is a
-/// `script` failure.
-fn reported_ending(result: &str, code: &str, reason: &str) -> Result<Ending, ConnectError> {
-    let bad = |why: String| Err(ConnectError::invalid_argument(why));
-    let code = match code {
-        "" => None,
-        c => match c.parse::<ReasonCode>() {
-            Ok(c) => Some(c),
-            Err(e) => return bad(e),
-        },
-    };
-    match (result, code) {
-        ("success", _) => Ok(Ending::success()),
-        ("failure", None) => Ok(Ending::new(ReasonCode::Script, reason)),
-        ("failure", Some(c))
-            if matches!(
-                c.result(),
-                JobResult::Failure | JobResult::Error | JobResult::TimedOut
-            ) =>
-        {
-            Ok(Ending::new(c, reason))
+/// How a job ended, from the outcome its runner reports. The outcome's
+/// reason code decides the result (runner-protocol.md, section 6).
+fn reported_ending(
+    outcome: EnumValue<ir::JobOutcome>,
+    reason: &str,
+) -> Result<Ending, ConnectError> {
+    use ir::JobOutcome as O;
+    let code = match outcome {
+        EnumValue::Known(O::JOB_OUTCOME_SUCCESS) => return Ok(Ending::success()),
+        EnumValue::Known(O::JOB_OUTCOME_SCRIPT) => ReasonCode::Script,
+        EnumValue::Known(O::JOB_OUTCOME_MISSING_OUTPUT) => ReasonCode::MissingOutput,
+        EnumValue::Known(O::JOB_OUTCOME_OUTPUT_CONFLICT) => ReasonCode::OutputConflict,
+        EnumValue::Known(O::JOB_OUTCOME_EXPRESSION) => ReasonCode::Expression,
+        EnumValue::Known(O::JOB_OUTCOME_SETUP) => ReasonCode::Setup,
+        EnumValue::Known(O::JOB_OUTCOME_CHECKOUT) => ReasonCode::Checkout,
+        EnumValue::Known(O::JOB_OUTCOME_RUNNER_ERROR) => ReasonCode::RunnerError,
+        EnumValue::Known(O::JOB_OUTCOME_TIMEOUT) => ReasonCode::Timeout,
+        EnumValue::Known(O::JOB_OUTCOME_CANCELLED) => ReasonCode::Cancelled,
+        EnumValue::Known(O::JOB_OUTCOME_UNSPECIFIED) | EnumValue::Unknown(_) => {
+            return Err(ConnectError::invalid_argument(format!(
+                "outcome {outcome:?}: want a known job outcome"
+            )));
         }
-        ("cancelled", _) => Ok(Ending::new(ReasonCode::Cancelled, reason)),
-        ("failure", Some(c)) => bad(format!("reason code {c} isn't a failure")),
-        (other, _) => bad(format!(
-            "result {other:?}: want success, failure or cancelled"
-        )),
-    }
+    };
+    Ok(Ending::new(code, reason))
 }
 
 fn step_outcome(o: &EnumValue<ir::StepOutcome>) -> &'static str {
@@ -898,7 +893,7 @@ impl RunnerService for Runners {
     ) -> ServiceResult<ir::CompleteJobResponse> {
         let token = self.job_token(&ctx, true).await?;
         let req = request.to_owned_message();
-        let end = reported_ending(&req.result, &req.reason_code, &req.reason)?;
+        let end = reported_ending(req.outcome, &req.reason)?;
         let (org, lease) = (token.org, token.lease_seq);
         let (job, state) = self.leased(&token, &req.job_id).await?;
         let app = self.app();

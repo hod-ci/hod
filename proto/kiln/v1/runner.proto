@@ -384,21 +384,46 @@ message PushJobEventsResponse {
 message CompleteJobRequest {
   // Job ID: the job token's job.
   string job_id = 1;
-  // "success", "failure" or "cancelled" (as JobResult.result).
-  string result = 2;
-  // Why, when it didn't succeed.
+  // How it ended.
+  JobOutcome outcome = 2;
+  // Why, for people, when it didn't succeed.
   string reason = 3;
   // Output archives, uploaded with PrepareUpload.
   JobOutputs outputs = 4;
   // Sequence number of the last event sent, so the server knows the log is
   // complete.
   uint64 last_seq = 5;
-  // Why it didn't succeed, for programs: "script", "missing_output",
-  // "output_conflict", "expression", "setup", "checkout", "runner_error",
-  // "condition", "dependency" or "cancelled" (docs/design/runner-protocol.md). The server
-  // derives the job's result from it: "setup", "checkout" and "runner_error"
-  // end the job as an error rather than a failure. Empty on success.
-  string reason_code = 6;
+}
+
+// JobOutcome is how a job on a runner ended: success, or why not
+// (docs/design/runner-protocol.md, section 6). The server derives the
+// job's result from it: SETUP, CHECKOUT and RUNNER_ERROR end the job as an
+// error (Kiln's or the infrastructure's fault), TIMEOUT as timed out, and
+// the others but SUCCESS and CANCELLED as a failure.
+enum JobOutcome {
+  // Not set: refused.
+  JOB_OUTCOME_UNSPECIFIED = 0;
+  // Every step succeeded, was skipped or had an allowed failure.
+  JOB_OUTCOME_SUCCESS = 1;
+  // A step failed.
+  JOB_OUTCOME_SCRIPT = 2;
+  // A step's declared output doesn't exist.
+  JOB_OUTCOME_MISSING_OUTPUT = 3;
+  // Two jobs it needs output the same path with different contents.
+  JOB_OUTCOME_OUTPUT_CONFLICT = 4;
+  // An expression (`if:`, `image`, `env`) couldn't be evaluated.
+  JOB_OUTCOME_EXPRESSION = 5;
+  // Preparing the job failed: the image pull, the container, the
+  // workspace, storing outputs.
+  JOB_OUTCOME_SETUP = 6;
+  // The runner couldn't check out the source.
+  JOB_OUTCOME_CHECKOUT = 7;
+  // The job's process on the runner died without a result.
+  JOB_OUTCOME_RUNNER_ERROR = 8;
+  // The job, or one of its steps, ran out of time (`timeout:`).
+  JOB_OUTCOME_TIMEOUT = 9;
+  // It was cancelled.
+  JOB_OUTCOME_CANCELLED = 10;
 }
 
 // CompleteJobResponse acknowledges a completed job.

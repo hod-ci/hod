@@ -200,6 +200,252 @@ impl ::buffa::Enumeration for StepOutcome {
         ]
     }
 }
+/// JobOutcome is how a job on a runner ended: success, or why not
+/// (docs/design/runner-protocol.md, section 6). The server derives the
+/// job's result from it: SETUP, CHECKOUT and RUNNER_ERROR end the job as an
+/// error (Kiln's or the infrastructure's fault), TIMEOUT as timed out, and
+/// the others but SUCCESS and CANCELLED as a failure.
+#[allow(non_camel_case_types)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[repr(i32)]
+pub enum JobOutcome {
+    /// Not set: refused.
+    JOB_OUTCOME_UNSPECIFIED = 0i32,
+    /// Every step succeeded, was skipped or had an allowed failure.
+    JOB_OUTCOME_SUCCESS = 1i32,
+    /// A step failed.
+    JOB_OUTCOME_SCRIPT = 2i32,
+    /// A step's declared output doesn't exist.
+    JOB_OUTCOME_MISSING_OUTPUT = 3i32,
+    /// Two jobs it needs output the same path with different contents.
+    JOB_OUTCOME_OUTPUT_CONFLICT = 4i32,
+    /// An expression (`if:`, `image`, `env`) couldn't be evaluated.
+    JOB_OUTCOME_EXPRESSION = 5i32,
+    /// Preparing the job failed: the image pull, the container, the
+    /// workspace, storing outputs.
+    JOB_OUTCOME_SETUP = 6i32,
+    /// The runner couldn't check out the source.
+    JOB_OUTCOME_CHECKOUT = 7i32,
+    /// The job's process on the runner died without a result.
+    JOB_OUTCOME_RUNNER_ERROR = 8i32,
+    /// The job, or one of its steps, ran out of time (`timeout:`).
+    JOB_OUTCOME_TIMEOUT = 9i32,
+    /// It was cancelled.
+    JOB_OUTCOME_CANCELLED = 10i32,
+}
+impl JobOutcome {
+    ///Idiomatic alias for [`Self::JOB_OUTCOME_UNSPECIFIED`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const Unspecified: Self = Self::JOB_OUTCOME_UNSPECIFIED;
+    ///Idiomatic alias for [`Self::JOB_OUTCOME_SUCCESS`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const Success: Self = Self::JOB_OUTCOME_SUCCESS;
+    ///Idiomatic alias for [`Self::JOB_OUTCOME_SCRIPT`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const Script: Self = Self::JOB_OUTCOME_SCRIPT;
+    ///Idiomatic alias for [`Self::JOB_OUTCOME_MISSING_OUTPUT`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const MissingOutput: Self = Self::JOB_OUTCOME_MISSING_OUTPUT;
+    ///Idiomatic alias for [`Self::JOB_OUTCOME_OUTPUT_CONFLICT`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const OutputConflict: Self = Self::JOB_OUTCOME_OUTPUT_CONFLICT;
+    ///Idiomatic alias for [`Self::JOB_OUTCOME_EXPRESSION`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const Expression: Self = Self::JOB_OUTCOME_EXPRESSION;
+    ///Idiomatic alias for [`Self::JOB_OUTCOME_SETUP`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const Setup: Self = Self::JOB_OUTCOME_SETUP;
+    ///Idiomatic alias for [`Self::JOB_OUTCOME_CHECKOUT`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const Checkout: Self = Self::JOB_OUTCOME_CHECKOUT;
+    ///Idiomatic alias for [`Self::JOB_OUTCOME_RUNNER_ERROR`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const RunnerError: Self = Self::JOB_OUTCOME_RUNNER_ERROR;
+    ///Idiomatic alias for [`Self::JOB_OUTCOME_TIMEOUT`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const Timeout: Self = Self::JOB_OUTCOME_TIMEOUT;
+    ///Idiomatic alias for [`Self::JOB_OUTCOME_CANCELLED`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const Cancelled: Self = Self::JOB_OUTCOME_CANCELLED;
+}
+impl ::core::default::Default for JobOutcome {
+    fn default() -> Self {
+        Self::JOB_OUTCOME_UNSPECIFIED
+    }
+}
+impl ::serde::Serialize for JobOutcome {
+    fn serialize<S: ::serde::Serializer>(
+        &self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        s.serialize_str(::buffa::Enumeration::proto_name(self))
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for JobOutcome {
+    fn deserialize<D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        struct _V;
+        impl ::serde::de::Visitor<'_> for _V {
+            type Value = JobOutcome;
+            fn expecting(
+                &self,
+                f: &mut ::core::fmt::Formatter<'_>,
+            ) -> ::core::fmt::Result {
+                f.write_str(
+                    concat!("a string, integer, or null for ", stringify!(JobOutcome)),
+                )
+            }
+            fn visit_str<E: ::serde::de::Error>(
+                self,
+                v: &str,
+            ) -> ::core::result::Result<JobOutcome, E> {
+                <JobOutcome as ::buffa::Enumeration>::from_proto_name(v)
+                    .ok_or_else(|| { ::serde::de::Error::unknown_variant(v, &[]) })
+            }
+            fn visit_i64<E: ::serde::de::Error>(
+                self,
+                v: i64,
+            ) -> ::core::result::Result<JobOutcome, E> {
+                let v32 = i32::try_from(v)
+                    .map_err(|_| {
+                        ::serde::de::Error::custom(
+                            ::buffa::alloc::format!("enum value {v} out of i32 range"),
+                        )
+                    })?;
+                <JobOutcome as ::buffa::Enumeration>::from_i32(v32)
+                    .ok_or_else(|| {
+                        ::serde::de::Error::custom(
+                            ::buffa::alloc::format!("unknown enum value {v32}"),
+                        )
+                    })
+            }
+            fn visit_u64<E: ::serde::de::Error>(
+                self,
+                v: u64,
+            ) -> ::core::result::Result<JobOutcome, E> {
+                let v32 = i32::try_from(v)
+                    .map_err(|_| {
+                        ::serde::de::Error::custom(
+                            ::buffa::alloc::format!("enum value {v} out of i32 range"),
+                        )
+                    })?;
+                <JobOutcome as ::buffa::Enumeration>::from_i32(v32)
+                    .ok_or_else(|| {
+                        ::serde::de::Error::custom(
+                            ::buffa::alloc::format!("unknown enum value {v32}"),
+                        )
+                    })
+            }
+            fn visit_unit<E: ::serde::de::Error>(
+                self,
+            ) -> ::core::result::Result<JobOutcome, E> {
+                ::core::result::Result::Ok(::core::default::Default::default())
+            }
+        }
+        d.deserialize_any(_V)
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for JobOutcome {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+impl ::buffa::Enumeration for JobOutcome {
+    fn from_i32(value: i32) -> ::core::option::Option<Self> {
+        match value {
+            0i32 => ::core::option::Option::Some(Self::JOB_OUTCOME_UNSPECIFIED),
+            1i32 => ::core::option::Option::Some(Self::JOB_OUTCOME_SUCCESS),
+            2i32 => ::core::option::Option::Some(Self::JOB_OUTCOME_SCRIPT),
+            3i32 => ::core::option::Option::Some(Self::JOB_OUTCOME_MISSING_OUTPUT),
+            4i32 => ::core::option::Option::Some(Self::JOB_OUTCOME_OUTPUT_CONFLICT),
+            5i32 => ::core::option::Option::Some(Self::JOB_OUTCOME_EXPRESSION),
+            6i32 => ::core::option::Option::Some(Self::JOB_OUTCOME_SETUP),
+            7i32 => ::core::option::Option::Some(Self::JOB_OUTCOME_CHECKOUT),
+            8i32 => ::core::option::Option::Some(Self::JOB_OUTCOME_RUNNER_ERROR),
+            9i32 => ::core::option::Option::Some(Self::JOB_OUTCOME_TIMEOUT),
+            10i32 => ::core::option::Option::Some(Self::JOB_OUTCOME_CANCELLED),
+            _ => ::core::option::Option::None,
+        }
+    }
+    fn to_i32(&self) -> i32 {
+        *self as i32
+    }
+    fn proto_name(&self) -> &'static str {
+        match self {
+            Self::JOB_OUTCOME_UNSPECIFIED => "JOB_OUTCOME_UNSPECIFIED",
+            Self::JOB_OUTCOME_SUCCESS => "JOB_OUTCOME_SUCCESS",
+            Self::JOB_OUTCOME_SCRIPT => "JOB_OUTCOME_SCRIPT",
+            Self::JOB_OUTCOME_MISSING_OUTPUT => "JOB_OUTCOME_MISSING_OUTPUT",
+            Self::JOB_OUTCOME_OUTPUT_CONFLICT => "JOB_OUTCOME_OUTPUT_CONFLICT",
+            Self::JOB_OUTCOME_EXPRESSION => "JOB_OUTCOME_EXPRESSION",
+            Self::JOB_OUTCOME_SETUP => "JOB_OUTCOME_SETUP",
+            Self::JOB_OUTCOME_CHECKOUT => "JOB_OUTCOME_CHECKOUT",
+            Self::JOB_OUTCOME_RUNNER_ERROR => "JOB_OUTCOME_RUNNER_ERROR",
+            Self::JOB_OUTCOME_TIMEOUT => "JOB_OUTCOME_TIMEOUT",
+            Self::JOB_OUTCOME_CANCELLED => "JOB_OUTCOME_CANCELLED",
+        }
+    }
+    fn from_proto_name(name: &str) -> ::core::option::Option<Self> {
+        match name {
+            "JOB_OUTCOME_UNSPECIFIED" => {
+                ::core::option::Option::Some(Self::JOB_OUTCOME_UNSPECIFIED)
+            }
+            "JOB_OUTCOME_SUCCESS" => {
+                ::core::option::Option::Some(Self::JOB_OUTCOME_SUCCESS)
+            }
+            "JOB_OUTCOME_SCRIPT" => {
+                ::core::option::Option::Some(Self::JOB_OUTCOME_SCRIPT)
+            }
+            "JOB_OUTCOME_MISSING_OUTPUT" => {
+                ::core::option::Option::Some(Self::JOB_OUTCOME_MISSING_OUTPUT)
+            }
+            "JOB_OUTCOME_OUTPUT_CONFLICT" => {
+                ::core::option::Option::Some(Self::JOB_OUTCOME_OUTPUT_CONFLICT)
+            }
+            "JOB_OUTCOME_EXPRESSION" => {
+                ::core::option::Option::Some(Self::JOB_OUTCOME_EXPRESSION)
+            }
+            "JOB_OUTCOME_SETUP" => ::core::option::Option::Some(Self::JOB_OUTCOME_SETUP),
+            "JOB_OUTCOME_CHECKOUT" => {
+                ::core::option::Option::Some(Self::JOB_OUTCOME_CHECKOUT)
+            }
+            "JOB_OUTCOME_RUNNER_ERROR" => {
+                ::core::option::Option::Some(Self::JOB_OUTCOME_RUNNER_ERROR)
+            }
+            "JOB_OUTCOME_TIMEOUT" => {
+                ::core::option::Option::Some(Self::JOB_OUTCOME_TIMEOUT)
+            }
+            "JOB_OUTCOME_CANCELLED" => {
+                ::core::option::Option::Some(Self::JOB_OUTCOME_CANCELLED)
+            }
+            _ => ::core::option::Option::None,
+        }
+    }
+    fn values() -> &'static [Self] {
+        &[
+            Self::JOB_OUTCOME_UNSPECIFIED,
+            Self::JOB_OUTCOME_SUCCESS,
+            Self::JOB_OUTCOME_SCRIPT,
+            Self::JOB_OUTCOME_MISSING_OUTPUT,
+            Self::JOB_OUTCOME_OUTPUT_CONFLICT,
+            Self::JOB_OUTCOME_EXPRESSION,
+            Self::JOB_OUTCOME_SETUP,
+            Self::JOB_OUTCOME_CHECKOUT,
+            Self::JOB_OUTCOME_RUNNER_ERROR,
+            Self::JOB_OUTCOME_TIMEOUT,
+            Self::JOB_OUTCOME_CANCELLED,
+        ]
+    }
+}
 /// CacheKind says which cache an entry belongs to.
 #[allow(non_camel_case_types)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -6147,16 +6393,16 @@ pub struct CompleteJobRequest {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
     )]
     pub job_id: ::buffa::alloc::string::String,
-    /// "success", "failure" or "cancelled" (as JobResult.result).
+    /// How it ended.
     ///
-    /// Field 2: `result`
+    /// Field 2: `outcome`
     #[serde(
-        rename = "result",
-        with = "::buffa::json_helpers::proto_string",
-        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+        rename = "outcome",
+        with = "::buffa::json_helpers::proto_enum",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_default_enum_value"
     )]
-    pub result: ::buffa::alloc::string::String,
-    /// Why, when it didn't succeed.
+    pub outcome: ::buffa::EnumValue<JobOutcome>,
+    /// Why, for people, when it didn't succeed.
     ///
     /// Field 3: `reason`
     #[serde(
@@ -6184,20 +6430,6 @@ pub struct CompleteJobRequest {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u64"
     )]
     pub last_seq: u64,
-    /// Why it didn't succeed, for programs: "script", "missing_output",
-    /// "output_conflict", "expression", "setup", "checkout", "runner_error",
-    /// "condition", "dependency" or "cancelled" (docs/design/runner-protocol.md). The server
-    /// derives the job's result from it: "setup", "checkout" and "runner_error"
-    /// end the job as an error rather than a failure. Empty on success.
-    ///
-    /// Field 6: `reason_code`
-    #[serde(
-        rename = "reasonCode",
-        alias = "reason_code",
-        with = "::buffa::json_helpers::proto_string",
-        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
-    )]
-    pub reason_code: ::buffa::alloc::string::String,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -6206,11 +6438,10 @@ impl ::core::fmt::Debug for CompleteJobRequest {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("CompleteJobRequest")
             .field("job_id", &self.job_id)
-            .field("result", &self.result)
+            .field("outcome", &self.outcome)
             .field("reason", &self.reason)
             .field("outputs", &self.outputs)
             .field("last_seq", &self.last_seq)
-            .field("reason_code", &self.reason_code)
             .finish()
     }
 }
@@ -6244,8 +6475,11 @@ impl ::buffa::Message for CompleteJobRequest {
         if !self.job_id.is_empty() {
             size += 1u64 + ::buffa::types::string_encoded_len(&self.job_id) as u64;
         }
-        if !self.result.is_empty() {
-            size += 1u64 + ::buffa::types::string_encoded_len(&self.result) as u64;
+        {
+            let val = self.outcome.to_i32();
+            if val != 0 {
+                size += 1u64 + ::buffa::types::int32_encoded_len(val) as u64;
+            }
         }
         if !self.reason.is_empty() {
             size += 1u64 + ::buffa::types::string_encoded_len(&self.reason) as u64;
@@ -6261,9 +6495,6 @@ impl ::buffa::Message for CompleteJobRequest {
         if self.last_seq != 0u64 {
             size += 1u64 + ::buffa::types::uint64_encoded_len(self.last_seq) as u64;
         }
-        if !self.reason_code.is_empty() {
-            size += 1u64 + ::buffa::types::string_encoded_len(&self.reason_code) as u64;
-        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -6277,8 +6508,11 @@ impl ::buffa::Message for CompleteJobRequest {
         if !self.job_id.is_empty() {
             ::buffa::types::put_string_field(1u32, &self.job_id, buf);
         }
-        if !self.result.is_empty() {
-            ::buffa::types::put_string_field(2u32, &self.result, buf);
+        {
+            let val = self.outcome.to_i32();
+            if val != 0 {
+                ::buffa::types::put_int32_field(2u32, val, buf);
+            }
         }
         if !self.reason.is_empty() {
             ::buffa::types::put_string_field(3u32, &self.reason, buf);
@@ -6293,9 +6527,6 @@ impl ::buffa::Message for CompleteJobRequest {
         }
         if self.last_seq != 0u64 {
             ::buffa::types::put_uint64_field(5u32, self.last_seq, buf);
-        }
-        if !self.reason_code.is_empty() {
-            ::buffa::types::put_string_field(6u32, &self.reason_code, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -6320,9 +6551,11 @@ impl ::buffa::Message for CompleteJobRequest {
             2u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
+                    ::buffa::encoding::WireType::Varint,
                 )?;
-                ::buffa::types::merge_string(&mut self.result, buf)?;
+                self.outcome = ::buffa::EnumValue::from(
+                    ::buffa::types::decode_int32(buf)?,
+                );
             }
             3u32 => {
                 ::buffa::encoding::check_wire_type(
@@ -6349,13 +6582,6 @@ impl ::buffa::Message for CompleteJobRequest {
                 )?;
                 self.last_seq = ::buffa::types::decode_uint64(buf)?;
             }
-            6u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
-                ::buffa::types::merge_string(&mut self.reason_code, buf)?;
-            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -6365,11 +6591,10 @@ impl ::buffa::Message for CompleteJobRequest {
     }
     fn clear(&mut self) {
         self.job_id.clear();
-        self.result.clear();
+        self.outcome = ::buffa::EnumValue::from(0);
         self.reason.clear();
         self.outputs = ::buffa::MessageField::none();
         self.last_seq = 0u64;
-        self.reason_code.clear();
         self.__buffa_unknown_fields.clear();
     }
 }

@@ -2927,16 +2927,16 @@ pub const __CACHE_PUT_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
 pub struct JobDone {
-    /// "success", "failure" or "cancelled".
+    /// How it ended.
     ///
-    /// Field 1: `result`
+    /// Field 1: `outcome`
     #[serde(
-        rename = "result",
-        with = "::buffa::json_helpers::proto_string",
-        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+        rename = "outcome",
+        with = "::buffa::json_helpers::proto_enum",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_default_enum_value"
     )]
-    pub result: ::buffa::alloc::string::String,
-    /// Why, when it didn't succeed.
+    pub outcome: ::buffa::EnumValue<super::super::v1::JobOutcome>,
+    /// Why, for people, when it didn't succeed.
     ///
     /// Field 2: `reason`
     #[serde(
@@ -2955,16 +2955,6 @@ pub struct JobDone {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u64"
     )]
     pub last_seq: u64,
-    /// Why it didn't succeed, for programs (CompleteJobRequest.reason_code).
-    ///
-    /// Field 4: `reason_code`
-    #[serde(
-        rename = "reasonCode",
-        alias = "reason_code",
-        with = "::buffa::json_helpers::proto_string",
-        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
-    )]
-    pub reason_code: ::buffa::alloc::string::String,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -2972,10 +2962,9 @@ pub struct JobDone {
 impl ::core::fmt::Debug for JobDone {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("JobDone")
-            .field("result", &self.result)
+            .field("outcome", &self.outcome)
             .field("reason", &self.reason)
             .field("last_seq", &self.last_seq)
-            .field("reason_code", &self.reason_code)
             .finish()
     }
 }
@@ -3006,17 +2995,17 @@ impl ::buffa::Message for JobDone {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         let mut size = 0u64;
-        if !self.result.is_empty() {
-            size += 1u64 + ::buffa::types::string_encoded_len(&self.result) as u64;
+        {
+            let val = self.outcome.to_i32();
+            if val != 0 {
+                size += 1u64 + ::buffa::types::int32_encoded_len(val) as u64;
+            }
         }
         if !self.reason.is_empty() {
             size += 1u64 + ::buffa::types::string_encoded_len(&self.reason) as u64;
         }
         if self.last_seq != 0u64 {
             size += 1u64 + ::buffa::types::uint64_encoded_len(self.last_seq) as u64;
-        }
-        if !self.reason_code.is_empty() {
-            size += 1u64 + ::buffa::types::string_encoded_len(&self.reason_code) as u64;
         }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
@@ -3028,17 +3017,17 @@ impl ::buffa::Message for JobDone {
     ) {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
-        if !self.result.is_empty() {
-            ::buffa::types::put_string_field(1u32, &self.result, buf);
+        {
+            let val = self.outcome.to_i32();
+            if val != 0 {
+                ::buffa::types::put_int32_field(1u32, val, buf);
+            }
         }
         if !self.reason.is_empty() {
             ::buffa::types::put_string_field(2u32, &self.reason, buf);
         }
         if self.last_seq != 0u64 {
             ::buffa::types::put_uint64_field(3u32, self.last_seq, buf);
-        }
-        if !self.reason_code.is_empty() {
-            ::buffa::types::put_string_field(4u32, &self.reason_code, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -3056,9 +3045,11 @@ impl ::buffa::Message for JobDone {
             1u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
+                    ::buffa::encoding::WireType::Varint,
                 )?;
-                ::buffa::types::merge_string(&mut self.result, buf)?;
+                self.outcome = ::buffa::EnumValue::from(
+                    ::buffa::types::decode_int32(buf)?,
+                );
             }
             2u32 => {
                 ::buffa::encoding::check_wire_type(
@@ -3074,13 +3065,6 @@ impl ::buffa::Message for JobDone {
                 )?;
                 self.last_seq = ::buffa::types::decode_uint64(buf)?;
             }
-            4u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
-                ::buffa::types::merge_string(&mut self.reason_code, buf)?;
-            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -3089,10 +3073,9 @@ impl ::buffa::Message for JobDone {
         ::core::result::Result::Ok(())
     }
     fn clear(&mut self) {
-        self.result.clear();
+        self.outcome = ::buffa::EnumValue::from(0);
         self.reason.clear();
         self.last_seq = 0u64;
-        self.reason_code.clear();
         self.__buffa_unknown_fields.clear();
     }
 }

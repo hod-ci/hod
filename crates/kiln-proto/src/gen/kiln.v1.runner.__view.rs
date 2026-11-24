@@ -9613,11 +9613,11 @@ pub struct CompleteJobRequestView<'a> {
     ///
     /// Field 1: `job_id`
     pub job_id: &'a str,
-    /// "success", "failure" or "cancelled" (as JobResult.result).
+    /// How it ended.
     ///
-    /// Field 2: `result`
-    pub result: &'a str,
-    /// Why, when it didn't succeed.
+    /// Field 2: `outcome`
+    pub outcome: ::buffa::EnumValue<super::super::JobOutcome>,
+    /// Why, for people, when it didn't succeed.
     ///
     /// Field 3: `reason`
     pub reason: &'a str,
@@ -9632,14 +9632,6 @@ pub struct CompleteJobRequestView<'a> {
     ///
     /// Field 5: `last_seq`
     pub last_seq: u64,
-    /// Why it didn't succeed, for programs: "script", "missing_output",
-    /// "output_conflict", "expression", "setup", "checkout", "runner_error",
-    /// "condition", "dependency" or "cancelled" (docs/design/runner-protocol.md). The server
-    /// derives the job's result from it: "setup", "checkout" and "runner_error"
-    /// end the job as an error rather than a failure. Empty on success.
-    ///
-    /// Field 6: `reason_code`
-    pub reason_code: &'a str,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for CompleteJobRequestView<'a> {
@@ -9682,9 +9674,11 @@ impl<'a> ::buffa::MessageView<'a> for CompleteJobRequestView<'a> {
             2u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
+                    ::buffa::encoding::WireType::Varint,
                 )?;
-                view.result = ::buffa::types::borrow_str(&mut cur)?;
+                view.outcome = ::buffa::EnumValue::from(
+                    ::buffa::types::decode_int32(&mut cur)?,
+                );
             }
             3u32 => {
                 ::buffa::encoding::check_wire_type(
@@ -9721,13 +9715,6 @@ impl<'a> ::buffa::MessageView<'a> for CompleteJobRequestView<'a> {
                 )?;
                 view.last_seq = ::buffa::types::decode_uint64(&mut cur)?;
             }
-            6u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
-                view.reason_code = ::buffa::types::borrow_str(&mut cur)?;
-            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
                 let span_len = before_tag.len() - cur.len();
@@ -9751,7 +9738,7 @@ impl<'a> ::buffa::MessageView<'a> for CompleteJobRequestView<'a> {
         let _ = __buffa_src;
         ::core::result::Result::Ok(super::super::CompleteJobRequest {
             job_id: self.job_id.to_string(),
-            result: self.result.to_string(),
+            outcome: self.outcome,
             reason: self.reason.to_string(),
             outputs: match self.outputs.as_option() {
                 Some(v) => {
@@ -9763,7 +9750,6 @@ impl<'a> ::buffa::MessageView<'a> for CompleteJobRequestView<'a> {
                 None => ::buffa::MessageField::none(),
             },
             last_seq: self.last_seq,
-            reason_code: self.reason_code.to_string(),
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -9778,8 +9764,11 @@ impl<'a> ::buffa::ViewEncode<'a> for CompleteJobRequestView<'a> {
         if !self.job_id.is_empty() {
             size += 1u64 + ::buffa::types::string_encoded_len(&self.job_id) as u64;
         }
-        if !self.result.is_empty() {
-            size += 1u64 + ::buffa::types::string_encoded_len(&self.result) as u64;
+        {
+            let val = self.outcome.to_i32();
+            if val != 0 {
+                size += 1u64 + ::buffa::types::int32_encoded_len(val) as u64;
+            }
         }
         if !self.reason.is_empty() {
             size += 1u64 + ::buffa::types::string_encoded_len(&self.reason) as u64;
@@ -9795,9 +9784,6 @@ impl<'a> ::buffa::ViewEncode<'a> for CompleteJobRequestView<'a> {
         if self.last_seq != 0u64 {
             size += 1u64 + ::buffa::types::uint64_encoded_len(self.last_seq) as u64;
         }
-        if !self.reason_code.is_empty() {
-            size += 1u64 + ::buffa::types::string_encoded_len(&self.reason_code) as u64;
-        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -9812,8 +9798,11 @@ impl<'a> ::buffa::ViewEncode<'a> for CompleteJobRequestView<'a> {
         if !self.job_id.is_empty() {
             ::buffa::types::put_string_field(1u32, &self.job_id, buf);
         }
-        if !self.result.is_empty() {
-            ::buffa::types::put_string_field(2u32, &self.result, buf);
+        {
+            let val = self.outcome.to_i32();
+            if val != 0 {
+                ::buffa::types::put_int32_field(2u32, val, buf);
+            }
         }
         if !self.reason.is_empty() {
             ::buffa::types::put_string_field(3u32, &self.reason, buf);
@@ -9828,9 +9817,6 @@ impl<'a> ::buffa::ViewEncode<'a> for CompleteJobRequestView<'a> {
         }
         if self.last_seq != 0u64 {
             ::buffa::types::put_uint64_field(5u32, self.last_seq, buf);
-        }
-        if !self.reason_code.is_empty() {
-            ::buffa::types::put_string_field(6u32, &self.reason_code, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -9856,8 +9842,8 @@ impl<'__a> ::serde::Serialize for CompleteJobRequestView<'__a> {
         if !::buffa::json_helpers::skip_if::is_empty_str(self.job_id) {
             __map.serialize_entry("jobId", self.job_id)?;
         }
-        if !::buffa::json_helpers::skip_if::is_empty_str(self.result) {
-            __map.serialize_entry("result", self.result)?;
+        if !::buffa::json_helpers::skip_if::is_default_enum_value(&self.outcome) {
+            __map.serialize_entry("outcome", &self.outcome)?;
         }
         if !::buffa::json_helpers::skip_if::is_empty_str(self.reason) {
             __map.serialize_entry("reason", self.reason)?;
@@ -9873,9 +9859,6 @@ impl<'__a> ::serde::Serialize for CompleteJobRequestView<'__a> {
                     "lastSeq",
                     &::buffa::json_helpers::ProtoJson(&self.last_seq),
                 )?;
-        }
-        if !::buffa::json_helpers::skip_if::is_empty_str(self.reason_code) {
-            __map.serialize_entry("reasonCode", self.reason_code)?;
         }
         __map.end()
     }
@@ -9979,14 +9962,14 @@ impl CompleteJobRequestOwnedView {
     pub fn job_id(&self) -> &'_ str {
         self.0.reborrow().job_id
     }
-    /// "success", "failure" or "cancelled" (as JobResult.result).
+    /// How it ended.
     ///
-    /// Field 2: `result`
+    /// Field 2: `outcome`
     #[must_use]
-    pub fn result(&self) -> &'_ str {
-        self.0.reborrow().result
+    pub fn outcome(&self) -> ::buffa::EnumValue<super::super::JobOutcome> {
+        self.0.reborrow().outcome
     }
-    /// Why, when it didn't succeed.
+    /// Why, for people, when it didn't succeed.
     ///
     /// Field 3: `reason`
     #[must_use]
@@ -10009,17 +9992,6 @@ impl CompleteJobRequestOwnedView {
     #[must_use]
     pub fn last_seq(&self) -> u64 {
         self.0.reborrow().last_seq
-    }
-    /// Why it didn't succeed, for programs: "script", "missing_output",
-    /// "output_conflict", "expression", "setup", "checkout", "runner_error",
-    /// "condition", "dependency" or "cancelled" (docs/design/runner-protocol.md). The server
-    /// derives the job's result from it: "setup", "checkout" and "runner_error"
-    /// end the job as an error rather than a failure. Empty on success.
-    ///
-    /// Field 6: `reason_code`
-    #[must_use]
-    pub fn reason_code(&self) -> &'_ str {
-        self.0.reborrow().reason_code
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<CompleteJobRequestView<'static>>>

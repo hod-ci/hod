@@ -15,7 +15,7 @@ use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
-use buffa::{Message, MessageField};
+use buffa::{EnumValue, Message, MessageField};
 use connectrpc::ErrorCode;
 use connectrpc::client::CallOptions;
 use kiln_api::ReasonCode;
@@ -26,6 +26,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::{ChildStdin, ChildStdout, Command};
 use tokio::sync::{mpsc, watch};
 
+use super::job::outcome;
 use super::pipe::{check_len, encode_frame};
 use super::supervisor::{Client, Shared};
 use super::{archive, source};
@@ -157,8 +158,7 @@ impl Task {
             });
             self.flush_all().await;
             self.complete(
-                "failure",
-                ReasonCode::Checkout.as_str(),
+                outcome(Some(ReasonCode::Checkout)),
                 &format!("checkout failed: {e}"),
                 1,
             )
@@ -166,18 +166,16 @@ impl Task {
             return;
         }
 
-        let (result, code, reason, last_seq) = match self.supervise(&src).await {
-            Ok(done) => (done.result, done.reason_code, done.reason, done.last_seq),
+        let (outcome, reason, last_seq) = match self.supervise(&src).await {
+            Ok(done) => (done.outcome, done.reason, done.last_seq),
             Err(e) if self.cancelled => (
-                "cancelled".into(),
-                ReasonCode::Cancelled.to_string(),
+                outcome(Some(ReasonCode::Cancelled)).into(),
                 e,
                 self.last_seq(),
             ),
             // The job process died without a result.
             Err(e) => (
-                "failure".into(),
-                ReasonCode::RunnerError.to_string(),
+                outcome(Some(ReasonCode::RunnerError)).into(),
                 e,
                 self.last_seq(),
             ),
@@ -187,8 +185,8 @@ impl Task {
             eprintln!("kiln runner: stopped {name} without completing it");
             return;
         }
-        self.complete(&result, &code, &reason, last_seq).await;
-        eprintln!("kiln runner: {name} ended: {result}");
+        self.complete(outcome, &reason, last_seq).await;
+        eprintln!("kiln runner: {name} ended: {outcome:?}");
     }
 
     fn last_seq(&self) -> u64 {
@@ -383,13 +381,17 @@ impl Task {
         }
     }
 
-    /// Completes the job; `code` is a reason code, as sent.
-    async fn complete(&mut self, result: &str, code: &str, reason: &str, last_seq: u64) {
+    /// Completes the job.
+    async fn complete(
+        &mut self,
+        outcome: impl Into<EnumValue<ir::JobOutcome>>,
+        reason: &str,
+        last_seq: u64,
+    ) {
         let req = ir::CompleteJobRequest {
             job_id: self.a.job_id.clone(),
-            result: result.into(),
+            outcome: outcome.into(),
             reason: reason.into(),
-            reason_code: code.into(),
             outputs: MessageField::some(ir::JobOutputs {
                 archives: self.outputs.clone(),
                 ..Default::default()

@@ -165,25 +165,27 @@ impl Runner {
             .map(|r| r.into_owned())
     }
 
+    /// Completes `a` with `outcome`, as `success`, `failure` (a script
+    /// failure) or a reason code's name, such as `checkout`.
     pub(crate) async fn complete(
         &self,
         a: &ir::JobAssignment,
-        result: &str,
+        outcome: &str,
     ) -> Result<(), ConnectError> {
-        self.complete_with(a, result, "").await
-    }
-
-    async fn complete_with(
-        &self,
-        a: &ir::JobAssignment,
-        result: &str,
-        code: &str,
-    ) -> Result<(), ConnectError> {
+        use ir::JobOutcome as O;
+        let outcome = match outcome {
+            "success" => O::JOB_OUTCOME_SUCCESS,
+            "failure" => O::JOB_OUTCOME_SCRIPT,
+            "checkout" => O::JOB_OUTCOME_CHECKOUT,
+            "cancelled" => O::JOB_OUTCOME_CANCELLED,
+            "timeout" => O::JOB_OUTCOME_TIMEOUT,
+            "unspecified" => O::JOB_OUTCOME_UNSPECIFIED,
+            other => panic!("no outcome {other:?} in the tests"),
+        };
         self.job(a)
             .complete_job(ir::CompleteJobRequest {
                 job_id: a.job_id.clone(),
-                result: result.into(),
-                reason_code: code.into(),
+                outcome: outcome.into(),
                 reason: "it broke".into(),
                 ..Default::default()
             })
@@ -841,14 +843,11 @@ async fn a_run_goes_through_a_runner_with_its_log() {
     let b = r.take().await;
     assert_eq!(b.job_name, "test");
     assert_eq!(b.needs["build"].result, "success");
-    // A failure with a code the protocol doesn't know is refused; a
-    // checkout failure is an error (the code decides).
-    let err = r
-        .complete_with(&b, "failure", "gremlins")
-        .await
-        .unwrap_err();
+    // An outcome that isn't set is refused; a checkout failure is an
+    // error (the outcome's code decides).
+    let err = r.complete(&b, "unspecified").await.unwrap_err();
     assert_eq!(err.code, ErrorCode::InvalidArgument);
-    r.complete_with(&b, "failure", "checkout").await.unwrap();
+    r.complete(&b, "checkout").await.unwrap();
     let now = f.run(&run).await;
     assert_eq!(
         result(&now, "test"),
@@ -1243,7 +1242,7 @@ async fn cancelling_a_run_reaches_its_runner() {
     let reply = r.sync(&[(&a.job_id, a.lease)], 0).await;
     assert_eq!(cancels(&reply), std::slice::from_ref(&a.job_id));
 
-    r.complete_with(&a, "cancelled", "cancelled").await.unwrap();
+    r.complete(&a, "cancelled").await.unwrap();
     let now = f.run(&run).await;
     assert_eq!(
         (now.status, now.result),
@@ -1373,7 +1372,7 @@ async fn outputs_must_be_the_jobs_own_uploads() {
 
     let complete = |key: &str| ir::CompleteJobRequest {
         job_id: a.job_id.clone(),
-        result: "success".into(),
+        outcome: ir::JobOutcome::JOB_OUTCOME_SUCCESS.into(),
         outputs: MessageField::some(ir::JobOutputs {
             archives: vec![ir::Blob {
                 key: key.into(),
@@ -1513,7 +1512,7 @@ async fn a_newer_run_in_a_group_supersedes_one_a_runner_has() {
 
     let reply = r.push(&a, vec![log(1, 0, 0, "x\n")]).await.unwrap();
     assert!(reply.cancel, "PushJobEvents tells the runner to stop");
-    r.complete_with(&a, "cancelled", "cancelled").await.unwrap();
+    r.complete(&a, "cancelled").await.unwrap();
     let now = f.run(&first).await;
     assert_eq!(
         (now.status, now.result),
@@ -1545,14 +1544,14 @@ async fn a_timed_out_job_is_retried_on_the_next_sync() {
     assert_eq!(a.job_timeout_ms, 6 * 3600 * 1000, "the server's default");
     r.push(&a, vec![log(1, 0, 0, "x\n")]).await.unwrap();
     // The runner's engine stopped it at its timeout.
-    r.complete_with(&a, "failure", "timeout").await.unwrap();
+    r.complete(&a, "timeout").await.unwrap();
     // Sent again, the completion is accepted as a retry of the same call.
-    r.complete_with(&a, "failure", "timeout").await.unwrap();
+    r.complete(&a, "timeout").await.unwrap();
     let now = f.run(&run).await;
     assert_eq!(status(&now, "build"), JobStatus::Queued, "{now:?}");
     let b = r.take().await;
     assert_eq!(b.attempt, a.attempt + 1);
-    r.complete_with(&b, "failure", "timeout").await.unwrap();
+    r.complete(&b, "timeout").await.unwrap();
     let now = f.run(&run).await;
     assert_eq!(
         result(&now, "build"),

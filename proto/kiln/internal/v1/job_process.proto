@@ -155,12 +155,10 @@ message CachePut {
 
 // JobDone reports how the job ended.
 message JobDone {
-  // "success", "failure" or "cancelled".
-  string result = 1;
-  // Why, when it didn't succeed.
+  // How it ended.
+  kiln.v1.JobOutcome outcome = 1;
+  // Why, for people, when it didn't succeed.
   string reason = 2;
   // Sequence number of the last event sent.
   uint64 last_seq = 3;
-  // Why it didn't succeed, for programs (CompleteJobRequest.reason_code).
-  string reason_code = 4;
 }

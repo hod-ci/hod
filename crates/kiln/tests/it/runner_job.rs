@@ -9,6 +9,8 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
+const SUCCESS: ir::JobOutcome = ir::JobOutcome::JOB_OUTCOME_SUCCESS;
+
 use buffa::{Message, MessageField};
 use kiln_executor::Docker;
 use kiln_pipeline::ir;
@@ -341,8 +343,7 @@ fn runs_a_job_and_reports_its_events_and_outputs() {
     };
     let mut s = f.start("make", &[], 1);
     let done = s.finish();
-    assert_eq!(done.result, "success", "{}", done.reason);
-    assert_eq!(done.reason_code, "");
+    assert_eq!(done.outcome, SUCCESS, "{}", done.reason);
 
     let seqs: Vec<u64> = s.events.iter().map(|e| e.seq).collect();
     assert_eq!(seqs, (1..=seqs.len() as u64).collect::<Vec<_>>());
@@ -374,11 +375,11 @@ fn runs_a_job_and_reports_its_events_and_outputs() {
 fn gets_needed_outputs_and_uses_the_step_cache() {
     let Some(f) = Fixture::new("use") else { return };
     let made = f.start("make", &[], 1).finish();
-    assert_eq!(made.result, "success", "{}", made.reason);
+    assert_eq!(made.outcome, SUCCESS, "{}", made.reason);
 
     let mut first = f.start("use", &["make"], 2);
     let done = first.finish();
-    assert_eq!(done.result, "success", "{}", done.reason);
+    assert_eq!(done.outcome, SUCCESS, "{}", done.reason);
     assert_eq!(first.logs()[&Some(0)], ["made"], "outputs of make arrived");
     assert_eq!(
         first.requests,
@@ -391,7 +392,7 @@ fn gets_needed_outputs_and_uses_the_step_cache() {
     );
 
     let mut second = f.start("use", &["make"], 3);
-    assert_eq!(second.finish().result, "success");
+    assert_eq!(second.finish().outcome, SUCCESS);
     use ir::StepOutcome as O;
     assert_eq!(
         second.outcomes(),
@@ -408,10 +409,10 @@ fn a_job_without_cache_scopes_never_asks_for_the_cache() {
     let Some(f) = Fixture::new("nocache") else {
         return;
     };
-    assert_eq!(f.start("make", &[], 1).finish().result, "success");
+    assert_eq!(f.start("make", &[], 1).finish().outcome, SUCCESS);
     for n in [2, 3] {
         let mut s = f.start_with("use", &["make"], n, true, false);
-        assert_eq!(s.finish().result, "success");
+        assert_eq!(s.finish().outcome, SUCCESS);
         use ir::StepOutcome as O;
         assert_eq!(
             s.outcomes(),
@@ -440,8 +441,12 @@ fn docker_jobs_fail_on_runners_that_dont_allow_them() {
     };
     let done = f.start_with("slow-dind", &[], 1, false, true).finish();
     // The job process reports the code; the server derives `error` from it.
-    assert_eq!(done.result, "failure", "{}", done.reason);
-    assert_eq!(done.reason_code, "setup");
+    assert_eq!(
+        done.outcome,
+        ir::JobOutcome::JOB_OUTCOME_SETUP,
+        "{}",
+        done.reason
+    );
     assert!(done.reason.contains("--allow-docker"), "{}", done.reason);
 }
 
@@ -468,8 +473,12 @@ fn cancel_removes_everything(name: &str, job: &str) {
     );
 
     let done = s.finish();
-    assert_eq!(done.result, "cancelled", "{}", done.reason);
-    assert_eq!(done.reason_code, "cancelled");
+    assert_eq!(
+        done.outcome,
+        ir::JobOutcome::JOB_OUTCOME_CANCELLED,
+        "{}",
+        done.reason
+    );
     use ir::StepOutcome as O;
     assert_eq!(s.outcomes(), [(0, O::STEP_OUTCOME_CANCELLED)]);
     let own = format!("label=dev.kiln.pid={pid}");

@@ -12,7 +12,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use kiln_engine::{JobRequest, Options, Reporter, RunEvent, Source, StepOutcome, Storage};
+use kiln_engine::{
+    JobRequest, Options, ReasonCode, Reporter, RunEvent, Source, StepOutcome, Storage,
+};
 use kiln_executor::Docker;
 use kiln_pipeline::{Pipeline, ir};
 use kiln_proto::kiln::internal::v1 as pipe;
@@ -22,6 +24,31 @@ use super::pipe::{Pipe, read_frame};
 use crate::Result;
 
 type Out = Pipe<Stdout>;
+
+/// The outcome a runner reports for a job that ended with `code`: `None`
+/// is a success. Codes only the server decides (a skip, a lost runner)
+/// never come from a job, and count as the runner's error if they did.
+pub(crate) fn outcome(code: Option<ReasonCode>) -> ir::JobOutcome {
+    use ir::JobOutcome as O;
+    match code {
+        None => O::JOB_OUTCOME_SUCCESS,
+        Some(ReasonCode::Script) => O::JOB_OUTCOME_SCRIPT,
+        Some(ReasonCode::MissingOutput) => O::JOB_OUTCOME_MISSING_OUTPUT,
+        Some(ReasonCode::OutputConflict) => O::JOB_OUTCOME_OUTPUT_CONFLICT,
+        Some(ReasonCode::Expression) => O::JOB_OUTCOME_EXPRESSION,
+        Some(ReasonCode::Setup) => O::JOB_OUTCOME_SETUP,
+        Some(ReasonCode::Checkout) => O::JOB_OUTCOME_CHECKOUT,
+        Some(ReasonCode::Timeout) => O::JOB_OUTCOME_TIMEOUT,
+        Some(ReasonCode::Cancelled | ReasonCode::Superseded) => O::JOB_OUTCOME_CANCELLED,
+        Some(
+            ReasonCode::RunnerError
+            | ReasonCode::RunnerLost
+            | ReasonCode::NoRunner
+            | ReasonCode::Condition
+            | ReasonCode::Dependency,
+        ) => O::JOB_OUTCOME_RUNNER_ERROR,
+    }
+}
 
 /// Runs the job the supervisor sends, then exits. The job's result travels
 /// in `JobDone`; the exit code is non-zero only when the pipe itself failed.
@@ -55,28 +82,16 @@ pub(crate) fn run() -> Result<ExitCode> {
     }
 
     let reporter = Arc::new(Events::new(out.clone()));
-    let (result, code, reason) = match run_job(
+    let (ended, reason) = match run_job(
         &start,
         cancel.clone(),
         docker.clone(),
         out.clone(),
         reporter.clone(),
     ) {
-        Ok(report) => (
-            // The protocol's results: success, failure or cancelled.
-            report.result.cel().to_string(),
-            report
-                .code
-                .map(|c| c.as_str().to_string())
-                .unwrap_or_default(),
-            report.reason,
-        ),
+        Ok(report) => (outcome(report.code), report.reason),
         // The job couldn't be set up: a bad assignment, a broken checkout.
-        Err(e) => (
-            "failure".to_string(),
-            kiln_engine::ReasonCode::Setup.as_str().to_string(),
-            e.to_string(),
-        ),
+        Err(e) => (outcome(Some(ReasonCode::Setup)), e.to_string()),
     };
     // A cancelled job's containers are being removed by another thread
     // (cancel.rs). Report the end only once they are gone, so the supervisor
@@ -86,9 +101,8 @@ pub(crate) fn run() -> Result<ExitCode> {
     }
     out.send(
         pipe::JobDone {
-            result,
+            outcome: ended.into(),
             reason,
-            reason_code: code,
             last_seq: reporter.last_seq(),
             ..Default::default()
         }
