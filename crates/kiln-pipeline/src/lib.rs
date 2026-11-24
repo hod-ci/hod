@@ -13,6 +13,7 @@
 //! ```
 
 mod compile;
+pub mod concurrency;
 mod decide;
 mod diag;
 mod eval;

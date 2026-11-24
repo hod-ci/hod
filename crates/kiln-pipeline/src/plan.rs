@@ -3,6 +3,7 @@
 
 use std::fmt::{self, Write as _};
 
+use crate::concurrency::Group;
 use crate::eval::{EvalError, Pipeline, Tri};
 use crate::ir;
 
@@ -28,6 +29,8 @@ pub struct Plan {
     pub trigger_reason: String,
     /// Evaluated vars, formatted for people, in dependency order.
     pub vars: Vec<(String, String)>,
+    /// The run's concurrency group, if it joins one.
+    pub group: Option<Group>,
     /// Jobs, in an order where needed jobs come first.
     pub jobs: Vec<JobPlan>,
     /// Show what presets expand to (`kiln plan --expand`).
@@ -45,6 +48,8 @@ pub struct JobPlan {
     pub fail_fast: bool,
     /// Its matrix's `max_parallel`; 0 when unlimited.
     pub max_parallel: u32,
+    /// Its concurrency group, if it has one.
+    pub group: Option<Group>,
     /// Jobs this one needs.
     pub needs: Vec<String>,
     /// What would happen.
@@ -103,6 +108,7 @@ pub fn plan(pipeline: &Pipeline, event: &ir::Event) -> Result<Plan, PlanError> {
         triggered,
         trigger_reason,
         vars: Vec::new(),
+        group: None,
         jobs: Vec::new(),
         expand: false,
     };
@@ -117,6 +123,20 @@ pub fn plan(pipeline: &Pipeline, event: &ir::Event) -> Result<Plan, PlanError> {
         .iter()
         .map(|(n, v)| (n.to_string(), kiln_cel::display(v)))
         .collect();
+    // The server names the built-in group after the project, which is
+    // named after the repository.
+    let project = event
+        .repository
+        .as_option()
+        .and_then(|r| r.full_name.rsplit('/').next())
+        .filter(|n| !n.is_empty())
+        .unwrap_or("project");
+    plan.group = pipeline
+        .run_group(event, &vars, project)
+        .map_err(|error| PlanError {
+            what: "concurrency: group".into(),
+            error,
+        })?;
     for job in order(&pipeline.ir.jobs) {
         let ctx = pipeline.context(Some(job), event, &vars, None);
         let matrix = job.matrix.as_option();
@@ -125,6 +145,12 @@ pub fn plan(pipeline: &Pipeline, event: &ir::Event) -> Result<Plan, PlanError> {
             key: crate::job_key(job).to_string(),
             fail_fast: matrix.is_some_and(|m| m.fail_fast),
             max_parallel: matrix.map_or(0, |m| m.max_parallel),
+            group: pipeline
+                .job_group(job, event, &vars)
+                .map_err(|error| PlanError {
+                    what: format!("job {}: concurrency: group", job.name),
+                    error,
+                })?,
             needs: job.needs.clone(),
             status: Status::Run,
             reason: String::new(),
@@ -399,6 +425,14 @@ impl fmt::Display for Plan {
             return writeln!(f, "trigger: not triggered ({})", self.trigger_reason);
         }
         writeln!(f, "trigger: {}", self.trigger_reason)?;
+        if let Some(g) = &self.group {
+            let builtin = if g.builtin {
+                ", built in for pull requests"
+            } else {
+                ""
+            };
+            writeln!(f, "group:   {} ({}{builtin})", g.name, g.policy)?;
+        }
         if !self.vars.is_empty() {
             writeln!(f, "\nvars:")?;
             let width = self.vars.iter().map(|(n, _)| n.len()).max().unwrap_or(0);
@@ -425,6 +459,9 @@ impl fmt::Display for Plan {
             }
             if j.max_parallel > 0 {
                 notes.push(format!("max_parallel {}", j.max_parallel));
+            }
+            if let Some(g) = &j.group {
+                notes.push(format!("group {} ({})", g.name, g.policy));
             }
             if !j.caches.is_empty() {
                 let names: Vec<String> = j.caches.iter().map(cache_name).collect();

@@ -319,3 +319,37 @@ fn plans_matrix_instances() {
         "unexpected plan:\n{text}"
     );
 }
+
+#[test]
+fn plans_concurrency_groups() {
+    let src = "version: 0\non: [push, pull_request]\nconcurrency: {group: 'ci-${{ event.branch }}', policy: cancel_other}\njobs:\n  deploy:\n    matrix: {env: [prod]}\n    concurrency: {group: 'deploy-${{ matrix.env }}'}\n    steps: [{run: x}]\n";
+    let p = compile("p.yaml", src, &mut checker()).unwrap_or_else(|d| panic!("{d}"));
+    let text = plan(&p, &push("main")).unwrap().to_string();
+    assert!(
+        text.contains("group:   ci-main (cancel_other)\n"),
+        "unexpected plan:\n{text}"
+    );
+    assert!(
+        text.contains("✓ deploy (prod)  group deploy-prod (buffer_all)"),
+        "unexpected plan:\n{text}"
+    );
+
+    let src = "version: 0\non: [pull_request]\njobs:\n  a:\n    steps: [{run: x}]\n";
+    let p = compile("p.yaml", src, &mut checker()).unwrap_or_else(|d| panic!("{d}"));
+    let mut ev = push("feature");
+    ev.r#type = "pull_request".into();
+    ev.pull_request = buffa::MessageField::some(kiln_pipeline::ir::PullRequest {
+        number: 7,
+        base_branch: "main".into(),
+        ..Default::default()
+    });
+    ev.repository = buffa::MessageField::some(kiln_pipeline::ir::Repository {
+        full_name: "acme/web".into(),
+        ..Default::default()
+    });
+    let text = plan(&p, &ev).unwrap().to_string();
+    assert!(
+        text.contains("group:   pr:web:7 (cancel_other, built in for pull requests)"),
+        "unexpected plan:\n{text}"
+    );
+}

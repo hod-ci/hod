@@ -20,6 +20,10 @@ message Pipeline {
   repeated Job jobs = 4;
   // Path of the source file, relative to the repo root.
   string source_path = 5;
+  // The run's concurrency group (top-level `concurrency:`). Unset means
+  // none, except the built-in group of pull request runs; a policy of
+  // ALLOW with no group turns that off.
+  Concurrency concurrency = 6;
 }
 
 // Triggers lists the events that start a run. An unset trigger never fires.
@@ -112,6 +116,36 @@ message Job {
   repeated DependencyCache dependency_caches = 10;
   // Set for an instance of a job with a matrix.
   MatrixInstance matrix = 11;
+  // The job's concurrency group (job-level `concurrency:`), across runs.
+  Concurrency concurrency = 12;
+}
+
+// Concurrency puts a run or a job into a concurrency group: the members of
+// a group, across the org's projects, run one at a time.
+message Concurrency {
+  // The group's name, evaluated when the run is planned. Unset only with
+  // policy ALLOW at the pipeline level.
+  Template group = 1;
+  // What happens when a member joins a busy group.
+  ConcurrencyPolicy policy = 2;
+}
+
+// ConcurrencyPolicy is what a member does when it joins a busy group. The
+// names are Temporal's schedule overlap policies.
+enum ConcurrencyPolicy {
+  // Not set: BUFFER_ALL.
+  CONCURRENCY_POLICY_UNSPECIFIED = 0;
+  // Wait, behind every member that joined earlier.
+  CONCURRENCY_POLICY_BUFFER_ALL = 1;
+  // Wait, and supersede the members waiting before it.
+  CONCURRENCY_POLICY_BUFFER_ONE = 2;
+  // Don't run if the group is busy: end superseded.
+  CONCURRENCY_POLICY_SKIP = 3;
+  // Supersede every other member, running or waiting, then run.
+  CONCURRENCY_POLICY_CANCEL_OTHER = 4;
+  // No group: run in parallel. At the pipeline level it turns off the
+  // built-in group of pull request runs.
+  CONCURRENCY_POLICY_ALLOW = 5;
 }
 
 // MatrixInstance is one combination of a job's `matrix:` values.

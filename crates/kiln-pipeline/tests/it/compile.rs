@@ -382,6 +382,32 @@ const ERROR_CASES: &[(&str, &str, &[&str])] = &[
         ],
     ),
     (
+        "concurrency without a group",
+        "version: 0\non: [push]\nconcurrency: {policy: skip}\njobs:\n  a:\n    concurrency: deploy\n    steps: [{run: x}]\n",
+        &[
+            r#"concurrency: missing required key "group""#,
+            r#"job a: concurrency must be a mapping with group and policy"#,
+        ],
+    ),
+    (
+        "concurrency policies",
+        "version: 0\non: [push]\nconcurrency: {group: g, policy: allow}\njobs:\n  a:\n    concurrency: {group: g, policy: allow}\n    steps: [{run: x}]\n  b:\n    concurrency: {group: g, policy: cancel_others}\n    steps: [{run: x}]\n",
+        &[
+            r#"concurrency: policy allow takes no group"#,
+            r#"job a: concurrency: policy: allow only applies to the pipeline's concurrency"#,
+            r#"job b: concurrency: policy: unknown policy "cancel_others" (did you mean "cancel_other"?)"#,
+        ],
+    ),
+    (
+        "concurrency group scope",
+        "version: 0\non: [push]\nconcurrency: {group: '${{ matrix.os }}'}\njobs:\n  a:\n    steps: [{run: x}]\n  b:\n    needs: [a]\n    concurrency: {group: '${{ jobs.a.result }}', cancel: true}\n    steps: [{run: x}]\n",
+        &[
+            r#"concurrency: group: matrix.os: this job has no matrix"#,
+            r#"job b: concurrency: group: a concurrency group can't read jobs.a"#,
+            r#"job b: concurrency: unknown key "cancel""#,
+        ],
+    ),
+    (
         "max_parallel zero",
         "version: 0\non: [push]\njobs:\n  a:\n    matrix: {os: [linux]}\n    max_parallel: 0\n    steps: [{run: x}]\n",
         &[r#"job a: max_parallel must be a whole number of at least 1"#],

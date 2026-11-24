@@ -15,7 +15,7 @@ use yaml_rust2::scanner::TScalarStyle;
 
 // Keys accepted in v0, and keys from the design (docs/design/) that v0 rejects
 // with "not supported in v0 yet" instead of "unknown key".
-const TOP_KEYS: &[&str] = &["version", "on", "vars", "jobs"];
+const TOP_KEYS: &[&str] = &["version", "on", "vars", "concurrency", "jobs"];
 const TOP_FUTURE: &[&str] = &["inputs", "registries"];
 const TRIGGER_KEYS: &[&str] = &["push", "pull_request"];
 const TRIGGER_FUTURE: &[&str] = &["schedule", "manual", "api"];
@@ -31,13 +31,13 @@ const JOB_KEYS: &[&str] = &[
     "matrix",
     "fail_fast",
     "max_parallel",
+    "concurrency",
 ];
 const JOB_FUTURE: &[&str] = &[
     "services",
     "environment",
     "secrets",
     "identity",
-    "concurrency",
     "resources",
     "checkout",
     "timeout",
@@ -48,6 +48,7 @@ const JOB_FUTURE: &[&str] = &[
 const STEP_KEYS: &[&str] = &[
     "name", "run", "dir", "env", "if", "cache", "outputs", "push",
 ];
+const CONCURRENCY_KEYS: &[&str] = &["group", "policy"];
 const STEP_FUTURE: &[&str] = &[
     "uses", "with", "id", "secrets", "identity", "reports", "annotate", "timeout", "image",
 ];
@@ -81,6 +82,10 @@ enum Scope<'a> {
     /// A matrix job's `runs-on`, resolved when the pipeline compiles: only
     /// `matrix.*`, not even `event` or `vars`.
     RunsOn(&'a MatrixKeys),
+    /// A concurrency group's name, evaluated when the run is planned:
+    /// `event`, `vars` and a job's `matrix.*`, but no `jobs`. `None` for
+    /// the pipeline's group, or a job without a matrix.
+    Group(Option<&'a MatrixKeys>),
 }
 
 /// The keys of a job's matrix entries.
@@ -218,6 +223,11 @@ impl Compiler<'_> {
         }
         if let Some(e) = get("vars") {
             p.vars = self.vars(&e.value);
+        }
+        if let Some(e) = get("concurrency")
+            && let Some(c) = self.concurrency(&e.value, "concurrency", None, true)
+        {
+            p.concurrency = MessageField::some(c);
         }
         match get("jobs") {
             None => self
@@ -571,6 +581,12 @@ impl Compiler<'_> {
                         .count(&f.value, &format!("{what}: max_parallel"))
                         .unwrap_or_default()
                 }
+                "concurrency" => {
+                    let w = format!("{what}: concurrency");
+                    if let Some(c) = self.concurrency(&f.value, &w, keys, false) {
+                        j.concurrency = MessageField::some(c);
+                    }
+                }
                 "image" => {
                     if let Some(t) = self.template(&f.value, format!("{what}: image"), scope) {
                         j.image = MessageField::some(t);
@@ -912,6 +928,88 @@ impl Compiler<'_> {
             self.diags.add(pos, p);
         }
         out
+    }
+
+    /// A `concurrency:` mapping: `group` (a template) and `policy`. The
+    /// pipeline's group can't read `matrix.*`, and only the pipeline can
+    /// use `policy: allow`, which needs no group.
+    fn concurrency(
+        &mut self,
+        n: &Node,
+        what: &str,
+        keys: Option<&MatrixKeys>,
+        top: bool,
+    ) -> Option<ir::Concurrency> {
+        use ir::ConcurrencyPolicy as P;
+        if !matches!(n.kind, Kind::Map(_)) {
+            self.diags.add(
+                n.pos,
+                format!("{what} must be a mapping with group and policy"),
+            );
+            return None;
+        }
+        let entries = self.mapping(n, what);
+        self.check_keys(&entries, CONCURRENCY_KEYS, &[], what);
+        let mut c = ir::Concurrency::default();
+        let mut policy = P::CONCURRENCY_POLICY_BUFFER_ALL;
+        let mut ok = true;
+        if let Some(e) = entries.iter().find(|e| e.key == "policy") {
+            let w = format!("{what}: policy");
+            match self.scalar(&e.value, &w).as_deref() {
+                Some("buffer_all") => policy = P::CONCURRENCY_POLICY_BUFFER_ALL,
+                Some("buffer_one") => policy = P::CONCURRENCY_POLICY_BUFFER_ONE,
+                Some("skip") => policy = P::CONCURRENCY_POLICY_SKIP,
+                Some("cancel_other") => policy = P::CONCURRENCY_POLICY_CANCEL_OTHER,
+                Some("allow") if top => policy = P::CONCURRENCY_POLICY_ALLOW,
+                Some("allow") => {
+                    self.diags.add(
+                        e.value.pos,
+                        format!("{w}: allow only applies to the pipeline's concurrency; leave concurrency out to run the job in parallel"),
+                    );
+                    ok = false;
+                }
+                Some(other) => {
+                    let known = ["buffer_all", "buffer_one", "skip", "cancel_other", "allow"];
+                    let hint = closest(other, &known)
+                        .map(|s| format!(" (did you mean {s:?}?)"))
+                        .unwrap_or_default();
+                    self.diags.add(
+                        e.value.pos,
+                        format!("{w}: unknown policy {other:?}{hint}; use buffer_all, buffer_one, skip, cancel_other or allow"),
+                    );
+                    ok = false;
+                }
+                None => ok = false,
+            }
+        }
+        let allow = policy == P::CONCURRENCY_POLICY_ALLOW;
+        match entries.iter().find(|e| e.key == "group") {
+            Some(e) if allow => {
+                self.diags
+                    .add(e.key_pos, format!("{what}: policy allow takes no group"));
+                ok = false;
+            }
+            Some(e) => {
+                let w = format!("{what}: group");
+                match self.template(&e.value, w.clone(), Scope::Group(keys)) {
+                    Some(t) if t.parts.is_empty() => {
+                        self.diags
+                            .add(e.value.pos, format!("{w} must not be empty"));
+                        ok = false;
+                    }
+                    Some(t) => c.group = MessageField::some(t),
+                    None => ok = false,
+                }
+            }
+            None if allow => {}
+            None => {
+                self.diags
+                    .add(n.pos, format!("{what}: missing required key \"group\""));
+                ok = false;
+            }
+        }
+        c.policy = policy.into();
+        ok.then_some(c)
     }
 
     /// A whole number of at least 1.
@@ -1326,7 +1424,7 @@ impl Compiler<'_> {
             decls.push(Decl::new("jobs", "map(string, kiln.v1.JobResult)"));
         }
         let keys = match scope {
-            Scope::Job(_, keys) => keys,
+            Scope::Job(_, keys) | Scope::Group(keys) => keys,
             Scope::RunsOn(keys) => Some(keys),
             Scope::Var => None,
         };
@@ -1450,8 +1548,10 @@ impl Compiler<'_> {
                 Scope::Var => Some(format!(
                     "vars can't read matrix.{k}: vars are the same for every job"
                 )),
-                Scope::Job(_, None) => Some(format!("matrix.{k}: this job has no matrix")),
-                Scope::Job(_, Some(keys)) | Scope::RunsOn(keys) => {
+                Scope::Job(_, None) | Scope::Group(None) => {
+                    Some(format!("matrix.{k}: this job has no matrix"))
+                }
+                Scope::Job(_, Some(keys)) | Scope::RunsOn(keys) | Scope::Group(Some(keys)) => {
                     if !keys.all.contains(k) {
                         let hint = closest(k, &keys.all)
                             .map(|s| format!(" (did you mean \"matrix.{s}\"?)"))
@@ -1502,6 +1602,13 @@ impl Compiler<'_> {
                         format!("{what}: unknown job \"jobs.{j}\"{hint}")
                     };
                     self.diags.add(site.pos, msg);
+                    ok = false;
+                }
+                Scope::Group(_) => {
+                    self.diags.add(
+                        site.pos,
+                        format!("{what}: a concurrency group can't read jobs.{j}: it is chosen when the run is planned, before any job runs"),
+                    );
                     ok = false;
                 }
                 Scope::Job(..) | Scope::RunsOn(_) => {}
