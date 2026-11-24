@@ -272,6 +272,7 @@ async fn forgejo_pushes_and_pull_requests_run_and_report_statuses() {
     e.statuses(
         &first,
         &[
+            ("kiln (push)", "success"),
             ("kiln/build (push)", "success"),
             ("kiln/check (push)", "success"),
         ],

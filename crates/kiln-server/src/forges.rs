@@ -10,7 +10,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use kiln_api::{JobResult, JobStatus, ReasonCode};
+use kiln_api::{JobResult, JobStatus, ReasonCode, RunResult, RunStatus};
 use kiln_forge::{CommitStatus, Hook, RepoRef, StatusState};
 use kiln_store::forges::WEBHOOK_LOCK;
 use kiln_store::{ClaimedDelivery, DeliveryStatus, Job, LockedRun, NewStatus, RunTx, StoredStatus};
@@ -22,7 +22,9 @@ use uuid::Uuid;
 use crate::App;
 use crate::trigger::{self, Source, Started};
 
-/// The context of the status a delivery gets when its pipeline can't start.
+/// The prefix of every status context Kiln posts. A run's own status is
+/// `kiln (<trigger>)` ([`run_context`]), which is also what a delivery gets
+/// when its pipeline doesn't compile; a job's is `kiln/<job> (<trigger>)`.
 pub const PIPELINE_CONTEXT: &str = "kiln";
 
 /// Timings of webhook processing and status sending.
@@ -163,6 +165,7 @@ async fn process(app: &App, d: ClaimedDelivery) -> Result<(), kiln_store::Error>
     }
     let repo = forge.repo_for_url(&hook.clone_url);
     let sha = hook.event.sha.clone();
+    let trigger_type = hook.event.r#type.clone();
     let src = Source {
         repo_url: hook.clone_url.clone(),
         event: hook.event,
@@ -198,7 +201,7 @@ async fn process(app: &App, d: ClaimedDelivery) -> Result<(), kiln_store::Error>
                         d.org,
                         d.id,
                         &NewStatus {
-                            context: PIPELINE_CONTEXT.into(),
+                            context: run_context(&trigger_type),
                             forge: forge.kind().into(),
                             forge_repo: repo.to_string(),
                             sha,
@@ -303,6 +306,57 @@ pub fn context(job: &str, trigger: &str) -> String {
     format!("{PIPELINE_CONTEXT}/{job} ({trigger})")
 }
 
+/// The status context of a whole run started by `trigger`, such as
+/// `kiln (push)`: one check that branch protection can require, however
+/// many jobs (and matrix instances) the pipeline has.
+pub fn run_context(trigger: &str) -> String {
+    format!("{PIPELINE_CONTEXT} ({trigger})")
+}
+
+/// What a run's own commit status says, from its jobs.
+pub fn run_status(jobs: &[Job], cancelled: bool, started: bool) -> (StatusState, String) {
+    let (status, result, _) = crate::scheduler::derive_status(jobs, cancelled, started);
+    let ended = jobs.iter().filter(|j| j.status == JobStatus::Ended).count();
+    let description = match (status, result) {
+        (RunStatus::Queued, _) => "queued".to_string(),
+        (RunStatus::Canceling, _) => "cancelling".into(),
+        (RunStatus::Running, _) => format!("{ended} of {} jobs ended", jobs.len()),
+        (RunStatus::Ended, Some(RunResult::Success)) => {
+            let first = jobs.iter().filter_map(|j| j.started_at).min();
+            let last = jobs.iter().filter_map(|j| j.finished_at).max();
+            match (first, last) {
+                (Some(s), Some(f)) => format!("succeeded in {}", duration(f - s)),
+                _ => "succeeded".into(),
+            }
+        }
+        (RunStatus::Ended, Some(RunResult::Cancelled)) => "cancelled".into(),
+        (RunStatus::Ended, _) => {
+            let failed: Vec<&str> = jobs
+                .iter()
+                .filter(|j| {
+                    matches!(
+                        j.result,
+                        Some(JobResult::Failure | JobResult::Error | JobResult::TimedOut)
+                    )
+                })
+                .map(|j| j.name.as_str())
+                .collect();
+            let mut d = format!("failed: {}", failed.join(", "));
+            if d.chars().count() > 140 {
+                d = d.chars().take(139).collect::<String>() + "…";
+            }
+            d
+        }
+    };
+    let state = match (status, result) {
+        (RunStatus::Ended, Some(RunResult::Success)) => StatusState::Success,
+        (RunStatus::Ended, Some(RunResult::Cancelled)) => StatusState::Cancelled,
+        (RunStatus::Ended, _) => StatusState::Failure,
+        _ => StatusState::Pending,
+    };
+    (state, description)
+}
+
 /// Records the commit status each of a forge run's jobs should show, after
 /// [`crate::scheduler::advance`] brought them up to date. Called inside
 /// the transaction that changed them, so statuses follow every change.
@@ -315,9 +369,26 @@ pub async fn update_statuses(
     let Some((forge, repo)) = &locked.forge else {
         return Ok(());
     };
-    let statuses: Vec<NewStatus> = jobs
-        .iter()
-        .map(|j| {
+    let (state, description) = run_status(jobs, locked.cancelled, locked.started);
+    let run_status = NewStatus {
+        context: run_context(&locked.trigger),
+        forge: forge.clone(),
+        forge_repo: repo.clone(),
+        sha: locked.sha.clone(),
+        state,
+        description,
+        target_url: format!("projects/{}/runs/{}", locked.project, locked.number),
+        job: String::new(),
+        attempt: locked.attempt,
+        started_at: jobs.iter().filter_map(|j| j.started_at).min(),
+        completed_at: if jobs.iter().all(|j| j.status == JobStatus::Ended) {
+            jobs.iter().filter_map(|j| j.finished_at).max()
+        } else {
+            None
+        },
+    };
+    let statuses: Vec<NewStatus> = std::iter::once(run_status)
+        .chain(jobs.iter().map(|j| {
             let (state, description) = job_status(j, jobs);
             NewStatus {
                 context: context(&j.name, &locked.trigger),
@@ -338,7 +409,7 @@ pub async fn update_statuses(
                 started_at: j.started_at,
                 completed_at: j.finished_at.filter(|_| j.status == JobStatus::Ended),
             }
-        })
+        }))
         .collect();
     let changed = tx.set_statuses(run, &statuses).await?;
     if changed {
@@ -617,6 +688,33 @@ mod tests {
             started_at: None,
             finished_at: None,
         }
+    }
+
+    #[test]
+    fn run_statuses() {
+        let t = |m: i64| OffsetDateTime::UNIX_EPOCH + time::Duration::minutes(m);
+        let mut a = job("a", JobStatus::Ended, Some(JobResult::Success), &[]);
+        a.started_at = Some(t(0));
+        a.finished_at = Some(t(1));
+        let b = job("b", JobStatus::Running, None, &[]);
+        assert_eq!(
+            run_status(&[a.clone(), b.clone()], false, true),
+            (StatusState::Pending, "1 of 2 jobs ended".into())
+        );
+        let mut b = job("b", JobStatus::Ended, Some(JobResult::Skipped), &[]);
+        b.finished_at = Some(t(4));
+        assert_eq!(
+            run_status(&[a.clone(), b.clone()], false, true),
+            (StatusState::Success, "succeeded in 4m0s".into())
+        );
+        let c = job("t (x)", JobStatus::Ended, Some(JobResult::Error), &[]);
+        let d = job("lint", JobStatus::Ended, Some(JobResult::Failure), &[]);
+        assert_eq!(
+            run_status(&[a.clone(), c, d], false, true),
+            (StatusState::Failure, "failed: t (x), lint".into())
+        );
+        let q = job("q", JobStatus::Queued, None, &[]);
+        assert_eq!(run_status(&[q], false, false).1, "queued");
     }
 
     #[test]

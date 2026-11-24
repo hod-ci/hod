@@ -281,15 +281,33 @@ async fn a_push_starts_a_run_once_and_reports_statuses() {
     assert!(ev.is_default_branch);
     assert!(!ev.semver.is_set());
 
-    // Every job gets a pending status, with a link to it.
+    // Every job gets a pending status, with a link to it, and so does the
+    // run as a whole.
     f.statuses(
         &second,
         &[
+            ("kiln (push)", StatusState::Pending),
             ("kiln/build (push)", StatusState::Pending),
             ("kiln/test (push)", StatusState::Pending),
         ],
     )
     .await;
+    let run_status = f
+        .forge
+        .posted()
+        .into_iter()
+        .rev()
+        .find(|(_, _, s)| s.context == "kiln (push)")
+        .unwrap()
+        .2;
+    assert_eq!(run_status.description, "queued");
+    assert_eq!(
+        run_status.target_url,
+        format!(
+            "{}/api/v1/orgs/acme/projects/app/runs/1",
+            f.s.app.public_url
+        )
+    );
     let posted = f.forge.posted();
     let (repo, _, build) = posted
         .iter()
@@ -338,6 +356,7 @@ async fn a_push_starts_a_run_once_and_reports_statuses() {
             // Forgejo shows `failure` (kiln-forge's forgejo_status test).
             ("kiln/build (push)", StatusState::Cancelled),
             ("kiln/test (push)", StatusState::Cancelled),
+            ("kiln (push)", StatusState::Cancelled),
         ],
     )
     .await;
@@ -448,7 +467,8 @@ async fn a_pipeline_that_doesnt_compile_fails_with_a_status() {
     let d = f.run_for("push", &f.push("trunk", ZERO, &sha)).await;
     assert_eq!(d.status, DeliveryStatus::Failed, "{d:?}");
     assert!(d.reason.contains("steps"), "{}", d.reason);
-    f.statuses(&sha, &[("kiln", StatusState::Failure)]).await;
+    f.statuses(&sha, &[("kiln (push)", StatusState::Failure)])
+        .await;
 }
 
 #[tokio::test]
@@ -624,7 +644,7 @@ async fn statuses_are_retried_and_only_the_newest_is_sent() {
             .run_statuses(app.org, run.id.parse().unwrap())
             .await
             .unwrap();
-        assert_eq!(rows.len(), 2);
+        assert_eq!(rows.len(), 3, "the run's and its two jobs'");
         if rows
             .iter()
             .all(|r| r.version == r.sent_version && r.last_error.is_empty())
@@ -979,7 +999,8 @@ async fn a_repeated_delivery_that_failed_is_processed_again() {
     assert_eq!(code, 202);
     let d = f.processed(&d.id).await;
     assert_eq!(d.status, DeliveryStatus::Failed, "{d:?}");
-    f.statuses(&second, &[("kiln", StatusState::Failure)]).await;
+    f.statuses(&second, &[("kiln (push)", StatusState::Failure)])
+        .await;
 
     // GitHub's "Redeliver" repeats the ID: processed again.
     let (code, again) = f.send_as("push", &id, &payload).await;

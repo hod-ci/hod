@@ -392,12 +392,18 @@ fn truncate(s: &str, max: usize) -> String {
 }
 
 /// A check run's name: the status context without `kiln/`, since GitHub
-/// shows the App's name next to it; `pipeline` for the pipeline's own.
+/// shows the App's name next to it; `pipeline (<trigger>)` for a run's own,
+/// `kiln (<trigger>)`.
 pub fn check_run_name(context: &str) -> String {
-    match context.strip_prefix("kiln/") {
-        Some(rest) => rest.to_string(),
-        None if context == "kiln" => "pipeline".into(),
-        None => context.to_string(),
+    if let Some(rest) = context.strip_prefix("kiln/") {
+        return rest.to_string();
+    }
+    if let Some(trigger) = context.strip_prefix("kiln (") {
+        return format!("pipeline ({trigger}");
+    }
+    match context {
+        "kiln" => "pipeline".into(),
+        _ => context.to_string(),
     }
 }
 
@@ -891,5 +897,13 @@ mod tests {
     fn check_run_names() {
         assert_eq!(check_run_name("kiln/test (push)"), "test (push)");
         assert_eq!(check_run_name("kiln"), "pipeline");
+        assert_eq!(
+            check_run_name("kiln (pull_request)"),
+            "pipeline (pull_request)"
+        );
+        assert_eq!(
+            check_run_name("kiln/test (linux, 1.22) (push)"),
+            "test (linux, 1.22) (push)"
+        );
     }
 }
