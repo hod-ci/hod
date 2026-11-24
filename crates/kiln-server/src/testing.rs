@@ -618,67 +618,76 @@ pub async fn deliver(
 /// The Forgejo image tests and the dev environment use.
 pub const FORGEJO_IMAGE: &str = "codeberg.org/forgejo/forgejo:17-rootless";
 
-/// A throwaway Forgejo in a container, on the host's network on a free
-/// port of 127.0.0.1 (so it reaches a [`TestServer`], and webhooks to
-/// loopback are allowed). An admin `kiln` with an API token. Removed when
-/// dropped. Needs Docker; see [`ForgejoServer::start`].
+/// A Forgejo in a container, on the host's network on 127.0.0.1 (so it
+/// reaches a [`TestServer`], and webhooks to loopback are allowed), with a
+/// user and an API token for it. Needs Docker; see [`ForgejoServer::start`].
+///
+/// Tests share one container, `kiln-test-forgejo` on port
+/// [`FORGEJO_PORT`], started by the first test that needs it and kept for
+/// later runs: Forgejo takes 5 s or more to start. Each test gets its own
+/// users, named `<name>-<id>` and deleted when it is dropped, so tests and
+/// runs at once don't see each other's repositories.
+///
+/// With `KILN_RECORD_FIXTURES` set, the test gets a fresh container instead,
+/// removed when dropped, and its users keep their plain names (`kiln`,
+/// `other`): the recorded payloads hold them.
 pub struct ForgejoServer {
     /// Its URL, `http://127.0.0.1:<port>`.
     pub url: String,
-    /// The admin's API token.
+    /// The user's API token.
     pub token: String,
+    /// The user's login, which owns the repositories this makes:
+    /// `kiln-<id>`, or `kiln` in a fresh container.
+    pub owner: String,
     container: String,
+    /// Appended to user names: `-<id>` in the shared container.
+    suffix: String,
+    /// Whether the container is this test's own, removed when dropped.
+    fresh: bool,
+    /// Users created, deleted when dropped from a shared container.
+    users: std::sync::Mutex<Vec<String>>,
     http: reqwest::Client,
 }
 
+/// The port of the shared test Forgejo (next to the test Postgres's 54330).
+pub const FORGEJO_PORT: u16 = 54331;
+const FORGEJO_CONTAINER: &str = "kiln-test-forgejo";
+const FORGEJO_IMAGE_LABEL: &str = "dev.kiln.forgejo-image";
+
 impl ForgejoServer {
-    /// Starts one, or returns `None` when Docker isn't available (panicking
-    /// instead if `KILN_REQUIRE_DOCKER` is set).
+    /// Starts one, or reuses the shared one, or returns `None` when Docker
+    /// isn't available (panicking instead if `KILN_REQUIRE_DOCKER` is set).
     pub async fn start() -> Option<ForgejoServer> {
         if !kiln_executor_available() {
             return None;
         }
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
+        let fresh = std::env::var_os("KILN_RECORD_FIXTURES").is_some_and(|v| !v.is_empty());
+        let (container, port, suffix) = if fresh {
+            let port = std::net::TcpListener::bind("127.0.0.1:0")
+                .unwrap()
+                .local_addr()
+                .unwrap()
+                .port();
+            let container = format!("kiln-test-forgejo-{}", Uuid::now_v7().simple());
+            forgejo_container(&container, port).unwrap_or_else(|e| panic!("starting Forgejo: {e}"));
+            (container, port, String::new())
+        } else {
+            shared_forgejo();
+            // The random end of a UUIDv7: tests started in the same
+            // millisecond differ there.
+            let id = Uuid::now_v7().simple().to_string();
+            let suffix = format!("-{}", &id[id.len() - 8..]);
+            (FORGEJO_CONTAINER.to_string(), FORGEJO_PORT, suffix)
+        };
         let url = format!("http://127.0.0.1:{port}");
-        let container = format!("kiln-test-forgejo-{}", Uuid::now_v7().simple());
-        let env = [
-            format!("FORGEJO__server__HTTP_PORT={port}"),
-            "FORGEJO__server__HTTP_ADDR=127.0.0.1".into(),
-            format!("FORGEJO__server__ROOT_URL={url}/"),
-            "FORGEJO__security__INSTALL_LOCK=true".into(),
-            "FORGEJO__server__DISABLE_SSH=true".into(),
-            "FORGEJO__server__START_SSH_SERVER=false".into(),
-            "FORGEJO__database__DB_TYPE=sqlite3".into(),
-            "FORGEJO__service__DISABLE_REGISTRATION=true".into(),
-            "FORGEJO__webhook__ALLOWED_HOST_LIST=loopback".into(),
-            // Kiln test servers with TLS use a throwaway CA.
-            "FORGEJO__webhook__SKIP_TLS_VERIFY=true".into(),
-            // Deliver webhooks at once rather than in batches.
-            "FORGEJO__queue__TYPE=channel".into(),
-        ];
-        let mut args = vec![
-            "run".to_string(),
-            "--detach".into(),
-            "--name".into(),
-            container.clone(),
-            "--label".into(),
-            "dev.kiln.test=true".into(),
-            "--network".into(),
-            "host".into(),
-        ];
-        for e in env {
-            args.extend(["--env".into(), e]);
-        }
-        args.push(FORGEJO_IMAGE.into());
-        docker(&args).unwrap_or_else(|e| panic!("starting Forgejo: {e}"));
         let mut server = ForgejoServer {
             url: url.clone(),
             token: String::new(),
+            owner: String::new(),
             container: container.clone(),
+            suffix,
+            fresh,
+            users: Default::default(),
             http: reqwest::Client::new(),
         };
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
@@ -698,14 +707,18 @@ impl ForgejoServer {
             );
             tokio::time::sleep(std::time::Duration::from_millis(300)).await;
         }
-        server.token = server.create_user("kiln", true);
+        // An admin only in a fresh container: Forgejo won't delete its last
+        // admin, and the recorded payloads say the sender is one.
+        (server.owner, server.token) = server.create_user("kiln", fresh);
         Some(server)
     }
 
-    /// Creates a user; returns an API token for it.
-    pub fn create_user(&self, name: &str, admin: bool) -> String {
-        let email = format!("--email={name}@localhost.invalid");
-        let username = format!("--username={name}");
+    /// Creates a user `<name>-<id>` (`<name>` in a fresh container);
+    /// returns its login and an API token for it.
+    pub fn create_user(&self, name: &str, admin: bool) -> (String, String) {
+        let login = format!("{name}{}", self.suffix);
+        let email = format!("--email={login}@localhost.invalid");
+        let username = format!("--username={login}");
         let mut args = vec![
             "exec",
             self.container.as_str(),
@@ -725,12 +738,15 @@ impl ForgejoServer {
             args.push("--admin");
         }
         let owned: Vec<String> = args.iter().map(|a| a.to_string()).collect();
-        let out = docker(&owned).unwrap_or_else(|e| panic!("creating user {name}: {e}"));
-        out.lines()
+        let out = docker(&owned).unwrap_or_else(|e| panic!("creating user {login}: {e}"));
+        self.users.lock().unwrap().push(login.clone());
+        let token = out
+            .lines()
             .find_map(|l| l.strip_prefix("Access token was successfully created... "))
             .unwrap_or_else(|| panic!("no token in: {out}"))
             .trim()
-            .to_string()
+            .to_string();
+        (login, token)
     }
 
     /// Calls the API as `token`; panics unless it answers 2xx. Returns the
@@ -770,13 +786,13 @@ impl ForgejoServer {
         self.api_as(&self.token, method, path, body).await
     }
 
-    /// Creates the public repository `kiln/<name>` with default branch
+    /// Creates the public repository `<owner>/<name>` with default branch
     /// `trunk`; returns its clone URL.
     pub async fn create_repo(&self, name: &str) -> String {
         self.new_repo(name, false).await
     }
 
-    /// Creates the private repository `kiln/<name>` with default branch
+    /// Creates the private repository `<owner>/<name>` with default branch
     /// `trunk`; returns its clone URL.
     pub async fn create_private_repo(&self, name: &str) -> String {
         self.new_repo(name, true).await
@@ -852,7 +868,94 @@ impl ForgejoServer {
 
 impl Drop for ForgejoServer {
     fn drop(&mut self) {
-        let _ = docker(&["rm".into(), "--force".into(), self.container.clone()]);
+        if self.fresh {
+            let _ = docker(&["rm".into(), "--force".into(), self.container.clone()]);
+            return;
+        }
+        // Newest first: a fork goes before the repository it came from.
+        let users = std::mem::take(&mut *self.users.lock().unwrap());
+        for user in users.iter().rev() {
+            let args = [
+                "exec",
+                &self.container,
+                "forgejo",
+                "admin",
+                "user",
+                "delete",
+            ];
+            let mut args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+            args.extend(["--purge".into(), format!("--username={user}")]);
+            let _ = docker(&args);
+        }
+    }
+}
+
+/// Starts a Forgejo container `name` listening on `port`.
+fn forgejo_container(name: &str, port: u16) -> Result<String, String> {
+    let url = format!("http://127.0.0.1:{port}");
+    let env = [
+        format!("FORGEJO__server__HTTP_PORT={port}"),
+        "FORGEJO__server__HTTP_ADDR=127.0.0.1".into(),
+        format!("FORGEJO__server__ROOT_URL={url}/"),
+        "FORGEJO__security__INSTALL_LOCK=true".into(),
+        "FORGEJO__server__DISABLE_SSH=true".into(),
+        "FORGEJO__server__START_SSH_SERVER=false".into(),
+        "FORGEJO__database__DB_TYPE=sqlite3".into(),
+        "FORGEJO__service__DISABLE_REGISTRATION=true".into(),
+        "FORGEJO__webhook__ALLOWED_HOST_LIST=loopback".into(),
+        // Kiln test servers with TLS use a throwaway CA.
+        "FORGEJO__webhook__SKIP_TLS_VERIFY=true".into(),
+        // Deliver webhooks at once rather than in batches.
+        "FORGEJO__queue__TYPE=channel".into(),
+    ];
+    let mut args = vec![
+        "run".to_string(),
+        "--detach".into(),
+        "--name".into(),
+        name.into(),
+        "--label".into(),
+        "dev.kiln.test=true".into(),
+        "--label".into(),
+        format!("{FORGEJO_IMAGE_LABEL}={FORGEJO_IMAGE}"),
+        "--network".into(),
+        "host".into(),
+    ];
+    for e in env {
+        args.extend(["--env".into(), e]);
+    }
+    args.push(FORGEJO_IMAGE.into());
+    docker(&args)
+}
+
+/// Makes sure the shared test Forgejo is running, from [`FORGEJO_IMAGE`]:
+/// starts it if it is stopped, and replaces it if it runs another image.
+fn shared_forgejo() {
+    let inspect = |format: &str| {
+        docker(&[
+            "inspect".into(),
+            "--format".into(),
+            format.into(),
+            FORGEJO_CONTAINER.into(),
+        ])
+        .ok()
+        .map(|s| s.trim().to_string())
+    };
+    let image = inspect(&format!(
+        "{{{{index .Config.Labels \"{FORGEJO_IMAGE_LABEL}\"}}}}"
+    ));
+    if image.as_deref().is_some_and(|i| i != FORGEJO_IMAGE) {
+        let _ = docker(&["rm".into(), "--force".into(), FORGEJO_CONTAINER.into()]);
+    }
+    match inspect("{{.State.Running}}").as_deref() {
+        Some("true") => {}
+        Some(_) => {
+            let _ = docker(&["start".into(), FORGEJO_CONTAINER.into()]);
+        }
+        // Another test may create it at the same moment: then this fails
+        // on the name, and the container is there anyway.
+        None => {
+            let _ = forgejo_container(FORGEJO_CONTAINER, FORGEJO_PORT);
+        }
     }
 }
 

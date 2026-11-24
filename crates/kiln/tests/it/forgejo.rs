@@ -169,7 +169,8 @@ impl E2e {
 
     /// Waits until Forgejo shows these states for these contexts on `sha`.
     async fn statuses(&self, sha: &str, want: &[(&str, &str)]) {
-        self.statuses_of("kiln/app", sha, want).await
+        let repo = format!("{}/app", self.forgejo.owner);
+        self.statuses_of(&repo, sha, want).await
     }
 
     /// Waits until Forgejo shows these states on `sha` of `repo`.
@@ -240,9 +241,10 @@ async fn forgejo_pushes_and_pull_requests_run_and_report_statuses() {
         return;
     };
     let clone_url = forgejo.create_repo("app").await;
+    let app = format!("{}/app", forgejo.owner);
     forgejo
         .add_webhook(
-            "kiln/app",
+            &app,
             &format!("{}/api/v1/orgs/acme/webhooks/forgejo", s.url),
             SECRET,
         )
@@ -328,7 +330,7 @@ async fn forgejo_pushes_and_pull_requests_run_and_report_statuses() {
     e.forgejo
         .api(
             Method::POST,
-            "/repos/kiln/app/pulls",
+            &format!("/repos/{app}/pulls"),
             Some(json!({"head": "change", "base": "trunk", "title": "A change"})),
         )
         .await;
@@ -382,24 +384,24 @@ async fn forgejo_pushes_and_pull_requests_run_and_report_statuses() {
     e.push(":refs/heads/docs");
 
     // 8. A pull request from a fork: not run.
-    let other = e.forgejo.create_user("other", false);
+    let (other_login, other) = e.forgejo.create_user("other", false);
     e.forgejo
         .api_as(
             &other,
             Method::POST,
-            "/repos/kiln/app/forks",
+            &format!("/repos/{app}/forks"),
             Some(json!({})),
         )
         .await;
-    let fork_url = format!("{}/other/app.git", e.forgejo.url);
+    let fork_url = format!("{}/{other_login}/app.git", e.forgejo.url);
     e.forgejo
         .push(&e.repo, &fork_url, &other, "HEAD:refs/heads/from-fork");
     e.forgejo
         .api_as(
             &other,
             Method::POST,
-            "/repos/kiln/app/pulls",
-            Some(json!({"head": "other:from-fork", "base": "trunk", "title": "From a fork"})),
+            &format!("/repos/{app}/pulls"),
+            Some(json!({"head": format!("{other_login}:from-fork"), "base": "trunk", "title": "From a fork"})),
         )
         .await;
     let d = e.next("pull-request-from-fork").await;
@@ -410,7 +412,7 @@ async fn forgejo_pushes_and_pull_requests_run_and_report_statuses() {
     e.forgejo
         .api(
             Method::PATCH,
-            "/repos/kiln/app/pulls/1",
+            &format!("/repos/{app}/pulls/1"),
             Some(json!({"state": "closed"})),
         )
         .await;
@@ -493,9 +495,10 @@ async fn a_private_repository_is_cloned_through_the_server() {
     };
     let ca = s.ca_cert.clone().unwrap();
     let clone_url = forgejo.create_private_repo("secret").await;
+    let secret = format!("{}/secret", forgejo.owner);
     forgejo
         .add_webhook(
-            "kiln/secret",
+            &secret,
             &format!("{}/api/v1/orgs/acme/webhooks/forgejo", s.url),
             SECRET,
         )
@@ -550,13 +553,13 @@ async fn a_private_repository_is_cloned_through_the_server() {
 
     // The commit got its status.
     let head = e.repo.git(&["rev-parse", "HEAD"]);
-    e.statuses_of("kiln/secret", &head, &[("kiln/build (push)", "success")])
+    e.statuses_of(&secret, &head, &[("kiln/build (push)", "success")])
         .await;
 
     // The tag is on the forge; the refused pushes left nothing.
     let tags = e
         .forgejo
-        .api(Method::GET, "/repos/kiln/secret/tags", None)
+        .api(Method::GET, &format!("/repos/{secret}/tags"), None)
         .await;
     let names: Vec<&str> = tags
         .as_array()
@@ -567,7 +570,7 @@ async fn a_private_repository_is_cloned_through_the_server() {
     assert_eq!(names, ["v1.0.0"]);
     let branches = e
         .forgejo
-        .api(Method::GET, "/repos/kiln/secret/branches", None)
+        .api(Method::GET, &format!("/repos/{secret}/branches"), None)
         .await;
     assert_eq!(branches.as_array().unwrap().len(), 1, "{branches}");
     // The tag's webhook started no run: Kiln pushed it.
