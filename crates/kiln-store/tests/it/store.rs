@@ -466,3 +466,24 @@ async fn advisory_locks_are_held_by_one_holder_until_released_or_dropped() {
     }
     assert!(again.is_some(), "a dropped lock is released");
 }
+
+#[tokio::test]
+async fn connections_are_named_and_have_timeouts() {
+    let Some(store) = database().await else {
+        return;
+    };
+    let show = |name: &'static str| {
+        let store = store.clone();
+        async move {
+            sqlx::query_scalar::<_, String>("SELECT current_setting($1)")
+                .bind(name)
+                .fetch_one(store.pool())
+                .await
+                .unwrap()
+        }
+    };
+    assert_eq!(show("application_name").await, "kiln-server");
+    assert_eq!(show("statement_timeout").await, "30s");
+    assert_eq!(show("lock_timeout").await, "10s");
+    assert_eq!(show("idle_in_transaction_session_timeout").await, "1min");
+}

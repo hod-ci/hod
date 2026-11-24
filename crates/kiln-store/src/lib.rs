@@ -59,6 +59,8 @@ pub enum Error {
     Random(getrandom::Error),
     /// A row holds a value the code doesn't know, such as a status.
     Corrupt(String),
+    /// The database is a Postgres older than [`MIN_POSTGRES`].
+    OldPostgres(String),
 }
 
 impl fmt::Display for Error {
@@ -68,6 +70,11 @@ impl fmt::Display for Error {
             Error::Migrate(e) => write!(f, "migrations: {e}"),
             Error::Random(e) => write!(f, "random: {e}"),
             Error::Corrupt(e) => write!(f, "database: {e}"),
+            Error::OldPostgres(v) => write!(
+                f,
+                "the database is Postgres {v}; Kiln needs Postgres {} or newer",
+                MIN_POSTGRES / 10000
+            ),
         }
     }
 }
@@ -93,6 +100,32 @@ pub(crate) fn parse_opt<T: std::str::FromStr<Err = String>>(s: Option<&str>) -> 
     s.map(parse).transpose()
 }
 
+/// The oldest Postgres the schema works with (`server_version_num`): it
+/// uses `uuidv7()` and `RETURNING old.*`, which came in Postgres 18.
+pub const MIN_POSTGRES: i32 = 18_00_00;
+
+/// How the server uses the database.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DbSettings {
+    /// The most connections in the pool. Each lock a background loop holds
+    /// ([`AdvisoryLock`]) and each listener takes one more.
+    pub max_connections: u32,
+    /// The longest a statement may run before Postgres cancels it.
+    pub statement_timeout: Duration,
+    /// The longest a statement may wait for a lock before it fails.
+    pub lock_timeout: Duration,
+}
+
+impl Default for DbSettings {
+    fn default() -> Self {
+        DbSettings {
+            max_connections: 16,
+            statement_timeout: Duration::from_secs(30),
+            lock_timeout: Duration::from_secs(10),
+        }
+    }
+}
+
 /// The server's database.
 #[derive(Debug, Clone)]
 pub struct Store {
@@ -100,13 +133,42 @@ pub struct Store {
 }
 
 impl Store {
-    /// Connects to `url` (a `postgres://` URL).
+    /// Connects to `url` (a `postgres://` URL) with the default settings.
     pub async fn connect(url: &str) -> Result<Store> {
+        Store::connect_with(url, &DbSettings::default()).await
+    }
+
+    /// Connects to `url` (a `postgres://` URL). Every connection is named
+    /// `kiln-server` (in `pg_stat_activity`) and has the timeouts in
+    /// `settings`, and none may stay idle in a transaction for more than a
+    /// minute: no code path holds one open that long. Refuses a Postgres
+    /// older than [`MIN_POSTGRES`].
+    pub async fn connect_with(url: &str, settings: &DbSettings) -> Result<Store> {
+        let ms = |d: Duration| d.as_millis().to_string();
+        let options = url
+            .parse::<sqlx::postgres::PgConnectOptions>()?
+            .application_name("kiln-server")
+            .options([
+                ("statement_timeout", ms(settings.statement_timeout)),
+                ("lock_timeout", ms(settings.lock_timeout)),
+                ("idle_in_transaction_session_timeout", "60000".to_string()),
+            ]);
         let pool = PgPoolOptions::new()
-            .max_connections(16)
+            .max_connections(settings.max_connections)
             .acquire_timeout(Duration::from_secs(10))
-            .connect(url)
+            .connect_with(options)
             .await?;
+        let version: i32 =
+            sqlx::query_scalar!(r#"SELECT current_setting('server_version_num')::int AS "v!""#)
+                .fetch_one(&pool)
+                .await?;
+        if version < MIN_POSTGRES {
+            let name: String =
+                sqlx::query_scalar!(r#"SELECT current_setting('server_version') AS "v!""#)
+                    .fetch_one(&pool)
+                    .await?;
+            return Err(Error::OldPostgres(name));
+        }
         Ok(Store { pool })
     }
 
@@ -116,9 +178,21 @@ impl Store {
     }
 
     /// Applies pending migrations. Safe when several servers start at once:
-    /// the migrator holds an advisory lock while it runs.
+    /// the migrator holds an advisory lock while it runs. They run on a
+    /// connection of their own, without the pool's timeouts: a migration
+    /// may take long, and the servers waiting for the migrator's lock must
+    /// wait. A migration sets its own `lock_timeout` (CONTRIBUTING.md).
     pub async fn migrate(&self) -> Result<()> {
-        MIGRATOR.run(&self.pool).await.map_err(Error::Migrate)
+        let mut conn = self.pool.acquire().await?.detach();
+        sqlx::query!("SET statement_timeout = 0")
+            .execute(&mut conn)
+            .await?;
+        sqlx::query!("SET lock_timeout = 0")
+            .execute(&mut conn)
+            .await?;
+        MIGRATOR.run(&mut conn).await.map_err(Error::Migrate)?;
+        sqlx::Connection::close(conn).await?;
+        Ok(())
     }
 
     /// Checks that the database answers.

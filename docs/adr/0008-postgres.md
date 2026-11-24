@@ -19,7 +19,7 @@ No CI system we studied embeds Postgres in its binary. Concourse, whose design i
 
 ## Decision
 - Postgres is the only database Kiln talks to, through `sqlx`. All queries live in one crate (`kiln-store`).
-- Postgres always runs outside Kiln. `kiln-server` needs `DATABASE_URL` and won't start without it. Postgres 16 and newer are supported.
+- Postgres always runs outside Kiln. `kiln-server` needs `DATABASE_URL` and won't start without it. Postgres 18 and newer are supported, and the server refuses older ones at startup. The schema uses what 18 brought: `RETURNING old.*` and `new.*` (a renewal learns whether it started the job), `uuidv7()` defaults, and `ON DELETE SET NULL (column)` on composite keys (from 15).
 - **Quick start:** `docker compose up` with the repository's `compose.yaml` (Kiln and the official `postgres` image).
 - **Production:** managed Postgres (RDS, Cloud SQL, …) or an operator such as CloudNativePG. High availability is the database's job, and several `kiln-server` instances share one Postgres.
 - Tests use a throwaway Postgres container, or `KILN_TEST_DATABASE_URL`.

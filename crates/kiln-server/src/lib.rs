@@ -83,7 +83,7 @@ pub struct App {
 impl App {
     /// Connects to the database in `config`, then starts as [`App::new`].
     pub async fn start(config: &Config) -> Result<App, Error> {
-        let store = Store::connect(config.database_url.expose_secret())
+        let store = Store::connect_with(config.database_url.expose_secret(), &config.database)
             .await
             .map_err(|e| format!("connecting to Postgres: {e}"))?;
         App::new(store, config).await

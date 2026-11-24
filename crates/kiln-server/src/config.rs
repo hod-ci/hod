@@ -19,6 +19,8 @@ pub struct Config {
     pub public_url: String,
     /// Postgres URL (ADR-0008): a secret, as it often holds a password.
     pub database_url: SecretString,
+    /// The pool's size and the timeouts of its connections.
+    pub database: kiln_store::DbSettings,
     /// The admin token: at least 32 characters.
     pub admin_token: SecretString,
     /// Blob storage URL (ADR-0009): `file:///path` or `s3://bucket/prefix`.
@@ -92,6 +94,9 @@ struct File {
     listen: Option<SocketAddr>,
     public_url: Option<String>,
     database_url: Option<String>,
+    database_max_connections: Option<u32>,
+    database_statement_timeout: Option<String>,
+    database_lock_timeout: Option<String>,
     admin_token: Option<String>,
     storage: Option<String>,
     org: Option<String>,
@@ -110,7 +115,8 @@ struct File {
 impl Config {
     /// Reads `file` (if given), then applies the environment as read by
     /// `env`: `KILN_LISTEN`, `KILN_PUBLIC_URL`, `DATABASE_URL`,
-    /// `KILN_ADMIN_TOKEN`, `KILN_STORAGE`, `KILN_ORG`, `KILN_GIT_PROTOCOLS`
+    /// `KILN_DATABASE_MAX_CONNECTIONS`, `KILN_DATABASE_STATEMENT_TIMEOUT` and
+    /// `KILN_DATABASE_LOCK_TIMEOUT` (durations), `KILN_ADMIN_TOKEN`, `KILN_STORAGE`, `KILN_ORG`, `KILN_GIT_PROTOCOLS`
     /// (comma-separated), `KILN_RUNNER_TOKEN`, `KILN_FORGEJO_URL`,
     /// `KILN_FORGEJO_TOKEN`, `KILN_FORGEJO_WEBHOOK_SECRET`, `KILN_GITHUB_APP_ID`,
     /// `KILN_GITHUB_CLIENT_ID`, `KILN_GITHUB_PRIVATE_KEY_FILE` (or
@@ -166,7 +172,7 @@ impl Config {
             .trim_end_matches('/')
             .to_string();
         let database_url = env("DATABASE_URL").or(f.database_url).ok_or_else(|| {
-            format!("no database: set DATABASE_URL or database_url (Postgres 16+); {QUICK_START}")
+            format!("no database: set DATABASE_URL or database_url (Postgres 18+); {QUICK_START}")
         })?;
         let admin_token = env("KILN_ADMIN_TOKEN").or(f.admin_token).ok_or_else(|| {
             format!("no admin token: set KILN_ADMIN_TOKEN or admin_token; {QUICK_START}")
@@ -275,10 +281,33 @@ impl Config {
         if max_job_timeout.is_some_and(|m| m < job_timeout) {
             return Err("KILN_MAX_JOB_TIMEOUT is shorter than KILN_JOB_TIMEOUT".into());
         }
+        let mut database = kiln_store::DbSettings::default();
+        match env("KILN_DATABASE_MAX_CONNECTIONS") {
+            Some(v) => {
+                database.max_connections = v.parse().ok().filter(|n| *n >= 4).ok_or_else(|| {
+                    format!("KILN_DATABASE_MAX_CONNECTIONS={v}: want a number, at least 4")
+                })?
+            }
+            None => {
+                if let Some(n) = f.database_max_connections {
+                    if n < 4 {
+                        return Err("database_max_connections must be at least 4".into());
+                    }
+                    database.max_connections = n;
+                }
+            }
+        }
+        if let Some(v) = env("KILN_DATABASE_STATEMENT_TIMEOUT").or(f.database_statement_timeout) {
+            database.statement_timeout = duration("KILN_DATABASE_STATEMENT_TIMEOUT", v)?;
+        }
+        if let Some(v) = env("KILN_DATABASE_LOCK_TIMEOUT").or(f.database_lock_timeout) {
+            database.lock_timeout = duration("KILN_DATABASE_LOCK_TIMEOUT", v)?;
+        }
         Ok(Config {
             listen,
             public_url,
             database_url: database_url.into(),
+            database,
             admin_token: admin_token.into(),
             storage,
             org,
@@ -396,6 +425,34 @@ mod tests {
     }
 
     const TOKEN: &str = "0123456789abcdef0123456789abcdef";
+
+    #[test]
+    fn database_settings_have_defaults_and_take_durations() {
+        let base = [("DATABASE_URL", "x"), ("KILN_ADMIN_TOKEN", TOKEN)];
+        let c = Config::load(None, env(&base)).unwrap();
+        assert_eq!(c.database, kiln_store::DbSettings::default());
+        let mut vars = base.to_vec();
+        vars.extend_from_slice(&[
+            ("KILN_DATABASE_MAX_CONNECTIONS", "40"),
+            ("KILN_DATABASE_STATEMENT_TIMEOUT", "2m"),
+            ("KILN_DATABASE_LOCK_TIMEOUT", "5s"),
+        ]);
+        let c = Config::load(None, env(&vars)).unwrap();
+        assert_eq!(
+            c.database,
+            kiln_store::DbSettings {
+                max_connections: 40,
+                statement_timeout: std::time::Duration::from_secs(120),
+                lock_timeout: std::time::Duration::from_secs(5),
+            }
+        );
+        let mut vars = base.to_vec();
+        vars.push(("KILN_DATABASE_MAX_CONNECTIONS", "2"));
+        assert!(
+            Config::load(None, env(&vars)).is_err(),
+            "too few connections"
+        );
+    }
 
     #[test]
     fn cache_limits_have_defaults_and_take_sizes() {
