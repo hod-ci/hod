@@ -22,6 +22,7 @@ The design of Kiln's pipeline format. Each section says what we chose, why, and 
 9. **No GitHub Actions compatibility and no converter.** Kiln does not run GitHub actions or import GitHub workflows.
 10. **Kiln components are the reuse mechanism:** typed step components (OCI images) and template components (expanded at compile time). Kiln maintains popular ones in a separate `kiln-components` repo.
 11. **Matrices expand at compile time** into one job per combination of values, named `test (linux, 1.22)`.
+12. **Concurrency groups** run a group's runs or jobs one at a time, across the org; a new push to a pull request supersedes its older runs by default.
 
 ---
 
@@ -404,6 +405,43 @@ test:
 
 **Prior art:** GitHub's `strategy.matrix` (naming, `fail-fast`, `max-parallel`; its `include` merge rules are the part users get wrong most), GitLab's `parallel: matrix:` (the list of products, values as strings), Buildkite's `matrix` (adjustments add whole combinations), Tekton's `matrix` (the 256 limit).
 
+## 12. Concurrency groups
+
+A **concurrency group** runs its members one at a time. At the top of a pipeline, `concurrency:` makes each run a member; on a job, the job is one, across runs.
+
+```yaml
+concurrency:                      # one run per branch: a newer one cancels the older
+  group: ci-${{ event.branch }}
+  policy: cancel_other
+jobs:
+  deploy:
+    concurrency: {group: deploy-prod}   # one deploy at a time, in order
+    steps:
+      - run: ./deploy.sh
+```
+
+- **`group`** is a template over `event` and `vars`, and a job's `matrix.*` (no `jobs.*`: it is chosen when the run is planned). An empty name fails the run's jobs (or the job) with reason code `expression`.
+- **Groups are shared by the org's projects** (Buildkite's `concurrency_group`), so pipelines in two repositories can share a deploy target. The name is the group: pick names that say what they guard.
+- **`policy`** says what a member does when it joins a busy group. The names are Temporal's schedule overlap policies, which schedules' `overlap:` uses too ([scheduling.md](scheduling.md), section 4):
+
+| Policy | Behaviour | Like |
+|---|---|---|
+| `buffer_all` (default) | Wait behind every member that joined earlier | GitHub's `queue: max`, GitLab's `resource_group`, Buildkite |
+| `buffer_one` | Wait, and supersede the members waiting before it | GitHub's default |
+| `skip` | Don't run if the group is busy | Temporal's `skip` |
+| `cancel_other` | Supersede every other member, running or waiting, then run once they have stopped | GitHub's `cancel-in-progress: true` |
+| `allow` | No group: run in parallel. Top level only | |
+
+- **Pull requests have a group by default:** without a top-level `concurrency:`, a pull request's runs share the group `pr:<project>:<number>` with `cancel_other`, so a new push supersedes the older runs (GitLab's auto-cancel of redundant pipelines; the projects in the CI-migration research write this by hand on GitHub). `concurrency: {policy: allow}` turns it off; any other top-level `concurrency:` replaces it.
+- **The last started wins.** Members are ordered by when they joined: a run joins when it is created, a job when it is ready (its needs have ended and its `if:` is true). A rerun joins again, so with `cancel_other`, rerunning an older commit supersedes the newer run, as on GitHub.
+- **Superseded members end `cancelled`**, with reason code `superseded` ("superseded by run #12", with the project when it is another's). Jobs that were running are stopped like any cancel, and end with that reason, not the runner's.
+- **Members of one run queue among themselves**, whatever the policy: a run never supersedes itself. A job whose group is its run's own runs with the run.
+- **A waiting member** shows `waiting` with what holds the group ("waiting for concurrency group prod (web run #12 holds it)"). A job in a group isn't retried on another runner once it has started (ARCHITECTURE.md, runners): it might still be running.
+- **`kiln run`** runs one run, so the pipeline's group and the policies don't apply; jobs whose groups have the same name run one at a time, as on the server.
+- **Not yet:** GitLab's `interruptible:` (jobs that superseding leaves alone), limits above one (Buildkite's `concurrency: N`), Buildkite's `eager` ordering, and resource pools ([scheduling.md](scheduling.md), section 4).
+
+**Prior art:** GitHub's `concurrency` (one pending run by default, `queue: max` since May 2026, `cancel-in-progress`; uv works around reruns cancelling the newest run with `run_attempt == 1 && ref || sha` in the group name), GitLab's `interruptible` with `workflow:auto_cancel` and `resource_group` with its `process_mode`s, Buildkite's cancel and skip intermediate builds and step `concurrency_group` (org-wide, `ordered` or `eager`), Temporal's overlap policies.
+
 ---
 
 ## Open questions
@@ -416,4 +454,4 @@ test:
 6. ~~**Matrix overrides.**~~ Answered (2026-11-24): no overrides and no `include`; a matrix is a list of entries (section 11).
 7. **Job environment interface.** The exact typed format components use to export `PATH`, env vars and files to later steps.
 8. **Component startup cost.** Pulling an image for a short step is slow. How aggressively should runners cache component images?
-9. **Still to design:** cross-repo triggers, deploy locks (schedules, manual inputs, concurrency groups and resource pools are in [scheduling.md](scheduling.md)), failure handling (timeouts, retries, cleanup steps), environments and approvals, test-result parsing, resource requests, typed step and job outputs.
+9. **Still to design:** cross-repo triggers (concurrency groups are in section 12; schedules, manual inputs and resource pools in [scheduling.md](scheduling.md)), failure handling (timeouts, retries, cleanup steps), environments and approvals, test-result parsing, resource requests, typed step and job outputs.

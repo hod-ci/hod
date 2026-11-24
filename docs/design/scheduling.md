@@ -110,13 +110,12 @@ on:
 ```yaml
 jobs:
   reboot:
-    concurrency: { group: ${{ "reboot-" + inputs.host }}, policy: queue }
+    concurrency: { group: '${{ "reboot-" + inputs.host }}', policy: buffer_all }
     resources: [{ pool: perf-lab, count: 1 }]
 ```
 
-- **Concurrency groups:** at most one job (or run) per group at a time, with the same policies as `overlap:`.
-- **Resource pools** are declared in the org config repo, like runner pools, and replace Jenkins' Lockable Resources plugin. A job waits until it can take what it asks for.
-- The job state machine in [ARCHITECTURE.md](../../ARCHITECTURE.md) gains a **waiting for resource** state.
+- **Concurrency groups** are built ([pipeline-format.md](pipeline-format.md), section 12): at most one run or job per group at a time, across the org's projects, with these policies (`buffer_all` by default), and `waiting` while a group is held.
+- **Resource pools** are declared in the org config repo, like runner pools, and replace Jenkins' Lockable Resources plugin. A job waits (`waiting`) until it can take what it asks for.
 
 ## 5. Running near the infrastructure
 

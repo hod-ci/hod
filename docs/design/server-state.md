@@ -19,8 +19,8 @@ What `kiln-server` keeps in Postgres ([ADR-0008](../adr/0008-postgres.md)), the 
 |---|---|---|
 | `orgs` | `id` | `name` (unique) |
 | `projects` | `(org_id, id)` | `name` (unique per org), `repo_url` (unique per org), `default_branch`, `next_run_number` |
-| `runs` | `(org_id, id)` | `project_id`, `number` (unique per project), `status`, `result`, `attempt`, `trigger` (the event type: `manual`, `push`, `tag`, `pull_request`), `sha`, `ref`, `event` (protobuf), `pipeline_ir` (protobuf), `forge` and `forge_repo` (where its commit statuses go; null for repositories off the configured forge), `created_at`, `started_at`, `finished_at`, `cancelled_at`, `version` |
-| `jobs` | `(org_id, id)` | `run_id`, `name` (unique per run), `needs[]` (job names, each matrix as its instances), `runs_on[]`, `capabilities[]`, `matrix_of` (a matrix instance's job key, else empty), `matrix_index` (its place in the matrix, from 1), `fail_fast` and `max_parallel` (its matrix's, copied from the pipeline when the run is planned), `status`, `result`, `reason_code`, `reason`, `attempt`, `run_attempt`, `max_attempts`, `retry_running`, `runner_id`, `lease_seq`, `lease_expires_at`, `queued_at`, `started_at`, `finished_at`, `version` |
+| `runs` | `(org_id, id)` | `project_id`, `number` (unique per project), `status`, `result`, `attempt`, `trigger` (the event type: `manual`, `push`, `tag`, `pull_request`), `sha`, `ref`, `event` (protobuf), `pipeline_ir` (protobuf), `forge` and `forge_repo` (where its commit statuses go; null for repositories off the configured forge), `concurrency_group` and `concurrency_policy` (its group, evaluated when it was planned; null without), `group_joined_at` and `group_admitted_at`, `cancel_code` and `cancel_reason` (how its jobs end once cancelled: `cancelled` or `superseded`), `created_at`, `started_at`, `finished_at`, `cancelled_at`, `version` |
+| `jobs` | `(org_id, id)` | `run_id`, `name` (unique per run), `needs[]` (job names, each matrix as its instances), `runs_on[]`, `capabilities[]`, `matrix_of` (a matrix instance's job key, else empty), `matrix_index` (its place in the matrix, from 1), `fail_fast` and `max_parallel` (its matrix's, copied from the pipeline when the run is planned), `concurrency_group`, `concurrency_policy`, `group_joined_at` and `group_admitted_at` (its own group), `cancel_code` and `cancel_reason` (why a `canceling` job is being cancelled), `status`, `result`, `reason_code`, `reason`, `attempt`, `run_attempt`, `max_attempts`, `retry_running`, `runner_id`, `lease_seq`, `lease_expires_at`, `queued_at`, `started_at`, `finished_at`, `version` |
 | `job_attempts` | `(org_id, job_id, attempt)` | `run_attempt`, `runner_id`, `lease_seq`, `assigned_at`, `started_at`, `finished_at`, `result`, `reason_code`, `reason`: one row per assignment, written when the job is assigned and never changed once the attempt has ended, except for its log's state: `events_seq` (the last runner event stored), `log_len` (log bytes received) and `log_stored` (the log is in blob storage) |
 | `log_chunks` | `(org_id, job_id, attempt, offset)` | `data`: a running attempt's log, chunk by chunk, until it is in blob storage |
 | `steps` | `(org_id, job_id, attempt, idx)` | `name`, `outcome`, `exit_code`, `reason`, `started_at`, `duration_ms`, `log_offset` (where the step starts in the job's log) |
@@ -37,6 +37,7 @@ Indexes beyond the keys:
 - `jobs (lease_expires_at) WHERE status IN ('assigned', 'running', 'canceling')`: for the lease watcher, and `jobs (org_id, runner_id)` with the same condition for a runner's `Sync`.
 - `jobs (queued_at) WHERE status = 'queued'`: the queue timeout, across orgs.
 - `runners (last_seen_at) WHERE status <> 'gone'`: marking runners gone.
+- `runs (concurrency_group) WHERE status = 'waiting'` and `jobs (concurrency_group) WHERE` waiting to be admitted: admission finds groups with waiting members, across orgs. `runs` and `jobs (org_id, concurrency_group) WHERE` not ended: a group's members.
 - `jobs (org_id, run_id)` and `runs (org_id, project_id, number DESC)`: for run pages and the CLI.
 
 ## 3. State machines
@@ -60,7 +61,7 @@ A job's **status** says where it is; once it has ended, its **result** says how,
 ```
 
 - `pending`: waiting for the jobs it needs.
-- `waiting`: held back by something other than needs: today a matrix's `max_parallel`; later approvals and concurrency groups.
+- `waiting`: held back by something other than needs: a matrix's `max_parallel`, or its concurrency group (it has joined the group and waits to be admitted); later approvals.
 - `queued`: ready to run; dispatch can claim it.
 - `assigned`: claimed by a runner with a lease, not yet confirmed.
 - `running`: the runner has renewed its lease (`Sync` or `PushJobEvents`): it has the job. Its attempt's `started_at` is stamped.
@@ -85,6 +86,7 @@ A job's **status** says where it is; once it has ended, its **result** says how,
 | `condition` | skipped | `decide_job`: `if:` was false |
 | `dependency` | skipped | `decide_job`: a needed job didn't succeed |
 | `cancelled` | cancelled | cancel |
+| `superseded` | cancelled | admission: a newer member of the job's (or its run's) concurrency group |
 
 **Attempts** ([Buildkite's jobs and retries](../research/prior-art.md)):
 - Every assignment is an attempt with its own `job_attempts` row, which is never changed once the attempt has ended. `jobs.attempt` counts assignments over the job's whole life, across reruns, so logs and steps (keyed by it) stay unique.
@@ -94,6 +96,7 @@ A job's **status** says where it is; once it has ended, its **result** says how,
 - A `canceling` job whose runner disappears ends `cancelled`, never requeued.
 
 **Run status**, derived from its jobs, never set directly:
+- `waiting` while the run is in a concurrency group that hasn't admitted it (its jobs stay `pending`);
 - `queued` while no job has started;
 - `running` once any job is `assigned` or later;
 - `canceling` once cancelled (`cancelled_at` is set), until every job has ended;
@@ -116,21 +119,32 @@ A job's **status** says where it is; once it has ended, its **result** says how,
 
 Every transition is one transaction, and two servers racing on the same row can't both win.
 
-- **Plan a run**: take the run's number from its project (`UPDATE projects SET next_run_number = next_run_number + 1`, which also serializes concurrent triggers), insert the run and all its jobs as `pending`, then advance it. One transaction, so a run is never half-created. Projects are found by repository URL, and created on the first trigger. A run from a webhook marks its delivery `done` in the same transaction, only if it is still `pending`; otherwise the transaction rolls back, so a delivery never starts two runs.
+- **Plan a run**: take the run's number from its project (`UPDATE projects SET next_run_number = next_run_number + 1`, which also serializes concurrent triggers), insert the run and all its jobs as `pending` (a job whose concurrency group doesn't evaluate is inserted ended, `expression`), with their groups (the run's joins at once), then advance it. One transaction, so a run is never half-created. Projects are found by repository URL, and created on the first trigger. A run from a webhook marks its delivery `done` in the same transaction, only if it is still `pending`; otherwise the transaction rolls back, so a delivery never starts two runs.
 - **Advance a run** (`kiln-server/src/scheduler.rs`):
   - lock the run's row (`SELECT … FOR UPDATE`), so changes to one run's jobs are decided one at a time;
   - decide each `pending` job whose needs are all terminal with `kiln_pipeline::decide_job`, the rules `kiln run` uses: queue it, skip it, or fail it (an `if:` that doesn't evaluate). Repeat until nothing changes, so skips cascade;
   - `fail_fast`: when an instance of a matrix with `fail_fast` failed (`failure`, `error` or `timed_out`) in the run's current attempt, end its `pending`, `waiting` and `queued` siblings as `cancelled` and move `assigned` and `running` ones to `canceling`. Failures of earlier attempts don't count, so rerunning one instance doesn't cancel it again;
   - `max_parallel`: per matrix, `queued`, `assigned`, `running` and `canceling` instances take a slot each; `queued` instances keep theirs first, then `waiting` ones are queued in matrix order, and the rest become `waiting`. Every change that frees a slot (a completion, a lost lease, a cancel, a rerun) runs `advance` under the run's lock, so the limit holds with several servers and dispatch doesn't change: `waiting` jobs are never dispatch candidates and never hit the queue timeout;
+  - concurrency groups: a job with a group that would be queued but isn't admitted joins the group (`waiting`, `group_joined_at` set); an admitted one waiting only for its group is queued. A job whose group is its run's own rides on the run's admission. `advance` never takes a group's lock: admitting is admission's (below);
   - these passes are computed in memory, each seeing what the one before chose, and each job's final change is written once;
-  - in a cancelled run instead: end `pending` and `queued` jobs as `cancelled`, and move `assigned` and `running` ones to `canceling`;
+  - in a run waiting for its group instead: change nothing (its jobs stay `pending`);
+  - in a cancelled run instead: end `pending` and `queued` jobs with the run's `cancel_code` and `cancel_reason`, and move `assigned` and `running` ones to `canceling` with them;
   - recompute the run's status and result;
+  - when anything changed in a run with a group or jobs with one, `pg_notify('kiln_groups', <org ID>)`, so admission looks again;
   - for a run on a forge, upsert the run's own commit status (`kiln (<trigger>)`) and each job's (`kiln/<job> (<trigger>)`) when they changed, and `pg_notify('kiln_statuses', …)` ([forges.md](forges.md)).
 
   There is no background loop: advancing runs in the same transaction as whatever changed a job (planning, cancelling, a job's completion), so no change is missed.
-- **Cancel a run**: set `cancelled_at`, then advance. `canceling` jobs are left to their runners, which `Sync` and `PushJobEvents` tell to stop.
-- **Rerun a run** (`scheduler::rerun`): lock the run, which must have ended (otherwise 409); add one to `attempt` and clear `cancelled_at`; reset the chosen jobs to `pending` (clearing their result, reason, timestamps and `job_outputs`, with `run_attempt` set to the new attempt); advance. With `failed`, the chosen jobs are those whose result is `failure`, `error`, `cancelled` or `timed_out`, and every job that needs them, transitively; with `all`, every job; a job's name picks it, and a matrix's job key every instance. Jobs that succeeded keep their outputs, so the jobs that need them get them as before.
-- **Lock order.** Every transaction that changes a job's status locks the job's run first, then the job, as `advance` does. Two transactions then never wait on each other in a cycle. Renewing a lease and recording steps touch only the job's own rows and take no run lock.
+- **Cancel a run**: set `cancelled_at`, `cancel_code` and `cancel_reason` (once: the first cancel's reason stays), then advance. `canceling` jobs are left to their runners, which `Sync` and `PushJobEvents` tell to stop; when one completes `cancelled`, it ends with the cancel's code and reason, not the runner's. A job that loses its runner while `canceling` ends with them too.
+- **Rerun a run** (`scheduler::rerun`): lock the run, which must have ended (otherwise 409); add one to `attempt`, clear `cancelled_at` and the cancel's reason, and join the run's group again (`group_joined_at = now()`, not admitted); reset the chosen jobs to `pending` (clearing their result, reason, timestamps, group admission and `job_outputs`, with `run_attempt` set to the new attempt); advance. With `failed`, the chosen jobs are those whose result is `failure`, `error`, `cancelled` or `timed_out`, and every job that needs them, transitively; with `all`, every job; a job's name picks it, and a matrix's job key every instance. Jobs that succeeded keep their outputs, so the jobs that need them get them as before.
+- **Admit group members** (`kiln-server/src/groups.rs`), for each group with waiting members, in its own transaction:
+  - take the group's advisory lock (`pg_advisory_xact_lock(<"kgrp">, hashtext(<org>/<group>))`, blocking, so it sees every member that left before it got the lock);
+  - read the group's members that haven't ended, in the order they joined;
+  - for each waiting member, in turn, apply its policy to the members ahead of it from other runs: `buffer_one` supersedes the waiting ones, `cancel_other` all of them, `skip` supersedes the member itself if any is ahead. A member being cancelled holds the group until it has ended;
+  - if no member holds the group, admit the first that still waits (`group_admitted_at`);
+  - lock the runs it changes, in ID order: a superseded run is cancelled with `cancel_code = 'superseded'`, a superseded job ends (or becomes `canceling`) with it; then advance each.
+
+  A group's occupancy only grows here, under its lock, and may shrink anywhere, so the one-at-a-time rule holds with several servers. Every server runs admission when `kiln_groups` is announced, and every 5 s.
+- **Lock order.** Every transaction that changes a job's status locks the job's run first, then the job, as `advance` does. Admission takes a group's lock before any run's, and nothing else takes group locks, so a transaction holding a run never waits for a group. Two transactions then never wait on each other in a cycle. Renewing a lease and recording steps touch only the job's own rows and take no run lock.
 - **Dispatch** (`Sync`; `scheduler::dispatch`), which also inserts the attempt's `job_attempts` row:
   - read the oldest queued jobs whose `runs-on` labels and capabilities the runner covers (`runs_on <@ $labels AND capabilities <@ $caps`), without locking them;
   - for each candidate, in its own transaction: lock its run with `FOR UPDATE SKIP LOCKED`, moving on to the next candidate if another transaction holds it; then `UPDATE jobs SET status = 'assigned', runner_id, lease_seq = lease_seq + 1, attempt = attempt + 1, lease_expires_at = now() + $ttl WHERE … AND status = 'queued'`, which matches nothing if another server took the job first; then advance the run (it is `running` from its first assignment).

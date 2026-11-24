@@ -18,7 +18,7 @@ The public API of `kiln-server`: what the `kiln` CLI, the web UI, scripts and in
 - **Auth:** `Authorization: Bearer <token>`. For now the only token is the admin token. Per-user and per-org tokens come later, without changing paths. `/healthz`, `/readyz`, `/api/v1/openapi.json` and signed blob URLs need no token. Forge webhooks (`POST /orgs/{org}/webhooks/forgejo`) carry no token either: the forge signs their body with the webhook secret instead ([forges.md](forges.md)).
 - **JSON:** snake_case field names; timestamps are RFC 3339 strings in UTC, `null` when unset; statuses are lowercase strings from a fixed set. Request bodies reject unknown fields, so typos fail loudly.
 - **Actions** that aren't plain create, read, update or delete are `POST` to a verb under the resource: `POST …/runs/{number}/cancel`, `POST …/runs/{number}/rerun`.
-- **Status and result:** a run's and a job's `status` says where it is (`queued`, `running`, `canceling`, `ended`, ...); once `ended`, `result` says how it ended (`null` until then), and a job's `reason_code` why it didn't succeed ([server-state.md](server-state.md), section 3). `reason` is the same for people. Clients check `status == "ended"`, not a list of final statuses.
+- **Status and result:** a run's and a job's `status` says where it is (`queued`, `waiting`, `running`, `canceling`, `ended`, ...); once `ended`, `result` says how it ended (`null` until then), and a job's `reason_code` why it didn't succeed ([server-state.md](server-state.md), section 3). `reason` is the same for people. Clients check `status == "ended"`, not a list of final statuses.
 - **Creating** returns `201 Created`, a `Location` header with the new resource's path, and the resource.
 
 ## 2. Errors
@@ -72,7 +72,7 @@ Lists are paginated from the start, because adding pagination later breaks clien
 
 ## 5. Logs
 
-`{job}` is the job's name, percent-encoded: a matrix instance's has spaces and may have `/` (`test%20%28linux%2C%201.22%29`). Jobs in responses carry `matrix_of`, the job key of a matrix instance.
+`{job}` is the job's name, percent-encoded: a matrix instance's has spaces and may have `/` (`test%20%28linux%2C%201.22%29`). Jobs in responses carry `matrix_of`, the job key of a matrix instance. Runs and jobs in a concurrency group carry `concurrency_group` ([pipeline-format.md](pipeline-format.md), section 12); a `waiting` run's `reason`, and a waiting job's, say what holds the group: `waiting for concurrency group prod (web run #12 holds it)`.
 
 `GET …/jobs/{job}/log?offset=N` returns the log's bytes from `N` as `text/plain`, with ANSI codes kept, plus two headers:
 - `kiln-log-next-offset`: the offset to ask for next;

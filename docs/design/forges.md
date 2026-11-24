@@ -94,7 +94,7 @@ When there is nothing to compare with, every file in the commit counts as change
 
 Runs of repositories on the configured forge (from webhooks, and from `kiln runs trigger` when the URL is on the forge) get one status per job, context `kiln/<job> (<trigger>)` with the run's trigger (`push`, `tag`, `pull_request` or `manual`), like GitHub Actions' `CI / test (push)`. Branch protection can then require specific jobs, such as `kiln/test (pull_request)`. A matrix instance's context has its name: `kiln/test (linux, 1.22) (push)`.
 
-Each run also gets a status of its own, `kiln (<trigger>)`: pending ("queued", "3 of 8 jobs ended") until the run ends, then `success` ("succeeded in 4m12s"), `failure` ("failed: test (linux, 1.22), lint") or `cancelled`, linking to the run. Requiring `kiln (pull_request)` covers every job, however the pipeline changes: no gate job like GitHub's `alls-green`, which every project in the CI-migration research adds.
+Each run also gets a status of its own, `kiln (<trigger>)`: pending ("queued", "waiting for concurrency group ci-main", "3 of 8 jobs ended") until the run ends, then `success` ("succeeded in 4m12s"), `failure` ("failed: test (linux, 1.22), lint") or `cancelled` (also when a newer run superseded it), linking to the run. Requiring `kiln (pull_request)` covers every job, however the pipeline changes: no gate job like GitHub's `alls-green`, which every project in the CI-migration research adds.
 
 The trigger keeps runs of the same commit apart. A push to a branch with an open pull request starts a push run and a pull request run, and a release pushes a branch and a tag. With one context per job, whichever run posted last would hide the other's result. Runs with the same trigger on one commit share contexts: a rerun replaces the statuses of the run it reruns, and the newest post wins.
 
@@ -189,5 +189,4 @@ The output's title is section 6's description, and its summary adds the link. `d
 - The real merge base of a GitHub pull request.
 - Approving fork pull requests, and an untrusted runner pool for them.
 - Commit statuses for runs started by `kiln run`, and links to a web UI.
-- Superseding: a new push to a branch doesn't cancel the branch's older runs yet (scheduling.md, concurrency groups).
 - Deliveries are processed one at a time; a slow fetch delays the next.

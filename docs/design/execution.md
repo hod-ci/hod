@@ -41,6 +41,8 @@ Jobs that are ready run in parallel, up to `-j` (the number of CPUs, at most 4, 
 
 **Matrices** ([pipeline-format.md](pipeline-format.md), section 11) are compiled into one job per instance, named `test (linux, 1.22)`. `needs: [test]` waits for every instance, and `jobs.test` reads their results as one. `kiln run --job test` runs every instance (and what they need); `--job 'test (linux, 1.22)'` runs one. A matrix's `max_parallel` caps how many instances run at once, within `-j`. With `fail_fast`, the first instance to fail cancels the others: pending ones end `cancelled` ("fail_fast: test (linux, 1.22) failed"), and running ones are stopped, Docker jobs by removing their container, host jobs at their next step. Directories and container names use `kiln_pipeline::path_name`, a safe form of the name (`test.linux-1.22.<hash>`); `KILN_JOB` is the name itself.
 
+**Concurrency groups** ([pipeline-format.md](pipeline-format.md), section 12) act between runs, so `kiln run` ignores the pipeline's group and the policies. Jobs whose own groups evaluate to the same name run one at a time, in pipeline order, as the server queues one run's members of a group; a group that doesn't evaluate fails its job (`expression`). On the server, a job that a newer member of its group supersedes ends `cancelled` with reason code `superseded`.
+
 ## 2. Steps
 
 Steps run in order in the job's environment. A step with a false `if:` is skipped. When a step fails (non-zero exit), the rest of the job's steps are skipped and the job fails.
