@@ -848,6 +848,36 @@ fn max_parallel_limits_running_instances() {
 }
 
 #[test]
+fn a_concurrency_group_runs_its_jobs_one_at_a_time() {
+    let f = Fixture::new("concurrency-group");
+    let log = f.dir.join("order.log");
+    // a and b share a group; c is in its own, so it runs alongside.
+    let src = format!(
+        "version: 0\non: [push]\nconcurrency: {{group: whole-run, policy: cancel_other}}\njobs:\n  a:\n    concurrency: {{group: 'deploy-${{{{ event.branch }}}}'}}\n    steps: [{{run: 'echo start >> \"$LOG\"; sleep 0.2; echo end >> \"$LOG\"', env: {{LOG: '{log}'}}}}]\n  b:\n    concurrency: {{group: deploy-main, policy: cancel_other}}\n    steps: [{{run: 'echo start >> \"$LOG\"; sleep 0.2; echo end >> \"$LOG\"', env: {{LOG: '{log}'}}}}]\n  c:\n    concurrency: {{group: other}}\n    steps: [{{run: 'true'}}]\n",
+        log = log.display()
+    );
+    let (r, _) = f.run(&src, |o| o.parallelism = 4);
+    assert!(r.success(), "{r:#?}");
+    assert_eq!(
+        fs::read_to_string(&log).unwrap(),
+        "start\nend\nstart\nend\n"
+    );
+}
+
+#[test]
+fn a_group_that_fails_to_evaluate_fails_its_job() {
+    let f = Fixture::new("concurrency-group-error");
+    let (r, _) = f.run(
+        "version: 0\non: [push]\njobs:\n  a:\n    concurrency: {group: '${{ event.tag }}'}\n    steps: [{run: 'true'}]\n",
+        |_| {},
+    );
+    let a = r.job("a").unwrap();
+    assert_eq!(a.result, JobResult::Failure, "{a:#?}");
+    assert_eq!(a.code, Some(ReasonCode::Expression));
+    assert!(a.reason.contains("empty"), "{}", a.reason);
+}
+
+#[test]
 fn fail_fast_cancels_the_other_instances() {
     let f = Fixture::new("matrix-fail-fast");
     let (r, _) = f.run(

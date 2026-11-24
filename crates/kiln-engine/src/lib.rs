@@ -497,12 +497,33 @@ pub fn run(
     let (tx, rx) = mpsc::channel::<JobReport>();
     let mut running = 0usize;
     let mut matrices = Matrices::new(pipeline);
+    // Job-level concurrency groups: their jobs run one at a time, in IR
+    // order. The pipeline's own group and the policies only matter between
+    // runs, which kiln run doesn't see; the server queues one run's members
+    // of a group the same way (docs/design/pipeline-format.md, section 12).
+    let mut groups: HashMap<&str, Result<String, String>> = HashMap::new();
+    for job in &pending {
+        match pipeline.job_group(job, event, &vars) {
+            Ok(Some(g)) => {
+                groups.insert(&job.name, Ok(g.name));
+            }
+            Ok(None) => {}
+            Err(e) => {
+                groups.insert(&job.name, Err(format!("concurrency: group: {e}")));
+            }
+        }
+    }
+    let mut busy: HashSet<String> = HashSet::new();
 
     let finish = |report: JobReport,
                   done: &mut Vec<JobReport>,
                   results: &mut HashMap<String, ir::JobResult>,
-                  matrices: &mut Matrices| {
+                  matrices: &mut Matrices,
+                  busy: &mut HashSet<String>| {
         matrices.finished(&report, &ctx);
+        if let Some(Ok(g)) = groups.get(report.name.as_str()) {
+            busy.remove(g);
+        }
         results.insert(
             report.name.clone(),
             ir::JobResult {
@@ -526,9 +547,11 @@ pub fn run(
                 continue;
             }
             // Decide without running?
-            let decided = match matrices.cancelled(job) {
-                Some(reason) => Some((ReasonCode::Cancelled, reason)),
-                None => decide(pipeline, job, event, &vars, &results, &ctx),
+            let group = groups.get(job.name.as_str());
+            let decided = match (matrices.cancelled(job), group) {
+                (Some(reason), _) => Some((ReasonCode::Cancelled, reason)),
+                (None, Some(Err(e))) => Some((ReasonCode::Expression, e.clone())),
+                (None, _) => decide(pipeline, job, event, &vars, &results, &ctx),
             };
             if let Some((code, reason)) = decided {
                 pending.remove(i);
@@ -538,15 +561,23 @@ pub fn run(
                     &mut done,
                     &mut results,
                     &mut matrices,
+                    &mut busy,
                 );
                 continue;
             }
-            if running >= ctx.opts.parallelism || matrices.full(job) {
+            let group = group.and_then(|g| g.as_ref().ok());
+            if running >= ctx.opts.parallelism
+                || matrices.full(job)
+                || group.is_some_and(|g| busy.contains(g))
+            {
                 i += 1;
                 continue;
             }
             pending.remove(i);
             progressed = true;
+            if let Some(g) = group {
+                busy.insert(g.clone());
+            }
             match prepare(
                 pipeline,
                 job,
@@ -570,6 +601,7 @@ pub fn run(
                         &mut done,
                         &mut results,
                         &mut matrices,
+                        &mut busy,
                     );
                 }
             }
@@ -596,13 +628,14 @@ pub fn run(
                     &mut done,
                     &mut results,
                     &mut matrices,
+                    &mut busy,
                 );
             }
             break;
         }
         let report = rx.recv().expect("job threads report before exiting");
         running -= 1;
-        finish(report, &mut done, &mut results, &mut matrices);
+        finish(report, &mut done, &mut results, &mut matrices, &mut busy);
     }
     if !opts.keep_workspaces {
         let _ = fs::remove_dir_all(dir.join("source"));
