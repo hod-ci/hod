@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE job_services SET status = 'ready', image = $5, ready_at = $6\n                           WHERE org_id = $1 AND job_id = $2 AND attempt = $3 AND name = $4\n                             AND status = 'starting'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int4",
+        "Text",
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "33527869fb0eb33414649dae7e2340be120c3b898f1b25cbb0d0203b9e227c11"
+}

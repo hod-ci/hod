@@ -787,6 +787,154 @@ async fn log_chunks_are_stored_once_and_archived() {
     assert!(store.log_state(org, job, 2).await.unwrap().is_none());
 }
 
+#[tokio::test]
+async fn services_and_their_logs_are_stored_per_service() {
+    let Some(store) = database().await else {
+        return;
+    };
+    let (org, _, _) = setup(&store, &[("a", &[])]).await;
+    let (_, r) = store
+        .register_runner(b"token", runner("r", &[], b"c1"))
+        .await
+        .unwrap()
+        .unwrap();
+    let (job, _, _) = dispatch(&store, org, r, &[]).await.unwrap();
+    let log = |service, offset, data| Event::ServiceLog {
+        service,
+        offset,
+        data,
+    };
+    let now = sqlx::types::time::OffsetDateTime::now_utc();
+    let s = store
+        .store_events(
+            org,
+            job,
+            1,
+            &[
+                (1, log("redis", 0, b"starting\n".as_slice())),
+                (2, log("db", 0, b"init\n")),
+                (
+                    3,
+                    Event::ServiceReady {
+                        service: "redis",
+                        image: "redis:7",
+                        at: now,
+                    },
+                ),
+                (
+                    4,
+                    Event::Log {
+                        offset: 0,
+                        data: b"job\n",
+                    },
+                ),
+                (5, log("redis", 9, b"ready\n")),
+            ],
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(s.appended.unwrap().data, b"job\n");
+    let appended: Vec<(&str, &[u8])> = s
+        .services_appended
+        .iter()
+        .map(|(n, c)| (n.as_str(), c.data.as_slice()))
+        .collect();
+    assert_eq!(
+        appended,
+        [
+            ("redis", b"starting\nready\n".as_slice()),
+            ("db", b"init\n".as_slice())
+        ]
+    );
+    // A retried batch adds nothing; an overlapping chunk only new bytes.
+    let s = store
+        .store_events(
+            org,
+            job,
+            1,
+            &[
+                (5, log("redis", 9, b"ready\n")),
+                (6, log("redis", 9, b"ready\nmore\n")),
+                (
+                    7,
+                    Event::ServiceExited {
+                        service: "db",
+                        code: 3,
+                        at: now,
+                    },
+                ),
+            ],
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(s.services_appended[0].1.data, b"more\n");
+    assert_eq!(
+        store
+            .read_service_log(org, job, 1, "redis", 0)
+            .await
+            .unwrap(),
+        b"starting\nready\nmore\n"
+    );
+    assert_eq!(
+        store
+            .read_service_log(org, job, 1, "redis", 9)
+            .await
+            .unwrap(),
+        b"ready\nmore\n"
+    );
+    assert_eq!(store.read_log(org, job, 1, 0).await.unwrap(), b"job\n");
+    let services = store.job_services(org, job, 1).await.unwrap();
+    let summary: Vec<(&str, &str, &str, Option<i32>)> = services
+        .iter()
+        .map(|s| {
+            (
+                s.name.as_str(),
+                s.image.as_str(),
+                s.status.as_str(),
+                s.exit_code,
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        [
+            ("redis", "redis:7", "ready", None),
+            ("db", "", "exited", Some(3))
+        ]
+    );
+    let state = store
+        .service_log_state(org, job, 1, "redis")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!((state.len, state.stored), (20, false));
+    assert!(
+        store
+            .service_log_state(org, job, 1, "nope")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    store.mark_log_stored(org, job, 1).await.unwrap();
+    assert_eq!(
+        store
+            .read_service_log(org, job, 1, "redis", 0)
+            .await
+            .unwrap(),
+        b""
+    );
+    assert!(
+        store
+            .service_log_state(org, job, 1, "redis")
+            .await
+            .unwrap()
+            .unwrap()
+            .stored
+    );
+}
+
 /// The lease's row version (`xmin`): it changes with every write.
 async fn lease_version(store: &Store, job: Uuid) -> String {
     sqlx::query_scalar("SELECT xmin::text FROM job_leases WHERE job_id = $1")

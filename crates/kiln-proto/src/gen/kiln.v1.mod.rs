@@ -53,7 +53,7 @@ pub mod __buffa {
         reg.register_json_any(super::__TEMPLATE_PART_JSON_ANY);
         reg.register_json_any(super::__JOB_JSON_ANY);
         reg.register_json_any(super::__SERVICE_JSON_ANY);
-        reg.register_json_any(super::__SERVICE_READY_JSON_ANY);
+        reg.register_json_any(super::__READY_CHECK_JSON_ANY);
         reg.register_json_any(super::__RETRY_RULE_JSON_ANY);
         reg.register_json_any(super::__ALLOW_FAILURE_JSON_ANY);
         reg.register_json_any(super::__CONCURRENCY_JSON_ANY);
@@ -84,6 +84,8 @@ pub mod __buffa {
         reg.register_json_any(super::__BLOB_JSON_ANY);
         reg.register_json_any(super::__PUSH_JOB_EVENTS_REQUEST_JSON_ANY);
         reg.register_json_any(super::__JOB_EVENT_JSON_ANY);
+        reg.register_json_any(super::__SERVICE_READY_JSON_ANY);
+        reg.register_json_any(super::__SERVICE_EXITED_JSON_ANY);
         reg.register_json_any(super::__STEP_STARTED_JSON_ANY);
         reg.register_json_any(super::__STEP_FINISHED_JSON_ANY);
         reg.register_json_any(super::__LOG_CHUNK_JSON_ANY);
@@ -159,9 +161,9 @@ pub use self::__buffa::view::ServiceView;
 #[doc(inline)]
 pub use self::__buffa::view::ServiceOwnedView;
 #[doc(inline)]
-pub use self::__buffa::view::ServiceReadyView;
+pub use self::__buffa::view::ReadyCheckView;
 #[doc(inline)]
-pub use self::__buffa::view::ServiceReadyOwnedView;
+pub use self::__buffa::view::ReadyCheckOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::RetryRuleView;
 #[doc(inline)]
@@ -282,6 +284,14 @@ pub use self::__buffa::view::PushJobEventsRequestOwnedView;
 pub use self::__buffa::view::JobEventView;
 #[doc(inline)]
 pub use self::__buffa::view::JobEventOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::ServiceReadyView;
+#[doc(inline)]
+pub use self::__buffa::view::ServiceReadyOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::ServiceExitedView;
+#[doc(inline)]
+pub use self::__buffa::view::ServiceExitedOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::StepStartedView;
 #[doc(inline)]

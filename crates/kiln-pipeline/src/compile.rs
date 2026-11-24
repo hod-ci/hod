@@ -1547,7 +1547,7 @@ impl Compiler<'_> {
                                         if let Some(run) =
                                             self.scalar(&g.value, &format!("{fwhat}: run"))
                                         {
-                                            s.ready = MessageField::some(ir::ServiceReady {
+                                            s.ready = MessageField::some(ir::ReadyCheck {
                                                 run,
                                                 ..Default::default()
                                             });
@@ -1568,7 +1568,7 @@ impl Compiler<'_> {
                         }
                         _ => {
                             if let Some(run) = self.scalar(&f.value, &fwhat) {
-                                s.ready = MessageField::some(ir::ServiceReady {
+                                s.ready = MessageField::some(ir::ReadyCheck {
                                     run,
                                     ..Default::default()
                                 });

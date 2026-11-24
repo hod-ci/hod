@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM service_log_chunks WHERE org_id = $1 AND job_id = $2 AND attempt = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "32b720c5c56b066e41cf6dafa5cf4e2b8f0881e19b1c1ce7fd21916689e67930"
+}

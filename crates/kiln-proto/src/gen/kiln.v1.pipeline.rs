@@ -2673,7 +2673,7 @@ pub struct Service {
         rename = "ready",
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
-    pub ready: ::buffa::MessageField<ServiceReady, ::buffa::Inline<ServiceReady>>,
+    pub ready: ::buffa::MessageField<ReadyCheck, ::buffa::Inline<ReadyCheck>>,
     /// How long it may take to be ready, in milliseconds; 0 means 60 s.
     ///
     /// Field 8: `ready_timeout_ms`
@@ -3056,11 +3056,11 @@ pub const __SERVICE_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::ty
     from_json: ::buffa::type_registry::any_from_json::<Service>,
     is_wkt: false,
 };
-/// ServiceReady is a service's `ready:` check.
+/// ReadyCheck is a service's `ready:` check.
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
-pub struct ServiceReady {
+pub struct ReadyCheck {
     /// Shell script run in the service with `sh -c`; ready once it exits 0.
     ///
     /// Field 1: `run`
@@ -3074,26 +3074,26 @@ pub struct ServiceReady {
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
 }
-impl ::core::fmt::Debug for ServiceReady {
+impl ::core::fmt::Debug for ReadyCheck {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        f.debug_struct("ServiceReady").field("run", &self.run).finish()
+        f.debug_struct("ReadyCheck").field("run", &self.run).finish()
     }
 }
-impl ServiceReady {
+impl ReadyCheck {
     /// Protobuf type URL for this message, for use with `Any::pack` and
     /// `Any::unpack_if`.
     ///
     /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
-    pub const TYPE_URL: &'static str = "type.googleapis.com/kiln.v1.ServiceReady";
+    pub const TYPE_URL: &'static str = "type.googleapis.com/kiln.v1.ReadyCheck";
 }
-::buffa::impl_default_instance!(ServiceReady);
-impl ::buffa::MessageName for ServiceReady {
+::buffa::impl_default_instance!(ReadyCheck);
+impl ::buffa::MessageName for ReadyCheck {
     const PACKAGE: &'static str = "kiln.v1";
-    const NAME: &'static str = "ServiceReady";
-    const FULL_NAME: &'static str = "kiln.v1.ServiceReady";
-    const TYPE_URL: &'static str = "type.googleapis.com/kiln.v1.ServiceReady";
+    const NAME: &'static str = "ReadyCheck";
+    const FULL_NAME: &'static str = "kiln.v1.ReadyCheck";
+    const TYPE_URL: &'static str = "type.googleapis.com/kiln.v1.ReadyCheck";
 }
-impl ::buffa::Message for ServiceReady {
+impl ::buffa::Message for ReadyCheck {
     /// Returns the total encoded size in bytes.
     ///
     /// Accumulates in `u64` (which cannot overflow for in-memory
@@ -3154,8 +3154,8 @@ impl ::buffa::Message for ServiceReady {
         self.__buffa_unknown_fields.clear();
     }
 }
-impl ::buffa::ExtensionSet for ServiceReady {
-    const PROTO_FQN: &'static str = "kiln.v1.ServiceReady";
+impl ::buffa::ExtensionSet for ReadyCheck {
+    const PROTO_FQN: &'static str = "kiln.v1.ReadyCheck";
     fn unknown_fields(&self) -> &::buffa::UnknownFields {
         &self.__buffa_unknown_fields
     }
@@ -3163,7 +3163,7 @@ impl ::buffa::ExtensionSet for ServiceReady {
         &mut self.__buffa_unknown_fields
     }
 }
-impl ::buffa::json_helpers::ProtoElemJson for ServiceReady {
+impl ::buffa::json_helpers::ProtoElemJson for ReadyCheck {
     fn serialize_proto_json<S: ::serde::Serializer>(
         v: &Self,
         s: S,
@@ -3177,10 +3177,10 @@ impl ::buffa::json_helpers::ProtoElemJson for ServiceReady {
     }
 }
 #[doc(hidden)]
-pub const __SERVICE_READY_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
-    type_url: "type.googleapis.com/kiln.v1.ServiceReady",
-    to_json: ::buffa::type_registry::any_to_json::<ServiceReady>,
-    from_json: ::buffa::type_registry::any_from_json::<ServiceReady>,
+pub const __READY_CHECK_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/kiln.v1.ReadyCheck",
+    to_json: ::buffa::type_registry::any_to_json::<ReadyCheck>,
+    from_json: ::buffa::type_registry::any_from_json::<ReadyCheck>,
     is_wkt: false,
 };
 /// RetryRule is one `retry:` rule.

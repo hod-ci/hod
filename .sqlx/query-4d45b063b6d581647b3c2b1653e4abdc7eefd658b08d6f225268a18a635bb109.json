@@ -1,0 +1,90 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT name, image, status, exit_code, ready_at, exited_at FROM job_services\n               WHERE org_id = $1 AND job_id = $2 AND attempt = $3 ORDER BY idx",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "job_services",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "image",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "job_services",
+            "name": "image"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "job_services",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "exit_code",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "job_services",
+            "name": "exit_code"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "ready_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "job_services",
+            "name": "ready_at"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "exited_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "job_services",
+            "name": "exited_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "4d45b063b6d581647b3c2b1653e4abdc7eefd658b08d6f225268a18a635bb109"
+}

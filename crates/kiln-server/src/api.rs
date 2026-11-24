@@ -710,7 +710,7 @@ async fn get_log(
     // A job back in the queue will have a new attempt: followers keep
     // following.
     let ended = attempt < job.attempt || job.status == JobStatus::Ended;
-    let (data, complete) = read_log(&app, org_id, job.id, attempt, offset, ended)
+    let (data, complete) = read_log(&app, org_id, job.id, attempt, None, offset, ended)
         .await
         .map_err(ApiError::internal)?;
     let next = offset + data.len() as u64;
@@ -800,7 +800,7 @@ async fn stream_log(
         .and_then(|v| v.trim().parse().ok())
         .or(q.offset)
         .unwrap_or(0);
-    let sse = crate::log_stream::stream(app.clone(), org_id, job.id, attempt, offset);
+    let sse = crate::log_stream::stream(app.clone(), org_id, job.id, attempt, None, offset);
     // nginx buffers responses unless told not to.
     Ok((
         [(
@@ -812,6 +812,23 @@ async fn stream_log(
         .into_response())
 }
 
+/// Where an attempt's log is, or its service's.
+async fn log_state(
+    app: &App,
+    org: OrgId,
+    job: Uuid,
+    attempt: i32,
+    service: Option<&str>,
+) -> Result<Option<kiln_store::logs::LogState>, crate::Error> {
+    Ok(match service {
+        None => app.store.log_state(org, job, attempt).await?,
+        Some(name) => app.store.service_log_state(org, job, attempt, name).await?,
+    })
+}
+
+/// With `service`, that service's log instead of the job's; a service
+/// that hasn't written anything yet has an empty log, complete once the
+/// attempt has ended.
 /// An attempt that was never assigned has an empty log, complete if
 /// `unassigned_ended`.
 pub(crate) async fn read_log(
@@ -819,28 +836,41 @@ pub(crate) async fn read_log(
     org: OrgId,
     job: Uuid,
     attempt: i32,
+    service: Option<&str>,
     offset: u64,
     unassigned_ended: bool,
 ) -> Result<(Vec<u8>, bool), crate::Error> {
-    let Some(state) = app.store.log_state(org, job, attempt).await? else {
+    let Some(state_now) = log_state(app, org, job, attempt, service).await? else {
+        if service.is_some() {
+            let ended = match app.store.log_state(org, job, attempt).await? {
+                Some(s) => s.ended,
+                None => unassigned_ended,
+            };
+            return Ok((Vec::new(), ended));
+        }
         return Ok((Vec::new(), unassigned_ended));
     };
-    if !state.stored {
-        let data = app.store.read_log(org, job, attempt, offset).await?;
+    if !state_now.stored {
+        let data = match service {
+            None => app.store.read_log(org, job, attempt, offset).await?,
+            Some(name) => {
+                app.store
+                    .read_service_log(org, job, attempt, name, offset)
+                    .await?
+            }
+        };
         // Archived between the two reads: its chunks are gone, so read the
         // blob instead.
-        let short = offset + (data.len() as u64) < state.len;
+        let short = offset + (data.len() as u64) < state_now.len;
         if !short
-            || !app
-                .store
-                .log_state(org, job, attempt)
+            || !log_state(app, org, job, attempt, service)
                 .await?
                 .is_some_and(|s| s.stored)
         {
-            return Ok((data, state.ended && !short));
+            return Ok((data, state_now.ended && !short));
         }
     }
-    let key = crate::logs::blob_key(org, job, attempt)?;
+    let key = crate::logs::blob_key(org, job, attempt, service)?;
     let stored = app.blobs.read(&key).await?.unwrap_or_default();
     let start = usize::try_from(offset)
         .unwrap_or(usize::MAX)

@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE job_services SET status = 'exited', exit_code = $5, exited_at = $6\n                           WHERE org_id = $1 AND job_id = $2 AND attempt = $3 AND name = $4",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int4",
+        "Text",
+        "Int4",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8c710d4cbde4e79e1c18788f9d4356bb28160334953b81c4727bcb199d16d405"
+}

@@ -7237,6 +7237,68 @@ impl<'a> ::buffa::MessageView<'a> for JobEventView<'a> {
                     );
                 }
             }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                if let Some(
+                    super::super::__buffa::view::oneof::job_event::Event::ServiceReady(
+                        ref mut existing,
+                    ),
+                ) = view.event
+                {
+                    ::buffa::MessageView::merge_into_view(
+                        &mut **existing,
+                        sub,
+                        __sub_ctx,
+                    )?;
+                } else {
+                    view.event = Some(
+                        super::super::__buffa::view::oneof::job_event::Event::ServiceReady(
+                            ::buffa::alloc::boxed::Box::new(
+                                <super::super::__buffa::view::ServiceReadyView as ::buffa::MessageView>::decode_view_ctx(
+                                    sub,
+                                    __sub_ctx,
+                                )?,
+                            ),
+                        ),
+                    );
+                }
+            }
+            7u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                if let Some(
+                    super::super::__buffa::view::oneof::job_event::Event::ServiceExited(
+                        ref mut existing,
+                    ),
+                ) = view.event
+                {
+                    ::buffa::MessageView::merge_into_view(
+                        &mut **existing,
+                        sub,
+                        __sub_ctx,
+                    )?;
+                } else {
+                    view.event = Some(
+                        super::super::__buffa::view::oneof::job_event::Event::ServiceExited(
+                            ::buffa::alloc::boxed::Box::new(
+                                <super::super::__buffa::view::ServiceExitedView as ::buffa::MessageView>::decode_view_ctx(
+                                    sub,
+                                    __sub_ctx,
+                                )?,
+                            ),
+                        ),
+                    );
+                }
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
                 let span_len = before_tag.len() - cur.len();
@@ -7292,6 +7354,24 @@ impl<'a> ::buffa::MessageView<'a> for JobEventView<'a> {
                                     ),
                                 )
                             }
+                            super::super::__buffa::view::oneof::job_event::Event::ServiceReady(
+                                v,
+                            ) => {
+                                super::super::__buffa::oneof::job_event::Event::ServiceReady(
+                                    ::buffa::alloc::boxed::Box::new(
+                                        v.to_owned_from_source(__buffa_src)?,
+                                    ),
+                                )
+                            }
+                            super::super::__buffa::view::oneof::job_event::Event::ServiceExited(
+                                v,
+                            ) => {
+                                super::super::__buffa::oneof::job_event::Event::ServiceExited(
+                                    ::buffa::alloc::boxed::Box::new(
+                                        v.to_owned_from_source(__buffa_src)?,
+                                    ),
+                                )
+                            }
                         },
                     )
                 }
@@ -7335,6 +7415,26 @@ impl<'a> ::buffa::ViewEncode<'a> for JobEventView<'a> {
                             + inner as u64;
                 }
                 super::super::__buffa::view::oneof::job_event::Event::Log(x) => {
+                    let __slot = __cache.reserve();
+                    let inner = x.compute_size(__cache);
+                    __cache.set(__slot, inner);
+                    size
+                        += 1u64 + ::buffa::encoding::varint_len(inner as u64) as u64
+                            + inner as u64;
+                }
+                super::super::__buffa::view::oneof::job_event::Event::ServiceReady(
+                    x,
+                ) => {
+                    let __slot = __cache.reserve();
+                    let inner = x.compute_size(__cache);
+                    __cache.set(__slot, inner);
+                    size
+                        += 1u64 + ::buffa::encoding::varint_len(inner as u64) as u64
+                            + inner as u64;
+                }
+                super::super::__buffa::view::oneof::job_event::Event::ServiceExited(
+                    x,
+                ) => {
                     let __slot = __cache.reserve();
                     let inner = x.compute_size(__cache);
                     __cache.set(__slot, inner);
@@ -7389,6 +7489,26 @@ impl<'a> ::buffa::ViewEncode<'a> for JobEventView<'a> {
                     );
                     x.write_to(__cache, buf);
                 }
+                super::super::__buffa::view::oneof::job_event::Event::ServiceReady(
+                    x,
+                ) => {
+                    ::buffa::types::put_len_delimited_header(
+                        6u32,
+                        u64::from(__cache.consume_next()),
+                        buf,
+                    );
+                    x.write_to(__cache, buf);
+                }
+                super::super::__buffa::view::oneof::job_event::Event::ServiceExited(
+                    x,
+                ) => {
+                    ::buffa::types::put_len_delimited_header(
+                        7u32,
+                        u64::from(__cache.consume_next()),
+                        buf,
+                    );
+                    x.write_to(__cache, buf);
+                }
             }
         }
         self.__buffa_unknown_fields.write_to(buf);
@@ -7434,6 +7554,16 @@ impl<'__a> ::serde::Serialize for JobEventView<'__a> {
                 }
                 super::super::__buffa::view::oneof::job_event::Event::Log(v) => {
                     __map.serialize_entry("log", v)?;
+                }
+                super::super::__buffa::view::oneof::job_event::Event::ServiceReady(
+                    v,
+                ) => {
+                    __map.serialize_entry("serviceReady", v)?;
+                }
+                super::super::__buffa::view::oneof::job_event::Event::ServiceExited(
+                    v,
+                ) => {
+                    __map.serialize_entry("serviceExited", v)?;
                 }
             }
         }
@@ -7574,6 +7704,567 @@ impl ::buffa::HasMessageView for super::super::JobEvent {
     type ViewHandle = JobEventOwnedView;
 }
 impl ::serde::Serialize for JobEventOwnedView {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        ::serde::Serialize::serialize(&self.0, __s)
+    }
+}
+/// ServiceReady says a job's service started and is ready; the steps run
+/// next.
+#[derive(Clone, Debug, Default)]
+pub struct ServiceReadyView<'a> {
+    /// The service's name.
+    ///
+    /// Field 1: `service`
+    pub service: &'a str,
+    /// Its image.
+    ///
+    /// Field 2: `image`
+    pub image: &'a str,
+    pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
+}
+impl<'a> ::buffa::MessageView<'a> for ServiceReadyView<'a> {
+    type Owned = super::super::ServiceReady;
+    fn decode_view(buf: &'a [u8]) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
+        let __elem = ::core::cell::Cell::new(::buffa::DEFAULT_ELEMENT_MEMORY_LIMIT);
+        <Self as ::buffa::MessageView>::decode_view_ctx(
+            buf,
+            ::buffa::DecodeContext::new(::buffa::RECURSION_LIMIT, &__limit)
+                .with_element_memory(&__elem),
+        )
+    }
+    fn decode_view_with_ctx(
+        buf: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        <Self as ::buffa::MessageView>::decode_view_ctx(buf, ctx)
+    }
+    #[inline]
+    fn merge_view_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        cur: &'a [u8],
+        before_tag: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<&'a [u8], ::buffa::DecodeError> {
+        let _ = ctx;
+        #[allow(unused_variables)]
+        let view = self;
+        let mut cur = cur;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.service = ::buffa::types::borrow_str(&mut cur)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.image = ::buffa::types::borrow_str(&mut cur)?;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
+                let span_len = before_tag.len() - cur.len();
+                view.__buffa_unknown_fields.push_record(before_tag, span_len, ctx)?;
+            }
+        }
+        ::core::result::Result::Ok(cur)
+    }
+    fn to_owned_message(
+        &self,
+    ) -> ::core::result::Result<super::super::ServiceReady, ::buffa::DecodeError> {
+        self.to_owned_from_source(None)
+    }
+    #[allow(clippy::useless_conversion, clippy::needless_update)]
+    fn to_owned_from_source(
+        &self,
+        __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+    ) -> ::core::result::Result<super::super::ServiceReady, ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::alloc::string::ToString as _;
+        let _ = __buffa_src;
+        ::core::result::Result::Ok(super::super::ServiceReady {
+            service: self.service.to_string(),
+            image: self.image.to_string(),
+            __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
+            ..::core::default::Default::default()
+        })
+    }
+}
+impl<'a> ::buffa::ViewEncode<'a> for ServiceReadyView<'a> {
+    #[allow(clippy::needless_borrow, clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if !self.service.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.service) as u64;
+        }
+        if !self.image.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.image) as u64;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u64;
+        ::buffa::saturate_size(size)
+    }
+    #[allow(clippy::needless_borrow)]
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if !self.service.is_empty() {
+            ::buffa::types::put_string_field(1u32, &self.service, buf);
+        }
+        if !self.image.is_empty() {
+            ::buffa::types::put_string_field(2u32, &self.image, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+}
+/// Serializes this view as protobuf JSON.
+///
+/// Implicit-presence fields with default values are omitted, `required`
+/// fields are always emitted, explicit-presence (`optional`) fields are
+/// emitted only when set, bytes fields are base64-encoded, and enum
+/// values are their proto name strings.
+///
+/// This impl uses `serialize_map(None)` because the number of emitted
+/// fields depends on default-omission rules; serializers that require
+/// known map lengths (e.g. `bincode`) will return a runtime error.
+/// Use the owned message type for those formats.
+impl<'__a> ::serde::Serialize for ServiceReadyView<'__a> {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        use ::serde::ser::SerializeMap as _;
+        let mut __map = __s.serialize_map(::core::option::Option::None)?;
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.service) {
+            __map.serialize_entry("service", self.service)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.image) {
+            __map.serialize_entry("image", self.image)?;
+        }
+        __map.end()
+    }
+}
+impl<'a> ::buffa::MessageName for ServiceReadyView<'a> {
+    const PACKAGE: &'static str = "kiln.v1";
+    const NAME: &'static str = "ServiceReady";
+    const FULL_NAME: &'static str = "kiln.v1.ServiceReady";
+    const TYPE_URL: &'static str = "type.googleapis.com/kiln.v1.ServiceReady";
+}
+::buffa::impl_default_view_instance!(ServiceReadyView);
+::buffa::impl_view_reborrow!(ServiceReadyView);
+/** Self-contained, `'static` owned view of a `ServiceReady` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`ServiceReadyView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`ServiceReadyView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+#[derive(Clone, Debug)]
+pub struct ServiceReadyOwnedView(::buffa::OwnedView<ServiceReadyView<'static>>);
+impl ServiceReadyOwnedView {
+    /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+    ///
+    /// The view borrows directly from the buffer's data; the buffer is
+    /// retained inside the returned handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+    /// protobuf data.
+    pub fn decode(
+        bytes: ::buffa::bytes::Bytes,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            ServiceReadyOwnedView(::buffa::OwnedView::decode(bytes)?),
+        )
+    }
+    /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+    /// max message size).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+    /// exceeds the configured limits.
+    pub fn decode_with_options(
+        bytes: ::buffa::bytes::Bytes,
+        opts: &::buffa::DecodeOptions,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            ServiceReadyOwnedView(::buffa::OwnedView::decode_with_options(bytes, opts)?),
+        )
+    }
+    /// Build from an owned message via an encode → decode round-trip.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError::MessageTooLarge`] if the
+    /// message's encoded size exceeds the 2 GiB protobuf limit, or
+    /// another [`::buffa::DecodeError`] if the re-encoded bytes are
+    /// somehow invalid (should not happen for well-formed messages).
+    pub fn from_owned(
+        msg: &super::super::ServiceReady,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            ServiceReadyOwnedView(::buffa::OwnedView::from_owned(msg)?),
+        )
+    }
+    /// Borrow the full [`ServiceReadyView`] with its lifetime tied to `&self`.
+    #[must_use]
+    pub fn view(&self) -> &ServiceReadyView<'_> {
+        self.0.reborrow()
+    }
+    /// Convert to the owned message type.
+    ///
+    /// Infallible: this type's constructors wire-decode their
+    /// buffer, and a view produced by wire decoding always
+    /// converts. Delegates to [`::buffa::OwnedView::to_owned_message`],
+    /// whose contract also governs handles converted from a raw
+    /// [`::buffa::OwnedView`].
+    #[must_use]
+    pub fn to_owned_message(&self) -> super::super::ServiceReady {
+        self.0.to_owned_message()
+    }
+    /// The underlying bytes buffer.
+    #[must_use]
+    pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+        self.0.bytes()
+    }
+    /// Consume the handle, returning the underlying bytes buffer.
+    #[must_use]
+    pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+        self.0.into_bytes()
+    }
+    /// The service's name.
+    ///
+    /// Field 1: `service`
+    #[must_use]
+    pub fn service(&self) -> &'_ str {
+        self.0.reborrow().service
+    }
+    /// Its image.
+    ///
+    /// Field 2: `image`
+    #[must_use]
+    pub fn image(&self) -> &'_ str {
+        self.0.reborrow().image
+    }
+}
+impl ::core::convert::From<::buffa::OwnedView<ServiceReadyView<'static>>>
+for ServiceReadyOwnedView {
+    fn from(inner: ::buffa::OwnedView<ServiceReadyView<'static>>) -> Self {
+        ServiceReadyOwnedView(inner)
+    }
+}
+impl ::core::convert::From<ServiceReadyOwnedView>
+for ::buffa::OwnedView<ServiceReadyView<'static>> {
+    fn from(wrapper: ServiceReadyOwnedView) -> Self {
+        wrapper.0
+    }
+}
+impl ::core::convert::AsRef<::buffa::OwnedView<ServiceReadyView<'static>>>
+for ServiceReadyOwnedView {
+    fn as_ref(&self) -> &::buffa::OwnedView<ServiceReadyView<'static>> {
+        &self.0
+    }
+}
+impl ::buffa::HasMessageView for super::super::ServiceReady {
+    type View<'a> = ServiceReadyView<'a>;
+    type ViewHandle = ServiceReadyOwnedView;
+}
+impl ::serde::Serialize for ServiceReadyOwnedView {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        ::serde::Serialize::serialize(&self.0, __s)
+    }
+}
+/// ServiceExited says a job's service stopped while the job ran.
+#[derive(Clone, Debug, Default)]
+pub struct ServiceExitedView<'a> {
+    /// The service's name.
+    ///
+    /// Field 1: `service`
+    pub service: &'a str,
+    /// Its exit code.
+    ///
+    /// Field 2: `exit_code`
+    pub exit_code: i32,
+    pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
+}
+impl<'a> ::buffa::MessageView<'a> for ServiceExitedView<'a> {
+    type Owned = super::super::ServiceExited;
+    fn decode_view(buf: &'a [u8]) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
+        let __elem = ::core::cell::Cell::new(::buffa::DEFAULT_ELEMENT_MEMORY_LIMIT);
+        <Self as ::buffa::MessageView>::decode_view_ctx(
+            buf,
+            ::buffa::DecodeContext::new(::buffa::RECURSION_LIMIT, &__limit)
+                .with_element_memory(&__elem),
+        )
+    }
+    fn decode_view_with_ctx(
+        buf: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        <Self as ::buffa::MessageView>::decode_view_ctx(buf, ctx)
+    }
+    #[inline]
+    fn merge_view_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        cur: &'a [u8],
+        before_tag: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<&'a [u8], ::buffa::DecodeError> {
+        let _ = ctx;
+        #[allow(unused_variables)]
+        let view = self;
+        let mut cur = cur;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.service = ::buffa::types::borrow_str(&mut cur)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.exit_code = ::buffa::types::decode_int32(&mut cur)?;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
+                let span_len = before_tag.len() - cur.len();
+                view.__buffa_unknown_fields.push_record(before_tag, span_len, ctx)?;
+            }
+        }
+        ::core::result::Result::Ok(cur)
+    }
+    fn to_owned_message(
+        &self,
+    ) -> ::core::result::Result<super::super::ServiceExited, ::buffa::DecodeError> {
+        self.to_owned_from_source(None)
+    }
+    #[allow(clippy::useless_conversion, clippy::needless_update)]
+    fn to_owned_from_source(
+        &self,
+        __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+    ) -> ::core::result::Result<super::super::ServiceExited, ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::alloc::string::ToString as _;
+        let _ = __buffa_src;
+        ::core::result::Result::Ok(super::super::ServiceExited {
+            service: self.service.to_string(),
+            exit_code: self.exit_code,
+            __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
+            ..::core::default::Default::default()
+        })
+    }
+}
+impl<'a> ::buffa::ViewEncode<'a> for ServiceExitedView<'a> {
+    #[allow(clippy::needless_borrow, clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if !self.service.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.service) as u64;
+        }
+        if self.exit_code != 0i32 {
+            size += 1u64 + ::buffa::types::int32_encoded_len(self.exit_code) as u64;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u64;
+        ::buffa::saturate_size(size)
+    }
+    #[allow(clippy::needless_borrow)]
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if !self.service.is_empty() {
+            ::buffa::types::put_string_field(1u32, &self.service, buf);
+        }
+        if self.exit_code != 0i32 {
+            ::buffa::types::put_int32_field(2u32, self.exit_code, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+}
+/// Serializes this view as protobuf JSON.
+///
+/// Implicit-presence fields with default values are omitted, `required`
+/// fields are always emitted, explicit-presence (`optional`) fields are
+/// emitted only when set, bytes fields are base64-encoded, and enum
+/// values are their proto name strings.
+///
+/// This impl uses `serialize_map(None)` because the number of emitted
+/// fields depends on default-omission rules; serializers that require
+/// known map lengths (e.g. `bincode`) will return a runtime error.
+/// Use the owned message type for those formats.
+impl<'__a> ::serde::Serialize for ServiceExitedView<'__a> {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        use ::serde::ser::SerializeMap as _;
+        let mut __map = __s.serialize_map(::core::option::Option::None)?;
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.service) {
+            __map.serialize_entry("service", self.service)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_zero_i32(&self.exit_code) {
+            __map
+                .serialize_entry(
+                    "exitCode",
+                    &::buffa::json_helpers::ProtoJson(&self.exit_code),
+                )?;
+        }
+        __map.end()
+    }
+}
+impl<'a> ::buffa::MessageName for ServiceExitedView<'a> {
+    const PACKAGE: &'static str = "kiln.v1";
+    const NAME: &'static str = "ServiceExited";
+    const FULL_NAME: &'static str = "kiln.v1.ServiceExited";
+    const TYPE_URL: &'static str = "type.googleapis.com/kiln.v1.ServiceExited";
+}
+::buffa::impl_default_view_instance!(ServiceExitedView);
+::buffa::impl_view_reborrow!(ServiceExitedView);
+/** Self-contained, `'static` owned view of a `ServiceExited` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`ServiceExitedView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`ServiceExitedView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+#[derive(Clone, Debug)]
+pub struct ServiceExitedOwnedView(::buffa::OwnedView<ServiceExitedView<'static>>);
+impl ServiceExitedOwnedView {
+    /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+    ///
+    /// The view borrows directly from the buffer's data; the buffer is
+    /// retained inside the returned handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+    /// protobuf data.
+    pub fn decode(
+        bytes: ::buffa::bytes::Bytes,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            ServiceExitedOwnedView(::buffa::OwnedView::decode(bytes)?),
+        )
+    }
+    /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+    /// max message size).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+    /// exceeds the configured limits.
+    pub fn decode_with_options(
+        bytes: ::buffa::bytes::Bytes,
+        opts: &::buffa::DecodeOptions,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            ServiceExitedOwnedView(::buffa::OwnedView::decode_with_options(bytes, opts)?),
+        )
+    }
+    /// Build from an owned message via an encode → decode round-trip.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError::MessageTooLarge`] if the
+    /// message's encoded size exceeds the 2 GiB protobuf limit, or
+    /// another [`::buffa::DecodeError`] if the re-encoded bytes are
+    /// somehow invalid (should not happen for well-formed messages).
+    pub fn from_owned(
+        msg: &super::super::ServiceExited,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            ServiceExitedOwnedView(::buffa::OwnedView::from_owned(msg)?),
+        )
+    }
+    /// Borrow the full [`ServiceExitedView`] with its lifetime tied to `&self`.
+    #[must_use]
+    pub fn view(&self) -> &ServiceExitedView<'_> {
+        self.0.reborrow()
+    }
+    /// Convert to the owned message type.
+    ///
+    /// Infallible: this type's constructors wire-decode their
+    /// buffer, and a view produced by wire decoding always
+    /// converts. Delegates to [`::buffa::OwnedView::to_owned_message`],
+    /// whose contract also governs handles converted from a raw
+    /// [`::buffa::OwnedView`].
+    #[must_use]
+    pub fn to_owned_message(&self) -> super::super::ServiceExited {
+        self.0.to_owned_message()
+    }
+    /// The underlying bytes buffer.
+    #[must_use]
+    pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+        self.0.bytes()
+    }
+    /// Consume the handle, returning the underlying bytes buffer.
+    #[must_use]
+    pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+        self.0.into_bytes()
+    }
+    /// The service's name.
+    ///
+    /// Field 1: `service`
+    #[must_use]
+    pub fn service(&self) -> &'_ str {
+        self.0.reborrow().service
+    }
+    /// Its exit code.
+    ///
+    /// Field 2: `exit_code`
+    #[must_use]
+    pub fn exit_code(&self) -> i32 {
+        self.0.reborrow().exit_code
+    }
+}
+impl ::core::convert::From<::buffa::OwnedView<ServiceExitedView<'static>>>
+for ServiceExitedOwnedView {
+    fn from(inner: ::buffa::OwnedView<ServiceExitedView<'static>>) -> Self {
+        ServiceExitedOwnedView(inner)
+    }
+}
+impl ::core::convert::From<ServiceExitedOwnedView>
+for ::buffa::OwnedView<ServiceExitedView<'static>> {
+    fn from(wrapper: ServiceExitedOwnedView) -> Self {
+        wrapper.0
+    }
+}
+impl ::core::convert::AsRef<::buffa::OwnedView<ServiceExitedView<'static>>>
+for ServiceExitedOwnedView {
+    fn as_ref(&self) -> &::buffa::OwnedView<ServiceExitedView<'static>> {
+        &self.0
+    }
+}
+impl ::buffa::HasMessageView for super::super::ServiceExited {
+    type View<'a> = ServiceExitedView<'a>;
+    type ViewHandle = ServiceExitedOwnedView;
+}
+impl ::serde::Serialize for ServiceExitedOwnedView {
     fn serialize<__S: ::serde::Serializer>(
         &self,
         __s: __S,
@@ -8239,15 +8930,18 @@ impl ::serde::Serialize for StepFinishedOwnedView {
         ::serde::Serialize::serialize(&self.0, __s)
     }
 }
-/// LogChunk is a piece of the job's log. A job has one log: the setup log
-/// (image pulls, checkout), then each step's output in order.
+/// LogChunk is a piece of the job's log, or of one of its services' logs.
+/// A job has one log: the setup log (image pulls, checkout), then each
+/// step's output in order. Each service has a log of its own, written while
+/// the steps run.
 #[derive(Clone, Debug, Default)]
 pub struct LogChunkView<'a> {
-    /// Step index in the job whose output this is. Ignored when `setup` is true.
+    /// Step index in the job whose output this is. Ignored when `setup` is
+    /// true or `service` is set.
     ///
     /// Field 1: `step`
     pub step: u32,
-    /// Byte offset of `data` in the job's log.
+    /// Byte offset of `data` in its log: the job's, or the service's.
     ///
     /// Field 2: `offset`
     pub offset: u64,
@@ -8259,6 +8953,10 @@ pub struct LogChunkView<'a> {
     ///
     /// Field 4: `setup`
     pub setup: bool,
+    /// The service whose output this is; empty for the job's log.
+    ///
+    /// Field 5: `service`
+    pub service: &'a str,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for LogChunkView<'a> {
@@ -8319,6 +9017,13 @@ impl<'a> ::buffa::MessageView<'a> for LogChunkView<'a> {
                 )?;
                 view.setup = ::buffa::types::decode_bool(&mut cur)?;
             }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.service = ::buffa::types::borrow_str(&mut cur)?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
                 let span_len = before_tag.len() - cur.len();
@@ -8345,6 +9050,7 @@ impl<'a> ::buffa::MessageView<'a> for LogChunkView<'a> {
             offset: self.offset,
             data: (self.data).to_vec(),
             setup: self.setup,
+            service: self.service.to_string(),
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -8368,6 +9074,9 @@ impl<'a> ::buffa::ViewEncode<'a> for LogChunkView<'a> {
         if self.setup {
             size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
         }
+        if !self.service.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.service) as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -8390,6 +9099,9 @@ impl<'a> ::buffa::ViewEncode<'a> for LogChunkView<'a> {
         }
         if self.setup {
             ::buffa::types::put_bool_field(4u32, self.setup, buf);
+        }
+        if !self.service.is_empty() {
+            ::buffa::types::put_string_field(5u32, &self.service, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -8428,6 +9140,9 @@ impl<'__a> ::serde::Serialize for LogChunkView<'__a> {
         }
         if self.setup {
             __map.serialize_entry("setup", &self.setup)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.service) {
+            __map.serialize_entry("service", self.service)?;
         }
         __map.end()
     }
@@ -8518,14 +9233,15 @@ impl LogChunkOwnedView {
     pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
         self.0.into_bytes()
     }
-    /// Step index in the job whose output this is. Ignored when `setup` is true.
+    /// Step index in the job whose output this is. Ignored when `setup` is
+    /// true or `service` is set.
     ///
     /// Field 1: `step`
     #[must_use]
     pub fn step(&self) -> u32 {
         self.0.reborrow().step
     }
-    /// Byte offset of `data` in the job's log.
+    /// Byte offset of `data` in its log: the job's, or the service's.
     ///
     /// Field 2: `offset`
     #[must_use]
@@ -8545,6 +9261,13 @@ impl LogChunkOwnedView {
     #[must_use]
     pub fn setup(&self) -> bool {
         self.0.reborrow().setup
+    }
+    /// The service whose output this is; empty for the job's log.
+    ///
+    /// Field 5: `service`
+    #[must_use]
+    pub fn service(&self) -> &'_ str {
+        self.0.reborrow().service
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<LogChunkView<'static>>>

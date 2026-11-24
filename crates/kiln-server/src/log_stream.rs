@@ -26,12 +26,14 @@ const POLL: Duration = Duration::from_secs(1);
 /// How often an idle stream sends a comment, so proxies keep it open.
 const KEEP_ALIVE: Duration = Duration::from_secs(15);
 
-/// The stream of `job`'s `attempt`'s log from `offset`.
+/// The stream of `job`'s `attempt`'s log from `offset`, or of its
+/// `service`'s.
 pub fn stream(
     app: Arc<App>,
     org: OrgId,
     job: Uuid,
     attempt: i32,
+    service: Option<String>,
     offset: u64,
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
     let (tx, mut rx) = mpsc::channel(16);
@@ -41,6 +43,7 @@ pub fn stream(
             org,
             job,
             attempt,
+            service,
             offset,
             text: Utf8::default(),
             tx,
@@ -48,7 +51,7 @@ pub fn stream(
         if let Err(e) = f.run().await {
             tracing::warn!(%job, attempt, error = %e, "streaming a log");
         }
-        app.logs.unsubscribe(job, attempt);
+        app.logs.unsubscribe(job, attempt, f.service.as_deref());
     });
     let events = futures_util::stream::poll_fn(move |cx| rx.poll_recv(cx).map(|e| e.map(Ok)));
     Sse::new(events).keep_alive(KeepAlive::new().interval(KEEP_ALIVE))
@@ -60,6 +63,8 @@ struct Follower {
     org: OrgId,
     job: Uuid,
     attempt: i32,
+    /// The service whose log it is; `None` for the job's.
+    service: Option<String>,
     /// Bytes of the log read so far, including any held back in `text`.
     offset: u64,
     text: Utf8,
@@ -90,7 +95,11 @@ impl Follower {
     async fn follow(&mut self) -> Result<(), Stop> {
         // Subscribe first, so nothing stored after the first read is
         // missed: it comes live, or the next read has it.
-        let mut live = Some(self.app.logs.subscribe(self.job, self.attempt));
+        let mut live = Some(self.app.logs.subscribe(
+            self.job,
+            self.attempt,
+            self.service.as_deref(),
+        ));
         loop {
             if self.catch_up().await? {
                 return self.end().await;
@@ -151,8 +160,16 @@ impl Follower {
         {
             None => (Vec::new(), ended_unassigned().await?),
             Some(_) => {
-                crate::api::read_log(app, self.org, self.job, self.attempt, self.offset, false)
-                    .await?
+                crate::api::read_log(
+                    app,
+                    self.org,
+                    self.job,
+                    self.attempt,
+                    self.service.as_deref(),
+                    self.offset,
+                    false,
+                )
+                .await?
             }
         };
         if !data.is_empty() {

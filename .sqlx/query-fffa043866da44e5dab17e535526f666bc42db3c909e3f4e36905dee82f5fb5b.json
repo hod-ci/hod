@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE job_services SET log_received = $5, log_len = $6\n                   WHERE org_id = $1 AND job_id = $2 AND attempt = $3 AND name = $4",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int4",
+        "Text",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "fffa043866da44e5dab17e535526f666bc42db3c909e3f4e36905dee82f5fb5b"
+}

@@ -1,0 +1,43 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT log_received, log_len FROM job_services\n           WHERE org_id = $1 AND job_id = $2 AND attempt = $3 AND name = $4\n           FOR UPDATE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "log_received",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "job_services",
+            "name": "log_received"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "log_len",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "job_services",
+            "name": "log_len"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int4",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "dda81b8cd032a5fa9c8788eacf3ff04ede68bd69a974ea674b4d11a52c94accf"
+}

@@ -43,5 +43,15 @@ pub mod job_event {
                 super::super::super::super::__buffa::view::LogChunkView<'a>,
             >,
         ),
+        ServiceReady(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::ServiceReadyView<'a>,
+            >,
+        ),
+        ServiceExited(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::ServiceExitedView<'a>,
+            >,
+        ),
     }
 }

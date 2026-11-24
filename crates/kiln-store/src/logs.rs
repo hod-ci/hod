@@ -25,10 +25,42 @@ pub const LOG_ARCHIVE_LOCK: i64 = 0x6b69_6c6e_6c6f_6773; // "kilnlogs"
 pub const MAX_LOG: u64 = 64 << 20;
 /// What a cut-off log ends with.
 pub const TRUNCATED: &[u8] = b"\nkiln: the log is longer than 64 MiB; the rest was dropped\n";
+/// A service's log is cut off at this size.
+pub const MAX_SERVICE_LOG: u64 = 16 << 20;
+/// What a cut-off service log ends with.
+pub const SERVICE_TRUNCATED: &[u8] =
+    b"\nkiln: the service's log is longer than 16 MiB; the rest was dropped\n";
 
 /// One runner event of a batch.
 #[derive(Debug, Clone)]
 pub enum Event<'a> {
+    /// Log bytes at `offset` in the runner's log stream of a service.
+    ServiceLog {
+        /// The service's name.
+        service: &'a str,
+        /// Where they start in the runner's stream of the service's log.
+        offset: u64,
+        /// The bytes, ANSI codes kept.
+        data: &'a [u8],
+    },
+    /// A service started and is ready.
+    ServiceReady {
+        /// The service's name.
+        service: &'a str,
+        /// Its image.
+        image: &'a str,
+        /// When.
+        at: OffsetDateTime,
+    },
+    /// A service stopped while the job ran.
+    ServiceExited {
+        /// The service's name.
+        service: &'a str,
+        /// Its exit code.
+        code: i32,
+        /// When.
+        at: OffsetDateTime,
+    },
     /// Log bytes at `offset` in the runner's log stream.
     Log {
         /// Where they start in the runner's stream.
@@ -82,6 +114,25 @@ pub struct Stored {
     pub events_seq: u64,
     /// The batch's new log bytes, if any.
     pub appended: Option<Chunk>,
+    /// The batch's new bytes of services' logs, by service.
+    pub services_appended: Vec<(String, Chunk)>,
+}
+
+/// A job attempt's service, as stored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Service {
+    /// Its name.
+    pub name: String,
+    /// Its image; empty until it was ready.
+    pub image: String,
+    /// `starting`, `ready` or `exited`.
+    pub status: String,
+    /// Its exit code, once it exited.
+    pub exit_code: Option<i32>,
+    /// When it was ready.
+    pub ready_at: Option<OffsetDateTime>,
+    /// When it exited.
+    pub exited_at: Option<OffsetDateTime>,
 }
 
 /// Where an attempt's log is.
@@ -103,6 +154,9 @@ struct Building {
     received: u64,
     len: u64,
     data: Vec<u8>,
+    /// Where it is cut off, and what it then ends with.
+    max: u64,
+    truncated: &'static [u8],
 }
 
 impl Building {
@@ -119,15 +173,15 @@ impl Building {
         };
         self.received = self.received.max(offset) + new.len() as u64;
         let stored = self.len + self.data.len() as u64;
-        if stored >= MAX_LOG {
+        if stored >= self.max {
             return;
         }
-        let room = usize::try_from(MAX_LOG - stored).unwrap_or(usize::MAX);
+        let room = usize::try_from(self.max - stored).unwrap_or(usize::MAX);
         if new.len() < room {
             self.data.extend_from_slice(new);
         } else {
             self.data.extend_from_slice(&new[..room]);
-            self.data.extend_from_slice(TRUNCATED);
+            self.data.extend_from_slice(self.truncated);
         }
     }
 
@@ -172,7 +226,11 @@ impl Store {
             received: row.log_received as u64,
             len: row.log_len as u64,
             data: Vec::new(),
+            max: MAX_LOG,
+            truncated: TRUNCATED,
         };
+        // Services' logs, by name, loaded when the batch first names them.
+        let mut services: Vec<(String, Building)> = Vec::new();
         for (s, event) in events {
             if *s <= seq {
                 continue;
@@ -180,6 +238,52 @@ impl Store {
             seq = *s;
             match event {
                 Event::Log { offset, data } => log.append(*offset, data),
+                Event::ServiceLog {
+                    service,
+                    offset,
+                    data,
+                } => {
+                    let i = match services.iter().position(|(n, _)| n == service) {
+                        Some(i) => i,
+                        None => {
+                            let b = service_row(&mut tx, org, job, attempt, service).await?;
+                            services.push((service.to_string(), b));
+                            services.len() - 1
+                        }
+                    };
+                    services[i].1.append(*offset, data);
+                }
+                Event::ServiceReady { service, image, at } => {
+                    service_row(&mut tx, org, job, attempt, service).await?;
+                    sqlx::query!(
+                        r#"UPDATE job_services SET status = 'ready', image = $5, ready_at = $6
+                           WHERE org_id = $1 AND job_id = $2 AND attempt = $3 AND name = $4
+                             AND status = 'starting'"#,
+                        org.0,
+                        job,
+                        attempt,
+                        service,
+                        image,
+                        at
+                    )
+                    .execute(&mut *tx)
+                    .await?;
+                }
+                Event::ServiceExited { service, code, at } => {
+                    service_row(&mut tx, org, job, attempt, service).await?;
+                    sqlx::query!(
+                        r#"UPDATE job_services SET status = 'exited', exit_code = $5, exited_at = $6
+                           WHERE org_id = $1 AND job_id = $2 AND attempt = $3 AND name = $4"#,
+                        org.0,
+                        job,
+                        attempt,
+                        service,
+                        code,
+                        at
+                    )
+                    .execute(&mut *tx)
+                    .await?;
+                }
                 Event::StepStarted { idx, name, at } => {
                     sqlx::query!(
                         r#"INSERT INTO steps (org_id, job_id, attempt, idx, name, started_at,
@@ -234,7 +338,47 @@ impl Store {
             return Ok(Some(Stored {
                 events_seq: seq,
                 appended: None,
+                services_appended: Vec::new(),
             }));
+        }
+        let mut services_appended = Vec::new();
+        for (name, mut b) in services {
+            let chunk = (!b.data.is_empty()).then(|| Chunk {
+                offset: b.len,
+                data: std::mem::take(&mut b.data),
+            });
+            if let Some(c) = &chunk {
+                sqlx::query!(
+                    r#"INSERT INTO service_log_chunks (org_id, job_id, attempt, service, "offset", data)
+                       VALUES ($1, $2, $3, $4, $5, $6)"#,
+                    org.0,
+                    job,
+                    attempt,
+                    name,
+                    c.offset as i64,
+                    &c.data
+                )
+                .execute(&mut *tx)
+                .await?;
+            }
+            let len = chunk
+                .as_ref()
+                .map_or(b.len, |c| c.offset + c.data.len() as u64);
+            sqlx::query!(
+                r#"UPDATE job_services SET log_received = $5, log_len = $6
+                   WHERE org_id = $1 AND job_id = $2 AND attempt = $3 AND name = $4"#,
+                org.0,
+                job,
+                attempt,
+                name,
+                b.received as i64,
+                len as i64
+            )
+            .execute(&mut *tx)
+            .await?;
+            if let Some(c) = chunk {
+                services_appended.push((name, c));
+            }
         }
         let appended = (!log.data.is_empty()).then(|| Chunk {
             offset: log.len,
@@ -272,7 +416,83 @@ impl Store {
         Ok(Some(Stored {
             events_seq: seq,
             appended,
+            services_appended,
         }))
+    }
+
+    /// `job`'s `attempt`'s services, in the order they appeared.
+    pub async fn job_services(&self, org: OrgId, job: Uuid, attempt: i32) -> Result<Vec<Service>> {
+        let rows = sqlx::query_as!(
+            Service,
+            r#"SELECT name, image, status, exit_code, ready_at, exited_at FROM job_services
+               WHERE org_id = $1 AND job_id = $2 AND attempt = $3 ORDER BY idx"#,
+            org.0,
+            job,
+            attempt
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows)
+    }
+
+    /// Where the log of `job`'s `attempt`'s service `name` is, if it has
+    /// one: `len` is the service log's; the rest is the attempt's.
+    pub async fn service_log_state(
+        &self,
+        org: OrgId,
+        job: Uuid,
+        attempt: i32,
+        name: &str,
+    ) -> Result<Option<LogState>> {
+        let row = sqlx::query!(
+            r#"SELECT a.events_seq, s.log_len, a.finished_at IS NOT NULL AS "ended!", a.log_stored
+               FROM job_services s JOIN job_attempts a USING (org_id, job_id, attempt)
+               WHERE s.org_id = $1 AND s.job_id = $2 AND s.attempt = $3 AND s.name = $4"#,
+            org.0,
+            job,
+            attempt,
+            name
+        )
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row.map(|r| LogState {
+            events_seq: r.events_seq as u64,
+            len: r.log_len as u64,
+            ended: r.ended,
+            stored: r.log_stored,
+        }))
+    }
+
+    /// The log of `job`'s `attempt`'s service `name` from `offset`, from
+    /// `service_log_chunks`: empty once it is in blob storage.
+    pub async fn read_service_log(
+        &self,
+        org: OrgId,
+        job: Uuid,
+        attempt: i32,
+        name: &str,
+        offset: u64,
+    ) -> Result<Vec<u8>> {
+        let rows = sqlx::query!(
+            r#"SELECT "offset", data FROM service_log_chunks
+               WHERE org_id = $1 AND job_id = $2 AND attempt = $3 AND service = $4
+                 AND "offset" + length(data) > $5
+               ORDER BY "offset""#,
+            org.0,
+            job,
+            attempt,
+            name,
+            offset as i64
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        let mut out = Vec::new();
+        for r in rows {
+            let start = r.offset as u64;
+            let skip = usize::try_from(offset.saturating_sub(start)).unwrap_or(usize::MAX);
+            out.extend_from_slice(r.data.get(skip..).unwrap_or_default());
+        }
+        Ok(out)
     }
 
     /// Where `job`'s `attempt`'s log is, if the attempt exists.
@@ -345,6 +565,14 @@ impl Store {
         )
         .execute(&mut *tx)
         .await?;
+        sqlx::query!(
+            r#"DELETE FROM service_log_chunks WHERE org_id = $1 AND job_id = $2 AND attempt = $3"#,
+            org.0,
+            job,
+            attempt
+        )
+        .execute(&mut *tx)
+        .await?;
         tx.commit().await?;
         Ok(())
     }
@@ -374,6 +602,47 @@ impl Store {
     }
 }
 
+/// The row of `job`'s `attempt`'s service `name`, made if it doesn't exist
+/// yet, locked, as a [`Building`] for its log.
+async fn service_row(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    org: OrgId,
+    job: Uuid,
+    attempt: i32,
+    name: &str,
+) -> Result<Building> {
+    sqlx::query!(
+        r#"INSERT INTO job_services (org_id, job_id, attempt, name, idx)
+           SELECT $1, $2, $3, $4, coalesce(max(idx), 0) + 1 FROM job_services
+           WHERE org_id = $1 AND job_id = $2 AND attempt = $3
+           ON CONFLICT (org_id, job_id, attempt, name) DO NOTHING"#,
+        org.0,
+        job,
+        attempt,
+        name
+    )
+    .execute(&mut **tx)
+    .await?;
+    let row = sqlx::query!(
+        r#"SELECT log_received, log_len FROM job_services
+           WHERE org_id = $1 AND job_id = $2 AND attempt = $3 AND name = $4
+           FOR UPDATE"#,
+        org.0,
+        job,
+        attempt,
+        name
+    )
+    .fetch_one(&mut **tx)
+    .await?;
+    Ok(Building {
+        received: row.log_received as u64,
+        len: row.log_len as u64,
+        data: Vec::new(),
+        max: MAX_SERVICE_LOG,
+        truncated: SERVICE_TRUNCATED,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -383,6 +652,8 @@ mod tests {
             received: 0,
             len: 0,
             data: Vec::new(),
+            max: MAX_LOG,
+            truncated: TRUNCATED,
         }
     }
 
@@ -406,6 +677,8 @@ mod tests {
             received: MAX_LOG - 2,
             len: MAX_LOG - 2,
             data: Vec::new(),
+            max: MAX_LOG,
+            truncated: TRUNCATED,
         };
         b.append(MAX_LOG - 2, b"abcd");
         // Chunks after the cut keep counting, so offsets still line up.

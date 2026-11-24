@@ -3955,7 +3955,7 @@ pub struct ServiceView<'a> {
     ///
     /// Field 7: `ready`
     pub ready: ::buffa::MessageFieldView<
-        super::super::__buffa::view::ServiceReadyView<'a>,
+        super::super::__buffa::view::ReadyCheckView<'a>,
     >,
     /// How long it may take to be ready, in milliseconds; 0 means 60 s.
     ///
@@ -4040,7 +4040,7 @@ impl<'a> ::buffa::MessageView<'a> for ServiceView<'a> {
                     }
                     None => {
                         view.ready = ::buffa::MessageFieldView::set(
-                            <super::super::__buffa::view::ServiceReadyView as ::buffa::MessageView>::decode_view_ctx(
+                            <super::super::__buffa::view::ReadyCheckView as ::buffa::MessageView>::decode_view_ctx(
                                 sub,
                                 __sub_ctx,
                             )?,
@@ -4234,8 +4234,8 @@ impl<'a> ::buffa::MessageView<'a> for ServiceView<'a> {
             ready: match self.ready.as_option() {
                 Some(v) => {
                     ::buffa::MessageField::<
-                        super::super::ServiceReady,
-                        ::buffa::Inline<super::super::ServiceReady>,
+                        super::super::ReadyCheck,
+                        ::buffa::Inline<super::super::ReadyCheck>,
                     >::some(v.to_owned_from_source(__buffa_src)?)
                 }
                 None => ::buffa::MessageField::none(),
@@ -4653,7 +4653,7 @@ impl ServiceOwnedView {
     #[must_use]
     pub fn ready(
         &self,
-    ) -> &::buffa::MessageFieldView<super::super::__buffa::view::ServiceReadyView<'_>> {
+    ) -> &::buffa::MessageFieldView<super::super::__buffa::view::ReadyCheckView<'_>> {
         &self.0.reborrow().ready
     }
     /// How long it may take to be ready, in milliseconds; 0 means 60 s.
@@ -4703,17 +4703,17 @@ impl ::serde::Serialize for ServiceOwnedView {
         ::serde::Serialize::serialize(&self.0, __s)
     }
 }
-/// ServiceReady is a service's `ready:` check.
+/// ReadyCheck is a service's `ready:` check.
 #[derive(Clone, Debug, Default)]
-pub struct ServiceReadyView<'a> {
+pub struct ReadyCheckView<'a> {
     /// Shell script run in the service with `sh -c`; ready once it exits 0.
     ///
     /// Field 1: `run`
     pub run: &'a str,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
-impl<'a> ::buffa::MessageView<'a> for ServiceReadyView<'a> {
-    type Owned = super::super::ServiceReady;
+impl<'a> ::buffa::MessageView<'a> for ReadyCheckView<'a> {
+    type Owned = super::super::ReadyCheck;
     fn decode_view(buf: &'a [u8]) -> ::core::result::Result<Self, ::buffa::DecodeError> {
         let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
         let __elem = ::core::cell::Cell::new(::buffa::DEFAULT_ELEMENT_MEMORY_LIMIT);
@@ -4759,25 +4759,25 @@ impl<'a> ::buffa::MessageView<'a> for ServiceReadyView<'a> {
     }
     fn to_owned_message(
         &self,
-    ) -> ::core::result::Result<super::super::ServiceReady, ::buffa::DecodeError> {
+    ) -> ::core::result::Result<super::super::ReadyCheck, ::buffa::DecodeError> {
         self.to_owned_from_source(None)
     }
     #[allow(clippy::useless_conversion, clippy::needless_update)]
     fn to_owned_from_source(
         &self,
         __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
-    ) -> ::core::result::Result<super::super::ServiceReady, ::buffa::DecodeError> {
+    ) -> ::core::result::Result<super::super::ReadyCheck, ::buffa::DecodeError> {
         #[allow(unused_imports)]
         use ::buffa::alloc::string::ToString as _;
         let _ = __buffa_src;
-        ::core::result::Result::Ok(super::super::ServiceReady {
+        ::core::result::Result::Ok(super::super::ReadyCheck {
             run: self.run.to_string(),
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
     }
 }
-impl<'a> ::buffa::ViewEncode<'a> for ServiceReadyView<'a> {
+impl<'a> ::buffa::ViewEncode<'a> for ReadyCheckView<'a> {
     #[allow(clippy::needless_borrow, clippy::let_and_return)]
     fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
         #[allow(unused_imports)]
@@ -4814,7 +4814,7 @@ impl<'a> ::buffa::ViewEncode<'a> for ServiceReadyView<'a> {
 /// fields depends on default-omission rules; serializers that require
 /// known map lengths (e.g. `bincode`) will return a runtime error.
 /// Use the owned message type for those formats.
-impl<'__a> ::serde::Serialize for ServiceReadyView<'__a> {
+impl<'__a> ::serde::Serialize for ReadyCheckView<'__a> {
     fn serialize<__S: ::serde::Serializer>(
         &self,
         __s: __S,
@@ -4827,22 +4827,22 @@ impl<'__a> ::serde::Serialize for ServiceReadyView<'__a> {
         __map.end()
     }
 }
-impl<'a> ::buffa::MessageName for ServiceReadyView<'a> {
+impl<'a> ::buffa::MessageName for ReadyCheckView<'a> {
     const PACKAGE: &'static str = "kiln.v1";
-    const NAME: &'static str = "ServiceReady";
-    const FULL_NAME: &'static str = "kiln.v1.ServiceReady";
-    const TYPE_URL: &'static str = "type.googleapis.com/kiln.v1.ServiceReady";
+    const NAME: &'static str = "ReadyCheck";
+    const FULL_NAME: &'static str = "kiln.v1.ReadyCheck";
+    const TYPE_URL: &'static str = "type.googleapis.com/kiln.v1.ReadyCheck";
 }
-::buffa::impl_default_view_instance!(ServiceReadyView);
-::buffa::impl_view_reborrow!(ServiceReadyView);
-/** Self-contained, `'static` owned view of a `ServiceReady` message.
+::buffa::impl_default_view_instance!(ReadyCheckView);
+::buffa::impl_view_reborrow!(ReadyCheckView);
+/** Self-contained, `'static` owned view of a `ReadyCheck` message.
 
- Wraps [`::buffa::OwnedView`]`<`[`ServiceReadyView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+ Wraps [`::buffa::OwnedView`]`<`[`ReadyCheckView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
 
- Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`ServiceReadyView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`ReadyCheckView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
 #[derive(Clone, Debug)]
-pub struct ServiceReadyOwnedView(::buffa::OwnedView<ServiceReadyView<'static>>);
-impl ServiceReadyOwnedView {
+pub struct ReadyCheckOwnedView(::buffa::OwnedView<ReadyCheckView<'static>>);
+impl ReadyCheckOwnedView {
     /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
     ///
     /// The view borrows directly from the buffer's data; the buffer is
@@ -4856,7 +4856,7 @@ impl ServiceReadyOwnedView {
         bytes: ::buffa::bytes::Bytes,
     ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
         ::core::result::Result::Ok(
-            ServiceReadyOwnedView(::buffa::OwnedView::decode(bytes)?),
+            ReadyCheckOwnedView(::buffa::OwnedView::decode(bytes)?),
         )
     }
     /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
@@ -4871,7 +4871,7 @@ impl ServiceReadyOwnedView {
         opts: &::buffa::DecodeOptions,
     ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
         ::core::result::Result::Ok(
-            ServiceReadyOwnedView(::buffa::OwnedView::decode_with_options(bytes, opts)?),
+            ReadyCheckOwnedView(::buffa::OwnedView::decode_with_options(bytes, opts)?),
         )
     }
     /// Build from an owned message via an encode → decode round-trip.
@@ -4883,15 +4883,15 @@ impl ServiceReadyOwnedView {
     /// another [`::buffa::DecodeError`] if the re-encoded bytes are
     /// somehow invalid (should not happen for well-formed messages).
     pub fn from_owned(
-        msg: &super::super::ServiceReady,
+        msg: &super::super::ReadyCheck,
     ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
         ::core::result::Result::Ok(
-            ServiceReadyOwnedView(::buffa::OwnedView::from_owned(msg)?),
+            ReadyCheckOwnedView(::buffa::OwnedView::from_owned(msg)?),
         )
     }
-    /// Borrow the full [`ServiceReadyView`] with its lifetime tied to `&self`.
+    /// Borrow the full [`ReadyCheckView`] with its lifetime tied to `&self`.
     #[must_use]
-    pub fn view(&self) -> &ServiceReadyView<'_> {
+    pub fn view(&self) -> &ReadyCheckView<'_> {
         self.0.reborrow()
     }
     /// Convert to the owned message type.
@@ -4902,7 +4902,7 @@ impl ServiceReadyOwnedView {
     /// whose contract also governs handles converted from a raw
     /// [`::buffa::OwnedView`].
     #[must_use]
-    pub fn to_owned_message(&self) -> super::super::ServiceReady {
+    pub fn to_owned_message(&self) -> super::super::ReadyCheck {
         self.0.to_owned_message()
     }
     /// The underlying bytes buffer.
@@ -4923,29 +4923,29 @@ impl ServiceReadyOwnedView {
         self.0.reborrow().run
     }
 }
-impl ::core::convert::From<::buffa::OwnedView<ServiceReadyView<'static>>>
-for ServiceReadyOwnedView {
-    fn from(inner: ::buffa::OwnedView<ServiceReadyView<'static>>) -> Self {
-        ServiceReadyOwnedView(inner)
+impl ::core::convert::From<::buffa::OwnedView<ReadyCheckView<'static>>>
+for ReadyCheckOwnedView {
+    fn from(inner: ::buffa::OwnedView<ReadyCheckView<'static>>) -> Self {
+        ReadyCheckOwnedView(inner)
     }
 }
-impl ::core::convert::From<ServiceReadyOwnedView>
-for ::buffa::OwnedView<ServiceReadyView<'static>> {
-    fn from(wrapper: ServiceReadyOwnedView) -> Self {
+impl ::core::convert::From<ReadyCheckOwnedView>
+for ::buffa::OwnedView<ReadyCheckView<'static>> {
+    fn from(wrapper: ReadyCheckOwnedView) -> Self {
         wrapper.0
     }
 }
-impl ::core::convert::AsRef<::buffa::OwnedView<ServiceReadyView<'static>>>
-for ServiceReadyOwnedView {
-    fn as_ref(&self) -> &::buffa::OwnedView<ServiceReadyView<'static>> {
+impl ::core::convert::AsRef<::buffa::OwnedView<ReadyCheckView<'static>>>
+for ReadyCheckOwnedView {
+    fn as_ref(&self) -> &::buffa::OwnedView<ReadyCheckView<'static>> {
         &self.0
     }
 }
-impl ::buffa::HasMessageView for super::super::ServiceReady {
-    type View<'a> = ServiceReadyView<'a>;
-    type ViewHandle = ServiceReadyOwnedView;
+impl ::buffa::HasMessageView for super::super::ReadyCheck {
+    type View<'a> = ReadyCheckView<'a>;
+    type ViewHandle = ReadyCheckOwnedView;
 }
-impl ::serde::Serialize for ServiceReadyOwnedView {
+impl ::serde::Serialize for ReadyCheckOwnedView {
     fn serialize<__S: ::serde::Serializer>(
         &self,
         __s: __S,

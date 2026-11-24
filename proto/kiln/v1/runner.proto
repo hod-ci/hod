@@ -286,9 +286,30 @@ message JobEvent {
     StepStarted step_started = 3;
     // A step ended.
     StepFinished step_finished = 4;
-    // Output of a step.
+    // Output of a step, of the setup, or of a service.
     LogChunk log = 5;
+    // A service started and is ready.
+    ServiceReady service_ready = 6;
+    // A service stopped while the job ran.
+    ServiceExited service_exited = 7;
   }
+}
+
+// ServiceReady says a job's service started and is ready; the steps run
+// next.
+message ServiceReady {
+  // The service's name.
+  string service = 1;
+  // Its image.
+  string image = 2;
+}
+
+// ServiceExited says a job's service stopped while the job ran.
+message ServiceExited {
+  // The service's name.
+  string service = 1;
+  // Its exit code.
+  int32 exit_code = 2;
 }
 
 // StepStarted marks the start of a step.
@@ -331,17 +352,22 @@ enum StepOutcome {
   STEP_OUTCOME_TIMED_OUT = 6;
 }
 
-// LogChunk is a piece of the job's log. A job has one log: the setup log
-// (image pulls, checkout), then each step's output in order.
+// LogChunk is a piece of the job's log, or of one of its services' logs.
+// A job has one log: the setup log (image pulls, checkout), then each
+// step's output in order. Each service has a log of its own, written while
+// the steps run.
 message LogChunk {
-  // Step index in the job whose output this is. Ignored when `setup` is true.
+  // Step index in the job whose output this is. Ignored when `setup` is
+  // true or `service` is set.
   uint32 step = 1;
-  // Byte offset of `data` in the job's log.
+  // Byte offset of `data` in its log: the job's, or the service's.
   uint64 offset = 2;
   // Raw bytes, ANSI codes kept, secrets already masked.
   bytes data = 3;
   // True for the job's setup log (image pulls, checkout).
   bool setup = 4;
+  // The service whose output this is; empty for the job's log.
+  string service = 5;
 }
 
 // PushJobEventsResponse acknowledges a batch.

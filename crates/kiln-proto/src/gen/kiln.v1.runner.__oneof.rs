@@ -73,6 +73,8 @@ pub mod job_event {
         StepStarted(::buffa::alloc::boxed::Box<super::super::super::StepStarted>),
         StepFinished(::buffa::alloc::boxed::Box<super::super::super::StepFinished>),
         Log(::buffa::alloc::boxed::Box<super::super::super::LogChunk>),
+        ServiceReady(::buffa::alloc::boxed::Box<super::super::super::ServiceReady>),
+        ServiceExited(::buffa::alloc::boxed::Box<super::super::super::ServiceExited>),
     }
     impl ::buffa::Oneof for Event {}
     impl From<super::super::super::StepStarted> for Event {
@@ -105,6 +107,26 @@ pub mod job_event {
             Self::Some(Event::from(v))
         }
     }
+    impl From<super::super::super::ServiceReady> for Event {
+        fn from(v: super::super::super::ServiceReady) -> Self {
+            Self::ServiceReady(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::ServiceReady> for ::core::option::Option<Event> {
+        fn from(v: super::super::super::ServiceReady) -> Self {
+            Self::Some(Event::from(v))
+        }
+    }
+    impl From<super::super::super::ServiceExited> for Event {
+        fn from(v: super::super::super::ServiceExited) -> Self {
+            Self::ServiceExited(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::ServiceExited> for ::core::option::Option<Event> {
+        fn from(v: super::super::super::ServiceExited) -> Self {
+            Self::Some(Event::from(v))
+        }
+    }
     impl ::serde::Serialize for Event {
         fn serialize<S: ::serde::Serializer>(
             &self,
@@ -121,6 +143,12 @@ pub mod job_event {
                 }
                 Self::Log(v) => {
                     map.serialize_entry("log", &**v)?;
+                }
+                Self::ServiceReady(v) => {
+                    map.serialize_entry("serviceReady", &**v)?;
+                }
+                Self::ServiceExited(v) => {
+                    map.serialize_entry("serviceExited", &**v)?;
                 }
             }
             map.end()

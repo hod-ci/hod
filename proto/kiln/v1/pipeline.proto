@@ -150,15 +150,15 @@ message Service {
   repeated uint32 ports = 6;
   // A command run in the service until it succeeds (`ready:`). Unset: the
   // image's HEALTHCHECK, else its ports.
-  ServiceReady ready = 7;
+  ReadyCheck ready = 7;
   // How long it may take to be ready, in milliseconds; 0 means 60 s.
   uint64 ready_timeout_ms = 8;
   // Where it is defined.
   Location location = 9;
 }
 
-// ServiceReady is a service's `ready:` check.
-message ServiceReady {
+// ReadyCheck is a service's `ready:` check.
+message ReadyCheck {
   // Shell script run in the service with `sh -c`; ready once it exits 0.
   string run = 1;
 }

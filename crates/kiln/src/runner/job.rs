@@ -267,6 +267,8 @@ struct EventState {
     seq: u64,
     /// Bytes of the job's log sent so far.
     offset: u64,
+    /// Bytes of each service's log sent so far.
+    service_offsets: std::collections::HashMap<String, u64>,
 }
 
 impl Events {
@@ -293,6 +295,24 @@ impl Events {
                 ..Default::default()
             };
             state.offset += data.len() as u64;
+            chunk.into()
+        });
+    }
+
+    fn service_log(&self, service: &str, line: &str) {
+        let data = format!("{line}\n").into_bytes();
+        self.emit(|state| {
+            let offset = state
+                .service_offsets
+                .entry(service.to_string())
+                .or_default();
+            let chunk = ir::LogChunk {
+                service: service.to_string(),
+                offset: *offset,
+                data: data.clone(),
+                ..Default::default()
+            };
+            *offset += data.len() as u64;
             chunk.into()
         });
     }
@@ -328,10 +348,23 @@ impl Reporter for Events {
                 self.log(None, &format!("kiln: running on {on}"));
             }
             RunEvent::Log { step, line, .. } => self.log(step, &line),
-            // Sent to the server with the runner protocol's service events.
-            RunEvent::ServiceLog { .. }
-            | RunEvent::ServiceReady { .. }
-            | RunEvent::ServiceExited { .. } => {}
+            RunEvent::ServiceLog { service, line, .. } => self.service_log(&service, &line),
+            RunEvent::ServiceReady { service, image, .. } => self.emit(|_| {
+                ir::ServiceReady {
+                    service,
+                    image,
+                    ..Default::default()
+                }
+                .into()
+            }),
+            RunEvent::ServiceExited { service, code, .. } => self.emit(|_| {
+                ir::ServiceExited {
+                    service,
+                    exit_code: code,
+                    ..Default::default()
+                }
+                .into()
+            }),
             RunEvent::StepStarted { index, .. } => self.emit(|_| {
                 ir::StepStarted {
                     step: step_index(index),

@@ -831,9 +831,24 @@ impl RunnerService for Runners {
         let mut events = Vec::with_capacity(req.events.len());
         for e in &req.events {
             let event = match &e.event {
+                Some(job_event::Event::Log(c)) if !c.service.is_empty() => Event::ServiceLog {
+                    service: &c.service,
+                    offset: c.offset,
+                    data: &c.data,
+                },
                 Some(job_event::Event::Log(c)) => Event::Log {
                     offset: c.offset,
                     data: &c.data,
+                },
+                Some(job_event::Event::ServiceReady(r)) => Event::ServiceReady {
+                    service: &r.service,
+                    image: &r.image,
+                    at: at_ms(e.time_ms),
+                },
+                Some(job_event::Event::ServiceExited(x)) => Event::ServiceExited {
+                    service: &x.service,
+                    code: x.exit_code,
+                    at: at_ms(e.time_ms),
                 },
                 Some(job_event::Event::StepStarted(s)) => Event::StepStarted {
                     idx: i32::try_from(s.step).unwrap_or(i32::MAX),
@@ -863,7 +878,10 @@ impl RunnerService for Runners {
             .map_err(internal)?
             .ok_or_else(|| ConnectError::failed_precondition("the job's attempt has ended"))?;
         if let Some(chunk) = stored.appended {
-            app.logs.publish(job, attempt, chunk);
+            app.logs.publish(job, attempt, None, chunk);
+        }
+        for (service, chunk) in stored.services_appended {
+            app.logs.publish(job, attempt, Some(&service), chunk);
         }
         Response::ok(ir::PushJobEventsResponse {
             stored_seq: stored.events_seq,

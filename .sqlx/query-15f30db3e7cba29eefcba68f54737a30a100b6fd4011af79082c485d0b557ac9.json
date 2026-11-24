@@ -1,0 +1,62 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT a.events_seq, s.log_len, a.finished_at IS NOT NULL AS \"ended!\", a.log_stored\n               FROM job_services s JOIN job_attempts a USING (org_id, job_id, attempt)\n               WHERE s.org_id = $1 AND s.job_id = $2 AND s.attempt = $3 AND s.name = $4",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "events_seq",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "job_attempts",
+            "name": "events_seq"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "log_len",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "job_services",
+            "name": "log_len"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "ended!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "log_stored",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "job_attempts",
+            "name": "log_stored"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int4",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null,
+      false
+    ]
+  },
+  "hash": "15f30db3e7cba29eefcba68f54737a30a100b6fd4011af79082c485d0b557ac9"
+}

@@ -32,16 +32,27 @@ const ARCHIVE_EVERY: Duration = Duration::from_secs(30);
 /// An attempt: a job ID and its attempt number.
 type Key = (Uuid, i32);
 
+/// One log of an attempt: the job's (`None`), or a service's.
+type LogKey = (Uuid, i32, Option<String>);
+
 /// Live chunks and step names of running attempts.
 #[derive(Default)]
 pub struct LogHub {
-    live: Mutex<HashMap<Key, broadcast::Sender<Arc<Chunk>>>>,
+    live: Mutex<HashMap<LogKey, broadcast::Sender<Arc<Chunk>>>>,
     steps: Mutex<HashMap<Key, Arc<Vec<String>>>>,
 }
 
-/// The blob key of an attempt's complete log.
-pub fn blob_key(org: OrgId, job: Uuid, attempt: i32) -> Result<String, crate::Error> {
-    Blobs::key(org, &format!("logs/{job}/{attempt}.log"))
+/// The blob key of an attempt's complete log, or of its service's.
+pub fn blob_key(
+    org: OrgId,
+    job: Uuid,
+    attempt: i32,
+    service: Option<&str>,
+) -> Result<String, crate::Error> {
+    match service {
+        None => Blobs::key(org, &format!("logs/{job}/{attempt}.log")),
+        Some(name) => Blobs::key(org, &format!("logs/{job}/{attempt}/services/{name}.log")),
+    }
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -49,21 +60,28 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 impl LogHub {
-    /// Live chunks of `job`'s `attempt` stored from now on. The channel
-    /// closes when the attempt's log is archived here.
-    pub fn subscribe(&self, job: Uuid, attempt: i32) -> broadcast::Receiver<Arc<Chunk>> {
+    /// Live chunks of `job`'s `attempt`'s log (or its `service`'s) stored
+    /// from now on. The channel closes when the attempt's logs are archived
+    /// here.
+    pub fn subscribe(
+        &self,
+        job: Uuid,
+        attempt: i32,
+        service: Option<&str>,
+    ) -> broadcast::Receiver<Arc<Chunk>> {
         lock(&self.live)
-            .entry((job, attempt))
+            .entry((job, attempt, service.map(String::from)))
             .or_insert_with(|| broadcast::channel(LIVE_CHUNKS).0)
             .subscribe()
     }
 
     /// Hands a stored chunk to the attempt's viewers, if it has any.
-    pub fn publish(&self, job: Uuid, attempt: i32, chunk: Chunk) {
+    pub fn publish(&self, job: Uuid, attempt: i32, service: Option<&str>, chunk: Chunk) {
         let mut live = lock(&self.live);
-        if let Some(tx) = live.get(&(job, attempt)) {
+        let key = (job, attempt, service.map(String::from));
+        if let Some(tx) = live.get(&key) {
             if tx.receiver_count() == 0 {
-                live.remove(&(job, attempt));
+                live.remove(&key);
             } else {
                 let _ = tx.send(Arc::new(chunk));
             }
@@ -71,20 +89,18 @@ impl LogHub {
     }
 
     /// Forgets a viewer's channel once nobody else follows the attempt.
-    pub fn unsubscribe(&self, job: Uuid, attempt: i32) {
+    pub fn unsubscribe(&self, job: Uuid, attempt: i32, service: Option<&str>) {
         let mut live = lock(&self.live);
-        if live
-            .get(&(job, attempt))
-            .is_some_and(|tx| tx.receiver_count() == 0)
-        {
-            live.remove(&(job, attempt));
+        let key = (job, attempt, service.map(String::from));
+        if live.get(&key).is_some_and(|tx| tx.receiver_count() == 0) {
+            live.remove(&key);
         }
     }
 
     /// The attempt has ended and its log is archived: viewers' channels
     /// close, and its step names are forgotten.
     pub fn end(&self, job: Uuid, attempt: i32) {
-        lock(&self.live).remove(&(job, attempt));
+        lock(&self.live).retain(|(j, a, _), _| (*j, *a) != (job, attempt));
         lock(&self.steps).remove(&(job, attempt));
     }
 
@@ -112,7 +128,20 @@ pub async fn store_log(app: &App, org: OrgId, job: Uuid, attempt: i32) -> Result
     if !state.stored {
         let log = app.store.read_log(org, job, attempt, 0).await?;
         if !log.is_empty() {
-            app.blobs.put(&blob_key(org, job, attempt)?, log).await?;
+            app.blobs
+                .put(&blob_key(org, job, attempt, None)?, log)
+                .await?;
+        }
+        for s in app.store.job_services(org, job, attempt).await? {
+            let log = app
+                .store
+                .read_service_log(org, job, attempt, &s.name, 0)
+                .await?;
+            if !log.is_empty() {
+                app.blobs
+                    .put(&blob_key(org, job, attempt, Some(&s.name))?, log)
+                    .await?;
+            }
         }
         app.store.mark_log_stored(org, job, attempt).await?;
     }
@@ -171,31 +200,49 @@ mod tests {
         hub.publish(
             job,
             1,
+            None,
             Chunk {
                 offset: 0,
                 data: b"lost".to_vec(),
             },
         );
-        let mut rx = hub.subscribe(job, 1);
-        let mut other = hub.subscribe(job, 2);
+        let mut rx = hub.subscribe(job, 1, None);
+        let mut other = hub.subscribe(job, 2, None);
+        let mut service = hub.subscribe(job, 1, Some("db"));
         hub.publish(
             job,
             1,
+            None,
             Chunk {
                 offset: 4,
                 data: b"seen".to_vec(),
             },
         );
+        hub.publish(
+            job,
+            1,
+            Some("db"),
+            Chunk {
+                offset: 0,
+                data: b"db up".to_vec(),
+            },
+        );
         assert_eq!(rx.recv().await.unwrap().data, b"seen");
+        assert_eq!(service.recv().await.unwrap().data, b"db up");
         assert!(other.try_recv().is_err(), "another attempt's chunk");
+        assert!(rx.try_recv().is_err(), "a service's chunk");
         hub.end(job, 1);
         assert!(matches!(
             rx.recv().await,
             Err(broadcast::error::RecvError::Closed)
         ));
+        assert!(matches!(
+            service.recv().await,
+            Err(broadcast::error::RecvError::Closed)
+        ));
 
         drop(other);
-        hub.unsubscribe(job, 2);
+        hub.unsubscribe(job, 2, None);
         assert!(lock(&hub.live).is_empty());
 
         assert!(hub.steps(job, 1).is_none());
