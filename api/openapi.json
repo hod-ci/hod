@@ -1548,6 +1548,10 @@
           "run_attempt"
         ],
         "properties": {
+          "allowed": {
+            "type": "boolean",
+            "description": "It failed, and its `allow_failure:` allows that: it counts as a\nsuccess for the jobs that need it and for the run."
+          },
           "attempt": {
             "type": "integer",
             "format": "int32",
@@ -2254,6 +2258,10 @@
           "reason"
         ],
         "properties": {
+          "allowed": {
+            "type": "boolean",
+            "description": "Its failure is allowed (`allow_failure:`): the job went on."
+          },
           "duration_ms": {
             "type": [
               "integer",

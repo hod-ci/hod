@@ -641,6 +641,7 @@ pub(crate) fn run_state(r: &Run) -> String {
 /// Where a job is, or how it ended once it has.
 pub(crate) fn job_state(j: &Job) -> String {
     match (j.status, j.result) {
+        (JobStatus::Ended, Some(result)) if j.allowed => format!("{result} (allowed)"),
         (JobStatus::Ended, Some(result)) => result.to_string(),
         (status, _) => status.to_string(),
     }
@@ -1104,6 +1105,7 @@ mod tests {
             status,
             result: end.map(|e| e.0),
             reason_code: end.map(|e| e.1),
+            allowed: false,
             reason: reason.into(),
             attempt: 0,
             run_attempt: 2,

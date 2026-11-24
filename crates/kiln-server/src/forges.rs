@@ -354,10 +354,11 @@ pub fn run_status(
             let failed: Vec<&str> = jobs
                 .iter()
                 .filter(|j| {
-                    matches!(
-                        j.result,
-                        Some(JobResult::Failure | JobResult::Error | JobResult::TimedOut)
-                    )
+                    !j.allowed
+                        && matches!(
+                            j.result,
+                            Some(JobResult::Failure | JobResult::Error | JobResult::TimedOut)
+                        )
                 })
                 .map(|j| j.name.as_str())
                 .collect();
@@ -481,6 +482,17 @@ pub fn job_status(j: &Job, jobs: &[Job]) -> (StatusState, String) {
         }
     };
     match j.status {
+        JobStatus::Waiting if j.group_joined && !j.group_admitted => (
+            StatusState::Pending,
+            format!(
+                "waiting for concurrency group {}",
+                j.group.as_deref().unwrap_or_default()
+            ),
+        ),
+        JobStatus::Ended if j.allowed => (
+            StatusState::Success,
+            format!("failed, allowed: {}", reason("failed")),
+        ),
         JobStatus::Waiting if j.max_parallel > 0 => (
             StatusState::Pending,
             format!("waiting for a free slot (max_parallel {})", j.max_parallel),
@@ -844,6 +856,40 @@ mod tests {
         );
         let skipped = job("x", JobStatus::Ended, Some(JobResult::Skipped), &[]);
         assert_eq!(job_status(&skipped, &[]).0, StatusState::Skipped);
+
+        let mut allowed = failed.clone();
+        allowed.allowed = true;
+        assert_eq!(
+            job_status(&allowed, &[]),
+            (
+                StatusState::Success,
+                "failed, allowed: step 1 (make) failed with exit code 2".into()
+            )
+        );
+        let mut timed_out = job("x", JobStatus::Ended, Some(JobResult::TimedOut), &[]);
+        timed_out.reason = "the job ran out of time (30m)".into();
+        assert_eq!(
+            job_status(&timed_out, &[]),
+            (
+                StatusState::TimedOut,
+                "the job ran out of time (30m)".into()
+            )
+        );
+        let mut grouped = job("deploy", JobStatus::Waiting, None, &[]);
+        grouped.group = Some("prod".into());
+        grouped.group_joined = true;
+        assert_eq!(
+            job_status(&grouped, &[]).1,
+            "waiting for concurrency group prod"
+        );
+        // An allowed failure doesn't fail the run's status.
+        let mut ok = job("a", JobStatus::Ended, Some(JobResult::Success), &[]);
+        ok.started_at = Some(time::OffsetDateTime::UNIX_EPOCH);
+        ok.finished_at = Some(time::OffsetDateTime::UNIX_EPOCH);
+        assert_eq!(
+            run_status(&[ok, allowed], false, true, 1, None).0,
+            StatusState::Success
+        );
     }
 
     #[test]

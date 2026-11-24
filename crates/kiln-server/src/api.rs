@@ -1422,6 +1422,7 @@ fn job_to_api(j: kiln_store::Job) -> Job {
         status: j.status,
         result: j.result,
         reason_code: j.reason_code,
+        allowed: j.allowed,
         reason: j.reason,
         attempt: j.attempt,
         run_attempt: j.run_attempt,

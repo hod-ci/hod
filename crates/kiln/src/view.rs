@@ -159,9 +159,13 @@ fn failures(api: &Api, org: &str, run: &Run) -> Result<Vec<Failure>> {
             .attempts
             .last()
             .and_then(|a| {
-                a.steps
-                    .iter()
-                    .find(|s| s.outcome == Some(StepOutcome::Failure))
+                a.steps.iter().find(|s| {
+                    !s.allowed
+                        && matches!(
+                            s.outcome,
+                            Some(StepOutcome::Failure | StepOutcome::TimedOut)
+                        )
+                })
             })
             .map(|s| (s.name.clone(), s.exit_code));
         out.push(Failure {
@@ -173,10 +177,11 @@ fn failures(api: &Api, org: &str, run: &Run) -> Result<Vec<Failure>> {
 }
 
 fn failed(j: &Job) -> bool {
-    matches!(
-        j.result,
-        Some(JobResult::Failure | JobResult::Error | JobResult::TimedOut)
-    )
+    !j.allowed
+        && matches!(
+            j.result,
+            Some(JobResult::Failure | JobResult::Error | JobResult::TimedOut)
+        )
 }
 
 /// `kiln#12 failure · main 0123456789ab · push · 2m ago, took 1m30s`.
@@ -249,6 +254,7 @@ fn mark(j: &Job) -> &'static str {
         (JobStatus::Ended, Some(JobResult::Success)) => "✓",
         (JobStatus::Ended, Some(JobResult::Skipped)) => "-",
         (JobStatus::Ended, Some(JobResult::Cancelled)) => "⊘",
+        (JobStatus::Ended, _) if j.allowed => "!",
         (JobStatus::Ended, _) => "✗",
         (JobStatus::Running | JobStatus::Assigned | JobStatus::Canceling, _) => "●",
         _ => "○",
@@ -324,6 +330,7 @@ mod tests {
             status,
             result,
             reason_code: (result == Some(JobResult::Failure)).then_some(ReasonCode::Script),
+            allowed: false,
             reason: if result == Some(JobResult::Failure) {
                 "step test exited with 101".into()
             } else {
@@ -395,6 +402,21 @@ mod tests {
         test failed (exit 101) at step: cargo test
           kiln logs api#412 --job test
         "#);
+    }
+
+    #[test]
+    fn marks_allowed_failures() {
+        let mut run = run();
+        let test = run.jobs.iter_mut().find(|j| j.name == "test").unwrap();
+        test.allowed = true;
+        run.result = Some(RunResult::Success);
+        let now = run.finished_at.unwrap();
+        insta::assert_snapshot!(jobs(&run, now, true), @r"
+          JOB      STATE              TIME  WHY
+          ✓ build  success            45s
+          ! test   failure (allowed)  45s   step test exited with 101 (script)
+        ");
+        assert!(run.jobs.iter().all(|j| !failed(j)));
     }
 
     #[test]

@@ -167,6 +167,10 @@ pub struct Job {
     /// Why it didn't succeed, for programs; `null` on success and until it
     /// has ended.
     pub reason_code: Option<ReasonCode>,
+    /// It failed, and its `allow_failure:` allows that: it counts as a
+    /// success for the jobs that need it and for the run.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub allowed: bool,
     /// Why it didn't succeed, for people; for a queued or waiting job, why
     /// it may be waiting (no online runner can take it, its concurrency
     /// group is held); empty otherwise.
@@ -236,6 +240,9 @@ pub struct Step {
     pub name: String,
     /// How it ended; `null` while it runs.
     pub outcome: Option<StepOutcome>,
+    /// Its failure is allowed (`allow_failure:`): the job went on.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub allowed: bool,
     /// The script's exit code, when it ran.
     pub exit_code: Option<i32>,
     /// Why it was skipped or failed.

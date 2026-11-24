@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT idx, name, outcome, exit_code, reason, duration_ms\n               FROM steps WHERE org_id = $1 AND job_id = $2 AND attempt = $3 ORDER BY idx",
+  "query": "SELECT idx, name, outcome, allowed, exit_code, reason, duration_ms\n               FROM steps WHERE org_id = $1 AND job_id = $2 AND attempt = $3 ORDER BY idx",
   "describe": {
     "columns": [
       {
@@ -38,6 +38,17 @@
       },
       {
         "ordinal": 3,
+        "name": "allowed",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "steps",
+            "name": "allowed"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
         "name": "exit_code",
         "type_info": "Int4",
         "origin": {
@@ -48,7 +59,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "reason",
         "type_info": "Text",
         "origin": {
@@ -59,7 +70,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "duration_ms",
         "type_info": "Int8",
         "origin": {
@@ -81,10 +92,11 @@
       false,
       false,
       true,
+      false,
       true,
       false,
       true
     ]
   },
-  "hash": "40134e823b8e53e3a138f69a7519cfd3ccbb0b3b484a1e3fd9ec320b3e64c7b3"
+  "hash": "93354b4cf5d051d06efbde93f7999531c7fe1eac7459bf74b7e0cd72fc5d5f05"
 }

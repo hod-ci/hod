@@ -1225,7 +1225,7 @@ impl Store {
     /// The steps of `job`'s attempt, in order.
     pub async fn job_steps(&self, org: OrgId, job: Uuid, attempt: i32) -> Result<Vec<Step>> {
         let rows = sqlx::query!(
-            r#"SELECT idx, name, outcome, exit_code, reason, duration_ms
+            r#"SELECT idx, name, outcome, allowed, exit_code, reason, duration_ms
                FROM steps WHERE org_id = $1 AND job_id = $2 AND attempt = $3 ORDER BY idx"#,
             org.0,
             job,
@@ -1239,6 +1239,7 @@ impl Store {
                     index: r.idx,
                     name: r.name,
                     outcome: parse_opt(r.outcome.as_deref())?,
+                    allowed: r.allowed,
                     exit_code: r.exit_code,
                     reason: r.reason,
                     duration_ms: r.duration_ms,
