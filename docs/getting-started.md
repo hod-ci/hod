@@ -191,7 +191,7 @@ jobs:
 - **Steps can't reach the internet** (`npm ci` or `apt-get` hang or can't resolve names): Docker's default bridge network doesn't work on some machines. Try `kiln run --network host`.
 - **A step can't find a tool**: the job's image doesn't have it. Pick an image that does, or install it in a step.
 - **Files are owned by root afterwards**: they aren't in your project; jobs work on a copy. Only `--outputs` copies files back, owned by you.
-- **`not supported in v0 yet`**: the key is part of the design but not built yet (`matrix`, `services`, `secrets`, `uses`, `timeout` and others). Tell us which ones you missed.
+- **`not supported in v0 yet`**: the key is part of the design but not built yet (`services`, `secrets`, `uses`, `timeout` and others). Tell us which ones you missed.
 - **A step was skipped as `(cached)`** when you didn't expect it: its inputs didn't change. `--no-cache` runs everything.
 
 ## Coming from GitHub Actions
@@ -219,9 +219,13 @@ Kiln looks like GitHub Actions on purpose, but it isn't compatible with it, and 
 | `github.base_ref`, `GITHUB_BASE_REF` | `event.pull_request.base_branch`, `KILN_BASE_BRANCH` |
 | `dorny/paths-filter` | `changed("src/**", "go.mod")` |
 | `needs.build.result == 'failure'` | `jobs.build.result == "failure"` |
-| `strategy.matrix`, `services`, `secrets`, `environment`, `uses:` | not in v0 yet |
+| `strategy: {matrix: {os: [a, b]}, fail-fast: false}` | `matrix: {os: [a, b]}` (`fail_fast` is off unless set); several entries are a list: `matrix: [{os: [a]}, {os: [b], go: ['1.23']}]` |
+| `strategy.matrix.include` / `exclude` | another entry of the `matrix:` list |
+| `${{ matrix.os }}` | the same, as a string |
+| a gate job such as `alls-green` for branch protection | require the `kiln (pull_request)` status |
+| `services`, `secrets`, `environment`, `uses:` | not in v0 yet |
 
-The workflow in [docs/examples/github-ci.yml](examples/github-ci.yml), without its matrix, its Postgres service and its deploy credentials (not in v0 yet), becomes:
+The workflow in [docs/examples/github-ci.yml](examples/github-ci.yml), without its Postgres service and its deploy credentials (not in v0 yet), becomes:
 
 ```yaml
 version: 0
@@ -236,7 +240,8 @@ vars:
 
 jobs:
   test:
-    image: golang:1.23
+    matrix: {go: ["1.22", "1.23"]}
+    image: golang:${{ matrix.go }}
     cache: [go]
     steps:
       - run: go test ./...

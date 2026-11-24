@@ -53,14 +53,10 @@ jobs:
   # the job then runs directly on the machine and setup components install what's needed.
   cli:
     needs: [test]
-    matrix:
-      include:
-        - os: linux
-          image: golang:1.23
-        - os: windows
-          image: golang:1.23-windowsservercore-ltsc2022
-        - os: macos
-          image: ghcr.io/cirruslabs/macos-sequoia-xcode:16
+    matrix:                             # one entry per platform; each is its own combination
+      - {os: linux, image: golang:1.23}
+      - {os: windows, image: golang:1.23-windowsservercore-ltsc2022}
+      - {os: macos, image: ghcr.io/cirruslabs/macos-sequoia-xcode:16}
     runs-on: '${{ matrix.os }}'           # quoted: a leading { or [ is YAML syntax
     image: ${{ matrix.image }}
     cache: [go]

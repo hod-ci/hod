@@ -259,6 +259,8 @@ docs/
 
 1. **Walking skeleton:** Kiln builds itself on its own server on every push to a local Forgejo: the server fetches and compiles the pipeline, `kiln runner` executes it, `kiln logs -f` follows it, the commit gets a status, and the server's step cache skips unchanged steps. One org, one admin token, Postgres via Compose and local disk only. No web UI. Phases: [docs/design/walking-skeleton.md](docs/design/walking-skeleton.md).
 2. **v0.1:** the GitHub App, hardening (fault tests, expiring credentials, job tokens, TLS) and the durable log hub, and `kiln` in early users' hands. `kiln run` already builds Kiln locally (2026-11-19).
+
+   **Then the pipeline engine** (chosen 2026-11-24, from what the CI-migration research found every project needs): build matrices (done 2026-11-24: [pipeline-format.md](docs/design/pipeline-format.md), section 11, with `fail_fast`, `max_parallel` and one status per run), then concurrency groups and cancelling superseded runs, timeouts, retries and `continue-on-error`, service containers, schedules, and typed job outputs.
 3. **Differentiators:** AI failure triage, first-party setup and auth components in `kiln-components`, and the secrets those components need: per-step grants, in `kiln run` and on the server (research: [docs/research/secrets.md](docs/research/secrets.md); which kinds, and whether OIDC federation moves up from milestone 4, is decided when the milestone is planned).
 4. **Production (v0.5):** auth/RBAC, OIDC secrets, multiple servers (including live logs across servers), S3 in production.
 5. **v1.0:** Kubernetes executor + Helm, SLSA/Sigstore, test analytics, MCP server, policies.

@@ -126,7 +126,7 @@ jobs:
 - Credentials for SSH, Ansible and Vault come from short-lived tokens (for example SSH certificates issued through OIDC), not stored keys.
 - **Long jobs:** timeouts of hours or days, kept alive by runner leases and heartbeats.
 - **Cleanup on cancel:** `post:` steps run when a job is cancelled, not only on success or failure.
-- **Sweeps:** matrices with `max_parallel`, `fail_fast: false`, and matrices built from a previous job's output.
+- **Sweeps:** matrices with `max_parallel` and `fail_fast` are built ([pipeline-format.md](pipeline-format.md), section 11); matrices built from a previous job's output are still to come.
 
 ## 6. Results and alerts
 

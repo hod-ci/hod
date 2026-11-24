@@ -178,7 +178,7 @@ Scopes live inside an org and project ([ADR-0011](../adr/0011-multi-org.md)). Re
 
 - `CompleteJob` carries the result, the reason code, the reason, the outputs manifest and the last event sequence number sent. The runner sends every event before completing; if the server has stored fewer, it logs a warning and completes the job anyway (its log may be missing the end, for example after a server restart).
 - The result is `success`, `failure` or `cancelled`. With `failure`, the **reason code** says why, and decides whether the job ends as a `failure` (the pipeline's fault) or an `error` (Kiln's or the infrastructure's):
-  - from the engine: `script`, `missing_output`, `expression` (failures), `setup` (an error: image pull, container start, workspace, storing outputs);
+  - from the engine: `script`, `missing_output`, `output_conflict`, `expression` (failures), `setup` (an error: image pull, container start, workspace, storing outputs);
   - from the supervisor: `checkout` and `runner_error` (the job process died without a result), both errors;
   - a failure without a code is a `script` failure; a code that isn't a failure or an error is refused with `INVALID_ARGUMENT`.
 

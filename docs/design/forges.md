@@ -71,7 +71,7 @@ A background loop, on one server at a time and oldest first, processes pending d
 |---|---|
 | A run | `done`, with the run |
 | `on:` doesn't fire, or no `.kiln/pipeline.yaml` | `ignored`, with the reason |
-| The pipeline doesn't compile, or can't be used (over 1 MiB, not UTF-8) | `failed`, and the commit gets a `kiln` status `failure` with the first error |
+| The pipeline doesn't compile, or can't be used (over 1 MiB, not UTF-8) | `failed`, and the commit gets a `kiln (<trigger>)` status `failure` with the first error: the context a run would have, so a required check fails instead of waiting |
 | A tag that doesn't point to a commit | `failed` |
 | Fetching fails, including the pipeline file's contents | retried after 1, 4, 16, 60 and 300 s, then `failed` |
 
@@ -92,7 +92,9 @@ When there is nothing to compare with, every file in the commit counts as change
 
 ## 6. Commit statuses
 
-Runs of repositories on the configured forge (from webhooks, and from `kiln runs trigger` when the URL is on the forge) get one status per job, context `kiln/<job> (<trigger>)` with the run's trigger (`push`, `tag`, `pull_request` or `manual`), like GitHub Actions' `CI / test (push)`. Branch protection can then require specific jobs, such as `kiln/test (pull_request)`.
+Runs of repositories on the configured forge (from webhooks, and from `kiln runs trigger` when the URL is on the forge) get one status per job, context `kiln/<job> (<trigger>)` with the run's trigger (`push`, `tag`, `pull_request` or `manual`), like GitHub Actions' `CI / test (push)`. Branch protection can then require specific jobs, such as `kiln/test (pull_request)`. A matrix instance's context has its name: `kiln/test (linux, 1.22) (push)`.
+
+Each run also gets a status of its own, `kiln (<trigger>)`: pending ("queued", "3 of 8 jobs ended") until the run ends, then `success` ("succeeded in 4m12s"), `failure` ("failed: test (linux, 1.22), lint") or `cancelled`, linking to the run. Requiring `kiln (pull_request)` covers every job, however the pipeline changes: no gate job like GitHub's `alls-green`, which every project in the CI-migration research adds.
 
 The trigger keeps runs of the same commit apart. A push to a branch with an open pull request starts a push run and a pull request run, and a release pushes a branch and a tag. With one context per job, whichever run posted last would hide the other's result. Runs with the same trigger on one commit share contexts: a rerun replaces the statuses of the run it reruns, and the newest post wins.
 
@@ -164,7 +166,7 @@ KILN_GITHUB_URL=https://github.com              # optional; GitHub Enterprise Se
 
 A delivery that reran something is `done`, with the (first) run it reran; one that found nothing to rerun, such as a run that hasn't ended or a check run that isn't Kiln's, is `ignored` with the reason. A pull request's payload doesn't carry the merge base, so `base.sha` stands in: when the base branch has moved on, files changed there count as changed too, which runs more, the safe mistake.
 
-**Check runs.** Each job of a run on GitHub gets a check run per attempt, named `<job> (<trigger>)` (section 6's context without `kiln/`, since GitHub shows the App's name), and a pipeline that doesn't compile gets one named `pipeline`. The outbox (section 6) posts them: the first post of an attempt creates the check run (`POST /repos/{owner}/{repo}/check-runs`, with `external_id` `<run>/<job>`) and stores its ID; later ones update it (`PATCH …/check-runs/{id}`). A rerun creates new check runs, so GitHub shows every attempt.
+**Check runs.** Each job of a run on GitHub gets a check run per attempt, named `<job> (<trigger>)` (section 6's context without `kiln/`, since GitHub shows the App's name), and the run's own status (`kiln (<trigger>)`, also used when the pipeline doesn't compile) one named `pipeline (<trigger>)`, per run attempt. The outbox (section 6) posts them: the first post of an attempt creates the check run (`POST /repos/{owner}/{repo}/check-runs`, with `external_id` `<run>/<job>`) and stores its ID; later ones update it (`PATCH …/check-runs/{id}`). A rerun creates new check runs, so GitHub shows every attempt.
 
 | Job | `status` | `conclusion` |
 |---|---|---|

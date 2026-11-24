@@ -72,6 +72,8 @@ Lists are paginated from the start, because adding pagination later breaks clien
 
 ## 5. Logs
 
+`{job}` is the job's name, percent-encoded: a matrix instance's has spaces and may have `/` (`test%20%28linux%2C%201.22%29`). Jobs in responses carry `matrix_of`, the job key of a matrix instance.
+
 `GET …/jobs/{job}/log?offset=N` returns the log's bytes from `N` as `text/plain`, with ANSI codes kept, plus two headers:
 - `kiln-log-next-offset`: the offset to ask for next;
 - `kiln-log-complete`: `true` once the attempt has ended and the response reaches the end of its log.

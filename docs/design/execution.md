@@ -21,6 +21,7 @@ A job that runs and doesn't succeed ends with one of these reason codes:
 | `script` | a step failed (or couldn't run: a bad `dir:`) |
 | `expression` | the job's `image:` or `env:`, or a step's `if:` or `env:`, couldn't be evaluated |
 | `missing_output` | a step's declared output doesn't exist |
+| `output_conflict` | two jobs it needs output the same path with different contents (section 5) |
 | `setup` | preparing the job failed: the image pull, the container, the workspace, storing outputs |
 | `cancelled` | the run was cancelled while it ran |
 
@@ -37,6 +38,8 @@ notify:
 `jobs.<name>.result` is one of `success`, `failure`, `skipped` and `cancelled`. A job that ended with an `error` on the server reads as `failure`. The compiler only allows `jobs.<name>` in jobs that need `<name>`.
 
 Jobs that are ready run in parallel, up to `-j` (the number of CPUs, at most 4, by default). When a job fails, independent jobs keep running; only the jobs that need it are affected.
+
+**Matrices** ([pipeline-format.md](pipeline-format.md), section 11) are compiled into one job per instance, named `test (linux, 1.22)`. `needs: [test]` waits for every instance, and `jobs.test` reads their results as one. `kiln run --job test` runs every instance (and what they need); `--job 'test (linux, 1.22)'` runs one. A matrix's `max_parallel` caps how many instances run at once, within `-j`. With `fail_fast`, the first instance to fail cancels the others: pending ones end `cancelled` ("fail_fast: test (linux, 1.22) failed"), and running ones are stopped, Docker jobs by removing their container, host jobs at their next step. Directories and container names use `kiln_pipeline::path_name`, a safe form of the name (`test.linux-1.22.<hash>`); `KILN_JOB` is the name itself.
 
 ## 2. Steps
 
@@ -91,7 +94,9 @@ A pipeline at `<dir>/.kiln/pipeline.yaml` belongs to `<dir>`. Workspaces are del
 
 `outputs:` on a step lists paths (files or directories) the step produces. When the job succeeds, they are copied out of its workspace, and they are copied into the workspace of every job that **directly** needs it, at the same paths. A declared output that doesn't exist fails the job. Nothing else passes between jobs.
 
-Locally they are kept in `<run dir>/outputs/<job>/`, laid out like the workspace. `kiln run --outputs <dir>` copies them into `<dir>/<job>/` when the run ends (replacing that job's directory from an earlier run), so a local build's artifacts are easy to get at. Since a job's directory is replaced, `<dir>` must be outside the project or ignored by git (`out/` in `.gitignore`): a job named `docs` must never replace the project's own `docs/`, and outputs inside the project would be copied into the next run.
+A job gets the outputs of all the jobs it needs, every instance of a matrix included, merged into one workspace. The same file from two of them is fine; the same path with different contents, or a file where another has a directory, fails the job before it starts, as `output_conflict` (a `failure`: the pipeline's fault), naming both jobs and the path. Before matrices, the later one silently won. So per-instance outputs go to per-instance paths, such as `dist/$TARGET/` with `TARGET: ${{ matrix.target }}`.
+
+Locally they are kept in `<run dir>/outputs/<job>/`, laid out like the workspace (`<job>` in its `path_name` form). `kiln run --outputs <dir>` copies them into `<dir>/<job>/` when the run ends (replacing that job's directory from an earlier run), so a local build's artifacts are easy to get at. Since a job's directory is replaced, `<dir>` must be outside the project or ignored by git (`out/` in `.gitignore`): a job named `docs` must never replace the project's own `docs/`, and outputs inside the project would be copied into the next run.
 
 ## 6. Step cache
 
@@ -102,7 +107,7 @@ A step with `cache.inputs` is skipped when a step with the same key already succ
 - the user's environment from `env:` (Kiln's per-run variables such as `KILN_SHA` are left out, so a new commit alone doesn't invalidate cached steps);
 - the declared outputs;
 - the paths and contents of the files matched by `cache.inputs`;
-- the paths and contents of the outputs received from the jobs this one needs.
+- the paths and contents of the outputs received from the jobs this one needs, per job, every instance of a matrix in order.
 
 `cache.inputs` patterns are relative to the workspace root: `*` and `?` stay within a path segment, `**` crosses segments, and a pattern naming a directory (`proto/`) covers every file under it.
 
@@ -145,6 +150,7 @@ On a runner, each job runs in its own process, `kiln runner job`:
 ## 10. Not yet
 
 - `checkout: false`, services, timeouts, retries and `post:` steps.
+- Matrices built from a job's output.
 - Resource limits on containers.
 - Images for `docker: true` jobs kept between runs: each job's daemon pulls what it uses.
 - Secrets.

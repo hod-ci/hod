@@ -21,6 +21,7 @@ The design of Kiln's pipeline format. Each section says what we chose, why, and 
 8. **Local runs share the server's code.** No execution logic lives only in the server.
 9. **No GitHub Actions compatibility and no converter.** Kiln does not run GitHub actions or import GitHub workflows.
 10. **Kiln components are the reuse mechanism:** typed step components (OCI images) and template components (expanded at compile time). Kiln maintains popular ones in a separate `kiln-components` repo.
+11. **Matrices expand at compile time** into one job per combination of values, named `test (linux, 1.22)`.
 
 ---
 
@@ -372,6 +373,37 @@ Kiln maintains popular components in a separate repo, outside the core:
 
 **Prior art:** Drone and Woodpecker plugins (container images with settings as env vars), GitLab CI/CD components (typed templates), Tekton bundles (OCI distribution), CircleCI orbs (registry, and a reminder of the security risk).
 
+## 11. Matrices
+
+A job with `matrix:` runs once per combination of values. The compiler expands it into one job per **instance**, so `kiln plan`, the UI and the server see every instance, and nothing is decided at run time.
+
+```yaml
+test:
+  matrix:
+    - os: [linux, macos]          # every combination of these
+      go: ['1.22', '1.23']
+    - os: windows                 # plus this one; a single value needs no list
+      go: '1.23'
+  fail_fast: true                 # a failed instance cancels the others
+  max_parallel: 2                 # at most 2 instances at once
+  runs-on: ['${{ matrix.os }}']
+  image: golang:${{ matrix.go }}
+  steps:
+    - run: go test ./...
+```
+
+- **`matrix:` is a list of mappings** (GitLab's `parallel: matrix:`). Each mapping expands into every combination of its keys' values, the first key outermost, and the job's instances are the union, in order. One mapping can be written without the list. There is no `include`/`exclude` and no overriding of other job fields (open question 6, answered): an entry that differs is another entry of the list.
+- **Values are strings, as written.** YAML scalars stay text, so `1.20` is `"1.20"`, never the number 1.2 (GitHub's version of this needs quotes).
+- **Instances are named after their values** in their entry's key order, as GitHub does: `test (linux, 1.22)`. `KILN_JOB` is that name, and so is the status context (`kiln/test (linux, 1.22) (push)`). Directories and container names use a safe form (`test.linux-1.22.<hash>`, `kiln_pipeline::path_name`). Two combinations with the same values, or the same name, are compile errors.
+- **`matrix.<key>` is a CEL `string`** anywhere in the job: `image`, `env`, `if`, steps' `env` and `if`. A key that only some entries set can't be read (a compile error naming the entry without it), so no instance meets a missing key at run time. Vars can't read `matrix`.
+- **`runs-on` may use `${{ matrix.* }}`, and nothing else:** it is resolved when the pipeline compiles, since the server matches runners to the labels it stores when it plans the run.
+- **`needs: [test]` waits for every instance**, gets all their outputs (execution.md, section 5), and `jobs.test.result` reads the matrix as one: `failure` if any instance failed (or errored), else `cancelled` if any was cancelled, else `skipped` if all were skipped, else `success`. Instances skipped by their `if:` don't skip the jobs that need the matrix. Needing a single instance isn't supported.
+- **`fail_fast: true`** (default off: independent jobs keep going, section 1 of execution.md) cancels the matrix's other instances once one fails. **`max_parallel: N`** runs at most N of them at once. Both work in `kiln run` and on the server, and are compile errors without `matrix:`.
+- **Limits:** 256 instances per job (GitHub's and Tekton's), 512 jobs per pipeline after expansion.
+- **Not yet:** matrices built from a job's output (GitHub's `fromJSON(needs.x.outputs.y)`; it needs typed job outputs and pipelines that grow at run time, open question 4), and `${{ matrix.* }}` in `outputs:` paths.
+
+**Prior art:** GitHub's `strategy.matrix` (naming, `fail-fast`, `max-parallel`; its `include` merge rules are the part users get wrong most), GitLab's `parallel: matrix:` (the list of products, values as strings), Buildkite's `matrix` (adjustments add whole combinations), Tekton's `matrix` (the 256 limit).
+
 ---
 
 ## Open questions
@@ -381,7 +413,7 @@ Kiln maintains popular components in a separate repo, outside the core:
 3. **PR trust model.** Which config a fork PR runs (its own or the base branch's), and what it can access.
 4. **Pipelines that grow at runtime.** Jobs that emit more IR (monorepos, test splitting). In v0 or later?
 5. **Policy language.** OPA, Cedar, or CEL. CEL would mean one language for conditions and policies.
-6. **Matrix overrides.** Should matrix entries be able to override job fields directly (`matrix.include`)?
+6. ~~**Matrix overrides.**~~ Answered (2026-11-24): no overrides and no `include`; a matrix is a list of entries (section 11).
 7. **Job environment interface.** The exact typed format components use to export `PATH`, env vars and files to later steps.
 8. **Component startup cost.** Pulling an image for a short step is slow. How aggressively should runners cache component images?
 9. **Still to design:** cross-repo triggers, deploy locks (schedules, manual inputs, concurrency groups and resource pools are in [scheduling.md](scheduling.md)), failure handling (timeouts, retries, cleanup steps), environments and approvals, test-result parsing, resource requests, typed step and job outputs.
