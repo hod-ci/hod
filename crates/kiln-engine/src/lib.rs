@@ -8,12 +8,13 @@
 //! (ADR-0010). Outputs and the step cache go through [`Storage`].
 
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::fmt;
 use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock, mpsc};
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -294,8 +295,8 @@ struct JobWork {
     name: String,
     /// The jobs it waits for, matrices expanded into their instances.
     needs: Vec<String>,
-    /// Set, with the reason, when `fail_fast` cancels the job's matrix.
-    group_cancel: Option<Arc<OnceLock<String>>>,
+    /// Its matrix's `fail_fast`, if it has one.
+    fail_fast: Option<Arc<FailFast>>,
     executor: Arc<dyn Executor>,
     image: String,
     docker: bool,
@@ -311,7 +312,10 @@ impl JobWork {
         if ctx.opts.cancel.load(Ordering::SeqCst) {
             return Some("the run was cancelled".into());
         }
-        self.group_cancel.as_ref().and_then(|c| c.get()).cloned()
+        self.fail_fast
+            .as_ref()
+            .and_then(|f| f.reason.get())
+            .cloned()
     }
 }
 
@@ -547,7 +551,7 @@ pub fn run(
                 &vars,
                 &results,
                 &ctx,
-                matrices.cancel_flag(job),
+                matrices.fail_fast(job),
             ) {
                 Ok(work) => {
                     running += 1;
@@ -655,11 +659,44 @@ struct Matrices {
 
 struct Group {
     max_parallel: usize,
-    /// Set with the reason once an instance failed; `None` without
-    /// `fail_fast`.
-    cancel: Option<Arc<OnceLock<String>>>,
+    /// Running instances.
+    running: HashSet<String>,
+    /// `None` without `fail_fast`.
+    fail_fast: Option<Arc<FailFast>>,
+}
+
+/// A matrix's `fail_fast`, shared with its instances' threads: the first
+/// step to fail stops the other instances at once, not only after its own
+/// job has torn down.
+struct FailFast {
+    /// The matrix's job key.
+    key: String,
+    /// Set with the reason once an instance failed.
+    reason: OnceLock<String>,
     /// Running instances: their executor and container name.
-    running: HashMap<String, (Arc<dyn Executor>, String)>,
+    running: Mutex<HashMap<String, Running>>,
+}
+
+/// A running job's executor and container name, to interrupt it.
+type Running = (Arc<dyn Executor>, String);
+
+impl FailFast {
+    /// `job` failed: cancel the matrix's other instances, interrupting the
+    /// running ones. Only the first failure counts.
+    fn fail(&self, job: &str, reporter: &dyn Reporter) {
+        if self.reason.set(format!("fail_fast: {job} failed")).is_err() {
+            return;
+        }
+        let running = self.running.lock().unwrap_or_else(|e| e.into_inner());
+        for (name, (executor, container)) in running.iter().filter(|(n, _)| *n != job) {
+            reporter.report(RunEvent::Log {
+                job: name.clone(),
+                step: None,
+                line: format!("{job} failed and {} has fail_fast: stopping", self.key),
+            });
+            executor.interrupt(container);
+        }
+    }
 }
 
 impl Matrices {
@@ -671,8 +708,14 @@ impl Matrices {
                     m.job.clone(),
                     Group {
                         max_parallel: m.max_parallel as usize,
-                        cancel: m.fail_fast.then(|| Arc::new(OnceLock::new())),
-                        running: HashMap::new(),
+                        running: HashSet::new(),
+                        fail_fast: m.fail_fast.then(|| {
+                            Arc::new(FailFast {
+                                key: m.job.clone(),
+                                reason: OnceLock::new(),
+                                running: Mutex::new(HashMap::new()),
+                            })
+                        }),
                     },
                 );
             }
@@ -692,26 +735,29 @@ impl Matrices {
 
     /// Why `job` won't run: a sibling failed with `fail_fast`.
     fn cancelled(&mut self, job: &ir::Job) -> Option<String> {
-        self.group(job)?.cancel.as_ref()?.get().cloned()
+        self.group(job)?.fail_fast.as_ref()?.reason.get().cloned()
     }
 
-    fn cancel_flag(&mut self, job: &ir::Job) -> Option<Arc<OnceLock<String>>> {
-        self.group(job)?.cancel.clone()
+    fn fail_fast(&mut self, job: &ir::Job) -> Option<Arc<FailFast>> {
+        self.group(job)?.fail_fast.clone()
     }
 
     fn started(&mut self, job: &ir::Job, work: &JobWork, ctx: &RunCtx) {
         if let Some(g) = self.group(job) {
-            g.running.insert(
-                job.name.clone(),
-                (work.executor.clone(), container_name(ctx, &job.name)),
-            );
+            g.running.insert(job.name.clone());
+            if let Some(f) = &g.fail_fast {
+                f.running.lock().unwrap_or_else(|e| e.into_inner()).insert(
+                    job.name.clone(),
+                    (work.executor.clone(), container_name(ctx, &job.name)),
+                );
+            }
         }
     }
 
     /// Notes that a job ended; a failed instance with `fail_fast` cancels
     /// its siblings and interrupts the running ones.
     fn finished(&mut self, report: &JobReport, ctx: &RunCtx) {
-        let Some((key, g)) = self.groups.iter_mut().find(|(k, _)| {
+        let Some((_, g)) = self.groups.iter_mut().find(|(k, _)| {
             report
                 .name
                 .strip_prefix(k.as_str())
@@ -720,25 +766,18 @@ impl Matrices {
             return;
         };
         g.running.remove(&report.name);
-        let failed = matches!(
+        let Some(f) = &g.fail_fast else { return };
+        f.running
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&report.name);
+        // A job that failed before a step did (its setup, an output
+        // conflict) counts too.
+        if matches!(
             report.result,
             JobResult::Failure | JobResult::Error | JobResult::TimedOut
-        );
-        let Some(cancel) = g.cancel.as_ref().filter(|_| failed) else {
-            return;
-        };
-        if cancel
-            .set(format!("fail_fast: {} failed", report.name))
-            .is_ok()
-        {
-            for (name, (executor, container)) in &g.running {
-                ctx.reporter.report(RunEvent::Log {
-                    job: name.clone(),
-                    step: None,
-                    line: format!("{} failed and {key} has fail_fast: stopping", report.name),
-                });
-                executor.interrupt(container);
-            }
+        ) {
+            f.fail(&report.name, ctx.reporter.as_ref());
         }
     }
 }
@@ -801,7 +840,7 @@ fn prepare(
     vars: &VarValues,
     results: &HashMap<String, ir::JobResult>,
     ctx: &RunCtx,
-    group_cancel: Option<Arc<OnceLock<String>>>,
+    fail_fast: Option<Arc<FailFast>>,
 ) -> Result<JobWork, (ReasonCode, String)> {
     let context: Context = pipeline.context(Some(job), event, vars, Some(results));
     let image = pipeline
@@ -904,7 +943,7 @@ fn prepare(
     Ok(JobWork {
         name: job.name.clone(),
         needs: pipeline.concrete_needs(job),
-        group_cancel,
+        fail_fast,
         executor,
         image,
         docker: job.docker,
@@ -1118,6 +1157,9 @@ fn execute(work: &JobWork, ctx: &RunCtx, log: Log<'_>) -> Result<Executed, Strin
                 ReasonCode::Script
             };
             failed = Some((format!("step {index} ({})", step.name), code));
+            if let Some(f) = &work.fail_fast {
+                f.fail(job, ctx.reporter.as_ref());
+            }
         }
         ctx.reporter.report(RunEvent::StepFinished {
             job: job.clone(),
