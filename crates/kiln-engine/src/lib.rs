@@ -32,6 +32,7 @@ pub use files::{Inputs, Source, copy_entry, walk};
 /// and that `kiln run` and the runner protocol use.
 pub use kiln_api::JobResult;
 pub use kiln_api::ReasonCode;
+pub use kiln_pipeline::failure::Cause;
 pub use storage::{LocalStorage, Storage};
 
 /// How a step ended.
@@ -45,6 +46,8 @@ pub enum StepOutcome {
     Failure(i32),
     /// Couldn't run (bad `dir`, an `if:` that failed to evaluate, ...).
     Error(String),
+    /// Ran out of time (its `timeout:`) and was stopped.
+    TimedOut,
     /// Didn't run, for this reason.
     Skipped(String),
     /// The run was cancelled.
@@ -98,6 +101,8 @@ pub enum RunEvent {
         name: String,
         /// How it ended.
         outcome: StepOutcome,
+        /// Its failure is allowed (`allow_failure:`): the job goes on.
+        allowed: bool,
         /// How long it ran.
         duration: Duration,
     },
@@ -109,6 +114,9 @@ pub enum RunEvent {
         result: JobResult,
         /// Why, when it didn't simply succeed.
         reason: String,
+        /// Its failure is allowed (`allow_failure:`): it doesn't fail the
+        /// run, and the jobs that need it run.
+        allowed: bool,
         /// How long it took.
         duration: Duration,
     },
@@ -132,6 +140,8 @@ pub struct StepReport {
     pub name: String,
     /// How it ended.
     pub outcome: StepOutcome,
+    /// Its failure is allowed (`allow_failure:`): the job went on.
+    pub allowed: bool,
     /// How long it ran.
     pub duration: Duration,
 }
@@ -148,10 +158,42 @@ pub struct JobReport {
     pub code: Option<ReasonCode>,
     /// Why, for people; empty on success.
     pub reason: String,
+    /// Its failure is allowed (`allow_failure:`): it counts as a success
+    /// for the jobs that need it and for the run.
+    pub allowed: bool,
+    /// Its attempts: more than 1 when `retry:` ran it again.
+    pub attempts: u32,
     /// How long it took, including preparation.
     pub duration: Duration,
-    /// Its steps, if it started.
+    /// Its steps, if it started (in its last attempt).
     pub steps: Vec<StepReport>,
+}
+
+impl JobReport {
+    /// What `jobs.<name>.result` reads: an allowed failure is a success.
+    pub fn cel(&self) -> &'static str {
+        if self.allowed {
+            "success"
+        } else {
+            self.result.cel()
+        }
+    }
+
+    /// Why it didn't succeed, as the failure rules see it (`None` when it
+    /// did, or was skipped or cancelled).
+    pub fn cause(&self) -> Option<Cause> {
+        match self.result {
+            JobResult::Failure => Some(Cause::Failure(self.steps.iter().find_map(
+                |s| match s.outcome {
+                    StepOutcome::Failure(code) if !s.allowed => Some(code),
+                    _ => None,
+                },
+            ))),
+            JobResult::TimedOut => Some(Cause::TimedOut),
+            JobResult::Error => Some(Cause::Error),
+            _ => None,
+        }
+    }
 }
 
 /// The result of a run.
@@ -166,11 +208,12 @@ pub struct RunReport {
 }
 
 impl RunReport {
-    /// Whether every job succeeded or was skipped.
+    /// Whether every job succeeded, was skipped, or failed in a way it was
+    /// allowed to.
     pub fn success(&self) -> bool {
         self.jobs
             .iter()
-            .all(|j| matches!(j.result, JobResult::Success | JobResult::Skipped))
+            .all(|j| j.allowed || matches!(j.result, JobResult::Success | JobResult::Skipped))
     }
 
     /// The report for a job.
@@ -224,7 +267,15 @@ pub struct Options {
     /// system one: steps with git config reach the server's git proxy, so
     /// they get it too, scoped to the proxy's URL.
     pub server_ca: Option<ServerCa>,
+    /// How long a job without a `timeout:` may run.
+    pub job_timeout: Duration,
+    /// How long a step stopped by a timeout gets between SIGTERM and
+    /// SIGKILL.
+    pub stop_grace: Duration,
 }
+
+/// How long a job without a `timeout:` may run, by default: GitHub's 6 h.
+pub const JOB_TIMEOUT: Duration = Duration::from_secs(6 * 3600);
 
 /// A CA file for one URL prefix.
 #[derive(Clone, Debug)]
@@ -257,6 +308,8 @@ impl Options {
             only: None,
             step_git_config: HashMap::new(),
             server_ca: None,
+            job_timeout: JOB_TIMEOUT,
+            stop_grace: Duration::from_secs(10),
         }
     }
 }
@@ -303,14 +356,31 @@ struct JobWork {
     env: Vec<(String, String)>,
     steps: Vec<StepWork>,
     caches: Vec<ir::DependencyCache>,
+    /// Its attempt, from 1 ([`RunCtx::attempt`], plus the retries `kiln run`
+    /// made).
+    attempt: u32,
+    /// Retries `kiln run` made of it so far (logs go in `attempt-N/`).
+    retried: u32,
+    /// How long it may run: its `timeout:`, or [`Options::job_timeout`].
+    timeout: Duration,
+    /// Set by its watchdog once it ran out of time.
+    timed_out: Arc<AtomicBool>,
+    /// Its `retry:` rules, and the attempts each has added in this run.
+    retry: Vec<ir::RetryRule>,
+    retry_used: Vec<u32>,
+    /// Its `allow_failure:`.
+    allow: Option<ir::AllowFailure>,
 }
 
 impl JobWork {
-    /// Why the job should stop: the run was cancelled, or a sibling failed
-    /// with `fail_fast`.
+    /// Why the job should stop: the run was cancelled, the job ran out of
+    /// time, or a sibling failed with `fail_fast`.
     fn cancelled(&self, ctx: &RunCtx) -> Option<String> {
         if ctx.opts.cancel.load(Ordering::SeqCst) {
             return Some("the run was cancelled".into());
+        }
+        if self.timed_out.load(Ordering::SeqCst) {
+            return Some(self.timeout_reason());
         }
         // The instance that failed isn't cancelled by its own failure: its
         // remaining steps are skipped and it ends `failure`.
@@ -319,6 +389,21 @@ impl JobWork {
             .and_then(|f| f.reason.get())
             .filter(|(failed, _)| *failed != self.name)
             .map(|(_, why)| why.clone())
+    }
+
+    fn timeout_reason(&self) -> String {
+        format!(
+            "the job ran out of time ({})",
+            kiln_pipeline::failure::duration_text(self.timeout.as_millis() as u64)
+        )
+    }
+
+    /// Whether a failure that ends the job with `cause` is final: no
+    /// `retry:` rule runs it again and `allow_failure:` doesn't allow it.
+    /// Only then does it trigger `fail_fast`.
+    fn final_failure(&self, cause: Cause) -> bool {
+        kiln_pipeline::failure::retry_rule(&self.retry, cause, &self.retry_used).is_none()
+            && !kiln_pipeline::failure::allowed(self.allow.as_ref(), cause)
     }
 }
 
@@ -333,6 +418,10 @@ struct StepWork {
     outputs: Vec<String>,
     /// Extra git config for this step alone ([`Options::step_git_config`]).
     git_config: Vec<(String, String)>,
+    /// Its `timeout:`.
+    timeout: Option<Duration>,
+    /// Its `allow_failure:`.
+    allow: Option<ir::AllowFailure>,
 }
 
 /// Shared by every job thread of a run.
@@ -358,6 +447,7 @@ impl RunCtx {
             job: job.to_string(),
             result,
             reason: reason.clone(),
+            allowed: false,
             duration: Duration::ZERO,
         });
         JobReport {
@@ -365,6 +455,8 @@ impl RunCtx {
             result,
             code: Some(code),
             reason,
+            allowed: false,
+            attempts: 0,
             duration: Duration::ZERO,
             steps: Vec::new(),
         }
@@ -514,6 +606,9 @@ pub fn run(
         }
     }
     let mut busy: HashSet<String> = HashSet::new();
+    // Jobs `retry:` ran again: how many times, and the attempts each rule
+    // added.
+    let mut retries: HashMap<String, (u32, Vec<u32>)> = HashMap::new();
 
     let finish = |report: JobReport,
                   done: &mut Vec<JobReport>,
@@ -527,7 +622,7 @@ pub fn run(
         results.insert(
             report.name.clone(),
             ir::JobResult {
-                result: report.result.cel().to_string(),
+                result: report.cel().to_string(),
                 ..Default::default()
             },
         );
@@ -587,7 +682,12 @@ pub fn run(
                 &ctx,
                 matrices.fail_fast(job),
             ) {
-                Ok(work) => {
+                Ok(mut work) => {
+                    if let Some((n, used)) = retries.get(&job.name) {
+                        work.retried = *n;
+                        work.attempt = ctx.attempt + n;
+                        work.retry_used = used.clone();
+                    }
                     running += 1;
                     matrices.started(job, &work, &ctx);
                     let (tx, ctx) = (tx.clone(), ctx.clone());
@@ -622,6 +722,8 @@ pub fn run(
                         result: JobResult::Skipped,
                         code: Some(ReasonCode::Dependency),
                         reason,
+                        allowed: false,
+                        attempts: 0,
                         duration: Duration::ZERO,
                         steps: Vec::new(),
                     },
@@ -635,6 +737,35 @@ pub fn run(
         }
         let report = rx.recv().expect("job threads report before exiting");
         running -= 1;
+        // `retry:` runs a job that didn't succeed again, before
+        // `allow_failure:` lets it go (pipeline-format.md, section 13).
+        let def = pipeline.ir.jobs.iter().find(|j| j.name == report.name);
+        if let (Some(def), Some(cause)) = (def, report.cause())
+            && !ctx.opts.cancel.load(Ordering::SeqCst)
+            && matrices.cancelled(def).is_none()
+        {
+            let (n, used) = retries.entry(report.name.clone()).or_default();
+            if let Some(rule) = kiln_pipeline::failure::retry_rule(&def.retry, cause, used) {
+                used.resize(used.len().max(rule + 1), 0);
+                used[rule] += 1;
+                *n += 1;
+                ctx.reporter.report(RunEvent::Log {
+                    job: report.name.clone(),
+                    step: None,
+                    line: format!(
+                        "kiln: {}; retry rule {} runs it again (attempt {})",
+                        report.reason,
+                        rule + 1,
+                        *n + 1
+                    ),
+                });
+                if let Some(Ok(g)) = groups.get(report.name.as_str()) {
+                    busy.remove(g);
+                }
+                pending.insert(0, def);
+                continue;
+            }
+        }
         finish(report, &mut done, &mut results, &mut matrices, &mut busy);
     }
     if !opts.keep_workspaces {
@@ -799,7 +930,10 @@ impl Matrices {
             if let Some(f) = &g.fail_fast {
                 f.running.lock().unwrap_or_else(|e| e.into_inner()).insert(
                     job.name.clone(),
-                    (work.executor.clone(), container_name(ctx, &job.name)),
+                    (
+                        work.executor.clone(),
+                        container_name(ctx, &job.name, work.attempt),
+                    ),
                 );
             }
         }
@@ -824,20 +958,22 @@ impl Matrices {
             .remove(&report.name);
         // A job that failed before a step did (its setup, an output
         // conflict) counts too.
-        if matches!(
-            report.result,
-            JobResult::Failure | JobResult::Error | JobResult::TimedOut
-        ) {
+        if !report.allowed
+            && matches!(
+                report.result,
+                JobResult::Failure | JobResult::Error | JobResult::TimedOut
+            )
+        {
             f.fail(&report.name, ctx.reporter.as_ref());
         }
     }
 }
 
 /// The name of a job's container (and its sidecar, network and volumes).
-fn container_name(ctx: &RunCtx, job: &str) -> String {
+fn container_name(ctx: &RunCtx, job: &str, attempt: u32) -> String {
     let job = kiln_pipeline::path_name(job);
-    if ctx.attempt > 1 {
-        format!("kiln-{}-{job}-{}", ctx.id, ctx.attempt)
+    if attempt > 1 {
+        format!("kiln-{}-{job}-{attempt}", ctx.id)
     } else {
         format!("kiln-{}-{job}", ctx.id)
     }
@@ -989,8 +1125,15 @@ fn prepare(
                 .get(&index)
                 .cloned()
                 .unwrap_or_default(),
+            timeout: (step.timeout_ms > 0).then(|| Duration::from_millis(step.timeout_ms)),
+            allow: step.allow_failure.as_option().cloned(),
         });
     }
+    let timeout = if job.timeout_ms > 0 {
+        Duration::from_millis(job.timeout_ms)
+    } else {
+        ctx.opts.job_timeout
+    };
     Ok(JobWork {
         name: job.name.clone(),
         needs: pipeline.concrete_needs(job),
@@ -1001,6 +1144,13 @@ fn prepare(
         env,
         steps,
         caches: job.dependency_caches.clone(),
+        attempt: ctx.attempt,
+        retried: 0,
+        timeout,
+        timed_out: Arc::new(AtomicBool::new(false)),
+        retry: job.retry.clone(),
+        retry_used: Vec::new(),
+        allow: job.allow_failure.as_option().cloned(),
     })
 }
 
@@ -1062,7 +1212,26 @@ fn run_work(work: JobWork, ctx: &RunCtx) -> JobReport {
         executor: work.executor.name().to_string(),
         image: work.image.clone(),
     });
-    let (code, reason, steps) = match execute(&work, ctx, &log) {
+    // The job's watchdog: once it has run for its timeout, it stops the
+    // job's running step, and no later step starts.
+    let (done, watch) = mpsc::channel::<()>();
+    {
+        let (flag, executor) = (work.timed_out.clone(), work.executor.clone());
+        let (container, timeout) = (container_name(ctx, &job, work.attempt), work.timeout);
+        let (reporter, name, why) = (ctx.reporter.clone(), job.clone(), work.timeout_reason());
+        thread::spawn(move || {
+            if watch.recv_timeout(timeout) == Err(mpsc::RecvTimeoutError::Timeout) {
+                flag.store(true, Ordering::SeqCst);
+                reporter.report(RunEvent::Log {
+                    job: name,
+                    step: None,
+                    line: format!("kiln: {why}: stopping it"),
+                });
+                executor.interrupt(&container);
+            }
+        });
+    }
+    let (mut code, mut reason, steps) = match execute(&work, ctx, &log) {
         Ok((code, reason, steps)) => (code, reason, steps),
         // Cancelling removes the job's container, which can make starting
         // it fail: that is the cancel, not a setup error.
@@ -1073,26 +1242,42 @@ fn run_work(work: JobWork, ctx: &RunCtx) -> JobReport {
         ),
         Err(reason) => (Some(ReasonCode::Setup), reason, Vec::new()),
     };
+    drop(done);
+    // Stopped by its watchdog (and not cancelled first): it timed out.
+    if code == Some(ReasonCode::Cancelled)
+        && work.timed_out.load(Ordering::SeqCst)
+        && !ctx.opts.cancel.load(Ordering::SeqCst)
+    {
+        code = Some(ReasonCode::Timeout);
+        reason = work.timeout_reason();
+    }
     let result = code.map_or(JobResult::Success, ReasonCode::result);
+    let mut report = JobReport {
+        name: job.clone(),
+        result,
+        code,
+        reason: reason.clone(),
+        allowed: false,
+        attempts: work.retried + 1,
+        duration: Duration::ZERO,
+        steps,
+    };
+    report.allowed = report
+        .cause()
+        .is_some_and(|c| kiln_pipeline::failure::allowed(work.allow.as_ref(), c));
     let workspace = ctx.dir.join("work").join(kiln_pipeline::path_name(&job));
     if !ctx.opts.keep_workspaces {
         let _ = fs::remove_dir_all(&workspace);
     }
-    let duration = start.elapsed();
+    report.duration = start.elapsed();
     reporter.report(RunEvent::JobFinished {
-        job: job.clone(),
+        job,
         result,
-        reason: reason.clone(),
-        duration,
-    });
-    JobReport {
-        name: job,
-        result,
-        code,
         reason,
-        duration,
-        steps,
-    }
+        allowed: report.allowed,
+        duration: report.duration,
+    });
+    report
 }
 
 /// How a job ended (`None`: it succeeded), why, and its steps.
@@ -1134,10 +1319,13 @@ fn execute(work: &JobWork, ctx: &RunCtx, log: Log<'_>) -> Result<Executed, Strin
     }
     let upstream = upstream.finalize();
 
-    let logs = ctx.dir.join("logs").join(&path);
+    let mut logs = ctx.dir.join("logs").join(&path);
+    if work.retried > 0 {
+        logs = logs.join(format!("attempt-{}", work.retried + 1));
+    }
     fs::create_dir_all(&logs).map_err(|e| format!("logs: {e}"))?;
     let spec = JobSpec {
-        name: container_name(ctx, job),
+        name: container_name(ctx, job, work.attempt),
         image: work.image.clone(),
         workspace: workspace.clone(),
         git_dir: ctx.opts.source.git_dir.clone(),
@@ -1200,28 +1388,50 @@ fn execute(work: &JobWork, ctx: &RunCtx, log: Log<'_>) -> Result<Executed, Strin
             )
         };
         let duration = start.elapsed();
-        if matches!(outcome, StepOutcome::Failure(_) | StepOutcome::Error(_)) && failed.is_none() {
+        let cause = match &outcome {
+            StepOutcome::Failure(code) => Some(Cause::Failure(Some(*code))),
+            StepOutcome::Error(_) => Some(Cause::Failure(None)),
+            StepOutcome::TimedOut => Some(Cause::TimedOut),
+            _ => None,
+        };
+        let allowed =
+            cause.is_some_and(|c| kiln_pipeline::failure::allowed(step.allow.as_ref(), c));
+        if let Some(cause) = cause.filter(|_| !allowed && failed.is_none()) {
             // A step whose `if:` or env couldn't be evaluated never ran.
             let code = if step.gate.is_err() {
                 ReasonCode::Expression
+            } else if cause == Cause::TimedOut {
+                ReasonCode::Timeout
             } else {
                 ReasonCode::Script
             };
             failed = Some((format!("step {index} ({})", step.name), code));
-            if let Some(f) = &work.fail_fast {
+            // Only a failure that ends the job: not one a retry or
+            // allow_failure takes care of.
+            if let Some(f) = &work.fail_fast
+                && work.final_failure(cause)
+            {
                 f.fail(job, ctx.reporter.as_ref());
             }
+        }
+        if allowed {
+            log(
+                Some(index),
+                "kiln: the step failed, which allow_failure allows: going on",
+            );
         }
         ctx.reporter.report(RunEvent::StepFinished {
             job: job.clone(),
             index,
             name: step.name.clone(),
             outcome: outcome.clone(),
+            allowed,
             duration,
         });
         reports.push(StepReport {
             name: step.name.clone(),
             outcome,
+            allowed,
             duration,
         });
     }
@@ -1246,13 +1456,15 @@ fn execute(work: &JobWork, ctx: &RunCtx, log: Log<'_>) -> Result<Executed, Strin
     if let Some((f, code)) = failed {
         let detail = reports
             .iter()
+            .filter(|s| !s.allowed)
             .find_map(|s| match &s.outcome {
-                StepOutcome::Failure(code) => Some(format!(" with exit code {code}")),
-                StepOutcome::Error(e) => Some(format!(": {e}")),
+                StepOutcome::Failure(code) => Some(format!(" failed with exit code {code}")),
+                StepOutcome::Error(e) => Some(format!(" failed: {e}")),
+                StepOutcome::TimedOut => Some(" ran out of time".into()),
                 _ => None,
             })
-            .unwrap_or_default();
-        return Ok((Some(code), format!("{f} failed{detail}"), reports));
+            .unwrap_or_else(|| " failed".into());
+        return Ok((Some(code), format!("{f}{detail}"), reports));
     }
 
     // Collect outputs for the jobs that need this one.
@@ -1434,17 +1646,22 @@ fn run_step(
         dir: step.dir.clone(),
         env: user_env,
         secret_env,
-        ..Default::default()
+        timeout: step.timeout,
+        grace: ctx.opts.stop_grace,
     };
-    let code = match env.run(&spec, &mut |line| {
+    let exit = match env.run(&spec, &mut |line| {
         if let Some(f) = file.as_mut() {
             let _ = writeln!(f, "{line}");
         }
         log(Some(index), line);
     }) {
-        Ok(exit) => exit.code,
+        Ok(exit) => exit,
         Err(e) => return StepOutcome::Error(e.to_string()),
     };
+    if exit.timed_out {
+        return StepOutcome::TimedOut;
+    }
+    let code = exit.code;
     if code != 0 {
         return if work.cancelled(ctx).is_some() {
             StepOutcome::Cancelled

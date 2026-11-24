@@ -62,6 +62,11 @@ impl Console {
         self.paint("2", "–")
     }
 
+    /// A failure that `allow_failure:` allows.
+    fn allowed(&self) -> String {
+        self.paint("33", "!")
+    }
+
     /// Prints the per-job summary after a run.
     pub(crate) fn summary(&self, report: &RunReport) {
         let _guard = self.out.lock().unwrap_or_else(|e| e.into_inner());
@@ -73,6 +78,7 @@ impl Console {
             let mark = match j.result {
                 JobResult::Success => self.ok(),
                 JobResult::Skipped => self.skip(),
+                _ if j.allowed => self.allowed(),
                 _ => self.bad(),
             };
             let cached = j
@@ -86,6 +92,12 @@ impl Console {
             }
             if cached > 0 {
                 notes.push(format!("{cached} cached"));
+            }
+            if j.attempts > 1 {
+                notes.push(format!("{} attempts", j.attempts));
+            }
+            if j.allowed {
+                notes.push("allowed to fail".into());
             }
             if !j.reason.is_empty() {
                 notes.push(j.reason.clone());
@@ -130,6 +142,29 @@ impl Reporter for Console {
                 job,
                 name,
                 outcome,
+                allowed: true,
+                duration,
+                ..
+            } => {
+                let what = match outcome {
+                    StepOutcome::Failure(code) => format!("exit {code}"),
+                    StepOutcome::TimedOut => "timed out".into(),
+                    StepOutcome::Error(e) => e,
+                    _ => "failed".into(),
+                };
+                self.line(
+                    &job,
+                    &self.allowed(),
+                    &format!(
+                        "{name} ({what}, allowed to fail, {})",
+                        fmt_duration(duration)
+                    ),
+                )
+            }
+            RunEvent::StepFinished {
+                job,
+                name,
+                outcome,
                 duration,
                 ..
             } => match outcome {
@@ -151,21 +186,29 @@ impl Reporter for Console {
                 StepOutcome::Cancelled => {
                     self.line(&job, &self.bad(), &format!("{name} (cancelled)"))
                 }
+                StepOutcome::TimedOut => self.line(
+                    &job,
+                    &self.bad(),
+                    &format!("{name} (timed out after {})", fmt_duration(duration)),
+                ),
             },
             RunEvent::JobFinished {
                 job,
                 result,
                 reason,
+                allowed,
                 duration,
             } => {
+                let allowed_note = if allowed { " (allowed to fail)" } else { "" };
                 let text = match (result, reason.is_empty()) {
                     (JobResult::Success, _) => format!("success ({})", fmt_duration(duration)),
-                    (r, true) => r.cel().to_string(),
-                    (r, false) => format!("{}: {reason}", r.cel()),
+                    (r, true) => format!("{}{allowed_note}", r.as_str()),
+                    (r, false) => format!("{}{allowed_note}: {reason}", r.as_str()),
                 };
                 let mark = match result {
                     JobResult::Success => self.ok(),
                     JobResult::Skipped => self.skip(),
+                    _ if allowed => self.allowed(),
                     _ => self.bad(),
                 };
                 self.line(&job, &mark, &text);

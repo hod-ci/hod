@@ -614,7 +614,7 @@ status_enum! {
         Cancelled = "cancelled",
         /// Didn't run: its `if:` was false or a job it needs didn't succeed.
         Skipped = "skipped",
-        /// Ran out of time. Reserved: job timeouts come later.
+        /// Ran out of time: the job's `timeout:`, or a step's.
         TimedOut = "timed_out",
     }
 }
@@ -675,6 +675,8 @@ status_enum! {
         /// A newer member of its concurrency group (or its run's) cancelled
         /// it.
         Superseded = "superseded",
+        /// The job, or one of its steps, ran out of time (`timeout:`).
+        Timeout = "timeout",
     }
 }
 
@@ -687,6 +689,7 @@ impl ReasonCode {
             Setup | Checkout | RunnerError | RunnerLost | NoRunner => JobResult::Error,
             Condition | Dependency => JobResult::Skipped,
             Cancelled | Superseded => JobResult::Cancelled,
+            Timeout => JobResult::TimedOut,
         }
     }
 }

@@ -5,6 +5,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -932,4 +933,136 @@ fn a_partly_skipped_matrix_doesnt_skip_its_dependents() {
     assert_eq!(result(&r, "t (b)"), JobResult::Skipped);
     assert_eq!(result(&r, "u"), JobResult::Success);
     assert_eq!(result(&r, "v"), JobResult::Skipped);
+}
+
+#[test]
+fn a_step_that_runs_out_of_time_times_the_job_out() {
+    let f = Fixture::new("step-timeout");
+    let (r, _) = f.run(
+        "version: 0\non: [push]\njobs:\n  a:\n    steps:\n      - run: sleep 30\n        timeout: 1s\n      - run: 'true'\n  b:\n    needs: [a]\n    steps: [{run: 'true'}]\n",
+        |o| o.stop_grace = Duration::from_millis(200),
+    );
+    let a = r.job("a").unwrap();
+    assert_eq!(a.result, JobResult::TimedOut, "{a:#?}");
+    assert_eq!(a.code, Some(ReasonCode::Timeout));
+    assert_eq!(a.reason, "step 1 (sleep 30) ran out of time");
+    assert_eq!(a.steps[0].outcome, StepOutcome::TimedOut);
+    assert!(matches!(a.steps[1].outcome, StepOutcome::Skipped(_)));
+    // timed_out reads as failure: b is skipped.
+    assert_eq!(result(&r, "b"), JobResult::Skipped);
+}
+
+#[test]
+fn a_job_that_runs_out_of_time_is_stopped() {
+    let f = Fixture::new("job-timeout");
+    let t = std::time::Instant::now();
+    let (r, events) = f.run(
+        "version: 0\non: [push]\njobs:\n  a:\n    timeout: 1s\n    steps:\n      - run: sleep 30\n      - run: 'true'\n",
+        |_| {},
+    );
+    assert!(t.elapsed() < Duration::from_secs(20), "{:?}", t.elapsed());
+    let a = r.job("a").unwrap();
+    assert_eq!(a.result, JobResult::TimedOut, "{a:#?}");
+    assert_eq!(a.code, Some(ReasonCode::Timeout));
+    assert_eq!(a.reason, "the job ran out of time (1s)");
+    assert!(
+        events
+            .logs("a")
+            .contains(&"kiln: the job ran out of time (1s): stopping it".to_string())
+    );
+}
+
+#[test]
+fn allowed_failures_let_the_job_and_the_run_go_on() {
+    let f = Fixture::new("allow-failure");
+    let (r, _) = f.run(
+        r#"
+version: 0
+on: [push]
+jobs:
+  steps:
+    steps:
+      - run: exit 3
+        allow_failure: {exit_codes: [3]}
+      - run: 'true'
+  job:
+    allow_failure: true
+    steps: [{run: exit 1}]
+  after:
+    needs: [job]
+    if: jobs.job.result == "success"
+    steps: [{run: 'true'}]
+  other-code:
+    allow_failure: {exit_codes: [3]}
+    steps: [{run: exit 4}]
+"#,
+        |_| {},
+    );
+    let s = r.job("steps").unwrap();
+    assert_eq!(s.result, JobResult::Success, "{s:#?}");
+    assert!(s.steps[0].allowed);
+    assert_eq!(s.steps[1].outcome, StepOutcome::Success);
+    let j = r.job("job").unwrap();
+    assert_eq!((j.result, j.allowed), (JobResult::Failure, true));
+    // An allowed failure reads as success to the jobs that need it.
+    assert_eq!(result(&r, "after"), JobResult::Success);
+    let o = r.job("other-code").unwrap();
+    assert_eq!((o.result, o.allowed), (JobResult::Failure, false));
+    assert!(!r.success(), "other-code fails the run");
+}
+
+#[test]
+fn retries_run_a_job_again_until_a_rule_runs_out() {
+    let f = Fixture::new("retry");
+    let count = f.dir.join("count");
+    let src = format!(
+        r#"
+version: 0
+on: [push]
+jobs:
+  flaky:
+    retry: [{{exit_codes: [7], max: 2}}]
+    env: {{COUNT: '{count}'}}
+    steps:
+      - run: 'echo x >> "$COUNT"; test $(wc -l < "$COUNT") -ge 3 || exit 7'
+  broken:
+    retry: [{{exit_codes: [7], max: 2}}, {{when: timeout}}]
+    steps: [{{run: exit 1}}]
+"#,
+        count = count.display()
+    );
+    let (r, events) = f.run(&src, |_| {});
+    let flaky = r.job("flaky").unwrap();
+    assert_eq!(flaky.result, JobResult::Success, "{flaky:#?}");
+    assert_eq!(flaky.attempts, 3);
+    assert_eq!(fs::read_to_string(&count).unwrap().lines().count(), 3);
+    assert!(
+        events
+            .logs("flaky")
+            .iter()
+            .any(|l| l.contains("retry rule 1 runs it again (attempt 2)")),
+        "{:?}",
+        events.logs("flaky")
+    );
+    // Its logs are kept per attempt.
+    let logs = r.dir.join("logs/flaky");
+    assert!(logs.join("01.log").is_file() && logs.join("attempt-3/01.log").is_file());
+    // No rule matches exit code 1.
+    let broken = r.job("broken").unwrap();
+    assert_eq!((broken.result, broken.attempts), (JobResult::Failure, 1));
+}
+
+#[test]
+fn fail_fast_waits_for_a_retry_to_fail() {
+    let f = Fixture::new("retry-fail-fast");
+    let mark = f.dir.join("failed-once");
+    let src = format!(
+        "version: 0\non: [push]\njobs:\n  t:\n    matrix: {{x: [a, b]}}\n    fail_fast: true\n    retry: 1\n    env: {{X: '${{{{ matrix.x }}}}', MARK: '{}'}}\n    steps: [{{run: 'if [ \"$X\" = a ] && [ ! -f \"$MARK\" ]; then touch \"$MARK\"; exit 1; fi; sleep 1'}}]\n",
+        mark.display()
+    );
+    let (r, _) = f.run(&src, |o| o.parallelism = 4);
+    // a's first attempt failed and was retried, so it didn't cancel b.
+    let a = r.job("t (a)").unwrap();
+    assert_eq!((a.result, a.attempts), (JobResult::Success, 2), "{a:#?}");
+    assert_eq!(result(&r, "t (b)"), JobResult::Success);
 }

@@ -339,6 +339,9 @@ impl Reporter for Events {
                     StepOutcome::Error(e) => (O::STEP_OUTCOME_FAILURE, 0, e),
                     StepOutcome::Skipped(r) => (O::STEP_OUTCOME_SKIPPED, 0, r),
                     StepOutcome::Cancelled => (O::STEP_OUTCOME_CANCELLED, 0, String::new()),
+                    StepOutcome::TimedOut => {
+                        (O::STEP_OUTCOME_FAILURE, 0, "it ran out of time".to_string())
+                    }
                 };
                 self.emit(|_| {
                     ir::StepFinished {

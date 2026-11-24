@@ -633,7 +633,8 @@ impl JobEnv for Container {
         let (docker, name) = (self.docker.clone(), self.name.clone());
         let signal = move |_pid: u32, kill: bool| {
             let sig = if kill { "KILL" } else { "TERM" };
-            let script = format!("kill -{sig} -- -$(cat {STEP_PID}) 2>/dev/null");
+            // No `--`: busybox kill rejects it, and takes a negative ID as is.
+            let script = format!("kill -{sig} -$(cat {STEP_PID}) 2>/dev/null");
             let _ = docker.output(&["exec", "--user", "0", &name, "sh", "-c", &script]);
         };
         let stop = Stop {

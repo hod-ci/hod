@@ -449,3 +449,43 @@ jobs:
         "the sleeping step was interrupted"
     );
 }
+
+#[test]
+fn timeouts_stop_steps_and_jobs_in_containers() {
+    // The step times out but is allowed to fail, so the next step runs in
+    // the same container; its background child is stopped with it.
+    let pipeline = format!(
+        r#"
+version: 0
+on: [push]
+jobs:
+  step:
+    image: {IMAGE}
+    steps:
+      - run: 'sleep 60 & sleep 60'
+        timeout: 1s
+        allow_failure: true
+      - run: '! pgrep -f "sleep [6]0"'
+  job:
+    image: {IMAGE}
+    timeout: 2s
+    steps:
+      - run: sleep 60
+"#
+    );
+    let start = std::time::Instant::now();
+    let Some((r, _)) = run_in_docker("timeouts", &pipeline, false) else {
+        return;
+    };
+    let step = r.job("step").unwrap();
+    assert_eq!(step.result, JobResult::Success, "{step:#?}");
+    assert_eq!(step.steps[0].outcome, StepOutcome::TimedOut);
+    assert!(step.steps[0].allowed);
+    let job = r.job("job").unwrap();
+    assert_eq!(job.result, JobResult::TimedOut, "{job:#?}");
+    assert_eq!(job.reason, "the job ran out of time (2s)");
+    assert!(
+        start.elapsed() < std::time::Duration::from_secs(40),
+        "the sleeping steps were stopped"
+    );
+}
