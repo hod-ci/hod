@@ -331,12 +331,12 @@ async fn renewing_starts_the_job_and_stale_leases_are_fenced() {
     let mut tx = store.begin(org).await.unwrap();
     tx.lock_run(run).await.unwrap();
     assert!(
-        !tx.finish_leased_job(job, r, lease + 1, &Ending::success())
+        !tx.finish_leased_job(job, r, lease + 1, &Ending::success(), false)
             .await
             .unwrap()
     );
     assert!(
-        tx.finish_leased_job(job, r, lease, &Ending::success())
+        tx.finish_leased_job(job, r, lease, &Ending::success(), false)
             .await
             .unwrap()
     );
@@ -646,6 +646,7 @@ async fn expired_leases_are_found_and_steps_recorded() {
         idx,
         name,
         outcome,
+        allowed: false,
         exit_code,
         reason,
         duration_ms: 42,

@@ -129,6 +129,16 @@ fn run_job(
     }
     opts.docker = Arc::new(docker);
     opts.cancel = cancel;
+    // The server's timeouts: its default for jobs without `timeout:`, its
+    // cap, and the grace a stopped step gets.
+    if a.job_timeout_ms > 0 {
+        opts.job_timeout = std::time::Duration::from_millis(a.job_timeout_ms);
+    }
+    opts.max_job_timeout =
+        (a.max_job_timeout_ms > 0).then(|| std::time::Duration::from_millis(a.max_job_timeout_ms));
+    if a.cancel_grace_ms > 0 {
+        opts.stop_grace = std::time::Duration::from_millis(a.cancel_grace_ms.into());
+    }
     // The server says which cache scopes the job may use; none (a tag run)
     // means every step runs and nothing is stored.
     opts.use_cache = a.cache.is_set();
@@ -328,6 +338,7 @@ impl Reporter for Events {
             RunEvent::StepFinished {
                 index,
                 outcome,
+                allowed,
                 duration,
                 ..
             } => {
@@ -339,9 +350,7 @@ impl Reporter for Events {
                     StepOutcome::Error(e) => (O::STEP_OUTCOME_FAILURE, 0, e),
                     StepOutcome::Skipped(r) => (O::STEP_OUTCOME_SKIPPED, 0, r),
                     StepOutcome::Cancelled => (O::STEP_OUTCOME_CANCELLED, 0, String::new()),
-                    StepOutcome::TimedOut => {
-                        (O::STEP_OUTCOME_FAILURE, 0, "it ran out of time".to_string())
-                    }
+                    StepOutcome::TimedOut => (O::STEP_OUTCOME_TIMED_OUT, 0, String::new()),
                 };
                 self.emit(|_| {
                     ir::StepFinished {
@@ -350,6 +359,7 @@ impl Reporter for Events {
                         exit_code,
                         duration_ms: duration.as_millis() as u64,
                         reason,
+                        allowed,
                         ..Default::default()
                     }
                     .into()

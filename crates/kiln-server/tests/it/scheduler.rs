@@ -843,3 +843,105 @@ async fn a_group_that_doesnt_evaluate_fails_the_run() {
     assert_eq!(code.as_deref(), Some("expression"));
     assert!(why.starts_with("concurrency: group:"), "{why}");
 }
+
+// ---- Failure handling -----------------------------------------------
+
+const FAILURES: &str = r#"version: 0
+on: [push]
+jobs:
+  flaky:
+    retry: [{when: failure, max: 2}]
+    steps: [{run: x}]
+  after:
+    needs: [flaky]
+    steps: [{run: x}]
+  lint:
+    allow_failure: true
+    steps: [{run: x}]
+  needs-lint:
+    needs: [lint]
+    if: jobs.lint.result == "success"
+    steps: [{run: x}]
+"#;
+
+#[tokio::test]
+async fn retries_requeue_a_job_until_its_rule_runs_out() {
+    let Some(store) = kiln_store::testing::database().await else {
+        return;
+    };
+    let org = store.ensure_org("acme").await.unwrap();
+    let r = runner(&store, org).await;
+    let run = plan_in(&store, org, "web", FAILURES, push("main")).await;
+    for _ in 0..2 {
+        finish(&store, org, run, r, "flaky", Some(ReasonCode::Script)).await;
+        assert_eq!(
+            state(&store, org, run).await.1["flaky"],
+            "queued",
+            "retried"
+        );
+    }
+    finish(&store, org, run, r, "flaky", Some(ReasonCode::Script)).await;
+    let (_, jobs) = state(&store, org, run).await;
+    assert_eq!(jobs["flaky"], "failure", "the rule's 2 retries are used up");
+    assert_eq!(jobs["after"], "skipped");
+    let id = job_id(&store, org, run, "flaky").await;
+    let attempts = store.job_attempts(org, id).await.unwrap();
+    assert_eq!(attempts.len(), 3);
+}
+
+#[tokio::test]
+async fn an_allowed_failure_reads_as_success() {
+    let Some(store) = kiln_store::testing::database().await else {
+        return;
+    };
+    let org = store.ensure_org("acme").await.unwrap();
+    let r = runner(&store, org).await;
+    let run = plan_in(&store, org, "web", FAILURES, push("main")).await;
+    finish(&store, org, run, r, "lint", Some(ReasonCode::Script)).await;
+    let (_, rows) = store.get_run(org, run).await.unwrap().unwrap();
+    let lint = rows.iter().find(|j| j.name == "lint").unwrap();
+    assert_eq!(lint.result.map(|r| r.as_str()), Some("failure"));
+    assert!(lint.allowed);
+    // needs-lint reads jobs.lint.result as "success".
+    assert_eq!(state(&store, org, run).await.1["needs-lint"], "queued");
+    finish(&store, org, run, r, "needs-lint", None).await;
+    finish(&store, org, run, r, "flaky", None).await;
+    finish(&store, org, run, r, "after", None).await;
+    assert_eq!(state(&store, org, run).await.0, "success");
+}
+
+#[tokio::test]
+async fn a_job_its_runner_lets_run_too_long_is_stopped() {
+    let Some(store) = kiln_store::testing::database().await else {
+        return;
+    };
+    let org = store.ensure_org("acme").await.unwrap();
+    let r = runner(&store, org).await;
+    let src = "version: 0\non: [push]\njobs:\n  a:\n    timeout: 1s\n    steps: [{run: x}]\n  b:\n    steps: [{run: x}]\n";
+    let run = plan_in(&store, org, "web", src, push("main")).await;
+    let lease = start(&store, org, run, r, "a").await;
+    start(&store, org, run, r, "b").await;
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    let long = Duration::from_secs(3600);
+    let overdue = store
+        .overdue_jobs(long, None, Duration::ZERO, 10)
+        .await
+        .unwrap();
+    let a = job_id(&store, org, run, "a").await;
+    assert_eq!(overdue.len(), 1, "b has the default limit: {overdue:?}");
+    assert_eq!((overdue[0].job, overdue[0].timeout_ms), (a, 1000));
+    scheduler::time_out(&store, org, run, a, "the job ran out of time (1s)")
+        .await
+        .unwrap();
+    assert_eq!(state(&store, org, run).await.1["a"], "canceling");
+    let end = Ending::new(ReasonCode::Cancelled, "the job was cancelled");
+    scheduler::complete_job(&store, org, run, a, r, lease, &end, &[])
+        .await
+        .unwrap();
+    let (code, why) = reason(&store, org, run, "a").await;
+    assert_eq!(state(&store, org, run).await.1["a"], "timed_out");
+    assert_eq!(
+        (code.as_deref(), why.as_str()),
+        (Some("timeout"), "the job ran out of time (1s)")
+    );
+}

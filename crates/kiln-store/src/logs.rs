@@ -52,8 +52,11 @@ pub enum Event<'a> {
         idx: i32,
         /// Its display name.
         name: &'a str,
-        /// `success`, `failure`, `skipped`, `cached` or `cancelled`.
+        /// `success`, `failure`, `skipped`, `cached`, `cancelled` or
+        /// `timed_out`.
         outcome: &'a str,
+        /// Its failure is allowed (`allow_failure:`).
+        allowed: bool,
         /// The script's exit code, if it ran.
         exit_code: Option<i32>,
         /// Why it was skipped or failed.
@@ -198,23 +201,26 @@ impl Store {
                     idx,
                     name,
                     outcome,
+                    allowed,
                     exit_code,
                     reason,
                     duration_ms,
                 } => {
                     sqlx::query!(
                         r#"INSERT INTO steps (org_id, job_id, attempt, idx, name, outcome,
-                                              exit_code, reason, duration_ms)
-                           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                                              allowed, exit_code, reason, duration_ms)
+                           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
                            ON CONFLICT (org_id, job_id, attempt, idx) DO UPDATE
-                             SET outcome = EXCLUDED.outcome, exit_code = EXCLUDED.exit_code,
-                                 reason = EXCLUDED.reason, duration_ms = EXCLUDED.duration_ms"#,
+                             SET outcome = EXCLUDED.outcome, allowed = EXCLUDED.allowed,
+                                 exit_code = EXCLUDED.exit_code, reason = EXCLUDED.reason,
+                                 duration_ms = EXCLUDED.duration_ms"#,
                         org.0,
                         job,
                         attempt,
                         idx,
                         name,
                         outcome,
+                        *allowed,
                         *exit_code,
                         reason,
                         duration_ms

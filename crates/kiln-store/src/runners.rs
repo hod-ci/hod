@@ -284,6 +284,32 @@ pub struct AssignmentData {
     pub needs: Vec<Need>,
 }
 
+/// What deciding whether to retry a job needs ([`RunTx::retry_facts`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RetryFacts {
+    /// The job's name.
+    pub name: String,
+    /// Its status.
+    pub status: JobStatus,
+    /// The exit code of the step that failed its current attempt.
+    pub exit_code: Option<i32>,
+    /// Attempts each `retry:` rule added in this run attempt, by rule.
+    pub used: Vec<u32>,
+}
+
+/// A running job past its time limit ([`Store::overdue_jobs`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OverdueJob {
+    /// Its org.
+    pub org: OrgId,
+    /// Its run.
+    pub run: Uuid,
+    /// The job.
+    pub job: Uuid,
+    /// The limit it ran past, in milliseconds.
+    pub timeout_ms: i64,
+}
+
 /// A job's state as `CompleteJob` and `PushJobEvents` check it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JobLease {
@@ -965,6 +991,66 @@ impl Store {
         .transpose()
     }
 
+    /// How the attempt that held lease `lease_seq` of `job` ended, if it
+    /// has: a `CompleteJob` sent again after the job was retried finds it.
+    pub async fn attempt_result(
+        &self,
+        org: OrgId,
+        job: Uuid,
+        lease_seq: i64,
+    ) -> Result<Option<JobResult>> {
+        let r = sqlx::query_scalar!(
+            r#"SELECT result FROM job_attempts
+               WHERE org_id = $1 AND job_id = $2 AND lease_seq = $3 AND finished_at IS NOT NULL"#,
+            org.0,
+            job,
+            lease_seq
+        )
+        .fetch_optional(&self.pool)
+        .await?
+        .flatten();
+        parse_opt(r.as_deref())
+    }
+
+    /// Up to `limit` running jobs, in every org, that have run past their
+    /// time limit by more than `slack`: their own `timeout:`, else
+    /// `default`, at most `max`. Their runners should have stopped them.
+    pub async fn overdue_jobs(
+        &self,
+        default: Duration,
+        max: Option<Duration>,
+        slack: Duration,
+        limit: i64,
+    ) -> Result<Vec<OverdueJob>> {
+        let ms = |d: Duration| i64::try_from(d.as_millis()).unwrap_or(i64::MAX);
+        let rows = sqlx::query!(
+            r#"SELECT org_id, run_id, id,
+                      least(CASE timeout_ms WHEN 0 THEN $1 ELSE timeout_ms END, $2)
+                          AS "timeout_ms!"
+               FROM jobs
+               WHERE status = 'running' AND started_at IS NOT NULL
+                 AND started_at + make_interval(secs =>
+                       (least(CASE timeout_ms WHEN 0 THEN $1 ELSE timeout_ms END, $2) + $3)
+                       / 1000.0) < now()
+               LIMIT $4"#,
+            ms(default),
+            max.map_or(i64::MAX, ms),
+            ms(slack),
+            limit
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|r| OverdueJob {
+                org: OrgId(r.org_id),
+                run: r.run_id,
+                job: r.id,
+                timeout_ms: r.timeout_ms,
+            })
+            .collect())
+    }
+
     /// Up to `limit` jobs whose leases have expired, in every org. Nothing is
     /// locked: [`RunTx::release_job`] rechecks the lease.
     pub async fn expired_leases(&self, limit: i64) -> Result<Vec<LeasedJob>> {
@@ -1255,29 +1341,35 @@ impl RunTx {
         runner: Uuid,
         lease_seq: i64,
         end: &Ending,
+        allowed: bool,
     ) -> Result<bool> {
         // A job cancelled while with its runner ends with the cancel's code
-        // and reason (`superseded`, `fail_fast: …`), not the runner's
-        // generic one.
+        // and reason (`superseded`, `fail_fast: …`, or `timeout` from the
+        // lease watcher), not the runner's generic one.
         let row = sqlx::query!(
-            r#"UPDATE jobs SET status = 'ended', result = $5,
+            r#"UPDATE jobs SET status = 'ended',
+                   result = CASE WHEN status = 'canceling' AND $5 = 'cancelled'
+                                  AND cancel_code = 'timeout'
+                                 THEN 'timed_out' ELSE $5 END,
                    reason_code = CASE WHEN status = 'canceling' AND $5 = 'cancelled'
                                        AND cancel_code IS NOT NULL
                                       THEN cancel_code ELSE $6 END,
                    reason = CASE WHEN status = 'canceling' AND $5 = 'cancelled'
                                   AND cancel_code IS NOT NULL
                                  THEN cancel_reason ELSE $7 END,
+                   allowed_failure = $8,
                    finished_at = now(), lease_expires_at = NULL, version = version + 1
                WHERE org_id = $1 AND id = $2 AND runner_id = $3 AND lease_seq = $4
                  AND status IN ('assigned', 'running', 'canceling')
-               RETURNING attempt, reason_code, reason"#,
+               RETURNING attempt, result AS "result!", reason_code, reason"#,
             self.org.0,
             job,
             runner,
             lease_seq,
             end.result.as_str(),
             end.code.map(ReasonCode::as_str),
-            end.reason
+            end.reason,
+            allowed
         )
         .fetch_optional(&mut *self.tx)
         .await?;
@@ -1285,26 +1377,112 @@ impl RunTx {
             return Ok(false);
         };
         let end = Ending {
-            result: end.result,
+            result: parse(&row.result)?,
             code: parse_opt(row.reason_code.as_deref())?,
             reason: row.reason,
         };
-        self.close_attempt(job, row.attempt, &end).await?;
+        self.close_attempt(job, row.attempt, &end, None).await?;
         Ok(true)
     }
 
-    /// Ends an attempt. An attempt row is never changed after this.
-    async fn close_attempt(&mut self, job: Uuid, attempt: i32, end: &Ending) -> Result<()> {
+    /// What deciding a retry of `job`'s current attempt needs: its name, its
+    /// status, the exit code of the step that failed the attempt (if one
+    /// did, and wasn't allowed to), and how many attempts each `retry:`
+    /// rule has added in this run attempt. Lock its run first.
+    pub async fn retry_facts(&mut self, job: Uuid) -> Result<Option<RetryFacts>> {
+        let row = sqlx::query!(
+            r#"SELECT j.name, j.status,
+                      (SELECT s.exit_code FROM steps s
+                       WHERE s.org_id = j.org_id AND s.job_id = j.id AND s.attempt = j.attempt
+                         AND s.outcome = 'failure' AND NOT s.allowed
+                       ORDER BY s.idx LIMIT 1) AS exit_code,
+                      coalesce((SELECT array_agg(a.retry_rule ORDER BY a.attempt)
+                                FROM job_attempts a
+                                WHERE a.org_id = j.org_id AND a.job_id = j.id
+                                  AND a.run_attempt = j.run_attempt
+                                  AND a.retry_rule IS NOT NULL), '{}') AS "rules!: Vec<i16>"
+               FROM jobs j WHERE j.org_id = $1 AND j.id = $2"#,
+            self.org.0,
+            job
+        )
+        .fetch_optional(&mut *self.tx)
+        .await?;
+        row.map(|r| {
+            let mut used = Vec::new();
+            for rule in r.rules {
+                let i = usize::try_from(rule).unwrap_or(0);
+                used.resize(used.len().max(i + 1), 0u32);
+                used[i] += 1;
+            }
+            Ok(RetryFacts {
+                name: r.name,
+                status: parse(&r.status)?,
+                exit_code: r.exit_code,
+                used,
+            })
+        })
+        .transpose()
+    }
+
+    /// Ends the attempt of a leased job as `end` says and queues the job
+    /// again: `retry:` rule `rule` matched. Fenced like
+    /// [`RunTx::finish_leased_job`]; never for a job being cancelled.
+    /// Returns `false` when the lease is stale. Lock its run first.
+    pub async fn retry_leased_job(
+        &mut self,
+        job: Uuid,
+        runner: Uuid,
+        lease_seq: i64,
+        end: &Ending,
+        rule: usize,
+    ) -> Result<bool> {
+        let attempt = sqlx::query_scalar!(
+            r#"UPDATE jobs SET status = 'queued', queued_at = now(), started_at = NULL,
+                   lease_expires_at = NULL, version = version + 1
+               WHERE org_id = $1 AND id = $2 AND runner_id = $3 AND lease_seq = $4
+                 AND status IN ('assigned', 'running')
+               RETURNING attempt"#,
+            self.org.0,
+            job,
+            runner,
+            lease_seq
+        )
+        .fetch_optional(&mut *self.tx)
+        .await?;
+        let Some(attempt) = attempt else {
+            return Ok(false);
+        };
+        let rule = i16::try_from(rule).unwrap_or(i16::MAX);
+        self.close_attempt(job, attempt, end, Some(rule)).await?;
+        Ok(true)
+    }
+
+    /// Ends an attempt, with the exit code of the step that failed it and
+    /// the `retry:` rule that runs the job again, if any. An attempt row is
+    /// never changed after this.
+    async fn close_attempt(
+        &mut self,
+        job: Uuid,
+        attempt: i32,
+        end: &Ending,
+        retry_rule: Option<i16>,
+    ) -> Result<()> {
         sqlx::query!(
-            r#"UPDATE job_attempts SET finished_at = now(), result = $4, reason_code = $5,
-                   reason = $6
+            r#"UPDATE job_attempts a SET finished_at = now(), result = $4, reason_code = $5,
+                   reason = $6, retry_rule = $7,
+                   exit_code = (SELECT s.exit_code FROM steps s
+                                WHERE s.org_id = a.org_id AND s.job_id = a.job_id
+                                  AND s.attempt = a.attempt AND s.outcome = 'failure'
+                                  AND NOT s.allowed
+                                ORDER BY s.idx LIMIT 1)
                WHERE org_id = $1 AND job_id = $2 AND attempt = $3 AND finished_at IS NULL"#,
             self.org.0,
             job,
             attempt,
             end.result.as_str(),
             end.code.map(ReasonCode::as_str),
-            end.reason
+            end.reason,
+            retry_rule
         )
         .execute(&mut *self.tx)
         .await?;
@@ -1378,7 +1556,8 @@ impl RunTx {
         } else {
             (lost, None)
         };
-        self.close_attempt(job, row.attempt, &attempt_end).await?;
+        self.close_attempt(job, row.attempt, &attempt_end, None)
+            .await?;
         match job_end {
             Some(end) => {
                 sqlx::query!(

@@ -43,6 +43,11 @@ pub struct Config {
     pub cache_scope_limit: u64,
     /// Days a cache entry is kept after its last use: 7 by default.
     pub cache_keep_days: u64,
+    /// How long a job without a `timeout:` may run: 6 h by default.
+    pub job_timeout: std::time::Duration,
+    /// How long any job may run, whatever its `timeout:`; no cap by
+    /// default.
+    pub max_job_timeout: Option<std::time::Duration>,
     /// The certificate and key to serve https with; plain http without.
     pub tls: Option<crate::tls::TlsFiles>,
 }
@@ -96,6 +101,8 @@ struct File {
     github: Option<GitHubFile>,
     cache_scope_limit: Option<String>,
     cache_keep_days: Option<u64>,
+    job_timeout: Option<String>,
+    max_job_timeout: Option<String>,
     tls_cert: Option<std::path::PathBuf>,
     tls_key: Option<std::path::PathBuf>,
 }
@@ -109,7 +116,8 @@ impl Config {
     /// `KILN_GITHUB_CLIENT_ID`, `KILN_GITHUB_PRIVATE_KEY_FILE` (or
     /// `KILN_GITHUB_PRIVATE_KEY`), `KILN_GITHUB_WEBHOOK_SECRET`, `KILN_GITHUB_URL`,
     /// `KILN_CACHE_SCOPE_LIMIT` (bytes, or with a `K`, `M`, `G` or `T`
-    /// suffix, in powers of 1024), `KILN_CACHE_KEEP_DAYS`, and
+    /// suffix, in powers of 1024), `KILN_CACHE_KEEP_DAYS`, `KILN_JOB_TIMEOUT`
+    /// and `KILN_MAX_JOB_TIMEOUT` (durations such as `6h` or `1d12h`), and
     /// `KILN_TLS_CERT` and `KILN_TLS_KEY` (PEM files, both or neither).
     pub fn load(
         file: Option<&Path>,
@@ -248,6 +256,25 @@ impl Config {
         if cache_keep_days == 0 {
             return Err("KILN_CACHE_KEEP_DAYS must be at least 1".into());
         }
+        let duration = |name: &str, v: String| {
+            kiln_pipeline::parse_duration(&v)
+                .filter(|ms| *ms >= 1000)
+                .map(std::time::Duration::from_millis)
+                .ok_or_else(|| {
+                    format!("{name}={v}: want a duration of at least 1s, such as 6h or 1d12h")
+                })
+        };
+        let job_timeout = match env("KILN_JOB_TIMEOUT").or(f.job_timeout) {
+            Some(v) => duration("KILN_JOB_TIMEOUT", v)?,
+            None => std::time::Duration::from_secs(6 * 3600),
+        };
+        let max_job_timeout = env("KILN_MAX_JOB_TIMEOUT")
+            .or(f.max_job_timeout)
+            .map(|v| duration("KILN_MAX_JOB_TIMEOUT", v))
+            .transpose()?;
+        if max_job_timeout.is_some_and(|m| m < job_timeout) {
+            return Err("KILN_MAX_JOB_TIMEOUT is shorter than KILN_JOB_TIMEOUT".into());
+        }
         Ok(Config {
             listen,
             public_url,
@@ -261,6 +288,8 @@ impl Config {
             github,
             cache_scope_limit,
             cache_keep_days,
+            job_timeout,
+            max_job_timeout,
             tls,
         })
     }
@@ -396,6 +425,30 @@ mod tests {
             assert!(with(&[("KILN_CACHE_SCOPE_LIMIT", bad)]).is_err(), "{bad:?}");
         }
         assert!(with(&[("KILN_CACHE_KEEP_DAYS", "0")]).is_err());
+    }
+
+    #[test]
+    fn job_timeouts_have_defaults_and_take_durations() {
+        let base = [("DATABASE_URL", "x"), ("KILN_ADMIN_TOKEN", TOKEN)];
+        let c = Config::load(None, env(&base)).unwrap();
+        assert_eq!(c.job_timeout, std::time::Duration::from_secs(6 * 3600));
+        assert_eq!(c.max_job_timeout, None);
+        let with = |extra: &[(&'static str, &'static str)]| {
+            let mut vars = base.to_vec();
+            vars.extend_from_slice(extra);
+            Config::load(None, env(&vars))
+        };
+        let c = with(&[("KILN_JOB_TIMEOUT", "1h"), ("KILN_MAX_JOB_TIMEOUT", "2d")]).unwrap();
+        assert_eq!(c.job_timeout, std::time::Duration::from_secs(3600));
+        assert_eq!(
+            c.max_job_timeout,
+            Some(std::time::Duration::from_secs(2 * 86400))
+        );
+        assert!(with(&[("KILN_JOB_TIMEOUT", "60")]).is_err());
+        assert!(
+            with(&[("KILN_MAX_JOB_TIMEOUT", "1h")]).is_err(),
+            "shorter than 6h"
+        );
     }
 
     #[test]

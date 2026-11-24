@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE job_attempts a SET finished_at = now(), result = $4, reason_code = $5,\n                   reason = $6, retry_rule = $7,\n                   exit_code = (SELECT s.exit_code FROM steps s\n                                WHERE s.org_id = a.org_id AND s.job_id = a.job_id\n                                  AND s.attempt = a.attempt AND s.outcome = 'failure'\n                                  AND NOT s.allowed\n                                ORDER BY s.idx LIMIT 1)\n               WHERE org_id = $1 AND job_id = $2 AND attempt = $3 AND finished_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int4",
+        "Text",
+        "Text",
+        "Text",
+        "Int2"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "935da80eefef3905d34287125d9691adb868eaeadd9abd5095337d995012839c"
+}

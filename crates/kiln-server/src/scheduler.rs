@@ -10,7 +10,7 @@ use std::time::Duration;
 use buffa::Message;
 use kiln_api::{JobResult, JobStatus, ReasonCode, RunResult, RunStatus};
 use kiln_pipeline::{Decision, Pipeline, Skip, decide_job, ir};
-use kiln_store::runners::{Lease, Output, Released};
+use kiln_store::runners::{Lease, Output, Released, RetryFacts};
 use kiln_store::{Ending, Job, LockedRun, NewRun, OrgId, RunTx, Store};
 use uuid::Uuid;
 
@@ -311,7 +311,28 @@ pub async fn complete_job(
 ) -> Result<Completed, Error> {
     let mut tx = store.begin(org).await?;
     let locked = tx.lock_run(run).await?.ok_or(Error::NotFound)?;
-    if tx.finish_leased_job(job, runner, lease_seq, end).await? {
+    // `retry:` runs a job that didn't succeed again, before `allow_failure:`
+    // lets it go (pipeline-format.md, section 13).
+    let (retry, allowed) = match tx.retry_facts(job).await? {
+        Some(f) if !locked.cancelled && f.status != JobStatus::Canceling => {
+            after_failure(&locked.pipeline_ir, &f, end.result)
+        }
+        _ => (None, false),
+    };
+    if let Some(rule) = retry {
+        if tx
+            .retry_leased_job(job, runner, lease_seq, end, rule)
+            .await?
+        {
+            tx.notify_queued().await?;
+            advance(&mut tx, run, &locked).await?;
+            tx.commit().await?;
+            return Ok(Completed::Done);
+        }
+    } else if tx
+        .finish_leased_job(job, runner, lease_seq, end, allowed)
+        .await?
+    {
         tx.put_outputs(job, outputs).await?;
         advance(&mut tx, run, &locked).await?;
         tx.commit().await?;
@@ -319,15 +340,70 @@ pub async fn complete_job(
     }
     drop(tx);
     let now = store.job_lease(org, job).await?.ok_or(Error::NotFound)?;
-    if now.status == JobStatus::Ended
-        && now.result == Some(end.result)
-        && now.lease_seq == lease_seq
-        && now.runner == Some(runner)
-    {
-        Ok(Completed::Again)
+    let again = if now.status == JobStatus::Ended {
+        now.result == Some(end.result) && now.lease_seq == lease_seq && now.runner == Some(runner)
     } else {
-        Ok(Completed::Stale)
+        // Retried: the attempt with this lease ended so.
+        store.attempt_result(org, job, lease_seq).await? == Some(end.result)
+    };
+    Ok(if again {
+        Completed::Again
+    } else {
+        Completed::Stale
+    })
+}
+
+/// What happens to a job whose attempt ended with `result`: the `retry:`
+/// rule that runs it again, if one matches with attempts left, else
+/// whether its `allow_failure:` allows the failure.
+fn after_failure(
+    pipeline_ir: &[u8],
+    facts: &RetryFacts,
+    result: JobResult,
+) -> (Option<usize>, bool) {
+    use kiln_pipeline::failure::{self, Cause};
+    let cause = match result {
+        JobResult::Failure => Cause::Failure(facts.exit_code),
+        JobResult::TimedOut => Cause::TimedOut,
+        JobResult::Error => Cause::Error,
+        _ => return (None, false),
+    };
+    let Ok(ir) = ir::Pipeline::decode_from_slice(pipeline_ir) else {
+        return (None, false);
+    };
+    let Some(def) = ir.jobs.iter().find(|j| j.name == facts.name) else {
+        return (None, false);
+    };
+    match failure::retry_rule(&def.retry, cause, &facts.used) {
+        Some(rule) => (Some(rule), false),
+        None => (None, failure::allowed(def.allow_failure.as_option(), cause)),
     }
+}
+
+/// Stops a running job its runner let run past its time limit (the lease
+/// watcher's backstop): it becomes `canceling`, and ends `timed_out` once
+/// its runner has stopped it or lost it.
+pub async fn time_out(
+    store: &Store,
+    org: OrgId,
+    run: Uuid,
+    job: Uuid,
+    why: &str,
+) -> Result<(), Error> {
+    let mut tx = store.begin(org).await?;
+    let locked = tx.lock_run(run).await?.ok_or(Error::NotFound)?;
+    let running = tx
+        .jobs(run)
+        .await?
+        .iter()
+        .any(|j| j.id == job && j.status == JobStatus::Running);
+    if running {
+        tx.set_canceling(job, &Ending::new(ReasonCode::Timeout, why))
+            .await?;
+        advance(&mut tx, run, &locked).await?;
+    }
+    tx.commit().await?;
+    Ok(())
 }
 
 /// Takes a job from its runner if lease `lease_seq` is still current: it is
@@ -478,6 +554,7 @@ fn fail_fast_changes(jobs: &[Job], attempt: i32) -> Vec<Change> {
         let instances: Vec<&Job> = jobs.iter().filter(|j| j.matrix_of == group).collect();
         let Some(failed) = instances.iter().find(|j| {
             j.run_attempt == attempt
+                && !j.allowed
                 && j.status == JobStatus::Ended
                 && matches!(
                     j.result,
@@ -610,7 +687,13 @@ fn decide_pending(pipeline_ir: &[u8], event: &[u8], jobs: &[Job]) -> Vec<Change>
     let mut results: HashMap<&str, Option<&'static str>> = jobs
         .iter()
         .filter(|j| j.status != JobStatus::Pending)
-        .map(|j| (j.name.as_str(), job_result(j.status, j.result)))
+        .map(|j| {
+            let r = job_result(j.status, j.result);
+            (
+                j.name.as_str(),
+                r.map(|r| if j.allowed { "success" } else { r }),
+            )
+        })
         .collect();
     let mut changes = Vec::new();
     loop {
@@ -699,7 +782,7 @@ pub fn derive_status(
     }
     let result = if jobs
         .iter()
-        .all(|j| matches!(j.result, Some(JobResult::Success | JobResult::Skipped)))
+        .all(|j| j.allowed || matches!(j.result, Some(JobResult::Success | JobResult::Skipped)))
     {
         RunResult::Success
     } else if cancelled {
@@ -733,6 +816,7 @@ mod tests {
             group: None,
             group_joined: false,
             group_admitted: false,
+            allowed: false,
             status: status.parse().unwrap(),
             result,
             reason_code: None,

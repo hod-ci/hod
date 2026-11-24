@@ -318,6 +318,7 @@ pub fn new_jobs(ir: &ir::Pipeline) -> Vec<NewJob> {
                 max_parallel: m.map_or(0, |m| m.max_parallel as i32),
                 group: None,
                 error: None,
+                timeout_ms: i64::try_from(j.timeout_ms).unwrap_or(i64::MAX),
             }
         })
         .collect()

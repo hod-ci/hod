@@ -50,6 +50,11 @@ pub struct RunnerSettings {
     pub queue_timeout: Duration,
     /// How long a runner's access token is valid (ADR-0013).
     pub access_token_ttl: Duration,
+    /// How long a job without a `timeout:` may run.
+    pub job_timeout: Duration,
+    /// How long any job may run, whatever its `timeout:`; `None` for no
+    /// cap.
+    pub max_job_timeout: Option<Duration>,
 }
 
 impl Default for RunnerSettings {
@@ -65,6 +70,9 @@ impl Default for RunnerSettings {
             runner_gone: Duration::from_secs(10 * 60),
             queue_timeout: Duration::from_secs(24 * 3600),
             access_token_ttl: Duration::from_secs(3600),
+            // GitHub's default, and kiln run's.
+            job_timeout: Duration::from_secs(6 * 3600),
+            max_job_timeout: None,
         }
     }
 }
@@ -153,7 +161,12 @@ fn reported_ending(result: &str, code: &str, reason: &str) -> Result<Ending, Con
     match (result, code) {
         ("success", _) => Ok(Ending::success()),
         ("failure", None) => Ok(Ending::new(ReasonCode::Script, reason)),
-        ("failure", Some(c)) if matches!(c.result(), JobResult::Failure | JobResult::Error) => {
+        ("failure", Some(c))
+            if matches!(
+                c.result(),
+                JobResult::Failure | JobResult::Error | JobResult::TimedOut
+            ) =>
+        {
             Ok(Ending::new(c, reason))
         }
         ("cancelled", _) => Ok(Ending::new(ReasonCode::Cancelled, reason)),
@@ -171,6 +184,7 @@ fn step_outcome(o: &EnumValue<ir::StepOutcome>) -> &'static str {
         EnumValue::Known(O::STEP_OUTCOME_SKIPPED) => "skipped",
         EnumValue::Known(O::STEP_OUTCOME_CACHED) => "cached",
         EnumValue::Known(O::STEP_OUTCOME_CANCELLED) => "cancelled",
+        EnumValue::Known(O::STEP_OUTCOME_TIMED_OUT) => "timed_out",
         _ => "failure",
     }
 }
@@ -449,6 +463,11 @@ impl Runners {
             }),
             inputs: inputs.into_iter().collect(),
             cancel_grace_ms: millis(app.runner.cancel_grace),
+            job_timeout_ms: app.runner.job_timeout.as_millis() as u64,
+            max_job_timeout_ms: app
+                .runner
+                .max_job_timeout
+                .map_or(0, |d| d.as_millis() as u64),
             run_id: data.run.to_string(),
             run_attempt: u32::try_from(lease.run_attempt).unwrap_or(1),
             cache: cache::assignment(&access).into(),
@@ -823,6 +842,7 @@ impl RunnerService for Runners {
                     idx: i32::try_from(f.step).unwrap_or(i32::MAX),
                     name: name(f.step),
                     outcome: step_outcome(&f.outcome),
+                    allowed: f.allowed,
                     // A step that couldn't run has no exit code.
                     exit_code: (f.exit_code != 0).then_some(f.exit_code),
                     reason: &f.reason,
@@ -1118,6 +1138,34 @@ async fn sweep(app: &App) -> Result<(), crate::Error> {
             }
         }
         Err(e) => tracing::warn!(error = %e, "looking for jobs queued too long"),
+    }
+    // Runners stop jobs at their time limit; this stops the ones a runner
+    // didn't, once the grace and two lease renewals have passed too.
+    let r = &app.runner;
+    let slack = r.cancel_grace + 2 * r.lease_ttl;
+    match app
+        .store
+        .overdue_jobs(r.job_timeout, r.max_job_timeout, slack, 100)
+        .await
+    {
+        Ok(overdue) => {
+            for o in overdue {
+                let limit = Duration::from_millis(u64::try_from(o.timeout_ms).unwrap_or(0));
+                let why = format!(
+                    "the job ran out of time ({})",
+                    kiln_pipeline::failure::duration_text(limit.as_millis() as u64)
+                );
+                match scheduler::time_out(&app.store, o.org, o.run, o.job, &why).await {
+                    Ok(()) => {
+                        tracing::info!(job = %o.job, "the job ran past its time limit; stopping it")
+                    }
+                    Err(e) => {
+                        tracing::warn!(job = %o.job, error = %e, "stopping a job past its time limit")
+                    }
+                }
+            }
+        }
+        Err(e) => tracing::warn!(error = %e, "looking for jobs past their time limit"),
     }
     lock.release().await?;
     Ok(())

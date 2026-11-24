@@ -729,6 +729,7 @@ mod tests {
             group: None,
             group_joined: false,
             group_admitted: false,
+            allowed: false,
             status,
             result,
             reason_code: None,

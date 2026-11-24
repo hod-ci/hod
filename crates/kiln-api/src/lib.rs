@@ -546,6 +546,8 @@ status_enum! {
         Cached = "cached",
         /// The job was cancelled while it ran.
         Cancelled = "cancelled",
+        /// It ran out of time (its `timeout:`) and was stopped.
+        TimedOut = "timed_out",
     }
 }
 

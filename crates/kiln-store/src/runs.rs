@@ -61,6 +61,8 @@ pub struct NewJob {
     /// Set if the job can't run, such as a concurrency group that didn't
     /// evaluate: it is created ended, a `failure` with code `expression`.
     pub error: Option<String>,
+    /// Its own `timeout:` in milliseconds; 0 for the server's default.
+    pub timeout_ms: i64,
 }
 
 /// A run to create.
@@ -153,6 +155,9 @@ pub struct Job {
     pub group_joined: bool,
     /// Its group admitted it: it holds the group until it ends.
     pub group_admitted: bool,
+    /// It failed, and its `allow_failure:` allows that: it reads as a
+    /// success to the jobs that need it and to the run.
+    pub allowed: bool,
     /// Status (server-state.md, section 3).
     pub status: JobStatus,
     /// How it ended, once `ended`.
@@ -485,8 +490,8 @@ async fn jobs(conn: &mut sqlx::PgConnection, org: OrgId, run: Uuid) -> Result<Ve
     let rows = sqlx::query!(
         r#"SELECT id, name, needs, runs_on, capabilities, matrix_of, matrix_index, fail_fast,
                   max_parallel, concurrency_group, group_joined_at IS NOT NULL AS "joined!",
-                  group_admitted_at IS NOT NULL AS "admitted!", status, result, reason_code,
-                  reason, attempt, run_attempt, queued_at, started_at, finished_at
+                  group_admitted_at IS NOT NULL AS "admitted!", allowed_failure, status, result,
+                  reason_code, reason, attempt, run_attempt, queued_at, started_at, finished_at
            FROM jobs WHERE org_id = $1 AND run_id = $2
            ORDER BY CASE matrix_of WHEN '' THEN name ELSE matrix_of END, matrix_index, name"#,
         org.0,
@@ -509,6 +514,7 @@ async fn jobs(conn: &mut sqlx::PgConnection, org: OrgId, run: Uuid) -> Result<Ve
                 group: r.concurrency_group,
                 group_joined: r.joined,
                 group_admitted: r.admitted,
+                allowed: r.allowed_failure,
                 status: parse(&r.status)?,
                 result: parse_opt(r.result.as_deref())?,
                 reason_code: parse_opt(r.reason_code.as_deref())?,
@@ -574,9 +580,9 @@ impl RunTx {
                 r#"INSERT INTO jobs (org_id, id, run_id, name, needs, runs_on, capabilities,
                                      matrix_of, matrix_index, fail_fast, max_parallel,
                                      concurrency_group, concurrency_policy, retry_running,
-                                     status, result, reason_code, reason, finished_at)
+                                     timeout_ms, status, result, reason_code, reason, finished_at)
                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $12::text IS NULL,
-                           CASE WHEN $14::text IS NULL THEN 'pending' ELSE 'ended' END,
+                           $17, CASE WHEN $14::text IS NULL THEN 'pending' ELSE 'ended' END,
                            $14, $15, coalesce($16, ''),
                            CASE WHEN $14::text IS NULL THEN NULL ELSE now() END)"#,
                 org,
@@ -594,7 +600,8 @@ impl RunTx {
                 job.group.as_ref().map(|g| g.1.as_str()),
                 error.as_ref().map(|e| e.result.as_str()),
                 error.as_ref().and_then(|e| e.code.map(ReasonCode::as_str)),
-                error.as_ref().map(|e| e.reason.as_str())
+                error.as_ref().map(|e| e.reason.as_str()),
+                job.timeout_ms
             )
             .execute(&mut *self.tx)
             .await?;
@@ -775,7 +782,7 @@ impl RunTx {
                    run_attempt = $3, runner_id = NULL, lease_expires_at = NULL,
                    queued_at = NULL, started_at = NULL, finished_at = NULL,
                    group_joined_at = NULL, group_admitted_at = NULL, cancel_code = NULL,
-                   cancel_reason = '', version = version + 1
+                   cancel_reason = '', allowed_failure = false, version = version + 1
                WHERE org_id = $1 AND id = $2 AND status = 'ended'"#,
             self.org.0,
             job,

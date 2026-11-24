@@ -128,7 +128,11 @@ impl App {
             admin: auth::AdminAuth::new(config.admin_token.expose_secret()),
             blobs,
             git: git::Git::new(&config.git_protocols),
-            runner: runners::RunnerSettings::default(),
+            runner: runners::RunnerSettings {
+                job_timeout: config.job_timeout,
+                max_job_timeout: config.max_job_timeout,
+                ..Default::default()
+            },
             logs: logs::LogHub::default(),
             wake: runners::Wake::default(),
             forge_wake: forges::ForgeWake::default(),

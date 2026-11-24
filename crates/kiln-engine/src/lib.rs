@@ -269,6 +269,9 @@ pub struct Options {
     pub server_ca: Option<ServerCa>,
     /// How long a job without a `timeout:` may run.
     pub job_timeout: Duration,
+    /// How long any job may run, whatever its `timeout:` (the server's
+    /// cap); `None` for no cap.
+    pub max_job_timeout: Option<Duration>,
     /// How long a step stopped by a timeout gets between SIGTERM and
     /// SIGKILL.
     pub stop_grace: Duration,
@@ -309,6 +312,7 @@ impl Options {
             step_git_config: HashMap::new(),
             server_ca: None,
             job_timeout: JOB_TIMEOUT,
+            max_job_timeout: None,
             stop_grace: Duration::from_secs(10),
         }
     }
@@ -1129,11 +1133,14 @@ fn prepare(
             allow: step.allow_failure.as_option().cloned(),
         });
     }
-    let timeout = if job.timeout_ms > 0 {
+    let mut timeout = if job.timeout_ms > 0 {
         Duration::from_millis(job.timeout_ms)
     } else {
         ctx.opts.job_timeout
     };
+    if let Some(max) = ctx.opts.max_job_timeout {
+        timeout = timeout.min(max);
+    }
     Ok(JobWork {
         name: job.name.clone(),
         needs: pipeline.concrete_needs(job),

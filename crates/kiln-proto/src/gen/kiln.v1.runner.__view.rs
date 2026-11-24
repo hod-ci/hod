@@ -4142,6 +4142,15 @@ pub struct JobAssignmentView<'a> {
         'a,
         super::super::__buffa::view::PushGrantView<'a>,
     >,
+    /// Milliseconds a job without a `timeout:` may run: the server's default.
+    ///
+    /// Field 17: `job_timeout_ms`
+    pub job_timeout_ms: u64,
+    /// Milliseconds no job may run longer than, whatever its `timeout:`;
+    /// 0 for no cap.
+    ///
+    /// Field 18: `max_job_timeout_ms`
+    pub max_job_timeout_ms: u64,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::core::fmt::Debug for JobAssignmentView<'a> {
@@ -4163,6 +4172,8 @@ impl<'a> ::core::fmt::Debug for JobAssignmentView<'a> {
             .field("run_attempt", &self.run_attempt)
             .field("cache", &self.cache)
             .field("push_grants", &self.push_grants)
+            .field("job_timeout_ms", &self.job_timeout_ms)
+            .field("max_job_timeout_ms", &self.max_job_timeout_ms)
             .finish()
     }
 }
@@ -4342,6 +4353,20 @@ impl<'a> ::buffa::MessageView<'a> for JobAssignmentView<'a> {
                         );
                     }
                 }
+            }
+            17u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.job_timeout_ms = ::buffa::types::decode_uint64(&mut cur)?;
+            }
+            18u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.max_job_timeout_ms = ::buffa::types::decode_uint64(&mut cur)?;
             }
             16u32 => {
                 ::buffa::encoding::check_wire_type(
@@ -4547,6 +4572,8 @@ impl<'a> ::buffa::MessageView<'a> for JobAssignmentView<'a> {
                 .iter()
                 .map(|v| v.to_owned_from_source(__buffa_src))
                 .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
+            job_timeout_ms: self.job_timeout_ms,
+            max_job_timeout_ms: self.max_job_timeout_ms,
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -4651,6 +4678,15 @@ impl<'a> ::buffa::ViewEncode<'a> for JobAssignmentView<'a> {
             size
                 += 2u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
+        }
+        if self.job_timeout_ms != 0u64 {
+            size
+                += 2u64 + ::buffa::types::uint64_encoded_len(self.job_timeout_ms) as u64;
+        }
+        if self.max_job_timeout_ms != 0u64 {
+            size
+                += 2u64
+                    + ::buffa::types::uint64_encoded_len(self.max_job_timeout_ms) as u64;
         }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
@@ -4782,6 +4818,12 @@ impl<'a> ::buffa::ViewEncode<'a> for JobAssignmentView<'a> {
             );
             v.write_to(__cache, buf);
         }
+        if self.job_timeout_ms != 0u64 {
+            ::buffa::types::put_uint64_field(17u32, self.job_timeout_ms, buf);
+        }
+        if self.max_job_timeout_ms != 0u64 {
+            ::buffa::types::put_uint64_field(18u32, self.max_job_timeout_ms, buf);
+        }
         self.__buffa_unknown_fields.write_to(buf);
     }
 }
@@ -4912,6 +4954,20 @@ impl<'__a> ::serde::Serialize for JobAssignmentView<'__a> {
         }
         if !self.push_grants.is_empty() {
             __map.serialize_entry("pushGrants", &*self.push_grants)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_zero_u64(&self.job_timeout_ms) {
+            __map
+                .serialize_entry(
+                    "jobTimeoutMs",
+                    &::buffa::json_helpers::ProtoJson(&self.job_timeout_ms),
+                )?;
+        }
+        if !::buffa::json_helpers::skip_if::is_zero_u64(&self.max_job_timeout_ms) {
+            __map
+                .serialize_entry(
+                    "maxJobTimeoutMs",
+                    &::buffa::json_helpers::ProtoJson(&self.max_job_timeout_ms),
+                )?;
         }
         __map.end()
     }
@@ -5141,6 +5197,21 @@ impl JobAssignmentOwnedView {
         &self,
     ) -> &::buffa::RepeatedView<'_, super::super::__buffa::view::PushGrantView<'_>> {
         &self.0.reborrow().push_grants
+    }
+    /// Milliseconds a job without a `timeout:` may run: the server's default.
+    ///
+    /// Field 17: `job_timeout_ms`
+    #[must_use]
+    pub fn job_timeout_ms(&self) -> u64 {
+        self.0.reborrow().job_timeout_ms
+    }
+    /// Milliseconds no job may run longer than, whatever its `timeout:`;
+    /// 0 for no cap.
+    ///
+    /// Field 18: `max_job_timeout_ms`
+    #[must_use]
+    pub fn max_job_timeout_ms(&self) -> u64 {
+        self.0.reborrow().max_job_timeout_ms
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<JobAssignmentView<'static>>>
@@ -7784,6 +7855,10 @@ pub struct StepFinishedView<'a> {
     ///
     /// Field 5: `reason`
     pub reason: &'a str,
+    /// Its failure is allowed (`allow_failure:`): the job went on.
+    ///
+    /// Field 6: `allowed`
+    pub allowed: bool,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for StepFinishedView<'a> {
@@ -7853,6 +7928,13 @@ impl<'a> ::buffa::MessageView<'a> for StepFinishedView<'a> {
                 )?;
                 view.reason = ::buffa::types::borrow_str(&mut cur)?;
             }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.allowed = ::buffa::types::decode_bool(&mut cur)?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
                 let span_len = before_tag.len() - cur.len();
@@ -7880,6 +7962,7 @@ impl<'a> ::buffa::MessageView<'a> for StepFinishedView<'a> {
             exit_code: self.exit_code,
             duration_ms: self.duration_ms,
             reason: self.reason.to_string(),
+            allowed: self.allowed,
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -7909,6 +7992,9 @@ impl<'a> ::buffa::ViewEncode<'a> for StepFinishedView<'a> {
         if !self.reason.is_empty() {
             size += 1u64 + ::buffa::types::string_encoded_len(&self.reason) as u64;
         }
+        if self.allowed {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -7937,6 +8023,9 @@ impl<'a> ::buffa::ViewEncode<'a> for StepFinishedView<'a> {
         }
         if !self.reason.is_empty() {
             ::buffa::types::put_string_field(5u32, &self.reason, buf);
+        }
+        if self.allowed {
+            ::buffa::types::put_bool_field(6u32, self.allowed, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -7982,6 +8071,9 @@ impl<'__a> ::serde::Serialize for StepFinishedView<'__a> {
         }
         if !::buffa::json_helpers::skip_if::is_empty_str(self.reason) {
             __map.serialize_entry("reason", self.reason)?;
+        }
+        if self.allowed {
+            __map.serialize_entry("allowed", &self.allowed)?;
         }
         __map.end()
     }
@@ -8108,6 +8200,13 @@ impl StepFinishedOwnedView {
     #[must_use]
     pub fn reason(&self) -> &'_ str {
         self.0.reborrow().reason
+    }
+    /// Its failure is allowed (`allow_failure:`): the job went on.
+    ///
+    /// Field 6: `allowed`
+    #[must_use]
+    pub fn allowed(&self) -> bool {
+        self.0.reborrow().allowed
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<StepFinishedView<'static>>>

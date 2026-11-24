@@ -208,6 +208,11 @@ message JobAssignment {
   // A push token for each step granted `push:` that runs on this event
   // (never on pull requests; ADR-0014).
   repeated PushGrant push_grants = 16;
+  // Milliseconds a job without a `timeout:` may run: the server's default.
+  uint64 job_timeout_ms = 17;
+  // Milliseconds no job may run longer than, whatever its `timeout:`;
+  // 0 for no cap.
+  uint64 max_job_timeout_ms = 18;
 }
 
 // PushGrant lets one step push, through the git proxy, to the refs its
@@ -304,6 +309,8 @@ message StepFinished {
   uint64 duration_ms = 4;
   // Why it was skipped or couldn't run. Empty otherwise.
   string reason = 5;
+  // Its failure is allowed (`allow_failure:`): the job went on.
+  bool allowed = 6;
 }
 
 // StepOutcome is how a step ended.
@@ -320,6 +327,8 @@ enum StepOutcome {
   STEP_OUTCOME_CACHED = 4;
   // Stopped by cancellation.
   STEP_OUTCOME_CANCELLED = 5;
+  // Ran out of time (its `timeout:`) and was stopped.
+  STEP_OUTCOME_TIMED_OUT = 6;
 }
 
 // LogChunk is a piece of the job's log. A job has one log: the setup log

@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO steps (org_id, job_id, attempt, idx, name, outcome,\n                                              allowed, exit_code, reason, duration_ms)\n                           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)\n                           ON CONFLICT (org_id, job_id, attempt, idx) DO UPDATE\n                             SET outcome = EXCLUDED.outcome, allowed = EXCLUDED.allowed,\n                                 exit_code = EXCLUDED.exit_code, reason = EXCLUDED.reason,\n                                 duration_ms = EXCLUDED.duration_ms",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int4",
+        "Int4",
+        "Text",
+        "Text",
+        "Bool",
+        "Int4",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d26960dc0f772a5e26874e2723563d24fdc45ed8791a7ae8ee6a86cbf41cca92"
+}

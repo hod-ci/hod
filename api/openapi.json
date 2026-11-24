@@ -2304,7 +2304,8 @@
           "failure",
           "skipped",
           "cached",
-          "cancelled"
+          "cancelled",
+          "timed_out"
         ]
       },
       "TriggerRun": {

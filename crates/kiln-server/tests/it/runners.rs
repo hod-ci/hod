@@ -1512,3 +1512,36 @@ async fn a_newer_run_in_a_group_supersedes_one_a_runner_has() {
     );
     until(&f, &second, |r| r.status == RunStatus::Queued).await;
 }
+
+#[tokio::test]
+async fn a_timed_out_job_is_retried_on_the_next_sync() {
+    let Some(s) = TestServer::start().await else {
+        return;
+    };
+    let src = "version: 0\non: [push]\njobs:\n  build:\n    timeout: 30m\n    retry: [{when: timeout, max: 1}]\n    steps: [{run: make}]\n";
+    let f = Fixture {
+        s,
+        repo: GitRepo::new("runners-retry", &[(".kiln/pipeline.yaml", src)]),
+        http: reqwest::Client::new(),
+    };
+    let run = f.trigger().await;
+    let r = Runner::register(&f.s, &["linux"]).await;
+    let a = r.take().await;
+    assert_eq!(a.job_timeout_ms, 6 * 3600 * 1000, "the server's default");
+    r.push(&a, vec![log(1, 0, 0, "x\n")]).await.unwrap();
+    // The runner's engine stopped it at its timeout.
+    r.complete_with(&a, "failure", "timeout").await.unwrap();
+    // Sent again, the completion is accepted as a retry of the same call.
+    r.complete_with(&a, "failure", "timeout").await.unwrap();
+    let now = f.run(&run).await;
+    assert_eq!(status(&now, "build"), JobStatus::Queued, "{now:?}");
+    let b = r.take().await;
+    assert_eq!(b.attempt, a.attempt + 1);
+    r.complete_with(&b, "failure", "timeout").await.unwrap();
+    let now = f.run(&run).await;
+    assert_eq!(
+        result(&now, "build"),
+        Some((JobResult::TimedOut, Some(ReasonCode::Timeout))),
+        "the rule's one retry is used up"
+    );
+}

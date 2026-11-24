@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, name, needs, runs_on, capabilities, matrix_of, matrix_index, fail_fast,\n                  max_parallel, concurrency_group, group_joined_at IS NOT NULL AS \"joined!\",\n                  group_admitted_at IS NOT NULL AS \"admitted!\", status, result, reason_code,\n                  reason, attempt, run_attempt, queued_at, started_at, finished_at\n           FROM jobs WHERE org_id = $1 AND run_id = $2\n           ORDER BY CASE matrix_of WHEN '' THEN name ELSE matrix_of END, matrix_index, name",
+  "query": "SELECT id, name, needs, runs_on, capabilities, matrix_of, matrix_index, fail_fast,\n                  max_parallel, concurrency_group, group_joined_at IS NOT NULL AS \"joined!\",\n                  group_admitted_at IS NOT NULL AS \"admitted!\", allowed_failure, status, result,\n                  reason_code, reason, attempt, run_attempt, queued_at, started_at, finished_at\n           FROM jobs WHERE org_id = $1 AND run_id = $2\n           ORDER BY CASE matrix_of WHEN '' THEN name ELSE matrix_of END, matrix_index, name",
   "describe": {
     "columns": [
       {
@@ -127,6 +127,17 @@
       },
       {
         "ordinal": 12,
+        "name": "allowed_failure",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "allowed_failure"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
         "name": "status",
         "type_info": "Text",
         "origin": {
@@ -137,7 +148,7 @@
         }
       },
       {
-        "ordinal": 13,
+        "ordinal": 14,
         "name": "result",
         "type_info": "Text",
         "origin": {
@@ -148,7 +159,7 @@
         }
       },
       {
-        "ordinal": 14,
+        "ordinal": 15,
         "name": "reason_code",
         "type_info": "Text",
         "origin": {
@@ -159,7 +170,7 @@
         }
       },
       {
-        "ordinal": 15,
+        "ordinal": 16,
         "name": "reason",
         "type_info": "Text",
         "origin": {
@@ -170,7 +181,7 @@
         }
       },
       {
-        "ordinal": 16,
+        "ordinal": 17,
         "name": "attempt",
         "type_info": "Int4",
         "origin": {
@@ -181,7 +192,7 @@
         }
       },
       {
-        "ordinal": 17,
+        "ordinal": 18,
         "name": "run_attempt",
         "type_info": "Int4",
         "origin": {
@@ -192,7 +203,7 @@
         }
       },
       {
-        "ordinal": 18,
+        "ordinal": 19,
         "name": "queued_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -203,7 +214,7 @@
         }
       },
       {
-        "ordinal": 19,
+        "ordinal": 20,
         "name": "started_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -214,7 +225,7 @@
         }
       },
       {
-        "ordinal": 20,
+        "ordinal": 21,
         "name": "finished_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -245,6 +256,7 @@
       null,
       null,
       false,
+      false,
       true,
       true,
       false,
@@ -255,5 +267,5 @@
       true
     ]
   },
-  "hash": "68077c71efa6f34728bcd866cc431c4fb6ccc62c2ce3a7f2c33fcd4c1fb6ff1f"
+  "hash": "fb47f686184de0d6e15eee5d1b71939be1dbaa8aeff006f05c2ac498b11b25b1"
 }

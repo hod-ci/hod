@@ -18,6 +18,8 @@ pub enum StepOutcome {
     STEP_OUTCOME_CACHED = 4i32,
     /// Stopped by cancellation.
     STEP_OUTCOME_CANCELLED = 5i32,
+    /// Ran out of time (its `timeout:`) and was stopped.
+    STEP_OUTCOME_TIMED_OUT = 6i32,
 }
 impl StepOutcome {
     ///Idiomatic alias for [`Self::STEP_OUTCOME_UNSPECIFIED`]; `Debug` prints the variant name.
@@ -38,6 +40,9 @@ impl StepOutcome {
     ///Idiomatic alias for [`Self::STEP_OUTCOME_CANCELLED`]; `Debug` prints the variant name.
     #[allow(non_upper_case_globals)]
     pub const Cancelled: Self = Self::STEP_OUTCOME_CANCELLED;
+    ///Idiomatic alias for [`Self::STEP_OUTCOME_TIMED_OUT`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const TimedOut: Self = Self::STEP_OUTCOME_TIMED_OUT;
 }
 impl ::core::default::Default for StepOutcome {
     fn default() -> Self {
@@ -139,6 +144,7 @@ impl ::buffa::Enumeration for StepOutcome {
             3i32 => ::core::option::Option::Some(Self::STEP_OUTCOME_SKIPPED),
             4i32 => ::core::option::Option::Some(Self::STEP_OUTCOME_CACHED),
             5i32 => ::core::option::Option::Some(Self::STEP_OUTCOME_CANCELLED),
+            6i32 => ::core::option::Option::Some(Self::STEP_OUTCOME_TIMED_OUT),
             _ => ::core::option::Option::None,
         }
     }
@@ -153,6 +159,7 @@ impl ::buffa::Enumeration for StepOutcome {
             Self::STEP_OUTCOME_SKIPPED => "STEP_OUTCOME_SKIPPED",
             Self::STEP_OUTCOME_CACHED => "STEP_OUTCOME_CACHED",
             Self::STEP_OUTCOME_CANCELLED => "STEP_OUTCOME_CANCELLED",
+            Self::STEP_OUTCOME_TIMED_OUT => "STEP_OUTCOME_TIMED_OUT",
         }
     }
     fn from_proto_name(name: &str) -> ::core::option::Option<Self> {
@@ -175,6 +182,9 @@ impl ::buffa::Enumeration for StepOutcome {
             "STEP_OUTCOME_CANCELLED" => {
                 ::core::option::Option::Some(Self::STEP_OUTCOME_CANCELLED)
             }
+            "STEP_OUTCOME_TIMED_OUT" => {
+                ::core::option::Option::Some(Self::STEP_OUTCOME_TIMED_OUT)
+            }
             _ => ::core::option::Option::None,
         }
     }
@@ -186,6 +196,7 @@ impl ::buffa::Enumeration for StepOutcome {
             Self::STEP_OUTCOME_SKIPPED,
             Self::STEP_OUTCOME_CACHED,
             Self::STEP_OUTCOME_CANCELLED,
+            Self::STEP_OUTCOME_TIMED_OUT,
         ]
     }
 }
@@ -2977,6 +2988,27 @@ pub struct JobAssignment {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub push_grants: ::buffa::alloc::vec::Vec<PushGrant>,
+    /// Milliseconds a job without a `timeout:` may run: the server's default.
+    ///
+    /// Field 17: `job_timeout_ms`
+    #[serde(
+        rename = "jobTimeoutMs",
+        alias = "job_timeout_ms",
+        with = "::buffa::json_helpers::uint64",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u64"
+    )]
+    pub job_timeout_ms: u64,
+    /// Milliseconds no job may run longer than, whatever its `timeout:`;
+    /// 0 for no cap.
+    ///
+    /// Field 18: `max_job_timeout_ms`
+    #[serde(
+        rename = "maxJobTimeoutMs",
+        alias = "max_job_timeout_ms",
+        with = "::buffa::json_helpers::uint64",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u64"
+    )]
+    pub max_job_timeout_ms: u64,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -3000,6 +3032,8 @@ impl ::core::fmt::Debug for JobAssignment {
             .field("run_attempt", &self.run_attempt)
             .field("cache", &self.cache)
             .field("push_grants", &self.push_grants)
+            .field("job_timeout_ms", &self.job_timeout_ms)
+            .field("max_job_timeout_ms", &self.max_job_timeout_ms)
             .finish()
     }
 }
@@ -3112,6 +3146,15 @@ impl ::buffa::Message for JobAssignment {
                 += 2u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if self.job_timeout_ms != 0u64 {
+            size
+                += 2u64 + ::buffa::types::uint64_encoded_len(self.job_timeout_ms) as u64;
+        }
+        if self.max_job_timeout_ms != 0u64 {
+            size
+                += 2u64
+                    + ::buffa::types::uint64_encoded_len(self.max_job_timeout_ms) as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -3198,6 +3241,12 @@ impl ::buffa::Message for JobAssignment {
                 buf,
             );
             v.write_to(__cache, buf);
+        }
+        if self.job_timeout_ms != 0u64 {
+            ::buffa::types::put_uint64_field(17u32, self.job_timeout_ms, buf);
+        }
+        if self.max_job_timeout_ms != 0u64 {
+            ::buffa::types::put_uint64_field(18u32, self.max_job_timeout_ms, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -3353,6 +3402,20 @@ impl ::buffa::Message for JobAssignment {
                 ::buffa::Message::merge_length_delimited(&mut elem, buf, ctx)?;
                 self.push_grants.push(elem);
             }
+            17u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.job_timeout_ms = ::buffa::types::decode_uint64(buf)?;
+            }
+            18u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.max_job_timeout_ms = ::buffa::types::decode_uint64(buf)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -3377,6 +3440,8 @@ impl ::buffa::Message for JobAssignment {
         self.run_attempt = 0u32;
         self.cache = ::buffa::MessageField::none();
         self.push_grants.clear();
+        self.job_timeout_ms = 0u64;
+        self.max_job_timeout_ms = 0u64;
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -5049,6 +5114,15 @@ pub struct StepFinished {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
     )]
     pub reason: ::buffa::alloc::string::String,
+    /// Its failure is allowed (`allow_failure:`): the job went on.
+    ///
+    /// Field 6: `allowed`
+    #[serde(
+        rename = "allowed",
+        with = "::buffa::json_helpers::proto_bool",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
+    )]
+    pub allowed: bool,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -5061,6 +5135,7 @@ impl ::core::fmt::Debug for StepFinished {
             .field("exit_code", &self.exit_code)
             .field("duration_ms", &self.duration_ms)
             .field("reason", &self.reason)
+            .field("allowed", &self.allowed)
             .finish()
     }
 }
@@ -5109,6 +5184,9 @@ impl ::buffa::Message for StepFinished {
         if !self.reason.is_empty() {
             size += 1u64 + ::buffa::types::string_encoded_len(&self.reason) as u64;
         }
+        if self.allowed {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -5136,6 +5214,9 @@ impl ::buffa::Message for StepFinished {
         }
         if !self.reason.is_empty() {
             ::buffa::types::put_string_field(5u32, &self.reason, buf);
+        }
+        if self.allowed {
+            ::buffa::types::put_bool_field(6u32, self.allowed, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -5187,6 +5268,13 @@ impl ::buffa::Message for StepFinished {
                 )?;
                 ::buffa::types::merge_string(&mut self.reason, buf)?;
             }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.allowed = ::buffa::types::decode_bool(buf)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -5200,6 +5288,7 @@ impl ::buffa::Message for StepFinished {
         self.exit_code = 0i32;
         self.duration_ms = 0u64;
         self.reason.clear();
+        self.allowed = false;
         self.__buffa_unknown_fields.clear();
     }
 }
