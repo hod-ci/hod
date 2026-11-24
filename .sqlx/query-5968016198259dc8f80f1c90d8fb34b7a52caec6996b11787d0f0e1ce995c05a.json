@@ -1,11 +1,11 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE runners r SET last_seen_at = now()\n               FROM runner_access_tokens t\n               WHERE t.token_hash = $1 AND t.expires_at > now()\n                 AND r.org_id = t.org_id AND r.id = t.runner_id\n                 AND r.status IN ('online', 'draining')\n               RETURNING r.org_id, r.id, r.pool, r.name, r.labels, r.capabilities,\n                         r.status = 'draining' AS \"draining!\", r.ephemeral",
+  "query": "WITH r AS (\n                   SELECT r.org_id, r.id, r.pool, r.name, r.labels, r.capabilities,\n                          r.status = 'draining' AS draining, r.ephemeral,\n                          r.last_seen_at < now() - interval '30 seconds' AS stale\n                   FROM runner_access_tokens t\n                   JOIN runners r ON r.org_id = t.org_id AND r.id = t.runner_id\n                   WHERE t.token_hash = $1 AND t.expires_at > now()\n                     AND r.status IN ('online', 'draining')\n               ), seen AS (\n                   UPDATE runners u SET last_seen_at = now()\n                   FROM r WHERE r.stale AND u.org_id = r.org_id AND u.id = r.id\n               )\n               SELECT org_id AS \"org_id!\", id AS \"id!\", pool AS \"pool!\", name AS \"name!\",\n                      labels AS \"labels!\", capabilities AS \"capabilities!\",\n                      draining AS \"draining!\", ephemeral AS \"ephemeral!\"\n               FROM r",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "org_id",
+        "name": "org_id!",
         "type_info": "Uuid",
         "origin": {
           "Table": {
@@ -16,7 +16,7 @@
       },
       {
         "ordinal": 1,
-        "name": "id",
+        "name": "id!",
         "type_info": "Uuid",
         "origin": {
           "Table": {
@@ -27,7 +27,7 @@
       },
       {
         "ordinal": 2,
-        "name": "pool",
+        "name": "pool!",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -38,7 +38,7 @@
       },
       {
         "ordinal": 3,
-        "name": "name",
+        "name": "name!",
         "type_info": "Text",
         "origin": {
           "Table": {
@@ -49,7 +49,7 @@
       },
       {
         "ordinal": 4,
-        "name": "labels",
+        "name": "labels!",
         "type_info": "TextArray",
         "origin": {
           "Table": {
@@ -60,7 +60,7 @@
       },
       {
         "ordinal": 5,
-        "name": "capabilities",
+        "name": "capabilities!",
         "type_info": "TextArray",
         "origin": {
           "Table": {
@@ -77,7 +77,7 @@
       },
       {
         "ordinal": 7,
-        "name": "ephemeral",
+        "name": "ephemeral!",
         "type_info": "Bool",
         "origin": {
           "Table": {
@@ -103,5 +103,5 @@
       false
     ]
   },
-  "hash": "a368c4344576ad3e1696edfb7f9fae146d46791e51b0c3d709cfce578572cdca"
+  "hash": "5968016198259dc8f80f1c90d8fb34b7a52caec6996b11787d0f0e1ce995c05a"
 }

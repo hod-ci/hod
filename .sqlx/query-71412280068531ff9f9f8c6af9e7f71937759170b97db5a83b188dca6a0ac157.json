@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT t.org_id, t.job_id, t.lease_seq, t.kind, t.step_idx, t.push_refs, j.run_id\n               FROM job_tokens t\n               JOIN jobs j ON j.org_id = t.org_id AND j.id = t.job_id\n               WHERE t.token_hash = $1 AND j.lease_seq = t.lease_seq\n                 AND j.status IN ('assigned', 'running', 'canceling')",
+  "query": "SELECT t.org_id, t.job_id, t.lease_seq, t.kind, t.step_idx, t.push_refs, j.run_id\n               FROM job_tokens t\n               JOIN job_leases l ON l.org_id = t.org_id AND l.job_id = t.job_id\n               JOIN jobs j ON j.org_id = t.org_id AND j.id = t.job_id\n               WHERE t.token_hash = $1 AND l.lease_seq = t.lease_seq",
   "describe": {
     "columns": [
       {
@@ -96,5 +96,5 @@
       false
     ]
   },
-  "hash": "b04ec5d4610743d9e88691412403f1c6f4eb6928e7e6d563f4cc7f701e8cf1f0"
+  "hash": "71412280068531ff9f9f8c6af9e7f71937759170b97db5a83b188dca6a0ac157"
 }

@@ -707,7 +707,7 @@ impl RunTx {
     pub async fn end_job(&mut self, job: Uuid, end: &Ending) -> Result<()> {
         sqlx::query!(
             r#"UPDATE jobs SET status = 'ended', result = $3, reason_code = $4, reason = $5,
-                   finished_at = now(), lease_expires_at = NULL, version = version + 1
+                   finished_at = now(), version = version + 1
                WHERE org_id = $1 AND id = $2 AND status <> 'ended'"#,
             self.org.0,
             job,
@@ -779,7 +779,7 @@ impl RunTx {
         .await?;
         sqlx::query!(
             r#"UPDATE jobs SET status = 'pending', result = NULL, reason_code = NULL, reason = '',
-                   run_attempt = $3, runner_id = NULL, lease_expires_at = NULL,
+                   run_attempt = $3,
                    queued_at = NULL, started_at = NULL, finished_at = NULL,
                    group_joined_at = NULL, group_admitted_at = NULL, cancel_code = NULL,
                    cancel_reason = '', allowed_failure = false, version = version + 1

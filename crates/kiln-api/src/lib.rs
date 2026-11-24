@@ -477,6 +477,9 @@ macro_rules! status_enum {
         }
 
         impl $name {
+            /// Every value, in declaration order.
+            pub const ALL: &[$name] = &[$($name::$variant,)*];
+
             /// The status as it appears in JSON and in the database.
             pub fn as_str(self) -> &'static str {
                 match self {

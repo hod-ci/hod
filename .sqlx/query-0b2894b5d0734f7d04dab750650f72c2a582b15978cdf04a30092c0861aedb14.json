@@ -1,10 +1,21 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, run_id, status, lease_seq, attempt FROM jobs\n               WHERE org_id = $1 AND runner_id = $2\n                 AND status IN ('assigned', 'running', 'canceling')",
+  "query": "SELECT j.org_id, j.id, j.run_id, j.status, j.lease_seq, j.attempt\n               FROM job_leases l JOIN jobs j ON j.org_id = l.org_id AND j.id = l.job_id\n               WHERE l.expires_at < now()\n               ORDER BY l.expires_at\n               LIMIT $1",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
+        "name": "org_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "org_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
         "name": "id",
         "type_info": "Uuid",
         "origin": {
@@ -15,7 +26,7 @@
         }
       },
       {
-        "ordinal": 1,
+        "ordinal": 2,
         "name": "run_id",
         "type_info": "Uuid",
         "origin": {
@@ -26,7 +37,7 @@
         }
       },
       {
-        "ordinal": 2,
+        "ordinal": 3,
         "name": "status",
         "type_info": "Text",
         "origin": {
@@ -37,7 +48,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 4,
         "name": "lease_seq",
         "type_info": "Int8",
         "origin": {
@@ -48,7 +59,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "attempt",
         "type_info": "Int4",
         "origin": {
@@ -61,8 +72,7 @@
     ],
     "parameters": {
       "Left": [
-        "Uuid",
-        "Uuid"
+        "Int8"
       ]
     },
     "nullable": [
@@ -70,8 +80,9 @@
       false,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "66405b464fe2cb78fb8553bb6af3ba18ad155254174b7c086217a747466e1fd6"
+  "hash": "0b2894b5d0734f7d04dab750650f72c2a582b15978cdf04a30092c0861aedb14"
 }

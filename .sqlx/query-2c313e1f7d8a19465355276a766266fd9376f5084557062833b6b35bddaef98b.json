@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM runner_access_tokens t USING runners r\n               WHERE r.id = ANY($1) AND t.org_id = r.org_id AND t.runner_id = r.id",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "UuidArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "2c313e1f7d8a19465355276a766266fd9376f5084557062833b6b35bddaef98b"
+}

@@ -786,3 +786,147 @@ async fn log_chunks_are_stored_once_and_archived() {
     );
     assert!(store.log_state(org, job, 2).await.unwrap().is_none());
 }
+
+/// The lease's row version (`xmin`): it changes with every write.
+async fn lease_version(store: &Store, job: Uuid) -> String {
+    sqlx::query_scalar("SELECT xmin::text FROM job_leases WHERE job_id = $1")
+        .bind(job)
+        .fetch_one(store.pool())
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn lazy_renewals_write_only_when_half_the_lease_is_gone() {
+    let Some(store) = database().await else {
+        return;
+    };
+    let (org, _, _) = setup(&store, &[("a", &[])]).await;
+    let (_, r) = store
+        .register_runner(b"token", runner("r", &[], b"c1"))
+        .await
+        .unwrap()
+        .unwrap();
+    let (job, _, lease) = dispatch(&store, org, r, &[]).await.unwrap();
+
+    // The first renewal starts the job, lazily or not.
+    let first = store
+        .renew_lease_lazily(org, Some(r), job, lease, TTL)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(first.started);
+    let v = lease_version(&store, job).await;
+
+    // Plenty of the lease is left: checked, not written.
+    let again = store
+        .renew_lease_lazily(org, Some(r), job, lease, TTL)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!again.started && !again.cancelled);
+    assert_eq!(lease_version(&store, job).await, v);
+    assert!(
+        store
+            .renew_lease_lazily(org, Some(r), job, lease + 1, TTL)
+            .await
+            .unwrap()
+            .is_none(),
+        "a lazy renewal still fences stale leases"
+    );
+
+    // A Sync's renewal always writes.
+    store
+        .renew_lease(org, Some(r), job, lease, TTL)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_ne!(lease_version(&store, job).await, v);
+
+    // With less than half left, a lazy renewal writes too.
+    sqlx::query("UPDATE job_leases SET expires_at = now() + interval '10 seconds'")
+        .execute(store.pool())
+        .await
+        .unwrap();
+    let v = lease_version(&store, job).await;
+    store
+        .renew_lease_lazily(org, Some(r), job, lease, TTL)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_ne!(lease_version(&store, job).await, v);
+}
+
+#[tokio::test]
+async fn deleting_a_run_or_a_runner_cascades() {
+    let Some(store) = database().await else {
+        return;
+    };
+    let (org, run, _) = setup(&store, &[("a", &[])]).await;
+    let (_, r) = store
+        .register_runner(b"token", runner("r", &[], b"c1"))
+        .await
+        .unwrap()
+        .unwrap();
+    let (job, _, lease) = dispatch(&store, org, r, &[]).await.unwrap();
+    store
+        .renew_lease(org, Some(r), job, lease, TTL)
+        .await
+        .unwrap()
+        .unwrap();
+    store
+        .put_job_token(org, job, lease, b"jt", None)
+        .await
+        .unwrap();
+    let count = |table: &'static str| {
+        let store = store.clone();
+        async move {
+            // Table names from this test only.
+            sqlx::query_scalar::<_, i64>(sqlx::AssertSqlSafe(format!(
+                "SELECT count(*) FROM {table}"
+            )))
+            .fetch_one(store.pool())
+            .await
+            .unwrap()
+        }
+    };
+
+    // A runner holding a lease can't be deleted.
+    assert!(
+        sqlx::query("DELETE FROM runners WHERE id = $1")
+            .bind(r)
+            .execute(store.pool())
+            .await
+            .is_err()
+    );
+
+    // Once the job ends, deleting the runner keeps the attempt, without it.
+    let mut tx = store.begin(org).await.unwrap();
+    tx.lock_run(run).await.unwrap();
+    assert!(
+        tx.finish_leased_job(job, r, lease, &Ending::success(), false)
+            .await
+            .unwrap()
+    );
+    tx.commit().await.unwrap();
+    assert_eq!(count("job_leases").await, 0);
+    sqlx::query("DELETE FROM runners WHERE id = $1")
+        .bind(r)
+        .execute(store.pool())
+        .await
+        .unwrap();
+    assert_eq!(count("runner_access_tokens").await, 0);
+    let attempts = store.job_attempts(org, job).await.unwrap();
+    assert_eq!(attempts.len(), 1);
+    assert_eq!(attempts[0].runner_id, None);
+
+    // Deleting the run deletes everything under it.
+    sqlx::query("DELETE FROM runs WHERE id = $1")
+        .bind(run)
+        .execute(store.pool())
+        .await
+        .unwrap();
+    for table in ["jobs", "job_attempts", "job_tokens", "steps", "log_chunks"] {
+        assert_eq!(count(table).await, 0, "{table}");
+    }
+}

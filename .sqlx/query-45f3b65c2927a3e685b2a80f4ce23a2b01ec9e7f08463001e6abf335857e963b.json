@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT org_id, run_id, id,\n                      least(CASE timeout_ms WHEN 0 THEN $1 ELSE timeout_ms END, $2)\n                          AS \"timeout_ms!\"\n               FROM jobs\n               WHERE status = 'running' AND started_at IS NOT NULL\n                 AND started_at + make_interval(secs =>\n                       (least(CASE timeout_ms WHEN 0 THEN $1 ELSE timeout_ms END, $2) + $3)\n                       / 1000.0) < now()\n               LIMIT $4",
+  "query": "SELECT j.org_id, j.run_id, j.id,\n                      least(CASE j.timeout_ms WHEN 0 THEN $1 ELSE j.timeout_ms END, $2)\n                          AS \"timeout_ms!\"\n               FROM job_leases l JOIN jobs j ON j.org_id = l.org_id AND j.id = l.job_id\n               WHERE j.status = 'running' AND j.started_at IS NOT NULL\n                 AND j.started_at + make_interval(secs =>\n                       (least(CASE j.timeout_ms WHEN 0 THEN $1 ELSE j.timeout_ms END, $2) + $3)\n                       / 1000.0) < now()\n               LIMIT $4",
   "describe": {
     "columns": [
       {
@@ -58,5 +58,5 @@
       null
     ]
   },
-  "hash": "41af63e2a9635a6887426c8e1827ea14d839379ce55de978c71180de5845a73e"
+  "hash": "45f3b65c2927a3e685b2a80f4ce23a2b01ec9e7f08463001e6abf335857e963b"
 }

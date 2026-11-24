@@ -800,11 +800,13 @@ impl RunnerService for Runners {
         let lease = parse_lease(&req.lease_id)?;
         let app = self.app();
         // The one check: the runner holds the lease of a job that hasn't
-        // ended. The job is running now, and its lease is renewed.
+        // ended. The job is running now, and its lease is renewed, lazily:
+        // events come twice a second, and the runner times its lease by
+        // Sync, which renews it every time.
         caller.check(job, lease)?;
         let renewed = app
             .store
-            .renew_lease(org, caller.runner_id(), job, lease, app.runner.lease_ttl)
+            .renew_lease_lazily(org, caller.runner_id(), job, lease, app.runner.lease_ttl)
             .await
             .map_err(internal)?
             .ok_or_else(|| {

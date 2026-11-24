@@ -1,7 +1,7 @@
 //! The store against a real Postgres (kiln_store::testing). Skipped when no
 //! Postgres is available.
 
-use kiln_api::{JobStatus, ReasonCode, RunResult, RunStatus};
+use kiln_api::{ReasonCode, RunResult, RunStatus};
 use kiln_store::testing::database;
 use kiln_store::{Ending, RunFilter};
 
@@ -64,7 +64,7 @@ async fn schema_has_the_dispatch_index_and_org_first_keys() {
          JOIN pg_namespace n ON n.oid = t.relnamespace
          JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = i.indkey[0]
          WHERE i.indisprimary AND n.nspname = 'public'
-           AND t.relname NOT IN ('orgs', 'server_keys', '_sqlx_migrations')",
+           AND t.relname NOT IN ('orgs', 'server_keys', 'reason_codes', '_sqlx_migrations')",
     )
     .fetch_all(store.pool())
     .await
@@ -76,6 +76,27 @@ async fn schema_has_the_dispatch_index_and_org_first_keys() {
             "{table}'s primary key must start with org_id"
         );
     }
+    // Every foreign key has an index that starts with its columns, so
+    // deleting what it refers to (retention, cascades) doesn't scan the
+    // table. Reason codes are never deleted.
+    let unindexed: Vec<String> = sqlx::query_scalar(
+        "SELECT c.conrelid::regclass::text || ' ' || c.conname
+         FROM pg_constraint c
+         WHERE c.contype = 'f' AND c.confrelid <> 'reason_codes'::regclass
+           AND NOT EXISTS (
+               SELECT 1 FROM pg_index i
+               WHERE i.indrelid = c.conrelid
+                 AND (SELECT array_agg(k ORDER BY k)
+                      FROM unnest((i.indkey::int2[])[0:cardinality(c.conkey) - 1]) k)
+                   = (SELECT array_agg(k ORDER BY k) FROM unnest(c.conkey) k))",
+    )
+    .fetch_all(store.pool())
+    .await
+    .unwrap();
+    assert!(
+        unindexed.is_empty(),
+        "foreign keys without an index: {unindexed:?}"
+    );
 }
 
 fn new_run(project: uuid::Uuid, jobs: &[&str]) -> kiln_store::NewRun {
@@ -346,6 +367,26 @@ async fn job_and_run_transitions_stamp_times() {
         ("pending", None, 2)
     );
     assert!(j.reason.is_empty() && j.finished_at.is_none() && j.queued_at.is_none());
+}
+
+/// The database's reason codes, and the result each gives, are the API's.
+#[tokio::test]
+async fn reason_codes_match_the_api() {
+    let Some(store) = database().await else {
+        return;
+    };
+    let mut rows: Vec<(String, String)> =
+        sqlx::query_as("SELECT code, result FROM reason_codes ORDER BY code")
+            .fetch_all(store.pool())
+            .await
+            .unwrap();
+    rows.sort();
+    let mut api: Vec<(String, String)> = ReasonCode::ALL
+        .iter()
+        .map(|c| (c.as_str().to_string(), c.result().as_str().to_string()))
+        .collect();
+    api.sort();
+    assert_eq!(rows, api);
 }
 
 #[tokio::test]

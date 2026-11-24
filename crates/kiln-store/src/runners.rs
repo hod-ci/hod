@@ -666,16 +666,26 @@ impl Store {
     }
 
     /// The online or draining runner whose access token hashes to `hash`, if
-    /// the token is valid. Marks the runner as seen now.
+    /// the token is valid. Marks the runner as seen now, writing that at
+    /// most every 30 s ([`Store::mark_gone_runners`] works in minutes).
     pub async fn runner_by_access_token(&self, hash: &[u8]) -> Result<Option<(OrgId, Runner)>> {
         let row = sqlx::query!(
-            r#"UPDATE runners r SET last_seen_at = now()
-               FROM runner_access_tokens t
-               WHERE t.token_hash = $1 AND t.expires_at > now()
-                 AND r.org_id = t.org_id AND r.id = t.runner_id
-                 AND r.status IN ('online', 'draining')
-               RETURNING r.org_id, r.id, r.pool, r.name, r.labels, r.capabilities,
-                         r.status = 'draining' AS "draining!", r.ephemeral"#,
+            r#"WITH r AS (
+                   SELECT r.org_id, r.id, r.pool, r.name, r.labels, r.capabilities,
+                          r.status = 'draining' AS draining, r.ephemeral,
+                          r.last_seen_at < now() - interval '30 seconds' AS stale
+                   FROM runner_access_tokens t
+                   JOIN runners r ON r.org_id = t.org_id AND r.id = t.runner_id
+                   WHERE t.token_hash = $1 AND t.expires_at > now()
+                     AND r.status IN ('online', 'draining')
+               ), seen AS (
+                   UPDATE runners u SET last_seen_at = now()
+                   FROM r WHERE r.stale AND u.org_id = r.org_id AND u.id = r.id
+               )
+               SELECT org_id AS "org_id!", id AS "id!", pool AS "pool!", name AS "name!",
+                      labels AS "labels!", capabilities AS "capabilities!",
+                      draining AS "draining!", ephemeral AS "ephemeral!"
+               FROM r"#,
             hash
         )
         .fetch_optional(&self.pool)
@@ -715,15 +725,15 @@ impl Store {
         let gone = sqlx::query_scalar!(
             r#"UPDATE runners r SET status = 'gone'
                WHERE r.ephemeral AND r.status = 'draining'
-                 AND NOT EXISTS (SELECT 1 FROM jobs j
-                                 WHERE j.org_id = r.org_id AND j.runner_id = r.id
-                                   AND j.status IN ('assigned', 'running', 'canceling'))
+                 AND NOT EXISTS (SELECT 1 FROM job_leases l
+                                 WHERE l.org_id = r.org_id AND l.runner_id = r.id)
                RETURNING r.id"#
         )
         .fetch_all(&mut *tx)
         .await?;
         sqlx::query!(
-            "DELETE FROM runner_access_tokens WHERE runner_id = ANY($1)",
+            r#"DELETE FROM runner_access_tokens t USING runners r
+               WHERE r.id = ANY($1) AND t.org_id = r.org_id AND t.runner_id = r.id"#,
             &gone
         )
         .execute(&mut *tx)
@@ -768,9 +778,9 @@ impl Store {
     /// The jobs leased to `runner`.
     pub async fn leased_jobs(&self, org: OrgId, runner: Uuid) -> Result<Vec<LeasedJob>> {
         let rows = sqlx::query!(
-            r#"SELECT id, run_id, status, lease_seq, attempt FROM jobs
-               WHERE org_id = $1 AND runner_id = $2
-                 AND status IN ('assigned', 'running', 'canceling')"#,
+            r#"SELECT j.id, j.run_id, j.status, j.lease_seq, j.attempt
+               FROM job_leases l JOIN jobs j ON j.org_id = l.org_id AND j.id = l.job_id
+               WHERE l.org_id = $1 AND l.runner_id = $2 AND j.lease_seq = l.lease_seq"#,
             org.0,
             runner
         )
@@ -793,7 +803,7 @@ impl Store {
     /// Renews the lease of `job` for `ttl` if `runner` still holds lease
     /// `lease_seq`, moving it from `assigned` to `running` and stamping its
     /// attempt's `started_at` (the runner has it). `None` when the lease is
-    /// stale.
+    /// stale. `Sync` renews this way: the runner times its leases by it.
     pub async fn renew_lease(
         &self,
         org: OrgId,
@@ -802,33 +812,70 @@ impl Store {
         lease_seq: i64,
         ttl: Duration,
     ) -> Result<Option<Renewed>> {
+        self.renew(org, runner, job, lease_seq, ttl, ttl).await
+    }
+
+    /// Like [`Store::renew_lease`], but extends the lease only when less
+    /// than half of `ttl` is left, so the frequent calls that renew on the
+    /// side (`PushJobEvents`) mostly write nothing.
+    pub async fn renew_lease_lazily(
+        &self,
+        org: OrgId,
+        runner: Option<Uuid>,
+        job: Uuid,
+        lease_seq: i64,
+        ttl: Duration,
+    ) -> Result<Option<Renewed>> {
+        self.renew(org, runner, job, lease_seq, ttl, ttl / 2).await
+    }
+
+    /// Checks the lease, and extends it to `ttl` from now if less than
+    /// `below` is left. The first renewal also starts the job.
+    async fn renew(
+        &self,
+        org: OrgId,
+        runner: Option<Uuid>,
+        job: Uuid,
+        lease_seq: i64,
+        ttl: Duration,
+        below: Duration,
+    ) -> Result<Option<Renewed>> {
         let row = sqlx::query!(
-            r#"WITH j AS (
-                   UPDATE jobs j SET lease_expires_at = now() + $5,
-                       status = CASE WHEN j.status = 'assigned' THEN 'running' ELSE j.status END,
-                       started_at = coalesce(j.started_at, now()),
-                       version = j.version + (CASE WHEN j.status = 'assigned' THEN 1 ELSE 0 END)
+            r#"WITH cur AS (
+                   SELECT j.id, j.run_id, j.attempt, j.status,
+                          j.status = 'assigned' OR l.expires_at < now() + $6 AS extend
+                   FROM jobs j JOIN job_leases l ON l.org_id = j.org_id AND l.job_id = j.id
                    WHERE j.org_id = $1 AND j.id = $3 AND j.lease_seq = $4
-                     AND ($2::uuid IS NULL OR j.runner_id = $2)
+                     AND l.lease_seq = $4 AND ($2::uuid IS NULL OR l.runner_id = $2)
                      AND j.status IN ('assigned', 'running', 'canceling')
-                   RETURNING j.id, j.run_id, j.attempt, j.status, old.status = 'assigned' AS started
+               ), lease AS (
+                   UPDATE job_leases l SET expires_at = now() + $5
+                   FROM cur WHERE cur.extend AND l.org_id = $1 AND l.job_id = cur.id
+               ), started AS (
+                   UPDATE jobs j SET status = 'running', started_at = coalesce(j.started_at, now()),
+                       version = j.version + 1
+                   FROM cur WHERE cur.status = 'assigned'
+                     AND j.org_id = $1 AND j.id = cur.id AND j.status = 'assigned'
                ), a AS (
                    UPDATE job_attempts a SET started_at = coalesce(a.started_at, now())
-                   FROM j WHERE a.org_id = $1 AND a.job_id = j.id AND a.attempt = j.attempt
+                   FROM cur WHERE cur.status = 'assigned'
+                     AND a.org_id = $1 AND a.job_id = cur.id AND a.attempt = cur.attempt
                )
-               SELECT j.run_id AS "run!", j.attempt AS "attempt!",
-                      j.status = 'canceling' AS "cancelled!", j.started AS "started!" FROM j"#,
+               SELECT run_id, attempt, status = 'canceling' AS "cancelled!",
+                      status = 'assigned' AS "started!"
+               FROM cur"#,
             org.0,
             runner,
             job,
             lease_seq,
-            interval(ttl)
+            interval(ttl),
+            interval(below)
         )
         .fetch_optional(&self.pool)
         .await?;
         Ok(row.map(|r| Renewed {
             attempt: r.attempt,
-            run: r.run,
+            run: r.run_id,
             cancelled: r.cancelled,
             started: r.started,
         }))
@@ -870,9 +917,9 @@ impl Store {
         let row = sqlx::query!(
             r#"SELECT t.org_id, t.job_id, t.lease_seq, t.kind, t.step_idx, t.push_refs, j.run_id
                FROM job_tokens t
+               JOIN job_leases l ON l.org_id = t.org_id AND l.job_id = t.job_id
                JOIN jobs j ON j.org_id = t.org_id AND j.id = t.job_id
-               WHERE t.token_hash = $1 AND j.lease_seq = t.lease_seq
-                 AND j.status IN ('assigned', 'running', 'canceling')"#,
+               WHERE t.token_hash = $1 AND l.lease_seq = t.lease_seq"#,
             hash
         )
         .fetch_optional(&self.pool)
@@ -958,21 +1005,28 @@ impl Store {
     /// Deletes the tokens of jobs that ended or moved to another lease.
     pub async fn delete_dead_job_tokens(&self) -> Result<u64> {
         Ok(sqlx::query!(
-            r#"DELETE FROM job_tokens t USING jobs j
-               WHERE j.org_id = t.org_id AND j.id = t.job_id
-                 AND (j.lease_seq <> t.lease_seq
-                      OR j.status NOT IN ('assigned', 'running', 'canceling'))"#
+            r#"DELETE FROM job_tokens t
+               WHERE NOT EXISTS (SELECT 1 FROM job_leases l
+                                 WHERE l.org_id = t.org_id AND l.job_id = t.job_id
+                                   AND l.lease_seq = t.lease_seq)"#
         )
         .execute(&self.pool)
         .await?
         .rows_affected())
     }
 
-    /// A job's lease state, if it exists in `org`.
+    /// A job's lease state, if it exists in `org`. The runner is the one
+    /// holding its lease, or once that ended, the one its last attempt had.
     pub async fn job_lease(&self, org: OrgId, job: Uuid) -> Result<Option<JobLease>> {
         let row = sqlx::query!(
-            r#"SELECT run_id, status, result, runner_id, lease_seq, attempt FROM jobs
-               WHERE org_id = $1 AND id = $2"#,
+            r#"SELECT j.run_id, j.status, j.result, coalesce(l.runner_id, a.runner_id) AS runner_id,
+                      j.lease_seq, j.attempt
+               FROM jobs j
+               LEFT JOIN job_leases l
+                 ON l.org_id = j.org_id AND l.job_id = j.id AND l.lease_seq = j.lease_seq
+               LEFT JOIN job_attempts a
+                 ON a.org_id = j.org_id AND a.job_id = j.id AND a.attempt = j.attempt
+               WHERE j.org_id = $1 AND j.id = $2"#,
             org.0,
             job
         )
@@ -1024,13 +1078,13 @@ impl Store {
     ) -> Result<Vec<OverdueJob>> {
         let ms = |d: Duration| i64::try_from(d.as_millis()).unwrap_or(i64::MAX);
         let rows = sqlx::query!(
-            r#"SELECT org_id, run_id, id,
-                      least(CASE timeout_ms WHEN 0 THEN $1 ELSE timeout_ms END, $2)
+            r#"SELECT j.org_id, j.run_id, j.id,
+                      least(CASE j.timeout_ms WHEN 0 THEN $1 ELSE j.timeout_ms END, $2)
                           AS "timeout_ms!"
-               FROM jobs
-               WHERE status = 'running' AND started_at IS NOT NULL
-                 AND started_at + make_interval(secs =>
-                       (least(CASE timeout_ms WHEN 0 THEN $1 ELSE timeout_ms END, $2) + $3)
+               FROM job_leases l JOIN jobs j ON j.org_id = l.org_id AND j.id = l.job_id
+               WHERE j.status = 'running' AND j.started_at IS NOT NULL
+                 AND j.started_at + make_interval(secs =>
+                       (least(CASE j.timeout_ms WHEN 0 THEN $1 ELSE j.timeout_ms END, $2) + $3)
                        / 1000.0) < now()
                LIMIT $4"#,
             ms(default),
@@ -1055,9 +1109,10 @@ impl Store {
     /// locked: [`RunTx::release_job`] rechecks the lease.
     pub async fn expired_leases(&self, limit: i64) -> Result<Vec<LeasedJob>> {
         let rows = sqlx::query!(
-            r#"SELECT org_id, id, run_id, status, lease_seq, attempt FROM jobs
-               WHERE status IN ('assigned', 'running', 'canceling') AND lease_expires_at < now()
-               ORDER BY lease_expires_at
+            r#"SELECT j.org_id, j.id, j.run_id, j.status, j.lease_seq, j.attempt
+               FROM job_leases l JOIN jobs j ON j.org_id = l.org_id AND j.id = l.job_id
+               WHERE l.expires_at < now()
+               ORDER BY l.expires_at
                LIMIT $1"#,
             limit
         )
@@ -1298,20 +1353,29 @@ impl RunTx {
         ttl: Duration,
     ) -> Result<Option<Lease>> {
         let row = sqlx::query!(
-            r#"UPDATE jobs SET status = 'assigned', runner_id = $3, lease_seq = lease_seq + 1,
-                   lease_expires_at = now() + $4, attempt = attempt + 1, version = version + 1
+            r#"UPDATE jobs SET status = 'assigned', lease_seq = lease_seq + 1,
+                   attempt = attempt + 1, version = version + 1
                WHERE org_id = $1 AND id = $2 AND status = 'queued'
                RETURNING lease_seq, attempt, run_attempt"#,
             self.org.0,
-            job,
-            runner,
-            interval(ttl)
+            job
         )
         .fetch_optional(&mut *self.tx)
         .await?;
         let Some(row) = row else {
             return Ok(None);
         };
+        sqlx::query!(
+            r#"INSERT INTO job_leases (org_id, job_id, runner_id, lease_seq, expires_at)
+               VALUES ($1, $2, $3, $4, now() + $5)"#,
+            self.org.0,
+            job,
+            runner,
+            row.lease_seq,
+            interval(ttl)
+        )
+        .execute(&mut *self.tx)
+        .await?;
         sqlx::query!(
             r#"INSERT INTO job_attempts (org_id, job_id, attempt, run_attempt, runner_id,
                                         lease_seq)
@@ -1359,9 +1423,12 @@ impl RunTx {
                                   AND cancel_code IS NOT NULL
                                  THEN cancel_reason ELSE $7 END,
                    allowed_failure = $8,
-                   finished_at = now(), lease_expires_at = NULL, version = version + 1
-               WHERE org_id = $1 AND id = $2 AND runner_id = $3 AND lease_seq = $4
+                   finished_at = now(), version = version + 1
+               WHERE org_id = $1 AND id = $2 AND lease_seq = $4
                  AND status IN ('assigned', 'running', 'canceling')
+                 AND EXISTS (SELECT 1 FROM job_leases l
+                             WHERE l.org_id = $1 AND l.job_id = $2 AND l.runner_id = $3
+                               AND l.lease_seq = $4)
                RETURNING attempt, result AS "result!", reason_code, reason"#,
             self.org.0,
             job,
@@ -1382,6 +1449,7 @@ impl RunTx {
             code: parse_opt(row.reason_code.as_deref())?,
             reason: row.reason,
         };
+        self.end_lease(job).await?;
         self.close_attempt(job, row.attempt, &end, None).await?;
         Ok(true)
     }
@@ -1439,9 +1507,12 @@ impl RunTx {
     ) -> Result<bool> {
         let attempt = sqlx::query_scalar!(
             r#"UPDATE jobs SET status = 'queued', queued_at = now(), started_at = NULL,
-                   lease_expires_at = NULL, version = version + 1
-               WHERE org_id = $1 AND id = $2 AND runner_id = $3 AND lease_seq = $4
+                   version = version + 1
+               WHERE org_id = $1 AND id = $2 AND lease_seq = $4
                  AND status IN ('assigned', 'running')
+                 AND EXISTS (SELECT 1 FROM job_leases l
+                             WHERE l.org_id = $1 AND l.job_id = $2 AND l.runner_id = $3
+                               AND l.lease_seq = $4)
                RETURNING attempt"#,
             self.org.0,
             job,
@@ -1454,8 +1525,21 @@ impl RunTx {
             return Ok(false);
         };
         let rule = i16::try_from(rule).unwrap_or(i16::MAX);
+        self.end_lease(job).await?;
         self.close_attempt(job, attempt, end, Some(rule)).await?;
         Ok(true)
+    }
+
+    /// Deletes `job`'s lease: its runner no longer has it.
+    pub(crate) async fn end_lease(&mut self, job: Uuid) -> Result<()> {
+        sqlx::query!(
+            "DELETE FROM job_leases WHERE org_id = $1 AND job_id = $2",
+            self.org.0,
+            job
+        )
+        .execute(&mut *self.tx)
+        .await?;
+        Ok(())
     }
 
     /// Ends an attempt, with the exit code of the step that failed it and
@@ -1557,14 +1641,14 @@ impl RunTx {
         } else {
             (lost, None)
         };
+        self.end_lease(job).await?;
         self.close_attempt(job, row.attempt, &attempt_end, None)
             .await?;
         match job_end {
             Some(end) => {
                 sqlx::query!(
                     r#"UPDATE jobs SET status = 'ended', result = $3, reason_code = $4,
-                           reason = $5, finished_at = now(), lease_expires_at = NULL,
-                           version = version + 1
+                           reason = $5, finished_at = now(), version = version + 1
                        WHERE org_id = $1 AND id = $2"#,
                     self.org.0,
                     job,
@@ -1579,7 +1663,7 @@ impl RunTx {
             None => {
                 sqlx::query!(
                     r#"UPDATE jobs SET status = 'queued', queued_at = now(), started_at = NULL,
-                           lease_expires_at = NULL, version = version + 1
+                           version = version + 1
                        WHERE org_id = $1 AND id = $2"#,
                     self.org.0,
                     job

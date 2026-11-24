@@ -215,7 +215,7 @@ impl RunTx {
         let code = why.code.map(ReasonCode::as_str);
         sqlx::query!(
             r#"UPDATE jobs SET status = 'ended', result = $3, reason_code = $4, reason = $5,
-                   finished_at = now(), lease_expires_at = NULL, version = version + 1
+                   finished_at = now(), version = version + 1
                WHERE org_id = $1 AND id = $2 AND status IN ('pending', 'waiting', 'queued')"#,
             self.org.0,
             job,

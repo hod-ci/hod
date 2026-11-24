@@ -1,10 +1,21 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT run_id, status, result, runner_id, lease_seq, attempt FROM jobs\n               WHERE org_id = $1 AND id = $2",
+  "query": "SELECT j.id, j.run_id, j.status, j.lease_seq, j.attempt\n               FROM job_leases l JOIN jobs j ON j.org_id = l.org_id AND j.id = l.job_id\n               WHERE l.org_id = $1 AND l.runner_id = $2 AND j.lease_seq = l.lease_seq",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
         "name": "run_id",
         "type_info": "Uuid",
         "origin": {
@@ -15,7 +26,7 @@
         }
       },
       {
-        "ordinal": 1,
+        "ordinal": 2,
         "name": "status",
         "type_info": "Text",
         "origin": {
@@ -26,29 +37,7 @@
         }
       },
       {
-        "ordinal": 2,
-        "name": "result",
-        "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "jobs",
-            "name": "result"
-          }
-        }
-      },
-      {
         "ordinal": 3,
-        "name": "runner_id",
-        "type_info": "Uuid",
-        "origin": {
-          "Table": {
-            "table": "jobs",
-            "name": "runner_id"
-          }
-        }
-      },
-      {
-        "ordinal": 4,
         "name": "lease_seq",
         "type_info": "Int8",
         "origin": {
@@ -59,7 +48,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 4,
         "name": "attempt",
         "type_info": "Int4",
         "origin": {
@@ -79,11 +68,10 @@
     "nullable": [
       false,
       false,
-      true,
-      true,
+      false,
       false,
       false
     ]
   },
-  "hash": "28c62ef993d43cac9bed2e31754175186afa5d8fb411453b3190dffe83d8e94b"
+  "hash": "b4f3c5a6dbbf11256a6e2994bb1ab391bc863a871cdecc12e9b4632871b7a58f"
 }

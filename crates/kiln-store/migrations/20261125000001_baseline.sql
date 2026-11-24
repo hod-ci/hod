@@ -5,20 +5,23 @@
 -- Conventions:
 -- - Every org-data table has org_id first in its primary key and indexes
 --   (ADR-0011).
--- - IDs are UUIDv7 made by the server.
+-- - IDs are UUIDv7, made by the server (the uuidv7() defaults are for
+--   people writing rows by hand).
+-- - Deleting a run deletes everything under it (ON DELETE CASCADE), so
+--   retention deletes runs; every foreign key has an index for that.
 -- - Statuses are text with CHECK constraints, so adding one is a plain
 --   migration.
 -- - Secrets are stored as SHA-256 hashes.
 
 CREATE TABLE orgs (
-    id          uuid PRIMARY KEY,
+    id          uuid PRIMARY KEY DEFAULT uuidv7(),
     name        text NOT NULL UNIQUE,
     created_at  timestamptz NOT NULL DEFAULT now()
 );
 
 CREATE TABLE projects (
     org_id           uuid NOT NULL REFERENCES orgs (id),
-    id               uuid NOT NULL,
+    id               uuid NOT NULL DEFAULT uuidv7(),
     name             text NOT NULL,
     -- Projects are found by repository URL on trigger.
     repo_url         text NOT NULL,
@@ -46,7 +49,7 @@ CREATE TABLE server_keys (
 -- its result once ended. The attempt counts reruns of its failed jobs.
 CREATE TABLE runs (
     org_id              uuid NOT NULL,
-    id                  uuid NOT NULL,
+    id                  uuid NOT NULL DEFAULT uuidv7(),
     project_id          uuid NOT NULL,
     number              bigint NOT NULL,
     status              text NOT NULL
@@ -107,7 +110,7 @@ CREATE INDEX runs_group_members ON runs (org_id, concurrency_group)
 -- by signing assertions with it (ADR-0013).
 CREATE TABLE runners (
     org_id        uuid NOT NULL REFERENCES orgs (id),
-    id            uuid NOT NULL,
+    id            uuid NOT NULL DEFAULT uuidv7(),
     pool          text NOT NULL,
     name          text NOT NULL,
     labels        text[] NOT NULL,
@@ -120,19 +123,20 @@ CREATE TABLE runners (
     status        text NOT NULL CHECK (status IN ('online', 'draining', 'gone')),
     public_key    bytea CHECK (octet_length(public_key) = 32),
     created_at    timestamptz NOT NULL DEFAULT now(),
+    -- Moved forward by the runner's calls, at most every 30 s, so it costs
+    -- little. Not indexed, so that write is a HOT update; the lease
+    -- watcher's sweep for runners not seen for a while reads the table.
     last_seen_at  timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (org_id, id)
 );
 -- Assertions name a runner by its ID alone.
 CREATE UNIQUE INDEX runners_by_id ON runners (id);
--- Runners not seen for a while are marked gone by the lease watcher.
-CREATE INDEX runners_seen ON runners (last_seen_at) WHERE status <> 'gone';
 
 -- Registration tokens: the server's configured token (KILN_RUNNER_TOKEN)
 -- is replaced on every start; tokens created through the API are kept.
 CREATE TABLE registration_tokens (
     org_id      uuid NOT NULL REFERENCES orgs (id),
-    id          uuid NOT NULL,
+    id          uuid NOT NULL DEFAULT uuidv7(),
     pool        text NOT NULL,
     token_hash  bytea NOT NULL UNIQUE,  -- SHA-256
     one_time    boolean NOT NULL,
@@ -150,9 +154,10 @@ CREATE TABLE runner_access_tokens (
     runner_id   uuid NOT NULL,
     expires_at  timestamptz NOT NULL,
     PRIMARY KEY (org_id, token_hash),
-    FOREIGN KEY (org_id, runner_id) REFERENCES runners (org_id, id)
+    FOREIGN KEY (org_id, runner_id) REFERENCES runners (org_id, id) ON DELETE CASCADE
 );
 CREATE INDEX runner_access_tokens_expiry ON runner_access_tokens (expires_at);
+CREATE INDEX runner_access_tokens_by_runner ON runner_access_tokens (org_id, runner_id);
 
 -- The jti of every assertion accepted, until it expires, so none is
 -- accepted twice.
@@ -161,18 +166,43 @@ CREATE TABLE runner_assertions (
     runner_id   uuid NOT NULL,
     jti         text NOT NULL,
     expires_at  timestamptz NOT NULL,
-    PRIMARY KEY (org_id, runner_id, jti)
+    PRIMARY KEY (org_id, runner_id, jti),
+    FOREIGN KEY (org_id, runner_id) REFERENCES runners (org_id, id) ON DELETE CASCADE
 );
 CREATE INDEX runner_assertions_expiry ON runner_assertions (expires_at);
 
 -- Jobs ------------------------------------------------------------------
+
+-- Why a job or an attempt ended without success, and the result each code
+-- gives (kiln_api::ReasonCode, whose list a test compares with this one).
+-- A table, not a CHECK, so a new code is one INSERT in a migration.
+CREATE TABLE reason_codes (
+    code    text PRIMARY KEY,
+    result  text NOT NULL CHECK (result IN (
+                'failure', 'error', 'cancelled', 'skipped', 'timed_out'))
+);
+INSERT INTO reason_codes (code, result) VALUES
+    ('script', 'failure'),
+    ('missing_output', 'failure'),
+    ('output_conflict', 'failure'),
+    ('expression', 'failure'),
+    ('setup', 'error'),
+    ('checkout', 'error'),
+    ('runner_error', 'error'),
+    ('runner_lost', 'error'),
+    ('no_runner', 'error'),
+    ('condition', 'skipped'),
+    ('dependency', 'skipped'),
+    ('cancelled', 'cancelled'),
+    ('superseded', 'cancelled'),
+    ('timeout', 'timed_out');
 
 -- A job's status says where it is (pending, waiting, queued, assigned,
 -- running, canceling, ended), its result how it ended, and its reason code
 -- why (docs/design/server-state.md, section 3).
 CREATE TABLE jobs (
     org_id              uuid NOT NULL,
-    id                  uuid NOT NULL,
+    id                  uuid NOT NULL DEFAULT uuidv7(),
     run_id              uuid NOT NULL,
     name                text NOT NULL,
     needs               text[] NOT NULL,
@@ -196,10 +226,7 @@ CREATE TABLE jobs (
                             'canceling', 'ended')),
     result              text CHECK (result IN (
                             'success', 'failure', 'error', 'cancelled', 'skipped', 'timed_out')),
-    reason_code         text CHECK (reason_code IN (
-                            'script', 'missing_output', 'output_conflict', 'expression', 'setup',
-                            'checkout', 'runner_error', 'runner_lost', 'no_runner', 'condition',
-                            'dependency', 'cancelled', 'superseded', 'timeout')),
+    reason_code         text REFERENCES reason_codes (code),
     reason              text NOT NULL DEFAULT '',
     -- It failed, and its `allow_failure:` allows that: it reads as a
     -- success to the jobs that need it and to the run.
@@ -210,9 +237,10 @@ CREATE TABLE jobs (
     run_attempt         integer NOT NULL DEFAULT 1,
     max_attempts        integer NOT NULL DEFAULT 3,
     retry_running       boolean NOT NULL DEFAULT true,
-    runner_id           uuid,
+    -- The current lease, which increases with every assignment and fences
+    -- a runner that lost the job. Who holds it, and until when, is in
+    -- job_leases; who held each one is in job_attempts.
     lease_seq           bigint NOT NULL DEFAULT 0,
-    lease_expires_at    timestamptz,
     -- The job's own concurrency group (see runs).
     concurrency_group   text,
     concurrency_policy  text
@@ -229,31 +257,53 @@ CREATE TABLE jobs (
     version             bigint NOT NULL DEFAULT 0,
     PRIMARY KEY (org_id, id),
     UNIQUE (org_id, run_id, name),
-    FOREIGN KEY (org_id, run_id) REFERENCES runs (org_id, id),
-    FOREIGN KEY (org_id, runner_id) REFERENCES runners (org_id, id),
+    FOREIGN KEY (org_id, run_id) REFERENCES runs (org_id, id) ON DELETE CASCADE,
     CONSTRAINT jobs_result_when_ended CHECK ((status = 'ended') = (result IS NOT NULL)),
     CONSTRAINT jobs_code_unless_success CHECK (
         (result IS NULL OR result = 'success') = (reason_code IS NULL)),
     CONSTRAINT jobs_policy_with_group
         CHECK ((concurrency_group IS NULL) = (concurrency_policy IS NULL))
+) WITH (
+    -- Updated a handful of times per attempt: room for HOT updates, and
+    -- vacuum before dead rows pile up in the dispatch indexes.
+    fillfactor = 85,
+    autovacuum_vacuum_scale_factor = 0.02
 );
 
 -- Dispatch reads the oldest queued jobs; partial, so it stays small.
 CREATE INDEX jobs_queued ON jobs (org_id, queued_at) WHERE status = 'queued';
 -- The queue timeout finds jobs no runner took, across orgs.
 CREATE INDEX jobs_queued_since ON jobs (queued_at) WHERE status = 'queued';
--- The lease watcher finds expired leases. A canceling job is still leased:
--- its runner is stopping it.
-CREATE INDEX jobs_leased ON jobs (lease_expires_at)
-    WHERE status IN ('assigned', 'running', 'canceling');
--- A runner's jobs, for its Sync: leases to renew, replies that were lost.
-CREATE INDEX jobs_by_runner ON jobs (org_id, runner_id)
-    WHERE status IN ('assigned', 'running', 'canceling');
 -- Concurrency-group admission (see runs).
 CREATE INDEX jobs_group_waiting ON jobs (concurrency_group)
     WHERE status = 'waiting' AND group_joined_at IS NOT NULL AND group_admitted_at IS NULL;
 CREATE INDEX jobs_group_members ON jobs (org_id, concurrency_group)
     WHERE concurrency_group IS NOT NULL AND status <> 'ended';
+
+-- The lease of each assigned, running or canceling job: a row from its
+-- assignment until the lease ends. Kept apart from jobs because runners
+-- renew leases all the time: this row is small, expires_at has no index
+-- (the lease watcher reads the whole table, which holds only the jobs with
+-- runners), and its page has room, so a renewal is a HOT update that
+-- writes no index.
+CREATE TABLE job_leases (
+    org_id      uuid NOT NULL,
+    job_id      uuid NOT NULL,
+    runner_id   uuid NOT NULL,
+    -- The jobs row's lease_seq when it was assigned.
+    lease_seq   bigint NOT NULL,
+    expires_at  timestamptz NOT NULL,
+    PRIMARY KEY (org_id, job_id),
+    FOREIGN KEY (org_id, job_id) REFERENCES jobs (org_id, id) ON DELETE CASCADE,
+    -- A runner can't be deleted while it holds a lease.
+    FOREIGN KEY (org_id, runner_id) REFERENCES runners (org_id, id)
+) WITH (
+    fillfactor = 50,
+    autovacuum_vacuum_scale_factor = 0,
+    autovacuum_vacuum_threshold = 1000
+);
+-- A runner's jobs, for its Sync: leases to renew, replies that were lost.
+CREATE INDEX job_leases_by_runner ON job_leases (org_id, runner_id);
 
 -- Every assignment of a job. A row is written when the job is assigned and
 -- closed when the attempt ends, then never changed again but for its log's
@@ -273,10 +323,7 @@ CREATE TABLE job_attempts (
     finished_at   timestamptz,
     result        text CHECK (result IN (
                       'success', 'failure', 'error', 'cancelled', 'skipped', 'timed_out')),
-    reason_code   text CHECK (reason_code IN (
-                      'script', 'missing_output', 'output_conflict', 'expression', 'setup',
-                      'checkout', 'runner_error', 'runner_lost', 'no_runner', 'condition',
-                      'dependency', 'cancelled', 'superseded', 'timeout')),
+    reason_code   text REFERENCES reason_codes (code),
     reason        text NOT NULL DEFAULT '',
     -- The exit code of the step that failed the attempt, if one did.
     exit_code     integer,
@@ -295,9 +342,14 @@ CREATE TABLE job_attempts (
     log_len       bigint NOT NULL DEFAULT 0,
     log_stored    boolean NOT NULL DEFAULT false,
     PRIMARY KEY (org_id, job_id, attempt),
-    FOREIGN KEY (org_id, job_id) REFERENCES jobs (org_id, id),
-    FOREIGN KEY (org_id, runner_id) REFERENCES runners (org_id, id)
+    FOREIGN KEY (org_id, job_id) REFERENCES jobs (org_id, id) ON DELETE CASCADE,
+    FOREIGN KEY (org_id, runner_id) REFERENCES runners (org_id, id) ON DELETE SET NULL (runner_id)
+) WITH (
+    fillfactor = 85,
+    autovacuum_vacuum_scale_factor = 0.02
 );
+CREATE INDEX job_attempts_by_runner ON job_attempts (org_id, runner_id)
+    WHERE runner_id IS NOT NULL;
 -- The archiver's sweep, across orgs: ended attempts whose logs are still
 -- in log_chunks.
 CREATE INDEX job_attempts_unarchived ON job_attempts (finished_at)
@@ -322,8 +374,9 @@ CREATE TABLE steps (
     -- to the next step's.
     log_offset   bigint,
     PRIMARY KEY (org_id, job_id, attempt, idx),
-    FOREIGN KEY (org_id, job_id) REFERENCES jobs (org_id, id)
-);
+    FOREIGN KEY (org_id, job_id, attempt) REFERENCES job_attempts (org_id, job_id, attempt)
+        ON DELETE CASCADE
+) WITH (autovacuum_vacuum_scale_factor = 0.05);
 
 -- A running attempt's log waits here, chunk by chunk, so it survives a
 -- server restart. When the attempt ends, its chunks become one blob and
@@ -338,6 +391,7 @@ CREATE TABLE log_chunks (
     data      bytea NOT NULL,
     PRIMARY KEY (org_id, job_id, attempt, "offset"),
     FOREIGN KEY (org_id, job_id, attempt) REFERENCES job_attempts (org_id, job_id, attempt)
+        ON DELETE CASCADE
 ) WITH (
     autovacuum_vacuum_scale_factor = 0.01,
     toast.autovacuum_vacuum_scale_factor = 0.01
@@ -350,7 +404,7 @@ CREATE TABLE job_outputs (
     size      bigint NOT NULL,
     sha256    text NOT NULL,
     PRIMARY KEY (org_id, job_id, blob_key),
-    FOREIGN KEY (org_id, job_id) REFERENCES jobs (org_id, id)
+    FOREIGN KEY (org_id, job_id) REFERENCES jobs (org_id, id) ON DELETE CASCADE
 );
 
 -- Job tokens (ADR-0013): issued with each assignment, valid only while
@@ -367,7 +421,7 @@ CREATE TABLE job_tokens (
     push_refs   text[] NOT NULL DEFAULT '{}',
     created_at  timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (org_id, token_hash),
-    FOREIGN KEY (org_id, job_id) REFERENCES jobs (org_id, id)
+    FOREIGN KEY (org_id, job_id) REFERENCES jobs (org_id, id) ON DELETE CASCADE
 );
 CREATE INDEX job_tokens_by_job ON job_tokens (org_id, job_id);
 
@@ -424,7 +478,7 @@ CREATE INDEX cache_entries_unused ON cache_entries (last_used_at);
 -- (a run started), ignored (nothing to do) or failed.
 CREATE TABLE webhook_deliveries (
     org_id           uuid NOT NULL REFERENCES orgs (id),
-    id               uuid NOT NULL,
+    id               uuid NOT NULL DEFAULT uuidv7(),
     forge            text NOT NULL,
     -- The forge's ID for the delivery; a redelivery repeats it.
     delivery_id      text NOT NULL,
@@ -443,12 +497,15 @@ CREATE TABLE webhook_deliveries (
     finished_at      timestamptz,
     PRIMARY KEY (org_id, id),
     UNIQUE (org_id, forge, delivery_id),
-    FOREIGN KEY (org_id, run_id) REFERENCES runs (org_id, id),
+    -- A delivery that started a run goes with it.
+    FOREIGN KEY (org_id, run_id) REFERENCES runs (org_id, id) ON DELETE CASCADE,
     CHECK ((status = 'done') = (run_id IS NOT NULL))
 );
 CREATE INDEX webhook_deliveries_pending ON webhook_deliveries (received_at)
     WHERE status = 'pending';
 CREATE INDEX webhook_deliveries_by_org ON webhook_deliveries (org_id, received_at DESC);
+CREATE INDEX webhook_deliveries_by_run ON webhook_deliveries (org_id, run_id)
+    WHERE run_id IS NOT NULL;
 
 -- What Kiln wants the forge to show, one row per run and context
 -- (`kiln/<job> (<trigger>)`, or `kiln (<trigger>)`, or `kiln` when the
@@ -458,7 +515,7 @@ CREATE INDEX webhook_deliveries_by_org ON webhook_deliveries (org_id, received_a
 -- into one post.
 CREATE TABLE commit_statuses (
     org_id            uuid NOT NULL REFERENCES orgs (id),
-    id                uuid NOT NULL,
+    id                uuid NOT NULL DEFAULT uuidv7(),
     -- The run, or NULL for a pipeline that never became a run.
     run_id            uuid,
     -- Rows without a run are keyed by the delivery they came from.
@@ -496,8 +553,9 @@ CREATE TABLE commit_statuses (
     created_at        timestamptz NOT NULL DEFAULT now(),
     updated_at        timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (org_id, id),
-    FOREIGN KEY (org_id, run_id) REFERENCES runs (org_id, id),
-    FOREIGN KEY (org_id, delivery_id) REFERENCES webhook_deliveries (org_id, id),
+    FOREIGN KEY (org_id, run_id) REFERENCES runs (org_id, id) ON DELETE CASCADE,
+    FOREIGN KEY (org_id, delivery_id) REFERENCES webhook_deliveries (org_id, id)
+        ON DELETE CASCADE,
     CHECK ((run_id IS NULL) <> (delivery_id IS NULL))
 );
 CREATE UNIQUE INDEX commit_statuses_run ON commit_statuses (org_id, run_id, context)

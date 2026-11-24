@@ -1,32 +1,10 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT org_id, id, run_id, status, lease_seq, attempt FROM jobs\n               WHERE status IN ('assigned', 'running', 'canceling') AND lease_expires_at < now()\n               ORDER BY lease_expires_at\n               LIMIT $1",
+  "query": "SELECT j.run_id, j.status, j.result, coalesce(l.runner_id, a.runner_id) AS runner_id,\n                      j.lease_seq, j.attempt\n               FROM jobs j\n               LEFT JOIN job_leases l\n                 ON l.org_id = j.org_id AND l.job_id = j.id AND l.lease_seq = j.lease_seq\n               LEFT JOIN job_attempts a\n                 ON a.org_id = j.org_id AND a.job_id = j.id AND a.attempt = j.attempt\n               WHERE j.org_id = $1 AND j.id = $2",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "org_id",
-        "type_info": "Uuid",
-        "origin": {
-          "Table": {
-            "table": "jobs",
-            "name": "org_id"
-          }
-        }
-      },
-      {
-        "ordinal": 1,
-        "name": "id",
-        "type_info": "Uuid",
-        "origin": {
-          "Table": {
-            "table": "jobs",
-            "name": "id"
-          }
-        }
-      },
-      {
-        "ordinal": 2,
         "name": "run_id",
         "type_info": "Uuid",
         "origin": {
@@ -37,7 +15,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 1,
         "name": "status",
         "type_info": "Text",
         "origin": {
@@ -46,6 +24,23 @@
             "name": "status"
           }
         }
+      },
+      {
+        "ordinal": 2,
+        "name": "result",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "result"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "runner_id",
+        "type_info": "Uuid",
+        "origin": "Expression"
       },
       {
         "ordinal": 4,
@@ -72,17 +67,18 @@
     ],
     "parameters": {
       "Left": [
-        "Int8"
+        "Uuid",
+        "Uuid"
       ]
     },
     "nullable": [
       false,
       false,
-      false,
-      false,
+      true,
+      null,
       false,
       false
     ]
   },
-  "hash": "a2abc7a57fbb91131a7eb6342fbdac32f578ee416dc39da3805a63c0061a33ef"
+  "hash": "6da4af3aad08118b782194e85a251454a3040507b8597e87bc74c3833d706b9d"
 }
