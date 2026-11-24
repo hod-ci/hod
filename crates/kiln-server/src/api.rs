@@ -76,6 +76,8 @@ fn routes() -> OpenApiRouter<Arc<App>> {
         .routes(routes!(get_job))
         .routes(routes!(get_log))
         .routes(routes!(stream_log))
+        .routes(routes!(get_service_log))
+        .routes(routes!(stream_service_log))
         .routes(routes!(forgejo_webhook))
         .routes(routes!(github_webhook))
         .routes(routes!(list_deliveries))
@@ -645,6 +647,14 @@ async fn get_job(
     let mut out = Vec::with_capacity(attempts.len());
     for a in attempts {
         let steps = app.store.job_steps(org_id, job_id, a.attempt).await?;
+        let services = app
+            .store
+            .job_services(org_id, job_id, a.attempt)
+            .await?
+            .into_iter()
+            .map(service_to_api)
+            .collect::<Result<_, _>>()
+            .map_err(ApiError::internal)?;
         out.push(JobAttempt {
             attempt: a.attempt,
             run_attempt: a.run_attempt,
@@ -656,6 +666,7 @@ async fn get_job(
             reason_code: a.reason_code,
             reason: a.reason,
             steps,
+            services,
         });
     }
     api.attempts = out;
@@ -802,6 +813,155 @@ async fn stream_log(
         .unwrap_or(0);
     let sse = crate::log_stream::stream(app.clone(), org_id, job.id, attempt, None, offset);
     // nginx buffers responses unless told not to.
+    Ok((
+        [(
+            HeaderName::from_static("x-accel-buffering"),
+            HeaderValue::from_static("no"),
+        )],
+        sse,
+    )
+        .into_response())
+}
+
+fn service_to_api(s: kiln_store::logs::Service) -> Result<kiln_api::Service, String> {
+    Ok(kiln_api::Service {
+        name: s.name,
+        image: s.image,
+        status: s.status.parse()?,
+        exit_code: s.exit_code,
+        ready_at: s.ready_at,
+        exited_at: s.exited_at,
+    })
+}
+
+/// The job a service log request names, checked against its pipeline:
+/// the service must be one of the job's.
+async fn service_attempt(
+    app: &App,
+    org: &str,
+    project: &str,
+    number: i64,
+    job: &str,
+    service: &str,
+    attempt: Option<i32>,
+) -> Result<(OrgId, kiln_store::Job, i32), ApiError> {
+    let (org_id, job, attempt) = log_attempt(app, org, project, number, job, attempt).await?;
+    let data = app
+        .store
+        .assignment_data(org_id, job.id)
+        .await?
+        .ok_or_else(|| ApiError::not_found(format!("no job {:?}", job.name)))?;
+    let pipeline =
+        <kiln_pipeline::ir::Pipeline as buffa::Message>::decode_from_slice(&data.pipeline_ir)
+            .map_err(|e| ApiError::internal(format!("the run's pipeline is unreadable: {e}")))?;
+    let declared = pipeline
+        .jobs
+        .iter()
+        .find(|j| j.name == job.name)
+        .is_some_and(|j| j.services.iter().any(|s| s.name == service));
+    if !declared {
+        return Err(ApiError::not_found(format!(
+            "job {:?} has no service {service:?}",
+            job.name
+        )));
+    }
+    Ok((org_id, job, attempt))
+}
+
+/// Read a job's service's log from a byte offset.
+///
+/// Like the job's log (`…/jobs/{job}/log`): poll with the offset from the
+/// `kiln-log-next-offset` header until `kiln-log-complete` is `true`. A
+/// service's log is what it wrote while its job ran.
+#[utoipa::path(
+    get,
+    path = "/orgs/{org}/projects/{project}/runs/{number}/jobs/{job}/services/{service}/log",
+    tag = "runs",
+    params(
+        ("org" = String, Path, description = "Org name"),
+        ("project" = String, Path, description = "Project name"),
+        ("number" = i64, Path, description = "Run number within the project"),
+        ("job" = String, Path, description = "Job name"),
+        ("service" = String, Path, description = "Service name"),
+        LogQuery,
+    ),
+    responses(
+        (status = OK, content_type = "text/plain", body = String,
+         description = "Log bytes from the offset, ANSI codes kept; may be empty",
+         headers(
+             ("kiln-log-next-offset" = u64, description = "Offset to read from next"),
+             ("kiln-log-complete" = bool, description = "True when the attempt has ended and this response reaches the end of the log"),
+         )),
+        (status = NOT_FOUND, body = Problem, content_type = "application/problem+json", description = "No such org, project, run, job, service or attempt"),
+    )
+)]
+async fn get_service_log(
+    State(app): State<Arc<App>>,
+    _: Admin,
+    ApiPath((org, project, number, job, service)): ApiPath<(String, String, i64, String, String)>,
+    ApiQuery(q): ApiQuery<LogQuery>,
+) -> Result<Response, ApiError> {
+    let (org_id, job, attempt) =
+        service_attempt(&app, &org, &project, number, &job, &service, q.attempt).await?;
+    let offset = q.offset.unwrap_or(0);
+    let ended = attempt < job.attempt || job.status == JobStatus::Ended;
+    let (data, complete) = read_log(&app, org_id, job.id, attempt, Some(&service), offset, ended)
+        .await
+        .map_err(ApiError::internal)?;
+    let next = offset + data.len() as u64;
+    Ok((
+        [
+            (
+                header::CONTENT_TYPE,
+                "text/plain; charset=utf-8".to_string(),
+            ),
+            (HeaderName::from_static(LOG_NEXT_OFFSET), next.to_string()),
+            (HeaderName::from_static(LOG_COMPLETE), complete.to_string()),
+        ],
+        data,
+    )
+        .into_response())
+}
+
+/// Follow a job's service's log as Server-Sent Events.
+///
+/// The same events as the job's log stream (`…/jobs/{job}/log/stream`).
+#[utoipa::path(
+    get,
+    path = "/orgs/{org}/projects/{project}/runs/{number}/jobs/{job}/services/{service}/log/stream",
+    tag = "runs",
+    params(
+        ("org" = String, Path, description = "Org name"),
+        ("project" = String, Path, description = "Project name"),
+        ("number" = i64, Path, description = "Run number within the project"),
+        ("job" = String, Path, description = "Job name"),
+        ("service" = String, Path, description = "Service name"),
+        ("Last-Event-ID" = Option<u64>, Header, description = "Offset to resume from; wins over `offset`"),
+        LogQuery,
+    ),
+    responses(
+        (status = OK, content_type = "text/event-stream", body = String,
+         description = "`log` events with `LogText` data, then one `end` event with `LogEnd` data"),
+        (status = NOT_FOUND, body = Problem, content_type = "application/problem+json", description = "No such org, project, run, job, service or attempt"),
+    )
+)]
+async fn stream_service_log(
+    State(app): State<Arc<App>>,
+    _: Admin,
+    headers: axum::http::HeaderMap,
+    ApiPath((org, project, number, job, service)): ApiPath<(String, String, i64, String, String)>,
+    ApiQuery(q): ApiQuery<LogQuery>,
+) -> Result<Response, ApiError> {
+    let (org_id, job, attempt) =
+        service_attempt(&app, &org, &project, number, &job, &service, q.attempt).await?;
+    let offset = headers
+        .get("last-event-id")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.trim().parse().ok())
+        .or(q.offset)
+        .unwrap_or(0);
+    let sse =
+        crate::log_stream::stream(app.clone(), org_id, job.id, attempt, Some(service), offset);
     Ok((
         [(
             HeaderName::from_static("x-accel-buffering"),

@@ -453,6 +453,88 @@ async fn a_docker_job_runs_on_a_runner_that_allows_docker() {
     assert!(log.contains("dind | starting Docker daemon"), "{log}");
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn services_run_on_runners_and_their_logs_are_served() {
+    let pipeline = r#"version: 0
+on: [push]
+jobs:
+  test:
+    image: alpine:3.22
+    services:
+      redis: redis:7
+    steps:
+      - run: printf 'PING\r\n' | nc -w 2 redis 6379
+  plain:
+    image: alpine:3.22
+    steps:
+      - run: echo no services
+"#;
+    let Some((s, repo)) = setup("e2e-services", pipeline).await else {
+        return;
+    };
+    let _runner = Runner::start(&s, "e2e-services");
+    let run = trigger(&s, &repo).await;
+    let name = format!("{}#{}", run.project, run.number);
+
+    // Following the service's log streams it until the run ends; jobs
+    // without the service are left out.
+    let out = kiln(&s, &["logs", &name, "-f", "--service", "redis"]).await;
+    let log = text(&out);
+    assert!(out.status.success(), "{log}");
+    assert!(
+        log.contains("test/redis")
+            && log.contains("| 1:M")
+            && log.contains("Ready to accept connections"),
+        "{log}"
+    );
+    assert!(!log.contains("plain"), "{log}");
+    let out = kiln(&s, &["logs", &name, "--job", "test"]).await;
+    let log = text(&out);
+    assert!(log.contains("+PONG"), "{log}");
+    assert!(log.contains("service redis is ready"), "{log}");
+
+    let job = get_job(&s, &run, "test").await;
+    let services = &job.attempts[0].services;
+    assert_eq!(services.len(), 1, "{services:?}");
+    assert_eq!(
+        (services[0].name.as_str(), services[0].image.as_str()),
+        ("redis", "redis:7")
+    );
+    assert_eq!(services[0].status, kiln_api::ServiceStatus::Ready);
+
+    // Once archived, the log is read from blob storage.
+    let url = format!(
+        "{}/api/v1/orgs/acme/projects/{}/runs/{}/jobs/test/services/redis/log",
+        s.url, run.project, run.number
+    );
+    let client = reqwest::Client::new();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let r = client
+            .get(&url)
+            .bearer_auth(TEST_TOKEN)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 200);
+        let complete = r.headers()["kiln-log-complete"] == "true";
+        let body = r.text().await.unwrap();
+        if complete {
+            assert!(body.contains("Ready to accept connections"), "{body}");
+            break;
+        }
+        assert!(Instant::now() < deadline, "the log never completed");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    let r = client
+        .get(url.replace("/redis/", "/nope/"))
+        .bearer_auth(TEST_TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 404);
+}
+
 /// `make` is cached by `src.txt`; `use` reads its output.
 const CACHED: &str = r#"version: 0
 on: [push]

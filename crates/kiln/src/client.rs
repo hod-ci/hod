@@ -353,6 +353,9 @@ pub(crate) struct LogsArgs {
     /// Keep following until the run ends
     #[arg(short, long)]
     follow: bool,
+    /// A service's log instead of the job's, for each job that has it
+    #[arg(long, value_name = "NAME")]
+    service: Option<String>,
 }
 
 /// Prints a run's job logs, each line prefixed with its job; with
@@ -378,11 +381,38 @@ pub(crate) fn logs(args: LogsArgs, server: &ServerArgs) -> Result<ExitCode> {
         {
             return Err(format!("run {project}#{number} has no job {j:?}").into());
         }
-        let width = run.jobs.iter().map(|j| j.name.len()).max().unwrap_or(0);
+        // With --service, lines are labelled `job/service`.
+        let label = |job: &Job| match &args.service {
+            Some(s) => format!("{}/{s}", job.name),
+            None => job.name.clone(),
+        };
+        // Where a job's log is: the job's, or its service's.
+        let log_path = |job: &Job| {
+            let job_path = format!("{run_path}/jobs/{}", kiln_api::path_segment(&job.name));
+            match &args.service {
+                Some(s) => format!("{job_path}/services/{}/log", kiln_api::path_segment(s)),
+                None => format!("{job_path}/log"),
+            }
+        };
+        let width = run.jobs.iter().map(|j| label(j).len()).max().unwrap_or(0);
         let mut all_complete = true;
         for job in &run.jobs {
             if !picked(job) {
                 continue;
+            }
+            if args.service.is_some() {
+                let known = follow.has_service.get(&job.name).copied();
+                let has = match known {
+                    Some(has) => has,
+                    None => {
+                        let has = exists(&api, &log_path(job))?;
+                        follow.has_service.insert(job.name.clone(), has);
+                        has
+                    }
+                };
+                if !has {
+                    continue;
+                }
             }
             if matches!(
                 job.status,
@@ -411,7 +441,7 @@ pub(crate) fn logs(args: LogsArgs, server: &ServerArgs) -> Result<ExitCode> {
                 };
                 if job.attempt > 1 {
                     let line = format!("--- attempt {} ---\n", job.attempt);
-                    print_out(&prefix(&job.name, width, &line, &mut String::new()))?;
+                    print_out(&prefix(&label(job), width, &line, &mut String::new()))?;
                 }
             }
             if log.complete {
@@ -422,12 +452,8 @@ pub(crate) fn logs(args: LogsArgs, server: &ServerArgs) -> Result<ExitCode> {
                 if log.stream.is_none() {
                     let stream = LogStream {
                         api: api.clone(),
-                        path: format!(
-                            "{run_path}/jobs/{}/log/stream?attempt={}",
-                            kiln_api::path_segment(&job.name),
-                            job.attempt
-                        ),
-                        job: job.name.clone(),
+                        path: format!("{}/stream?attempt={}", log_path(job), job.attempt),
+                        job: label(job),
                         width,
                     };
                     log.stream = Some(std::thread::spawn(move || {
@@ -436,17 +462,19 @@ pub(crate) fn logs(args: LogsArgs, server: &ServerArgs) -> Result<ExitCode> {
                 }
                 continue;
             }
-            let resp = api.request(api.get(&format!(
-                "{run_path}/jobs/{}/log?attempt={}",
-                kiln_api::path_segment(&job.name),
-                job.attempt
-            )))?;
+            let resp =
+                api.request(api.get(&format!("{}?attempt={}", log_path(job), job.attempt)))?;
             let body = resp.bytes()?;
             let mut text = String::from_utf8_lossy(&body).into_owned();
             if !text.is_empty() && !text.ends_with('\n') {
                 text.push('\n');
             }
-            print_out(&prefix(&job.name, width, &text, &mut String::new()))?;
+            print_out(&prefix(&label(job), width, &text, &mut String::new()))?;
+        }
+        if let Some(s) = &args.service
+            && !follow.has_service.values().any(|has| *has)
+        {
+            return Err(format!("no job of run {project}#{number} has a service {s:?}").into());
         }
         if !args.follow {
             return Ok(ExitCode::SUCCESS);
@@ -474,6 +502,21 @@ pub(crate) fn print_out(s: &str) -> std::io::Result<()> {
 #[derive(Default)]
 struct Follow {
     jobs: HashMap<String, JobLog>,
+    /// With `--service`: whether each job has that service.
+    has_service: HashMap<String, bool>,
+}
+
+/// Whether a log exists: false when the server says 404 (a job without
+/// that service).
+fn exists(api: &Api, path: &str) -> Result<bool> {
+    let resp = api.get(path).send().map_err(|e| e.to_string())?;
+    if resp.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(false);
+    }
+    if !resp.status().is_success() {
+        return Err(error(resp).into());
+    }
+    Ok(true)
 }
 
 #[derive(Default)]

@@ -569,6 +569,238 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/projects/{project}/runs/{number}/jobs/{job}/services/{service}/log": {
+      "get": {
+        "tags": [
+          "runs"
+        ],
+        "summary": "Read a job's service's log from a byte offset.",
+        "description": "Like the job's log (`…/jobs/{job}/log`): poll with the offset from the\n`kiln-log-next-offset` header until `kiln-log-complete` is `true`. A\nservice's log is what it wrote while its job ran.",
+        "operationId": "get_service_log",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Org name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "description": "Project name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "description": "Run number within the project",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "job",
+            "in": "path",
+            "description": "Job name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "service",
+            "in": "path",
+            "description": "Service name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Byte offset to read from; 0 by default.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "attempt",
+            "in": "query",
+            "description": "Which attempt's log: the latest by default.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Log bytes from the offset, ANSI codes kept; may be empty",
+            "headers": {
+              "kiln-log-complete": {
+                "schema": {
+                  "type": "boolean"
+                },
+                "description": "True when the attempt has ended and this response reaches the end of the log"
+              },
+              "kiln-log-next-offset": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int64",
+                  "minimum": 0
+                },
+                "description": "Offset to read from next"
+              }
+            },
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such org, project, run, job, service or attempt",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/runs/{number}/jobs/{job}/services/{service}/log/stream": {
+      "get": {
+        "tags": [
+          "runs"
+        ],
+        "summary": "Follow a job's service's log as Server-Sent Events.",
+        "description": "The same events as the job's log stream (`…/jobs/{job}/log/stream`).",
+        "operationId": "stream_service_log",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Org name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "description": "Project name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "description": "Run number within the project",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "job",
+            "in": "path",
+            "description": "Job name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "service",
+            "in": "path",
+            "description": "Service name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Last-Event-ID",
+            "in": "header",
+            "description": "Offset to resume from; wins over `offset`",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Byte offset to read from; 0 by default.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "attempt",
+            "in": "query",
+            "description": "Which attempt's log: the latest by default.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "`log` events with `LogText` data, then one `end` event with `LogEnd` data",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such org, project, run, job, service or attempt",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{org}/projects/{project}/runs/{number}/rerun": {
       "post": {
         "tags": [
@@ -1721,6 +1953,13 @@
             ],
             "description": "The runner it was assigned to (a UUID)."
           },
+          "services": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Service"
+            },
+            "description": "Its services (`services:`), in the order they started, as far as\nthey got. Each has a log: `…/jobs/{job}/services/{service}/log`."
+          },
           "started_at": {
             "type": [
               "string",
@@ -2248,6 +2487,62 @@
             "description": "Kiln version of the server."
           }
         }
+      },
+      "Service": {
+        "type": "object",
+        "description": "A service of a job attempt: a container that ran beside it.",
+        "required": [
+          "name",
+          "image",
+          "status"
+        ],
+        "properties": {
+          "exit_code": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Its exit code, if it stopped while the job ran."
+          },
+          "exited_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it stopped, if it stopped while the job ran."
+          },
+          "image": {
+            "type": "string",
+            "description": "Its image; empty until it was ready."
+          },
+          "name": {
+            "type": "string",
+            "description": "Its name, also its hostname in the job."
+          },
+          "ready_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it was ready."
+          },
+          "status": {
+            "$ref": "#/components/schemas/ServiceStatus",
+            "description": "Where it got to."
+          }
+        }
+      },
+      "ServiceStatus": {
+        "type": "string",
+        "description": "Where a job's service got to.",
+        "enum": [
+          "starting",
+          "ready",
+          "exited"
+        ]
       },
       "Step": {
         "type": "object",

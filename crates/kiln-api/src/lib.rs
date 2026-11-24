@@ -228,6 +228,32 @@ pub struct JobAttempt {
     pub reason: String,
     /// Its steps, in order, as far as they got.
     pub steps: Vec<Step>,
+    /// Its services (`services:`), in the order they started, as far as
+    /// they got. Each has a log: `…/jobs/{job}/services/{service}/log`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub services: Vec<Service>,
+}
+
+/// A service of a job attempt: a container that ran beside it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Service {
+    /// Its name, also its hostname in the job.
+    pub name: String,
+    /// Its image; empty until it was ready.
+    pub image: String,
+    /// Where it got to.
+    pub status: ServiceStatus,
+    /// Its exit code, if it stopped while the job ran.
+    pub exit_code: Option<i32>,
+    /// When it was ready.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>, format = DateTime))]
+    pub ready_at: Option<OffsetDateTime>,
+    /// When it stopped, if it stopped while the job ran.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>, format = DateTime))]
+    pub exited_at: Option<OffsetDateTime>,
 }
 
 /// One step of a job attempt.
@@ -540,6 +566,19 @@ status_enum! {
         Cancelled = "cancelled",
         /// Ran out of time. Forges without the state show `failure`.
         TimedOut = "timed_out",
+    }
+}
+
+status_enum! {
+    /// Where a job's service got to.
+    ServiceStatus {
+        /// It wrote output but wasn't ready (yet). If its job ended, it
+        /// never was: the job's reason says why.
+        Starting = "starting",
+        /// It was ready, and the job's steps ran with it.
+        Ready = "ready",
+        /// It stopped while the job ran.
+        Exited = "exited",
     }
 }
 

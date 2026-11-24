@@ -606,6 +606,9 @@ Options:
   -f, --follow
           Keep following until the run ends
 
+      --service <NAME>
+          A service's log instead of the job's, for each job that has it
+
   -h, --help
           Print help
 
@@ -785,6 +788,9 @@ Options:
 
   -f, --follow
           Keep following until the run ends
+
+      --service <NAME>
+          A service's log instead of the job's, for each job that has it
 
   -h, --help
           Print help
