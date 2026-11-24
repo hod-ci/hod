@@ -13,7 +13,7 @@ What `kiln-server` keeps in Postgres ([ADR-0008](../adr/0008-postgres.md)), the 
 - **Rows written often stay narrow.** A lease renewal writes `job_leases`, not `jobs`; `runners.last_seen_at` is written at most every 30 s. Neither column is indexed, so those writes are HOT updates that touch no index. `jobs` and `job_attempts` leave room on each page (`fillfactor = 85`) and are vacuumed early.
 - **Concurrency:** changes to a run's jobs are serialized by locking the run's row (section 4), and jobs have a `lease_seq` that fences stale runners. Runs and jobs also have a `version`, a change counter that every update adds one to. Nothing compares it yet: it is there for live views such as the UI, which can ask "what changed since version N" and send only that.
 - **Secrets are stored as SHA-256 hashes** (runner credentials, registration tokens), never in plain text.
-- **Logs are kept in blob storage** ([ADR-0009](../adr/0009-blob-storage.md)). The one exception is a running attempt's log: its chunks wait in `log_chunks`, so they survive a server restart, until the attempt ends and they are joined into one blob and deleted. Rows there are only inserted and deleted, never updated.
+- **Logs are kept in blob storage** ([ADR-0009](../adr/0009-blob-storage.md)). The one exception is a running attempt's log: its chunks wait in `log_chunks` (its services' in `service_log_chunks`), so they survive a server restart, until the attempt ends and they are joined into one blob per log and deleted. Rows there are only inserted and deleted, never updated.
 
 ## 2. Tables
 
@@ -26,6 +26,8 @@ What `kiln-server` keeps in Postgres ([ADR-0008](../adr/0008-postgres.md)), the 
 | `job_attempts` | `(org_id, job_id, attempt)` | `run_attempt`, `runner_id`, `lease_seq`, `assigned_at`, `started_at`, `finished_at`, `result`, `reason_code`, `reason`, `exit_code` (of the step that failed it), `retry_rule` (the `retry:` rule that ran the job again after it, if any): one row per assignment, written when the job is assigned and never changed once the attempt has ended, except for its log's state: `events_seq` (the last runner event stored), `log_len` (log bytes received) and `log_stored` (the log is in blob storage) |
 | `job_leases` | `(org_id, job_id)` | `runner_id`, `lease_seq`, `expires_at`: the lease of an assigned, running or canceling job, from its assignment until the lease ends |
 | `log_chunks` | `(org_id, job_id, attempt, offset)` | `data`: a running attempt's log, chunk by chunk, until it is in blob storage |
+| `job_services` | `(org_id, job_id, attempt, name)` | `idx` (the order they appeared), `image`, `status` (`starting`, `ready`, `exited`), `exit_code`, `ready_at`, `exited_at`, `log_received` and `log_len` (the service's log, as for the attempt's): an attempt's services ([pipeline-format.md](pipeline-format.md), section 14) |
+| `service_log_chunks` | `(org_id, job_id, attempt, service, offset)` | `data`: a running attempt's service's log, like `log_chunks` |
 | `steps` | `(org_id, job_id, attempt, idx)` | `name`, `outcome` (`success`, `failure`, `skipped`, `cached`, `cancelled`, `timed_out`), `allowed`, `exit_code`, `reason`, `started_at`, `duration_ms`, `log_offset` (where the step starts in the job's log) |
 | `job_outputs` | `(org_id, job_id, blob_key)` | `size`, `sha256` |
 | `runners` | `(org_id, id)` | `pool`, `name`, `labels[]`, `capabilities[]`, `os`, `arch`, `version`, `slots`, `ephemeral`, `status`, `public_key` (Ed25519, [ADR-0013](../adr/0013-runner-identity-and-job-tokens.md)), `last_seen_at` |

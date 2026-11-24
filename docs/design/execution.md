@@ -82,6 +82,15 @@ The **Docker executor** starts one container per job (`docker run`, kept alive w
 
 The step cache key includes the daemon's image. On a server, only runners started with `--allow-docker` run such jobs (runner-protocol.md, capability `dind`). A host job with `docker: true` is a `setup` error.
 
+**Services** ([pipeline-format.md](pipeline-format.md), section 14) run beside a container job. The contract, for every executor: **a service is reachable at `localhost:<port>` and at `<name>:<port>`, and is ready before the first step** ([ADR-0016](../adr/0016-services-share-the-jobs-network.md)). The Docker executor:
+- pulls the services' images with the job's, then starts each service, `<container>-svc-<name>`, with `--network container:<owner>`: the owner is the dind sidecar with `docker: true`, else the job container. The owner is created with `--add-host <name>:127.0.0.1` for each service; containers that join a namespace share its `/etc/hosts` (Docker refuses `--add-host` on them);
+- gives such a job a network of its own when the runner's is `host` or unset, as for `docker: true`: a service never listens on the host;
+- waits for each service in order: its `ready:` script (`docker exec … sh -c`, every second), else its HEALTHCHECK's status, else its ports in `/proc/net/tcp` and `tcp6`, read in the job container with shell builtins. The setup log says what it waits for and when each is ready;
+- follows each service's output (`docker logs --follow`) for the job's service log, and checks after each step whether one has stopped;
+- labels services like the job's other containers, plus `dev.kiln.job-name`, so the job's end, `fail_fast`, a timeout's stop and the orphan sweep remove them.
+
+The step cache key includes each service's image ID and settings; dependency caches don't, so a new Postgres version keeps the cargo cache.
+
 The **host executor** runs steps with the user's shell in the job's workspace directory. It provides no isolation beyond the separate directory and exists for macOS and Windows jobs, which have no container images.
 
 ## 4. Workspaces
@@ -131,9 +140,9 @@ Locally, entries are stored in `~/.cache/kiln/steps/<key>/` (`$KILN_CACHE_DIR` o
 
 ## 7. Logs and run state
 
-Each run gets a directory, `~/.cache/kiln/runs/<id>/`, with `logs/<job>/NN.log` per step (`00-setup.log` for image pulls) and `outputs/<job>/`. `kiln run` keeps the 20 newest run directories.
+Each run gets a directory, `~/.cache/kiln/runs/<id>/`, with `logs/<job>/NN.log` per step (`00-setup.log` for image pulls), `logs/<job>/service-<name>.log` per service, and `outputs/<job>/`. `kiln run` keeps the 20 newest run directories.
 
-Run events (job started, step started, log line, step finished, job finished) go to a `Reporter`. The CLI prints them, and the server will turn them into stored state and live log streams.
+Run events (job started, step started, log line, service log line, service ready or stopped, step finished, job finished) go to a `Reporter`. The CLI prints them, and the server will turn them into stored state and live log streams.
 
 ## 8. Cancellation
 
@@ -148,13 +157,13 @@ Job outputs and step-cache entries go through the engine's `Storage` trait. Ever
 On a runner, each job runs in its own process, `kiln runner job`:
 
 - The supervisor writes a `JobStart` (the assignment, a checked-out source directory, a work directory) to its stdin, framed as in `proto/kiln/internal/v1/job_process.proto`.
-- The job writes `kiln.v1.JobEvent`s to stdout: steps started and finished, and log chunks with byte offsets per step log and the setup log.
+- The job writes `kiln.v1.JobEvent`s to stdout: steps started and finished, services ready and stopped, and log chunks with byte offsets in the job's log or a service's.
 - Storage operations are requests to the supervisor, which moves the directories to and from blob storage, each in a task of its own, so events and cancels keep flowing during a large transfer. Archives are unpacked only inside their target directory: absolute paths, `..`, hard links out of the archive, devices and FIFOs are refused. The job process holds no credentials.
 - `JobDone` is the last message. SIGTERM, or the supervisor closing the pipe, cancels the job as Ctrl-C does. The job process runs in a process group of its own, and the supervisor signals the whole group, so steps' processes get the signal as they do from a terminal's Ctrl-C.
 
 ## 10. Not yet
 
-- `checkout: false`, services and `post:` steps.
+- `checkout: false` and `post:` steps.
 - Matrices built from a job's output.
 - Resource limits on containers.
 - Images for `docker: true` jobs kept between runs: each job's daemon pulls what it uses.

@@ -88,7 +88,9 @@ This is GitLab's job trace model. HTTP `Range` requests can be added for tools t
 - `event: end` carries `{"attempt": n, "result": "…"}` once the attempt has ended and everything before it has been sent; then the stream closes.
 - A comment every 15 s keeps proxies from closing an idle stream, and `X-Accel-Buffering: no` keeps nginx from buffering it.
 
-`kiln logs -f` streams each running job's log, and reads ended attempts with the plain endpoint.
+**Services** have logs of their own: `GET …/jobs/{job}/services/{service}/log` and `…/services/{service}/log/stream` work like the job's, with the same headers, events and `?attempt=`. A service the job's pipeline doesn't declare is a 404; a declared one that hasn't written anything yet has an empty log. A job's attempts (`GET …/jobs/{job}`) list their `services`: name, image, status (`starting`, `ready` or `exited`), exit code and times. Ended attempts' service logs are archived with the job's, at `logs/{job}/{attempt}/services/{name}.log`.
+
+`kiln logs -f` streams each running job's log, and reads ended attempts with the plain endpoint. `kiln logs --service <name>` does the same for that service of each job that has it.
 
 ## 6. Not yet
 

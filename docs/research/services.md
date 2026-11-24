@@ -1,6 +1,6 @@
 # Service containers: prior art, pain points and patterns
 
-Research for the service-containers phase of the pipeline-engine track (ARCHITECTURE.md, milestones), 2026-11-24. `services` is reserved in pipeline-format.md and listed as not built in execution.md, section 10. Nothing here is decided yet; the choices for planning are at the end.
+Research for the service-containers phase of the pipeline-engine track (ARCHITECTURE.md, milestones), 2026-11-24. `services` is reserved in pipeline-format.md and listed as not built in execution.md, section 10. The decisions, made with the user on 2026-11-24, are in [pipeline-format.md](../design/pipeline-format.md), section 14, and [ADR-0016](../adr/0016-services-share-the-jobs-network.md): one shared namespace with name aliases, live logs per service, the short form, services per job, Compose later.
 
 ## What a service is
 

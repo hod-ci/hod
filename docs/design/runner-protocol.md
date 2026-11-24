@@ -122,12 +122,15 @@ Later: secrets (sent encrypted to the runner's key pair), and the job payload si
 - Every event in a job has a **sequence number**. Log chunks also carry the step index, or the setup log flag for image pulls and checkout, plus their byte offset in the **job's log**.
 - A job has one log: the setup log, then each step's log, as one byte stream. The server records where each step starts, so a step's log is a range of the job's log (GitLab's job trace with sections).
 - The server stores events in order and ignores sequence numbers it already has, so a retried batch is harmless. The reply says the last sequence number stored, durably: a batch is one transaction, log chunks included. The runner keeps every event after it and sends them again, so a server restart loses nothing.
+- Each **service** has a log of its own, written while the steps run: its chunks carry the service's name (`LogChunk.service`) and offsets in that log.
 - Event kinds:
   - step started;
   - step finished: outcome, exit code, duration;
+  - service ready: name and image;
+  - service exited: name and exit code, for a service that stopped while the job ran;
   - log chunk: raw bytes, ANSI codes kept.
 - Secrets are masked on the runner before anything is sent.
-- The server writes log chunks to `log_chunks` ([server-state.md](server-state.md)), hands them to live viewers in memory, and joins an attempt's chunks into one blob when it ends (ARCHITECTURE.md, Logs). Viewers on other servers read the table; batched wake-ups across servers come in milestone 4.
+- The server writes log chunks to `log_chunks`, and services' chunks and states to `service_log_chunks` and `job_services` ([server-state.md](server-state.md)); a service's log is cut off at 16 MiB, the job's at 64 MiB. It hands them to live viewers in memory, and joins each of an attempt's logs into a blob when it ends (ARCHITECTURE.md, Logs). Viewers on other servers read the table; batched wake-ups across servers come in milestone 4.
 
 ## 7. Cancellation
 

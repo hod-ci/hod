@@ -478,6 +478,35 @@ jobs:
 
 **Prior art (failure handling):** GitHub's `timeout-minutes` (jobs and steps, 360 by default) and `continue-on-error` (an allowed failure reads as success), GitLab's `timeout`, `retry: {max, when, exit_codes}` and `allow_failure: {exit_codes}`, Buildkite's `timeout_in_minutes`, `retry.automatic` rules (`exit_status`, `limit` up to 10) and `soft_fail`, Tekton's `timeout`, `retries` and `onError: continue`.
 
+## 14. Service containers
+
+A job's `services:` are containers that run beside it for as long as it runs, such as a database for its tests. They start, and are ready, before the first step, and are removed with the job.
+
+```yaml
+test:
+  image: rust:1.91
+  matrix: {pg: ['16', '17']}
+  services:
+    postgres:
+      image: postgres:${{ matrix.pg }}
+      env: {POSTGRES_PASSWORD: kiln}
+      command: [-c, fsync=off]          # arguments; replaces the image's CMD
+    redis: redis:7                      # short for {image: redis:7}
+  steps:
+    - run: cargo test                   # postgres://postgres:kiln@localhost:5432
+```
+
+- **A map from names to services.** A name is a DNS label (lowercase letters, digits and `-`, up to 63 characters) and can't be `localhost`. `name: image` is short for `{image: …}`.
+- **Fields:** `image` (required), `env`, `command` and `entrypoint` (lists of arguments; as in Docker, a new `entrypoint` drops the image's CMD), `ports`, and `ready`. Every string is a template in the job's scope, so `${{ matrix.* }}` picks a version. There are no raw `docker run` options.
+- **Steps reach a service at `localhost:<port>` and at `<name>:<port>`.** The job and its services share one network namespace, like the containers of a Kubernetes pod ([ADR-0016](../adr/0016-services-share-the-jobs-network.md)). The cost: two services of a job can't listen on the same port; give one another port with `command:`.
+- **Ready before the first step.** A service is ready when its `ready:` script exits 0 (`ready: pg_isready -h 127.0.0.1`, run in the service with `sh -c`); else, when its image has a HEALTHCHECK, once that says healthy; else once its `ports:`, or the ports its image EXPOSEs, are listening. A service with none of these isn't waited for. It has 60 s, or `ready: {run: …, timeout: 2m}` (a `ready:` with only `timeout` keeps the other checks). A service that isn't ready in time, or exits first, fails the job with reason code `setup`, and its last 20 lines are in the setup log.
+  - Postgres's image starts a temporary server on its Unix socket only while it initialises, so the ports check is right for it, and a `pg_isready` without `-h 127.0.0.1` can pass too early.
+- **Logs.** Each service's output is a log of its own, kept like the job's (rest-api.md, section 5; `kiln logs --service <name>`). `kiln run` writes it to `logs/<job>/service-<name>.log` and prints a failed job's services' last lines (`--service-logs` prints all of it as it comes). A service that stops while the job runs is noted in the step's log; the job goes on, and the step that needed it fails on its own.
+- **Where they run:** container jobs only (a host job with services fails with `setup`, as on GitHub). With `docker: true`, they share the namespace with the job's Docker daemon. They need no runner capability: they aren't privileged.
+- **Not yet:** services for a single step, Compose files, a workspace mount for init scripts, per-service memory and CPU limits, and private images' credentials (with secrets, milestone 3).
+
+**Prior art (services):** GitHub's `services` (the label as hostname in container jobs but `localhost` on the runner, which is its most-asked question; a wait only if the image has a health check), GitLab's `services` (aliases, a port wait, service logs behind `CI_DEBUG_SERVICES`), CircleCI's secondary images and Tekton's sidecars (one namespace, `localhost`), Bitbucket's per-service memory, Dagger's service bindings. Research: [docs/research/services.md](../research/services.md).
+
 ---
 
 ## Open questions
