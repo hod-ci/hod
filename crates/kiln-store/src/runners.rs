@@ -830,7 +830,10 @@ impl Store {
     }
 
     /// Checks the lease, and extends it to `ttl` from now if less than
-    /// `below` is left. The first renewal also starts the job.
+    /// `below` is left. The first renewal also starts the job. `cur` reads
+    /// without locking, so the writes recheck: a lease released meanwhile
+    /// ([`RunTx::release_job`]) is stale, and its closed attempt isn't
+    /// stamped as started.
     async fn renew(
         &self,
         org: OrgId,
@@ -851,19 +854,28 @@ impl Store {
                ), lease AS (
                    UPDATE job_leases l SET expires_at = now() + $5
                    FROM cur WHERE cur.extend AND l.org_id = $1 AND l.job_id = cur.id
+                     AND l.lease_seq = $4
+                   RETURNING l.job_id
                ), started AS (
-                   UPDATE jobs j SET status = 'running', started_at = coalesce(j.started_at, now()),
-                       version = j.version + 1
-                   FROM cur WHERE cur.status = 'assigned'
-                     AND j.org_id = $1 AND j.id = cur.id AND j.status = 'assigned'
+                   -- The runner has the job: assigned becomes running. A job
+                   -- cancelled before this first renewal stays canceling,
+                   -- but has started too.
+                   UPDATE jobs j SET status = CASE j.status WHEN 'assigned' THEN 'running'
+                                                            ELSE j.status END,
+                       started_at = coalesce(j.started_at, now()), version = j.version + 1
+                   FROM cur WHERE j.org_id = $1 AND j.id = cur.id AND j.status = cur.status
+                     AND j.lease_seq = $4
+                     AND (j.status = 'assigned' OR (j.status = 'canceling' AND j.started_at IS NULL))
+                   RETURNING j.id, old.status = 'assigned' AS moved
                ), a AS (
                    UPDATE job_attempts a SET started_at = coalesce(a.started_at, now())
-                   FROM cur WHERE cur.status = 'assigned'
-                     AND a.org_id = $1 AND a.job_id = cur.id AND a.attempt = cur.attempt
+                   FROM cur JOIN started ON started.id = cur.id
+                   WHERE a.org_id = $1 AND a.job_id = cur.id AND a.attempt = cur.attempt
                )
                SELECT run_id, attempt, status = 'canceling' AS "cancelled!",
-                      status = 'assigned' AS "started!"
-               FROM cur"#,
+                      EXISTS (SELECT 1 FROM started WHERE moved) AS "started!"
+               FROM cur
+               WHERE NOT cur.extend OR EXISTS (SELECT 1 FROM lease)"#,
             org.0,
             runner,
             job,

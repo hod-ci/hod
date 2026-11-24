@@ -1,0 +1,59 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH cur AS (\n                   SELECT j.id, j.run_id, j.attempt, j.status,\n                          j.status = 'assigned' OR l.expires_at < now() + $6 AS extend\n                   FROM jobs j JOIN job_leases l ON l.org_id = j.org_id AND l.job_id = j.id\n                   WHERE j.org_id = $1 AND j.id = $3 AND j.lease_seq = $4\n                     AND l.lease_seq = $4 AND ($2::uuid IS NULL OR l.runner_id = $2)\n                     AND j.status IN ('assigned', 'running', 'canceling')\n               ), lease AS (\n                   UPDATE job_leases l SET expires_at = now() + $5\n                   FROM cur WHERE cur.extend AND l.org_id = $1 AND l.job_id = cur.id\n                     AND l.lease_seq = $4\n                   RETURNING l.job_id\n               ), started AS (\n                   -- The runner has the job: assigned becomes running. A job\n                   -- cancelled before this first renewal stays canceling,\n                   -- but has started too.\n                   UPDATE jobs j SET status = CASE j.status WHEN 'assigned' THEN 'running'\n                                                            ELSE j.status END,\n                       started_at = coalesce(j.started_at, now()), version = j.version + 1\n                   FROM cur WHERE j.org_id = $1 AND j.id = cur.id AND j.status = cur.status\n                     AND j.lease_seq = $4\n                     AND (j.status = 'assigned' OR (j.status = 'canceling' AND j.started_at IS NULL))\n                   RETURNING j.id, old.status = 'assigned' AS moved\n               ), a AS (\n                   UPDATE job_attempts a SET started_at = coalesce(a.started_at, now())\n                   FROM cur JOIN started ON started.id = cur.id\n                   WHERE a.org_id = $1 AND a.job_id = cur.id AND a.attempt = cur.attempt\n               )\n               SELECT run_id, attempt, status = 'canceling' AS \"cancelled!\",\n                      EXISTS (SELECT 1 FROM started WHERE moved) AS \"started!\"\n               FROM cur\n               WHERE NOT cur.extend OR EXISTS (SELECT 1 FROM lease)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "run_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "run_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "attempt",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "attempt"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "cancelled!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "started!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Int8",
+        "Interval",
+        "Interval"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "5838ea513caa3fb23142c69d38b0543c8857de48fba27f0086526cdd45a800a8"
+}

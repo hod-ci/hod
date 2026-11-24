@@ -297,11 +297,19 @@ impl Config {
                 }
             }
         }
+        // Postgres takes timeouts in milliseconds, as an int4.
+        let db_timeout = |name: &str, v: String| {
+            let d = duration(name, v.clone())?;
+            if d.as_millis() > i32::MAX as u128 {
+                return Err(format!("{name}={v}: want at most 24 days"));
+            }
+            Ok::<_, String>(d)
+        };
         if let Some(v) = env("KILN_DATABASE_STATEMENT_TIMEOUT").or(f.database_statement_timeout) {
-            database.statement_timeout = duration("KILN_DATABASE_STATEMENT_TIMEOUT", v)?;
+            database.statement_timeout = db_timeout("KILN_DATABASE_STATEMENT_TIMEOUT", v)?;
         }
         if let Some(v) = env("KILN_DATABASE_LOCK_TIMEOUT").or(f.database_lock_timeout) {
-            database.lock_timeout = duration("KILN_DATABASE_LOCK_TIMEOUT", v)?;
+            database.lock_timeout = db_timeout("KILN_DATABASE_LOCK_TIMEOUT", v)?;
         }
         Ok(Config {
             listen,

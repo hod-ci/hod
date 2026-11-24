@@ -104,6 +104,10 @@ pub(crate) fn parse_opt<T: std::str::FromStr<Err = String>>(s: Option<&str>) -> 
 /// uses `uuidv7()` and `RETURNING old.*`, which came in Postgres 18.
 pub const MIN_POSTGRES: i32 = 18_00_00;
 
+/// How long a statement of a sweep across every org may run
+/// ([`Store::maintenance`]).
+pub const MAINTENANCE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+
 /// How the server uses the database.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DbSettings {
@@ -175,6 +179,20 @@ impl Store {
     /// The connection pool.
     pub fn pool(&self) -> &PgPool {
         &self.pool
+    }
+
+    /// A transaction for a sweep across every org (expiry, pruning), which
+    /// may take longer than the pool's `statement_timeout` on a big install:
+    /// its statements get up to [`MAINTENANCE_TIMEOUT`].
+    pub(crate) async fn maintenance(&self) -> Result<sqlx::Transaction<'static, sqlx::Postgres>> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SET LOCAL statement_timeout = {}",
+            MAINTENANCE_TIMEOUT.as_millis()
+        )))
+        .execute(&mut *tx)
+        .await?;
+        Ok(tx)
     }
 
     /// Applies pending migrations. Safe when several servers start at once:

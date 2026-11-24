@@ -109,15 +109,17 @@ const PARALLEL_ORGS: usize = 4;
 
 /// Processes every due delivery: each org's one at a time, in order, on
 /// whichever server takes the org's lock first, and up to
-/// [`PARALLEL_ORGS`] orgs at once.
+/// [`PARALLEL_ORGS`] orgs at once. An org that fails doesn't stop the
+/// others: its error is returned once they are done.
 pub async fn process_pending(app: &App) -> Result<(), kiln_store::Error> {
-    use futures_util::{StreamExt, TryStreamExt};
+    use futures_util::StreamExt;
     let orgs = app.store.orgs_with_due_deliveries(100).await?;
-    futures_util::stream::iter(orgs)
+    let results: Vec<_> = futures_util::stream::iter(orgs)
         .map(|org| process_org(app, org))
         .buffer_unordered(PARALLEL_ORGS)
-        .try_collect::<()>()
-        .await
+        .collect()
+        .await;
+    results.into_iter().collect()
 }
 
 /// Processes `org`'s due deliveries, if no other server is.

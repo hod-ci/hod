@@ -246,11 +246,12 @@ impl Store {
     /// least recently used entries of every scope holding more than `cap`
     /// bytes. Returns how many entries went.
     pub async fn collect_cache_entries(&self, age: Duration, cap: i64) -> Result<u64> {
+        let mut tx = self.maintenance().await?;
         let expired = sqlx::query!(
             "DELETE FROM cache_entries WHERE last_used_at < now() - make_interval(secs => $1)",
             secs(age)
         )
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await?
         .rows_affected();
         let evicted = sqlx::query!(
@@ -263,9 +264,10 @@ impl Store {
                  AND c.scope = t.scope AND c.key = t.key AND t.total > $1"#,
             cap
         )
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await?
         .rows_affected();
+        tx.commit().await?;
         Ok(expired + evicted)
     }
 

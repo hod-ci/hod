@@ -930,3 +930,51 @@ async fn deleting_a_run_or_a_runner_cascades() {
         assert_eq!(count(table).await, 0, "{table}");
     }
 }
+
+#[tokio::test]
+async fn a_job_cancelled_before_its_first_renewal_still_starts() {
+    let Some(store) = database().await else {
+        return;
+    };
+    let (org, run, _) = setup(&store, &[("a", &[])]).await;
+    let (_, r) = store
+        .register_runner(b"token", runner("r", &[], b"c1"))
+        .await
+        .unwrap()
+        .unwrap();
+    let (job, _, lease) = dispatch(&store, org, r, &[]).await.unwrap();
+    let mut tx = store.begin(org).await.unwrap();
+    tx.lock_run(run).await.unwrap();
+    tx.set_canceling(
+        job,
+        &Ending::new(ReasonCode::Cancelled, "the run was cancelled"),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    // The runner has it: it is told to stop, and the job and its attempt
+    // have started, though the job stays canceling.
+    let renewed = store
+        .renew_lease(org, Some(r), job, lease, TTL)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(renewed.cancelled && !renewed.started);
+    let mut tx = store.begin(org).await.unwrap();
+    let j = tx
+        .jobs(run)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|j| j.id == job)
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(j.status, JobStatus::Canceling);
+    assert!(j.started_at.is_some());
+    assert!(
+        store.job_attempts(org, job).await.unwrap()[0]
+            .started_at
+            .is_some()
+    );
+}

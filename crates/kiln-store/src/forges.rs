@@ -442,16 +442,8 @@ impl Store {
     /// Deletes deliveries that ended more than `age` ago, with the statuses
     /// that belong to them. Returns how many deliveries went.
     pub async fn prune_deliveries(&self, age: Duration) -> Result<u64> {
-        let mut tx = self.pool.begin().await?;
-        sqlx::query!(
-            r#"DELETE FROM commit_statuses c USING webhook_deliveries d
-               WHERE c.org_id = d.org_id AND c.delivery_id = d.id
-                 AND d.status <> 'pending'
-                 AND d.received_at < now() - make_interval(secs => $1)"#,
-            secs(age)
-        )
-        .execute(&mut *tx)
-        .await?;
+        // Their delivery-only commit statuses go with them (ON DELETE CASCADE).
+        let mut tx = self.maintenance().await?;
         let n = sqlx::query!(
             r#"DELETE FROM webhook_deliveries
                WHERE status <> 'pending' AND received_at < now() - make_interval(secs => $1)"#,
