@@ -117,11 +117,12 @@ pub(crate) fn run(args: RunArgs) -> Result<ExitCode> {
 fn copy_outputs(report: &kiln_engine::RunReport, dir: &Path) -> Result<()> {
     let mut copied = 0;
     for job in &report.jobs {
-        let from = report.dir.join("outputs").join(&job.name);
+        let path = kiln_pipeline::path_name(&job.name);
+        let from = report.dir.join("outputs").join(&path);
         if !from.is_dir() {
             continue;
         }
-        let to = dir.join(&job.name);
+        let to = dir.join(&path);
         if to.exists() {
             std::fs::remove_dir_all(&to).map_err(|e| format!("{}: {e}", to.display()))?;
         }

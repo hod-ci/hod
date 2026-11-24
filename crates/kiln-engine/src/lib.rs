@@ -13,7 +13,7 @@ use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, OnceLock, mpsc};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -292,13 +292,27 @@ fn placement(runs_on: &[String], image: &str, default_image: &str) -> Result<Pla
 /// Everything a job thread needs, evaluated up front on the scheduler thread.
 struct JobWork {
     name: String,
+    /// The jobs it waits for, matrices expanded into their instances.
     needs: Vec<String>,
+    /// Set, with the reason, when `fail_fast` cancels the job's matrix.
+    group_cancel: Option<Arc<OnceLock<String>>>,
     executor: Arc<dyn Executor>,
     image: String,
     docker: bool,
     env: Vec<(String, String)>,
     steps: Vec<StepWork>,
     caches: Vec<ir::DependencyCache>,
+}
+
+impl JobWork {
+    /// Why the job should stop: the run was cancelled, or a sibling failed
+    /// with `fail_fast`.
+    fn cancelled(&self, ctx: &RunCtx) -> Option<String> {
+        if ctx.opts.cancel.load(Ordering::SeqCst) {
+            return Some("the run was cancelled".into());
+        }
+        self.group_cancel.as_ref().and_then(|c| c.get()).cloned()
+    }
 }
 
 struct StepWork {
@@ -413,7 +427,7 @@ pub fn run_job(
         ));
     }
     Ok(
-        match prepare(req.pipeline, job, req.event, &vars, req.needs, &ctx) {
+        match prepare(req.pipeline, job, req.event, &vars, req.needs, &ctx, None) {
             Ok(work) => run_work(work, &ctx),
             Err((code, reason)) => ctx.decided(&job.name, code, reason),
         },
@@ -460,21 +474,28 @@ pub fn run(
         storage: Arc::new(LocalStorage::new(&opts.state_dir, &dir)),
     });
 
+    // In IR order: by job key, a matrix's instances in order.
     let mut pending: Vec<&ir::Job> = pipeline
         .ir
         .jobs
         .iter()
         .filter(|j| selected.contains(&j.name))
         .collect();
-    pending.sort_by(|a, b| a.name.cmp(&b.name));
+    let needs: HashMap<&str, Vec<String>> = pending
+        .iter()
+        .map(|j| (j.name.as_str(), pipeline.concrete_needs(j)))
+        .collect();
     let mut done: Vec<JobReport> = Vec::new();
     let mut results: HashMap<String, ir::JobResult> = HashMap::new();
     let (tx, rx) = mpsc::channel::<JobReport>();
     let mut running = 0usize;
+    let mut matrices = Matrices::new(pipeline);
 
     let finish = |report: JobReport,
                   done: &mut Vec<JobReport>,
-                  results: &mut HashMap<String, ir::JobResult>| {
+                  results: &mut HashMap<String, ir::JobResult>,
+                  matrices: &mut Matrices| {
+        matrices.finished(&report, &ctx);
         results.insert(
             report.name.clone(),
             ir::JobResult {
@@ -490,31 +511,47 @@ pub fn run(
         let mut i = 0;
         while i < pending.len() {
             let job = pending[i];
-            let needs_done = job.needs.iter().all(|n| results.contains_key(n));
+            let needs_done = needs[job.name.as_str()]
+                .iter()
+                .all(|n| results.contains_key(n));
             if !needs_done {
                 i += 1;
                 continue;
             }
             // Decide without running?
-            if let Some((code, reason)) = decide(pipeline, job, event, &vars, &results, &ctx) {
+            let decided = match matrices.cancelled(job) {
+                Some(reason) => Some((ReasonCode::Cancelled, reason)),
+                None => decide(pipeline, job, event, &vars, &results, &ctx),
+            };
+            if let Some((code, reason)) = decided {
                 pending.remove(i);
                 progressed = true;
                 finish(
                     ctx.decided(&job.name, code, reason),
                     &mut done,
                     &mut results,
+                    &mut matrices,
                 );
                 continue;
             }
-            if running >= ctx.opts.parallelism {
+            if running >= ctx.opts.parallelism || matrices.full(job) {
                 i += 1;
                 continue;
             }
             pending.remove(i);
             progressed = true;
-            match prepare(pipeline, job, event, &vars, &results, &ctx) {
+            match prepare(
+                pipeline,
+                job,
+                event,
+                &vars,
+                &results,
+                &ctx,
+                matrices.cancel_flag(job),
+            ) {
                 Ok(work) => {
                     running += 1;
+                    matrices.started(job, &work, &ctx);
                     let (tx, ctx) = (tx.clone(), ctx.clone());
                     thread::spawn(move || {
                         let _ = tx.send(run_work(work, &ctx));
@@ -525,6 +562,7 @@ pub fn run(
                         ctx.decided(&job.name, code, reason),
                         &mut done,
                         &mut results,
+                        &mut matrices,
                     );
                 }
             }
@@ -550,13 +588,14 @@ pub fn run(
                     },
                     &mut done,
                     &mut results,
+                    &mut matrices,
                 );
             }
             break;
         }
         let report = rx.recv().expect("job threads report before exiting");
         running -= 1;
-        finish(report, &mut done, &mut results);
+        finish(report, &mut done, &mut results, &mut matrices);
     }
     if !opts.keep_workspaces {
         let _ = fs::remove_dir_all(dir.join("source"));
@@ -569,7 +608,9 @@ pub fn run(
     })
 }
 
-/// The jobs to run: `only` and everything it needs, or every job.
+/// The jobs to run: `only` and everything it needs, or every job. `only`
+/// names jobs by key, which selects every instance of a matrix, or by name,
+/// which selects one instance (with all of what it needs).
 fn select(jobs: &[ir::Job], only: Option<&[String]>) -> Result<Vec<String>, Error> {
     let Some(only) = only else {
         return Ok(jobs.iter().map(|j| j.name.clone()).collect());
@@ -577,17 +618,139 @@ fn select(jobs: &[ir::Job], only: Option<&[String]>) -> Result<Vec<String>, Erro
     let mut selected: Vec<String> = Vec::new();
     let mut todo: Vec<String> = only.to_vec();
     while let Some(name) = todo.pop() {
-        if selected.contains(&name) {
-            continue;
+        let matching: Vec<&ir::Job> = match jobs.iter().find(|j| j.name == name) {
+            Some(job) => vec![job],
+            None => jobs
+                .iter()
+                .filter(|j| kiln_pipeline::job_key(j) == name)
+                .collect(),
+        };
+        if matching.is_empty() {
+            let mut keys: Vec<&str> = jobs.iter().map(kiln_pipeline::job_key).collect();
+            keys.dedup();
+            return Err(Error(format!(
+                "no job {name:?} (jobs: {})",
+                keys.join(", ")
+            )));
         }
-        let job = jobs.iter().find(|j| j.name == name).ok_or_else(|| {
-            let names: Vec<&str> = jobs.iter().map(|j| j.name.as_str()).collect();
-            Error(format!("no job {name:?} (jobs: {})", names.join(", ")))
-        })?;
-        todo.extend(job.needs.iter().cloned());
-        selected.push(name);
+        for job in matching {
+            if selected.contains(&job.name) {
+                continue;
+            }
+            todo.extend(job.needs.iter().cloned());
+            selected.push(job.name.clone());
+        }
     }
     Ok(selected)
+}
+
+/// The state of a run's matrices: how many instances of each run
+/// (`max_parallel`), and which were cancelled by a failed instance
+/// (`fail_fast`), so pending instances end `cancelled` and running ones are
+/// interrupted.
+struct Matrices {
+    /// By job key, for matrices with `fail_fast` or `max_parallel`.
+    groups: HashMap<String, Group>,
+}
+
+struct Group {
+    max_parallel: usize,
+    /// Set with the reason once an instance failed; `None` without
+    /// `fail_fast`.
+    cancel: Option<Arc<OnceLock<String>>>,
+    /// Running instances: their executor and container name.
+    running: HashMap<String, (Arc<dyn Executor>, String)>,
+}
+
+impl Matrices {
+    fn new(pipeline: &Pipeline) -> Matrices {
+        let mut groups = HashMap::new();
+        for m in pipeline.ir.jobs.iter().filter_map(|j| j.matrix.as_option()) {
+            if (m.fail_fast || m.max_parallel > 0) && !groups.contains_key(&m.job) {
+                groups.insert(
+                    m.job.clone(),
+                    Group {
+                        max_parallel: m.max_parallel as usize,
+                        cancel: m.fail_fast.then(|| Arc::new(OnceLock::new())),
+                        running: HashMap::new(),
+                    },
+                );
+            }
+        }
+        Matrices { groups }
+    }
+
+    fn group(&mut self, job: &ir::Job) -> Option<&mut Group> {
+        self.groups.get_mut(kiln_pipeline::job_key(job))
+    }
+
+    /// Whether `job`'s matrix already runs `max_parallel` instances.
+    fn full(&mut self, job: &ir::Job) -> bool {
+        self.group(job)
+            .is_some_and(|g| g.max_parallel > 0 && g.running.len() >= g.max_parallel)
+    }
+
+    /// Why `job` won't run: a sibling failed with `fail_fast`.
+    fn cancelled(&mut self, job: &ir::Job) -> Option<String> {
+        self.group(job)?.cancel.as_ref()?.get().cloned()
+    }
+
+    fn cancel_flag(&mut self, job: &ir::Job) -> Option<Arc<OnceLock<String>>> {
+        self.group(job)?.cancel.clone()
+    }
+
+    fn started(&mut self, job: &ir::Job, work: &JobWork, ctx: &RunCtx) {
+        if let Some(g) = self.group(job) {
+            g.running.insert(
+                job.name.clone(),
+                (work.executor.clone(), container_name(ctx, &job.name)),
+            );
+        }
+    }
+
+    /// Notes that a job ended; a failed instance with `fail_fast` cancels
+    /// its siblings and interrupts the running ones.
+    fn finished(&mut self, report: &JobReport, ctx: &RunCtx) {
+        let Some((key, g)) = self.groups.iter_mut().find(|(k, _)| {
+            report
+                .name
+                .strip_prefix(k.as_str())
+                .is_some_and(|r| r.starts_with(" ("))
+        }) else {
+            return;
+        };
+        g.running.remove(&report.name);
+        let failed = matches!(
+            report.result,
+            JobResult::Failure | JobResult::Error | JobResult::TimedOut
+        );
+        let Some(cancel) = g.cancel.as_ref().filter(|_| failed) else {
+            return;
+        };
+        if cancel
+            .set(format!("fail_fast: {} failed", report.name))
+            .is_ok()
+        {
+            for (name, (executor, container)) in &g.running {
+                ctx.reporter.report(RunEvent::Log {
+                    job: name.clone(),
+                    step: None,
+                    line: format!("{} failed and {key} has fail_fast: stopping", report.name),
+                });
+                executor.interrupt(container);
+            }
+        }
+    }
+}
+
+/// The name of a job's container (and its sidecar, network and volumes).
+fn container_name(ctx: &RunCtx, job: &str) -> String {
+    let job = kiln_pipeline::path_name(job);
+    if ctx.attempt > 1 {
+        format!("kiln-{}-{job}-{}", ctx.id, ctx.attempt)
+    } else {
+        format!("kiln-{}-{job}", ctx.id)
+    }
 }
 
 /// Deletes all but the newest `keep` run directories in `state_dir/runs`.
@@ -638,6 +801,7 @@ fn prepare(
     vars: &VarValues,
     results: &HashMap<String, ir::JobResult>,
     ctx: &RunCtx,
+    group_cancel: Option<Arc<OnceLock<String>>>,
 ) -> Result<JobWork, (ReasonCode, String)> {
     let context: Context = pipeline.context(Some(job), event, vars, Some(results));
     let image = pipeline
@@ -661,7 +825,7 @@ fn prepare(
     } else {
         ctx.dir
             .join("work")
-            .join(&job.name)
+            .join(kiln_pipeline::path_name(&job.name))
             .to_string_lossy()
             .into_owned()
     };
@@ -739,7 +903,8 @@ fn prepare(
     }
     Ok(JobWork {
         name: job.name.clone(),
-        needs: job.needs.clone(),
+        needs: pipeline.concrete_needs(job),
+        group_cancel,
         executor,
         image,
         docker: job.docker,
@@ -811,15 +976,15 @@ fn run_work(work: JobWork, ctx: &RunCtx) -> JobReport {
         Ok((code, reason, steps)) => (code, reason, steps),
         // Cancelling removes the job's container, which can make starting
         // it fail: that is the cancel, not a setup error.
-        Err(reason) if ctx.opts.cancel.load(Ordering::SeqCst) => (
+        Err(reason) if let Some(why) = work.cancelled(ctx) => (
             Some(ReasonCode::Cancelled),
-            format!("the run was cancelled ({reason})"),
+            format!("{why} ({reason})"),
             Vec::new(),
         ),
         Err(reason) => (Some(ReasonCode::Setup), reason, Vec::new()),
     };
     let result = code.map_or(JobResult::Success, ReasonCode::result);
-    let workspace = ctx.dir.join("work").join(&job);
+    let workspace = ctx.dir.join("work").join(kiln_pipeline::path_name(&job));
     if !ctx.opts.keep_workspaces {
         let _ = fs::remove_dir_all(&workspace);
     }
@@ -848,7 +1013,8 @@ type Log<'a> = &'a dyn Fn(Option<usize>, &str);
 
 fn execute(work: &JobWork, ctx: &RunCtx, log: Log<'_>) -> Result<Executed, String> {
     let job = &work.name;
-    let workspace = ctx.dir.join("work").join(job);
+    let path = kiln_pipeline::path_name(job);
+    let workspace = ctx.dir.join("work").join(&path);
     let _ = fs::remove_dir_all(&workspace);
     fs::create_dir_all(&workspace).map_err(|e| format!("workspace: {e}"))?;
     ctx.opts
@@ -858,27 +1024,30 @@ fn execute(work: &JobWork, ctx: &RunCtx, log: Log<'_>) -> Result<Executed, Strin
 
     // Outputs of needed jobs, and their hash for step cache keys.
     let mut upstream = Sha256::new();
+    let mut received = Vec::new();
     for need in &work.needs {
         let outputs = ctx
             .storage
             .outputs(need)
             .map_err(|e| format!("outputs of {need}: {e}"))?;
         if let Some(dir) = outputs.filter(|d| d.is_dir()) {
-            files::copy_entry(&dir, &workspace).map_err(|e| format!("outputs of {need}: {e}"))?;
-            upstream.update(format!("needs {need}\n"));
-            files::hash_tree(&dir, &mut upstream).map_err(|e| format!("outputs of {need}: {e}"))?;
+            received.push((need.as_str(), dir));
         }
+    }
+    if let Some(conflict) = output_conflict(&received)? {
+        return Ok((Some(ReasonCode::OutputConflict), conflict, Vec::new()));
+    }
+    for (need, dir) in &received {
+        files::copy_entry(dir, &workspace).map_err(|e| format!("outputs of {need}: {e}"))?;
+        upstream.update(format!("needs {need}\n"));
+        files::hash_tree(dir, &mut upstream).map_err(|e| format!("outputs of {need}: {e}"))?;
     }
     let upstream = upstream.finalize();
 
-    let logs = ctx.dir.join("logs").join(job);
+    let logs = ctx.dir.join("logs").join(&path);
     fs::create_dir_all(&logs).map_err(|e| format!("logs: {e}"))?;
     let spec = JobSpec {
-        name: if ctx.attempt > 1 {
-            format!("kiln-{}-{job}-{}", ctx.id, ctx.attempt)
-        } else {
-            format!("kiln-{}-{job}", ctx.id)
-        },
+        name: container_name(ctx, job),
         image: work.image.clone(),
         workspace: workspace.clone(),
         git_dir: ctx.opts.source.git_dir.clone(),
@@ -915,7 +1084,7 @@ fn execute(work: &JobWork, ctx: &RunCtx, log: Log<'_>) -> Result<Executed, Strin
     for (i, step) in work.steps.iter().enumerate() {
         let index = i + 1;
         let start = Instant::now();
-        let outcome = if ctx.opts.cancel.load(Ordering::SeqCst) {
+        let outcome = if work.cancelled(ctx).is_some() {
             StepOutcome::Cancelled
         } else if let Some((f, _)) = &failed {
             StepOutcome::Skipped(format!("{f} failed"))
@@ -976,11 +1145,10 @@ fn execute(work: &JobWork, ctx: &RunCtx, log: Log<'_>) -> Result<Executed, Strin
     env.finish();
 
     if cancelled {
-        return Ok((
-            Some(ReasonCode::Cancelled),
-            "the run was cancelled".into(),
-            reports,
-        ));
+        let why = work
+            .cancelled(ctx)
+            .unwrap_or_else(|| "the run was cancelled".into());
+        return Ok((Some(ReasonCode::Cancelled), why, reports));
     }
     if let Some((f, code)) = failed {
         let detail = reports
@@ -1004,7 +1172,7 @@ fn execute(work: &JobWork, ctx: &RunCtx, log: Log<'_>) -> Result<Executed, Strin
     if ran.is_empty() {
         return Ok((None, String::new(), reports));
     }
-    let staged = ctx.dir.join("stage").join(format!("{job}-outputs"));
+    let staged = ctx.dir.join("stage").join(format!("{path}-outputs"));
     let _ = fs::remove_dir_all(&staged);
     fs::create_dir_all(&staged).map_err(|e| format!("outputs: {e}"))?;
     for (i, step) in ran {
@@ -1022,6 +1190,54 @@ fn execute(work: &JobWork, ctx: &RunCtx, log: Log<'_>) -> Result<Executed, Strin
     let _ = fs::remove_dir_all(&staged);
     stored.map_err(|e| format!("storing outputs: {e}"))?;
     Ok((None, String::new(), reports))
+}
+
+/// The first path two needed jobs both put in the workspace with different
+/// contents, described for people, or a file one puts where another has a
+/// directory. The same file from both is fine.
+fn output_conflict(received: &[(&str, PathBuf)]) -> Result<Option<String>, String> {
+    let mut seen: HashMap<PathBuf, (&str, Vec<u8>)> = HashMap::new();
+    for (need, dir) in received {
+        let paths = files::walk(dir).map_err(|e| format!("outputs of {need}: {e}"))?;
+        for rel in paths {
+            let path = dir.join(&rel);
+            let meta = path
+                .symlink_metadata()
+                .map_err(|e| format!("outputs of {need}: {e}"))?;
+            let content = if meta.file_type().is_symlink() {
+                let target = fs::read_link(&path).map_err(|e| format!("outputs of {need}: {e}"))?;
+                let mut c = b"link:".to_vec();
+                c.extend(target.to_string_lossy().as_bytes());
+                c
+            } else {
+                let mut h = Sha256::new();
+                h.update(fs::read(&path).map_err(|e| format!("outputs of {need}: {e}"))?);
+                h.finalize().to_vec()
+            };
+            if let Some((other, theirs)) = seen.get(&rel) {
+                if *theirs != content && other != need {
+                    return Ok(Some(format!(
+                        "{other} and {need} both output {}, with different contents",
+                        rel.display()
+                    )));
+                }
+                continue;
+            }
+            seen.insert(rel, (need, content));
+        }
+    }
+    // A file of one where another has a directory.
+    for (rel, (need, _)) in &seen {
+        for ancestor in rel.ancestors().skip(1) {
+            if let Some((other, _)) = seen.get(ancestor).filter(|(o, _)| o != need) {
+                return Ok(Some(format!(
+                    "{other} outputs the file {} and {need} the directory",
+                    ancestor.display()
+                )));
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// Copies declared outputs from the workspace into `staged`, at the same
@@ -1141,7 +1357,7 @@ fn run_step(
         Err(e) => return StepOutcome::Error(e.to_string()),
     };
     if code != 0 {
-        return if ctx.opts.cancel.load(Ordering::SeqCst) {
+        return if work.cancelled(ctx).is_some() {
             StepOutcome::Cancelled
         } else {
             StepOutcome::Failure(code)

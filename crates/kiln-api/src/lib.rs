@@ -629,6 +629,8 @@ status_enum! {
         Script = "script",
         /// A step's declared output doesn't exist.
         MissingOutput = "missing_output",
+        /// Two jobs it needs output the same path with different contents.
+        OutputConflict = "output_conflict",
         /// An expression (`if:`, `image`, `env`) couldn't be evaluated.
         Expression = "expression",
         /// Preparing the job failed: the image pull, the container, the
@@ -657,7 +659,7 @@ impl ReasonCode {
     pub fn result(self) -> JobResult {
         use ReasonCode::*;
         match self {
-            Script | MissingOutput | Expression => JobResult::Failure,
+            Script | MissingOutput | OutputConflict | Expression => JobResult::Failure,
             Setup | Checkout | RunnerError | RunnerLost | NoRunner => JobResult::Error,
             Condition | Dependency => JobResult::Skipped,
             Cancelled => JobResult::Cancelled,

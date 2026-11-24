@@ -493,6 +493,11 @@ impl Executor for Docker {
         "docker"
     }
 
+    fn interrupt(&self, name: &str) {
+        // Removing the container ends the `docker exec` of its step.
+        self.remove_leftovers(name);
+    }
+
     fn start(&self, job: &JobSpec, log: &mut dyn FnMut(&str)) -> Result<Box<dyn JobEnv>, Error> {
         if job.image.is_empty() {
             return Err(Error("the docker executor needs an image".into()));

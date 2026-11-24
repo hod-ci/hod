@@ -8835,8 +8835,8 @@ pub struct CompleteJobRequestView<'a> {
     /// Field 6: `last_seq`
     pub last_seq: u64,
     /// Why it didn't succeed, for programs: "script", "missing_output",
-    /// "expression", "setup", "checkout", "runner_error", "condition",
-    /// "dependency" or "cancelled" (docs/design/runner-protocol.md). The server
+    /// "output_conflict", "expression", "setup", "checkout", "runner_error",
+    /// "condition", "dependency" or "cancelled" (docs/design/runner-protocol.md). The server
     /// derives the job's result from it: "setup", "checkout" and "runner_error"
     /// end the job as an error rather than a failure. Empty on success.
     ///
@@ -9237,8 +9237,8 @@ impl CompleteJobRequestOwnedView {
         self.0.reborrow().last_seq
     }
     /// Why it didn't succeed, for programs: "script", "missing_output",
-    /// "expression", "setup", "checkout", "runner_error", "condition",
-    /// "dependency" or "cancelled" (docs/design/runner-protocol.md). The server
+    /// "output_conflict", "expression", "setup", "checkout", "runner_error",
+    /// "condition", "dependency" or "cancelled" (docs/design/runner-protocol.md). The server
     /// derives the job's result from it: "setup", "checkout" and "runner_error"
     /// end the job as an error rather than a failure. Empty on success.
     ///

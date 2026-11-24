@@ -419,3 +419,33 @@ fn jobs_see_the_source_and_git_as_they_were_when_the_run_started() {
     assert!(!r.dir.join("git").exists(), "the copy is removed");
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn fail_fast_stops_a_running_container() {
+    let pipeline = format!(
+        r#"
+version: 0
+on: [push]
+jobs:
+  t:
+    image: {IMAGE}
+    matrix: {{x: [a, b]}}
+    fail_fast: true
+    env: {{X: '${{{{ matrix.x }}}}'}}
+    steps:
+      - run: 'if [ "$X" = a ]; then sleep 1; exit 1; fi; sleep 60'
+"#
+    );
+    let start = std::time::Instant::now();
+    let Some((r, _)) = run_in_docker("fail-fast", &pipeline, false) else {
+        return;
+    };
+    assert_eq!(r.job("t (a)").unwrap().result, JobResult::Failure);
+    let b = r.job("t (b)").unwrap();
+    assert_eq!(b.result, JobResult::Cancelled, "{b:#?}");
+    assert_eq!(b.reason, "fail_fast: t (a) failed");
+    assert!(
+        start.elapsed() < std::time::Duration::from_secs(40),
+        "the sleeping step was interrupted"
+    );
+}

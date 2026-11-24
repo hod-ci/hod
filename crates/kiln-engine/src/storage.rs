@@ -42,7 +42,7 @@ pub trait Storage: Send + Sync {
 }
 
 /// Storage on this machine (docs/design/execution.md): a run's outputs in
-/// `<run dir>/outputs/<job>/`, step-cache entries in
+/// `<run dir>/outputs/<job>/` (with [`kiln_pipeline::path_name`]), step-cache entries in
 /// `<state dir>/steps/<key>/outputs/`, and dependency caches in
 /// `<state dir>/deps/<family>/<key>/entry/`, only the newest of a family
 /// kept. Entries are marked complete by a `done` file.
@@ -68,12 +68,18 @@ impl LocalStorage {
 
 impl Storage for LocalStorage {
     fn outputs(&self, job: &str) -> Result<Option<PathBuf>, String> {
-        let dir = self.run_dir.join("outputs").join(job);
+        let dir = self
+            .run_dir
+            .join("outputs")
+            .join(kiln_pipeline::path_name(job));
         Ok(dir.is_dir().then_some(dir))
     }
 
     fn put_outputs(&self, job: &str, staged: &Path) -> Result<(), String> {
-        let dest = self.run_dir.join("outputs").join(job);
+        let dest = self
+            .run_dir
+            .join("outputs")
+            .join(kiln_pipeline::path_name(job));
         let _ = fs::remove_dir_all(&dest);
         move_dir(staged, &dest)
     }

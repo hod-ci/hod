@@ -1865,6 +1865,7 @@
         "enum": [
           "script",
           "missing_output",
+          "output_conflict",
           "expression",
           "setup",
           "checkout",

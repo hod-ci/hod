@@ -517,7 +517,7 @@ impl StorageCtx {
         let Some(outputs) = self.a.inputs.get(job) else {
             return Ok(None);
         };
-        let dir = self.dir.join("inputs").join(job);
+        let dir = self.dir.join("inputs").join(kiln_pipeline::path_name(job));
         for (i, blob) in outputs.archives.iter().enumerate() {
             let file = self.dir.join(format!("input-{id}-{i}.tar.gz"));
             let got = self.fetch(blob, &file, &dir).await;

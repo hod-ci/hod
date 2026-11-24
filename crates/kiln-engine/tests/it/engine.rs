@@ -714,3 +714,188 @@ fn jobs_start_from_the_source_as_it_was_when_the_run_started() {
     assert_eq!(reporter.events.logs("b"), ["v1"]);
     assert!(!r.dir.join("source").exists(), "the copy is removed");
 }
+
+#[test]
+fn matrix_instances_run_with_their_values() {
+    let f = Fixture::new("matrix-values");
+    let (r, logs) = f.run(
+        r#"
+version: 0
+on: [push]
+jobs:
+  t:
+    matrix: {os: [linux, macos], v: ['1.20']}
+    env: {OS: '${{ matrix.os }}'}
+    steps:
+      - run: echo "$KILN_JOB|$OS|$V"
+        env: {V: '${{ matrix.v }}'}
+"#,
+        |_| {},
+    );
+    assert!(r.success(), "{r:#?}");
+    assert_eq!(logs.logs("t (linux, 1.20)"), ["t (linux, 1.20)|linux|1.20"]);
+    assert_eq!(logs.logs("t (macos, 1.20)"), ["t (macos, 1.20)|macos|1.20"]);
+}
+
+const MERGE: &str = r#"
+version: 0
+on: [push]
+jobs:
+  build:
+    matrix: {t: [x, y]}
+    env: {T: '${{ matrix.t }}'}
+    steps:
+      - run: mkdir -p dist/$T && echo $T > dist/$T/bin && echo same > dist/README
+        outputs: [dist/]
+  release:
+    needs: [build]
+    steps:
+      - run: cat dist/x/bin dist/y/bin dist/README
+        cache: {inputs: [input.txt]}
+"#;
+
+#[test]
+fn needing_a_matrix_gets_every_instances_outputs() {
+    let f = Fixture::new("matrix-merge");
+    let (r, logs) = f.run(MERGE, |_| {});
+    assert!(r.success(), "{r:#?}");
+    assert_eq!(logs.logs("release"), ["x", "y", "same"]);
+    let (again, _) = f.run(MERGE, |_| {});
+    assert_eq!(
+        again.job("release").unwrap().steps[0].outcome,
+        StepOutcome::Cached,
+        "the same outputs make the same cache key"
+    );
+}
+
+#[test]
+fn outputs_that_differ_at_one_path_fail_the_dependent() {
+    let f = Fixture::new("matrix-conflict");
+    let (r, _) = f.run(
+        r#"
+version: 0
+on: [push]
+jobs:
+  build:
+    matrix: {t: [x, y]}
+    env: {T: '${{ matrix.t }}'}
+    steps:
+      - run: mkdir -p dist && echo $T > dist/bin
+        outputs: [dist/]
+  plain:
+    steps:
+      - run: echo p > shared
+        outputs: [shared]
+  other:
+    steps:
+      - run: mkdir shared && touch shared/f
+        outputs: [shared/]
+  release:
+    needs: [build]
+    steps: [{run: 'true'}]
+  both:
+    needs: [plain, other]
+    steps: [{run: 'true'}]
+"#,
+        |_| {},
+    );
+    let release = r.job("release").unwrap();
+    assert_eq!(release.result, JobResult::Failure);
+    assert_eq!(release.code, Some(ReasonCode::OutputConflict));
+    assert_eq!(
+        release.reason,
+        "build (x) and build (y) both output dist/bin, with different contents"
+    );
+    let both = r.job("both").unwrap();
+    assert_eq!(both.code, Some(ReasonCode::OutputConflict));
+    assert_eq!(
+        both.reason,
+        "plain outputs the file shared and other the directory"
+    );
+}
+
+#[test]
+fn only_selects_a_matrix_or_one_instance() {
+    let f = Fixture::new("matrix-only");
+    let src = "version: 0\non: [push]\njobs:\n  t:\n    matrix: {x: [a, b]}\n    steps: [{run: 'true'}]\n  u:\n    needs: [t]\n    steps: [{run: 'true'}]\n";
+    let names = |r: &RunReport| {
+        let mut n: Vec<String> = r.jobs.iter().map(|j| j.name.clone()).collect();
+        n.sort();
+        n
+    };
+    let (r, _) = f.run(src, |o| o.only = Some(vec!["t".into()]));
+    assert_eq!(names(&r), ["t (a)", "t (b)"]);
+    let (r, _) = f.run(src, |o| o.only = Some(vec!["t (b)".into()]));
+    assert_eq!(names(&r), ["t (b)"]);
+    let (r, _) = f.run(src, |o| o.only = Some(vec!["u".into()]));
+    assert_eq!(names(&r), ["t (a)", "t (b)", "u"]);
+}
+
+#[test]
+fn max_parallel_limits_running_instances() {
+    let f = Fixture::new("matrix-parallel");
+    let log = f.dir.join("order.log");
+    let src = format!(
+        "version: 0\non: [push]\njobs:\n  t:\n    matrix: {{x: [a, b, c]}}\n    max_parallel: 1\n    steps:\n      - run: echo start >> \"$LOG\"; sleep 0.2; echo end >> \"$LOG\"\n        env: {{LOG: '{}'}}\n",
+        log.display()
+    );
+    let (r, _) = f.run(&src, |o| o.parallelism = 4);
+    assert!(r.success(), "{r:#?}");
+    assert_eq!(
+        fs::read_to_string(&log).unwrap(),
+        "start\nend\nstart\nend\nstart\nend\n"
+    );
+}
+
+#[test]
+fn fail_fast_cancels_the_other_instances() {
+    let f = Fixture::new("matrix-fail-fast");
+    let (r, _) = f.run(
+        r#"
+version: 0
+on: [push]
+jobs:
+  queued:
+    matrix: {x: [a, b, c]}
+    fail_fast: true
+    max_parallel: 1
+    env: {X: '${{ matrix.x }}'}
+    steps: [{run: 'test "$X" != a'}]
+  running:
+    matrix: {x: [a, b]}
+    fail_fast: true
+    env: {X: '${{ matrix.x }}'}
+    steps:
+      - run: 'if [ "$X" = a ]; then exit 1; fi; sleep 1'
+      - run: 'true'
+  plain:
+    matrix: {x: [a, b]}
+    env: {X: '${{ matrix.x }}'}
+    steps: [{run: 'test "$X" != a'}]
+"#,
+        |o| o.parallelism = 8,
+    );
+    assert_eq!(result(&r, "queued (a)"), JobResult::Failure);
+    for name in ["queued (b)", "queued (c)"] {
+        let j = r.job(name).unwrap();
+        assert_eq!(j.result, JobResult::Cancelled, "{name}");
+        assert_eq!(j.reason, "fail_fast: queued (a) failed");
+    }
+    let b = r.job("running (b)").unwrap();
+    assert_eq!(b.result, JobResult::Cancelled, "{b:#?}");
+    assert_eq!(b.reason, "fail_fast: running (a) failed");
+    assert_eq!(b.steps[1].outcome, StepOutcome::Cancelled);
+    assert_eq!(result(&r, "plain (b)"), JobResult::Success, "no fail_fast");
+}
+
+#[test]
+fn a_partly_skipped_matrix_doesnt_skip_its_dependents() {
+    let f = Fixture::new("matrix-skip");
+    let (r, _) = f.run(
+        "version: 0\non: [push]\njobs:\n  t:\n    matrix: {x: [a, b]}\n    if: matrix.x == \"a\"\n    steps: [{run: 'true'}]\n  u:\n    needs: [t]\n    steps: [{run: 'true'}]\n  none:\n    matrix: {x: [a, b]}\n    if: 'false'\n    steps: [{run: 'true'}]\n  v:\n    needs: [none]\n    steps: [{run: 'true'}]\n",
+        |_| {},
+    );
+    assert_eq!(result(&r, "t (b)"), JobResult::Skipped);
+    assert_eq!(result(&r, "u"), JobResult::Success);
+    assert_eq!(result(&r, "v"), JobResult::Skipped);
+}

@@ -93,6 +93,14 @@ pub trait Executor: Send + Sync {
     /// Prepares an environment for one job. `log` receives progress lines,
     /// such as image pulls.
     fn start(&self, job: &JobSpec, log: &mut dyn FnMut(&str)) -> Result<Box<dyn JobEnv>, Error>;
+
+    /// Stops the running job started as `name` ([`JobSpec::name`]), so its
+    /// step ends: the engine's `fail_fast`. The job's own [`JobEnv::finish`]
+    /// still runs. The default does nothing: such jobs stop at their next
+    /// step.
+    fn interrupt(&self, name: &str) {
+        let _ = name;
+    }
 }
 
 /// A prepared environment for one job.
