@@ -5,7 +5,7 @@
 /// the engine, cache, UI and AI work only on this (ARCHITECTURE.md).
 ///
 /// v0 subset: push and pull request triggers, vars, jobs with needs, runs-on,
-/// image, env, if and docker, and steps with run, env, if, dir, cache inputs and
+/// image, env, if, docker and matrix, and steps with run, env, if, dir, cache inputs and
 /// outputs.
 #[derive(Clone, Debug, Default)]
 pub struct PipelineView<'a> {
@@ -23,7 +23,8 @@ pub struct PipelineView<'a> {
     ///
     /// Field 3: `vars`
     pub vars: ::buffa::RepeatedView<'a, super::super::__buffa::view::VarView<'a>>,
-    /// Jobs, sorted by name. Order of execution comes from `needs`.
+    /// Jobs, sorted by job key (the name under `jobs:`), a matrix's instances
+    /// in expansion order. Order of execution comes from `needs`.
     ///
     /// Field 4: `jobs`
     pub jobs: ::buffa::RepeatedView<'a, super::super::__buffa::view::JobView<'a>>,
@@ -415,7 +416,8 @@ impl PipelineOwnedView {
     ) -> &::buffa::RepeatedView<'_, super::super::__buffa::view::VarView<'_>> {
         &self.0.reborrow().vars
     }
-    /// Jobs, sorted by name. Order of execution comes from `needs`.
+    /// Jobs, sorted by job key (the name under `jobs:`), a matrix's instances
+    /// in expansion order. Order of execution comes from `needs`.
     ///
     /// Field 4: `jobs`
     #[must_use]
@@ -2692,14 +2694,17 @@ impl ::serde::Serialize for TemplatePartOwnedView {
         ::serde::Serialize::serialize(&self.0, __s)
     }
 }
-/// Job is a unit of work scheduled onto one runner.
+/// Job is a unit of work scheduled onto one runner. A job with a matrix is
+/// compiled into one Job per instance.
 #[derive(Clone, Debug, Default)]
 pub struct JobView<'a> {
-    /// Job name, unique within the pipeline.
+    /// Job name, unique within the pipeline: the job key, or for a matrix
+    /// instance the key and its values, such as "test (linux, 1.22)".
     ///
     /// Field 1: `name`
     pub name: &'a str,
-    /// Jobs that must succeed before this one starts.
+    /// Job keys that must succeed before this one starts. A key with a matrix
+    /// stands for every one of its instances.
     ///
     /// Field 2: `needs`
     pub needs: ::buffa::RepeatedView<'a, &'a str>,
@@ -2746,6 +2751,12 @@ pub struct JobView<'a> {
     pub dependency_caches: ::buffa::RepeatedView<
         'a,
         super::super::__buffa::view::DependencyCacheView<'a>,
+    >,
+    /// Set for an instance of a job with a matrix.
+    ///
+    /// Field 11: `matrix`
+    pub matrix: ::buffa::MessageFieldView<
+        super::super::__buffa::view::MatrixInstanceView<'a>,
     >,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
@@ -2855,6 +2866,27 @@ impl<'a> ::buffa::MessageView<'a> for JobView<'a> {
                     ::buffa::encoding::WireType::Varint,
                 )?;
                 view.docker = ::buffa::types::decode_bool(&mut cur)?;
+            }
+            11u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.matrix.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.matrix = ::buffa::MessageFieldView::set(
+                            <super::super::__buffa::view::MatrixInstanceView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
             }
             2u32 => {
                 ::buffa::encoding::check_wire_type(
@@ -3036,6 +3068,15 @@ impl<'a> ::buffa::MessageView<'a> for JobView<'a> {
                 .iter()
                 .map(|v| v.to_owned_from_source(__buffa_src))
                 .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
+            matrix: match self.matrix.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        super::super::MatrixInstance,
+                        ::buffa::Inline<super::super::MatrixInstance>,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -3106,6 +3147,14 @@ impl<'a> ::buffa::ViewEncode<'a> for JobView<'a> {
         for v in &self.dependency_caches {
             let __slot = __cache.reserve();
             let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.matrix.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.matrix.compute_size(__cache);
             __cache.set(__slot, inner_size);
             size
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
@@ -3200,6 +3249,14 @@ impl<'a> ::buffa::ViewEncode<'a> for JobView<'a> {
             );
             v.write_to(__cache, buf);
         }
+        if self.matrix.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                11u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.matrix.write_to(__cache, buf);
+        }
         self.__buffa_unknown_fields.write_to(buf);
     }
 }
@@ -3277,6 +3334,11 @@ impl<'__a> ::serde::Serialize for JobView<'__a> {
         }
         if !self.dependency_caches.is_empty() {
             __map.serialize_entry("dependencyCaches", &*self.dependency_caches)?;
+        }
+        {
+            if let ::core::option::Option::Some(__v) = self.matrix.as_option() {
+                __map.serialize_entry("matrix", __v)?;
+            }
         }
         __map.end()
     }
@@ -3365,14 +3427,16 @@ impl JobOwnedView {
     pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
         self.0.into_bytes()
     }
-    /// Job name, unique within the pipeline.
+    /// Job name, unique within the pipeline: the job key, or for a matrix
+    /// instance the key and its values, such as "test (linux, 1.22)".
     ///
     /// Field 1: `name`
     #[must_use]
     pub fn name(&self) -> &'_ str {
         self.0.reborrow().name
     }
-    /// Jobs that must succeed before this one starts.
+    /// Job keys that must succeed before this one starts. A key with a matrix
+    /// stands for every one of its instances.
     ///
     /// Field 2: `needs`
     #[must_use]
@@ -3453,6 +3517,17 @@ impl JobOwnedView {
     > {
         &self.0.reborrow().dependency_caches
     }
+    /// Set for an instance of a job with a matrix.
+    ///
+    /// Field 11: `matrix`
+    #[must_use]
+    pub fn matrix(
+        &self,
+    ) -> &::buffa::MessageFieldView<
+        super::super::__buffa::view::MatrixInstanceView<'_>,
+    > {
+        &self.0.reborrow().matrix
+    }
 }
 impl ::core::convert::From<::buffa::OwnedView<JobView<'static>>> for JobOwnedView {
     fn from(inner: ::buffa::OwnedView<JobView<'static>>) -> Self {
@@ -3474,6 +3549,694 @@ impl ::buffa::HasMessageView for super::super::Job {
     type ViewHandle = JobOwnedView;
 }
 impl ::serde::Serialize for JobOwnedView {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        ::serde::Serialize::serialize(&self.0, __s)
+    }
+}
+/// MatrixInstance is one combination of a job's `matrix:` values.
+#[derive(Clone, Debug, Default)]
+pub struct MatrixInstanceView<'a> {
+    /// The job key the instance belongs to: what `needs`, `jobs.<name>` and
+    /// `kiln run --job` name.
+    ///
+    /// Field 1: `job`
+    pub job: &'a str,
+    /// Its values, readable as `matrix.<key>`, in the order of their matrix
+    /// entry's keys.
+    ///
+    /// Field 2: `values`
+    pub values: ::buffa::RepeatedView<
+        'a,
+        super::super::__buffa::view::MatrixValueView<'a>,
+    >,
+    /// 1-based position in the job's expansion.
+    ///
+    /// Field 3: `index`
+    pub index: u32,
+    /// A failed instance cancels the job's other instances (`fail_fast`).
+    ///
+    /// Field 4: `fail_fast`
+    pub fail_fast: bool,
+    /// At most this many of the job's instances run at once; 0 means no limit
+    /// (`max_parallel`).
+    ///
+    /// Field 5: `max_parallel`
+    pub max_parallel: u32,
+    pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
+}
+impl<'a> ::buffa::MessageView<'a> for MatrixInstanceView<'a> {
+    type Owned = super::super::MatrixInstance;
+    fn decode_view(buf: &'a [u8]) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
+        let __elem = ::core::cell::Cell::new(::buffa::DEFAULT_ELEMENT_MEMORY_LIMIT);
+        <Self as ::buffa::MessageView>::decode_view_ctx(
+            buf,
+            ::buffa::DecodeContext::new(::buffa::RECURSION_LIMIT, &__limit)
+                .with_element_memory(&__elem),
+        )
+    }
+    fn decode_view_with_ctx(
+        buf: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        <Self as ::buffa::MessageView>::decode_view_ctx(buf, ctx)
+    }
+    #[inline]
+    fn merge_view_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        cur: &'a [u8],
+        before_tag: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<&'a [u8], ::buffa::DecodeError> {
+        let _ = ctx;
+        #[allow(unused_variables)]
+        let view = self;
+        let mut cur = cur;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.job = ::buffa::types::borrow_str(&mut cur)?;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.index = ::buffa::types::decode_uint32(&mut cur)?;
+            }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.fail_fast = ::buffa::types::decode_bool(&mut cur)?;
+            }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.max_parallel = ::buffa::types::decode_uint32(&mut cur)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                ctx.register_element_memory(
+                    ::core::mem::size_of::<
+                        super::super::__buffa::view::MatrixValueView,
+                    >(),
+                )?;
+                view.values
+                    .push(
+                        <super::super::__buffa::view::MatrixValueView as ::buffa::MessageView>::decode_view_ctx(
+                            sub,
+                            __sub_ctx,
+                        )?,
+                    );
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
+                let span_len = before_tag.len() - cur.len();
+                view.__buffa_unknown_fields.push_record(before_tag, span_len, ctx)?;
+            }
+        }
+        ::core::result::Result::Ok(cur)
+    }
+    fn to_owned_message(
+        &self,
+    ) -> ::core::result::Result<super::super::MatrixInstance, ::buffa::DecodeError> {
+        self.to_owned_from_source(None)
+    }
+    #[allow(clippy::useless_conversion, clippy::needless_update)]
+    fn to_owned_from_source(
+        &self,
+        __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+    ) -> ::core::result::Result<super::super::MatrixInstance, ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::alloc::string::ToString as _;
+        let _ = __buffa_src;
+        ::core::result::Result::Ok(super::super::MatrixInstance {
+            job: self.job.to_string(),
+            values: self
+                .values
+                .iter()
+                .map(|v| v.to_owned_from_source(__buffa_src))
+                .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
+            index: self.index,
+            fail_fast: self.fail_fast,
+            max_parallel: self.max_parallel,
+            __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
+            ..::core::default::Default::default()
+        })
+    }
+}
+impl<'a> ::buffa::ViewEncode<'a> for MatrixInstanceView<'a> {
+    #[allow(clippy::needless_borrow, clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if !self.job.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.job) as u64;
+        }
+        for v in &self.values {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.index != 0u32 {
+            size += 1u64 + ::buffa::types::uint32_encoded_len(self.index) as u64;
+        }
+        if self.fail_fast {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
+        if self.max_parallel != 0u32 {
+            size += 1u64 + ::buffa::types::uint32_encoded_len(self.max_parallel) as u64;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u64;
+        ::buffa::saturate_size(size)
+    }
+    #[allow(clippy::needless_borrow)]
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if !self.job.is_empty() {
+            ::buffa::types::put_string_field(1u32, &self.job, buf);
+        }
+        for v in &self.values {
+            ::buffa::types::put_len_delimited_header(
+                2u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            v.write_to(__cache, buf);
+        }
+        if self.index != 0u32 {
+            ::buffa::types::put_uint32_field(3u32, self.index, buf);
+        }
+        if self.fail_fast {
+            ::buffa::types::put_bool_field(4u32, self.fail_fast, buf);
+        }
+        if self.max_parallel != 0u32 {
+            ::buffa::types::put_uint32_field(5u32, self.max_parallel, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+}
+/// Serializes this view as protobuf JSON.
+///
+/// Implicit-presence fields with default values are omitted, `required`
+/// fields are always emitted, explicit-presence (`optional`) fields are
+/// emitted only when set, bytes fields are base64-encoded, and enum
+/// values are their proto name strings.
+///
+/// This impl uses `serialize_map(None)` because the number of emitted
+/// fields depends on default-omission rules; serializers that require
+/// known map lengths (e.g. `bincode`) will return a runtime error.
+/// Use the owned message type for those formats.
+impl<'__a> ::serde::Serialize for MatrixInstanceView<'__a> {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        use ::serde::ser::SerializeMap as _;
+        let mut __map = __s.serialize_map(::core::option::Option::None)?;
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.job) {
+            __map.serialize_entry("job", self.job)?;
+        }
+        if !self.values.is_empty() {
+            __map.serialize_entry("values", &*self.values)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_zero_u32(&self.index) {
+            __map
+                .serialize_entry(
+                    "index",
+                    &::buffa::json_helpers::ProtoJson(&self.index),
+                )?;
+        }
+        if self.fail_fast {
+            __map.serialize_entry("failFast", &self.fail_fast)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_zero_u32(&self.max_parallel) {
+            __map
+                .serialize_entry(
+                    "maxParallel",
+                    &::buffa::json_helpers::ProtoJson(&self.max_parallel),
+                )?;
+        }
+        __map.end()
+    }
+}
+impl<'a> ::buffa::MessageName for MatrixInstanceView<'a> {
+    const PACKAGE: &'static str = "kiln.v1";
+    const NAME: &'static str = "MatrixInstance";
+    const FULL_NAME: &'static str = "kiln.v1.MatrixInstance";
+    const TYPE_URL: &'static str = "type.googleapis.com/kiln.v1.MatrixInstance";
+}
+::buffa::impl_default_view_instance!(MatrixInstanceView);
+::buffa::impl_view_reborrow!(MatrixInstanceView);
+/** Self-contained, `'static` owned view of a `MatrixInstance` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`MatrixInstanceView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`MatrixInstanceView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+#[derive(Clone, Debug)]
+pub struct MatrixInstanceOwnedView(::buffa::OwnedView<MatrixInstanceView<'static>>);
+impl MatrixInstanceOwnedView {
+    /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+    ///
+    /// The view borrows directly from the buffer's data; the buffer is
+    /// retained inside the returned handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+    /// protobuf data.
+    pub fn decode(
+        bytes: ::buffa::bytes::Bytes,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            MatrixInstanceOwnedView(::buffa::OwnedView::decode(bytes)?),
+        )
+    }
+    /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+    /// max message size).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+    /// exceeds the configured limits.
+    pub fn decode_with_options(
+        bytes: ::buffa::bytes::Bytes,
+        opts: &::buffa::DecodeOptions,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            MatrixInstanceOwnedView(
+                ::buffa::OwnedView::decode_with_options(bytes, opts)?,
+            ),
+        )
+    }
+    /// Build from an owned message via an encode → decode round-trip.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError::MessageTooLarge`] if the
+    /// message's encoded size exceeds the 2 GiB protobuf limit, or
+    /// another [`::buffa::DecodeError`] if the re-encoded bytes are
+    /// somehow invalid (should not happen for well-formed messages).
+    pub fn from_owned(
+        msg: &super::super::MatrixInstance,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            MatrixInstanceOwnedView(::buffa::OwnedView::from_owned(msg)?),
+        )
+    }
+    /// Borrow the full [`MatrixInstanceView`] with its lifetime tied to `&self`.
+    #[must_use]
+    pub fn view(&self) -> &MatrixInstanceView<'_> {
+        self.0.reborrow()
+    }
+    /// Convert to the owned message type.
+    ///
+    /// Infallible: this type's constructors wire-decode their
+    /// buffer, and a view produced by wire decoding always
+    /// converts. Delegates to [`::buffa::OwnedView::to_owned_message`],
+    /// whose contract also governs handles converted from a raw
+    /// [`::buffa::OwnedView`].
+    #[must_use]
+    pub fn to_owned_message(&self) -> super::super::MatrixInstance {
+        self.0.to_owned_message()
+    }
+    /// The underlying bytes buffer.
+    #[must_use]
+    pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+        self.0.bytes()
+    }
+    /// Consume the handle, returning the underlying bytes buffer.
+    #[must_use]
+    pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+        self.0.into_bytes()
+    }
+    /// The job key the instance belongs to: what `needs`, `jobs.<name>` and
+    /// `kiln run --job` name.
+    ///
+    /// Field 1: `job`
+    #[must_use]
+    pub fn job(&self) -> &'_ str {
+        self.0.reborrow().job
+    }
+    /// Its values, readable as `matrix.<key>`, in the order of their matrix
+    /// entry's keys.
+    ///
+    /// Field 2: `values`
+    #[must_use]
+    pub fn values(
+        &self,
+    ) -> &::buffa::RepeatedView<'_, super::super::__buffa::view::MatrixValueView<'_>> {
+        &self.0.reborrow().values
+    }
+    /// 1-based position in the job's expansion.
+    ///
+    /// Field 3: `index`
+    #[must_use]
+    pub fn index(&self) -> u32 {
+        self.0.reborrow().index
+    }
+    /// A failed instance cancels the job's other instances (`fail_fast`).
+    ///
+    /// Field 4: `fail_fast`
+    #[must_use]
+    pub fn fail_fast(&self) -> bool {
+        self.0.reborrow().fail_fast
+    }
+    /// At most this many of the job's instances run at once; 0 means no limit
+    /// (`max_parallel`).
+    ///
+    /// Field 5: `max_parallel`
+    #[must_use]
+    pub fn max_parallel(&self) -> u32 {
+        self.0.reborrow().max_parallel
+    }
+}
+impl ::core::convert::From<::buffa::OwnedView<MatrixInstanceView<'static>>>
+for MatrixInstanceOwnedView {
+    fn from(inner: ::buffa::OwnedView<MatrixInstanceView<'static>>) -> Self {
+        MatrixInstanceOwnedView(inner)
+    }
+}
+impl ::core::convert::From<MatrixInstanceOwnedView>
+for ::buffa::OwnedView<MatrixInstanceView<'static>> {
+    fn from(wrapper: MatrixInstanceOwnedView) -> Self {
+        wrapper.0
+    }
+}
+impl ::core::convert::AsRef<::buffa::OwnedView<MatrixInstanceView<'static>>>
+for MatrixInstanceOwnedView {
+    fn as_ref(&self) -> &::buffa::OwnedView<MatrixInstanceView<'static>> {
+        &self.0
+    }
+}
+impl ::buffa::HasMessageView for super::super::MatrixInstance {
+    type View<'a> = MatrixInstanceView<'a>;
+    type ViewHandle = MatrixInstanceOwnedView;
+}
+impl ::serde::Serialize for MatrixInstanceOwnedView {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        ::serde::Serialize::serialize(&self.0, __s)
+    }
+}
+/// MatrixValue is one `matrix.<key>` value of an instance.
+#[derive(Clone, Debug, Default)]
+pub struct MatrixValueView<'a> {
+    /// The key.
+    ///
+    /// Field 1: `key`
+    pub key: &'a str,
+    /// The value, as written in the YAML.
+    ///
+    /// Field 2: `value`
+    pub value: &'a str,
+    pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
+}
+impl<'a> ::buffa::MessageView<'a> for MatrixValueView<'a> {
+    type Owned = super::super::MatrixValue;
+    fn decode_view(buf: &'a [u8]) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
+        let __elem = ::core::cell::Cell::new(::buffa::DEFAULT_ELEMENT_MEMORY_LIMIT);
+        <Self as ::buffa::MessageView>::decode_view_ctx(
+            buf,
+            ::buffa::DecodeContext::new(::buffa::RECURSION_LIMIT, &__limit)
+                .with_element_memory(&__elem),
+        )
+    }
+    fn decode_view_with_ctx(
+        buf: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        <Self as ::buffa::MessageView>::decode_view_ctx(buf, ctx)
+    }
+    #[inline]
+    fn merge_view_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        cur: &'a [u8],
+        before_tag: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<&'a [u8], ::buffa::DecodeError> {
+        let _ = ctx;
+        #[allow(unused_variables)]
+        let view = self;
+        let mut cur = cur;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.key = ::buffa::types::borrow_str(&mut cur)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.value = ::buffa::types::borrow_str(&mut cur)?;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
+                let span_len = before_tag.len() - cur.len();
+                view.__buffa_unknown_fields.push_record(before_tag, span_len, ctx)?;
+            }
+        }
+        ::core::result::Result::Ok(cur)
+    }
+    fn to_owned_message(
+        &self,
+    ) -> ::core::result::Result<super::super::MatrixValue, ::buffa::DecodeError> {
+        self.to_owned_from_source(None)
+    }
+    #[allow(clippy::useless_conversion, clippy::needless_update)]
+    fn to_owned_from_source(
+        &self,
+        __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+    ) -> ::core::result::Result<super::super::MatrixValue, ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::alloc::string::ToString as _;
+        let _ = __buffa_src;
+        ::core::result::Result::Ok(super::super::MatrixValue {
+            key: self.key.to_string(),
+            value: self.value.to_string(),
+            __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
+            ..::core::default::Default::default()
+        })
+    }
+}
+impl<'a> ::buffa::ViewEncode<'a> for MatrixValueView<'a> {
+    #[allow(clippy::needless_borrow, clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if !self.key.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.key) as u64;
+        }
+        if !self.value.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.value) as u64;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u64;
+        ::buffa::saturate_size(size)
+    }
+    #[allow(clippy::needless_borrow)]
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if !self.key.is_empty() {
+            ::buffa::types::put_string_field(1u32, &self.key, buf);
+        }
+        if !self.value.is_empty() {
+            ::buffa::types::put_string_field(2u32, &self.value, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+}
+/// Serializes this view as protobuf JSON.
+///
+/// Implicit-presence fields with default values are omitted, `required`
+/// fields are always emitted, explicit-presence (`optional`) fields are
+/// emitted only when set, bytes fields are base64-encoded, and enum
+/// values are their proto name strings.
+///
+/// This impl uses `serialize_map(None)` because the number of emitted
+/// fields depends on default-omission rules; serializers that require
+/// known map lengths (e.g. `bincode`) will return a runtime error.
+/// Use the owned message type for those formats.
+impl<'__a> ::serde::Serialize for MatrixValueView<'__a> {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        use ::serde::ser::SerializeMap as _;
+        let mut __map = __s.serialize_map(::core::option::Option::None)?;
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.key) {
+            __map.serialize_entry("key", self.key)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.value) {
+            __map.serialize_entry("value", self.value)?;
+        }
+        __map.end()
+    }
+}
+impl<'a> ::buffa::MessageName for MatrixValueView<'a> {
+    const PACKAGE: &'static str = "kiln.v1";
+    const NAME: &'static str = "MatrixValue";
+    const FULL_NAME: &'static str = "kiln.v1.MatrixValue";
+    const TYPE_URL: &'static str = "type.googleapis.com/kiln.v1.MatrixValue";
+}
+::buffa::impl_default_view_instance!(MatrixValueView);
+::buffa::impl_view_reborrow!(MatrixValueView);
+/** Self-contained, `'static` owned view of a `MatrixValue` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`MatrixValueView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`MatrixValueView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+#[derive(Clone, Debug)]
+pub struct MatrixValueOwnedView(::buffa::OwnedView<MatrixValueView<'static>>);
+impl MatrixValueOwnedView {
+    /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+    ///
+    /// The view borrows directly from the buffer's data; the buffer is
+    /// retained inside the returned handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+    /// protobuf data.
+    pub fn decode(
+        bytes: ::buffa::bytes::Bytes,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            MatrixValueOwnedView(::buffa::OwnedView::decode(bytes)?),
+        )
+    }
+    /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+    /// max message size).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+    /// exceeds the configured limits.
+    pub fn decode_with_options(
+        bytes: ::buffa::bytes::Bytes,
+        opts: &::buffa::DecodeOptions,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            MatrixValueOwnedView(::buffa::OwnedView::decode_with_options(bytes, opts)?),
+        )
+    }
+    /// Build from an owned message via an encode → decode round-trip.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError::MessageTooLarge`] if the
+    /// message's encoded size exceeds the 2 GiB protobuf limit, or
+    /// another [`::buffa::DecodeError`] if the re-encoded bytes are
+    /// somehow invalid (should not happen for well-formed messages).
+    pub fn from_owned(
+        msg: &super::super::MatrixValue,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            MatrixValueOwnedView(::buffa::OwnedView::from_owned(msg)?),
+        )
+    }
+    /// Borrow the full [`MatrixValueView`] with its lifetime tied to `&self`.
+    #[must_use]
+    pub fn view(&self) -> &MatrixValueView<'_> {
+        self.0.reborrow()
+    }
+    /// Convert to the owned message type.
+    ///
+    /// Infallible: this type's constructors wire-decode their
+    /// buffer, and a view produced by wire decoding always
+    /// converts. Delegates to [`::buffa::OwnedView::to_owned_message`],
+    /// whose contract also governs handles converted from a raw
+    /// [`::buffa::OwnedView`].
+    #[must_use]
+    pub fn to_owned_message(&self) -> super::super::MatrixValue {
+        self.0.to_owned_message()
+    }
+    /// The underlying bytes buffer.
+    #[must_use]
+    pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+        self.0.bytes()
+    }
+    /// Consume the handle, returning the underlying bytes buffer.
+    #[must_use]
+    pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+        self.0.into_bytes()
+    }
+    /// The key.
+    ///
+    /// Field 1: `key`
+    #[must_use]
+    pub fn key(&self) -> &'_ str {
+        self.0.reborrow().key
+    }
+    /// The value, as written in the YAML.
+    ///
+    /// Field 2: `value`
+    #[must_use]
+    pub fn value(&self) -> &'_ str {
+        self.0.reborrow().value
+    }
+}
+impl ::core::convert::From<::buffa::OwnedView<MatrixValueView<'static>>>
+for MatrixValueOwnedView {
+    fn from(inner: ::buffa::OwnedView<MatrixValueView<'static>>) -> Self {
+        MatrixValueOwnedView(inner)
+    }
+}
+impl ::core::convert::From<MatrixValueOwnedView>
+for ::buffa::OwnedView<MatrixValueView<'static>> {
+    fn from(wrapper: MatrixValueOwnedView) -> Self {
+        wrapper.0
+    }
+}
+impl ::core::convert::AsRef<::buffa::OwnedView<MatrixValueView<'static>>>
+for MatrixValueOwnedView {
+    fn as_ref(&self) -> &::buffa::OwnedView<MatrixValueView<'static>> {
+        &self.0
+    }
+}
+impl ::buffa::HasMessageView for super::super::MatrixValue {
+    type View<'a> = MatrixValueView<'a>;
+    type ViewHandle = MatrixValueOwnedView;
+}
+impl ::serde::Serialize for MatrixValueOwnedView {
     fn serialize<__S: ::serde::Serializer>(
         &self,
         __s: __S,

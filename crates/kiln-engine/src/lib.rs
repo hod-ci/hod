@@ -639,7 +639,7 @@ fn prepare(
     results: &HashMap<String, ir::JobResult>,
     ctx: &RunCtx,
 ) -> Result<JobWork, (ReasonCode, String)> {
-    let context: Context = pipeline.context(event, vars, Some(results));
+    let context: Context = pipeline.context(Some(job), event, vars, Some(results));
     let image = pipeline
         .template(job.image.as_option(), &context)
         .map_err(|e| (ReasonCode::Expression, format!("image: {e}")))?

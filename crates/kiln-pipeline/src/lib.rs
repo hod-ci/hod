@@ -22,6 +22,7 @@ pub mod presets;
 pub mod push;
 mod yaml;
 
+pub use compile::{MAX_JOBS, MAX_MATRIX_JOBS};
 pub use decide::{Decision, Skip, decide_job};
 pub use diag::{Diagnostic, Diagnostics, Pos};
 pub use eval::{Context, EvalError, Pipeline, Tri, VarValues};
@@ -44,6 +45,48 @@ pub const BUILTIN_ENV: &[&str] = &[
     "KILN_WORKSPACE",
 ];
 
+/// The job key a compiled job belongs to: the name under `jobs:`, which
+/// `needs` and `jobs.<name>` use. A matrix instance's name adds its values.
+pub fn job_key(job: &ir::Job) -> &str {
+    job.matrix.as_option().map_or(&job.name, |m| &m.job)
+}
+
+/// A job name that is safe as a file name and in a container name. Plain
+/// job names are already; a matrix instance's, such as `test (linux, 1.22)`,
+/// becomes `test.linux-1.22.<hash>`: its values with anything but letters,
+/// digits, `_`, `.` and `-` replaced, and a hash of the whole name, so two
+/// instances never share one. Only the name is needed, so the engine, the
+/// runner and storage agree without the pipeline.
+pub fn path_name(name: &str) -> String {
+    let Some((key, values)) = name.split_once(" (") else {
+        return name.to_string();
+    };
+    let values = values.strip_suffix(')').unwrap_or(values);
+    let mut safe: String = values
+        .split(", ")
+        .map(|v| {
+            v.chars()
+                .map(|c| {
+                    if c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-') {
+                        c
+                    } else {
+                        '_'
+                    }
+                })
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("-");
+    if let Some((i, _)) = safe.char_indices().nth(60) {
+        safe.truncate(i);
+    }
+    // FNV-1a: stable across builds and platforms, unlike std's hasher.
+    let hash = name.bytes().fold(0x811c_9dc5_u32, |h, b| {
+        (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
+    });
+    format!("{key}.{safe}.{hash:08x}")
+}
+
 /// Compiles and type-checks a pipeline file. `path` is used in messages and
 /// stored in the IR. On failure, returns every problem found.
 pub fn compile(
@@ -52,4 +95,20 @@ pub fn compile(
     checker: &mut kiln_cel::Checker,
 ) -> Result<Pipeline, Diagnostics> {
     compile::compile(path, src, checker).map(Pipeline::new)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::path_name;
+
+    #[test]
+    fn path_names_are_safe_and_distinct() {
+        assert_eq!(path_name("build"), "build");
+        let a = path_name("test (linux, 1.22)");
+        assert!(a.starts_with("test.linux-1.22."), "{a}");
+        let b = path_name("test (node:20, ubuntu/22.04)");
+        assert!(b.starts_with("test.node_20-ubuntu_22.04."), "{b}");
+        assert_ne!(path_name("t (a/b)"), path_name("t (a:b)"));
+        assert_eq!(a, path_name("test (linux, 1.22)"), "stable");
+    }
 }

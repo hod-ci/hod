@@ -6,7 +6,7 @@ package kiln.v1;
 // the engine, cache, UI and AI work only on this (ARCHITECTURE.md).
 //
 // v0 subset: push and pull request triggers, vars, jobs with needs, runs-on,
-// image, env, if and docker, and steps with run, env, if, dir, cache inputs and
+// image, env, if, docker and matrix, and steps with run, env, if, dir, cache inputs and
 // outputs.
 message Pipeline {
   // Format version from the source file's top-level `version:` key.
@@ -15,7 +15,8 @@ message Pipeline {
   Triggers triggers = 2;
   // Named CEL values, in evaluation order (dependencies first).
   repeated Var vars = 3;
-  // Jobs, sorted by name. Order of execution comes from `needs`.
+  // Jobs, sorted by job key (the name under `jobs:`), a matrix's instances
+  // in expansion order. Order of execution comes from `needs`.
   repeated Job jobs = 4;
   // Path of the source file, relative to the repo root.
   string source_path = 5;
@@ -81,11 +82,14 @@ message TemplatePart {
   }
 }
 
-// Job is a unit of work scheduled onto one runner.
+// Job is a unit of work scheduled onto one runner. A job with a matrix is
+// compiled into one Job per instance.
 message Job {
-  // Job name, unique within the pipeline.
+  // Job name, unique within the pipeline: the job key, or for a matrix
+  // instance the key and its values, such as "test (linux, 1.22)".
   string name = 1;
-  // Jobs that must succeed before this one starts.
+  // Job keys that must succeed before this one starts. A key with a matrix
+  // stands for every one of its instances.
   repeated string needs = 2;
   // Runner labels; a runner pool must have all of them.
   repeated string runs_on = 3;
@@ -106,6 +110,33 @@ message Job {
   // Folders restored before the first step that runs and saved after the
   // job succeeds (job-level `cache:`), with presets expanded.
   repeated DependencyCache dependency_caches = 10;
+  // Set for an instance of a job with a matrix.
+  MatrixInstance matrix = 11;
+}
+
+// MatrixInstance is one combination of a job's `matrix:` values.
+message MatrixInstance {
+  // The job key the instance belongs to: what `needs`, `jobs.<name>` and
+  // `kiln run --job` name.
+  string job = 1;
+  // Its values, readable as `matrix.<key>`, in the order of their matrix
+  // entry's keys.
+  repeated MatrixValue values = 2;
+  // 1-based position in the job's expansion.
+  uint32 index = 3;
+  // A failed instance cancels the job's other instances (`fail_fast`).
+  bool fail_fast = 4;
+  // At most this many of the job's instances run at once; 0 means no limit
+  // (`max_parallel`).
+  uint32 max_parallel = 5;
+}
+
+// MatrixValue is one `matrix.<key>` value of an instance.
+message MatrixValue {
+  // The key.
+  string key = 1;
+  // The value, as written in the YAML.
+  string value = 2;
 }
 
 // DependencyCache is one job-level `cache:` entry: folders a job's steps

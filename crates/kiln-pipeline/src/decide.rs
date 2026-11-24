@@ -28,8 +28,9 @@ pub enum Skip {
     Dependency,
 }
 
-/// Decides `job` from the results of the jobs it needs, which must all be in
-/// `results`:
+/// Decides `job` from the results of the jobs it needs, by name, which must
+/// all be in `results` (every instance of a matrix it needs; see
+/// [`Pipeline::aggregate`]):
 /// - a needed job that didn't succeed skips it, unless its `if:` reads
 ///   `jobs.*`, so it can react to failures;
 /// - an `if:` that is false skips it;
@@ -41,6 +42,8 @@ pub fn decide_job(
     vars: &VarValues,
     results: &HashMap<String, ir::JobResult>,
 ) -> Decision {
+    let raw = results;
+    let results = &pipeline.aggregate(raw);
     let cond = job.condition.as_option();
     let reads_jobs = cond
         .and_then(|c| kiln_cel::references(&c.source))
@@ -54,7 +57,7 @@ pub fn decide_job(
         let r = results.get(n).map_or("unknown", |r| r.result.as_str());
         return Decision::Skip(Skip::Dependency, format!("needs {n}, which ended with {r}"));
     }
-    let context = pipeline.context(event, vars, Some(results));
+    let context = pipeline.context(Some(job), event, vars, Some(raw));
     match pipeline.condition(cond, &context) {
         Ok(Tri::True) => Decision::Run,
         Ok(_) => Decision::Skip(

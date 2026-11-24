@@ -39,6 +39,12 @@ pub struct Plan {
 pub struct JobPlan {
     /// Job name.
     pub name: String,
+    /// Its job key: the name, or the matrix it is an instance of.
+    pub key: String,
+    /// Its matrix's `fail_fast`.
+    pub fail_fast: bool,
+    /// Its matrix's `max_parallel`; 0 when unlimited.
+    pub max_parallel: u32,
     /// Jobs this one needs.
     pub needs: Vec<String>,
     /// What would happen.
@@ -111,11 +117,14 @@ pub fn plan(pipeline: &Pipeline, event: &ir::Event) -> Result<Plan, PlanError> {
         .iter()
         .map(|(n, v)| (n.to_string(), kiln_cel::display(v)))
         .collect();
-    let ctx = pipeline.context(event, &vars, None);
-
     for job in order(&pipeline.ir.jobs) {
+        let ctx = pipeline.context(Some(job), event, &vars, None);
+        let matrix = job.matrix.as_option();
         let mut jp = JobPlan {
             name: job.name.clone(),
+            key: crate::job_key(job).to_string(),
+            fail_fast: matrix.is_some_and(|m| m.fail_fast),
+            max_parallel: matrix.map_or(0, |m| m.max_parallel),
             needs: job.needs.clone(),
             status: Status::Run,
             reason: String::new(),
@@ -125,7 +134,23 @@ pub fn plan(pipeline: &Pipeline, event: &ir::Event) -> Result<Plan, PlanError> {
             steps: Vec::new(),
         };
         for n in &job.needs {
-            match plan.jobs.iter().find(|j| j.name == *n).map(|j| j.status) {
+            // A matrix is skipped only if all its instances are.
+            let statuses: Vec<Status> = plan
+                .jobs
+                .iter()
+                .filter(|j| j.key == *n)
+                .map(|j| j.status)
+                .collect();
+            let status = if statuses.is_empty() {
+                None
+            } else if statuses.iter().all(|s| *s == Status::Skip) {
+                Some(Status::Skip)
+            } else if statuses.contains(&Status::Runtime) {
+                Some(Status::Runtime)
+            } else {
+                Some(Status::Run)
+            };
+            match status {
                 Some(Status::Skip) => {
                     jp.status = Status::Skip;
                     jp.reason = format!("needs {n}, which is skipped");
@@ -325,10 +350,10 @@ fn class(p: &[char], c: char) -> Option<(bool, &[char])> {
     }
 }
 
-/// Jobs ordered so needed jobs come first, ties broken by name.
+/// Jobs ordered so needed jobs come first, ties in IR order (by job key,
+/// a matrix's instances in order).
 fn order(jobs: &[ir::Job]) -> Vec<&ir::Job> {
     let mut remaining: Vec<&ir::Job> = jobs.iter().collect();
-    remaining.sort_by(|a, b| a.name.cmp(&b.name));
     let mut done: Vec<&str> = Vec::new();
     let mut out = Vec::new();
     while !remaining.is_empty() {
@@ -341,7 +366,7 @@ fn order(jobs: &[ir::Job]) -> Vec<&ir::Job> {
             break;
         }
         for j in ready {
-            done.push(&j.name);
+            done.push(crate::job_key(j));
             out.push(j);
         }
         remaining = next;
@@ -394,6 +419,12 @@ impl fmt::Display for Plan {
             }
             if j.docker {
                 notes.push("docker".into());
+            }
+            if j.fail_fast {
+                notes.push("fail_fast".into());
+            }
+            if j.max_parallel > 0 {
+                notes.push(format!("max_parallel {}", j.max_parallel));
             }
             if !j.caches.is_empty() {
                 let names: Vec<String> = j.caches.iter().map(cache_name).collect();

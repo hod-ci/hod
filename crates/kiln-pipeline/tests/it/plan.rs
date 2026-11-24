@@ -284,3 +284,38 @@ fn decide_job_follows_needs_and_if() {
     );
     assert!(matches!(decide("broken", &[]), Decision::Fail(r) if r.starts_with("if: ")));
 }
+
+#[test]
+fn plans_matrix_instances() {
+    let src = "version: 0\non: [push]\njobs:\n  test:\n    matrix: {os: [linux, macos], go: ['1.9', '1.10']}\n    fail_fast: true\n    max_parallel: 2\n    if: matrix.os == \"linux\"\n    image: 'golang:${{ matrix.go }}'\n    steps: [{run: x}]\n  release:\n    needs: [test]\n    steps: [{run: x}]\n  docs:\n    if: \"false\"\n    matrix: {lang: [en, fr]}\n    steps: [{run: x}]\n  publish:\n    needs: [docs]\n    steps: [{run: x}]\n";
+    let p = compile("p.yaml", src, &mut checker()).unwrap_or_else(|d| panic!("{d}"));
+    let out = plan(&p, &push("main")).unwrap();
+    let names: Vec<&str> = out.jobs.iter().map(|j| j.name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "docs (en)",
+            "docs (fr)",
+            "test (linux, 1.9)",
+            "test (linux, 1.10)",
+            "test (macos, 1.9)",
+            "test (macos, 1.10)",
+            "publish",
+            "release",
+        ]
+    );
+    let st = statuses(&out);
+    assert_eq!(st["test (linux, 1.10)"], Status::Run);
+    assert_eq!(st["test (macos, 1.9)"], Status::Skip);
+    assert_eq!(st["release"], Status::Run, "some instances run");
+    assert_eq!(st["publish"], Status::Skip, "every instance is skipped");
+    let text = out.to_string();
+    assert!(
+        text.contains("✓ test (linux, 1.10)  image golang:1.10; fail_fast; max_parallel 2"),
+        "unexpected plan:\n{text}"
+    );
+    assert!(
+        text.contains("publish             needs docs; needs docs, which is skipped"),
+        "unexpected plan:\n{text}"
+    );
+}

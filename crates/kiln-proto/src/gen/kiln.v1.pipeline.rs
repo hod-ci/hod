@@ -5,7 +5,7 @@
 /// the engine, cache, UI and AI work only on this (ARCHITECTURE.md).
 ///
 /// v0 subset: push and pull request triggers, vars, jobs with needs, runs-on,
-/// image, env, if and docker, and steps with run, env, if, dir, cache inputs and
+/// image, env, if, docker and matrix, and steps with run, env, if, dir, cache inputs and
 /// outputs.
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
@@ -37,7 +37,8 @@ pub struct Pipeline {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub vars: ::buffa::alloc::vec::Vec<Var>,
-    /// Jobs, sorted by name. Order of execution comes from `needs`.
+    /// Jobs, sorted by job key (the name under `jobs:`), a matrix's instances
+    /// in expansion order. Order of execution comes from `needs`.
     ///
     /// Field 4: `jobs`
     #[serde(
@@ -1547,12 +1548,14 @@ pub mod template_part {
     #[doc(inline)]
     pub use super::__buffa::view::oneof::template_part::Part as PartView;
 }
-/// Job is a unit of work scheduled onto one runner.
+/// Job is a unit of work scheduled onto one runner. A job with a matrix is
+/// compiled into one Job per instance.
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
 pub struct Job {
-    /// Job name, unique within the pipeline.
+    /// Job name, unique within the pipeline: the job key, or for a matrix
+    /// instance the key and its values, such as "test (linux, 1.22)".
     ///
     /// Field 1: `name`
     #[serde(
@@ -1561,7 +1564,8 @@ pub struct Job {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
     )]
     pub name: ::buffa::alloc::string::String,
-    /// Jobs that must succeed before this one starts.
+    /// Job keys that must succeed before this one starts. A key with a matrix
+    /// stands for every one of its instances.
     ///
     /// Field 2: `needs`
     #[serde(
@@ -1644,6 +1648,14 @@ pub struct Job {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub dependency_caches: ::buffa::alloc::vec::Vec<DependencyCache>,
+    /// Set for an instance of a job with a matrix.
+    ///
+    /// Field 11: `matrix`
+    #[serde(
+        rename = "matrix",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub matrix: ::buffa::MessageField<MatrixInstance, ::buffa::Inline<MatrixInstance>>,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -1661,6 +1673,7 @@ impl ::core::fmt::Debug for Job {
             .field("location", &self.location)
             .field("docker", &self.docker)
             .field("dependency_caches", &self.dependency_caches)
+            .field("matrix", &self.matrix)
             .finish()
     }
 }
@@ -1749,6 +1762,14 @@ impl ::buffa::Message for Job {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if self.matrix.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.matrix.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -1815,6 +1836,14 @@ impl ::buffa::Message for Job {
                 buf,
             );
             v.write_to(__cache, buf);
+        }
+        if self.matrix.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                11u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.matrix.write_to(__cache, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -1933,6 +1962,17 @@ impl ::buffa::Message for Job {
                 ::buffa::Message::merge_length_delimited(&mut elem, buf, ctx)?;
                 self.dependency_caches.push(elem);
             }
+            11u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.matrix.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -1951,6 +1991,7 @@ impl ::buffa::Message for Job {
         self.location = ::buffa::MessageField::none();
         self.docker = false;
         self.dependency_caches.clear();
+        self.matrix = ::buffa::MessageField::none();
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -1981,6 +2022,404 @@ pub const __JOB_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_r
     type_url: "type.googleapis.com/kiln.v1.Job",
     to_json: ::buffa::type_registry::any_to_json::<Job>,
     from_json: ::buffa::type_registry::any_from_json::<Job>,
+    is_wkt: false,
+};
+/// MatrixInstance is one combination of a job's `matrix:` values.
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct MatrixInstance {
+    /// The job key the instance belongs to: what `needs`, `jobs.<name>` and
+    /// `kiln run --job` name.
+    ///
+    /// Field 1: `job`
+    #[serde(
+        rename = "job",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub job: ::buffa::alloc::string::String,
+    /// Its values, readable as `matrix.<key>`, in the order of their matrix
+    /// entry's keys.
+    ///
+    /// Field 2: `values`
+    #[serde(
+        rename = "values",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub values: ::buffa::alloc::vec::Vec<MatrixValue>,
+    /// 1-based position in the job's expansion.
+    ///
+    /// Field 3: `index`
+    #[serde(
+        rename = "index",
+        with = "::buffa::json_helpers::uint32",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u32"
+    )]
+    pub index: u32,
+    /// A failed instance cancels the job's other instances (`fail_fast`).
+    ///
+    /// Field 4: `fail_fast`
+    #[serde(
+        rename = "failFast",
+        alias = "fail_fast",
+        with = "::buffa::json_helpers::proto_bool",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
+    )]
+    pub fail_fast: bool,
+    /// At most this many of the job's instances run at once; 0 means no limit
+    /// (`max_parallel`).
+    ///
+    /// Field 5: `max_parallel`
+    #[serde(
+        rename = "maxParallel",
+        alias = "max_parallel",
+        with = "::buffa::json_helpers::uint32",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u32"
+    )]
+    pub max_parallel: u32,
+    #[serde(skip)]
+    #[doc(hidden)]
+    pub __buffa_unknown_fields: ::buffa::UnknownFields,
+}
+impl ::core::fmt::Debug for MatrixInstance {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("MatrixInstance")
+            .field("job", &self.job)
+            .field("values", &self.values)
+            .field("index", &self.index)
+            .field("fail_fast", &self.fail_fast)
+            .field("max_parallel", &self.max_parallel)
+            .finish()
+    }
+}
+impl MatrixInstance {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/kiln.v1.MatrixInstance";
+}
+::buffa::impl_default_instance!(MatrixInstance);
+impl ::buffa::MessageName for MatrixInstance {
+    const PACKAGE: &'static str = "kiln.v1";
+    const NAME: &'static str = "MatrixInstance";
+    const FULL_NAME: &'static str = "kiln.v1.MatrixInstance";
+    const TYPE_URL: &'static str = "type.googleapis.com/kiln.v1.MatrixInstance";
+}
+impl ::buffa::Message for MatrixInstance {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if !self.job.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.job) as u64;
+        }
+        for v in &self.values {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.index != 0u32 {
+            size += 1u64 + ::buffa::types::uint32_encoded_len(self.index) as u64;
+        }
+        if self.fail_fast {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
+        if self.max_parallel != 0u32 {
+            size += 1u64 + ::buffa::types::uint32_encoded_len(self.max_parallel) as u64;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u64;
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if !self.job.is_empty() {
+            ::buffa::types::put_string_field(1u32, &self.job, buf);
+        }
+        for v in &self.values {
+            ::buffa::types::put_len_delimited_header(
+                2u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            v.write_to(__cache, buf);
+        }
+        if self.index != 0u32 {
+            ::buffa::types::put_uint32_field(3u32, self.index, buf);
+        }
+        if self.fail_fast {
+            ::buffa::types::put_bool_field(4u32, self.fail_fast, buf);
+        }
+        if self.max_parallel != 0u32 {
+            ::buffa::types::put_uint32_field(5u32, self.max_parallel, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.job, buf)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let mut elem = ::core::default::Default::default();
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&elem),
+                )?;
+                ::buffa::Message::merge_length_delimited(&mut elem, buf, ctx)?;
+                self.values.push(elem);
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.index = ::buffa::types::decode_uint32(buf)?;
+            }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.fail_fast = ::buffa::types::decode_bool(buf)?;
+            }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.max_parallel = ::buffa::types::decode_uint32(buf)?;
+            }
+            _ => {
+                self.__buffa_unknown_fields
+                    .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.job.clear();
+        self.values.clear();
+        self.index = 0u32;
+        self.fail_fast = false;
+        self.max_parallel = 0u32;
+        self.__buffa_unknown_fields.clear();
+    }
+}
+impl ::buffa::ExtensionSet for MatrixInstance {
+    const PROTO_FQN: &'static str = "kiln.v1.MatrixInstance";
+    fn unknown_fields(&self) -> &::buffa::UnknownFields {
+        &self.__buffa_unknown_fields
+    }
+    fn unknown_fields_mut(&mut self) -> &mut ::buffa::UnknownFields {
+        &mut self.__buffa_unknown_fields
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for MatrixInstance {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __MATRIX_INSTANCE_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/kiln.v1.MatrixInstance",
+    to_json: ::buffa::type_registry::any_to_json::<MatrixInstance>,
+    from_json: ::buffa::type_registry::any_from_json::<MatrixInstance>,
+    is_wkt: false,
+};
+/// MatrixValue is one `matrix.<key>` value of an instance.
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct MatrixValue {
+    /// The key.
+    ///
+    /// Field 1: `key`
+    #[serde(
+        rename = "key",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub key: ::buffa::alloc::string::String,
+    /// The value, as written in the YAML.
+    ///
+    /// Field 2: `value`
+    #[serde(
+        rename = "value",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub value: ::buffa::alloc::string::String,
+    #[serde(skip)]
+    #[doc(hidden)]
+    pub __buffa_unknown_fields: ::buffa::UnknownFields,
+}
+impl ::core::fmt::Debug for MatrixValue {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("MatrixValue")
+            .field("key", &self.key)
+            .field("value", &self.value)
+            .finish()
+    }
+}
+impl MatrixValue {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/kiln.v1.MatrixValue";
+}
+::buffa::impl_default_instance!(MatrixValue);
+impl ::buffa::MessageName for MatrixValue {
+    const PACKAGE: &'static str = "kiln.v1";
+    const NAME: &'static str = "MatrixValue";
+    const FULL_NAME: &'static str = "kiln.v1.MatrixValue";
+    const TYPE_URL: &'static str = "type.googleapis.com/kiln.v1.MatrixValue";
+}
+impl ::buffa::Message for MatrixValue {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if !self.key.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.key) as u64;
+        }
+        if !self.value.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.value) as u64;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u64;
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if !self.key.is_empty() {
+            ::buffa::types::put_string_field(1u32, &self.key, buf);
+        }
+        if !self.value.is_empty() {
+            ::buffa::types::put_string_field(2u32, &self.value, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.key, buf)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.value, buf)?;
+            }
+            _ => {
+                self.__buffa_unknown_fields
+                    .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.key.clear();
+        self.value.clear();
+        self.__buffa_unknown_fields.clear();
+    }
+}
+impl ::buffa::ExtensionSet for MatrixValue {
+    const PROTO_FQN: &'static str = "kiln.v1.MatrixValue";
+    fn unknown_fields(&self) -> &::buffa::UnknownFields {
+        &self.__buffa_unknown_fields
+    }
+    fn unknown_fields_mut(&mut self) -> &mut ::buffa::UnknownFields {
+        &mut self.__buffa_unknown_fields
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for MatrixValue {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __MATRIX_VALUE_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/kiln.v1.MatrixValue",
+    to_json: ::buffa::type_registry::any_to_json::<MatrixValue>,
+    from_json: ::buffa::type_registry::any_from_json::<MatrixValue>,
     is_wkt: false,
 };
 /// DependencyCache is one job-level `cache:` entry: folders a job's steps

@@ -75,8 +75,8 @@ const ERROR_CASES: &[(&str, &str, &[&str])] = &[
     ),
     (
         "future key",
-        "version: 0\non: [push]\njobs:\n  a:\n    matrix: {go: [1]}\n    steps: [{run: x}]\n",
-        &[r#"job a: "matrix" is not supported in v0 yet"#],
+        "version: 0\non: [push]\njobs:\n  a:\n    services: {db: postgres}\n    steps: [{run: x}]\n",
+        &[r#"job a: "services" is not supported in v0 yet"#],
     ),
     (
         "future trigger",
@@ -276,6 +276,123 @@ const ERROR_CASES: &[(&str, &str, &[&str])] = &[
         "version: 0\non: [push]\njobs:\n  a:\n    cache: [go, go]\n    steps: [{run: x}]\n",
         &["job a: cache: the same entry is listed twice"],
     ),
+    (
+        "matrix not a list or map",
+        "version: 0\non: [push]\njobs:\n  a:\n    matrix: linux\n    steps: [{run: x}]\n",
+        &[r#"job a: matrix must be a list of mappings from keys to values, or one mapping"#],
+    ),
+    (
+        "matrix entry not a map",
+        "version: 0\non: [push]\njobs:\n  a:\n    matrix: [linux]\n    steps: [{run: x}]\n",
+        &[r#"job a: matrix: entry 1 must be a mapping from keys to values"#],
+    ),
+    (
+        "matrix value list empty",
+        "version: 0\non: [push]\njobs:\n  a:\n    matrix: {os: []}\n    steps: [{run: x}]\n",
+        &[r#"job a: matrix: os needs at least one value"#],
+    ),
+    (
+        "matrix value not a scalar",
+        "version: 0\non: [push]\njobs:\n  a:\n    matrix: {os: [{x: y}]}\n    steps: [{run: x}]\n",
+        &[r#"job a: matrix: os item must be a string"#],
+    ),
+    (
+        "matrix value blank",
+        "version: 0\non: [push]\njobs:\n  a:\n    matrix: {os: ['  ']}\n    steps: [{run: x}]\n",
+        &[r#"job a: matrix: os: values must not be empty or contain control characters"#],
+    ),
+    (
+        "matrix bad key",
+        "version: 0\non: [push]\njobs:\n  a:\n    matrix: {go-version: [1]}\n    steps: [{run: x}]\n",
+        &[r#"job a: matrix: "go-version" is not a valid key"#],
+    ),
+    (
+        "matrix duplicate",
+        "version: 0\non: [push]\njobs:\n  a:\n    matrix:\n      - {os: [linux, linux]}\n    steps: [{run: x}]\n",
+        &[r#"job a: matrix: "a (linux)" is listed twice (combinations 1 and 2)"#],
+    ),
+    (
+        "matrix duplicate across entries",
+        "version: 0\non: [push]\njobs:\n  a:\n    matrix:\n      - {os: [linux], go: ['1']}\n      - {go: ['1'], os: [linux]}\n    steps: [{run: x}]\n",
+        &[r#"job a: matrix: "a (1, linux)" is listed twice"#],
+    ),
+    (
+        "matrix name collision",
+        "version: 0\non: [push]\njobs:\n  a:\n    matrix:\n      - {x: ['p, q']}\n      - {x: [p], y: [q]}\n    steps: [{run: x}]\n",
+        &[r#"job a: matrix: combinations 1 and 2 would both be named "a (p, q)""#],
+    ),
+    (
+        "matrix too big",
+        "version: 0\non: [push]\njobs:\n  a:\n    matrix: {x: [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17], y: [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16]}\n    steps: [{run: x}]\n",
+        &[r#"job a: matrix makes 272 jobs; at most 256 are allowed"#],
+    ),
+    (
+        "pipeline too big",
+        "version: 0\non: [push]\njobs:\n  a:\n    matrix: {x: [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16], y: [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16]}\n    steps: [{run: x}]\n  b:\n    matrix: {x: [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16], y: [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16]}\n    steps: [{run: x}]\n  c:\n    steps: [{run: x}]\n",
+        &[r#"jobs: the pipeline has 513 jobs once matrices are expanded; at most 512 are allowed"#],
+    ),
+    (
+        "matrix key in some entries",
+        "version: 0\non: [push]\njobs:\n  a:\n    matrix:\n      - {os: [linux], arch: [arm64]}\n      - {os: [macos]}\n    image: 'img:${{ matrix.arch }}'\n    steps: [{run: x}]\n",
+        &[
+            r#"job a: image: matrix.arch is set by only some of the job's matrix entries (not entry 2)"#,
+        ],
+    ),
+    (
+        "unknown matrix key",
+        "version: 0\non: [push]\njobs:\n  a:\n    matrix: {os: [linux]}\n    if: matrix.oss == \"x\"\n    steps: [{run: x}]\n",
+        &[r#"job a: if: unknown matrix key "matrix.oss" (did you mean "matrix.os"?)"#],
+    ),
+    (
+        "matrix in a plain job",
+        "version: 0\non: [push]\njobs:\n  a:\n    steps:\n      - run: x\n        env: {OS: '${{ matrix.os }}'}\n",
+        &[r#"job a: step 1: env.OS: matrix.os: this job has no matrix"#],
+    ),
+    (
+        "matrix in vars",
+        "version: 0\non: [push]\nvars:\n  v: 'matrix.os == \"x\"'\njobs:\n  a:\n    steps: [{run: x}]\n",
+        &[r#"vars.v: vars can't read matrix.os"#],
+    ),
+    (
+        "runs-on reads event",
+        "version: 0\non: [push]\njobs:\n  a:\n    matrix: {os: [linux]}\n    runs-on: ['${{ event.sha }}']\n    steps: [{run: x}]\n",
+        &[
+            r#"job a: runs-on:"#,
+            r#"runs-on is resolved when the pipeline compiles, so it can only read matrix.*"#,
+        ],
+    ),
+    (
+        "runs-on reads vars",
+        "version: 0\non: [push]\njobs:\n  a:\n    matrix: {os: [linux]}\n    runs-on: ['${{ vars.x }}']\n    steps: [{run: x}]\n",
+        &[
+            r#"job a: runs-on: runs-on is resolved when the pipeline compiles, so it can only read matrix.*, not vars.x"#,
+        ],
+    ),
+    (
+        "runs-on expression without a matrix",
+        "version: 0\non: [push]\njobs:\n  a:\n    runs-on: ['${{ event.sha }}']\n    steps: [{run: x}]\n",
+        &[r#"job a: runs-on: ${{ }} is only allowed in a job with a matrix"#],
+    ),
+    (
+        "fail_fast without a matrix",
+        "version: 0\non: [push]\njobs:\n  a:\n    fail_fast: true\n    max_parallel: 2\n    steps: [{run: x}]\n",
+        &[
+            r#"job a: fail_fast only applies to a job with a matrix"#,
+            r#"job a: max_parallel only applies to a job with a matrix"#,
+        ],
+    ),
+    (
+        "max_parallel zero",
+        "version: 0\non: [push]\njobs:\n  a:\n    matrix: {os: [linux]}\n    max_parallel: 0\n    steps: [{run: x}]\n",
+        &[r#"job a: max_parallel must be a whole number of at least 1"#],
+    ),
+    (
+        "needs one instance",
+        "version: 0\non: [push]\njobs:\n  a:\n    matrix: {os: [linux]}\n    steps: [{run: x}]\n  b:\n    needs: ['a (linux)']\n    steps: [{run: x}]\n",
+        &[
+            r#"job b: needs "a (linux)": needing one instance of a matrix isn't supported; need "a""#,
+        ],
+    ),
 ];
 
 #[test]
@@ -304,7 +421,8 @@ fn condition_unknown_until_jobs_finish() {
     let ev = ir::Event::default();
     let vars = p.eval_vars(&ev).unwrap();
     assert_eq!(
-        p.condition(cond, &p.context(&ev, &vars, None)).unwrap(),
+        p.condition(cond, &p.context(None, &ev, &vars, None))
+            .unwrap(),
         Tri::Unknown
     );
     let results = std::collections::HashMap::from([(
@@ -315,7 +433,7 @@ fn condition_unknown_until_jobs_finish() {
         },
     )]);
     assert_eq!(
-        p.condition(cond, &p.context(&ev, &vars, Some(&results)))
+        p.condition(cond, &p.context(None, &ev, &vars, Some(&results)))
             .unwrap(),
         Tri::True
     );
@@ -332,7 +450,10 @@ fn templates_render() {
     };
     let vars = p.eval_vars(&ev).unwrap();
     let (s, known) = p
-        .template(p.ir.jobs[0].image.as_option(), &p.context(&ev, &vars, None))
+        .template(
+            p.ir.jobs[0].image.as_option(),
+            &p.context(None, &ev, &vars, None),
+        )
         .unwrap();
     assert_eq!((s.as_str(), known), ("img:abc-2", true));
 }
@@ -371,4 +492,173 @@ fn job_caches_expand_presets_and_keep_inline_entries() {
     assert!(c[0].paths[0].starts_with("${CARGO_HOME:-$HOME/.cargo}/"));
     assert_eq!(c[1].origin, "");
     assert_eq!(c[1].paths, ["target", "${M2:-$HOME/.m2}"]);
+}
+
+fn matrix_pipeline() -> Pipeline {
+    compile_src(
+        "version: 0\non: [push]\njobs:\n  build:\n    steps: [{run: x}]\n  test:\n    needs: [build]\n    matrix:\n      - os: [linux, macos]\n        go: ['1.9', '1.10', 1.20]\n      - {os: windows, go: '1.20'}\n    fail_fast: true\n    max_parallel: 2\n    runs-on: ['${{ matrix.os }}', 'go-${{ matrix.go }}']\n    image: 'golang:${{ matrix.go }}'\n    if: matrix.os != \"windows\" || event.sha != \"\"\n    steps: [{run: x}]\n  release:\n    needs: [test]\n    if: jobs.test.result == \"success\"\n    steps: [{run: x}]\n",
+    )
+    .unwrap_or_else(|d| panic!("{d}"))
+}
+
+#[test]
+fn matrices_expand_into_named_instances() {
+    let p = matrix_pipeline();
+    let names: Vec<&str> = p.ir.jobs.iter().map(|j| j.name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "build",
+            "release",
+            "test (linux, 1.9)",
+            "test (linux, 1.10)",
+            "test (linux, 1.20)",
+            "test (macos, 1.9)",
+            "test (macos, 1.10)",
+            "test (macos, 1.20)",
+            "test (windows, 1.20)",
+        ],
+        "by key, instances in expansion order, values verbatim"
+    );
+    let t = &p.ir.jobs[4];
+    let m = t.matrix.as_option().unwrap();
+    assert_eq!(
+        (m.job.as_str(), m.index, m.fail_fast, m.max_parallel),
+        ("test", 3, true, 2)
+    );
+    let values: Vec<(&str, &str)> = m
+        .values
+        .iter()
+        .map(|v| (v.key.as_str(), v.value.as_str()))
+        .collect();
+    assert_eq!(values, [("os", "linux"), ("go", "1.20")]);
+    assert_eq!(t.runs_on, ["linux", "go-1.20"]);
+    assert_eq!(t.needs, ["build"]);
+    assert_eq!(kiln_pipeline::job_key(t), "test");
+    assert!(p.ir.jobs[0].matrix.as_option().is_none());
+    assert_eq!(p.instances("test").count(), 7);
+    assert_eq!(p.concrete_needs(&p.ir.jobs[1]).len(), 7);
+    assert_eq!(p.concrete_needs(t), ["build"]);
+}
+
+#[test]
+fn a_single_map_is_one_matrix_entry() {
+    let p = compile_src(
+        "version: 0\non: [push]\njobs:\n  t:\n    matrix: {a: [x, y], b: z}\n    steps: [{run: x}]\n",
+    )
+    .unwrap_or_else(|d| panic!("{d}"));
+    let names: Vec<&str> = p.ir.jobs.iter().map(|j| j.name.as_str()).collect();
+    assert_eq!(names, ["t (x, z)", "t (y, z)"]);
+}
+
+#[test]
+fn matrix_values_reach_expressions() {
+    let p = matrix_pipeline();
+    let ev = ir::Event::default();
+    let vars = p.eval_vars(&ev).unwrap();
+    let windows =
+        p.ir.jobs
+            .iter()
+            .find(|j| j.name == "test (windows, 1.20)")
+            .unwrap();
+    let ctx = p.context(Some(windows), &ev, &vars, None);
+    assert_eq!(
+        p.template(windows.image.as_option(), &ctx).unwrap().0,
+        "golang:1.20"
+    );
+    assert_eq!(
+        p.condition(windows.condition.as_option(), &ctx).unwrap(),
+        Tri::False
+    );
+    let linux = &p.ir.jobs[2];
+    let ctx = p.context(Some(linux), &ev, &vars, None);
+    assert_eq!(
+        p.condition(linux.condition.as_option(), &ctx).unwrap(),
+        Tri::True
+    );
+}
+
+fn results(rs: &[(&str, &str)]) -> std::collections::HashMap<String, ir::JobResult> {
+    rs.iter()
+        .map(|(n, r)| {
+            (
+                n.to_string(),
+                ir::JobResult {
+                    result: r.to_string(),
+                    ..Default::default()
+                },
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn matrix_results_aggregate() {
+    let p = compile_src(
+        "version: 0\non: [push]\njobs:\n  t:\n    matrix: {a: [x, y, z]}\n    steps: [{run: x}]\n  u:\n    steps: [{run: x}]\n",
+    )
+    .unwrap_or_else(|d| panic!("{d}"));
+    let agg = |rs: &[&str]| {
+        let named: Vec<(String, &str)> = ["t (x)", "t (y)", "t (z)"]
+            .iter()
+            .zip(rs)
+            .map(|(n, r)| (n.to_string(), *r))
+            .collect();
+        let named: Vec<(&str, &str)> = named.iter().map(|(n, r)| (n.as_str(), *r)).collect();
+        p.aggregate(&results(&named))
+            .get("t")
+            .map(|r| r.result.clone())
+    };
+    assert_eq!(
+        agg(&["success", "skipped", "success"]).as_deref(),
+        Some("success")
+    );
+    assert_eq!(
+        agg(&["success", "failure", "cancelled"]).as_deref(),
+        Some("failure")
+    );
+    assert_eq!(
+        agg(&["success", "cancelled", "skipped"]).as_deref(),
+        Some("cancelled")
+    );
+    assert_eq!(
+        agg(&["skipped", "skipped", "skipped"]).as_deref(),
+        Some("skipped")
+    );
+    assert_eq!(
+        agg(&["success", "success"]),
+        None,
+        "not every instance has ended"
+    );
+    let plain = p.aggregate(&results(&[("u", "failure")]));
+    assert_eq!(plain["u"].result, "failure");
+}
+
+#[test]
+fn needing_a_matrix_waits_for_and_reads_all_of_it() {
+    use kiln_pipeline::{Decision, Skip, decide_job};
+    let p = matrix_pipeline();
+    let ev = ir::Event::default();
+    let vars = p.eval_vars(&ev).unwrap();
+    let release = p.ir.jobs.iter().find(|j| j.name == "release").unwrap();
+    let mut rs: Vec<(String, &str)> = p
+        .instances("test")
+        .map(|j| (j.name.clone(), "success"))
+        .collect();
+    rs[6].1 = "skipped";
+    let named: Vec<(&str, &str)> = rs.iter().map(|(n, r)| (n.as_str(), *r)).collect();
+    assert_eq!(
+        decide_job(&p, release, &ev, &vars, &results(&named)),
+        Decision::Run
+    );
+    let mut named = named.clone();
+    named[2].1 = "failure";
+    // release reads jobs.test, so it decides for itself: its if is false.
+    assert_eq!(
+        decide_job(&p, release, &ev, &vars, &results(&named)),
+        Decision::Skip(
+            Skip::Condition,
+            "if: jobs.test.result == \"success\" is false".into()
+        )
+    );
 }

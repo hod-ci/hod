@@ -1,9 +1,11 @@
 //! YAML → `kiln.v1.Pipeline`, with every CEL expression type-checked.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 
 use buffa::MessageField;
-use kiln_cel::{COST_LIMIT, Checker, Decl};
+use kiln_cel::objects_compat::{Key, Map};
+use kiln_cel::{Activation, COST_LIMIT, Checker, Decl, Evaluator, Outcome, Value};
 use kiln_proto::kiln::v1 as ir;
 
 use crate::diag::{Diagnostics, Pos};
@@ -18,10 +20,19 @@ const TOP_FUTURE: &[&str] = &["inputs", "registries"];
 const TRIGGER_KEYS: &[&str] = &["push", "pull_request"];
 const TRIGGER_FUTURE: &[&str] = &["schedule", "manual", "api"];
 const JOB_KEYS: &[&str] = &[
-    "needs", "runs-on", "image", "if", "env", "docker", "cache", "steps",
+    "needs",
+    "runs-on",
+    "image",
+    "if",
+    "env",
+    "docker",
+    "cache",
+    "steps",
+    "matrix",
+    "fail_fast",
+    "max_parallel",
 ];
 const JOB_FUTURE: &[&str] = &[
-    "matrix",
     "services",
     "environment",
     "secrets",
@@ -41,6 +52,12 @@ const STEP_FUTURE: &[&str] = &[
     "uses", "with", "id", "secrets", "identity", "reports", "annotate", "timeout", "image",
 ];
 
+/// Most instances one job's matrix may make (GitHub's and Tekton's limit).
+pub const MAX_MATRIX_JOBS: usize = 256;
+
+/// Most jobs a pipeline may have once its matrices are expanded.
+pub const MAX_JOBS: usize = 512;
+
 /// Result types a `${{ }}` part may have; they are converted to text.
 const TEXT_TYPES: &[&str] = &["string", "int", "uint", "double", "bool", "dyn"];
 
@@ -55,10 +72,49 @@ enum Want {
 /// What an expression can read besides `event` and `vars.*`.
 #[derive(Clone, Copy)]
 enum Scope<'a> {
-    /// A var: no `jobs`, since vars are evaluated before any job runs.
+    /// A var: no `jobs` or `matrix`, since vars are evaluated before any job
+    /// runs, once for all of them.
     Var,
-    /// Inside a job: `jobs.<name>` for the jobs it needs.
-    Job(&'a [String]),
+    /// Inside a job: `jobs.<name>` for the jobs it needs, and `matrix.*` if
+    /// it has a matrix.
+    Job(&'a [String], Option<&'a MatrixKeys>),
+    /// A matrix job's `runs-on`, resolved when the pipeline compiles: only
+    /// `matrix.*`, not even `event` or `vars`.
+    RunsOn(&'a MatrixKeys),
+}
+
+/// The keys of a job's matrix entries.
+#[derive(Default)]
+struct MatrixKeys {
+    /// Every key, in order of first appearance.
+    all: Vec<String>,
+    /// Each entry's keys.
+    entries: Vec<Vec<String>>,
+}
+
+impl MatrixKeys {
+    /// Keys every entry sets: the ones expressions may read.
+    fn common(&self) -> impl Iterator<Item = &String> {
+        self.all
+            .iter()
+            .filter(|k| self.entries.iter().all(|e| e.contains(k)))
+    }
+
+    /// The first entry (1-based) that doesn't set `key`.
+    fn missing_from(&self, key: &str) -> Option<usize> {
+        self.entries
+            .iter()
+            .position(|e| !e.iter().any(|k| k == key))
+            .map(|i| i + 1)
+    }
+}
+
+/// A job's parsed `matrix:`.
+#[derive(Default)]
+struct Matrix {
+    keys: MatrixKeys,
+    /// Every instance's values, in expansion order. Empty after an error.
+    instances: Vec<Vec<(String, String)>>,
 }
 
 /// Where an expression is, for messages and exact error columns.
@@ -84,6 +140,7 @@ pub fn compile(path: &str, src: &str, checker: &mut Checker) -> Result<ir::Pipel
         var_names: Vec::new(),
         var_types: Vec::new(),
         job_names: Vec::new(),
+        evaluator: None,
     };
     let pipeline = c.pipeline();
     match pipeline {
@@ -103,6 +160,8 @@ struct Compiler<'a> {
     /// Checked vars and their types, in dependency order.
     var_types: Vec<(String, String)>,
     job_names: Vec<String>,
+    /// Evaluates matrix jobs' `runs-on`, made when first needed.
+    evaluator: Option<Evaluator>,
 }
 
 fn loc(p: Pos) -> MessageField<ir::Location, buffa::Inline<ir::Location>> {
@@ -449,14 +508,30 @@ impl Compiler<'_> {
                 );
                 continue;
             }
-            jobs.push(self.job(je));
+            jobs.extend(self.job(je));
         }
-        jobs.sort_by(|a, b| a.name.cmp(&b.name));
+        if jobs.len() > MAX_JOBS {
+            self.diags.add(
+                e.key_pos,
+                format!(
+                    "jobs: the pipeline has {} jobs once matrices are expanded; at most {MAX_JOBS} are allowed",
+                    jobs.len()
+                ),
+            );
+        }
+        // By key, then a matrix's instances in expansion order (not by
+        // name, which would put "1.10" before "1.9").
+        jobs.sort_by(|a, b| {
+            crate::job_key(a)
+                .cmp(crate::job_key(b))
+                .then_with(|| instance_index(a).cmp(&instance_index(b)))
+        });
         self.check_needs(&jobs);
         jobs
     }
 
-    fn job(&mut self, e: &Entry) -> ir::Job {
+    /// A job, or one job per instance of its matrix.
+    fn job(&mut self, e: &Entry) -> Vec<ir::Job> {
         let what = format!("job {}", e.key);
         let mut j = ir::Job {
             name: e.key.clone(),
@@ -470,11 +545,32 @@ impl Compiler<'_> {
             j.needs = self.string_list(&f.value, &format!("{what}: needs"));
         }
         let needs = j.needs.clone();
-        let scope = Scope::Job(&needs);
+        let matrix = entries
+            .iter()
+            .find(|f| f.key == "matrix")
+            .map(|f| self.matrix(&f.value, &e.key));
+        let keys = matrix.as_ref().map(|m| &m.keys);
+        let scope = Scope::Job(&needs, keys);
         let mut have_steps = false;
+        let mut runs_on = Vec::new();
+        let (mut fail_fast, mut max_parallel) = (false, 0);
         for f in &entries {
             match f.key.as_str() {
-                "runs-on" => j.runs_on = self.string_list(&f.value, &format!("{what}: runs-on")),
+                "runs-on" => runs_on = self.runs_on(&f.value, &what, keys),
+                "fail_fast" | "max_parallel" if matrix.is_none() => self.diags.add(
+                    f.key_pos,
+                    format!("{what}: {} only applies to a job with a matrix", f.key),
+                ),
+                "fail_fast" => {
+                    fail_fast = self
+                        .boolean(&f.value, &format!("{what}: fail_fast"))
+                        .unwrap_or_default()
+                }
+                "max_parallel" => {
+                    max_parallel = self
+                        .count(&f.value, &format!("{what}: max_parallel"))
+                        .unwrap_or_default()
+                }
                 "image" => {
                     if let Some(t) = self.template(&f.value, format!("{what}: image"), scope) {
                         j.image = MessageField::some(t);
@@ -514,7 +610,328 @@ impl Compiler<'_> {
             self.diags
                 .add(e.key_pos, format!("{what}: missing required key \"steps\""));
         }
-        j
+        let instances = matrix.map(|m| m.instances).unwrap_or_default();
+        if instances.is_empty() {
+            j.runs_on = self.resolve_runs_on(&runs_on, &[], &what);
+            return vec![j];
+        }
+        let mut out = Vec::with_capacity(instances.len());
+        for (i, values) in instances.into_iter().enumerate() {
+            let mut inst = j.clone();
+            inst.name = instance_name(&e.key, &values);
+            inst.runs_on = self.resolve_runs_on(&runs_on, &values, &format!("job {}", inst.name));
+            inst.matrix = MessageField::some(ir::MatrixInstance {
+                job: e.key.clone(),
+                values: values
+                    .into_iter()
+                    .map(|(key, value)| ir::MatrixValue {
+                        key,
+                        value,
+                        ..Default::default()
+                    })
+                    .collect(),
+                index: i as u32 + 1,
+                fail_fast,
+                max_parallel,
+                ..Default::default()
+            });
+            out.push(inst);
+        }
+        out
+    }
+
+    /// A job's `matrix:`: a list of mappings from keys to values, each
+    /// expanded into every combination of its values, or one such mapping.
+    fn matrix(&mut self, n: &Node, job: &str) -> Matrix {
+        let what = format!("job {job}: matrix");
+        let maps: Vec<&Node> = match &n.kind {
+            Kind::Map(_) => vec![n],
+            Kind::Seq(items) if !items.is_empty() => items.iter().collect(),
+            Kind::Alias => {
+                self.diags
+                    .add(n.pos, format!("{what}: YAML aliases are not supported"));
+                return Matrix::default();
+            }
+            _ => {
+                self.diags.add(
+                    n.pos,
+                    format!(
+                        "{what} must be a list of mappings from keys to values, or one mapping"
+                    ),
+                );
+                return Matrix::default();
+            }
+        };
+        let single = matches!(n.kind, Kind::Map(_));
+        let mut ok = true;
+        let mut m = Matrix::default();
+        let mut products: Vec<Vec<(String, Vec<String>)>> = Vec::new();
+        for (i, node) in maps.iter().enumerate() {
+            let ewhat = if single {
+                what.clone()
+            } else {
+                format!("{what}: entry {}", i + 1)
+            };
+            let mut dims = Vec::new();
+            if !matches!(node.kind, Kind::Map(_)) {
+                self.diags.add(
+                    node.pos,
+                    format!("{ewhat} must be a mapping from keys to values"),
+                );
+                ok = false;
+            } else {
+                let entries = self.mapping(node, &ewhat);
+                if entries.is_empty() {
+                    self.diags
+                        .add(node.pos, format!("{ewhat} needs at least one key"));
+                    ok = false;
+                }
+                for e in entries {
+                    if !is_ident(&e.key) {
+                        self.diags.add(
+                            e.key_pos,
+                            format!(
+                                "{ewhat}: {:?} is not a valid key (letters, digits and _)",
+                                e.key
+                            ),
+                        );
+                        ok = false;
+                        continue;
+                    }
+                    let vwhat = format!("{ewhat}: {}", e.key);
+                    let errors = self.diags.items.len();
+                    let values = self.string_list(&e.value, &vwhat);
+                    if self.diags.items.len() > errors {
+                        ok = false;
+                    } else if values.is_empty() {
+                        self.diags
+                            .add(e.value.pos, format!("{vwhat} needs at least one value"));
+                        ok = false;
+                    } else if values
+                        .iter()
+                        .any(|v| v.trim().is_empty() || v.chars().any(char::is_control))
+                    {
+                        self.diags.add(
+                            e.value.pos,
+                            format!(
+                                "{vwhat}: values must not be empty or contain control characters"
+                            ),
+                        );
+                        ok = false;
+                    }
+                    dims.push((e.key, values));
+                }
+            }
+            let names: Vec<String> = dims.iter().map(|(k, _)| k.clone()).collect();
+            for k in &names {
+                if !m.keys.all.contains(k) {
+                    m.keys.all.push(k.clone());
+                }
+            }
+            m.keys.entries.push(names);
+            products.push(dims);
+        }
+        if !ok {
+            return m;
+        }
+        let total = products.iter().try_fold(0usize, |t, dims| {
+            dims.iter()
+                .try_fold(1usize, |p, (_, v)| p.checked_mul(v.len()))
+                .and_then(|p| t.checked_add(p))
+        });
+        match total {
+            Some(t) if t <= MAX_MATRIX_JOBS => {}
+            Some(t) => {
+                self.diags.add(
+                    n.pos,
+                    format!("{what} makes {t} jobs; at most {MAX_MATRIX_JOBS} are allowed"),
+                );
+                return m;
+            }
+            None => {
+                self.diags.add(
+                    n.pos,
+                    format!("{what} makes more than {MAX_MATRIX_JOBS} jobs"),
+                );
+                return m;
+            }
+        }
+        // Every combination, the first key outermost, as GitHub orders them.
+        let mut instances: Vec<Vec<(String, String)>> = Vec::new();
+        for dims in &products {
+            let mut combos: Vec<Vec<(String, String)>> = vec![Vec::new()];
+            for (k, values) in dims {
+                combos = combos
+                    .into_iter()
+                    .flat_map(|c| {
+                        values.iter().map(move |v| {
+                            let mut c = c.clone();
+                            c.push((k.clone(), v.clone()));
+                            c
+                        })
+                    })
+                    .collect();
+            }
+            instances.extend(combos);
+        }
+        let mut sets: Vec<Vec<(String, String)>> = Vec::new();
+        let mut names: Vec<String> = Vec::new();
+        for (i, values) in instances.iter().enumerate() {
+            let mut set = values.clone();
+            set.sort();
+            let name = instance_name(job, values);
+            if let Some(first) = sets.iter().position(|s| *s == set) {
+                self.diags.add(
+                    n.pos,
+                    format!(
+                        "{what}: {name:?} is listed twice (combinations {} and {})",
+                        first + 1,
+                        i + 1
+                    ),
+                );
+                ok = false;
+            } else if let Some(first) = names.iter().position(|s| *s == name) {
+                self.diags.add(
+                    n.pos,
+                    format!(
+                        "{what}: combinations {} and {} would both be named {name:?}",
+                        first + 1,
+                        i + 1
+                    ),
+                );
+                ok = false;
+            }
+            sets.push(set);
+            names.push(name);
+        }
+        if ok {
+            m.instances = instances;
+        }
+        m
+    }
+
+    /// A job's `runs-on` labels, as templates. Only a matrix job's labels may
+    /// contain `${{ }}`, reading `matrix.*`: labels are fixed when the
+    /// pipeline compiles, since the server matches them to runners.
+    fn runs_on(&mut self, n: &Node, what: &str, keys: Option<&MatrixKeys>) -> Vec<ir::Template> {
+        let what = format!("{what}: runs-on");
+        let items: Vec<Node> = match &n.kind {
+            _ if n.is_null() => Vec::new(),
+            Kind::Seq(items) => items.clone(),
+            _ => vec![n.clone()],
+        };
+        let mut out = Vec::new();
+        for item in &items {
+            let Some(text) = self.scalar(item, &format!("{what} item")) else {
+                continue;
+            };
+            if !text.contains("${{") {
+                out.push(ir::Template {
+                    parts: vec![ir::TemplatePart {
+                        part: Some(ir::__buffa::oneof::template_part::Part::Literal(text)),
+                        ..Default::default()
+                    }],
+                    location: loc(item.pos),
+                    ..Default::default()
+                });
+                continue;
+            }
+            match keys {
+                None => self.diags.add(
+                    item.pos,
+                    format!("{what}: ${{{{ }}}} is only allowed in a job with a matrix, as ${{{{ matrix.<key> }}}}"),
+                ),
+                Some(keys) => {
+                    if let Some(t) = self.template(item, what.clone(), Scope::RunsOn(keys)) {
+                        out.push(t);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Renders `runs-on` labels for one matrix instance (no values for a
+    /// plain job).
+    fn resolve_runs_on(
+        &mut self,
+        labels: &[ir::Template],
+        values: &[(String, String)],
+        what: &str,
+    ) -> Vec<String> {
+        use ir::__buffa::oneof::template_part::Part;
+        let matrix: HashMap<Key, Value> = values
+            .iter()
+            .map(|(k, v)| (Key::from(k.clone()), Value::from(v.clone())))
+            .collect();
+        let act = Activation::new().set(
+            "matrix",
+            Value::Map(Map {
+                map: Arc::new(matrix),
+            }),
+        );
+        let evaluator = self.evaluator.get_or_insert_with(Evaluator::new);
+        let mut out = Vec::new();
+        let mut problems = Vec::new();
+        for t in labels {
+            let mut label = String::new();
+            for part in &t.parts {
+                match &part.part {
+                    Some(Part::Literal(s)) => label.push_str(s),
+                    Some(Part::Expr(x)) => match evaluator.eval(&x.source, &act) {
+                        Ok(Outcome::Value(v)) => match kiln_cel::to_text(&v) {
+                            Some(s) => label.push_str(&s),
+                            None => problems.push(format!(
+                                "{what}: runs-on: {:?} is {}, not text",
+                                x.source,
+                                kiln_cel::display(&v)
+                            )),
+                        },
+                        Ok(Outcome::Unknown) => {}
+                        Err(e) => {
+                            problems.push(format!("{what}: runs-on: {:?}: {}", x.source, e.0))
+                        }
+                    },
+                    None => {}
+                }
+            }
+            if label.trim().is_empty() {
+                problems.push(format!("{what}: runs-on: a label is empty"));
+            }
+            out.push(label);
+        }
+        let pos = labels
+            .first()
+            .and_then(|t| t.location.as_option())
+            .map(|l| Pos {
+                line: l.line,
+                column: l.column,
+            })
+            .unwrap_or_default();
+        for p in problems {
+            self.diags.add(pos, p);
+        }
+        out
+    }
+
+    /// A whole number of at least 1.
+    fn count(&mut self, n: &Node, what: &str) -> Option<u32> {
+        if let Kind::Scalar(s) = &n.kind
+            && s.style == TScalarStyle::Plain
+            && let Ok(v) = s.value.parse::<u32>()
+            && v >= 1
+        {
+            return Some(v);
+        }
+        if !matches!(n.kind, Kind::Alias) && !n.is_null() {
+            self.diags.add(
+                n.pos,
+                format!("{what} must be a whole number of at least 1"),
+            );
+            return None;
+        }
+        self.scalar(n, what);
+        None
     }
 
     /// A job's `cache:`: a list of preset names and `{paths, key_files}`
@@ -735,7 +1152,13 @@ impl Compiler<'_> {
 
     /// Checks that needs name real jobs and have no cycles.
     fn check_needs(&mut self, jobs: &[ir::Job]) {
-        let names: Vec<String> = jobs.iter().map(|j| j.name.clone()).collect();
+        // A matrix's instances share their needs: check each job key once.
+        let mut seen = HashSet::new();
+        let jobs: Vec<&ir::Job> = jobs
+            .iter()
+            .filter(|j| seen.insert(crate::job_key(j)))
+            .collect();
+        let names: Vec<String> = jobs.iter().map(|j| crate::job_key(j).to_string()).collect();
         let mut deps: HashMap<String, Vec<String>> = HashMap::new();
         let pos = |j: &ir::Job| {
             j.location
@@ -746,26 +1169,33 @@ impl Compiler<'_> {
                 })
                 .unwrap_or_default()
         };
-        for j in jobs {
+        for &j in &jobs {
+            let key = crate::job_key(j);
             for n in &j.needs {
-                if *n == j.name {
-                    self.diags
-                        .add(pos(j), format!("job {}: needs itself", j.name));
+                if n == key {
+                    self.diags.add(pos(j), format!("job {key}: needs itself"));
+                } else if let Some((k, _)) = n.split_once(" (")
+                    && names.iter().any(|x| x == k)
+                {
+                    self.diags.add(
+                        pos(j),
+                        format!(
+                            "job {key}: needs {n:?}: needing one instance of a matrix isn't supported; need {k:?}, which waits for all of them"
+                        ),
+                    );
                 } else if !names.contains(n) {
                     let hint = closest(n, &names)
                         .map(|s| format!(" (did you mean {s:?}?)"))
                         .unwrap_or_default();
-                    self.diags.add(
-                        pos(j),
-                        format!("job {}: needs unknown job {n:?}{hint}", j.name),
-                    );
+                    self.diags
+                        .add(pos(j), format!("job {key}: needs unknown job {n:?}{hint}"));
                 } else {
-                    deps.entry(j.name.clone()).or_default().push(n.clone());
+                    deps.entry(key.to_string()).or_default().push(n.clone());
                 }
             }
         }
         if let Err(cycle) = topo_sort(&names, &deps) {
-            let first = jobs.iter().find(|j| j.name == cycle[0]).unwrap();
+            let first = jobs.iter().find(|j| crate::job_key(j) == cycle[0]).unwrap();
             let mut path = cycle.clone();
             path.push(cycle[0].clone());
             self.diags.add(
@@ -883,15 +1313,29 @@ impl Compiler<'_> {
         if !self.check_references(x, site, scope) {
             return None;
         }
-        let mut decls = vec![Decl::new("event", "kiln.v1.Event")];
-        if let Scope::Job(_) = scope {
+        let mut decls = Vec::new();
+        if !matches!(scope, Scope::RunsOn(_)) {
+            decls.push(Decl::new("event", "kiln.v1.Event"));
+            decls.extend(
+                self.var_types
+                    .iter()
+                    .map(|(n, t)| Decl::new(format!("vars.{n}"), t.clone())),
+            );
+        }
+        if let Scope::Job(..) = scope {
             decls.push(Decl::new("jobs", "map(string, kiln.v1.JobResult)"));
         }
-        decls.extend(
-            self.var_types
-                .iter()
-                .map(|(n, t)| Decl::new(format!("vars.{n}"), t.clone())),
-        );
+        let keys = match scope {
+            Scope::Job(_, keys) => keys,
+            Scope::RunsOn(keys) => Some(keys),
+            Scope::Var => None,
+        };
+        if let Some(keys) = keys {
+            decls.extend(
+                keys.common()
+                    .map(|k| Decl::new(format!("matrix.{k}"), "string")),
+            );
+        }
 
         let checked = match self.checker.check(&x.source, &decls) {
             Ok(c) => c,
@@ -902,6 +1346,11 @@ impl Compiler<'_> {
             }
         };
         if !checked.issues.is_empty() {
+            let hint = if matches!(scope, Scope::RunsOn(_)) {
+                " (runs-on is resolved when the pipeline compiles, so it can only read matrix.*)"
+            } else {
+                ""
+            };
             for issue in &checked.issues {
                 let pos = site
                     .start
@@ -909,7 +1358,7 @@ impl Compiler<'_> {
                     .unwrap_or(site.pos);
                 self.diags.add(
                     pos,
-                    format!("{what}: {} (in {:?})", issue.message, x.source),
+                    format!("{what}: {} (in {:?}){hint}", issue.message, x.source),
                 );
             }
             return None;
@@ -982,6 +1431,46 @@ impl Compiler<'_> {
                 ok = false;
             }
         }
+        if let Scope::RunsOn(_) = scope
+            && let Some(name) = refs
+                .vars
+                .iter()
+                .map(|v| format!("vars.{v}"))
+                .chain(refs.jobs.iter().map(|j| format!("jobs.{j}")))
+                .next()
+        {
+            self.diags.add(
+                site.pos,
+                format!("{what}: runs-on is resolved when the pipeline compiles, so it can only read matrix.*, not {name}"),
+            );
+            return false;
+        }
+        for k in &refs.matrix {
+            let problem = match scope {
+                Scope::Var => Some(format!(
+                    "vars can't read matrix.{k}: vars are the same for every job"
+                )),
+                Scope::Job(_, None) => Some(format!("matrix.{k}: this job has no matrix")),
+                Scope::Job(_, Some(keys)) | Scope::RunsOn(keys) => {
+                    if !keys.all.contains(k) {
+                        let hint = closest(k, &keys.all)
+                            .map(|s| format!(" (did you mean \"matrix.{s}\"?)"))
+                            .unwrap_or_default();
+                        Some(format!("unknown matrix key \"matrix.{k}\"{hint}"))
+                    } else {
+                        keys.missing_from(k).map(|entry| {
+                            format!(
+                                "matrix.{k} is set by only some of the job's matrix entries (not entry {entry}); set it in every entry to read it"
+                            )
+                        })
+                    }
+                }
+            };
+            if let Some(problem) = problem {
+                self.diags.add(site.pos, format!("{what}: {problem}"));
+                ok = false;
+            }
+        }
         for v in &refs.vars {
             if !self.var_names.contains(v) {
                 let hint = closest(v, &self.var_names)
@@ -1001,7 +1490,7 @@ impl Compiler<'_> {
                     );
                     ok = false;
                 }
-                Scope::Job(needs) if !needs.contains(j) => {
+                Scope::Job(needs, _) if !needs.contains(j) => {
                     let msg = if self.job_names.contains(j) {
                         format!(
                             "{what}: jobs.{j} is only available to jobs that need {j:?}; add it to needs"
@@ -1015,11 +1504,21 @@ impl Compiler<'_> {
                     self.diags.add(site.pos, msg);
                     ok = false;
                 }
-                Scope::Job(_) => {}
+                Scope::Job(..) | Scope::RunsOn(_) => {}
             }
         }
         ok
     }
+}
+
+/// A matrix instance's name: `test (linux, 1.22)`.
+fn instance_name(job: &str, values: &[(String, String)]) -> String {
+    let values: Vec<&str> = values.iter().map(|(_, v)| v.as_str()).collect();
+    format!("{job} ({})", values.join(", "))
+}
+
+fn instance_index(j: &ir::Job) -> u32 {
+    j.matrix.as_option().map_or(0, |m| m.index)
 }
 
 fn null_at(pos: Pos) -> Node {

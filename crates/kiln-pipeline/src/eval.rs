@@ -14,6 +14,11 @@ pub struct Pipeline {
     pub ir: ir::Pipeline,
     evaluator: Evaluator,
     reflector: Reflector,
+    /// Each job key's jobs (indexes into `ir.jobs`): one, or a matrix's
+    /// instances in order.
+    instances: HashMap<String, Vec<usize>>,
+    /// The job key of each job name.
+    keys: HashMap<String, String>,
 }
 
 /// The result of a condition that may depend on values not known yet, such
@@ -85,11 +90,83 @@ impl Pipeline {
     pub(crate) fn new(ir: ir::Pipeline) -> Self {
         let reflector =
             Reflector::new(kiln_proto::DESCRIPTOR_SET).expect("kiln-proto's descriptors are valid");
+        let mut instances: HashMap<String, Vec<usize>> = HashMap::new();
+        let mut keys = HashMap::new();
+        for (i, job) in ir.jobs.iter().enumerate() {
+            let key = crate::job_key(job).to_string();
+            instances.entry(key.clone()).or_default().push(i);
+            keys.insert(job.name.clone(), key);
+        }
         Pipeline {
             ir,
             evaluator: Evaluator::new(),
             reflector,
+            instances,
+            keys,
         }
+    }
+
+    /// The jobs of a job key: the job itself, or every instance of its
+    /// matrix, in order. Nothing for an unknown key.
+    pub fn instances(&self, key: &str) -> impl Iterator<Item = &ir::Job> {
+        self.instances
+            .get(key)
+            .into_iter()
+            .flatten()
+            .map(|&i| &self.ir.jobs[i])
+    }
+
+    /// The names of the jobs `job` waits for: its needs, with each matrix
+    /// expanded into its instances.
+    pub fn concrete_needs(&self, job: &ir::Job) -> Vec<String> {
+        job.needs
+            .iter()
+            .flat_map(|n| self.instances(n).map(|j| j.name.clone()))
+            .collect()
+    }
+
+    /// Results by job key, from results by job name, as `jobs.<name>` reads
+    /// them. A matrix's result, once all its instances have one, is
+    /// `failure` if any failed, else `cancelled` if any was cancelled, else
+    /// `skipped` if all were skipped, else `success`: instances skipped by
+    /// their `if:` don't skip the jobs that need the matrix. Names the
+    /// pipeline doesn't know are kept as they are.
+    pub fn aggregate(
+        &self,
+        results: &HashMap<String, ir::JobResult>,
+    ) -> HashMap<String, ir::JobResult> {
+        let mut out = HashMap::new();
+        for (name, r) in results {
+            let Some(key) = self.keys.get(name) else {
+                out.insert(name.clone(), r.clone());
+                continue;
+            };
+            if out.contains_key(key) {
+                continue;
+            }
+            let all: Option<Vec<&str>> = self
+                .instances(key)
+                .map(|j| results.get(&j.name).map(|r| r.result.as_str()))
+                .collect();
+            let Some(all) = all else { continue };
+            let result = if all.contains(&"failure") {
+                "failure"
+            } else if all.contains(&"cancelled") {
+                "cancelled"
+            } else if all.iter().all(|r| *r == "skipped") {
+                "skipped"
+            } else {
+                "success"
+            };
+            out.insert(
+                key.clone(),
+                ir::JobResult {
+                    result: result.into(),
+                    ..Default::default()
+                },
+            );
+        }
+        out
     }
 
     fn message(&self, name: &str, m: &impl Message) -> Value {
@@ -122,11 +199,13 @@ impl Pipeline {
         Ok(values)
     }
 
-    /// A context for evaluating job and step expressions. `jobs` holds the
-    /// results of finished jobs; `None` means none are known yet, so
+    /// A context for evaluating `job`'s expressions, with its `matrix.*`
+    /// values. `jobs` holds the results of finished jobs by name (see
+    /// [`Pipeline::aggregate`]); `None` means none are known yet, so
     /// conditions that depend on them are [`Tri::Unknown`].
     pub fn context(
         &self,
+        job: Option<&ir::Job>,
         event: &ir::Event,
         vars: &VarValues,
         jobs: Option<&HashMap<String, ir::JobResult>>,
@@ -134,9 +213,18 @@ impl Pipeline {
         let mut act = Activation::new()
             .set("event", self.message("kiln.v1.Event", event))
             .set("vars", vars.as_value());
+        if let Some(m) = job.and_then(|j| j.matrix.as_option()) {
+            let map = m
+                .values
+                .iter()
+                .map(|v| (Key::from(v.key.clone()), Value::from(v.value.clone())))
+                .collect();
+            act = act.set("matrix", Value::Map(Map { map: Arc::new(map) }));
+        }
         act = match jobs {
             Some(jobs) => {
-                let map = jobs
+                let map = self
+                    .aggregate(jobs)
                     .iter()
                     .map(|(name, r)| {
                         (
