@@ -18,7 +18,9 @@ use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use kiln_executor::{Docker, Executor, Host, JobSpec, StepSpec, WORKSPACE};
+use kiln_executor::{
+    Docker, Executor, Host, JobSpec, ServiceLog, ServiceSpec, StepSpec, WORKSPACE,
+};
 use kiln_pipeline::{Context, Decision, Pipeline, Skip, Tri, VarValues, ir};
 use sha2::{Digest, Sha256};
 
@@ -81,6 +83,33 @@ pub enum RunEvent {
         step: Option<usize>,
         /// The line, without its newline.
         line: String,
+    },
+    /// A line of a service's output, while its job runs.
+    ServiceLog {
+        /// Job name.
+        job: String,
+        /// Service name.
+        service: String,
+        /// The line, without its newline.
+        line: String,
+    },
+    /// A job's service started and is ready; the job's steps run next.
+    ServiceReady {
+        /// Job name.
+        job: String,
+        /// Service name.
+        service: String,
+        /// Its image.
+        image: String,
+    },
+    /// A job's service stopped while the job ran.
+    ServiceExited {
+        /// Job name.
+        job: String,
+        /// Service name.
+        service: String,
+        /// Its exit code.
+        code: i32,
     },
     /// A step is about to run.
     StepStarted {
@@ -357,6 +386,8 @@ struct JobWork {
     executor: Arc<dyn Executor>,
     image: String,
     docker: bool,
+    /// Its services, rendered.
+    services: Vec<ServiceSpec>,
     env: Vec<(String, String)>,
     steps: Vec<StepWork>,
     caches: Vec<ir::DependencyCache>,
@@ -1072,8 +1103,16 @@ fn prepare(
                 "docker: true needs a container job, and this one runs on the host".into(),
             ));
         }
+        Placement::Host if !job.services.is_empty() => {
+            return Err((
+                ReasonCode::Setup,
+                "services need a container job, and this one runs on the host".into(),
+            ));
+        }
         Placement::Host => (ctx.opts.host.clone(), String::new()),
     };
+    let services = render_services(pipeline, &job.services, &context)
+        .map_err(|e| (ReasonCode::Expression, e))?;
     let workspace_var = if executor.name() == "docker" {
         WORKSPACE.to_string()
     } else {
@@ -1172,6 +1211,7 @@ fn prepare(
         executor,
         image,
         docker: job.docker,
+        services,
         env,
         steps,
         caches: job.dependency_caches.clone(),
@@ -1209,6 +1249,53 @@ fn add_git_config(env: &mut Vec<(String, String)>, config: &[(String, String)]) 
 }
 
 /// Renders env templates, sorted by name.
+/// How long a service may take to be ready without `ready: {timeout}`.
+const SERVICE_READY: Duration = Duration::from_secs(60);
+
+/// A job's services with their templates rendered.
+fn render_services(
+    pipeline: &Pipeline,
+    services: &[ir::Service],
+    ctx: &Context,
+) -> Result<Vec<ServiceSpec>, String> {
+    let mut out = Vec::new();
+    for s in services {
+        let render = |what: &str, t: &ir::Template| {
+            pipeline
+                .template(Some(t), ctx)
+                .map(|v| v.0)
+                .map_err(|e| format!("services.{}.{what}: {e}", s.name))
+        };
+        let list = |what: &str, ts: &[ir::Template]| -> Result<Vec<String>, String> {
+            ts.iter().map(|t| render(what, t)).collect()
+        };
+        let image = match s.image.as_option() {
+            Some(t) => render("image", t)?,
+            None => String::new(),
+        };
+        out.push(ServiceSpec {
+            name: s.name.clone(),
+            image,
+            env: render_env(pipeline, &s.env, ctx)
+                .map_err(|e| format!("services.{}.env.{e}", s.name))?,
+            command: list("command", &s.command)?,
+            entrypoint: list("entrypoint", &s.entrypoint)?,
+            ports: s
+                .ports
+                .iter()
+                .filter_map(|p| u16::try_from(*p).ok())
+                .collect(),
+            ready: s.ready.as_option().map(|r| r.run.clone()),
+            ready_timeout: if s.ready_timeout_ms > 0 {
+                Duration::from_millis(s.ready_timeout_ms)
+            } else {
+                SERVICE_READY
+            },
+        });
+    }
+    Ok(out)
+}
+
 fn render_env(
     pipeline: &Pipeline,
     env: &buffa::__private::HashMap<String, ir::Template>,
@@ -1223,6 +1310,29 @@ fn render_env(
     }
     out.sort();
     Ok(out)
+}
+
+/// Where a job's services' output goes: `service-<name>.log` in its logs
+/// directory, and [`RunEvent::ServiceLog`].
+fn service_log(ctx: &RunCtx, job: &str, logs: &Path) -> ServiceLog {
+    let files: Mutex<HashMap<String, Option<fs::File>>> = Mutex::default();
+    let (reporter, job, logs) = (ctx.reporter.clone(), job.to_string(), logs.to_path_buf());
+    ServiceLog(Arc::new(move |service, line| {
+        {
+            let mut files = files.lock().unwrap_or_else(|e| e.into_inner());
+            let file = files.entry(service.to_string()).or_insert_with(|| {
+                fs::File::create(logs.join(format!("service-{service}.log"))).ok()
+            });
+            if let Some(f) = file {
+                let _ = writeln!(f, "{line}");
+            }
+        }
+        reporter.report(RunEvent::ServiceLog {
+            job: job.clone(),
+            service: service.to_string(),
+            line: line.to_string(),
+        });
+    }))
 }
 
 /// Runs one job to the end. Never panics on step or executor failures; they
@@ -1361,7 +1471,8 @@ fn execute(work: &JobWork, ctx: &RunCtx, log: Log<'_>) -> Result<Executed, Strin
         workspace: workspace.clone(),
         git_dir: ctx.opts.source.git_dir.clone(),
         docker: work.docker,
-        ..Default::default()
+        services: work.services.clone(),
+        service_log: service_log(ctx, job, &logs),
     };
     let mut setup_log = fs::File::create(logs.join("00-setup.log")).ok();
     let mut setup = |line: &str| {
@@ -1374,6 +1485,13 @@ fn execute(work: &JobWork, ctx: &RunCtx, log: Log<'_>) -> Result<Executed, Strin
         .executor
         .start(&spec, &mut setup)
         .map_err(|e| e.to_string())?;
+    for s in &work.services {
+        ctx.reporter.report(RunEvent::ServiceReady {
+            job: job.clone(),
+            service: s.name.clone(),
+            image: s.image.clone(),
+        });
+    }
     let mut deps = if ctx.opts.use_cache {
         let identity = env.identity().to_string();
         deps::DepCaches::prepare(
@@ -1420,6 +1538,19 @@ fn execute(work: &JobWork, ctx: &RunCtx, log: Log<'_>) -> Result<Executed, Strin
             )
         };
         let duration = start.elapsed();
+        if !work.services.is_empty() {
+            for exit in env.service_exits() {
+                log(
+                    Some(index),
+                    &format!("kiln: service {} exited with code {}", exit.name, exit.code),
+                );
+                ctx.reporter.report(RunEvent::ServiceExited {
+                    job: job.clone(),
+                    service: exit.name,
+                    code: exit.code,
+                });
+            }
+        }
         let cause = match &outcome {
             StepOutcome::Failure(code) => Some(Cause::Failure(Some(*code))),
             StepOutcome::Error(_) => Some(Cause::Failure(None)),
@@ -1612,7 +1743,12 @@ fn run_step(
 
     let key = match (&step.cache_inputs, ctx.opts.use_cache) {
         (Some(inputs), true) => {
-            match cache_key(env.identity(), step, &user_env, inputs, upstream, workspace) {
+            // Services are part of what the step ran against.
+            let identity = match env.services_identity() {
+                "" => env.identity().to_string(),
+                services => format!("{}\n{services}", env.identity()),
+            };
+            match cache_key(&identity, step, &user_env, inputs, upstream, workspace) {
                 Ok(k) => Some(k),
                 Err(e) => return StepOutcome::Error(format!("step cache: {e}")),
             }

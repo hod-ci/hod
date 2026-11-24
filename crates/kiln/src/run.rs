@@ -45,6 +45,10 @@ pub(crate) struct RunArgs {
     /// Image of the Docker daemon that `docker: true` jobs get
     #[arg(long, value_name = "IMAGE", default_value = kiln_executor::DIND_IMAGE)]
     dind_image: String,
+    /// Print services' output as it comes. Without it, a service's last
+    /// lines are printed when its job fails; all of it is in the run's logs
+    #[arg(long)]
+    service_logs: bool,
 }
 
 pub(crate) fn run(args: RunArgs) -> Result<ExitCode> {
@@ -97,7 +101,7 @@ pub(crate) fn run(args: RunArgs) -> Result<ExitCode> {
     crate::cancel::on_interrupt(opts.cancel.clone(), Docker::new(), true)?;
 
     let names: Vec<String> = pipeline.ir.jobs.iter().map(|j| j.name.clone()).collect();
-    let console = Arc::new(Console::new(&names));
+    let console = Arc::new(Console::new(&names).with_service_logs(args.service_logs));
     let report = kiln_engine::run(&pipeline, &event, &opts, console.clone())?;
     console.summary(&report);
     if let Some(dir) = &args.outputs {

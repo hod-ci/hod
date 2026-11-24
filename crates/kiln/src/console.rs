@@ -1,6 +1,6 @@
 //! Prints run events for people.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::{IsTerminal, Write};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -9,6 +9,9 @@ use kiln_engine::{JobResult, Reporter, RunEvent, RunReport, StepOutcome};
 
 const PALETTE: &[&str] = &["36", "35", "33", "34", "32", "96", "95", "93"];
 
+/// How many of a service's last lines are printed when its job fails.
+const SERVICE_TAIL: usize = 20;
+
 /// Prints each event as one line, prefixed with the job name. Colours on a
 /// terminal unless `NO_COLOR` is set.
 pub(crate) struct Console {
@@ -16,7 +19,14 @@ pub(crate) struct Console {
     color: bool,
     job_colors: HashMap<String, &'static str>,
     out: Mutex<()>,
+    /// Print services' output as it comes (`--service-logs`).
+    service_logs: bool,
+    /// Each running job's services' last lines, printed if it fails.
+    tails: Mutex<HashMap<String, Vec<ServiceTail>>>,
 }
+
+/// A service's name and its last lines.
+type ServiceTail = (String, VecDeque<String>);
 
 impl Console {
     pub(crate) fn new(jobs: &[String]) -> Console {
@@ -31,6 +41,55 @@ impl Console {
             color,
             job_colors,
             out: Mutex::new(()),
+            service_logs: false,
+            tails: Mutex::default(),
+        }
+    }
+
+    pub(crate) fn with_service_logs(mut self, on: bool) -> Console {
+        self.service_logs = on;
+        self
+    }
+
+    /// Keeps a service's line for [`Console::print_tails`].
+    fn keep(&self, job: &str, service: &str, line: &str) {
+        let mut tails = self.tails.lock().unwrap_or_else(|e| e.into_inner());
+        let services = tails.entry(job.to_string()).or_default();
+        let i = match services.iter().position(|(s, _)| s == service) {
+            Some(i) => i,
+            None => {
+                services.push((service.to_string(), VecDeque::new()));
+                services.len() - 1
+            }
+        };
+        let lines = &mut services[i].1;
+        if lines.len() == SERVICE_TAIL {
+            lines.pop_front();
+        }
+        lines.push_back(line.to_string());
+    }
+
+    /// Prints the last lines of a failed job's services, unless they were
+    /// printed as they came.
+    fn print_tails(&self, job: &str, failed: bool) {
+        let services = self
+            .tails
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(job)
+            .unwrap_or_default();
+        if !failed || self.service_logs {
+            return;
+        }
+        for (service, lines) in services {
+            self.line(
+                job,
+                "◦",
+                &self.paint("2", &format!("service {service}, its last lines:")),
+            );
+            for l in lines {
+                self.line(job, "◦", &format!("{service}| {l}"));
+            }
         }
     }
 
@@ -138,6 +197,16 @@ impl Reporter for Console {
                 self.line(&job, "▸", &self.paint("1", &name))
             }
             RunEvent::Log { job, line, .. } => self.line(&job, "│", &line),
+            RunEvent::ServiceLog { job, service, line } => {
+                if self.service_logs {
+                    self.line(&job, "◦", &format!("{service}| {line}"));
+                } else {
+                    self.keep(&job, &service, &line);
+                }
+            }
+            // The setup log says when they're ready, and the step's log
+            // when one stops.
+            RunEvent::ServiceReady { .. } | RunEvent::ServiceExited { .. } => {}
             RunEvent::StepFinished {
                 job,
                 name,
@@ -205,6 +274,10 @@ impl Reporter for Console {
                     (r, true) => format!("{}{allowed_note}", r.as_str()),
                     (r, false) => format!("{}{allowed_note}: {reason}", r.as_str()),
                 };
+                self.print_tails(
+                    &job,
+                    !matches!(result, JobResult::Success | JobResult::Skipped),
+                );
                 let mark = match result {
                     JobResult::Success => self.ok(),
                     JobResult::Skipped => self.skip(),

@@ -211,6 +211,9 @@ Options:
 
           [default: docker:29.9.2-dind]
 
+      --service-logs
+          Print services' output as it comes. Without it, a service's last lines are printed when its job fails; all of it is in the run's logs
+
   -h, --help
           Print help
 

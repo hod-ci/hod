@@ -328,6 +328,10 @@ impl Reporter for Events {
                 self.log(None, &format!("kiln: running on {on}"));
             }
             RunEvent::Log { step, line, .. } => self.log(step, &line),
+            // Sent to the server with the runner protocol's service events.
+            RunEvent::ServiceLog { .. }
+            | RunEvent::ServiceReady { .. }
+            | RunEvent::ServiceExited { .. } => {}
             RunEvent::StepStarted { index, .. } => self.emit(|_| {
                 ir::StepStarted {
                     step: step_index(index),

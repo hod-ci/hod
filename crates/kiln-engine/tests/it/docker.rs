@@ -19,8 +19,14 @@ struct Collect(Mutex<Vec<(String, String)>>);
 
 impl Reporter for Collect {
     fn report(&self, e: RunEvent) {
-        if let RunEvent::Log { job, line, .. } = e {
-            self.0.lock().unwrap().push((job, line));
+        match e {
+            RunEvent::Log { job, line, .. } => self.0.lock().unwrap().push((job, line)),
+            RunEvent::ServiceLog { job, service, line } => self
+                .0
+                .lock()
+                .unwrap()
+                .push((job, format!("service {service}| {line}"))),
+            _ => {}
         }
     }
 }
@@ -487,5 +493,67 @@ jobs:
     assert!(
         start.elapsed() < std::time::Duration::from_secs(40),
         "the sleeping steps were stopped"
+    );
+}
+
+#[test]
+fn services_run_beside_jobs() {
+    let pipeline = format!(
+        r#"
+version: 0
+on: [push]
+jobs:
+  ok:
+    image: {IMAGE}
+    services:
+      redis: redis:7
+    steps:
+      - run: for h in localhost redis; do printf 'PING\r\n' | nc -w 2 $h 6379; done
+  crash:
+    image: {IMAGE}
+    services:
+      db:
+        image: {IMAGE}
+        command: [sh, -c, "echo bad config; exit 3"]
+        ready: "false"
+    steps: [{{run: "true"}}]
+  brief:
+    image: {IMAGE}
+    services:
+      brief:
+        image: {IMAGE}
+        command: [sh, -c, "sleep 1; exit 4"]
+    steps:
+      - run: sleep 3
+"#
+    );
+    let Some((r, logs)) = run_in_docker("services", &pipeline, false) else {
+        return;
+    };
+    assert!(
+        r.job("ok").unwrap().result == JobResult::Success,
+        "{r:#?}\n{logs:#?}"
+    );
+    let ok = lines(&logs, "ok");
+    assert_eq!(
+        ok.iter().filter(|l| l.contains("PONG")).count(),
+        2,
+        "{ok:#?}"
+    );
+    assert!(
+        ok.iter().any(|l| l.starts_with("service redis| ")),
+        "{ok:#?}"
+    );
+    let crash = r.job("crash").unwrap();
+    assert_eq!(crash.code, Some(ReasonCode::Setup));
+    assert_eq!(
+        crash.reason,
+        "service db exited with code 3 before it was ready"
+    );
+    assert!(lines(&logs, "crash").contains(&"  db| bad config".to_string()));
+    assert!(r.job("brief").unwrap().result == JobResult::Success);
+    assert!(
+        lines(&logs, "brief").contains(&"kiln: service brief exited with code 4".to_string()),
+        "{logs:#?}"
     );
 }
