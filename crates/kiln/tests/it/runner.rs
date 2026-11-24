@@ -1023,3 +1023,48 @@ async fn commands_in_a_checkout_work_out_the_run() {
     assert_eq!(out.status.code(), Some(1), "{shown}");
     let _ = std::fs::remove_dir_all(&clone);
 }
+
+const MATRIX: &str = r#"version: 0
+on: [push]
+jobs:
+  build:
+    image: alpine:3.22
+    matrix: {t: [x, y]}
+    max_parallel: 1
+    env: {T: '${{ matrix.t }}'}
+    steps:
+      - run: mkdir -p dist/$T && echo built-$T > dist/$T/bin
+        outputs: [dist/]
+  release:
+    needs: [build]
+    image: alpine:3.22
+    steps:
+      - run: cat dist/x/bin dist/y/bin
+"#;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_matrix_runs_on_runners_and_its_outputs_reach_what_needs_it() {
+    let Some((s, repo)) = setup("e2e-matrix", MATRIX).await else {
+        return;
+    };
+    repo.commit(&[("src.txt", "v1\n")]);
+    let _r = Runner::start(&s, "matrix");
+    let run = trigger(&s, &repo).await;
+    let run = wait_for(&s, &run, Duration::from_secs(120), ended).await;
+    assert_eq!(run.result, Some(RunResult::Success), "{run:#?}");
+    let names: Vec<&str> = run.jobs.iter().map(|j| j.name.as_str()).collect();
+    assert_eq!(names, ["build (x)", "build (y)", "release"]);
+    assert_eq!(run.jobs[0].matrix_of.as_deref(), Some("build"));
+    let name = format!("{}#{}", run.project, run.number);
+    let log = text(&kiln(&s, &["logs", &name, "--job", "release"]).await);
+    assert!(log.contains("built-x") && log.contains("built-y"), "{log}");
+    // --job with the matrix's key shows every instance.
+    let log = text(&kiln(&s, &["logs", &name, "--job", "build"]).await);
+    assert!(
+        log.contains("build (x) |") && log.contains("build (y) |"),
+        "{log}"
+    );
+    // One instance, by name (percent-encoded in the URL).
+    let log = text(&kiln(&s, &["logs", &name, "--job", "build (y)"]).await);
+    assert!(!log.contains("build (x) |"), "{log}");
+}

@@ -114,13 +114,21 @@ pub(crate) fn jobs() -> Vec<CompletionCandidate> {
             "/orgs/{org}/projects/{}/runs/{}",
             r.project, r.number
         )))?;
-        Ok(run
-            .jobs
-            .iter()
-            .map(|j| {
-                CompletionCandidate::new(&j.name).help(Some(crate::client::job_state(j).into()))
-            })
-            .collect())
+        // A matrix's job key, for all its instances, then each job.
+        let mut out: Vec<CompletionCandidate> = Vec::new();
+        let mut keys: Vec<&str> = Vec::new();
+        for j in &run.jobs {
+            if let Some(key) = j.matrix_of.as_deref()
+                && !keys.contains(&key)
+            {
+                keys.push(key);
+                out.push(CompletionCandidate::new(key).help(Some("every instance".into())));
+            }
+            out.push(
+                CompletionCandidate::new(&j.name).help(Some(crate::client::job_state(j).into())),
+            );
+        }
+        Ok(out)
     })
 }
 

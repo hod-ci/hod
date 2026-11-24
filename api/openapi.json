@@ -1572,16 +1572,23 @@
             "type": "string",
             "description": "Job ID (a UUID)."
           },
+          "matrix_of": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "For a matrix instance, its job key (`test`); absent otherwise."
+          },
           "name": {
             "type": "string",
-            "description": "Job name, unique within the run."
+            "description": "Job name, unique within the run. A matrix instance's adds its\nvalues to the job key: `test (linux, 1.22)`. In URL paths, job names\nare percent-encoded."
           },
           "needs": {
             "type": "array",
             "items": {
               "type": "string"
             },
-            "description": "Jobs it needs."
+            "description": "Jobs it needs, each matrix as its instances."
           },
           "queued_at": {
             "type": [

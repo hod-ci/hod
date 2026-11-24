@@ -151,7 +151,9 @@ fn failures(api: &Api, org: &str, run: &Run) -> Result<Vec<Failure>> {
     for j in run.jobs.iter().filter(|j| failed(j)) {
         let job: Job = api.send(api.get(&format!(
             "/orgs/{org}/projects/{}/runs/{}/jobs/{}",
-            run.project, run.number, j.name
+            run.project,
+            run.number,
+            kiln_api::path_segment(&j.name)
         )))?;
         let step = job
             .attempts
@@ -260,6 +262,19 @@ fn paint_run(run: &Run) -> String {
     }
 }
 
+/// `s` as one shell word: quoted when it has anything but letters, digits,
+/// `_`, `-` and `.`, as a matrix instance's name does.
+fn shell_word(s: &str) -> String {
+    if !s.is_empty()
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+    {
+        s.to_string()
+    } else {
+        format!("'{}'", s.replace('\'', r"'\''"))
+    }
+}
+
 /// For each failed job: its failing step and how to see its log.
 fn explain(run: &Run, failures: &[Failure]) -> String {
     let mut out = String::new();
@@ -271,7 +286,10 @@ fn explain(run: &Run, failures: &[Failure]) -> String {
         };
         out.push_str(&format!(
             "\n{} failed{at}\n  kiln logs {}#{} --job {}\n",
-            f.job, run.project, run.number, f.job
+            f.job,
+            run.project,
+            run.number,
+            shell_word(&f.job)
         ));
     }
     out
@@ -283,11 +301,19 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn job_names_are_quoted_for_the_shell() {
+        assert_eq!(shell_word("test"), "test");
+        assert_eq!(shell_word("test (linux, 1.22)"), "'test (linux, 1.22)'");
+        assert_eq!(shell_word("t (it's)"), r"'t (it'\''s)'");
+    }
+
     fn run() -> Run {
         let t = |s: i64| OffsetDateTime::from_unix_timestamp(1_800_000_000 + s).unwrap();
         let job = |name: &str, status, result, start: Option<i64>, end: Option<i64>| Job {
             id: "j".into(),
             name: name.into(),
+            matrix_of: None,
             needs: vec![],
             status,
             result,

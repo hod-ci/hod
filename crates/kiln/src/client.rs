@@ -367,15 +367,21 @@ pub(crate) fn logs(args: LogsArgs, server: &ServerArgs) -> Result<ExitCode> {
     let mut follow = Follow::default();
     loop {
         let run: Run = api.send(api.get(&run_path))?;
+        // --job names a job, or a matrix by its key: all its instances.
+        let picked = |job: &Job| {
+            args.job
+                .as_ref()
+                .is_none_or(|j| j == &job.name || job.matrix_of.as_ref() == Some(j))
+        };
         if let Some(j) = &args.job
-            && !run.jobs.iter().any(|x| &x.name == j)
+            && !run.jobs.iter().any(picked)
         {
             return Err(format!("run {project}#{number} has no job {j:?}").into());
         }
         let width = run.jobs.iter().map(|j| j.name.len()).max().unwrap_or(0);
         let mut all_complete = true;
         for job in &run.jobs {
-            if args.job.as_ref().is_some_and(|j| j != &job.name) {
+            if !picked(job) {
                 continue;
             }
             if matches!(
@@ -418,7 +424,8 @@ pub(crate) fn logs(args: LogsArgs, server: &ServerArgs) -> Result<ExitCode> {
                         api: api.clone(),
                         path: format!(
                             "{run_path}/jobs/{}/log/stream?attempt={}",
-                            job.name, job.attempt
+                            kiln_api::path_segment(&job.name),
+                            job.attempt
                         ),
                         job: job.name.clone(),
                         width,
@@ -431,7 +438,8 @@ pub(crate) fn logs(args: LogsArgs, server: &ServerArgs) -> Result<ExitCode> {
             }
             let resp = api.request(api.get(&format!(
                 "{run_path}/jobs/{}/log?attempt={}",
-                job.name, job.attempt
+                kiln_api::path_segment(&job.name),
+                job.attempt
             )))?;
             let body = resp.bytes()?;
             let mut text = String::from_utf8_lossy(&body).into_owned();
@@ -1090,6 +1098,7 @@ mod tests {
                    reason: &str| Job {
             id: String::new(),
             name: name.into(),
+            matrix_of: None,
             needs: vec![],
             status,
             result: end.map(|e| e.0),

@@ -139,9 +139,14 @@ pub struct Run {
 pub struct Job {
     /// Job ID (a UUID).
     pub id: String,
-    /// Job name, unique within the run.
+    /// Job name, unique within the run. A matrix instance's adds its
+    /// values to the job key: `test (linux, 1.22)`. In URL paths, job names
+    /// are percent-encoded.
     pub name: String,
-    /// Jobs it needs.
+    /// For a matrix instance, its job key (`test`); absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matrix_of: Option<String>,
+    /// Jobs it needs, each matrix as its instances.
     pub needs: Vec<String>,
     /// Where it is in its life (docs/design/server-state.md, section 3).
     pub status: JobStatus,

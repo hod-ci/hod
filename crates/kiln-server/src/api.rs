@@ -1366,6 +1366,7 @@ fn job_to_api(j: kiln_store::Job) -> Job {
     Job {
         id: j.id.to_string(),
         name: j.name,
+        matrix_of: Some(j.matrix_of).filter(|m| !m.is_empty()),
         needs: j.needs,
         status: j.status,
         result: j.result,
