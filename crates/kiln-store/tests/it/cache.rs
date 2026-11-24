@@ -258,6 +258,7 @@ async fn the_cache_context_comes_from_the_run_and_project() {
         .create_run(kiln_store::NewRun {
             project_id: project,
             forge: None,
+            group: None,
             trigger: "pull_request".into(),
             sha: "a".repeat(40),
             git_ref: "refs/pull/7/head".into(),

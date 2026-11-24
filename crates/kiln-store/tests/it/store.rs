@@ -82,6 +82,7 @@ fn new_run(project: uuid::Uuid, jobs: &[&str]) -> kiln_store::NewRun {
     kiln_store::NewRun {
         project_id: project,
         forge: None,
+        group: None,
         trigger: "manual".into(),
         sha: "a".repeat(40),
         git_ref: "refs/heads/main".into(),
@@ -294,7 +295,12 @@ async fn job_and_run_transitions_stamp_times() {
     )
     .await
     .unwrap();
-    tx.mark_cancelled(run).await.unwrap();
+    tx.mark_cancelled(
+        run,
+        &kiln_store::Ending::new(kiln_api::ReasonCode::Cancelled, "the run was cancelled"),
+    )
+    .await
+    .unwrap();
     tx.set_run_status(run, RunStatus::Ended, Some(RunResult::Cancelled), false)
         .await
         .unwrap();

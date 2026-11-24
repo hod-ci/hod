@@ -86,8 +86,12 @@ pub async fn cancel_run(store: &Store, org: OrgId, run: Uuid) -> Result<(), Erro
     if locked.status == RunStatus::Ended {
         return Ok(());
     }
-    tx.mark_cancelled(run).await?;
-    locked.cancelled = true;
+    let why = Ending::new(ReasonCode::Cancelled, "the run was cancelled");
+    tx.mark_cancelled(run, &why).await?;
+    if !locked.cancelled {
+        locked.cancelled = true;
+        locked.cancel = why;
+    }
     advance(&mut tx, run, &locked).await?;
     tx.commit().await?;
     Ok(())
@@ -133,10 +137,13 @@ pub async fn rerun(store: &Store, org: OrgId, run: Uuid, which: Rerun) -> Result
     for j in jobs.iter().filter(|j| picked.contains(&j.id)) {
         tx.reset_job(j.id, attempt).await?;
     }
-    // The new attempt isn't cancelled and hasn't started.
+    // The new attempt isn't cancelled and hasn't started, and joins its
+    // concurrency group again: the last started wins.
     locked.cancelled = false;
+    locked.cancel = Ending::new(ReasonCode::Cancelled, "the run was cancelled");
     locked.started = false;
     locked.attempt = attempt;
+    locked.group_admitted = false;
     advance(&mut tx, run, &locked).await?;
     tx.commit().await?;
     Ok(attempt)
@@ -191,8 +198,9 @@ pub async fn advance(tx: &mut RunTx, run: Uuid, locked: &LockedRun) -> Result<()
     for (id, to) in &changes {
         match to {
             To::Queued => tx.queue_job(*id).await?,
-            To::Waiting => tx.wait_job(*id).await?,
-            To::Canceling => tx.set_canceling(*id).await?,
+            To::Waiting => tx.wait_job(*id, false).await?,
+            To::Join => tx.wait_job(*id, true).await?,
+            To::Canceling(why) => tx.set_canceling(*id, why).await?,
             To::Ended(end) => tx.end_job(*id, end).await?,
         }
     }
@@ -200,9 +208,18 @@ pub async fn advance(tx: &mut RunTx, run: Uuid, locked: &LockedRun) -> Result<()
     if changes.iter().any(|(_, to)| matches!(to, To::Queued)) {
         tx.notify_queued().await?;
     }
-    let (status, result, started) = derive_status(&jobs, locked.cancelled, locked.started);
-    if !changes.is_empty() || status != locked.status || result != locked.result {
+    let (mut status, result, started) = derive_status(&jobs, locked.cancelled, locked.started);
+    if locked.waiting() && status == RunStatus::Queued {
+        status = RunStatus::Waiting;
+    }
+    let changed = !changes.is_empty() || status != locked.status || result != locked.result;
+    if changed {
         tx.set_run_status(run, status, result, started).await?;
+    }
+    // A member joined a group, or one that may hold one moved on:
+    // admission looks again (crate::groups).
+    if changed && (locked.group.is_some() || jobs.iter().any(|j| j.group.is_some())) {
+        tx.notify_groups().await?;
     }
     crate::forges::update_statuses(tx, run, locked, &jobs).await?;
     Ok(())
@@ -362,7 +379,11 @@ enum To {
     Queued,
     /// Held back by its matrix's `max_parallel`.
     Waiting,
-    Canceling,
+    /// Ready, but waits for its concurrency group to admit it: it joins
+    /// the group.
+    Join,
+    /// With a runner, which is told to stop it; it ends as the ending says.
+    Canceling(Ending),
     Ended(Ending),
 }
 
@@ -374,7 +395,11 @@ type Change = (Uuid, To);
 /// states the ones before it chose.
 fn plan_changes(locked: &LockedRun, jobs: &[Job]) -> Vec<Change> {
     if locked.cancelled {
-        return cancel_unstarted(jobs);
+        return cancel_unstarted(jobs, &locked.cancel);
+    }
+    // A run waiting for its concurrency group decides nothing yet.
+    if locked.waiting() {
+        return Vec::new();
     }
     let mut sim = jobs.to_vec();
     let mut all = decide_pending(&locked.pipeline_ir, &locked.event, &sim);
@@ -383,7 +408,9 @@ fn plan_changes(locked: &LockedRun, jobs: &[Job]) -> Vec<Change> {
     apply(&mut sim, &fail_fast);
     all.extend(fail_fast);
     let limits = limit_parallel(&sim);
+    apply(&mut sim, &limits);
     all.extend(limits);
+    all.extend(hold_for_groups(&sim, locked.group.as_deref()));
     // Keep each job's last change, and drop those that change nothing.
     let mut last: HashMap<Uuid, To> = HashMap::new();
     let mut order = Vec::new();
@@ -397,12 +424,14 @@ fn plan_changes(locked: &LockedRun, jobs: &[Job]) -> Vec<Change> {
         .filter_map(|id| {
             let to = last.remove(&id)?;
             let now = jobs.iter().find(|j| j.id == id)?.status;
-            let same = matches!(
-                (&to, now),
+            let joined = jobs.iter().any(|j| j.id == id && j.group_joined);
+            let same = match (&to, now) {
+                (To::Join, JobStatus::Waiting) => joined,
                 (To::Queued, JobStatus::Queued)
-                    | (To::Waiting, JobStatus::Waiting)
-                    | (To::Canceling, JobStatus::Canceling)
-            );
+                | (To::Waiting, JobStatus::Waiting)
+                | (To::Canceling(_), JobStatus::Canceling) => true,
+                _ => false,
+            };
             (!same).then_some((id, to))
         })
         .collect()
@@ -415,7 +444,11 @@ fn apply(jobs: &mut [Job], changes: &[Change]) {
             match to {
                 To::Queued => j.status = JobStatus::Queued,
                 To::Waiting => j.status = JobStatus::Waiting,
-                To::Canceling => j.status = JobStatus::Canceling,
+                To::Join => {
+                    j.status = JobStatus::Waiting;
+                    j.group_joined = true;
+                }
+                To::Canceling(_) => j.status = JobStatus::Canceling,
                 To::Ended(end) => {
                     j.status = JobStatus::Ended;
                     j.result = Some(end.result);
@@ -453,13 +486,18 @@ fn fail_fast_changes(jobs: &[Job], attempt: i32) -> Vec<Change> {
         }) else {
             continue;
         };
-        let why = format!("fail_fast: {} failed", failed.name);
+        let why = Ending::new(
+            ReasonCode::Cancelled,
+            format!("fail_fast: {} failed", failed.name),
+        );
         for j in instances {
             match j.status {
                 JobStatus::Pending | JobStatus::Waiting | JobStatus::Queued => {
-                    changes.push((j.id, To::Ended(Ending::new(ReasonCode::Cancelled, &why))));
+                    changes.push((j.id, To::Ended(why.clone())));
                 }
-                JobStatus::Assigned | JobStatus::Running => changes.push((j.id, To::Canceling)),
+                JobStatus::Assigned | JobStatus::Running => {
+                    changes.push((j.id, To::Canceling(why.clone())))
+                }
                 _ => {}
             }
         }
@@ -502,16 +540,33 @@ fn limit_parallel(jobs: &[Job]) -> Vec<Change> {
     changes
 }
 
-/// A cancelled run's jobs: those not yet with a runner end `cancelled`,
-/// those with one become `canceling` until the runner stops them.
-fn cancel_unstarted(jobs: &[Job]) -> Vec<Change> {
+/// Holds back jobs that are ready but not admitted by their concurrency
+/// group: they join it and wait. A job whose group is its run's own rides
+/// on the run's admission. Admitted jobs that wait only for their group
+/// are queued (`max_parallel` queues its own, in [`limit_parallel`]).
+fn hold_for_groups(jobs: &[Job], run_group: Option<&str>) -> Vec<Change> {
+    jobs.iter()
+        .filter(|j| j.group.is_some() && j.group.as_deref() != run_group)
+        .filter_map(|j| match j.status {
+            JobStatus::Queued if !j.group_admitted => Some((j.id, To::Join)),
+            JobStatus::Waiting if j.group_admitted && j.max_parallel == 0 => {
+                Some((j.id, To::Queued))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// A cancelled run's jobs: those not yet with a runner end as `why` says
+/// (`cancelled`, or `superseded`), those with one become `canceling` until
+/// the runner stops them.
+fn cancel_unstarted(jobs: &[Job], why: &Ending) -> Vec<Change> {
     jobs.iter()
         .filter_map(|j| match j.status {
-            JobStatus::Pending | JobStatus::Waiting | JobStatus::Queued => Some((
-                j.id,
-                To::Ended(Ending::new(ReasonCode::Cancelled, "the run was cancelled")),
-            )),
-            JobStatus::Assigned | JobStatus::Running => Some((j.id, To::Canceling)),
+            JobStatus::Pending | JobStatus::Waiting | JobStatus::Queued => {
+                Some((j.id, To::Ended(why.clone())))
+            }
+            JobStatus::Assigned | JobStatus::Running => Some((j.id, To::Canceling(why.clone()))),
             _ => None,
         })
         .collect()
@@ -675,6 +730,9 @@ mod tests {
             matrix_index: 0,
             fail_fast: false,
             max_parallel: 0,
+            group: None,
+            group_joined: false,
+            group_admitted: false,
             status: status.parse().unwrap(),
             result,
             reason_code: None,
@@ -715,7 +773,8 @@ mod tests {
                 let to = match to {
                     To::Queued => "queued".to_string(),
                     To::Waiting => "waiting".into(),
-                    To::Canceling => "canceling".into(),
+                    To::Join => "joins".into(),
+                    To::Canceling(e) => format!("canceling: {}", e.reason),
                     To::Ended(e) => format!("{}: {}", e.result, e.reason),
                 };
                 (name, to)
@@ -739,7 +798,7 @@ mod tests {
         assert_eq!(
             by_name(&jobs, &fail_fast_changes(&jobs, 1)),
             [
-                ("t (2)", "canceling".into()),
+                ("t (2)", "canceling: fail_fast: t (1) failed".into()),
                 ("t (3)", "cancelled: fail_fast: t (1) failed".into()),
                 ("t (4)", "cancelled: fail_fast: t (1) failed".into()),
             ]
@@ -898,7 +957,8 @@ mod tests {
             job("r", "running", 1),
             job("e", "ended:success", 1),
         ];
-        let changes = cancel_unstarted(&jobs);
+        let why = Ending::new(ReasonCode::Cancelled, "the run was cancelled");
+        let changes = cancel_unstarted(&jobs, &why);
         let to = |name: &str| {
             let id = jobs.iter().find(|j| j.name == name).unwrap().id;
             changes
@@ -906,11 +966,10 @@ mod tests {
                 .find(|(j, _)| *j == id)
                 .map(|(_, t)| t.clone())
         };
-        let cancelled = To::Ended(Ending::new(ReasonCode::Cancelled, "the run was cancelled"));
-        assert_eq!(to("p"), Some(cancelled.clone()));
-        assert_eq!(to("q"), Some(cancelled));
-        assert_eq!(to("a"), Some(To::Canceling));
-        assert_eq!(to("r"), Some(To::Canceling));
+        assert_eq!(to("p"), Some(To::Ended(why.clone())));
+        assert_eq!(to("q"), Some(To::Ended(why.clone())));
+        assert_eq!(to("a"), Some(To::Canceling(why.clone())));
+        assert_eq!(to("r"), Some(To::Canceling(why)));
         assert_eq!(to("e"), None);
     }
 

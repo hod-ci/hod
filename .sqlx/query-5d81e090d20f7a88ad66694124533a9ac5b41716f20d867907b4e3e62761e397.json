@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE runs SET attempt = attempt + 1, cancelled_at = NULL, started_at = NULL,\n                   finished_at = NULL, cancel_code = DEFAULT, cancel_reason = DEFAULT,\n                   group_joined_at = CASE WHEN concurrency_group IS NULL THEN NULL\n                                          ELSE now() END,\n                   group_admitted_at = NULL, version = version + 1\n               WHERE org_id = $1 AND id = $2\n               RETURNING attempt",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "attempt",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "attempt"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "5d81e090d20f7a88ad66694124533a9ac5b41716f20d867907b4e3e62761e397"
+}

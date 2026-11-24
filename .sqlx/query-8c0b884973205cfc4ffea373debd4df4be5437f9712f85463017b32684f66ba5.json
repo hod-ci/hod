@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE jobs SET status = 'canceling', cancel_code = $3, cancel_reason = $4,\n                   version = version + 1\n               WHERE org_id = $1 AND id = $2 AND status IN ('assigned', 'running')",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "8c0b884973205cfc4ffea373debd4df4be5437f9712f85463017b32684f66ba5"
+}

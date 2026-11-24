@@ -40,6 +40,7 @@ async fn run(store: &Store, org: OrgId) -> Uuid {
             pipeline_ir: vec![],
             jobs: vec![],
             forge: Some(("forgejo".into(), "kiln/app".into())),
+            group: None,
         })
         .await
         .unwrap();

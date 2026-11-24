@@ -53,6 +53,7 @@ async fn setup(store: &Store, jobs: &[(&str, &[&str])]) -> (OrgId, Uuid, Vec<Uui
         .create_run(NewRun {
             project_id: project.id,
             forge: None,
+            group: None,
             trigger: "manual".into(),
             sha: "a".repeat(40),
             git_ref: "refs/heads/main".into(),
@@ -483,7 +484,12 @@ async fn a_canceling_job_that_loses_its_runner_ends_cancelled() {
     let (job, _, lease) = dispatch(&store, org, r, &[]).await.unwrap();
     let mut tx = store.begin(org).await.unwrap();
     tx.lock_run(run).await.unwrap();
-    tx.set_canceling(job).await.unwrap();
+    tx.set_canceling(
+        job,
+        &kiln_store::Ending::new(kiln_api::ReasonCode::Cancelled, "the run was cancelled"),
+    )
+    .await
+    .unwrap();
     tx.commit().await.unwrap();
     // A canceling job's renewals tell the runner to stop it.
     let renewed = store

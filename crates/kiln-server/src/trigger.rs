@@ -192,6 +192,8 @@ pub async fn start(app: &App, org: OrgId, src: Source) -> Result<Started, Error>
         .await
         .map_err(|e| Error::Internal(e.to_string()))?;
     let forge = on_forge.map(|(f, repo)| (f.kind().to_string(), repo.to_string()));
+    let mut jobs = new_jobs(&pipeline_ir);
+    let group = with_groups(&pipeline_ir, &event, &project.name, &mut jobs);
     let run = NewRun {
         project_id: project.id,
         trigger: event.r#type.clone(),
@@ -199,8 +201,9 @@ pub async fn start(app: &App, org: OrgId, src: Source) -> Result<Started, Error>
         git_ref: event.r#ref.clone(),
         event: event.encode_to_vec(),
         pipeline_ir: pipeline_ir.encode_to_vec(),
-        jobs: new_jobs(&pipeline_ir),
+        jobs,
         forge,
+        group,
     };
     match scheduler::plan_run_for(&app.store, org, run, src.delivery).await? {
         Some(id) => Ok(Started::Run(id)),
@@ -313,9 +316,52 @@ pub fn new_jobs(ir: &ir::Pipeline) -> Vec<NewJob> {
                 matrix_index: m.map_or(0, |m| m.index as i32),
                 fail_fast: m.is_some_and(|m| m.fail_fast),
                 max_parallel: m.map_or(0, |m| m.max_parallel as i32),
+                group: None,
+                error: None,
             }
         })
         .collect()
+}
+
+/// Evaluates a run's concurrency groups (pipeline-format.md, section 12):
+/// sets each job's, and returns the run's: its pipeline's, or the built-in
+/// group of a pull request in `project`. A group that doesn't evaluate
+/// fails its job, or every job for the run's group, with `expression`.
+pub fn with_groups(
+    ir: &ir::Pipeline,
+    event: &ir::Event,
+    project: &str,
+    jobs: &mut [NewJob],
+) -> Option<(String, String)> {
+    let pipeline = kiln_pipeline::Pipeline::from_ir(ir.clone());
+    let fail_all = |jobs: &mut [NewJob], why: String| {
+        for j in jobs {
+            j.error = Some(why.clone());
+        }
+    };
+    let vars = match pipeline.eval_vars(event) {
+        Ok(v) => v,
+        Err(e) => {
+            fail_all(jobs, format!("vars: {e}"));
+            return None;
+        }
+    };
+    for job in jobs.iter_mut() {
+        let Some(def) = ir.jobs.iter().find(|d| d.name == job.name) else {
+            continue;
+        };
+        match pipeline.job_group(def, event, &vars) {
+            Ok(g) => job.group = g.map(|g| (g.name, g.policy.as_str().to_string())),
+            Err(e) => job.error = Some(format!("concurrency: group: {e}")),
+        }
+    }
+    match pipeline.run_group(event, &vars, project) {
+        Ok(g) => g.map(|g| (g.name, g.policy.as_str().to_string())),
+        Err(e) => {
+            fail_all(jobs, format!("concurrency: group: {e}"));
+            None
+        }
+    }
 }
 
 /// The runner capabilities a job needs: `dind` for `docker: true`.

@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT org_id AS \"org_id!\", concurrency_group AS \"group!\" FROM (\n                   SELECT org_id, concurrency_group FROM runs\n                   WHERE status = 'waiting' AND cancelled_at IS NULL\n                   UNION\n                   SELECT org_id, concurrency_group FROM jobs\n                   WHERE status = 'waiting' AND group_joined_at IS NOT NULL\n                     AND group_admitted_at IS NULL\n               ) g LIMIT $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "org_id!",
+        "type_info": "Uuid",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "group!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "7b5d67b818cf65cbbb0bff7ce209c1a6c5dca4fd8867950da9b2443edfc9b97a"
+}

@@ -65,6 +65,7 @@ async fn plan_src(store: &Store, org: OrgId, branch: &str, src: &'static str) ->
     let run = NewRun {
         project_id: project.id,
         forge: None,
+        group: None,
         trigger: "manual".into(),
         sha: event.sha.clone(),
         git_ref: event.r#ref.clone(),
@@ -629,4 +630,216 @@ async fn fail_fast_cancels_the_other_instances_of_this_attempt() {
     let (_, jobs) = state(&store, org, run).await;
     assert_eq!(jobs["test (c)"], "queued");
     assert_eq!(jobs["test (d)"], "success");
+}
+
+// ---- Concurrency groups ----------------------------------------------
+
+/// Plans a run of `src` for `event` in the project of repository `repo`,
+/// with its concurrency groups, as a trigger does.
+async fn plan_in(
+    store: &Store,
+    org: OrgId,
+    repo: &str,
+    src: &'static str,
+    event: ir::Event,
+) -> Uuid {
+    let p = tokio::task::spawn_blocking(move || {
+        let mut checker = kiln_cel::Checker::new(kiln_proto::DESCRIPTOR_SET).unwrap();
+        kiln_pipeline::compile("p.yaml", src, &mut checker).unwrap_or_else(|d| panic!("{d}"))
+    })
+    .await
+    .unwrap();
+    let project = store
+        .ensure_project(org, &format!("https://x.test/{repo}"), repo, "main")
+        .await
+        .unwrap();
+    let mut jobs = kiln_server::trigger::new_jobs(&p.ir);
+    let group = kiln_server::trigger::with_groups(&p.ir, &event, &project.name, &mut jobs);
+    let run = NewRun {
+        project_id: project.id,
+        forge: None,
+        group,
+        trigger: event.r#type.clone(),
+        sha: event.sha.clone(),
+        git_ref: event.r#ref.clone(),
+        event: event.encode_to_vec(),
+        pipeline_ir: p.ir.encode_to_vec(),
+        jobs,
+    };
+    scheduler::plan_run(store, org, run).await.unwrap()
+}
+
+fn pull_request(number: i64, sha: char) -> ir::Event {
+    ir::Event {
+        r#type: "pull_request".into(),
+        r#ref: format!("refs/pull/{number}/head"),
+        branch: "feature".into(),
+        sha: sha.to_string().repeat(40),
+        pull_request: buffa::MessageField::some(ir::PullRequest {
+            number,
+            base_branch: "main".into(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+fn push(branch: &str) -> ir::Event {
+    ir::Event {
+        r#type: "push".into(),
+        r#ref: format!("refs/heads/{branch}"),
+        branch: branch.into(),
+        sha: "a".repeat(40),
+        ..Default::default()
+    }
+}
+
+async fn reason(store: &Store, org: OrgId, run: Uuid, job: &str) -> (Option<String>, String) {
+    let (_, jobs) = store.get_run(org, run).await.unwrap().unwrap();
+    let j = jobs.into_iter().find(|j| j.name == job).unwrap();
+    (j.reason_code.map(|c| c.as_str().to_string()), j.reason)
+}
+
+const TWO_JOBS: &str = "version: 0\non: [push, pull_request]\njobs:\n  a:\n    steps: [{run: x}]\n  b:\n    steps: [{run: x}]\n";
+
+#[tokio::test]
+async fn a_new_pull_request_run_supersedes_the_older_ones() {
+    let Some(store) = kiln_store::testing::database().await else {
+        return;
+    };
+    let org = store.ensure_org("acme").await.unwrap();
+    let r = runner(&store, org).await;
+    let first = plan_in(&store, org, "web", TWO_JOBS, pull_request(7, 'a')).await;
+    let (status, jobs) = state(&store, org, first).await;
+    assert_eq!(status, "waiting");
+    assert_eq!(jobs, expect(&[("a", "pending"), ("b", "pending")]));
+    kiln_server::groups::admit_waiting(&store).await.unwrap();
+    let (status, jobs) = state(&store, org, first).await;
+    assert_eq!(status, "queued");
+    assert_eq!(jobs, expect(&[("a", "queued"), ("b", "queued")]));
+    let lease = start(&store, org, first, r, "a").await;
+
+    // Another pull request's run isn't in the group.
+    let other = plan_in(&store, org, "web", TWO_JOBS, pull_request(8, 'c')).await;
+    let second = plan_in(&store, org, "web", TWO_JOBS, pull_request(7, 'b')).await;
+    kiln_server::groups::admit_waiting(&store).await.unwrap();
+    assert_eq!(state(&store, org, other).await.0, "queued");
+    let (status, jobs) = state(&store, org, first).await;
+    assert_eq!(status, "canceling");
+    assert_eq!(jobs, expect(&[("a", "canceling"), ("b", "cancelled")]));
+    assert_eq!(
+        reason(&store, org, first, "b").await,
+        (Some("superseded".into()), "superseded by run #3".into())
+    );
+    // The newer run waits until the older one has stopped.
+    assert_eq!(state(&store, org, second).await.0, "waiting");
+
+    // The runner stops a: it ends superseded, not with the runner's words.
+    let a = job_id(&store, org, first, "a").await;
+    let end = Ending::new(ReasonCode::Cancelled, "the job was cancelled");
+    scheduler::complete_job(&store, org, first, a, r, lease, &end, &[])
+        .await
+        .unwrap();
+    assert_eq!(
+        reason(&store, org, first, "a").await,
+        (Some("superseded".into()), "superseded by run #3".into())
+    );
+    assert_eq!(state(&store, org, first).await.0, "cancelled");
+    kiln_server::groups::admit_waiting(&store).await.unwrap();
+    let (status, jobs) = state(&store, org, second).await;
+    assert_eq!(status, "queued");
+    assert_eq!(jobs, expect(&[("a", "queued"), ("b", "queued")]));
+}
+
+const DEPLOY_GROUP: &str =
+    "version: 0\non: [push]\nconcurrency: {group: prod}\njobs:\n  a:\n    steps: [{run: x}]\n";
+
+#[tokio::test]
+async fn a_group_is_shared_across_projects_and_queues_its_runs() {
+    let Some(store) = kiln_store::testing::database().await else {
+        return;
+    };
+    let org = store.ensure_org("acme").await.unwrap();
+    let r = runner(&store, org).await;
+    let web = plan_in(&store, org, "web", DEPLOY_GROUP, push("main")).await;
+    let api = plan_in(&store, org, "api", DEPLOY_GROUP, push("main")).await;
+    kiln_server::groups::admit_waiting(&store).await.unwrap();
+    assert_eq!(state(&store, org, web).await.0, "queued");
+    assert_eq!(state(&store, org, api).await.0, "waiting");
+    finish(&store, org, web, r, "a", None).await;
+    assert_eq!(state(&store, org, web).await.0, "success");
+    kiln_server::groups::admit_waiting(&store).await.unwrap();
+    assert_eq!(state(&store, org, api).await.1["a"], "queued");
+}
+
+const CANCEL_OTHER: &str = "version: 0\non: [push]\nconcurrency: {group: 'ci-${{ event.branch }}', policy: cancel_other}\njobs:\n  a:\n    steps: [{run: x}]\n";
+
+#[tokio::test]
+async fn rerunning_an_older_run_supersedes_the_newer_one() {
+    let Some(store) = kiln_store::testing::database().await else {
+        return;
+    };
+    let org = store.ensure_org("acme").await.unwrap();
+    let r = runner(&store, org).await;
+    let first = plan_in(&store, org, "web", CANCEL_OTHER, push("main")).await;
+    kiln_server::groups::admit_waiting(&store).await.unwrap();
+    finish(&store, org, first, r, "a", Some(ReasonCode::Script)).await;
+    let second = plan_in(&store, org, "web", CANCEL_OTHER, push("main")).await;
+    kiln_server::groups::admit_waiting(&store).await.unwrap();
+    assert_eq!(state(&store, org, second).await.1["a"], "queued");
+
+    // The last started wins, as on GitHub.
+    scheduler::rerun(&store, org, first, Rerun::Failed)
+        .await
+        .unwrap();
+    assert_eq!(state(&store, org, first).await.0, "waiting");
+    kiln_server::groups::admit_waiting(&store).await.unwrap();
+    assert_eq!(state(&store, org, second).await.0, "cancelled");
+    assert_eq!(
+        reason(&store, org, second, "a").await,
+        (Some("superseded".into()), "superseded by run #1".into())
+    );
+    kiln_server::groups::admit_waiting(&store).await.unwrap();
+    assert_eq!(state(&store, org, first).await.1["a"], "queued");
+}
+
+const JOB_GROUP: &str = "version: 0\non: [push]\njobs:\n  build:\n    steps: [{run: x}]\n  deploy:\n    needs: [build]\n    concurrency: {group: 'deploy-${{ event.branch }}'}\n    steps: [{run: x}]\n";
+
+#[tokio::test]
+async fn a_job_group_runs_one_job_at_a_time_across_runs() {
+    let Some(store) = kiln_store::testing::database().await else {
+        return;
+    };
+    let org = store.ensure_org("acme").await.unwrap();
+    let r = runner(&store, org).await;
+    let first = plan_in(&store, org, "web", JOB_GROUP, push("main")).await;
+    let second = plan_in(&store, org, "web", JOB_GROUP, push("main")).await;
+    // Runs without a group of their own don't wait.
+    assert_eq!(state(&store, org, first).await.1["build"], "queued");
+    finish(&store, org, first, r, "build", None).await;
+    finish(&store, org, second, r, "build", None).await;
+    // Ready, so both joined the group; admission takes the first.
+    assert_eq!(state(&store, org, first).await.1["deploy"], "waiting");
+    kiln_server::groups::admit_waiting(&store).await.unwrap();
+    assert_eq!(state(&store, org, first).await.1["deploy"], "queued");
+    assert_eq!(state(&store, org, second).await.1["deploy"], "waiting");
+    kiln_server::groups::admit_waiting(&store).await.unwrap();
+    assert_eq!(state(&store, org, second).await.1["deploy"], "waiting");
+    finish(&store, org, first, r, "deploy", None).await;
+    kiln_server::groups::admit_waiting(&store).await.unwrap();
+    assert_eq!(state(&store, org, second).await.1["deploy"], "queued");
+}
+
+#[tokio::test]
+async fn a_group_that_doesnt_evaluate_fails_the_run() {
+    let Some(store) = kiln_store::testing::database().await else {
+        return;
+    };
+    let org = store.ensure_org("acme").await.unwrap();
+    let src = "version: 0\non: [push]\nconcurrency: {group: '${{ event.tag }}'}\njobs:\n  a:\n    steps: [{run: x}]\n";
+    let run = plan_in(&store, org, "web", src, push("main")).await;
+    assert_eq!(state(&store, org, run).await.0, "failure");
+    let (code, why) = reason(&store, org, run, "a").await;
+    assert_eq!(code.as_deref(), Some("expression"));
+    assert!(why.starts_with("concurrency: group:"), "{why}");
 }

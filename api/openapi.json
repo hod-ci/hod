@@ -1881,7 +1881,8 @@
           "no_runner",
           "condition",
           "dependency",
-          "cancelled"
+          "cancelled",
+          "superseded"
         ]
       },
       "RerunJobs": {
@@ -2040,6 +2041,7 @@
         "description": "Where a run is (docs/design/server-state.md, section 3).",
         "enum": [
           "queued",
+          "waiting",
           "running",
           "canceling",
           "ended"

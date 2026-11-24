@@ -314,17 +314,26 @@ pub fn run_context(trigger: &str) -> String {
 }
 
 /// What a run's own commit status says, from its jobs, in run attempt
-/// `attempt`.
+/// `attempt`. `waiting` is the concurrency group the run waits for, if it
+/// does.
 pub fn run_status(
     jobs: &[Job],
     cancelled: bool,
     started: bool,
     attempt: i32,
+    waiting: Option<&str>,
 ) -> (StatusState, String) {
-    let (status, result, _) = crate::scheduler::derive_status(jobs, cancelled, started);
+    let (mut status, result, _) = crate::scheduler::derive_status(jobs, cancelled, started);
+    if waiting.is_some() && status == RunStatus::Queued {
+        status = RunStatus::Waiting;
+    }
     let ended = jobs.iter().filter(|j| j.status == JobStatus::Ended).count();
     let description = match (status, result) {
         (RunStatus::Queued, _) => "queued".to_string(),
+        (RunStatus::Waiting, _) => format!(
+            "waiting for concurrency group {}",
+            waiting.unwrap_or_default()
+        ),
         (RunStatus::Canceling, _) => "cancelling".into(),
         (RunStatus::Running, _) => format!("{ended} of {} jobs ended", jobs.len()),
         (RunStatus::Ended, Some(RunResult::Success)) => {
@@ -398,7 +407,13 @@ pub async fn update_statuses(
     let Some((forge, repo)) = &locked.forge else {
         return Ok(());
     };
-    let (state, description) = run_status(jobs, locked.cancelled, locked.started, locked.attempt);
+    let (state, description) = run_status(
+        jobs,
+        locked.cancelled,
+        locked.started,
+        locked.attempt,
+        locked.group.as_deref().filter(|_| locked.waiting()),
+    );
     let run_status = NewStatus {
         context: run_context(&locked.trigger),
         forge: forge.clone(),
@@ -711,6 +726,9 @@ mod tests {
             matrix_index: 0,
             fail_fast: false,
             max_parallel: 0,
+            group: None,
+            group_joined: false,
+            group_admitted: false,
             status,
             result,
             reason_code: None,
@@ -731,37 +749,37 @@ mod tests {
         a.finished_at = Some(t(1));
         let b = job("b", JobStatus::Running, None, &[]);
         assert_eq!(
-            run_status(&[a.clone(), b.clone()], false, true, 1),
+            run_status(&[a.clone(), b.clone()], false, true, 1, None),
             (StatusState::Pending, "1 of 2 jobs ended".into())
         );
         let mut b = job("b", JobStatus::Ended, Some(JobResult::Skipped), &[]);
         b.finished_at = Some(t(4));
         assert_eq!(
-            run_status(&[a.clone(), b.clone()], false, true, 1),
+            run_status(&[a.clone(), b.clone()], false, true, 1, None),
             (StatusState::Success, "succeeded in 4m0s".into())
         );
         let c = job("t (x)", JobStatus::Ended, Some(JobResult::Error), &[]);
         let d = job("lint", JobStatus::Ended, Some(JobResult::Failure), &[]);
         assert_eq!(
-            run_status(&[a.clone(), c, d], false, true, 1),
+            run_status(&[a.clone(), c, d], false, true, 1, None),
             (StatusState::Failure, "failed: t (x), lint".into())
         );
         let q = job("q", JobStatus::Queued, None, &[]);
-        assert_eq!(run_status(&[q], false, false, 1).1, "queued");
+        assert_eq!(run_status(&[q], false, false, 1, None).1, "queued");
         // After a rerun, only this attempt's jobs time it.
         let mut r = job("r", JobStatus::Ended, Some(JobResult::Success), &[]);
         r.run_attempt = 2;
         r.started_at = Some(t(60));
         r.finished_at = Some(t(62));
         assert_eq!(
-            run_status(&[a.clone(), r], false, true, 2).1,
+            run_status(&[a.clone(), r], false, true, 2, None).1,
             "succeeded in 2m0s"
         );
         // A rerun fail_fast instance that succeeded leaves its siblings
         // cancelled.
         let x = job("t (b)", JobStatus::Ended, Some(JobResult::Cancelled), &[]);
         assert_eq!(
-            run_status(&[a, x], false, true, 1),
+            run_status(&[a, x], false, true, 1, None),
             (StatusState::Failure, "cancelled: t (b)".into())
         );
     }

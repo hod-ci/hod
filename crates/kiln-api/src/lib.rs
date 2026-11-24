@@ -541,6 +541,9 @@ status_enum! {
     RunStatus {
         /// No job has started.
         Queued = "queued",
+        /// In a concurrency group that hasn't admitted it yet: its jobs
+        /// wait.
+        Waiting = "waiting",
         /// A job has been assigned.
         Running = "running",
         /// Cancelled; its jobs' runners are stopping them.
@@ -567,8 +570,8 @@ status_enum! {
     JobStatus {
         /// Waiting for the jobs it needs.
         Pending = "pending",
-        /// Waiting for something other than its needs, such as an approval
-        /// or a concurrency group. Reserved.
+        /// Waiting for something other than its needs: its matrix's
+        /// `max_parallel`, or its concurrency group (later, approvals).
         Waiting = "waiting",
         /// Ready to run, waiting for a runner.
         Queued = "queued",
@@ -656,6 +659,9 @@ status_enum! {
         Dependency = "dependency",
         /// The run was cancelled.
         Cancelled = "cancelled",
+        /// A newer member of its concurrency group (or its run's) cancelled
+        /// it.
+        Superseded = "superseded",
     }
 }
 
@@ -667,7 +673,7 @@ impl ReasonCode {
             Script | MissingOutput | OutputConflict | Expression => JobResult::Failure,
             Setup | Checkout | RunnerError | RunnerLost | NoRunner => JobResult::Error,
             Condition | Dependency => JobResult::Skipped,
-            Cancelled => JobResult::Cancelled,
+            Cancelled | Superseded => JobResult::Cancelled,
         }
     }
 }

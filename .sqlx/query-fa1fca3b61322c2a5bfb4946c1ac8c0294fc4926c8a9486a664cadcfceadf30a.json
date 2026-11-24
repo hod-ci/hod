@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE jobs SET group_admitted_at = now(), version = version + 1\n               WHERE org_id = $1 AND id = $2 AND group_admitted_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "fa1fca3b61322c2a5bfb4946c1ac8c0294fc4926c8a9486a664cadcfceadf30a"
+}

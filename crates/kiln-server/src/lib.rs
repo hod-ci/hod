@@ -24,6 +24,7 @@ pub mod forges;
 pub mod git;
 pub mod gitproxy;
 mod gitpush;
+pub mod groups;
 mod log_stream;
 pub mod logs;
 pub mod runners;
@@ -64,6 +65,8 @@ pub struct App {
     pub wake: runners::Wake,
     /// The webhook and status loops, waiting for work.
     pub forge_wake: forges::ForgeWake,
+    /// Concurrency group admission, waiting for members to join or leave.
+    pub groups_wake: tokio::sync::Notify,
     /// The forges that send webhooks and get commit statuses or check
     /// runs, at most one of each kind.
     pub forges: kiln_forge::Forges,
@@ -129,6 +132,7 @@ impl App {
             logs: logs::LogHub::default(),
             wake: runners::Wake::default(),
             forge_wake: forges::ForgeWake::default(),
+            groups_wake: tokio::sync::Notify::new(),
             forges,
             forge_settings: forges::ForgeSettings::default(),
             public_url: config.public_url.clone(),
@@ -163,19 +167,26 @@ pub fn router(app: Arc<App>) -> Router {
 }
 
 /// Listens for the database's announcements, for as long as the server
-/// runs, on one connection: queued jobs wake long polls, pending deliveries
-/// and changed statuses wake their loops. When the connection drops,
+/// runs, on one connection: queued jobs wake long polls, pending
+/// deliveries, changed statuses and concurrency groups wake their loops. When the connection drops,
 /// everyone is woken to look again: announcements were lost.
 async fn listen(app: Arc<App>) {
     use kiln_store::forges::{STATUSES_CHANNEL, WEBHOOKS_CHANNEL};
+    use kiln_store::groups::GROUPS_CHANNEL;
     use kiln_store::runners::JOBS_CHANNEL;
     let wake_all = || {
         app.wake.wake(None);
         app.forge_wake.deliveries.notify_one();
         app.forge_wake.statuses.notify_one();
+        app.groups_wake.notify_one();
     };
     loop {
-        let channels = [JOBS_CHANNEL, WEBHOOKS_CHANNEL, STATUSES_CHANNEL];
+        let channels = [
+            JOBS_CHANNEL,
+            WEBHOOKS_CHANNEL,
+            STATUSES_CHANNEL,
+            GROUPS_CHANNEL,
+        ];
         let mut listener = match app.store.listener(&channels).await {
             Ok(l) => l,
             Err(e) => {
@@ -189,6 +200,7 @@ async fn listen(app: Arc<App>) {
                 Ok(n) => match n.channel.as_str() {
                     JOBS_CHANNEL => app.wake.wake(n.payload.parse().ok()),
                     WEBHOOKS_CHANNEL => app.forge_wake.deliveries.notify_one(),
+                    GROUPS_CHANNEL => app.groups_wake.notify_one(),
                     _ => app.forge_wake.statuses.notify_one(),
                 },
                 Err(e) => {
@@ -235,6 +247,7 @@ pub async fn serve(
         tokio::spawn(forges::send_statuses(app.clone())),
         tokio::spawn(cache::collect(app.clone())),
         tokio::spawn(logs::archive(app.clone())),
+        tokio::spawn(groups::admit_loop(app.clone())),
     ];
     let _stop = AbortOnDrop(background);
     let Some(files) = app.tls.clone() else {

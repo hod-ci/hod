@@ -55,6 +55,12 @@ pub struct NewJob {
     /// Its matrix's `max_parallel`: at most this many instances queued or
     /// with a runner at once; 0 for no limit.
     pub max_parallel: i32,
+    /// Its concurrency group and the group's policy (pipeline-format.md,
+    /// section 12), evaluated when the run was planned.
+    pub group: Option<(String, String)>,
+    /// Set if the job can't run, such as a concurrency group that didn't
+    /// evaluate: it is created ended, a `failure` with code `expression`.
+    pub error: Option<String>,
 }
 
 /// A run to create.
@@ -77,6 +83,9 @@ pub struct NewRun {
     /// The forge that gets its commit statuses, if its repository is on the
     /// configured one: the forge kind and `owner/name` there.
     pub forge: Option<(String, String)>,
+    /// Its concurrency group and the group's policy. The run joins the
+    /// group when it is created, and waits until it is admitted.
+    pub group: Option<(String, String)>,
 }
 
 /// A run as stored, without the event and IR.
@@ -136,6 +145,12 @@ pub struct Job {
     /// Its matrix's `max_parallel`: at most this many instances queued or
     /// with a runner at once; 0 for no limit.
     pub max_parallel: i32,
+    /// Its concurrency group, if it has one.
+    pub group: Option<String>,
+    /// It has joined its group: it is ready, and waits to be admitted.
+    pub group_joined: bool,
+    /// Its group admitted it: it holds the group until it ends.
+    pub group_admitted: bool,
     /// Status (server-state.md, section 3).
     pub status: JobStatus,
     /// How it ended, once `ended`.
@@ -183,6 +198,21 @@ pub struct LockedRun {
     pub forge: Option<(String, String)>,
     /// Its current attempt, from 1.
     pub attempt: i32,
+    /// Its concurrency group, if it has one.
+    pub group: Option<String>,
+    /// Its group admitted it (in this run attempt).
+    pub group_admitted: bool,
+    /// How its jobs end once it is cancelled: `cancelled`, or `superseded`
+    /// by a newer member of its group.
+    pub cancel: Ending,
+}
+
+impl LockedRun {
+    /// The run is in a concurrency group that hasn't admitted it yet, so
+    /// its jobs wait.
+    pub fn waiting(&self) -> bool {
+        self.group.is_some() && !self.group_admitted && !self.cancelled
+    }
 }
 
 /// How a job (or one attempt of it) ended.
@@ -450,8 +480,9 @@ impl Store {
 async fn jobs(conn: &mut sqlx::PgConnection, org: OrgId, run: Uuid) -> Result<Vec<Job>> {
     let rows = sqlx::query!(
         r#"SELECT id, name, needs, runs_on, capabilities, matrix_of, matrix_index, fail_fast,
-                  max_parallel, status, result, reason_code, reason, attempt, run_attempt,
-                  queued_at, started_at, finished_at
+                  max_parallel, concurrency_group, group_joined_at IS NOT NULL AS "joined!",
+                  group_admitted_at IS NOT NULL AS "admitted!", status, result, reason_code,
+                  reason, attempt, run_attempt, queued_at, started_at, finished_at
            FROM jobs WHERE org_id = $1 AND run_id = $2
            ORDER BY CASE matrix_of WHEN '' THEN name ELSE matrix_of END, matrix_index, name"#,
         org.0,
@@ -471,6 +502,9 @@ async fn jobs(conn: &mut sqlx::PgConnection, org: OrgId, run: Uuid) -> Result<Ve
                 matrix_index: r.matrix_index,
                 fail_fast: r.fail_fast,
                 max_parallel: r.max_parallel,
+                group: r.concurrency_group,
+                group_joined: r.joined,
+                group_admitted: r.admitted,
                 status: parse(&r.status)?,
                 result: parse_opt(r.result.as_deref())?,
                 reason_code: parse_opt(r.reason_code.as_deref())?,
@@ -508,8 +542,10 @@ impl RunTx {
         let id = Uuid::now_v7();
         sqlx::query!(
             r#"INSERT INTO runs (org_id, id, project_id, number, status, trigger, sha, ref,
-                                 event, pipeline_ir, forge, forge_repo)
-               VALUES ($1, $2, $3, $4, 'queued', $5, $6, $7, $8, $9, $10, $11)"#,
+                                 event, pipeline_ir, forge, forge_repo, concurrency_group,
+                                 concurrency_policy, group_joined_at)
+               VALUES ($1, $2, $3, $4, 'queued', $5, $6, $7, $8, $9, $10, $11, $12, $13,
+                       CASE WHEN $12::text IS NULL THEN NULL ELSE now() END)"#,
             org,
             id,
             run.project_id,
@@ -520,15 +556,25 @@ impl RunTx {
             run.event,
             run.pipeline_ir,
             run.forge.as_ref().map(|f| f.0.as_str()),
-            run.forge.as_ref().map(|f| f.1.as_str())
+            run.forge.as_ref().map(|f| f.1.as_str()),
+            run.group.as_ref().map(|g| g.0.as_str()),
+            run.group.as_ref().map(|g| g.1.as_str())
         )
         .execute(&mut *self.tx)
         .await?;
         for job in run.jobs {
+            // A job in a concurrency group isn't requeued once started: its
+            // runner may still be at it (ARCHITECTURE.md, runners).
+            let error = job.error.map(|e| Ending::new(ReasonCode::Expression, e));
             sqlx::query!(
                 r#"INSERT INTO jobs (org_id, id, run_id, name, needs, runs_on, capabilities,
-                                     matrix_of, matrix_index, fail_fast, max_parallel, status)
-                   VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'pending')"#,
+                                     matrix_of, matrix_index, fail_fast, max_parallel,
+                                     concurrency_group, concurrency_policy, retry_running,
+                                     status, result, reason_code, reason, finished_at)
+                   VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $12::text IS NULL,
+                           CASE WHEN $14::text IS NULL THEN 'pending' ELSE 'ended' END,
+                           $14, $15, coalesce($16, ''),
+                           CASE WHEN $14::text IS NULL THEN NULL ELSE now() END)"#,
                 org,
                 Uuid::now_v7(),
                 id,
@@ -539,7 +585,12 @@ impl RunTx {
                 job.matrix_of,
                 job.matrix_index,
                 job.fail_fast,
-                job.max_parallel
+                job.max_parallel,
+                job.group.as_ref().map(|g| g.0.as_str()),
+                job.group.as_ref().map(|g| g.1.as_str()),
+                error.as_ref().map(|e| e.result.as_str()),
+                error.as_ref().and_then(|e| e.code.map(ReasonCode::as_str)),
+                error.as_ref().map(|e| e.reason.as_str())
             )
             .execute(&mut *self.tx)
             .await?;
@@ -553,7 +604,8 @@ impl RunTx {
         let row = sqlx::query!(
             r#"SELECT r.status, r.result, r.event, r.pipeline_ir, r.cancelled_at, r.started_at,
                       p.name AS project, r.number, r.sha, r.trigger, r.forge, r.forge_repo,
-                      r.attempt
+                      r.attempt, r.concurrency_group, r.group_admitted_at, r.cancel_code,
+                      r.cancel_reason
                FROM runs r JOIN projects p ON p.org_id = r.org_id AND p.id = r.project_id
                WHERE r.org_id = $1 AND r.id = $2 FOR UPDATE OF r"#,
             self.org.0,
@@ -575,6 +627,9 @@ impl RunTx {
                 trigger: r.trigger,
                 forge: r.forge.zip(r.forge_repo),
                 attempt: r.attempt,
+                group: r.concurrency_group,
+                group_admitted: r.group_admitted_at.is_some(),
+                cancel: Ending::new(parse(&r.cancel_code)?, r.cancel_reason),
             })
         })
         .transpose()
@@ -599,13 +654,19 @@ impl RunTx {
     }
 
     /// Holds a pending or queued job back as `waiting`: its matrix already
-    /// has `max_parallel` instances queued or with a runner.
-    pub async fn wait_job(&mut self, job: Uuid) -> Result<()> {
+    /// has `max_parallel` instances queued or with a runner, or, with
+    /// `join`, it is ready and joins its concurrency group, to wait until
+    /// the group admits it.
+    pub async fn wait_job(&mut self, job: Uuid, join: bool) -> Result<()> {
         sqlx::query!(
-            r#"UPDATE jobs SET status = 'waiting', queued_at = NULL, version = version + 1
-               WHERE org_id = $1 AND id = $2 AND status IN ('pending', 'queued')"#,
+            r#"UPDATE jobs SET status = 'waiting', queued_at = NULL,
+                   group_joined_at = CASE WHEN $3 THEN coalesce(group_joined_at, now())
+                                          ELSE group_joined_at END,
+                   version = version + 1
+               WHERE org_id = $1 AND id = $2 AND status IN ('pending', 'queued', 'waiting')"#,
             self.org.0,
-            job
+            job,
+            join
         )
         .execute(&mut *self.tx)
         .await?;
@@ -613,13 +674,17 @@ impl RunTx {
     }
 
     /// Marks a job that is with a runner `canceling`, until the runner has
-    /// stopped it.
-    pub async fn set_canceling(&mut self, job: Uuid) -> Result<()> {
+    /// stopped it; it then ends as `why` says (a `cancelled` result), not
+    /// as the runner reports it.
+    pub async fn set_canceling(&mut self, job: Uuid, why: &Ending) -> Result<()> {
         sqlx::query!(
-            r#"UPDATE jobs SET status = 'canceling', version = version + 1
+            r#"UPDATE jobs SET status = 'canceling', cancel_code = $3, cancel_reason = $4,
+                   version = version + 1
                WHERE org_id = $1 AND id = $2 AND status <> 'ended'"#,
             self.org.0,
-            job
+            job,
+            why.code.map(ReasonCode::as_str),
+            why.reason
         )
         .execute(&mut *self.tx)
         .await?;
@@ -677,7 +742,10 @@ impl RunTx {
     pub async fn next_run_attempt(&mut self, run: Uuid) -> Result<i32> {
         Ok(sqlx::query_scalar!(
             r#"UPDATE runs SET attempt = attempt + 1, cancelled_at = NULL, started_at = NULL,
-                   finished_at = NULL, version = version + 1
+                   finished_at = NULL, cancel_code = DEFAULT, cancel_reason = DEFAULT,
+                   group_joined_at = CASE WHEN concurrency_group IS NULL THEN NULL
+                                          ELSE now() END,
+                   group_admitted_at = NULL, version = version + 1
                WHERE org_id = $1 AND id = $2
                RETURNING attempt"#,
             self.org.0,
@@ -702,7 +770,8 @@ impl RunTx {
             r#"UPDATE jobs SET status = 'pending', result = NULL, reason_code = NULL, reason = '',
                    run_attempt = $3, runner_id = NULL, lease_expires_at = NULL,
                    queued_at = NULL, started_at = NULL, finished_at = NULL,
-                   version = version + 1
+                   group_joined_at = NULL, group_admitted_at = NULL, cancel_code = NULL,
+                   cancel_reason = '', version = version + 1
                WHERE org_id = $1 AND id = $2 AND status = 'ended'"#,
             self.org.0,
             job,
@@ -713,13 +782,18 @@ impl RunTx {
         Ok(())
     }
 
-    /// Marks a run that hasn't ended cancelled. Idempotent.
-    pub async fn mark_cancelled(&mut self, run: Uuid) -> Result<()> {
+    /// Marks a run that hasn't ended cancelled: its jobs end as `why` says
+    /// (`cancelled` or `superseded`). Idempotent: the first cancel's reason
+    /// stays.
+    pub async fn mark_cancelled(&mut self, run: Uuid, why: &Ending) -> Result<()> {
         sqlx::query!(
-            r#"UPDATE runs SET cancelled_at = coalesce(cancelled_at, now()), version = version + 1
-               WHERE org_id = $1 AND id = $2 AND status <> 'ended'"#,
+            r#"UPDATE runs SET cancelled_at = now(), cancel_code = $3, cancel_reason = $4,
+                   version = version + 1
+               WHERE org_id = $1 AND id = $2 AND status <> 'ended' AND cancelled_at IS NULL"#,
             self.org.0,
-            run
+            run,
+            why.code.map_or("cancelled", ReasonCode::as_str),
+            why.reason
         )
         .execute(&mut *self.tx)
         .await?;

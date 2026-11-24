@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT r.status, r.result, r.event, r.pipeline_ir, r.cancelled_at, r.started_at,\n                      p.name AS project, r.number, r.sha, r.trigger, r.forge, r.forge_repo,\n                      r.attempt\n               FROM runs r JOIN projects p ON p.org_id = r.org_id AND p.id = r.project_id\n               WHERE r.org_id = $1 AND r.id = $2 FOR UPDATE OF r SKIP LOCKED",
+  "query": "SELECT r.status, r.result, r.event, r.pipeline_ir, r.cancelled_at, r.started_at,\n                      p.name AS project, r.number, r.sha, r.trigger, r.forge, r.forge_repo,\n                      r.attempt, r.concurrency_group, r.group_admitted_at, r.cancel_code,\n                      r.cancel_reason\n               FROM runs r JOIN projects p ON p.org_id = r.org_id AND p.id = r.project_id\n               WHERE r.org_id = $1 AND r.id = $2 FOR UPDATE OF r SKIP LOCKED",
   "describe": {
     "columns": [
       {
@@ -145,6 +145,50 @@
             "name": "attempt"
           }
         }
+      },
+      {
+        "ordinal": 13,
+        "name": "concurrency_group",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "concurrency_group"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "group_admitted_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "group_admitted_at"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "cancel_code",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "cancel_code"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "cancel_reason",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "cancel_reason"
+          }
+        }
       }
     ],
     "parameters": {
@@ -166,8 +210,12 @@
       false,
       true,
       true,
+      false,
+      true,
+      true,
+      false,
       false
     ]
   },
-  "hash": "8b63a3a2a5a9cb9dae505d7a53433a64d3142bee9d298757c478c7ff48ec94ed"
+  "hash": "1a56dca694f54ed883254e2832249a17ea8de5ad56aa8132a51a4619ae0ae8f3"
 }

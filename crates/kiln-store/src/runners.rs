@@ -1170,7 +1170,8 @@ impl RunTx {
         let row = sqlx::query!(
             r#"SELECT r.status, r.result, r.event, r.pipeline_ir, r.cancelled_at, r.started_at,
                       p.name AS project, r.number, r.sha, r.trigger, r.forge, r.forge_repo,
-                      r.attempt
+                      r.attempt, r.concurrency_group, r.group_admitted_at, r.cancel_code,
+                      r.cancel_reason
                FROM runs r JOIN projects p ON p.org_id = r.org_id AND p.id = r.project_id
                WHERE r.org_id = $1 AND r.id = $2 FOR UPDATE OF r SKIP LOCKED"#,
             self.org.0,
@@ -1192,6 +1193,9 @@ impl RunTx {
                 trigger: r.trigger,
                 forge: r.forge.zip(r.forge_repo),
                 attempt: r.attempt,
+                group: r.concurrency_group,
+                group_admitted: r.group_admitted_at.is_some(),
+                cancel: Ending::new(parse(&r.cancel_code)?, r.cancel_reason),
             })
         })
         .transpose()
@@ -1252,12 +1256,21 @@ impl RunTx {
         lease_seq: i64,
         end: &Ending,
     ) -> Result<bool> {
-        let attempt = sqlx::query_scalar!(
-            r#"UPDATE jobs SET status = 'ended', result = $5, reason_code = $6, reason = $7,
+        // A job cancelled while with its runner ends with the cancel's code
+        // and reason (`superseded`, `fail_fast: …`), not the runner's
+        // generic one.
+        let row = sqlx::query!(
+            r#"UPDATE jobs SET status = 'ended', result = $5,
+                   reason_code = CASE WHEN status = 'canceling' AND $5 = 'cancelled'
+                                       AND cancel_code IS NOT NULL
+                                      THEN cancel_code ELSE $6 END,
+                   reason = CASE WHEN status = 'canceling' AND $5 = 'cancelled'
+                                  AND cancel_code IS NOT NULL
+                                 THEN cancel_reason ELSE $7 END,
                    finished_at = now(), lease_expires_at = NULL, version = version + 1
                WHERE org_id = $1 AND id = $2 AND runner_id = $3 AND lease_seq = $4
                  AND status IN ('assigned', 'running', 'canceling')
-               RETURNING attempt"#,
+               RETURNING attempt, reason_code, reason"#,
             self.org.0,
             job,
             runner,
@@ -1268,10 +1281,15 @@ impl RunTx {
         )
         .fetch_optional(&mut *self.tx)
         .await?;
-        let Some(attempt) = attempt else {
+        let Some(row) = row else {
             return Ok(false);
         };
-        self.close_attempt(job, attempt, end).await?;
+        let end = Ending {
+            result: end.result,
+            code: parse_opt(row.reason_code.as_deref())?,
+            reason: row.reason,
+        };
+        self.close_attempt(job, row.attempt, &end).await?;
         Ok(true)
     }
 
@@ -1310,6 +1328,7 @@ impl RunTx {
     pub async fn release_job(&mut self, job: Uuid, lease_seq: i64, why: &str) -> Result<Released> {
         let row = sqlx::query!(
             r#"SELECT j.status, j.attempt, j.run_attempt, j.max_attempts, j.retry_running,
+                      j.cancel_code, j.cancel_reason,
                       a.started_at AS "started_at?",
                       (SELECT count(*) FROM job_attempts s
                        WHERE s.org_id = j.org_id AND s.job_id = j.id
@@ -1339,10 +1358,12 @@ impl RunTx {
         // to the queue).
         let lost = Ending::new(ReasonCode::RunnerLost, why);
         let (attempt_end, job_end) = if parse::<JobStatus>(&row.status)? == JobStatus::Canceling {
-            let cancelled = Ending::new(
-                ReasonCode::Cancelled,
-                format!("the run was cancelled; {why}"),
-            );
+            let code = parse_opt(row.cancel_code.as_deref())?.unwrap_or(ReasonCode::Cancelled);
+            let reason = match row.cancel_reason.as_str() {
+                "" => "the run was cancelled",
+                r => r,
+            };
+            let cancelled = Ending::new(code, format!("{reason}; {why}"));
             (cancelled.clone(), Some(cancelled))
         } else if !started && row.unstarted >= MAX_UNSTARTED {
             let reason = format!("assigned {} times without starting; {why}", row.unstarted);
