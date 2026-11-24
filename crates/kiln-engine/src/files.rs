@@ -335,7 +335,8 @@ pub fn hash_tree(root: &Path, h: &mut Sha256) -> io::Result<()> {
     Ok(())
 }
 
-fn hash_file(path: &Path, h: &mut Sha256) -> io::Result<()> {
+/// Hashes one file's contents, or a symlink's target, into `h`, streamed.
+pub(crate) fn hash_file(path: &Path, h: &mut Sha256) -> io::Result<()> {
     let meta = path.symlink_metadata()?;
     if meta.file_type().is_symlink() {
         h.update(format!(

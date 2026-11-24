@@ -313,8 +313,14 @@ pub fn run_context(trigger: &str) -> String {
     format!("{PIPELINE_CONTEXT} ({trigger})")
 }
 
-/// What a run's own commit status says, from its jobs.
-pub fn run_status(jobs: &[Job], cancelled: bool, started: bool) -> (StatusState, String) {
+/// What a run's own commit status says, from its jobs, in run attempt
+/// `attempt`.
+pub fn run_status(
+    jobs: &[Job],
+    cancelled: bool,
+    started: bool,
+    attempt: i32,
+) -> (StatusState, String) {
     let (status, result, _) = crate::scheduler::derive_status(jobs, cancelled, started);
     let ended = jobs.iter().filter(|j| j.status == JobStatus::Ended).count();
     let description = match (status, result) {
@@ -322,8 +328,13 @@ pub fn run_status(jobs: &[Job], cancelled: bool, started: bool) -> (StatusState,
         (RunStatus::Canceling, _) => "cancelling".into(),
         (RunStatus::Running, _) => format!("{ended} of {} jobs ended", jobs.len()),
         (RunStatus::Ended, Some(RunResult::Success)) => {
-            let first = jobs.iter().filter_map(|j| j.started_at).min();
-            let last = jobs.iter().filter_map(|j| j.finished_at).max();
+            // This attempt's jobs: those a rerun left alone ran earlier.
+            let first = this_attempt(jobs, attempt)
+                .filter_map(|j| j.started_at)
+                .min();
+            let last = this_attempt(jobs, attempt)
+                .filter_map(|j| j.finished_at)
+                .max();
             match (first, last) {
                 (Some(s), Some(f)) => format!("succeeded in {}", duration(f - s)),
                 _ => "succeeded".into(),
@@ -341,7 +352,18 @@ pub fn run_status(jobs: &[Job], cancelled: bool, started: bool) -> (StatusState,
                 })
                 .map(|j| j.name.as_str())
                 .collect();
-            let mut d = format!("failed: {}", failed.join(", "));
+            // No failure in sight: the jobs a fail_fast cancelled, when only
+            // the failed instance was rerun and succeeded.
+            let mut d = if failed.is_empty() {
+                let cancelled: Vec<&str> = jobs
+                    .iter()
+                    .filter(|j| j.result == Some(JobResult::Cancelled))
+                    .map(|j| j.name.as_str())
+                    .collect();
+                format!("cancelled: {}", cancelled.join(", "))
+            } else {
+                format!("failed: {}", failed.join(", "))
+            };
             if d.chars().count() > 140 {
                 d = d.chars().take(139).collect::<String>() + "…";
             }
@@ -357,6 +379,13 @@ pub fn run_status(jobs: &[Job], cancelled: bool, started: bool) -> (StatusState,
     (state, description)
 }
 
+/// The jobs that ran in run attempt `attempt`, or all of them if none did.
+fn this_attempt(jobs: &[Job], attempt: i32) -> impl Iterator<Item = &Job> {
+    let any = jobs.iter().any(|j| j.run_attempt == attempt);
+    jobs.iter()
+        .filter(move |j| !any || j.run_attempt == attempt)
+}
+
 /// Records the commit status each of a forge run's jobs should show, after
 /// [`crate::scheduler::advance`] brought them up to date. Called inside
 /// the transaction that changed them, so statuses follow every change.
@@ -369,7 +398,7 @@ pub async fn update_statuses(
     let Some((forge, repo)) = &locked.forge else {
         return Ok(());
     };
-    let (state, description) = run_status(jobs, locked.cancelled, locked.started);
+    let (state, description) = run_status(jobs, locked.cancelled, locked.started, locked.attempt);
     let run_status = NewStatus {
         context: run_context(&locked.trigger),
         forge: forge.clone(),
@@ -380,9 +409,13 @@ pub async fn update_statuses(
         target_url: format!("projects/{}/runs/{}", locked.project, locked.number),
         job: String::new(),
         attempt: locked.attempt,
-        started_at: jobs.iter().filter_map(|j| j.started_at).min(),
+        started_at: this_attempt(jobs, locked.attempt)
+            .filter_map(|j| j.started_at)
+            .min(),
         completed_at: if jobs.iter().all(|j| j.status == JobStatus::Ended) {
-            jobs.iter().filter_map(|j| j.finished_at).max()
+            this_attempt(jobs, locked.attempt)
+                .filter_map(|j| j.finished_at)
+                .max()
         } else {
             None
         },
@@ -698,23 +731,39 @@ mod tests {
         a.finished_at = Some(t(1));
         let b = job("b", JobStatus::Running, None, &[]);
         assert_eq!(
-            run_status(&[a.clone(), b.clone()], false, true),
+            run_status(&[a.clone(), b.clone()], false, true, 1),
             (StatusState::Pending, "1 of 2 jobs ended".into())
         );
         let mut b = job("b", JobStatus::Ended, Some(JobResult::Skipped), &[]);
         b.finished_at = Some(t(4));
         assert_eq!(
-            run_status(&[a.clone(), b.clone()], false, true),
+            run_status(&[a.clone(), b.clone()], false, true, 1),
             (StatusState::Success, "succeeded in 4m0s".into())
         );
         let c = job("t (x)", JobStatus::Ended, Some(JobResult::Error), &[]);
         let d = job("lint", JobStatus::Ended, Some(JobResult::Failure), &[]);
         assert_eq!(
-            run_status(&[a.clone(), c, d], false, true),
+            run_status(&[a.clone(), c, d], false, true, 1),
             (StatusState::Failure, "failed: t (x), lint".into())
         );
         let q = job("q", JobStatus::Queued, None, &[]);
-        assert_eq!(run_status(&[q], false, false).1, "queued");
+        assert_eq!(run_status(&[q], false, false, 1).1, "queued");
+        // After a rerun, only this attempt's jobs time it.
+        let mut r = job("r", JobStatus::Ended, Some(JobResult::Success), &[]);
+        r.run_attempt = 2;
+        r.started_at = Some(t(60));
+        r.finished_at = Some(t(62));
+        assert_eq!(
+            run_status(&[a.clone(), r], false, true, 2).1,
+            "succeeded in 2m0s"
+        );
+        // A rerun fail_fast instance that succeeded leaves its siblings
+        // cancelled.
+        let x = job("t (b)", JobStatus::Ended, Some(JobResult::Cancelled), &[]);
+        assert_eq!(
+            run_status(&[a, x], false, true, 1),
+            (StatusState::Failure, "cancelled: t (b)".into())
+        );
     }
 
     #[test]

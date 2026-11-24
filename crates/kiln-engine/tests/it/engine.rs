@@ -881,6 +881,10 @@ jobs:
         assert_eq!(j.result, JobResult::Cancelled, "{name}");
         assert_eq!(j.reason, "fail_fast: queued (a) failed");
     }
+    // The failed instance isn't cancelled by its own failure.
+    let a = r.job("running (a)").unwrap();
+    assert_eq!(a.result, JobResult::Failure, "{a:#?}");
+    assert!(matches!(a.steps[1].outcome, StepOutcome::Skipped(_)));
     let b = r.job("running (b)").unwrap();
     assert_eq!(b.result, JobResult::Cancelled, "{b:#?}");
     assert_eq!(b.reason, "fail_fast: running (a) failed");

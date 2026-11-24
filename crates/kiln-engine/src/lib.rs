@@ -312,10 +312,13 @@ impl JobWork {
         if ctx.opts.cancel.load(Ordering::SeqCst) {
             return Some("the run was cancelled".into());
         }
+        // The instance that failed isn't cancelled by its own failure: its
+        // remaining steps are skipped and it ends `failure`.
         self.fail_fast
             .as_ref()
             .and_then(|f| f.reason.get())
-            .cloned()
+            .filter(|(failed, _)| *failed != self.name)
+            .map(|(_, why)| why.clone())
     }
 }
 
@@ -671,8 +674,9 @@ struct Group {
 struct FailFast {
     /// The matrix's job key.
     key: String,
-    /// Set with the reason once an instance failed.
-    reason: OnceLock<String>,
+    /// Set once an instance failed: its name, and the reason the others
+    /// are cancelled.
+    reason: OnceLock<(String, String)>,
     /// Running instances: their executor and container name.
     running: Mutex<HashMap<String, Running>>,
 }
@@ -684,11 +688,24 @@ impl FailFast {
     /// `job` failed: cancel the matrix's other instances, interrupting the
     /// running ones. Only the first failure counts.
     fn fail(&self, job: &str, reporter: &dyn Reporter) {
-        if self.reason.set(format!("fail_fast: {job} failed")).is_err() {
+        if self
+            .reason
+            .set((job.to_string(), format!("fail_fast: {job} failed")))
+            .is_err()
+        {
             return;
         }
-        let running = self.running.lock().unwrap_or_else(|e| e.into_inner());
-        for (name, (executor, container)) in running.iter().filter(|(n, _)| *n != job) {
+        // Not under the lock: interrupting can be slow (`docker rm`), and the
+        // scheduler thread takes the lock as jobs start and end.
+        let running: Vec<(String, Running)> = self
+            .running
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|(n, _)| *n != job)
+            .map(|(n, r)| (n.clone(), r.clone()))
+            .collect();
+        for (name, (executor, container)) in &running {
             reporter.report(RunEvent::Log {
                 job: name.clone(),
                 step: None,
@@ -735,7 +752,8 @@ impl Matrices {
 
     /// Why `job` won't run: a sibling failed with `fail_fast`.
     fn cancelled(&mut self, job: &ir::Job) -> Option<String> {
-        self.group(job)?.fail_fast.as_ref()?.reason.get().cloned()
+        let (_, why) = self.group(job)?.fail_fast.as_ref()?.reason.get()?;
+        Some(why.clone())
     }
 
     fn fail_fast(&mut self, job: &ir::Job) -> Option<Arc<FailFast>> {
@@ -1238,24 +1256,19 @@ fn execute(work: &JobWork, ctx: &RunCtx, log: Log<'_>) -> Result<Executed, Strin
 /// contents, described for people, or a file one puts where another has a
 /// directory. The same file from both is fine.
 fn output_conflict(received: &[(&str, PathBuf)]) -> Result<Option<String>, String> {
+    // One job's outputs can't conflict with themselves.
+    if received.len() < 2 {
+        return Ok(None);
+    }
     let mut seen: HashMap<PathBuf, (&str, Vec<u8>)> = HashMap::new();
     for (need, dir) in received {
         let paths = files::walk(dir).map_err(|e| format!("outputs of {need}: {e}"))?;
         for rel in paths {
-            let path = dir.join(&rel);
-            let meta = path
-                .symlink_metadata()
+            // Streamed: outputs can be far larger than memory.
+            let mut h = Sha256::new();
+            files::hash_file(&dir.join(&rel), &mut h)
                 .map_err(|e| format!("outputs of {need}: {e}"))?;
-            let content = if meta.file_type().is_symlink() {
-                let target = fs::read_link(&path).map_err(|e| format!("outputs of {need}: {e}"))?;
-                let mut c = b"link:".to_vec();
-                c.extend(target.to_string_lossy().as_bytes());
-                c
-            } else {
-                let mut h = Sha256::new();
-                h.update(fs::read(&path).map_err(|e| format!("outputs of {need}: {e}"))?);
-                h.finalize().to_vec()
-            };
+            let content = h.finalize().to_vec();
             if let Some((other, theirs)) = seen.get(&rel) {
                 if *theirs != content && other != need {
                     return Ok(Some(format!(
