@@ -622,6 +622,15 @@ async fn fail_fast_cancels_the_other_instances_of_this_attempt() {
         .unwrap();
     let (status, _) = state(&store, org, run).await;
     assert_eq!(status, "failure");
+    // b ends with fail_fast's reason, not the runner's.
+    assert_eq!(state(&store, org, run).await.1["test (b)"], "cancelled");
+    assert_eq!(
+        reason(&store, org, run, "test (b)").await,
+        (
+            Some("cancelled".into()),
+            "fail_fast: test (a) failed".into()
+        )
+    );
 
     // Rerunning c alone: a's failure was in the first attempt, so c runs.
     scheduler::rerun(&store, org, run, Rerun::Job("test (c)".into()))
