@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT r.status, r.result, r.event, r.pipeline_ir, r.cancelled_at, r.started_at,\n                      p.name AS project, r.number, r.sha, r.trigger, r.forge, r.forge_repo\n               FROM runs r JOIN projects p ON p.org_id = r.org_id AND p.id = r.project_id\n               WHERE r.org_id = $1 AND r.id = $2 FOR UPDATE OF r",
+  "query": "SELECT r.status, r.result, r.event, r.pipeline_ir, r.cancelled_at, r.started_at,\n                      p.name AS project, r.number, r.sha, r.trigger, r.forge, r.forge_repo,\n                      r.attempt\n               FROM runs r JOIN projects p ON p.org_id = r.org_id AND p.id = r.project_id\n               WHERE r.org_id = $1 AND r.id = $2 FOR UPDATE OF r",
   "describe": {
     "columns": [
       {
@@ -134,6 +134,17 @@
             "name": "forge_repo"
           }
         }
+      },
+      {
+        "ordinal": 12,
+        "name": "attempt",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "attempt"
+          }
+        }
       }
     ],
     "parameters": {
@@ -154,8 +165,9 @@
       false,
       false,
       true,
-      true
+      true,
+      false
     ]
   },
-  "hash": "5eed1ef0d0a2d506880148fb77b821ffb8a74eab092b3925d6a09557fcc2f515"
+  "hash": "fe66136c3b2f6785d35a38a770d2e1881a74cafa8b4fe7e120549d0a5aeb9d36"
 }

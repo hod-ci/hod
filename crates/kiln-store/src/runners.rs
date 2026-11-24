@@ -1169,7 +1169,8 @@ impl RunTx {
     pub async fn try_lock_run(&mut self, run: Uuid) -> Result<Option<LockedRun>> {
         let row = sqlx::query!(
             r#"SELECT r.status, r.result, r.event, r.pipeline_ir, r.cancelled_at, r.started_at,
-                      p.name AS project, r.number, r.sha, r.trigger, r.forge, r.forge_repo
+                      p.name AS project, r.number, r.sha, r.trigger, r.forge, r.forge_repo,
+                      r.attempt
                FROM runs r JOIN projects p ON p.org_id = r.org_id AND p.id = r.project_id
                WHERE r.org_id = $1 AND r.id = $2 FOR UPDATE OF r SKIP LOCKED"#,
             self.org.0,
@@ -1190,6 +1191,7 @@ impl RunTx {
                 sha: r.sha,
                 trigger: r.trigger,
                 forge: r.forge.zip(r.forge_repo),
+                attempt: r.attempt,
             })
         })
         .transpose()

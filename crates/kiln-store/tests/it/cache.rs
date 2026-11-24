@@ -268,6 +268,7 @@ async fn the_cache_context_comes_from_the_run_and_project() {
                 needs: vec![],
                 runs_on: vec![],
                 capabilities: vec![],
+                ..Default::default()
             }],
         })
         .await

@@ -329,7 +329,9 @@ pub async fn update_statuses(
                 // Relative to the org's API URL; the sender completes it.
                 target_url: format!(
                     "projects/{}/runs/{}/jobs/{}",
-                    locked.project, locked.number, j.name
+                    locked.project,
+                    locked.number,
+                    kiln_api::path_segment(&j.name)
                 ),
                 job: j.name.clone(),
                 attempt: j.run_attempt,
@@ -360,16 +362,25 @@ pub fn job_status(j: &Job, jobs: &[Job]) -> (StatusState, String) {
         }
     };
     match j.status {
+        JobStatus::Waiting if j.max_parallel > 0 => (
+            StatusState::Pending,
+            format!("waiting for a free slot (max_parallel {})", j.max_parallel),
+        ),
         JobStatus::Pending | JobStatus::Waiting => {
-            let waiting: Vec<&str> = j
-                .needs
-                .iter()
-                .filter(|n| {
-                    jobs.iter()
-                        .any(|o| &o.name == *n && o.status != JobStatus::Ended)
-                })
-                .map(String::as_str)
-                .collect();
+            // A matrix's instances are named once, by their job key.
+            let mut waiting: Vec<&str> = Vec::new();
+            for o in jobs {
+                if j.needs.contains(&o.name) && o.status != JobStatus::Ended {
+                    let name = if o.matrix_of.is_empty() {
+                        &o.name
+                    } else {
+                        &o.matrix_of
+                    };
+                    if !waiting.contains(&name.as_str()) {
+                        waiting.push(name);
+                    }
+                }
+            }
             let d = if waiting.is_empty() {
                 "waiting".to_string()
             } else {
@@ -396,6 +407,9 @@ pub fn job_status(j: &Job, jobs: &[Job]) -> (StatusState, String) {
                     reason("skipped")
                 };
                 (StatusState::Skipped, d)
+            }
+            Some(JobResult::Cancelled) if j.reason.starts_with("fail_fast:") => {
+                (StatusState::Cancelled, j.reason.clone())
             }
             Some(JobResult::Cancelled) => (StatusState::Cancelled, "cancelled".into()),
             Some(JobResult::Error) => (StatusState::Error, reason("error")),
@@ -589,6 +603,10 @@ mod tests {
             needs: needs.iter().map(|n| n.to_string()).collect(),
             runs_on: vec![],
             capabilities: vec![],
+            matrix_of: String::new(),
+            matrix_index: 0,
+            fail_fast: false,
+            max_parallel: 0,
             status,
             result,
             reason_code: None,
@@ -599,6 +617,28 @@ mod tests {
             started_at: None,
             finished_at: None,
         }
+    }
+
+    #[test]
+    fn matrix_job_statuses() {
+        let mut a = job("t (a)", JobStatus::Running, None, &[]);
+        a.matrix_of = "t".into();
+        let mut b = job("t (b)", JobStatus::Waiting, None, &[]);
+        b.matrix_of = "t".into();
+        b.max_parallel = 1;
+        let mut c = job("t (c)", JobStatus::Ended, Some(JobResult::Cancelled), &[]);
+        c.reason = "fail_fast: t (a) failed".into();
+        let u = job("u", JobStatus::Pending, None, &["t (a)", "t (b)"]);
+        let jobs = [a, b.clone(), c.clone(), u.clone()];
+        assert_eq!(
+            job_status(&u, &jobs),
+            (StatusState::Pending, "waiting for t".into())
+        );
+        assert_eq!(
+            job_status(&b, &jobs).1,
+            "waiting for a free slot (max_parallel 1)"
+        );
+        assert_eq!(job_status(&c, &jobs).1, "fail_fast: t (a) failed");
     }
 
     #[test]

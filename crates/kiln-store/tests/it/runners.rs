@@ -65,6 +65,7 @@ async fn setup(store: &Store, jobs: &[(&str, &[&str])]) -> (OrgId, Uuid, Vec<Uui
                     needs: vec![],
                     runs_on: runs_on.iter().map(|l| l.to_string()).collect(),
                     capabilities: vec![],
+                    ..Default::default()
                 })
                 .collect(),
         })

@@ -667,6 +667,21 @@ impl ReasonCode {
     }
 }
 
+/// `s` as one URL path segment: every byte but letters, digits and `-._~`
+/// percent-encoded. Job names need it: a matrix instance's, such as
+/// `test (linux, 1.22)`, has spaces and may have `/` or `#`.
+pub fn path_segment(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
 /// The path of a run, relative to the server's URL.
 pub fn run_path(org: &str, project: &str, number: i64) -> String {
     format!("{PREFIX}/orgs/{org}/projects/{project}/runs/{number}")

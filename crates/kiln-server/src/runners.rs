@@ -700,7 +700,7 @@ impl RunnerService for Runners {
                         job_started(app, org, renewed.run).await;
                     }
                     if renewed.cancelled {
-                        actions.push(cancel(job, "the run was cancelled"));
+                        actions.push(cancel(job, "the job was cancelled"));
                     }
                 }
                 None => actions.push(cancel(job, "the job's lease is gone")),

@@ -10,7 +10,7 @@ use kiln_api::ReasonCode;
 use kiln_pipeline::ir;
 use kiln_server::scheduler::{self, Completed, Error, Rerun};
 use kiln_store::runners::Output;
-use kiln_store::{Ending, NewJob, NewRun, NewRunner, OrgId, Store};
+use kiln_store::{Ending, NewRun, NewRunner, OrgId, Store};
 use uuid::Uuid;
 
 const PIPELINE: &str = r#"version: 0
@@ -39,11 +39,15 @@ jobs:
 "#;
 
 async fn plan(store: &Store, org: OrgId, branch: &str) -> Uuid {
+    plan_src(store, org, branch, PIPELINE).await
+}
+
+async fn plan_src(store: &Store, org: OrgId, branch: &str, src: &'static str) -> Uuid {
     // The checker runs wasm through wasmtime-wasi's own runtime, which can't
     // start on a tokio thread.
-    let p = tokio::task::spawn_blocking(|| {
+    let p = tokio::task::spawn_blocking(move || {
         let mut checker = kiln_cel::Checker::new(kiln_proto::DESCRIPTOR_SET).unwrap();
-        kiln_pipeline::compile("p.yaml", PIPELINE, &mut checker).unwrap_or_else(|d| panic!("{d}"))
+        kiln_pipeline::compile("p.yaml", src, &mut checker).unwrap_or_else(|d| panic!("{d}"))
     })
     .await
     .unwrap();
@@ -66,17 +70,7 @@ async fn plan(store: &Store, org: OrgId, branch: &str) -> Uuid {
         git_ref: event.r#ref.clone(),
         event: event.encode_to_vec(),
         pipeline_ir: p.ir.encode_to_vec(),
-        jobs: p
-            .ir
-            .jobs
-            .iter()
-            .map(|j| NewJob {
-                name: j.name.clone(),
-                needs: j.needs.clone(),
-                runs_on: j.runs_on.clone(),
-                capabilities: vec![],
-            })
-            .collect(),
+        jobs: kiln_server::trigger::new_jobs(&p.ir),
     };
     scheduler::plan_run(store, org, run).await.unwrap()
 }
@@ -498,4 +492,141 @@ async fn jobs_no_runner_takes_expire() {
     assert_eq!(jobs["build"], "error");
     assert_eq!(jobs["test"], "skipped");
     assert_eq!(jobs["lint"], "queued");
+}
+
+const MATRIX: &str = r#"version: 0
+on: [push]
+jobs:
+  build:
+    steps: [{run: x}]
+  test:
+    needs: [build]
+    matrix: {x: [a, b, c]}
+    max_parallel: 1
+    steps: [{run: x}]
+  release:
+    needs: [test]
+    steps: [{run: x}]
+"#;
+
+#[tokio::test]
+async fn matrix_instances_wait_for_a_free_slot_and_their_dependents_for_all() {
+    let Some(store) = kiln_store::testing::database().await else {
+        return;
+    };
+    let org = store.ensure_org("acme").await.unwrap();
+    let r = runner(&store, org).await;
+    let run = plan_src(&store, org, "main", MATRIX).await;
+    let (_, jobs) = state(&store, org, run).await;
+    assert_eq!(
+        jobs,
+        expect(&[
+            ("build", "queued"),
+            ("test (a)", "pending"),
+            ("test (b)", "pending"),
+            ("test (c)", "pending"),
+            ("release", "pending"),
+        ])
+    );
+    let (_, rows) = store.get_run(org, run).await.unwrap().unwrap();
+    let names: Vec<&str> = rows.iter().map(|j| j.name.as_str()).collect();
+    assert_eq!(
+        names,
+        ["build", "release", "test (a)", "test (b)", "test (c)"],
+        "by job key, then matrix order"
+    );
+    let release = rows.iter().find(|j| j.name == "release").unwrap();
+    assert_eq!(release.needs, ["test (a)", "test (b)", "test (c)"]);
+
+    finish(&store, org, run, r, "build", None).await;
+    let (_, jobs) = state(&store, org, run).await;
+    assert_eq!(jobs["test (a)"], "queued");
+    assert_eq!(jobs["test (b)"], "waiting");
+    assert_eq!(jobs["test (c)"], "waiting");
+
+    // A running instance holds the slot.
+    let lease = start(&store, org, run, r, "test (a)").await;
+    let (_, jobs) = state(&store, org, run).await;
+    assert_eq!(jobs["test (b)"], "waiting");
+    let id = job_id(&store, org, run, "test (a)").await;
+    scheduler::complete_job(&store, org, run, id, r, lease, &Ending::success(), &[])
+        .await
+        .unwrap();
+    let (_, jobs) = state(&store, org, run).await;
+    assert_eq!(
+        jobs["test (b)"], "queued",
+        "the next instance takes the slot"
+    );
+    assert_eq!(jobs["test (c)"], "waiting");
+    assert_eq!(jobs["release"], "pending");
+
+    finish(&store, org, run, r, "test (b)", Some(ReasonCode::Script)).await;
+    finish(&store, org, run, r, "test (c)", None).await;
+    let (status, jobs) = state(&store, org, run).await;
+    assert_eq!(
+        jobs["release"], "skipped",
+        "a failed instance fails the matrix"
+    );
+    assert_eq!(status, "failure");
+
+    // Rerunning the matrix by its key reruns every instance, one at a time.
+    scheduler::rerun(&store, org, run, Rerun::Job("test".into()))
+        .await
+        .unwrap();
+    let (_, jobs) = state(&store, org, run).await;
+    assert_eq!(jobs["build"], "success");
+    assert_eq!(jobs["test (a)"], "queued");
+    assert_eq!(jobs["test (b)"], "waiting");
+    assert_eq!(jobs["release"], "pending");
+}
+
+const FAIL_FAST: &str = r#"version: 0
+on: [push]
+jobs:
+  test:
+    matrix: {x: [a, b, c, d]}
+    fail_fast: true
+    steps: [{run: x}]
+"#;
+
+#[tokio::test]
+async fn fail_fast_cancels_the_other_instances_of_this_attempt() {
+    let Some(store) = kiln_store::testing::database().await else {
+        return;
+    };
+    let org = store.ensure_org("acme").await.unwrap();
+    let r = runner(&store, org).await;
+    let run = plan_src(&store, org, "main", FAIL_FAST).await;
+    finish(&store, org, run, r, "test (d)", None).await;
+    let lease = start(&store, org, run, r, "test (b)").await;
+    finish(&store, org, run, r, "test (a)", Some(ReasonCode::Script)).await;
+    let (_, jobs) = state(&store, org, run).await;
+    assert_eq!(
+        jobs,
+        expect(&[
+            ("test (a)", "failure"),
+            ("test (b)", "canceling"),
+            ("test (c)", "cancelled"),
+            ("test (d)", "success"),
+        ])
+    );
+    let (_, rows) = store.get_run(org, run).await.unwrap().unwrap();
+    let c = rows.iter().find(|j| j.name == "test (c)").unwrap();
+    assert_eq!(c.reason, "fail_fast: test (a) failed");
+    // The runner stops b.
+    let b = job_id(&store, org, run, "test (b)").await;
+    let stopped = Ending::new(ReasonCode::Cancelled, "the run was cancelled");
+    scheduler::complete_job(&store, org, run, b, r, lease, &stopped, &[])
+        .await
+        .unwrap();
+    let (status, _) = state(&store, org, run).await;
+    assert_eq!(status, "failure");
+
+    // Rerunning c alone: a's failure was in the first attempt, so c runs.
+    scheduler::rerun(&store, org, run, Rerun::Job("test (c)".into()))
+        .await
+        .unwrap();
+    let (_, jobs) = state(&store, org, run).await;
+    assert_eq!(jobs["test (c)"], "queued");
+    assert_eq!(jobs["test (d)"], "success");
 }

@@ -121,7 +121,7 @@ pub async fn rerun(store: &Store, org: OrgId, run: Uuid, which: Rerun) -> Result
     }
     let jobs = tx.jobs(run).await?;
     if let Rerun::Job(name) = &which
-        && !jobs.iter().any(|j| &j.name == name)
+        && !jobs.iter().any(|j| &j.name == name || &j.matrix_of == name)
     {
         return Err(Error::NotFound);
     }
@@ -136,6 +136,7 @@ pub async fn rerun(store: &Store, org: OrgId, run: Uuid, which: Rerun) -> Result
     // The new attempt isn't cancelled and hasn't started.
     locked.cancelled = false;
     locked.started = false;
+    locked.attempt = attempt;
     advance(&mut tx, run, &locked).await?;
     tx.commit().await?;
     Ok(attempt)
@@ -149,7 +150,8 @@ fn rerun_set(jobs: &[Job], which: &Rerun) -> HashSet<Uuid> {
     let mut names: HashSet<&str> = jobs
         .iter()
         .filter(|j| match which {
-            Rerun::Job(name) => &j.name == name,
+            // A matrix's job key reruns every instance.
+            Rerun::Job(name) => &j.name == name || &j.matrix_of == name,
             _ => matches!(
                 j.result,
                 Some(
@@ -185,30 +187,16 @@ fn rerun_set(jobs: &[Job], which: &Rerun) -> HashSet<Uuid> {
 /// made to the run's row since.
 pub async fn advance(tx: &mut RunTx, run: Uuid, locked: &LockedRun) -> Result<(), Error> {
     let mut jobs = tx.jobs(run).await?;
-    let changes = if locked.cancelled {
-        cancel_unstarted(&jobs)
-    } else {
-        decide_pending(&locked.pipeline_ir, &locked.event, &jobs)
-    };
+    let changes = plan_changes(locked, &jobs);
     for (id, to) in &changes {
         match to {
             To::Queued => tx.queue_job(*id).await?,
+            To::Waiting => tx.wait_job(*id).await?,
             To::Canceling => tx.set_canceling(*id).await?,
             To::Ended(end) => tx.end_job(*id, end).await?,
         }
-        if let Some(j) = jobs.iter_mut().find(|j| j.id == *id) {
-            match to {
-                To::Queued => j.status = JobStatus::Queued,
-                To::Canceling => j.status = JobStatus::Canceling,
-                To::Ended(end) => {
-                    j.status = JobStatus::Ended;
-                    j.result = Some(end.result);
-                    j.reason_code = end.code;
-                    j.reason = end.reason.clone();
-                }
-            }
-        }
     }
+    apply(&mut jobs, &changes);
     if changes.iter().any(|(_, to)| matches!(to, To::Queued)) {
         tx.notify_queued().await?;
     }
@@ -372,11 +360,147 @@ pub async fn expire_queued(
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum To {
     Queued,
+    /// Held back by its matrix's `max_parallel`.
+    Waiting,
     Canceling,
     Ended(Ending),
 }
 
 type Change = (Uuid, To);
+
+/// Every change [`advance`] makes, each job's final one only: decide
+/// pending jobs, then cancel the siblings of failed `fail_fast` instances,
+/// then hold back what `max_parallel` doesn't allow yet. Each pass sees the
+/// states the ones before it chose.
+fn plan_changes(locked: &LockedRun, jobs: &[Job]) -> Vec<Change> {
+    if locked.cancelled {
+        return cancel_unstarted(jobs);
+    }
+    let mut sim = jobs.to_vec();
+    let mut all = decide_pending(&locked.pipeline_ir, &locked.event, &sim);
+    apply(&mut sim, &all);
+    let fail_fast = fail_fast_changes(&sim, locked.attempt);
+    apply(&mut sim, &fail_fast);
+    all.extend(fail_fast);
+    let limits = limit_parallel(&sim);
+    all.extend(limits);
+    // Keep each job's last change, and drop those that change nothing.
+    let mut last: HashMap<Uuid, To> = HashMap::new();
+    let mut order = Vec::new();
+    for (id, to) in all {
+        if last.insert(id, to).is_none() {
+            order.push(id);
+        }
+    }
+    order
+        .into_iter()
+        .filter_map(|id| {
+            let to = last.remove(&id)?;
+            let now = jobs.iter().find(|j| j.id == id)?.status;
+            let same = matches!(
+                (&to, now),
+                (To::Queued, JobStatus::Queued)
+                    | (To::Waiting, JobStatus::Waiting)
+                    | (To::Canceling, JobStatus::Canceling)
+            );
+            (!same).then_some((id, to))
+        })
+        .collect()
+}
+
+/// Applies changes to jobs in memory, as the database now has them.
+fn apply(jobs: &mut [Job], changes: &[Change]) {
+    for (id, to) in changes {
+        if let Some(j) = jobs.iter_mut().find(|j| j.id == *id) {
+            match to {
+                To::Queued => j.status = JobStatus::Queued,
+                To::Waiting => j.status = JobStatus::Waiting,
+                To::Canceling => j.status = JobStatus::Canceling,
+                To::Ended(end) => {
+                    j.status = JobStatus::Ended;
+                    j.result = Some(end.result);
+                    j.reason_code = end.code;
+                    j.reason = end.reason.clone();
+                }
+            }
+        }
+    }
+}
+
+/// With `fail_fast`, an instance that failed in the run's current attempt
+/// cancels its matrix's other instances: those not yet with a runner end
+/// `cancelled`, those with one become `canceling`. Failures of earlier
+/// attempts don't count, so rerunning one failed instance leaves the rest
+/// alone.
+fn fail_fast_changes(jobs: &[Job], attempt: i32) -> Vec<Change> {
+    let mut changes = Vec::new();
+    let mut groups: Vec<&str> = jobs
+        .iter()
+        .filter(|j| j.fail_fast && !j.matrix_of.is_empty())
+        .map(|j| j.matrix_of.as_str())
+        .collect();
+    groups.sort();
+    groups.dedup();
+    for group in groups {
+        let instances: Vec<&Job> = jobs.iter().filter(|j| j.matrix_of == group).collect();
+        let Some(failed) = instances.iter().find(|j| {
+            j.run_attempt == attempt
+                && j.status == JobStatus::Ended
+                && matches!(
+                    j.result,
+                    Some(JobResult::Failure | JobResult::Error | JobResult::TimedOut)
+                )
+        }) else {
+            continue;
+        };
+        let why = format!("fail_fast: {} failed", failed.name);
+        for j in instances {
+            match j.status {
+                JobStatus::Pending | JobStatus::Waiting | JobStatus::Queued => {
+                    changes.push((j.id, To::Ended(Ending::new(ReasonCode::Cancelled, &why))));
+                }
+                JobStatus::Assigned | JobStatus::Running => changes.push((j.id, To::Canceling)),
+                _ => {}
+            }
+        }
+    }
+    changes
+}
+
+/// With `max_parallel`, at most that many of a matrix's instances are
+/// queued or with a runner (a `canceling` one still holds its slot). The
+/// rest wait, and are queued in matrix order as slots free up. Every change
+/// that frees a slot runs [`advance`] under the run's lock, so the limit
+/// holds with several servers dispatching.
+fn limit_parallel(jobs: &[Job]) -> Vec<Change> {
+    let mut changes = Vec::new();
+    let mut groups: Vec<(&str, i32)> = jobs
+        .iter()
+        .filter(|j| j.max_parallel > 0 && !j.matrix_of.is_empty())
+        .map(|j| (j.matrix_of.as_str(), j.max_parallel))
+        .collect();
+    groups.sort();
+    groups.dedup();
+    for (group, max) in groups {
+        let mut instances: Vec<&Job> = jobs.iter().filter(|j| j.matrix_of == group).collect();
+        instances.sort_by_key(|j| j.matrix_index);
+        let busy = instances.iter().filter(|j| j.status.is_leased()).count();
+        let mut free = (max as usize).saturating_sub(busy);
+        // Queued instances keep their place in the queue first; then
+        // waiting ones are promoted, in matrix order.
+        for status in [JobStatus::Queued, JobStatus::Waiting] {
+            for j in instances.iter().filter(|j| j.status == status) {
+                if free > 0 {
+                    free -= 1;
+                    changes.push((j.id, To::Queued));
+                } else {
+                    changes.push((j.id, To::Waiting));
+                }
+            }
+        }
+    }
+    changes
+}
 
 /// A cancelled run's jobs: those not yet with a runner end `cancelled`,
 /// those with one become `canceling` until the runner stops them.
@@ -547,6 +671,10 @@ mod tests {
             needs: vec![],
             runs_on: vec![],
             capabilities: vec![],
+            matrix_of: String::new(),
+            matrix_index: 0,
+            fail_fast: false,
+            max_parallel: 0,
             status: status.parse().unwrap(),
             result,
             reason_code: None,
@@ -569,6 +697,113 @@ mod tests {
     fn needs(mut j: Job, n: &[&str]) -> Job {
         j.needs = n.iter().map(|s| s.to_string()).collect();
         j
+    }
+
+    /// Instance `index` of matrix `group`, in `state`.
+    fn instance(group: &str, index: i32, state: &str) -> Job {
+        let mut j = job(&format!("{group} ({index})"), state, 1);
+        j.matrix_of = group.into();
+        j.matrix_index = index;
+        j
+    }
+
+    fn by_name<'a>(jobs: &'a [Job], changes: &[Change]) -> Vec<(&'a str, String)> {
+        changes
+            .iter()
+            .map(|(id, to)| {
+                let name = jobs.iter().find(|j| j.id == *id).unwrap().name.as_str();
+                let to = match to {
+                    To::Queued => "queued".to_string(),
+                    To::Waiting => "waiting".into(),
+                    To::Canceling => "canceling".into(),
+                    To::Ended(e) => format!("{}: {}", e.result, e.reason),
+                };
+                (name, to)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn fail_fast_cancels_the_rest_of_the_matrix() {
+        let mut jobs = vec![
+            instance("t", 1, "ended:failure"),
+            instance("t", 2, "running"),
+            instance("t", 3, "queued"),
+            instance("t", 4, "pending"),
+            instance("t", 5, "ended:success"),
+            instance("u", 1, "queued"),
+        ];
+        for j in &mut jobs[..5] {
+            j.fail_fast = true;
+        }
+        assert_eq!(
+            by_name(&jobs, &fail_fast_changes(&jobs, 1)),
+            [
+                ("t (2)", "canceling".into()),
+                ("t (3)", "cancelled: fail_fast: t (1) failed".into()),
+                ("t (4)", "cancelled: fail_fast: t (1) failed".into()),
+            ]
+        );
+        // A failure of an earlier run attempt doesn't count.
+        assert!(fail_fast_changes(&jobs, 2).is_empty());
+        // Nor does cancelled.
+        jobs[0].result = Some(JobResult::Cancelled);
+        assert!(fail_fast_changes(&jobs, 1).is_empty());
+    }
+
+    #[test]
+    fn max_parallel_holds_instances_back_in_order() {
+        let mut jobs = vec![
+            instance("t", 1, "running"),
+            instance("t", 2, "waiting"),
+            instance("t", 3, "queued"),
+            instance("t", 4, "queued"),
+            instance("t", 5, "canceling"),
+        ];
+        for j in &mut jobs {
+            j.max_parallel = 3;
+        }
+        // Running and canceling hold two slots; the queued ones go first.
+        assert_eq!(
+            by_name(&jobs, &limit_parallel(&jobs)),
+            [
+                ("t (3)", "queued".into()),
+                ("t (4)", "waiting".into()),
+                ("t (2)", "waiting".into()),
+            ]
+        );
+        jobs[0].status = JobStatus::Ended;
+        jobs[4].status = JobStatus::Ended;
+        assert_eq!(
+            by_name(&jobs, &limit_parallel(&jobs)),
+            [
+                ("t (3)", "queued".into()),
+                ("t (4)", "queued".into()),
+                ("t (2)", "queued".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn rerunning_a_matrix_by_its_key_reruns_every_instance() {
+        let jobs = vec![
+            instance("t", 1, "ended:success"),
+            instance("t", 2, "ended:failure"),
+            needs(job("u", "ended:skipped", 0), &["t (1)", "t (2)"]),
+            job("v", "ended:success", 1),
+        ];
+        let names = |which| {
+            let picked = rerun_set(&jobs, &which);
+            let mut n: Vec<&str> = jobs
+                .iter()
+                .filter(|j| picked.contains(&j.id))
+                .map(|j| j.name.as_str())
+                .collect();
+            n.sort();
+            n
+        };
+        assert_eq!(names(Rerun::Job("t".into())), ["t (1)", "t (2)", "u"]);
+        assert_eq!(names(Rerun::Failed), ["t (2)", "u"]);
     }
 
     #[test]

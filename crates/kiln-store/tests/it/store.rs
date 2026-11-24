@@ -94,6 +94,7 @@ fn new_run(project: uuid::Uuid, jobs: &[&str]) -> kiln_store::NewRun {
                 needs: vec![],
                 runs_on: vec![],
                 capabilities: vec![],
+                ..Default::default()
             })
             .collect(),
     }

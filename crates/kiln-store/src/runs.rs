@@ -34,7 +34,7 @@ pub struct RunFilter<'a> {
 }
 
 /// A job to create with a run.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct NewJob {
     /// Job name.
     pub name: String,
@@ -46,6 +46,15 @@ pub struct NewJob {
     /// match runners by capability rather than by version (runner-protocol.md,
     /// section 2).
     pub capabilities: Vec<String>,
+    /// The job key it is a matrix instance of; empty for a plain job.
+    pub matrix_of: String,
+    /// Its 1-based place in its matrix; 0 for a plain job.
+    pub matrix_index: i32,
+    /// Its matrix's `fail_fast`: a failed instance cancels the others.
+    pub fail_fast: bool,
+    /// Its matrix's `max_parallel`: at most this many instances queued or
+    /// with a runner at once; 0 for no limit.
+    pub max_parallel: i32,
 }
 
 /// A run to create.
@@ -118,6 +127,15 @@ pub struct Job {
     /// match runners by capability rather than by version (runner-protocol.md,
     /// section 2).
     pub capabilities: Vec<String>,
+    /// The job key it is a matrix instance of; empty for a plain job.
+    pub matrix_of: String,
+    /// Its 1-based place in its matrix; 0 for a plain job.
+    pub matrix_index: i32,
+    /// Its matrix's `fail_fast`: a failed instance cancels the others.
+    pub fail_fast: bool,
+    /// Its matrix's `max_parallel`: at most this many instances queued or
+    /// with a runner at once; 0 for no limit.
+    pub max_parallel: i32,
     /// Status (server-state.md, section 3).
     pub status: JobStatus,
     /// How it ended, once `ended`.
@@ -163,6 +181,8 @@ pub struct LockedRun {
     pub trigger: String,
     /// The forge that gets its commit statuses: kind and `owner/name`.
     pub forge: Option<(String, String)>,
+    /// Its current attempt, from 1.
+    pub attempt: i32,
 }
 
 /// How a job (or one attempt of it) ended.
@@ -429,9 +449,11 @@ impl Store {
 
 async fn jobs(conn: &mut sqlx::PgConnection, org: OrgId, run: Uuid) -> Result<Vec<Job>> {
     let rows = sqlx::query!(
-        r#"SELECT id, name, needs, runs_on, capabilities, status, result, reason_code, reason,
-                  attempt, run_attempt, queued_at, started_at, finished_at
-           FROM jobs WHERE org_id = $1 AND run_id = $2 ORDER BY name"#,
+        r#"SELECT id, name, needs, runs_on, capabilities, matrix_of, matrix_index, fail_fast,
+                  max_parallel, status, result, reason_code, reason, attempt, run_attempt,
+                  queued_at, started_at, finished_at
+           FROM jobs WHERE org_id = $1 AND run_id = $2
+           ORDER BY CASE matrix_of WHEN '' THEN name ELSE matrix_of END, matrix_index, name"#,
         org.0,
         run
     )
@@ -445,6 +467,10 @@ async fn jobs(conn: &mut sqlx::PgConnection, org: OrgId, run: Uuid) -> Result<Ve
                 needs: r.needs,
                 runs_on: r.runs_on,
                 capabilities: r.capabilities,
+                matrix_of: r.matrix_of,
+                matrix_index: r.matrix_index,
+                fail_fast: r.fail_fast,
+                max_parallel: r.max_parallel,
                 status: parse(&r.status)?,
                 result: parse_opt(r.result.as_deref())?,
                 reason_code: parse_opt(r.reason_code.as_deref())?,
@@ -501,15 +527,19 @@ impl RunTx {
         for job in run.jobs {
             sqlx::query!(
                 r#"INSERT INTO jobs (org_id, id, run_id, name, needs, runs_on, capabilities,
-                                     status)
-                   VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending')"#,
+                                     matrix_of, matrix_index, fail_fast, max_parallel, status)
+                   VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'pending')"#,
                 org,
                 Uuid::now_v7(),
                 id,
                 job.name,
                 &job.needs,
                 &job.runs_on,
-                &job.capabilities
+                &job.capabilities,
+                job.matrix_of,
+                job.matrix_index,
+                job.fail_fast,
+                job.max_parallel
             )
             .execute(&mut *self.tx)
             .await?;
@@ -522,7 +552,8 @@ impl RunTx {
     pub async fn lock_run(&mut self, run: Uuid) -> Result<Option<LockedRun>> {
         let row = sqlx::query!(
             r#"SELECT r.status, r.result, r.event, r.pipeline_ir, r.cancelled_at, r.started_at,
-                      p.name AS project, r.number, r.sha, r.trigger, r.forge, r.forge_repo
+                      p.name AS project, r.number, r.sha, r.trigger, r.forge, r.forge_repo,
+                      r.attempt
                FROM runs r JOIN projects p ON p.org_id = r.org_id AND p.id = r.project_id
                WHERE r.org_id = $1 AND r.id = $2 FOR UPDATE OF r"#,
             self.org.0,
@@ -543,12 +574,13 @@ impl RunTx {
                 sha: r.sha,
                 trigger: r.trigger,
                 forge: r.forge.zip(r.forge_repo),
+                attempt: r.attempt,
             })
         })
         .transpose()
     }
 
-    /// The run's jobs, sorted by name.
+    /// The run's jobs, sorted by job key, a matrix's instances in order.
     pub async fn jobs(&mut self, run: Uuid) -> Result<Vec<Job>> {
         jobs(&mut self.tx, self.org, run).await
     }
@@ -558,6 +590,20 @@ impl RunTx {
         sqlx::query!(
             r#"UPDATE jobs SET status = 'queued', queued_at = now(), version = version + 1
                WHERE org_id = $1 AND id = $2 AND status <> 'ended'"#,
+            self.org.0,
+            job
+        )
+        .execute(&mut *self.tx)
+        .await?;
+        Ok(())
+    }
+
+    /// Holds a pending or queued job back as `waiting`: its matrix already
+    /// has `max_parallel` instances queued or with a runner.
+    pub async fn wait_job(&mut self, job: Uuid) -> Result<()> {
+        sqlx::query!(
+            r#"UPDATE jobs SET status = 'waiting', queued_at = NULL, version = version + 1
+               WHERE org_id = $1 AND id = $2 AND status IN ('pending', 'queued')"#,
             self.org.0,
             job
         )

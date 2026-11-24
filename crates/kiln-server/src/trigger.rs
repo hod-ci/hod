@@ -199,16 +199,7 @@ pub async fn start(app: &App, org: OrgId, src: Source) -> Result<Started, Error>
         git_ref: event.r#ref.clone(),
         event: event.encode_to_vec(),
         pipeline_ir: pipeline_ir.encode_to_vec(),
-        jobs: pipeline_ir
-            .jobs
-            .iter()
-            .map(|j| NewJob {
-                name: j.name.clone(),
-                needs: j.needs.clone(),
-                runs_on: j.runs_on.clone(),
-                capabilities: job_capabilities(j),
-            })
-            .collect(),
+        jobs: new_jobs(&pipeline_ir),
         forge,
     };
     match scheduler::plan_run_for(&app.store, org, run, src.delivery).await? {
@@ -291,6 +282,40 @@ fn project_name(full_name: &str) -> String {
     } else {
         "project".into()
     }
+}
+
+/// The jobs of a run of `ir`, to create `pending`. Their needs name jobs,
+/// with each matrix expanded into its instances, so a job waits for every
+/// instance of a matrix it needs.
+pub fn new_jobs(ir: &ir::Pipeline) -> Vec<NewJob> {
+    let mut instances: std::collections::HashMap<&str, Vec<&str>> = Default::default();
+    for j in &ir.jobs {
+        instances
+            .entry(kiln_pipeline::job_key(j))
+            .or_default()
+            .push(&j.name);
+    }
+    ir.jobs
+        .iter()
+        .map(|j| {
+            let m = j.matrix.as_option();
+            NewJob {
+                name: j.name.clone(),
+                needs: j
+                    .needs
+                    .iter()
+                    .flat_map(|n| instances.get(n.as_str()).into_iter().flatten())
+                    .map(|n| n.to_string())
+                    .collect(),
+                runs_on: j.runs_on.clone(),
+                capabilities: job_capabilities(j),
+                matrix_of: m.map_or_else(String::new, |m| m.job.clone()),
+                matrix_index: m.map_or(0, |m| m.index as i32),
+                fail_fast: m.is_some_and(|m| m.fail_fast),
+                max_parallel: m.map_or(0, |m| m.max_parallel as i32),
+            }
+        })
+        .collect()
 }
 
 /// The runner capabilities a job needs: `dind` for `docker: true`.
