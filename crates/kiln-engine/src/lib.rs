@@ -1361,6 +1361,7 @@ fn execute(work: &JobWork, ctx: &RunCtx, log: Log<'_>) -> Result<Executed, Strin
         workspace: workspace.clone(),
         git_dir: ctx.opts.source.git_dir.clone(),
         docker: work.docker,
+        ..Default::default()
     };
     let mut setup_log = fs::File::create(logs.join("00-setup.log")).ok();
     let mut setup = |line: &str| {

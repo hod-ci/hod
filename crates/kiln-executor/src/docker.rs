@@ -13,9 +13,11 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use crate::{
-    Error, Executor, Exit, JobEnv, JobSpec, StepSpec, Stop, WORKSPACE, WRAPPER, join_dir, nothing,
-    stream,
+    Error, Executor, Exit, JobEnv, JobSpec, ServiceExit, StepSpec, Stop, WORKSPACE, WRAPPER,
+    join_dir, nothing, stream,
 };
+
+mod services;
 
 /// Where a step's shell records its process ID in the container, so a
 /// timeout can stop it.
@@ -370,9 +372,29 @@ impl Docker {
     /// containers, then its network and `/tmp` volume (see
     /// [`Docker::start_daemon`]).
     fn remove_leftovers(&self, name: &str) {
+        self.remove_services_of(name);
         let _ = self.output(&["rm", "--force", "--volumes", name, &format!("{name}-dind")]);
         let _ = self.output(&["network", "rm", name]);
         let _ = self.output(&["volume", "rm", "--force", &format!("{name}-tmp")]);
+    }
+
+    /// The network of a job whose namespace others join (`docker: true`,
+    /// services): the runner's, unless that is `host` or unset. A daemon
+    /// or a service never runs in the host's network namespace, so the job
+    /// then gets a network of its own.
+    fn job_network(&self, job: &JobSpec, res: &mut Resources) -> Result<String, Error> {
+        match self.network.as_deref() {
+            Some(n) if n != "host" => Ok(n.to_string()),
+            _ => {
+                let mut create = vec!["network".to_string(), "create".into()];
+                create.extend(job_labels());
+                create.push(job.name.clone());
+                self.output(&create)
+                    .map_err(|e| Error(format!("creating the job's network: {e}")))?;
+                res.network = Some(job.name.clone());
+                Ok(job.name.clone())
+            }
+        }
     }
 
     /// Starts a job's Docker daemon: the sidecar container `<job>-dind` on
@@ -384,20 +406,7 @@ impl Docker {
         log: &mut dyn FnMut(&str),
     ) -> Result<String, Error> {
         let dind_id = self.image_id(&self.dind_image, log)?;
-        // dockerd never runs in the host's network namespace: with `host` or
-        // no network, the job gets a network of its own.
-        let network = match self.network.as_deref() {
-            Some(n) if n != "host" => n.to_string(),
-            _ => {
-                let mut create = vec!["network".to_string(), "create".into()];
-                create.extend(job_labels());
-                create.push(job.name.clone());
-                self.output(&create)
-                    .map_err(|e| Error(format!("creating the job's network: {e}")))?;
-                res.network = Some(job.name.clone());
-                job.name.clone()
-            }
-        };
+        let network = self.job_network(job, res)?;
         let tmp = format!("{}-tmp", job.name);
         let mut create = vec!["volume".to_string(), "create".into()];
         create.extend(job_labels());
@@ -419,6 +428,9 @@ impl Docker {
             sidecar.clone(),
         ];
         args.extend(job_labels());
+        // The sidecar owns the job's network namespace: services' names go
+        // in its /etc/hosts, which the job and the services share.
+        args.extend(services::add_hosts(job));
         args.extend([
             "--network".into(),
             network,
@@ -481,6 +493,7 @@ impl Docker {
 /// What a job created besides its container, removed when it ends.
 #[derive(Debug, Default)]
 struct Resources {
+    services: services::Services,
     sidecar: Option<String>,
     tmp: Option<String>,
     network: Option<String>,
@@ -488,6 +501,7 @@ struct Resources {
 
 impl Resources {
     fn remove(&mut self, docker: &Docker) {
+        self.services.remove(docker);
         if let Some(sidecar) = self.sidecar.take() {
             let _ = docker.output(&["rm", "--force", "--volumes", &sidecar]);
         }
@@ -521,6 +535,7 @@ impl Executor for Docker {
             ));
         }
         let mut id = self.image_id(&job.image, log)?;
+        let service_ids = self.pull_services(job, log)?;
         self.remove_leftovers(&job.name);
         let mut res = Resources::default();
         let mut daemon = None;
@@ -566,6 +581,16 @@ impl Executor for Docker {
             ]);
             // The daemon's image is part of what the steps run on.
             id = format!("{id}+{dind_id}");
+        } else if !job.services.is_empty() {
+            // The job container owns the namespace the services join.
+            match self.job_network(job, &mut res) {
+                Ok(network) => args.extend(["--network".into(), network]),
+                Err(e) => {
+                    res.remove(self);
+                    return Err(e);
+                }
+            }
+            args.extend(services::add_hosts(job));
         } else if let Some(network) = &self.network {
             args.extend(["--network".into(), network.clone()]);
         }
@@ -589,10 +614,21 @@ impl Executor for Docker {
                 job.image
             )));
         }
+        let owner = res.sidecar.clone().unwrap_or_else(|| job.name.clone());
+        if let Err(e) = self
+            .start_services(job, &owner, &mut res.services, log)
+            .and_then(|()| self.wait_ready(job, &job.name, log))
+        {
+            res.services.remove(self);
+            let _ = self.output(&["rm", "--force", &job.name]);
+            res.remove(self);
+            return Err(e);
+        }
         Ok(Box::new(Container {
             docker: self.clone(),
             name: job.name.clone(),
             identity: id,
+            services_identity: Docker::services_identity(job, &service_ids),
             resources: res,
             finished: false,
         }))
@@ -603,6 +639,7 @@ struct Container {
     docker: Docker,
     name: String,
     identity: String,
+    services_identity: String,
     resources: Resources,
     finished: bool,
 }
@@ -610,6 +647,14 @@ struct Container {
 impl JobEnv for Container {
     fn identity(&self) -> &str {
         &self.identity
+    }
+
+    fn services_identity(&self) -> &str {
+        &self.services_identity
+    }
+
+    fn service_exits(&mut self) -> Vec<ServiceExit> {
+        self.docker.service_exits(&mut self.resources.services)
     }
 
     fn run(&mut self, step: &StepSpec, log: &mut dyn FnMut(&str)) -> Result<Exit, Error> {
@@ -720,6 +765,8 @@ impl JobEnv for Container {
                 WORKSPACE,
             ]);
         }
+        // Services first: they lose their network with the job container.
+        self.resources.services.remove(&self.docker);
         let _ = self.docker.output(&["rm", "--force", &self.name]);
         self.resources.remove(&self.docker);
     }

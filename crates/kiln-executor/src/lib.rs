@@ -15,7 +15,7 @@ use std::fmt;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -29,7 +29,7 @@ pub use host::Host;
 pub const WORKSPACE: &str = "/workspace";
 
 /// What a job needs from an executor.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct JobSpec {
     /// Unique name for the job's environment, such as `kiln-<run>-<job>`.
     pub name: String,
@@ -42,6 +42,87 @@ pub struct JobSpec {
     /// Give the job its own Docker daemon and the `docker` CLI
     /// (`docker: true`). Only [`Docker`] supports it.
     pub docker: bool,
+    /// Containers that run beside the job (`services:`). They share its
+    /// network namespace. Only [`Docker`] supports them.
+    pub services: Vec<ServiceSpec>,
+    /// Receives the services' output, line by line, while the job runs.
+    pub service_log: ServiceLog,
+}
+
+/// One service of a job, with its templates rendered.
+#[derive(Clone, Default)]
+pub struct ServiceSpec {
+    /// Its name: a DNS label, also its hostname in the job.
+    pub name: String,
+    /// Its image.
+    pub image: String,
+    /// Its environment. Values stay off command lines, like
+    /// [`StepSpec::secret_env`].
+    pub env: Vec<(String, String)>,
+    /// Replaces the image's CMD when not empty.
+    pub command: Vec<String>,
+    /// Replaces the image's ENTRYPOINT when not empty. As in Docker, this
+    /// also drops the image's CMD.
+    pub entrypoint: Vec<String>,
+    /// Ports that must be listening, when there's no `ready` and the image
+    /// has no HEALTHCHECK. Empty: the image's EXPOSE.
+    pub ports: Vec<u16>,
+    /// A script run in the service with `sh -c` until it exits 0.
+    pub ready: Option<String>,
+    /// How long it may take to be ready.
+    pub ready_timeout: Duration,
+}
+
+impl std::fmt::Debug for ServiceSpec {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let env_names: Vec<&str> = self.env.iter().map(|(k, _)| k.as_str()).collect();
+        f.debug_struct("ServiceSpec")
+            .field("name", &self.name)
+            .field("image", &self.image)
+            .field("env", &env_names)
+            .field("command", &self.command)
+            .field("entrypoint", &self.entrypoint)
+            .field("ports", &self.ports)
+            .field("ready", &self.ready)
+            .field("ready_timeout", &self.ready_timeout)
+            .finish()
+    }
+}
+
+/// Where services' output goes: called with the service's name and one
+/// line, from the threads that follow their logs.
+#[derive(Clone)]
+pub struct ServiceLog(pub Arc<ServiceLogFn>);
+
+/// What [`ServiceLog`] calls: the service's name and one line.
+pub type ServiceLogFn = dyn Fn(&str, &str) + Send + Sync;
+
+impl ServiceLog {
+    /// Sends one line of `service`'s output.
+    pub fn line(&self, service: &str, line: &str) {
+        (self.0)(service, line)
+    }
+}
+
+impl Default for ServiceLog {
+    fn default() -> Self {
+        ServiceLog(Arc::new(|_, _| {}))
+    }
+}
+
+impl fmt::Debug for ServiceLog {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("ServiceLog")
+    }
+}
+
+/// A service that stopped while its job ran.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServiceExit {
+    /// The service's name.
+    pub name: String,
+    /// Its exit code.
+    pub code: i32,
 }
 
 /// One step to run. Its `Debug` shows `secret_env`'s names, never values.
@@ -139,6 +220,19 @@ pub trait JobEnv: Send {
     /// `log`, and stops it at its [`StepSpec::timeout`]. Returns how it
     /// exited.
     fn run(&mut self, step: &StepSpec, log: &mut dyn FnMut(&str)) -> Result<Exit, Error>;
+
+    /// What the services run on, for step cache keys: their names, image
+    /// IDs and settings. Empty without services. Not part of
+    /// [`JobEnv::identity`], so dependency caches survive a new service
+    /// image.
+    fn services_identity(&self) -> &str {
+        ""
+    }
+
+    /// Services that have stopped since the last call, each reported once.
+    fn service_exits(&mut self) -> Vec<ServiceExit> {
+        Vec::new()
+    }
 
     /// Tears the environment down. Called once, also after failures.
     fn finish(&mut self);

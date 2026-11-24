@@ -88,6 +88,9 @@ impl Executor for Host {
         if job.docker {
             return Err(Error("docker: true needs a container job".into()));
         }
+        if !job.services.is_empty() {
+            return Err(Error("services need a container job".into()));
+        }
         Ok(Box::new(HostEnv {
             name: job.name.clone(),
             groups: Vec::new(),
@@ -186,6 +189,7 @@ mod tests {
             workspace: ws.clone(),
             git_dir: None,
             docker: false,
+            ..Default::default()
         };
         let mut env = Host.start(&job, &mut |_| {}).unwrap();
         let mut lines = Vec::new();
@@ -217,6 +221,7 @@ mod stop_tests {
             workspace: ws.clone(),
             git_dir: None,
             docker: false,
+            ..Default::default()
         };
         (Host.start(&job, &mut |_| {}).unwrap(), ws)
     }
