@@ -408,6 +408,35 @@ const ERROR_CASES: &[(&str, &str, &[&str])] = &[
         ],
     ),
     (
+        "timeouts",
+        "version: 0\non: [push]\njobs:\n  a:\n    timeout: 30\n    steps:\n      - run: x\n        timeout: 0s\n      - run: y\n        timeout: 30m1h\n",
+        &[
+            r#"job a: timeout: "30" is not a duration; write it like 90s, 30m or 1h30m"#,
+            r#"job a: step 1: timeout must be at least 1s"#,
+            r#"job a: step 2: timeout: "30m1h" is not a duration"#,
+        ],
+    ),
+    (
+        "retry rules",
+        "version: 0\non: [push]\njobs:\n  a:\n    retry: 11\n    steps: [{run: x}]\n  b:\n    retry: [{when: timeout, exit_codes: [137]}, {when: [flaky]}, {max: 0, tries: 2}]\n    steps: [{run: x}]\n",
+        &[
+            r#"job a: retry is at most 10"#,
+            r#"job b: retry: rule 1: exit_codes only match failures, so when must include failure"#,
+            r#"job b: retry: rule 2: when: unknown "flaky"; use failure, timeout or error"#,
+            r#"job b: retry: rule 3: max must be a whole number of at least 1"#,
+            r#"job b: retry: rule 3: unknown key "tries""#,
+        ],
+    ),
+    (
+        "allow_failure",
+        "version: 0\non: [push]\njobs:\n  a:\n    allow_failure: yes\n    steps:\n      - run: x\n        allow_failure: {exit_codes: [0, 256]}\n      - run: y\n        allow_failure: {codes: [1]}\n",
+        &[
+            r#"job a: allow_failure (or {exit_codes: [...]}) must be true or false"#,
+            r#"job a: step 1: allow_failure: exit_codes: exit codes are whole numbers from 1 to 255"#,
+            r#"job a: step 2: allow_failure: missing required key "exit_codes""#,
+        ],
+    ),
+    (
         "max_parallel zero",
         "version: 0\non: [push]\njobs:\n  a:\n    matrix: {os: [linux]}\n    max_parallel: 0\n    steps: [{run: x}]\n",
         &[r#"job a: max_parallel must be a whole number of at least 1"#],

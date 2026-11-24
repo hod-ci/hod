@@ -32,6 +32,9 @@ const JOB_KEYS: &[&str] = &[
     "fail_fast",
     "max_parallel",
     "concurrency",
+    "timeout",
+    "retry",
+    "allow_failure",
 ];
 const JOB_FUTURE: &[&str] = &[
     "services",
@@ -40,18 +43,30 @@ const JOB_FUTURE: &[&str] = &[
     "identity",
     "resources",
     "checkout",
-    "timeout",
     "uses",
     "with",
     "post",
 ];
 const STEP_KEYS: &[&str] = &[
-    "name", "run", "dir", "env", "if", "cache", "outputs", "push",
+    "name",
+    "run",
+    "dir",
+    "env",
+    "if",
+    "cache",
+    "outputs",
+    "push",
+    "timeout",
+    "allow_failure",
 ];
 const CONCURRENCY_KEYS: &[&str] = &["group", "policy"];
 const STEP_FUTURE: &[&str] = &[
-    "uses", "with", "id", "secrets", "identity", "reports", "annotate", "timeout", "image",
+    "uses", "with", "id", "secrets", "identity", "reports", "annotate", "image",
 ];
+const RETRY_KEYS: &[&str] = &["when", "exit_codes", "max"];
+
+/// Most attempts one `retry:` rule may add (Buildkite's limit).
+pub const MAX_RETRIES: u32 = 10;
 
 /// Most instances one job's matrix may make (GitHub's and Tekton's limit).
 pub const MAX_MATRIX_JOBS: usize = 256;
@@ -587,6 +602,18 @@ impl Compiler<'_> {
                         j.concurrency = MessageField::some(c);
                     }
                 }
+                "timeout" => {
+                    j.timeout_ms = self
+                        .duration(&f.value, &format!("{what}: timeout"))
+                        .unwrap_or_default()
+                }
+                "retry" => j.retry = self.retry(&f.value, &format!("{what}: retry")),
+                "allow_failure" => {
+                    let w = format!("{what}: allow_failure");
+                    if let Some(a) = self.allow_failure(&f.value, &w) {
+                        j.allow_failure = MessageField::some(a);
+                    }
+                }
                 "image" => {
                     if let Some(t) = self.template(&f.value, format!("{what}: image"), scope) {
                         j.image = MessageField::some(t);
@@ -1012,6 +1039,177 @@ impl Compiler<'_> {
         ok.then_some(c)
     }
 
+    /// A duration such as `90s`, `30m` or `1h30m` (units `d`, `h`, `m`
+    /// and `s`, largest first), of at least a second, in milliseconds.
+    fn duration(&mut self, n: &Node, what: &str) -> Option<u64> {
+        let text = self.scalar(n, what)?;
+        match parse_duration(&text) {
+            Some(ms) if ms >= 1000 => Some(ms),
+            Some(_) => {
+                self.diags.add(n.pos, format!("{what} must be at least 1s"));
+                None
+            }
+            None => {
+                self.diags.add(
+                    n.pos,
+                    format!("{what}: {text:?} is not a duration; write it like 90s, 30m or 1h30m"),
+                );
+                None
+            }
+        }
+    }
+
+    /// A list of exit codes, from 1 to 255: one, or a list.
+    fn exit_codes(&mut self, n: &Node, what: &str) -> Vec<i32> {
+        let items = match &n.kind {
+            Kind::Seq(items) if !items.is_empty() => items.clone(),
+            Kind::Seq(_) => {
+                self.diags
+                    .add(n.pos, format!("{what} needs at least one exit code"));
+                return Vec::new();
+            }
+            _ => vec![n.clone()],
+        };
+        let mut out = Vec::new();
+        for item in &items {
+            let code = match &item.kind {
+                Kind::Scalar(s) if s.style == TScalarStyle::Plain => s.value.parse::<i32>().ok(),
+                _ => None,
+            };
+            match code {
+                Some(c @ 1..=255) => out.push(c),
+                _ => self.diags.add(
+                    item.pos,
+                    format!("{what}: exit codes are whole numbers from 1 to 255"),
+                ),
+            }
+        }
+        out
+    }
+
+    /// `allow_failure:`: `true` (every failure), `false`, or
+    /// `{exit_codes: [...]}` (failures with those exit codes).
+    fn allow_failure(&mut self, n: &Node, what: &str) -> Option<ir::AllowFailure> {
+        if let Kind::Map(_) = &n.kind {
+            let entries = self.mapping(n, what);
+            self.check_keys(&entries, &["exit_codes"], &[], what);
+            let Some(e) = entries.iter().find(|e| e.key == "exit_codes") else {
+                self.diags.add(
+                    n.pos,
+                    format!(
+                        "{what}: missing required key \"exit_codes\" (or write allow_failure: true)"
+                    ),
+                );
+                return None;
+            };
+            let codes = self.exit_codes(&e.value, &format!("{what}: exit_codes"));
+            return (!codes.is_empty()).then(|| ir::AllowFailure {
+                exit_codes: codes,
+                ..Default::default()
+            });
+        }
+        let any = self.boolean(n, &format!("{what} (or {{exit_codes: [...]}})"))?;
+        any.then(|| ir::AllowFailure {
+            any: true,
+            ..Default::default()
+        })
+    }
+
+    /// `retry:`: a number of attempts (`retry: 2`, one rule matching every
+    /// failure), or a list of rules `{when, exit_codes, max}`.
+    fn retry(&mut self, n: &Node, what: &str) -> Vec<ir::RetryRule> {
+        let max = |c: &mut Self, n: &Node, what: &str| -> Option<u32> {
+            let v = c.count(n, what)?;
+            if v > MAX_RETRIES {
+                c.diags
+                    .add(n.pos, format!("{what} is at most {MAX_RETRIES}"));
+                return None;
+            }
+            Some(v)
+        };
+        let items = match &n.kind {
+            Kind::Seq(items) if !items.is_empty() => items.clone(),
+            Kind::Scalar(_) => {
+                return max(self, n, what)
+                    .map(|m| {
+                        vec![ir::RetryRule {
+                            max: m,
+                            ..Default::default()
+                        }]
+                    })
+                    .unwrap_or_default();
+            }
+            _ => {
+                self.diags.add(
+                    n.pos,
+                    format!("{what} must be a number of attempts, or a list of rules {{when, exit_codes, max}}"),
+                );
+                return Vec::new();
+            }
+        };
+        let mut rules = Vec::new();
+        for (i, item) in items.iter().enumerate() {
+            let rwhat = format!("{what}: rule {}", i + 1);
+            if !matches!(item.kind, Kind::Map(_)) {
+                self.diags.add(
+                    item.pos,
+                    format!("{rwhat} must be a mapping with when, exit_codes and max"),
+                );
+                continue;
+            }
+            let entries = self.mapping(item, &rwhat);
+            self.check_keys(&entries, RETRY_KEYS, &[], &rwhat);
+            let mut rule = ir::RetryRule {
+                max: 2,
+                ..Default::default()
+            };
+            for e in &entries {
+                match e.key.as_str() {
+                    "max" => rule.max = max(self, &e.value, &format!("{rwhat}: max")).unwrap_or(2),
+                    "exit_codes" => {
+                        rule.exit_codes = self.exit_codes(&e.value, &format!("{rwhat}: exit_codes"))
+                    }
+                    "when" => {
+                        use ir::RetryWhen as W;
+                        for w in self.string_list(&e.value, &format!("{rwhat}: when")) {
+                            let when = match w.as_str() {
+                                "failure" => W::RETRY_WHEN_FAILURE,
+                                "timeout" => W::RETRY_WHEN_TIMEOUT,
+                                "error" => W::RETRY_WHEN_ERROR,
+                                other => {
+                                    self.diags.add(
+                                        e.value.pos,
+                                        format!("{rwhat}: when: unknown {other:?}; use failure, timeout or error"),
+                                    );
+                                    continue;
+                                }
+                            };
+                            rule.when.push(when.into());
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            // Exit codes come from failed steps, so a rule with them can
+            // only match failures.
+            if !rule.exit_codes.is_empty()
+                && !rule.when.is_empty()
+                && !rule
+                    .when
+                    .contains(&ir::RetryWhen::RETRY_WHEN_FAILURE.into())
+            {
+                self.diags.add(
+                    item.pos,
+                    format!(
+                        "{rwhat}: exit_codes only match failures, so when must include failure"
+                    ),
+                );
+            }
+            rules.push(rule);
+        }
+        rules
+    }
+
     /// A whole number of at least 1.
     fn count(&mut self, n: &Node, what: &str) -> Option<u32> {
         if let Kind::Scalar(s) = &n.kind
@@ -1180,6 +1378,17 @@ impl Compiler<'_> {
                     s.cache = MessageField::some(cache);
                 }
                 "outputs" => s.outputs = self.string_list(&f.value, &format!("{what}: outputs")),
+                "timeout" => {
+                    s.timeout_ms = self
+                        .duration(&f.value, &format!("{what}: timeout"))
+                        .unwrap_or_default()
+                }
+                "allow_failure" => {
+                    let w = format!("{what}: allow_failure");
+                    if let Some(a) = self.allow_failure(&f.value, &w) {
+                        s.allow_failure = MessageField::some(a);
+                    }
+                }
                 "push" => {
                     s.push = self.string_list(&f.value, &format!("{what}: push"));
                     if s.push.is_empty() {
@@ -1616,6 +1825,39 @@ impl Compiler<'_> {
         }
         ok
     }
+}
+
+/// A duration such as `1h30m` in milliseconds: numbers with units `d`,
+/// `h`, `m` and `s`, each at most once, largest first. `None` if it isn't
+/// one.
+pub fn parse_duration(s: &str) -> Option<u64> {
+    let units = [
+        ('d', 86_400_000u64),
+        ('h', 3_600_000),
+        ('m', 60_000),
+        ('s', 1000),
+    ];
+    let mut rest = s.trim();
+    let mut next = 0;
+    let mut total = 0u64;
+    if rest.is_empty() {
+        return None;
+    }
+    while !rest.is_empty() {
+        let digits = rest
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(rest.len());
+        if digits == 0 {
+            return None;
+        }
+        let n: u64 = rest[..digits].parse().ok()?;
+        let unit = rest[digits..].chars().next()?;
+        let i = units[next..].iter().position(|(u, _)| *u == unit)? + next;
+        total = total.checked_add(n.checked_mul(units[i].1)?)?;
+        next = i + 1;
+        rest = &rest[digits + 1..];
+    }
+    Some(total)
 }
 
 /// A matrix instance's name: `test (linux, 1.22)`.

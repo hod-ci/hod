@@ -18,12 +18,13 @@ mod decide;
 mod diag;
 mod eval;
 pub mod event;
+pub mod failure;
 pub mod plan;
 pub mod presets;
 pub mod push;
 mod yaml;
 
-pub use compile::{MAX_JOBS, MAX_MATRIX_JOBS};
+pub use compile::{MAX_JOBS, MAX_MATRIX_JOBS, MAX_RETRIES, parse_duration};
 pub use decide::{Decision, Skip, decide_job};
 pub use diag::{Diagnostic, Diagnostics, Pos};
 pub use eval::{Context, EvalError, Pipeline, Tri, VarValues};

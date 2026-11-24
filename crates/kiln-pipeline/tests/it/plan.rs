@@ -353,3 +353,18 @@ fn plans_concurrency_groups() {
         "unexpected plan:\n{text}"
     );
 }
+
+#[test]
+fn plans_timeouts_retries_and_allowed_failures() {
+    let src = "version: 0\non: [push]\njobs:\n  a:\n    timeout: 1h30m\n    retry: 2\n    allow_failure: true\n    steps:\n      - run: x\n        timeout: 90s\n        allow_failure: {exit_codes: [1, 2]}\n  b:\n    retry: [{exit_codes: [137]}, {when: timeout, max: 1}]\n    steps: [{run: x}]\n";
+    let p = compile("p.yaml", src, &mut checker()).unwrap_or_else(|d| panic!("{d}"));
+    let text = plan(&p, &push("main")).unwrap().to_string();
+    assert!(
+        text.contains("✓ a  timeout 1h30m; retry 2; allow_failure\n      ✓ x  (timeout 1m30s)  (allow_failure 1, 2)"),
+        "unexpected plan:\n{text}"
+    );
+    assert!(
+        text.contains("✓ b  retry (2 rules)"),
+        "unexpected plan:\n{text}"
+    );
+}

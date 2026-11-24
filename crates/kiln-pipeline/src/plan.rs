@@ -50,6 +50,12 @@ pub struct JobPlan {
     pub max_parallel: u32,
     /// Its concurrency group, if it has one.
     pub group: Option<Group>,
+    /// Its own `timeout:` in milliseconds; 0 for the default.
+    pub timeout_ms: u64,
+    /// Its `retry:` rules.
+    pub retry: Vec<ir::RetryRule>,
+    /// Its `allow_failure:`.
+    pub allow_failure: Option<ir::AllowFailure>,
     /// Jobs this one needs.
     pub needs: Vec<String>,
     /// What would happen.
@@ -81,6 +87,10 @@ pub struct StepPlan {
     pub push: Vec<String>,
     /// The push grant is withheld: pull requests never get one.
     pub push_withheld: bool,
+    /// Its `timeout:` in milliseconds; 0 for none.
+    pub timeout_ms: u64,
+    /// Its `allow_failure:`.
+    pub allow_failure: Option<ir::AllowFailure>,
 }
 
 /// An error planning: an expression failed to evaluate.
@@ -151,6 +161,9 @@ pub fn plan(pipeline: &Pipeline, event: &ir::Event) -> Result<Plan, PlanError> {
                     what: format!("job {}: concurrency: group", job.name),
                     error,
                 })?,
+            timeout_ms: job.timeout_ms,
+            retry: job.retry.clone(),
+            allow_failure: job.allow_failure.as_option().cloned(),
             needs: job.needs.clone(),
             status: Status::Run,
             reason: String::new(),
@@ -221,6 +234,8 @@ pub fn plan(pipeline: &Pipeline, event: &ir::Event) -> Result<Plan, PlanError> {
                     cached: step.cache.is_set(),
                     push: step.push.clone(),
                     push_withheld: !step.push.is_empty() && event.pull_request.is_set(),
+                    timeout_ms: step.timeout_ms,
+                    allow_failure: step.allow_failure.as_option().cloned(),
                 };
                 let what = format!("job {}: step {}: if", job.name, i + 1);
                 let cond = step.condition.as_option();
@@ -400,6 +415,15 @@ fn order(jobs: &[ir::Job]) -> Vec<&ir::Job> {
     out
 }
 
+/// `allow_failure`, or `allow_failure 1, 2` for some exit codes.
+fn allow_text(a: &ir::AllowFailure) -> String {
+    if a.any {
+        return "allow_failure".into();
+    }
+    let codes: Vec<String> = a.exit_codes.iter().map(i32::to_string).collect();
+    format!("allow_failure {}", codes.join(", "))
+}
+
 fn mark(s: Status) -> &'static str {
     match s {
         Status::Run => "✓",
@@ -463,6 +487,22 @@ impl fmt::Display for Plan {
             if let Some(g) = &j.group {
                 notes.push(format!("group {} ({})", g.name, g.policy));
             }
+            if j.timeout_ms > 0 {
+                notes.push(format!(
+                    "timeout {}",
+                    crate::failure::duration_text(j.timeout_ms)
+                ));
+            }
+            match j.retry.as_slice() {
+                [] => {}
+                [r] if r.when.is_empty() && r.exit_codes.is_empty() => {
+                    notes.push(format!("retry {}", r.max))
+                }
+                rules => notes.push(format!("retry ({} rules)", rules.len())),
+            }
+            if let Some(a) = &j.allow_failure {
+                notes.push(allow_text(a));
+            }
             if !j.caches.is_empty() {
                 let names: Vec<String> = j.caches.iter().map(cache_name).collect();
                 notes.push(format!("cache {}", names.join(", ")));
@@ -495,6 +535,16 @@ impl fmt::Display for Plan {
                     write!(sl, "  (no push: pull requests can't push)")?;
                 } else if !s.push.is_empty() {
                     write!(sl, "  (may push {})", s.push.join(", "))?;
+                }
+                if s.timeout_ms > 0 {
+                    write!(
+                        sl,
+                        "  (timeout {})",
+                        crate::failure::duration_text(s.timeout_ms)
+                    )?;
+                }
+                if let Some(a) = &s.allow_failure {
+                    write!(sl, "  ({})", allow_text(a))?;
                 }
                 if !s.reason.is_empty() {
                     write!(sl, "  {}", s.reason)?;

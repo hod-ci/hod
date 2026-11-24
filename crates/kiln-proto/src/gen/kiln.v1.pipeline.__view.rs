@@ -2834,6 +2834,22 @@ pub struct JobView<'a> {
     pub concurrency: ::buffa::MessageFieldView<
         super::super::__buffa::view::ConcurrencyView<'a>,
     >,
+    /// How long the job may run (`timeout:`), in milliseconds; 0 means the
+    /// default: the server's, or `kiln run`'s.
+    ///
+    /// Field 13: `timeout_ms`
+    pub timeout_ms: u64,
+    /// When a job that didn't succeed runs again (`retry:`): the first rule
+    /// that matches and has attempts left.
+    ///
+    /// Field 14: `retry`
+    pub retry: ::buffa::RepeatedView<'a, super::super::__buffa::view::RetryRuleView<'a>>,
+    /// Failures that don't fail the run (`allow_failure:`). Unset: none.
+    ///
+    /// Field 15: `allow_failure`
+    pub allow_failure: ::buffa::MessageFieldView<
+        super::super::__buffa::view::AllowFailureView<'a>,
+    >,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for JobView<'a> {
@@ -2985,6 +3001,34 @@ impl<'a> ::buffa::MessageView<'a> for JobView<'a> {
                     }
                 }
             }
+            13u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.timeout_ms = ::buffa::types::decode_uint64(&mut cur)?;
+            }
+            15u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.allow_failure.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.allow_failure = ::buffa::MessageFieldView::set(
+                            <super::super::__buffa::view::AllowFailureView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
+            }
             2u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
@@ -3040,6 +3084,24 @@ impl<'a> ::buffa::MessageView<'a> for JobView<'a> {
                 view.dependency_caches
                     .push(
                         <super::super::__buffa::view::DependencyCacheView as ::buffa::MessageView>::decode_view_ctx(
+                            sub,
+                            __sub_ctx,
+                        )?,
+                    );
+            }
+            14u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                ctx.register_element_memory(
+                    ::core::mem::size_of::<super::super::__buffa::view::RetryRuleView>(),
+                )?;
+                view.retry
+                    .push(
+                        <super::super::__buffa::view::RetryRuleView as ::buffa::MessageView>::decode_view_ctx(
                             sub,
                             __sub_ctx,
                         )?,
@@ -3183,6 +3245,21 @@ impl<'a> ::buffa::MessageView<'a> for JobView<'a> {
                 }
                 None => ::buffa::MessageField::none(),
             },
+            timeout_ms: self.timeout_ms,
+            retry: self
+                .retry
+                .iter()
+                .map(|v| v.to_owned_from_source(__buffa_src))
+                .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
+            allow_failure: match self.allow_failure.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        super::super::AllowFailure,
+                        ::buffa::Inline<super::super::AllowFailure>,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -3269,6 +3346,25 @@ impl<'a> ::buffa::ViewEncode<'a> for JobView<'a> {
         if self.concurrency.is_set() {
             let __slot = __cache.reserve();
             let inner_size = self.concurrency.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.timeout_ms != 0u64 {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(self.timeout_ms) as u64;
+        }
+        for v in &self.retry {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.allow_failure.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.allow_failure.compute_size(__cache);
             __cache.set(__slot, inner_size);
             size
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
@@ -3379,6 +3475,25 @@ impl<'a> ::buffa::ViewEncode<'a> for JobView<'a> {
             );
             self.concurrency.write_to(__cache, buf);
         }
+        if self.timeout_ms != 0u64 {
+            ::buffa::types::put_uint64_field(13u32, self.timeout_ms, buf);
+        }
+        for v in &self.retry {
+            ::buffa::types::put_len_delimited_header(
+                14u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            v.write_to(__cache, buf);
+        }
+        if self.allow_failure.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                15u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.allow_failure.write_to(__cache, buf);
+        }
         self.__buffa_unknown_fields.write_to(buf);
     }
 }
@@ -3465,6 +3580,21 @@ impl<'__a> ::serde::Serialize for JobView<'__a> {
         {
             if let ::core::option::Option::Some(__v) = self.concurrency.as_option() {
                 __map.serialize_entry("concurrency", __v)?;
+            }
+        }
+        if !::buffa::json_helpers::skip_if::is_zero_u64(&self.timeout_ms) {
+            __map
+                .serialize_entry(
+                    "timeoutMs",
+                    &::buffa::json_helpers::ProtoJson(&self.timeout_ms),
+                )?;
+        }
+        if !self.retry.is_empty() {
+            __map.serialize_entry("retry", &*self.retry)?;
+        }
+        {
+            if let ::core::option::Option::Some(__v) = self.allow_failure.as_option() {
+                __map.serialize_entry("allowFailure", __v)?;
             }
         }
         __map.end()
@@ -3664,6 +3794,33 @@ impl JobOwnedView {
     ) -> &::buffa::MessageFieldView<super::super::__buffa::view::ConcurrencyView<'_>> {
         &self.0.reborrow().concurrency
     }
+    /// How long the job may run (`timeout:`), in milliseconds; 0 means the
+    /// default: the server's, or `kiln run`'s.
+    ///
+    /// Field 13: `timeout_ms`
+    #[must_use]
+    pub fn timeout_ms(&self) -> u64 {
+        self.0.reborrow().timeout_ms
+    }
+    /// When a job that didn't succeed runs again (`retry:`): the first rule
+    /// that matches and has attempts left.
+    ///
+    /// Field 14: `retry`
+    #[must_use]
+    pub fn retry(
+        &self,
+    ) -> &::buffa::RepeatedView<'_, super::super::__buffa::view::RetryRuleView<'_>> {
+        &self.0.reborrow().retry
+    }
+    /// Failures that don't fail the run (`allow_failure:`). Unset: none.
+    ///
+    /// Field 15: `allow_failure`
+    #[must_use]
+    pub fn allow_failure(
+        &self,
+    ) -> &::buffa::MessageFieldView<super::super::__buffa::view::AllowFailureView<'_>> {
+        &self.0.reborrow().allow_failure
+    }
 }
 impl ::core::convert::From<::buffa::OwnedView<JobView<'static>>> for JobOwnedView {
     fn from(inner: ::buffa::OwnedView<JobView<'static>>) -> Self {
@@ -3685,6 +3842,690 @@ impl ::buffa::HasMessageView for super::super::Job {
     type ViewHandle = JobOwnedView;
 }
 impl ::serde::Serialize for JobOwnedView {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        ::serde::Serialize::serialize(&self.0, __s)
+    }
+}
+/// RetryRule is one `retry:` rule.
+#[derive(Clone, Debug, Default)]
+pub struct RetryRuleView<'a> {
+    /// What it retries; empty means every failure, timeout and error.
+    ///
+    /// Field 1: `when`
+    pub when: ::buffa::RepeatedView<'a, ::buffa::EnumValue<super::super::RetryWhen>>,
+    /// Only failures of a step with one of these exit codes; empty means any.
+    ///
+    /// Field 2: `exit_codes`
+    pub exit_codes: ::buffa::RepeatedView<'a, i32>,
+    /// How many more attempts it allows, from 1 to 10.
+    ///
+    /// Field 3: `max`
+    pub max: u32,
+    pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
+}
+impl<'a> ::buffa::MessageView<'a> for RetryRuleView<'a> {
+    type Owned = super::super::RetryRule;
+    fn decode_view(buf: &'a [u8]) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
+        let __elem = ::core::cell::Cell::new(::buffa::DEFAULT_ELEMENT_MEMORY_LIMIT);
+        <Self as ::buffa::MessageView>::decode_view_ctx(
+            buf,
+            ::buffa::DecodeContext::new(::buffa::RECURSION_LIMIT, &__limit)
+                .with_element_memory(&__elem),
+        )
+    }
+    fn decode_view_with_ctx(
+        buf: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        <Self as ::buffa::MessageView>::decode_view_ctx(buf, ctx)
+    }
+    #[inline]
+    fn merge_view_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        cur: &'a [u8],
+        before_tag: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<&'a [u8], ::buffa::DecodeError> {
+        let _ = ctx;
+        #[allow(unused_variables)]
+        let view = self;
+        let mut cur = cur;
+        match tag.field_number() {
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.max = ::buffa::types::decode_uint32(&mut cur)?;
+            }
+            1u32 => {
+                if tag.wire_type() == ::buffa::encoding::WireType::LengthDelimited {
+                    let payload = ::buffa::types::borrow_bytes(&mut cur)?;
+                    view.when.reserve(::buffa::encoding::count_varints(payload));
+                    let mut pcur: &[u8] = payload;
+                    while !pcur.is_empty() {
+                        view.when
+                            .push(
+                                ::buffa::EnumValue::from(
+                                    ::buffa::types::decode_int32_packed(&mut pcur)?,
+                                ),
+                            );
+                    }
+                } else if tag.wire_type() == ::buffa::encoding::WireType::Varint {
+                    view.when
+                        .push(
+                            ::buffa::EnumValue::from(
+                                ::buffa::types::decode_int32(&mut cur)?,
+                            ),
+                        );
+                } else {
+                    return Err(
+                        ::buffa::encoding::wire_type_mismatch(
+                            tag,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        ),
+                    );
+                }
+            }
+            2u32 => {
+                if tag.wire_type() == ::buffa::encoding::WireType::LengthDelimited {
+                    let payload = ::buffa::types::borrow_bytes(&mut cur)?;
+                    ::buffa::types::extend_packed_int32(
+                        payload,
+                        view.exit_codes.as_mut_vec(),
+                        ::buffa::encoding::count_varints(payload),
+                    )?;
+                } else if tag.wire_type() == ::buffa::encoding::WireType::Varint {
+                    view.exit_codes.push(::buffa::types::decode_int32(&mut cur)?);
+                } else {
+                    return Err(
+                        ::buffa::encoding::wire_type_mismatch(
+                            tag,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        ),
+                    );
+                }
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
+                let span_len = before_tag.len() - cur.len();
+                view.__buffa_unknown_fields.push_record(before_tag, span_len, ctx)?;
+            }
+        }
+        ::core::result::Result::Ok(cur)
+    }
+    fn to_owned_message(
+        &self,
+    ) -> ::core::result::Result<super::super::RetryRule, ::buffa::DecodeError> {
+        self.to_owned_from_source(None)
+    }
+    #[allow(clippy::useless_conversion, clippy::needless_update)]
+    fn to_owned_from_source(
+        &self,
+        __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+    ) -> ::core::result::Result<super::super::RetryRule, ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::alloc::string::ToString as _;
+        let _ = __buffa_src;
+        ::core::result::Result::Ok(super::super::RetryRule {
+            when: self.when.to_vec(),
+            exit_codes: self.exit_codes.to_vec(),
+            max: self.max,
+            __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
+            ..::core::default::Default::default()
+        })
+    }
+}
+impl<'a> ::buffa::ViewEncode<'a> for RetryRuleView<'a> {
+    #[allow(clippy::needless_borrow, clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if !self.when.is_empty() {
+            let payload: u64 = self
+                .when
+                .iter()
+                .map(|v| ::buffa::types::int32_encoded_len(v.to_i32()) as u64)
+                .sum::<u64>();
+            size += 1u64 + ::buffa::encoding::varint_len(payload) as u64 + payload;
+        }
+        if !self.exit_codes.is_empty() {
+            let payload: u64 = self
+                .exit_codes
+                .iter()
+                .map(|&v| ::buffa::types::int32_encoded_len(v) as u64)
+                .sum::<u64>();
+            size += 1u64 + ::buffa::encoding::varint_len(payload) as u64 + payload;
+        }
+        if self.max != 0u32 {
+            size += 1u64 + ::buffa::types::uint32_encoded_len(self.max) as u64;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u64;
+        ::buffa::saturate_size(size)
+    }
+    #[allow(clippy::needless_borrow)]
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if !self.when.is_empty() {
+            let payload: u64 = self
+                .when
+                .iter()
+                .map(|v| ::buffa::types::int32_encoded_len(v.to_i32()) as u64)
+                .sum::<u64>();
+            ::buffa::types::put_len_delimited_header(1u32, payload, buf);
+            for v in &self.when {
+                ::buffa::types::encode_int32(v.to_i32(), buf);
+            }
+        }
+        if !self.exit_codes.is_empty() {
+            let payload: u64 = self
+                .exit_codes
+                .iter()
+                .map(|&v| ::buffa::types::int32_encoded_len(v) as u64)
+                .sum::<u64>();
+            ::buffa::types::put_len_delimited_header(2u32, payload, buf);
+            for &v in &self.exit_codes {
+                ::buffa::types::encode_int32(v, buf);
+            }
+        }
+        if self.max != 0u32 {
+            ::buffa::types::put_uint32_field(3u32, self.max, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+}
+/// Serializes this view as protobuf JSON.
+///
+/// Implicit-presence fields with default values are omitted, `required`
+/// fields are always emitted, explicit-presence (`optional`) fields are
+/// emitted only when set, bytes fields are base64-encoded, and enum
+/// values are their proto name strings.
+///
+/// This impl uses `serialize_map(None)` because the number of emitted
+/// fields depends on default-omission rules; serializers that require
+/// known map lengths (e.g. `bincode`) will return a runtime error.
+/// Use the owned message type for those formats.
+impl<'__a> ::serde::Serialize for RetryRuleView<'__a> {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        use ::serde::ser::SerializeMap as _;
+        let mut __map = __s.serialize_map(::core::option::Option::None)?;
+        if !self.when.is_empty() {
+            __map
+                .serialize_entry(
+                    "when",
+                    &::buffa::json_helpers::EnumSeqJson(&self.when),
+                )?;
+        }
+        if !self.exit_codes.is_empty() {
+            __map
+                .serialize_entry(
+                    "exitCodes",
+                    &::buffa::json_helpers::RepeatedJson(&self.exit_codes),
+                )?;
+        }
+        if !::buffa::json_helpers::skip_if::is_zero_u32(&self.max) {
+            __map.serialize_entry("max", &::buffa::json_helpers::ProtoJson(&self.max))?;
+        }
+        __map.end()
+    }
+}
+impl<'a> ::buffa::MessageName for RetryRuleView<'a> {
+    const PACKAGE: &'static str = "kiln.v1";
+    const NAME: &'static str = "RetryRule";
+    const FULL_NAME: &'static str = "kiln.v1.RetryRule";
+    const TYPE_URL: &'static str = "type.googleapis.com/kiln.v1.RetryRule";
+}
+::buffa::impl_default_view_instance!(RetryRuleView);
+::buffa::impl_view_reborrow!(RetryRuleView);
+/** Self-contained, `'static` owned view of a `RetryRule` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`RetryRuleView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`RetryRuleView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+#[derive(Clone, Debug)]
+pub struct RetryRuleOwnedView(::buffa::OwnedView<RetryRuleView<'static>>);
+impl RetryRuleOwnedView {
+    /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+    ///
+    /// The view borrows directly from the buffer's data; the buffer is
+    /// retained inside the returned handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+    /// protobuf data.
+    pub fn decode(
+        bytes: ::buffa::bytes::Bytes,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            RetryRuleOwnedView(::buffa::OwnedView::decode(bytes)?),
+        )
+    }
+    /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+    /// max message size).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+    /// exceeds the configured limits.
+    pub fn decode_with_options(
+        bytes: ::buffa::bytes::Bytes,
+        opts: &::buffa::DecodeOptions,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            RetryRuleOwnedView(::buffa::OwnedView::decode_with_options(bytes, opts)?),
+        )
+    }
+    /// Build from an owned message via an encode → decode round-trip.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError::MessageTooLarge`] if the
+    /// message's encoded size exceeds the 2 GiB protobuf limit, or
+    /// another [`::buffa::DecodeError`] if the re-encoded bytes are
+    /// somehow invalid (should not happen for well-formed messages).
+    pub fn from_owned(
+        msg: &super::super::RetryRule,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            RetryRuleOwnedView(::buffa::OwnedView::from_owned(msg)?),
+        )
+    }
+    /// Borrow the full [`RetryRuleView`] with its lifetime tied to `&self`.
+    #[must_use]
+    pub fn view(&self) -> &RetryRuleView<'_> {
+        self.0.reborrow()
+    }
+    /// Convert to the owned message type.
+    ///
+    /// Infallible: this type's constructors wire-decode their
+    /// buffer, and a view produced by wire decoding always
+    /// converts. Delegates to [`::buffa::OwnedView::to_owned_message`],
+    /// whose contract also governs handles converted from a raw
+    /// [`::buffa::OwnedView`].
+    #[must_use]
+    pub fn to_owned_message(&self) -> super::super::RetryRule {
+        self.0.to_owned_message()
+    }
+    /// The underlying bytes buffer.
+    #[must_use]
+    pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+        self.0.bytes()
+    }
+    /// Consume the handle, returning the underlying bytes buffer.
+    #[must_use]
+    pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+        self.0.into_bytes()
+    }
+    /// What it retries; empty means every failure, timeout and error.
+    ///
+    /// Field 1: `when`
+    #[must_use]
+    pub fn when(
+        &self,
+    ) -> &::buffa::RepeatedView<'_, ::buffa::EnumValue<super::super::RetryWhen>> {
+        &self.0.reborrow().when
+    }
+    /// Only failures of a step with one of these exit codes; empty means any.
+    ///
+    /// Field 2: `exit_codes`
+    #[must_use]
+    pub fn exit_codes(&self) -> &::buffa::RepeatedView<'_, i32> {
+        &self.0.reborrow().exit_codes
+    }
+    /// How many more attempts it allows, from 1 to 10.
+    ///
+    /// Field 3: `max`
+    #[must_use]
+    pub fn max(&self) -> u32 {
+        self.0.reborrow().max
+    }
+}
+impl ::core::convert::From<::buffa::OwnedView<RetryRuleView<'static>>>
+for RetryRuleOwnedView {
+    fn from(inner: ::buffa::OwnedView<RetryRuleView<'static>>) -> Self {
+        RetryRuleOwnedView(inner)
+    }
+}
+impl ::core::convert::From<RetryRuleOwnedView>
+for ::buffa::OwnedView<RetryRuleView<'static>> {
+    fn from(wrapper: RetryRuleOwnedView) -> Self {
+        wrapper.0
+    }
+}
+impl ::core::convert::AsRef<::buffa::OwnedView<RetryRuleView<'static>>>
+for RetryRuleOwnedView {
+    fn as_ref(&self) -> &::buffa::OwnedView<RetryRuleView<'static>> {
+        &self.0
+    }
+}
+impl ::buffa::HasMessageView for super::super::RetryRule {
+    type View<'a> = RetryRuleView<'a>;
+    type ViewHandle = RetryRuleOwnedView;
+}
+impl ::serde::Serialize for RetryRuleOwnedView {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        ::serde::Serialize::serialize(&self.0, __s)
+    }
+}
+/// AllowFailure says which failures of a job or step are allowed: they
+/// don't fail the job (for a step) or the run (for a job).
+#[derive(Clone, Debug, Default)]
+pub struct AllowFailureView<'a> {
+    /// Every failure, timeout and error (`allow_failure: true`).
+    ///
+    /// Field 1: `any`
+    pub any: bool,
+    /// Only failures of a step with one of these exit codes.
+    ///
+    /// Field 2: `exit_codes`
+    pub exit_codes: ::buffa::RepeatedView<'a, i32>,
+    pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
+}
+impl<'a> ::buffa::MessageView<'a> for AllowFailureView<'a> {
+    type Owned = super::super::AllowFailure;
+    fn decode_view(buf: &'a [u8]) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
+        let __elem = ::core::cell::Cell::new(::buffa::DEFAULT_ELEMENT_MEMORY_LIMIT);
+        <Self as ::buffa::MessageView>::decode_view_ctx(
+            buf,
+            ::buffa::DecodeContext::new(::buffa::RECURSION_LIMIT, &__limit)
+                .with_element_memory(&__elem),
+        )
+    }
+    fn decode_view_with_ctx(
+        buf: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        <Self as ::buffa::MessageView>::decode_view_ctx(buf, ctx)
+    }
+    #[inline]
+    fn merge_view_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        cur: &'a [u8],
+        before_tag: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<&'a [u8], ::buffa::DecodeError> {
+        let _ = ctx;
+        #[allow(unused_variables)]
+        let view = self;
+        let mut cur = cur;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.any = ::buffa::types::decode_bool(&mut cur)?;
+            }
+            2u32 => {
+                if tag.wire_type() == ::buffa::encoding::WireType::LengthDelimited {
+                    let payload = ::buffa::types::borrow_bytes(&mut cur)?;
+                    ::buffa::types::extend_packed_int32(
+                        payload,
+                        view.exit_codes.as_mut_vec(),
+                        ::buffa::encoding::count_varints(payload),
+                    )?;
+                } else if tag.wire_type() == ::buffa::encoding::WireType::Varint {
+                    view.exit_codes.push(::buffa::types::decode_int32(&mut cur)?);
+                } else {
+                    return Err(
+                        ::buffa::encoding::wire_type_mismatch(
+                            tag,
+                            ::buffa::encoding::WireType::LengthDelimited,
+                        ),
+                    );
+                }
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
+                let span_len = before_tag.len() - cur.len();
+                view.__buffa_unknown_fields.push_record(before_tag, span_len, ctx)?;
+            }
+        }
+        ::core::result::Result::Ok(cur)
+    }
+    fn to_owned_message(
+        &self,
+    ) -> ::core::result::Result<super::super::AllowFailure, ::buffa::DecodeError> {
+        self.to_owned_from_source(None)
+    }
+    #[allow(clippy::useless_conversion, clippy::needless_update)]
+    fn to_owned_from_source(
+        &self,
+        __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+    ) -> ::core::result::Result<super::super::AllowFailure, ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::alloc::string::ToString as _;
+        let _ = __buffa_src;
+        ::core::result::Result::Ok(super::super::AllowFailure {
+            any: self.any,
+            exit_codes: self.exit_codes.to_vec(),
+            __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
+            ..::core::default::Default::default()
+        })
+    }
+}
+impl<'a> ::buffa::ViewEncode<'a> for AllowFailureView<'a> {
+    #[allow(clippy::needless_borrow, clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if self.any {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
+        if !self.exit_codes.is_empty() {
+            let payload: u64 = self
+                .exit_codes
+                .iter()
+                .map(|&v| ::buffa::types::int32_encoded_len(v) as u64)
+                .sum::<u64>();
+            size += 1u64 + ::buffa::encoding::varint_len(payload) as u64 + payload;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u64;
+        ::buffa::saturate_size(size)
+    }
+    #[allow(clippy::needless_borrow)]
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if self.any {
+            ::buffa::types::put_bool_field(1u32, self.any, buf);
+        }
+        if !self.exit_codes.is_empty() {
+            let payload: u64 = self
+                .exit_codes
+                .iter()
+                .map(|&v| ::buffa::types::int32_encoded_len(v) as u64)
+                .sum::<u64>();
+            ::buffa::types::put_len_delimited_header(2u32, payload, buf);
+            for &v in &self.exit_codes {
+                ::buffa::types::encode_int32(v, buf);
+            }
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+}
+/// Serializes this view as protobuf JSON.
+///
+/// Implicit-presence fields with default values are omitted, `required`
+/// fields are always emitted, explicit-presence (`optional`) fields are
+/// emitted only when set, bytes fields are base64-encoded, and enum
+/// values are their proto name strings.
+///
+/// This impl uses `serialize_map(None)` because the number of emitted
+/// fields depends on default-omission rules; serializers that require
+/// known map lengths (e.g. `bincode`) will return a runtime error.
+/// Use the owned message type for those formats.
+impl<'__a> ::serde::Serialize for AllowFailureView<'__a> {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        use ::serde::ser::SerializeMap as _;
+        let mut __map = __s.serialize_map(::core::option::Option::None)?;
+        if self.any {
+            __map.serialize_entry("any", &self.any)?;
+        }
+        if !self.exit_codes.is_empty() {
+            __map
+                .serialize_entry(
+                    "exitCodes",
+                    &::buffa::json_helpers::RepeatedJson(&self.exit_codes),
+                )?;
+        }
+        __map.end()
+    }
+}
+impl<'a> ::buffa::MessageName for AllowFailureView<'a> {
+    const PACKAGE: &'static str = "kiln.v1";
+    const NAME: &'static str = "AllowFailure";
+    const FULL_NAME: &'static str = "kiln.v1.AllowFailure";
+    const TYPE_URL: &'static str = "type.googleapis.com/kiln.v1.AllowFailure";
+}
+::buffa::impl_default_view_instance!(AllowFailureView);
+::buffa::impl_view_reborrow!(AllowFailureView);
+/** Self-contained, `'static` owned view of a `AllowFailure` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`AllowFailureView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`AllowFailureView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+#[derive(Clone, Debug)]
+pub struct AllowFailureOwnedView(::buffa::OwnedView<AllowFailureView<'static>>);
+impl AllowFailureOwnedView {
+    /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+    ///
+    /// The view borrows directly from the buffer's data; the buffer is
+    /// retained inside the returned handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+    /// protobuf data.
+    pub fn decode(
+        bytes: ::buffa::bytes::Bytes,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            AllowFailureOwnedView(::buffa::OwnedView::decode(bytes)?),
+        )
+    }
+    /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+    /// max message size).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+    /// exceeds the configured limits.
+    pub fn decode_with_options(
+        bytes: ::buffa::bytes::Bytes,
+        opts: &::buffa::DecodeOptions,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            AllowFailureOwnedView(::buffa::OwnedView::decode_with_options(bytes, opts)?),
+        )
+    }
+    /// Build from an owned message via an encode → decode round-trip.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError::MessageTooLarge`] if the
+    /// message's encoded size exceeds the 2 GiB protobuf limit, or
+    /// another [`::buffa::DecodeError`] if the re-encoded bytes are
+    /// somehow invalid (should not happen for well-formed messages).
+    pub fn from_owned(
+        msg: &super::super::AllowFailure,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            AllowFailureOwnedView(::buffa::OwnedView::from_owned(msg)?),
+        )
+    }
+    /// Borrow the full [`AllowFailureView`] with its lifetime tied to `&self`.
+    #[must_use]
+    pub fn view(&self) -> &AllowFailureView<'_> {
+        self.0.reborrow()
+    }
+    /// Convert to the owned message type.
+    ///
+    /// Infallible: this type's constructors wire-decode their
+    /// buffer, and a view produced by wire decoding always
+    /// converts. Delegates to [`::buffa::OwnedView::to_owned_message`],
+    /// whose contract also governs handles converted from a raw
+    /// [`::buffa::OwnedView`].
+    #[must_use]
+    pub fn to_owned_message(&self) -> super::super::AllowFailure {
+        self.0.to_owned_message()
+    }
+    /// The underlying bytes buffer.
+    #[must_use]
+    pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+        self.0.bytes()
+    }
+    /// Consume the handle, returning the underlying bytes buffer.
+    #[must_use]
+    pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+        self.0.into_bytes()
+    }
+    /// Every failure, timeout and error (`allow_failure: true`).
+    ///
+    /// Field 1: `any`
+    #[must_use]
+    pub fn any(&self) -> bool {
+        self.0.reborrow().any
+    }
+    /// Only failures of a step with one of these exit codes.
+    ///
+    /// Field 2: `exit_codes`
+    #[must_use]
+    pub fn exit_codes(&self) -> &::buffa::RepeatedView<'_, i32> {
+        &self.0.reborrow().exit_codes
+    }
+}
+impl ::core::convert::From<::buffa::OwnedView<AllowFailureView<'static>>>
+for AllowFailureOwnedView {
+    fn from(inner: ::buffa::OwnedView<AllowFailureView<'static>>) -> Self {
+        AllowFailureOwnedView(inner)
+    }
+}
+impl ::core::convert::From<AllowFailureOwnedView>
+for ::buffa::OwnedView<AllowFailureView<'static>> {
+    fn from(wrapper: AllowFailureOwnedView) -> Self {
+        wrapper.0
+    }
+}
+impl ::core::convert::AsRef<::buffa::OwnedView<AllowFailureView<'static>>>
+for AllowFailureOwnedView {
+    fn as_ref(&self) -> &::buffa::OwnedView<AllowFailureView<'static>> {
+        &self.0
+    }
+}
+impl ::buffa::HasMessageView for super::super::AllowFailure {
+    type View<'a> = AllowFailureView<'a>;
+    type ViewHandle = AllowFailureOwnedView;
+}
+impl ::serde::Serialize for AllowFailureOwnedView {
     fn serialize<__S: ::serde::Serializer>(
         &self,
         __s: __S,
@@ -5143,6 +5984,18 @@ pub struct StepView<'a> {
     ///
     /// Field 9: `push`
     pub push: ::buffa::RepeatedView<'a, &'a str>,
+    /// How long the step may run (`timeout:`), in milliseconds; 0 means no
+    /// limit of its own.
+    ///
+    /// Field 10: `timeout_ms`
+    pub timeout_ms: u64,
+    /// Failures of the step that don't fail its job (`allow_failure:`): later
+    /// steps run.
+    ///
+    /// Field 11: `allow_failure`
+    pub allow_failure: ::buffa::MessageFieldView<
+        super::super::__buffa::view::AllowFailureView<'a>,
+    >,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for StepView<'a> {
@@ -5252,6 +6105,34 @@ impl<'a> ::buffa::MessageView<'a> for StepView<'a> {
                     None => {
                         view.location = ::buffa::MessageFieldView::set(
                             <super::super::__buffa::view::LocationView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
+            }
+            10u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.timeout_ms = ::buffa::types::decode_uint64(&mut cur)?;
+            }
+            11u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.allow_failure.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.allow_failure = ::buffa::MessageFieldView::set(
+                            <super::super::__buffa::view::AllowFailureView as ::buffa::MessageView>::decode_view_ctx(
                                 sub,
                                 __sub_ctx,
                             )?,
@@ -5392,6 +6273,16 @@ impl<'a> ::buffa::MessageView<'a> for StepView<'a> {
                 None => ::buffa::MessageField::none(),
             },
             push: self.push.iter().map(|s| s.to_string()).collect(),
+            timeout_ms: self.timeout_ms,
+            allow_failure: match self.allow_failure.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        super::super::AllowFailure,
+                        ::buffa::Inline<super::super::AllowFailure>,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -5453,6 +6344,17 @@ impl<'a> ::buffa::ViewEncode<'a> for StepView<'a> {
         }
         for v in &self.push {
             size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
+        if self.timeout_ms != 0u64 {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(self.timeout_ms) as u64;
+        }
+        if self.allow_failure.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.allow_failure.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
         }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
@@ -5530,6 +6432,17 @@ impl<'a> ::buffa::ViewEncode<'a> for StepView<'a> {
         for v in &self.push {
             ::buffa::types::put_string_field(9u32, v, buf);
         }
+        if self.timeout_ms != 0u64 {
+            ::buffa::types::put_uint64_field(10u32, self.timeout_ms, buf);
+        }
+        if self.allow_failure.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                11u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.allow_failure.write_to(__cache, buf);
+        }
         self.__buffa_unknown_fields.write_to(buf);
     }
 }
@@ -5604,6 +6517,18 @@ impl<'__a> ::serde::Serialize for StepView<'__a> {
         }
         if !self.push.is_empty() {
             __map.serialize_entry("push", &*self.push)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_zero_u64(&self.timeout_ms) {
+            __map
+                .serialize_entry(
+                    "timeoutMs",
+                    &::buffa::json_helpers::ProtoJson(&self.timeout_ms),
+                )?;
+        }
+        {
+            if let ::core::option::Option::Some(__v) = self.allow_failure.as_option() {
+                __map.serialize_entry("allowFailure", __v)?;
+            }
         }
         __map.end()
     }
@@ -5764,6 +6689,24 @@ impl StepOwnedView {
     #[must_use]
     pub fn push(&self) -> &::buffa::RepeatedView<'_, &'_ str> {
         &self.0.reborrow().push
+    }
+    /// How long the step may run (`timeout:`), in milliseconds; 0 means no
+    /// limit of its own.
+    ///
+    /// Field 10: `timeout_ms`
+    #[must_use]
+    pub fn timeout_ms(&self) -> u64 {
+        self.0.reborrow().timeout_ms
+    }
+    /// Failures of the step that don't fail its job (`allow_failure:`): later
+    /// steps run.
+    ///
+    /// Field 11: `allow_failure`
+    #[must_use]
+    pub fn allow_failure(
+        &self,
+    ) -> &::buffa::MessageFieldView<super::super::__buffa::view::AllowFailureView<'_>> {
+        &self.0.reborrow().allow_failure
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<StepView<'static>>> for StepOwnedView {
