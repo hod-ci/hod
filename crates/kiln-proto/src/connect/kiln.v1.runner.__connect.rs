@@ -388,6 +388,12 @@ pub const RUNNER_SERVICE_PREPARE_UPLOAD_SPEC: ::connectrpc::Spec = ::connectrpc:
 /// (docs/design/runner-protocol.md). The runner always calls the server, and
 /// every call is unary and safe to retry.
 ///
+/// RegisterRunner and GetAccessToken need no bearer token, Sync the runner's
+/// access token, and a job's own RPCs (PushJobEvents, CompleteJob,
+/// LookupCache, CommitCache, PrepareUpload) its job token from the
+/// assignment. A job token is for one job and one lease: once the job ends or
+/// is given to another runner, its calls fail with UNAUTHENTICATED.
+///
 /// # Implementing handlers
 ///
 /// Implement methods with plain `async fn`; the returned future satisfies

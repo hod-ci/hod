@@ -45,7 +45,9 @@ pub(crate) fn client(s: &TestServer, credential: Option<&str>) -> Client {
 
 /// A registered fake runner.
 pub(crate) struct Runner {
+    /// With its access token.
     pub(crate) c: Client,
+    url: String,
     id: String,
     key: kiln_proto::identity::SigningKey,
     audience: String,
@@ -84,10 +86,18 @@ impl Runner {
             .into_owned();
         Runner {
             c: client(s, Some(&r.credential.token)),
+            url: s.url.clone(),
             id: r.runner_id,
             key,
             audience: r.audience,
         }
+    }
+
+    /// A client for `a`'s own RPCs, with its job token.
+    pub(crate) fn job(&self, a: &ir::JobAssignment) -> Client {
+        let config = ClientConfig::new(self.url.parse().unwrap())
+            .with_default_header("authorization", format!("Bearer {}", a.job_token));
+        RunnerServiceClient::new(HttpClient::plaintext(), config)
     }
 
     /// An assertion with this `jti`, signed with the runner's key.
@@ -113,17 +123,17 @@ impl Runner {
         Ok(r.credential.token.clone())
     }
 
-    /// Syncs reporting `running` (job ID, lease ID) and `free` slots.
-    async fn sync(&self, running: &[(&str, &str)], free: u32) -> ir::SyncResponse {
+    /// Syncs reporting `running` (job ID, lease) and `free` slots.
+    async fn sync(&self, running: &[(&str, u64)], free: u32) -> ir::SyncResponse {
         self.c
             .sync(ir::SyncRequest {
                 runner_id: self.id.clone(),
                 free_slots: free,
                 running: running
                     .iter()
-                    .map(|(j, l)| ir::RunningJob {
+                    .map(|&(j, lease)| ir::RunningJob {
                         job_id: j.to_string(),
-                        lease_id: l.to_string(),
+                        lease,
                         ..Default::default()
                     })
                     .collect(),
@@ -145,10 +155,9 @@ impl Runner {
         a: &ir::JobAssignment,
         events: Vec<ir::JobEvent>,
     ) -> Result<ir::PushJobEventsResponse, ConnectError> {
-        self.c
+        self.job(a)
             .push_job_events(ir::PushJobEventsRequest {
                 job_id: a.job_id.clone(),
-                lease_id: a.lease_id.clone(),
                 events,
                 ..Default::default()
             })
@@ -170,10 +179,9 @@ impl Runner {
         result: &str,
         code: &str,
     ) -> Result<(), ConnectError> {
-        self.c
+        self.job(a)
             .complete_job(ir::CompleteJobRequest {
                 job_id: a.job_id.clone(),
-                lease_id: a.lease_id.clone(),
                 result: result.into(),
                 reason_code: code.into(),
                 reason: "it broke".into(),
@@ -572,19 +580,12 @@ async fn job_tokens_speak_for_their_job_until_it_ends() {
     let r = Runner::register(&f.s, &[]).await;
     let a = r.take().await;
     assert!(a.job_token.starts_with("kjob_"), "{}", a.job_token);
-    // The job, speaking for itself with its token.
-    let job = Runner {
-        c: client(&f.s, Some(&a.job_token)),
-        id: r.id.clone(),
-        key: r.key.clone(),
-        audience: r.audience.clone(),
-    };
-    job.push(&a, vec![log(1, 0, 0, "hello\n")]).await.unwrap();
+    r.push(&a, vec![log(1, 0, 0, "hello\n")]).await.unwrap();
 
     // A job token isn't a runner's access token, and speaks for its own
-    // job and lease only.
-    let err = job
-        .c
+    // job only; a runner's access token speaks for no job.
+    let err = r
+        .job(&a)
         .sync(ir::SyncRequest {
             runner_id: r.id.clone(),
             ..Default::default()
@@ -593,11 +594,19 @@ async fn job_tokens_speak_for_their_job_until_it_ends() {
         .unwrap_err();
     assert_eq!(err.code, ErrorCode::Unauthenticated);
     let mut other = a.clone();
-    other.lease_id = "999".into();
+    other.job_id = Uuid::nil().to_string();
     assert_eq!(
-        job.push(&other, vec![]).await.unwrap_err().code,
+        r.push(&other, vec![]).await.unwrap_err().code,
         ErrorCode::PermissionDenied
     );
+    let err =
+        r.c.push_job_events(ir::PushJobEventsRequest {
+            job_id: a.job_id.clone(),
+            ..Default::default()
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::Unauthenticated);
 
     // With the runner deregistered, its access token is dead, but the job
     // still finishes with its own token.
@@ -609,20 +618,30 @@ async fn job_tokens_speak_for_their_job_until_it_ends() {
         .await
         .unwrap();
     assert_eq!(del.status(), 204);
-    assert_eq!(
-        r.push(&a, vec![]).await.unwrap_err().code,
-        ErrorCode::Unauthenticated
-    );
-    job.complete(&a, "success").await.unwrap();
+    let err =
+        r.c.sync(ir::SyncRequest {
+            runner_id: r.id.clone(),
+            ..Default::default()
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::Unauthenticated);
+    r.complete(&a, "success").await.unwrap();
     let run = f.run(&run).await;
     assert_eq!(result(&run, "build"), Some((JobResult::Success, None)));
     let (text, _, done) = f.log(&run, "build", 0).await;
     assert_eq!((text.as_str(), done), ("hello\n", true));
 
-    // Once the job has ended, its token is dead.
+    // Once the job has ended, its token is dead, except to complete it
+    // again the same way: a retry after a lost reply.
     assert_eq!(
-        job.push(&a, vec![]).await.unwrap_err().code,
+        r.push(&a, vec![]).await.unwrap_err().code,
         ErrorCode::Unauthenticated
+    );
+    r.complete(&a, "success").await.unwrap();
+    assert_eq!(
+        r.complete(&a, "failure").await.unwrap_err().code,
+        ErrorCode::FailedPrecondition
     );
 }
 
@@ -647,6 +666,7 @@ async fn an_ephemeral_runner_takes_one_job_and_is_gone() {
         .into_owned();
     let r = Runner {
         c: client(&f.s, Some(&reg.credential.token)),
+        url: f.s.url.clone(),
         id: reg.runner_id,
         key,
         audience: reg.audience,
@@ -658,7 +678,7 @@ async fn an_ephemeral_runner_takes_one_job_and_is_gone() {
     let got = assigned(&first);
     assert_eq!(got.len(), 1, "{got:?}");
     let a = &got[0];
-    let again = r.sync(&[(a.job_id.as_str(), a.lease_id.as_str())], 2).await;
+    let again = r.sync(&[(a.job_id.as_str(), a.lease)], 2).await;
     assert!(
         assigned(&again).is_empty(),
         "an ephemeral runner gets one job"
@@ -705,9 +725,10 @@ async fn duplicate_and_late_calls_are_harmless() {
     r.complete(&a, "success").await.unwrap();
     let err = r.complete(&a, "failure").await.unwrap_err();
     assert_eq!(err.code, ErrorCode::FailedPrecondition);
-    // Events after the job ended are refused, and change nothing.
+    // Events after the job ended are refused (its token is dead), and
+    // change nothing.
     let err = r.push(&a, vec![log(3, 0, 4, "late\n")]).await.unwrap_err();
-    assert_eq!(err.code, ErrorCode::FailedPrecondition);
+    assert_eq!(err.code, ErrorCode::Unauthenticated);
     let (text, _, done) = f.log(&run, "build", 0).await;
     assert_eq!((text.as_str(), done), ("a\nb\n", true));
 
@@ -727,25 +748,18 @@ async fn duplicate_and_late_calls_are_harmless() {
         (taken.job_id.as_str(), taken.attempt),
         (quiet.job_id.as_str(), 2)
     );
-    for e in [
-        r.push(&quiet, vec![log(1, 0, 0, "x\n")]).await.unwrap_err(),
-        r.complete(&quiet, "success").await.unwrap_err(),
-    ] {
-        assert_eq!(e.code, ErrorCode::FailedPrecondition, "{e}");
-    }
-    let old_token = Runner {
-        c: client(&f.s, Some(&quiet.job_token)),
-        id: r.id.clone(),
-        key: r.key.clone(),
-        audience: r.audience.clone(),
-    };
+    // Its token died with its lease: events are refused, and completing
+    // finds the lease given to another runner.
     assert_eq!(
-        old_token
-            .complete(&quiet, "success")
+        r.push(&quiet, vec![log(1, 0, 0, "x\n")])
             .await
             .unwrap_err()
             .code,
         ErrorCode::Unauthenticated
+    );
+    assert_eq!(
+        r.complete(&quiet, "success").await.unwrap_err().code,
+        ErrorCode::FailedPrecondition
     );
     other.complete(&taken, "success").await.unwrap();
     let run = f.run(&run).await;
@@ -810,9 +824,9 @@ async fn a_run_goes_through_a_runner_with_its_log() {
     r.complete(&a, "success").await.unwrap();
     let err = r.complete(&a, "failure").await.unwrap_err();
     assert_eq!(err.code, ErrorCode::FailedPrecondition);
-    // Events for a job that ended are refused.
+    // Events for a job that ended are refused: its token is dead.
     let err = r.push(&a, vec![log(4, 0, 22, "late\n")]).await.unwrap_err();
-    assert_eq!(err.code, ErrorCode::FailedPrecondition);
+    assert_eq!(err.code, ErrorCode::Unauthenticated);
 
     // The log is now complete, from blob storage.
     assert_eq!(
@@ -946,7 +960,7 @@ async fn the_archiver_stores_logs_left_behind() {
     let store = &f.s.app.store;
     let org = store.ensure_org("acme").await.unwrap();
     let job = Uuid::parse_str(&a.job_id).unwrap();
-    let lease = a.lease_id.parse::<i64>().unwrap();
+    let lease = i64::try_from(a.lease).unwrap();
     let mut tx = store.begin(org).await.unwrap();
     tx.lock_run(Uuid::parse_str(&run.id).unwrap())
         .await
@@ -1226,7 +1240,7 @@ async fn cancelling_a_run_reaches_its_runner() {
 
     let reply = r.push(&a, vec![log(1, 0, 0, "x\n")]).await.unwrap();
     assert!(reply.cancel, "PushJobEvents tells the runner to stop");
-    let reply = r.sync(&[(&a.job_id, &a.lease_id)], 0).await;
+    let reply = r.sync(&[(&a.job_id, a.lease)], 0).await;
     assert_eq!(cancels(&reply), std::slice::from_ref(&a.job_id));
 
     r.complete_with(&a, "cancelled", "cancelled").await.unwrap();
@@ -1261,14 +1275,14 @@ async fn lost_replies_and_expired_leases_requeue_jobs() {
     // The old lease is fenced off.
     let err = r.complete(&first, "success").await.unwrap_err();
     assert_eq!(err.code, ErrorCode::FailedPrecondition);
-    let reply = r.sync(&[(&first.job_id, &first.lease_id)], 0).await;
+    let reply = r.sync(&[(&first.job_id, first.lease)], 0).await;
     assert_eq!(
         cancels(&reply),
         std::slice::from_ref(&first.job_id),
         "a stale lease"
     );
     // Listing it with its current lease keeps it.
-    let reply = r.sync(&[(&again.job_id, &again.lease_id)], 0).await;
+    let reply = r.sync(&[(&again.job_id, again.lease)], 0).await;
     assert!(reply.actions.is_empty());
 
     // The lost reply cost nothing: attempt 1 never started.
@@ -1299,7 +1313,7 @@ async fn lost_replies_and_expired_leases_requeue_jobs() {
             (next.job_id.as_str(), next.attempt),
             (first.job_id.as_str(), n)
         );
-        other.sync(&[(&next.job_id, &next.lease_id)], 0).await;
+        other.sync(&[(&next.job_id, next.lease)], 0).await;
         let line = format!("attempt {n}\n");
         other.push(&next, vec![log(1, 0, 0, &line)]).await.unwrap();
     }
@@ -1343,8 +1357,9 @@ async fn outputs_must_be_the_jobs_own_uploads() {
     let r = Runner::register(&f.s, &["linux"]).await;
     let a = r.take().await;
 
-    let up =
-        r.c.prepare_upload(ir::PrepareUploadRequest {
+    let up = r
+        .job(&a)
+        .prepare_upload(ir::PrepareUploadRequest {
             job_id: a.job_id.clone(),
             kind: ir::BlobKind::BLOB_KIND_OUTPUTS.into(),
             size: 5,
@@ -1358,7 +1373,6 @@ async fn outputs_must_be_the_jobs_own_uploads() {
 
     let complete = |key: &str| ir::CompleteJobRequest {
         job_id: a.job_id.clone(),
-        lease_id: a.lease_id.clone(),
         result: "success".into(),
         outputs: MessageField::some(ir::JobOutputs {
             archives: vec![ir::Blob {
@@ -1371,12 +1385,13 @@ async fn outputs_must_be_the_jobs_own_uploads() {
         }),
         ..Default::default()
     };
-    let err =
-        r.c.complete_job(complete("someone/else.tar.gz"))
-            .await
-            .unwrap_err();
+    let err = r
+        .job(&a)
+        .complete_job(complete("someone/else.tar.gz"))
+        .await
+        .unwrap_err();
     assert_eq!(err.code, ErrorCode::InvalidArgument);
-    r.c.complete_job(complete(&up.key)).await.unwrap();
+    r.job(&a).complete_job(complete(&up.key)).await.unwrap();
 
     // The job that needs it gets a URL to download it.
     let b = r.take().await;
@@ -1440,7 +1455,7 @@ async fn docker_jobs_go_only_to_runners_that_allow_docker() {
     let plain = Runner::register_with(&f.s, &["linux"], &["docker"]).await;
     let a = plain.take().await;
     assert_eq!(a.job_name, "plain");
-    assert!(assigned(&plain.sync(&[(&a.job_id, &a.lease_id)], 1).await).is_empty());
+    assert!(assigned(&plain.sync(&[(&a.job_id, a.lease)], 1).await).is_empty());
     let dind = f.job(&run, "dind").await;
     assert_eq!(dind.status, JobStatus::Queued);
     assert_eq!(dind.reason, "no online runner offers capability dind");

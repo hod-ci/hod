@@ -733,7 +733,6 @@ async fn push_grants_go_to_pushes_never_to_pull_requests() {
     let err = as_job
         .push_job_events(kiln_pipeline::ir::PushJobEventsRequest {
             job_id: a.job_id.clone(),
-            lease_id: a.lease_id.clone(),
             ..Default::default()
         })
         .await

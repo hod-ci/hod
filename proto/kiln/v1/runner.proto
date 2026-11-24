@@ -8,6 +8,12 @@ import "kiln/v1/pipeline.proto";
 // RunnerService is what `kiln runner` calls on the server
 // (docs/design/runner-protocol.md). The runner always calls the server, and
 // every call is unary and safe to retry.
+//
+// RegisterRunner and GetAccessToken need no bearer token, Sync the runner's
+// access token, and a job's own RPCs (PushJobEvents, CompleteJob,
+// LookupCache, CommitCache, PrepareUpload) its job token from the
+// assignment. A job token is for one job and one lease: once the job ends or
+// is given to another runner, its calls fail with UNAUTHENTICATED.
 service RunnerService {
   // RegisterRunner exchanges a pool's registration token and the runner's
   // public key for a runner ID and a first access token. Called once per
@@ -37,18 +43,16 @@ service RunnerService {
 
 // RegisterRunnerRequest registers a new runner identity.
 message RegisterRunnerRequest {
-  reserved 2 to 8;
-  reserved "name", "labels", "os", "arch", "version", "slots", "capabilities";
   // Registration token of the pool, created by an admin.
   string registration_token = 1 [debug_redact = true];
   // True for a runner that takes one job and exits. The server deregisters it
   // when that job ends.
-  bool ephemeral = 9;
+  bool ephemeral = 2;
   // The runner's Ed25519 public key, 32 bytes. Assertions for GetAccessToken
   // must be signed with its private key.
-  bytes public_key = 10;
+  bytes public_key = 3;
   // What the runner is.
-  RunnerInfo info = 11;
+  RunnerInfo info = 4;
 }
 
 // RunnerInfo is what a runner is: sent when it registers and each time it
@@ -120,8 +124,8 @@ message SyncRequest {
 message RunningJob {
   // Job ID from the assignment.
   string job_id = 1;
-  // Lease ID from the assignment.
-  string lease_id = 2;
+  // Lease from the assignment.
+  uint64 lease = 2;
 }
 
 // SyncResponse tells the runner what to do.
@@ -131,12 +135,10 @@ message SyncResponse {
   // Milliseconds until the next Sync. The runner syncs sooner when a slot
   // frees up.
   uint32 next_sync_ms = 2;
-  reserved 3;
-  reserved "credential";
   // Milliseconds the leases of the jobs listed in the request are renewed
   // for, counted by the runner from when it sent the request. A runner that
   // can't sync again before then cancels those jobs itself.
-  uint32 lease_ttl_ms = 4;
+  uint32 lease_ttl_ms = 3;
 }
 
 // RunnerAction is one thing the server asks the runner to do.
@@ -170,9 +172,9 @@ message StopRunner {
 message JobAssignment {
   // Job ID.
   string job_id = 1;
-  // Lease ID, increasing with every grant for this job (a decimal number);
-  // renewed by every Sync that lists the job.
-  string lease_id = 2;
+  // Lease, increasing with every grant of this job; renewed by every Sync
+  // that lists the job.
+  uint64 lease = 2;
   // The job's attempt number, from 1, counting every assignment of the job
   // (docs/design/server-state.md). Logs are kept per attempt.
   uint32 attempt = 3;
@@ -190,8 +192,8 @@ message JobAssignment {
   map<string, JobOutputs> inputs = 9;
   // Image for a job without `image:`.
   string default_image = 10;
-  // Token valid only for this job, until it ends. Authenticates the clone
-  // and, instead of the runner credential, the job's own RPCs.
+  // Token valid only for this job and lease, until it ends. Authenticates
+  // the clone and the job's own RPCs.
   string job_token = 11 [debug_redact = true];
   // Milliseconds between SIGTERM and SIGKILL when the job is cancelled.
   uint32 cancel_grace_ms = 12;
@@ -265,12 +267,10 @@ message Blob {
 
 // PushJobEventsRequest is a batch of one job's events.
 message PushJobEventsRequest {
-  // Job ID.
+  // Job ID: the job token's job.
   string job_id = 1;
-  // Lease ID; a stale lease fails with FAILED_PRECONDITION.
-  string lease_id = 2;
   // Events in sequence order.
-  repeated JobEvent events = 3;
+  repeated JobEvent events = 2;
 }
 
 // JobEvent is one thing that happened in a job.
@@ -382,25 +382,23 @@ message PushJobEventsResponse {
 
 // CompleteJobRequest reports how a job ended.
 message CompleteJobRequest {
-  // Job ID.
+  // Job ID: the job token's job.
   string job_id = 1;
-  // Lease ID; a stale lease fails with FAILED_PRECONDITION.
-  string lease_id = 2;
   // "success", "failure" or "cancelled" (as JobResult.result).
-  string result = 3;
+  string result = 2;
   // Why, when it didn't succeed.
-  string reason = 4;
+  string reason = 3;
   // Output archives, uploaded with PrepareUpload.
-  JobOutputs outputs = 5;
+  JobOutputs outputs = 4;
   // Sequence number of the last event sent, so the server knows the log is
   // complete.
-  uint64 last_seq = 6;
+  uint64 last_seq = 5;
   // Why it didn't succeed, for programs: "script", "missing_output",
   // "output_conflict", "expression", "setup", "checkout", "runner_error",
   // "condition", "dependency" or "cancelled" (docs/design/runner-protocol.md). The server
   // derives the job's result from it: "setup", "checkout" and "runner_error"
   // end the job as an error rather than a failure. Empty on success.
-  string reason_code = 7;
+  string reason_code = 6;
 }
 
 // CompleteJobResponse acknowledges a completed job.
@@ -418,17 +416,16 @@ enum CacheKind {
 
 // LookupCacheRequest asks for a cache entry, in the job's read scopes.
 message LookupCacheRequest {
-  // Job ID; the entry is looked up in the job's project.
+  // Job ID: the job token's job. The entry is looked up in the job's
+  // project.
   string job_id = 1;
   // Cache key: hex SHA-256 (docs/design/execution.md, step cache).
   string key = 2;
-  // Lease ID; a stale lease fails with FAILED_PRECONDITION.
-  string lease_id = 3;
   // Which cache.
-  CacheKind kind = 4;
+  CacheKind kind = 3;
   // For a dependency cache: its family (hex SHA-256). Without an entry for
   // `key`, the newest entry of the family is returned.
-  string family = 5;
+  string family = 4;
 }
 
 // LookupCacheResponse answers a cache lookup.
@@ -444,18 +441,16 @@ message LookupCacheResponse {
 // CommitCacheRequest stores an uploaded blob under a cache key, in the
 // job's write scope.
 message CommitCacheRequest {
-  // Job ID.
+  // Job ID: the job token's job.
   string job_id = 1;
   // Cache key.
   string key = 2;
   // The uploaded blob, from PrepareUpload with BLOB_KIND_CACHE.
   Blob blob = 3;
-  // Lease ID; a stale lease fails with FAILED_PRECONDITION.
-  string lease_id = 4;
   // Which cache.
-  CacheKind kind = 5;
+  CacheKind kind = 4;
   // For a dependency cache: its family.
-  string family = 6;
+  string family = 5;
 }
 
 // CommitCacheResponse acknowledges a commit.
@@ -467,7 +462,7 @@ message CommitCacheResponse {
 
 // PrepareUploadRequest asks where to upload a blob.
 message PrepareUploadRequest {
-  // Job ID.
+  // Job ID: the job token's job.
   string job_id = 1;
   // What the blob is.
   BlobKind kind = 2;

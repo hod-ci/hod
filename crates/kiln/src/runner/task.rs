@@ -64,16 +64,14 @@ pub(crate) async fn run(
 ) {
     let job = a.job_id.clone();
     let dir = shared.work_dir.join(format!("{job}-{}", a.attempt));
-    // Old servers send no job token: use the runner's access token.
-    let client = if a.job_token.is_empty() {
-        shared.client()
-    } else {
-        match shared.job_client(&a.job_token) {
-            Ok(c) => Arc::new(c),
-            Err(e) => {
-                eprintln!("kiln runner: a client for job {job}: {e}; using the runner's");
-                shared.client()
-            }
+    // The job's RPCs take its job token, not the runner's access token.
+    // Without a client the job can't report anything: its lease runs out
+    // and the server ends it as runner_lost.
+    let client = match shared.job_client(&a.job_token) {
+        Ok(c) => Arc::new(c),
+        Err(e) => {
+            eprintln!("kiln runner: a client for job {job}: {e}");
+            return;
         }
     };
     let mut t = Task {
@@ -342,7 +340,6 @@ impl Task {
         let client = self.client.clone();
         let req = ir::PushJobEventsRequest {
             job_id: self.a.job_id.clone(),
-            lease_id: self.a.lease_id.clone(),
             events: self.events.clone(),
             ..Default::default()
         };
@@ -390,7 +387,6 @@ impl Task {
     async fn complete(&mut self, result: &str, code: &str, reason: &str, last_seq: u64) {
         let req = ir::CompleteJobRequest {
             job_id: self.a.job_id.clone(),
-            lease_id: self.a.lease_id.clone(),
             result: result.into(),
             reason: reason.into(),
             reason_code: code.into(),
@@ -537,7 +533,6 @@ impl StorageCtx {
             .client
             .lookup_cache(ir::LookupCacheRequest {
                 job_id: self.a.job_id.clone(),
-                lease_id: self.a.lease_id.clone(),
                 key: key.into(),
                 kind: kind(family).into(),
                 family: family.into(),
@@ -575,7 +570,6 @@ impl StorageCtx {
         self.client
             .commit_cache(ir::CommitCacheRequest {
                 job_id: self.a.job_id.clone(),
-                lease_id: self.a.lease_id.clone(),
                 key: key.into(),
                 blob: MessageField::some(blob),
                 kind: kind(family).into(),

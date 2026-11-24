@@ -81,8 +81,9 @@ impl Fixture {
 
     /// Uploads `body` as a cache blob for `a`.
     async fn upload(&self, r: &Runner, a: &ir::JobAssignment, body: &str) -> ir::Blob {
-        let up =
-            r.c.prepare_upload(ir::PrepareUploadRequest {
+        let up = r
+            .job(a)
+            .prepare_upload(ir::PrepareUploadRequest {
                 job_id: a.job_id.clone(),
                 kind: ir::BlobKind::BLOB_KIND_CACHE.into(),
                 size: body.len() as i64,
@@ -137,17 +138,17 @@ async fn commit_kind(
     kind: ir::CacheKind,
     family: &str,
 ) -> Result<bool, connectrpc::ConnectError> {
-    r.c.commit_cache(ir::CommitCacheRequest {
-        job_id: a.job_id.clone(),
-        lease_id: a.lease_id.clone(),
-        key: key.into(),
-        blob: MessageField::some(blob.clone()),
-        kind: kind.into(),
-        family: family.into(),
-        ..Default::default()
-    })
-    .await
-    .map(|r| r.into_owned().stored)
+    r.job(a)
+        .commit_cache(ir::CommitCacheRequest {
+            job_id: a.job_id.clone(),
+            key: key.into(),
+            blob: MessageField::some(blob.clone()),
+            kind: kind.into(),
+            family: family.into(),
+            ..Default::default()
+        })
+        .await
+        .map(|r| r.into_owned().stored)
 }
 
 async fn lookup(
@@ -165,16 +166,16 @@ async fn lookup_kind(
     kind: ir::CacheKind,
     family: &str,
 ) -> Result<ir::LookupCacheResponse, connectrpc::ConnectError> {
-    r.c.lookup_cache(ir::LookupCacheRequest {
-        job_id: a.job_id.clone(),
-        lease_id: a.lease_id.clone(),
-        key: key.into(),
-        kind: kind.into(),
-        family: family.into(),
-        ..Default::default()
-    })
-    .await
-    .map(|r| r.into_owned())
+    r.job(a)
+        .lookup_cache(ir::LookupCacheRequest {
+            job_id: a.job_id.clone(),
+            key: key.into(),
+            kind: kind.into(),
+            family: family.into(),
+            ..Default::default()
+        })
+        .await
+        .map(|r| r.into_owned())
 }
 
 fn scopes(a: &ir::JobAssignment) -> (String, Vec<String>) {
@@ -323,8 +324,9 @@ async fn tag_runs_get_no_cache() {
     assert!(a.cache.is_unset());
     let err = lookup(&r, &a, &key(1)).await.unwrap_err();
     assert_eq!(err.code, ErrorCode::FailedPrecondition);
-    let err =
-        r.c.prepare_upload(ir::PrepareUploadRequest {
+    let err = r
+        .job(&a)
+        .prepare_upload(ir::PrepareUploadRequest {
             job_id: a.job_id.clone(),
             kind: ir::BlobKind::BLOB_KIND_CACHE.into(),
             size: 1,
@@ -357,8 +359,9 @@ async fn commits_must_be_the_jobs_own_complete_uploads() {
         ErrorCode::InvalidArgument
     );
     // A blob that was never uploaded.
-    let up =
-        r.c.prepare_upload(ir::PrepareUploadRequest {
+    let up = r
+        .job(&a)
+        .prepare_upload(ir::PrepareUploadRequest {
             job_id: a.job_id.clone(),
             kind: ir::BlobKind::BLOB_KIND_CACHE.into(),
             size: 3,
@@ -408,18 +411,18 @@ async fn commits_must_be_the_jobs_own_complete_uploads() {
         ),
         ErrorCode::InvalidArgument
     );
-    // A stale lease.
-    let stale = ir::JobAssignment {
-        lease_id: "999".into(),
+    // Another job, with this job's token.
+    let theirs_job = ir::JobAssignment {
+        job_id: b.job_id.clone(),
         ..a.clone()
     };
     assert_eq!(
-        code(commit(&r, &stale, &key(1), &mine).await.unwrap_err()),
-        ErrorCode::FailedPrecondition
+        code(commit(&r, &theirs_job, &key(1), &mine).await.unwrap_err()),
+        ErrorCode::PermissionDenied
     );
     assert_eq!(
-        code(lookup(&r, &stale, &key(1)).await.unwrap_err()),
-        ErrorCode::FailedPrecondition
+        code(lookup(&r, &theirs_job, &key(1)).await.unwrap_err()),
+        ErrorCode::PermissionDenied
     );
     // And then the real thing.
     assert!(commit(&r, &a, &key(1), &mine).await.unwrap());

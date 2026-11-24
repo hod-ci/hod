@@ -1006,6 +1006,29 @@ impl Store {
         .await?)
     }
 
+    /// The job whose token hashes to `hash`, also for a while after its
+    /// lease ended ([`Store::delete_dead_job_tokens`]): what `CompleteJob`
+    /// takes, so a runner that retries it after a lost reply hears that the
+    /// job was completed. Any other use needs [`Store::job_by_token`].
+    pub async fn job_by_token_for_completion(&self, hash: &[u8]) -> Result<Option<JobToken>> {
+        let row = sqlx::query!(
+            r#"SELECT t.org_id, t.job_id, t.lease_seq, t.kind, t.step_idx, t.push_refs, j.run_id
+               FROM job_tokens t
+               JOIN jobs j ON j.org_id = t.org_id AND j.id = t.job_id
+               WHERE t.token_hash = $1"#,
+            hash
+        )
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row.map(|r| JobToken {
+            org: OrgId(r.org_id),
+            job: r.job_id,
+            run: r.run_id,
+            lease_seq: r.lease_seq,
+            push: (r.kind == "push").then(|| (r.step_idx.unwrap_or(-1), r.push_refs)),
+        }))
+    }
+
     /// Forgets Kiln's pushes older than a day.
     pub async fn delete_old_kiln_pushes(&self) -> Result<()> {
         sqlx::query!("DELETE FROM kiln_pushes WHERE created_at < now() - interval '1 day'")
@@ -1014,13 +1037,19 @@ impl Store {
         Ok(())
     }
 
-    /// Deletes the tokens of jobs that ended or moved to another lease.
+    /// Deletes the tokens of jobs that ended or moved to another lease, 10
+    /// minutes after their attempt ended: until then a `CompleteJob` sent
+    /// again still finds its token ([`Store::job_by_token_for_completion`]).
     pub async fn delete_dead_job_tokens(&self) -> Result<u64> {
         Ok(sqlx::query!(
             r#"DELETE FROM job_tokens t
                WHERE NOT EXISTS (SELECT 1 FROM job_leases l
                                  WHERE l.org_id = t.org_id AND l.job_id = t.job_id
-                                   AND l.lease_seq = t.lease_seq)"#
+                                   AND l.lease_seq = t.lease_seq)
+                 AND NOT EXISTS (SELECT 1 FROM job_attempts a
+                                 WHERE a.org_id = t.org_id AND a.job_id = t.job_id
+                                   AND a.lease_seq = t.lease_seq
+                                   AND a.finished_at > now() - interval '10 minutes')"#
         )
         .execute(&self.pool)
         .await?

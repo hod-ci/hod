@@ -518,7 +518,7 @@ pub struct RegisterRunnerRequest {
     /// True for a runner that takes one job and exits. The server deregisters it
     /// when that job ends.
     ///
-    /// Field 9: `ephemeral`
+    /// Field 2: `ephemeral`
     #[serde(
         rename = "ephemeral",
         with = "::buffa::json_helpers::proto_bool",
@@ -528,7 +528,7 @@ pub struct RegisterRunnerRequest {
     /// The runner's Ed25519 public key, 32 bytes. Assertions for GetAccessToken
     /// must be signed with its private key.
     ///
-    /// Field 10: `public_key`
+    /// Field 3: `public_key`
     #[serde(
         rename = "publicKey",
         alias = "public_key",
@@ -538,7 +538,7 @@ pub struct RegisterRunnerRequest {
     pub public_key: ::buffa::alloc::vec::Vec<u8>,
     /// What the runner is.
     ///
-    /// Field 11: `info`
+    /// Field 4: `info`
     #[serde(
         rename = "info",
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
@@ -619,14 +619,14 @@ impl ::buffa::Message for RegisterRunnerRequest {
             ::buffa::types::put_string_field(1u32, &self.registration_token, buf);
         }
         if self.ephemeral {
-            ::buffa::types::put_bool_field(9u32, self.ephemeral, buf);
+            ::buffa::types::put_bool_field(2u32, self.ephemeral, buf);
         }
         if !self.public_key.is_empty() {
-            ::buffa::types::put_shared_bytes_field(10u32, &self.public_key, buf);
+            ::buffa::types::put_shared_bytes_field(3u32, &self.public_key, buf);
         }
         if self.info.is_set() {
             ::buffa::types::put_len_delimited_header(
-                11u32,
+                4u32,
                 u64::from(__cache.consume_next()),
                 buf,
             );
@@ -652,21 +652,21 @@ impl ::buffa::Message for RegisterRunnerRequest {
                 )?;
                 ::buffa::types::merge_string(&mut self.registration_token, buf)?;
             }
-            9u32 => {
+            2u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
                     ::buffa::encoding::WireType::Varint,
                 )?;
                 self.ephemeral = ::buffa::types::decode_bool(buf)?;
             }
-            10u32 => {
+            3u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
                 ::buffa::types::merge_bytes(&mut self.public_key, buf)?;
             }
-            11u32 => {
+            4u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
@@ -1869,16 +1869,15 @@ pub struct RunningJob {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
     )]
     pub job_id: ::buffa::alloc::string::String,
-    /// Lease ID from the assignment.
+    /// Lease from the assignment.
     ///
-    /// Field 2: `lease_id`
+    /// Field 2: `lease`
     #[serde(
-        rename = "leaseId",
-        alias = "lease_id",
-        with = "::buffa::json_helpers::proto_string",
-        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+        rename = "lease",
+        with = "::buffa::json_helpers::uint64",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u64"
     )]
-    pub lease_id: ::buffa::alloc::string::String,
+    pub lease: u64,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -1887,7 +1886,7 @@ impl ::core::fmt::Debug for RunningJob {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("RunningJob")
             .field("job_id", &self.job_id)
-            .field("lease_id", &self.lease_id)
+            .field("lease", &self.lease)
             .finish()
     }
 }
@@ -1921,8 +1920,8 @@ impl ::buffa::Message for RunningJob {
         if !self.job_id.is_empty() {
             size += 1u64 + ::buffa::types::string_encoded_len(&self.job_id) as u64;
         }
-        if !self.lease_id.is_empty() {
-            size += 1u64 + ::buffa::types::string_encoded_len(&self.lease_id) as u64;
+        if self.lease != 0u64 {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(self.lease) as u64;
         }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
@@ -1937,8 +1936,8 @@ impl ::buffa::Message for RunningJob {
         if !self.job_id.is_empty() {
             ::buffa::types::put_string_field(1u32, &self.job_id, buf);
         }
-        if !self.lease_id.is_empty() {
-            ::buffa::types::put_string_field(2u32, &self.lease_id, buf);
+        if self.lease != 0u64 {
+            ::buffa::types::put_uint64_field(2u32, self.lease, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -1963,9 +1962,9 @@ impl ::buffa::Message for RunningJob {
             2u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
+                    ::buffa::encoding::WireType::Varint,
                 )?;
-                ::buffa::types::merge_string(&mut self.lease_id, buf)?;
+                self.lease = ::buffa::types::decode_uint64(buf)?;
             }
             _ => {
                 self.__buffa_unknown_fields
@@ -1976,7 +1975,7 @@ impl ::buffa::Message for RunningJob {
     }
     fn clear(&mut self) {
         self.job_id.clear();
-        self.lease_id.clear();
+        self.lease = 0u64;
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -2038,7 +2037,7 @@ pub struct SyncResponse {
     /// for, counted by the runner from when it sent the request. A runner that
     /// can't sync again before then cancels those jobs itself.
     ///
-    /// Field 4: `lease_ttl_ms`
+    /// Field 3: `lease_ttl_ms`
     #[serde(
         rename = "leaseTtlMs",
         alias = "lease_ttl_ms",
@@ -2122,7 +2121,7 @@ impl ::buffa::Message for SyncResponse {
             ::buffa::types::put_uint32_field(2u32, self.next_sync_ms, buf);
         }
         if self.lease_ttl_ms != 0u32 {
-            ::buffa::types::put_uint32_field(4u32, self.lease_ttl_ms, buf);
+            ::buffa::types::put_uint32_field(3u32, self.lease_ttl_ms, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -2156,7 +2155,7 @@ impl ::buffa::Message for SyncResponse {
                 )?;
                 self.next_sync_ms = ::buffa::types::decode_uint32(buf)?;
             }
-            4u32 => {
+            3u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
                     ::buffa::encoding::WireType::Varint,
@@ -2841,17 +2840,16 @@ pub struct JobAssignment {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
     )]
     pub job_id: ::buffa::alloc::string::String,
-    /// Lease ID, increasing with every grant for this job (a decimal number);
-    /// renewed by every Sync that lists the job.
+    /// Lease, increasing with every grant of this job; renewed by every Sync
+    /// that lists the job.
     ///
-    /// Field 2: `lease_id`
+    /// Field 2: `lease`
     #[serde(
-        rename = "leaseId",
-        alias = "lease_id",
-        with = "::buffa::json_helpers::proto_string",
-        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+        rename = "lease",
+        with = "::buffa::json_helpers::uint64",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u64"
     )]
-    pub lease_id: ::buffa::alloc::string::String,
+    pub lease: u64,
     /// The job's attempt number, from 1, counting every assignment of the job
     /// (docs/design/server-state.md). Logs are kept per attempt.
     ///
@@ -2924,8 +2922,8 @@ pub struct JobAssignment {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
     )]
     pub default_image: ::buffa::alloc::string::String,
-    /// Token valid only for this job, until it ends. Authenticates the clone
-    /// and, instead of the runner credential, the job's own RPCs.
+    /// Token valid only for this job and lease, until it ends. Authenticates
+    /// the clone and the job's own RPCs.
     ///
     /// Field 11: `job_token`
     #[serde(
@@ -3017,7 +3015,7 @@ impl ::core::fmt::Debug for JobAssignment {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("JobAssignment")
             .field("job_id", &self.job_id)
-            .field("lease_id", &self.lease_id)
+            .field("lease", &self.lease)
             .field("attempt", &self.attempt)
             .field("pipeline", &self.pipeline)
             .field("event", &self.event)
@@ -3067,8 +3065,8 @@ impl ::buffa::Message for JobAssignment {
         if !self.job_id.is_empty() {
             size += 1u64 + ::buffa::types::string_encoded_len(&self.job_id) as u64;
         }
-        if !self.lease_id.is_empty() {
-            size += 1u64 + ::buffa::types::string_encoded_len(&self.lease_id) as u64;
+        if self.lease != 0u64 {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(self.lease) as u64;
         }
         if self.attempt != 0u32 {
             size += 1u64 + ::buffa::types::uint32_encoded_len(self.attempt) as u64;
@@ -3168,8 +3166,8 @@ impl ::buffa::Message for JobAssignment {
         if !self.job_id.is_empty() {
             ::buffa::types::put_string_field(1u32, &self.job_id, buf);
         }
-        if !self.lease_id.is_empty() {
-            ::buffa::types::put_string_field(2u32, &self.lease_id, buf);
+        if self.lease != 0u64 {
+            ::buffa::types::put_uint64_field(2u32, self.lease, buf);
         }
         if self.attempt != 0u32 {
             ::buffa::types::put_uint32_field(3u32, self.attempt, buf);
@@ -3271,9 +3269,9 @@ impl ::buffa::Message for JobAssignment {
             2u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
+                    ::buffa::encoding::WireType::Varint,
                 )?;
-                ::buffa::types::merge_string(&mut self.lease_id, buf)?;
+                self.lease = ::buffa::types::decode_uint64(buf)?;
             }
             3u32 => {
                 ::buffa::encoding::check_wire_type(
@@ -3425,7 +3423,7 @@ impl ::buffa::Message for JobAssignment {
     }
     fn clear(&mut self) {
         self.job_id.clear();
-        self.lease_id.clear();
+        self.lease = 0u64;
         self.attempt = 0u32;
         self.pipeline = ::buffa::MessageField::none();
         self.event = ::buffa::MessageField::none();
@@ -4317,7 +4315,7 @@ pub const __BLOB_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
 pub struct PushJobEventsRequest {
-    /// Job ID.
+    /// Job ID: the job token's job.
     ///
     /// Field 1: `job_id`
     #[serde(
@@ -4327,19 +4325,9 @@ pub struct PushJobEventsRequest {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
     )]
     pub job_id: ::buffa::alloc::string::String,
-    /// Lease ID; a stale lease fails with FAILED_PRECONDITION.
-    ///
-    /// Field 2: `lease_id`
-    #[serde(
-        rename = "leaseId",
-        alias = "lease_id",
-        with = "::buffa::json_helpers::proto_string",
-        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
-    )]
-    pub lease_id: ::buffa::alloc::string::String,
     /// Events in sequence order.
     ///
-    /// Field 3: `events`
+    /// Field 2: `events`
     #[serde(
         rename = "events",
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
@@ -4354,7 +4342,6 @@ impl ::core::fmt::Debug for PushJobEventsRequest {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("PushJobEventsRequest")
             .field("job_id", &self.job_id)
-            .field("lease_id", &self.lease_id)
             .field("events", &self.events)
             .finish()
     }
@@ -4389,9 +4376,6 @@ impl ::buffa::Message for PushJobEventsRequest {
         if !self.job_id.is_empty() {
             size += 1u64 + ::buffa::types::string_encoded_len(&self.job_id) as u64;
         }
-        if !self.lease_id.is_empty() {
-            size += 1u64 + ::buffa::types::string_encoded_len(&self.lease_id) as u64;
-        }
         for v in &self.events {
             let __slot = __cache.reserve();
             let inner_size = v.compute_size(__cache);
@@ -4413,12 +4397,9 @@ impl ::buffa::Message for PushJobEventsRequest {
         if !self.job_id.is_empty() {
             ::buffa::types::put_string_field(1u32, &self.job_id, buf);
         }
-        if !self.lease_id.is_empty() {
-            ::buffa::types::put_string_field(2u32, &self.lease_id, buf);
-        }
         for v in &self.events {
             ::buffa::types::put_len_delimited_header(
-                3u32,
+                2u32,
                 u64::from(__cache.consume_next()),
                 buf,
             );
@@ -4449,13 +4430,6 @@ impl ::buffa::Message for PushJobEventsRequest {
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
-                ::buffa::types::merge_string(&mut self.lease_id, buf)?;
-            }
-            3u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
                 let mut elem = ::core::default::Default::default();
                 ctx.register_element_memory(
                     ::buffa::__private::element_footprint(&elem),
@@ -4472,7 +4446,6 @@ impl ::buffa::Message for PushJobEventsRequest {
     }
     fn clear(&mut self) {
         self.job_id.clear();
-        self.lease_id.clear();
         self.events.clear();
         self.__buffa_unknown_fields.clear();
     }
@@ -6164,7 +6137,7 @@ pub const __PUSH_JOB_EVENTS_RESPONSE_JSON_ANY: ::buffa::type_registry::JsonAnyEn
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
 pub struct CompleteJobRequest {
-    /// Job ID.
+    /// Job ID: the job token's job.
     ///
     /// Field 1: `job_id`
     #[serde(
@@ -6174,19 +6147,9 @@ pub struct CompleteJobRequest {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
     )]
     pub job_id: ::buffa::alloc::string::String,
-    /// Lease ID; a stale lease fails with FAILED_PRECONDITION.
-    ///
-    /// Field 2: `lease_id`
-    #[serde(
-        rename = "leaseId",
-        alias = "lease_id",
-        with = "::buffa::json_helpers::proto_string",
-        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
-    )]
-    pub lease_id: ::buffa::alloc::string::String,
     /// "success", "failure" or "cancelled" (as JobResult.result).
     ///
-    /// Field 3: `result`
+    /// Field 2: `result`
     #[serde(
         rename = "result",
         with = "::buffa::json_helpers::proto_string",
@@ -6195,7 +6158,7 @@ pub struct CompleteJobRequest {
     pub result: ::buffa::alloc::string::String,
     /// Why, when it didn't succeed.
     ///
-    /// Field 4: `reason`
+    /// Field 3: `reason`
     #[serde(
         rename = "reason",
         with = "::buffa::json_helpers::proto_string",
@@ -6204,7 +6167,7 @@ pub struct CompleteJobRequest {
     pub reason: ::buffa::alloc::string::String,
     /// Output archives, uploaded with PrepareUpload.
     ///
-    /// Field 5: `outputs`
+    /// Field 4: `outputs`
     #[serde(
         rename = "outputs",
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
@@ -6213,7 +6176,7 @@ pub struct CompleteJobRequest {
     /// Sequence number of the last event sent, so the server knows the log is
     /// complete.
     ///
-    /// Field 6: `last_seq`
+    /// Field 5: `last_seq`
     #[serde(
         rename = "lastSeq",
         alias = "last_seq",
@@ -6227,7 +6190,7 @@ pub struct CompleteJobRequest {
     /// derives the job's result from it: "setup", "checkout" and "runner_error"
     /// end the job as an error rather than a failure. Empty on success.
     ///
-    /// Field 7: `reason_code`
+    /// Field 6: `reason_code`
     #[serde(
         rename = "reasonCode",
         alias = "reason_code",
@@ -6243,7 +6206,6 @@ impl ::core::fmt::Debug for CompleteJobRequest {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("CompleteJobRequest")
             .field("job_id", &self.job_id)
-            .field("lease_id", &self.lease_id)
             .field("result", &self.result)
             .field("reason", &self.reason)
             .field("outputs", &self.outputs)
@@ -6282,9 +6244,6 @@ impl ::buffa::Message for CompleteJobRequest {
         if !self.job_id.is_empty() {
             size += 1u64 + ::buffa::types::string_encoded_len(&self.job_id) as u64;
         }
-        if !self.lease_id.is_empty() {
-            size += 1u64 + ::buffa::types::string_encoded_len(&self.lease_id) as u64;
-        }
         if !self.result.is_empty() {
             size += 1u64 + ::buffa::types::string_encoded_len(&self.result) as u64;
         }
@@ -6318,28 +6277,25 @@ impl ::buffa::Message for CompleteJobRequest {
         if !self.job_id.is_empty() {
             ::buffa::types::put_string_field(1u32, &self.job_id, buf);
         }
-        if !self.lease_id.is_empty() {
-            ::buffa::types::put_string_field(2u32, &self.lease_id, buf);
-        }
         if !self.result.is_empty() {
-            ::buffa::types::put_string_field(3u32, &self.result, buf);
+            ::buffa::types::put_string_field(2u32, &self.result, buf);
         }
         if !self.reason.is_empty() {
-            ::buffa::types::put_string_field(4u32, &self.reason, buf);
+            ::buffa::types::put_string_field(3u32, &self.reason, buf);
         }
         if self.outputs.is_set() {
             ::buffa::types::put_len_delimited_header(
-                5u32,
+                4u32,
                 u64::from(__cache.consume_next()),
                 buf,
             );
             self.outputs.write_to(__cache, buf);
         }
         if self.last_seq != 0u64 {
-            ::buffa::types::put_uint64_field(6u32, self.last_seq, buf);
+            ::buffa::types::put_uint64_field(5u32, self.last_seq, buf);
         }
         if !self.reason_code.is_empty() {
-            ::buffa::types::put_string_field(7u32, &self.reason_code, buf);
+            ::buffa::types::put_string_field(6u32, &self.reason_code, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -6366,23 +6322,16 @@ impl ::buffa::Message for CompleteJobRequest {
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
-                ::buffa::types::merge_string(&mut self.lease_id, buf)?;
+                ::buffa::types::merge_string(&mut self.result, buf)?;
             }
             3u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
-                ::buffa::types::merge_string(&mut self.result, buf)?;
-            }
-            4u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
                 ::buffa::types::merge_string(&mut self.reason, buf)?;
             }
-            5u32 => {
+            4u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
@@ -6393,14 +6342,14 @@ impl ::buffa::Message for CompleteJobRequest {
                     ctx,
                 )?;
             }
-            6u32 => {
+            5u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
                     ::buffa::encoding::WireType::Varint,
                 )?;
                 self.last_seq = ::buffa::types::decode_uint64(buf)?;
             }
-            7u32 => {
+            6u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
@@ -6416,7 +6365,6 @@ impl ::buffa::Message for CompleteJobRequest {
     }
     fn clear(&mut self) {
         self.job_id.clear();
-        self.lease_id.clear();
         self.result.clear();
         self.reason.clear();
         self.outputs = ::buffa::MessageField::none();
@@ -6563,7 +6511,8 @@ pub const __COMPLETE_JOB_RESPONSE_JSON_ANY: ::buffa::type_registry::JsonAnyEntry
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
 pub struct LookupCacheRequest {
-    /// Job ID; the entry is looked up in the job's project.
+    /// Job ID: the job token's job. The entry is looked up in the job's
+    /// project.
     ///
     /// Field 1: `job_id`
     #[serde(
@@ -6582,19 +6531,9 @@ pub struct LookupCacheRequest {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
     )]
     pub key: ::buffa::alloc::string::String,
-    /// Lease ID; a stale lease fails with FAILED_PRECONDITION.
-    ///
-    /// Field 3: `lease_id`
-    #[serde(
-        rename = "leaseId",
-        alias = "lease_id",
-        with = "::buffa::json_helpers::proto_string",
-        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
-    )]
-    pub lease_id: ::buffa::alloc::string::String,
     /// Which cache.
     ///
-    /// Field 4: `kind`
+    /// Field 3: `kind`
     #[serde(
         rename = "kind",
         with = "::buffa::json_helpers::proto_enum",
@@ -6604,7 +6543,7 @@ pub struct LookupCacheRequest {
     /// For a dependency cache: its family (hex SHA-256). Without an entry for
     /// `key`, the newest entry of the family is returned.
     ///
-    /// Field 5: `family`
+    /// Field 4: `family`
     #[serde(
         rename = "family",
         with = "::buffa::json_helpers::proto_string",
@@ -6620,7 +6559,6 @@ impl ::core::fmt::Debug for LookupCacheRequest {
         f.debug_struct("LookupCacheRequest")
             .field("job_id", &self.job_id)
             .field("key", &self.key)
-            .field("lease_id", &self.lease_id)
             .field("kind", &self.kind)
             .field("family", &self.family)
             .finish()
@@ -6659,9 +6597,6 @@ impl ::buffa::Message for LookupCacheRequest {
         if !self.key.is_empty() {
             size += 1u64 + ::buffa::types::string_encoded_len(&self.key) as u64;
         }
-        if !self.lease_id.is_empty() {
-            size += 1u64 + ::buffa::types::string_encoded_len(&self.lease_id) as u64;
-        }
         {
             let val = self.kind.to_i32();
             if val != 0 {
@@ -6687,17 +6622,14 @@ impl ::buffa::Message for LookupCacheRequest {
         if !self.key.is_empty() {
             ::buffa::types::put_string_field(2u32, &self.key, buf);
         }
-        if !self.lease_id.is_empty() {
-            ::buffa::types::put_string_field(3u32, &self.lease_id, buf);
-        }
         {
             let val = self.kind.to_i32();
             if val != 0 {
-                ::buffa::types::put_int32_field(4u32, val, buf);
+                ::buffa::types::put_int32_field(3u32, val, buf);
             }
         }
         if !self.family.is_empty() {
-            ::buffa::types::put_string_field(5u32, &self.family, buf);
+            ::buffa::types::put_string_field(4u32, &self.family, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -6729,18 +6661,11 @@ impl ::buffa::Message for LookupCacheRequest {
             3u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
-                ::buffa::types::merge_string(&mut self.lease_id, buf)?;
-            }
-            4u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
                     ::buffa::encoding::WireType::Varint,
                 )?;
                 self.kind = ::buffa::EnumValue::from(::buffa::types::decode_int32(buf)?);
             }
-            5u32 => {
+            4u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
@@ -6757,7 +6682,6 @@ impl ::buffa::Message for LookupCacheRequest {
     fn clear(&mut self) {
         self.job_id.clear();
         self.key.clear();
-        self.lease_id.clear();
         self.kind = ::buffa::EnumValue::from(0);
         self.family.clear();
         self.__buffa_unknown_fields.clear();
@@ -6988,7 +6912,7 @@ pub const __LOOKUP_CACHE_RESPONSE_JSON_ANY: ::buffa::type_registry::JsonAnyEntry
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
 pub struct CommitCacheRequest {
-    /// Job ID.
+    /// Job ID: the job token's job.
     ///
     /// Field 1: `job_id`
     #[serde(
@@ -7015,19 +6939,9 @@ pub struct CommitCacheRequest {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub blob: ::buffa::MessageField<Blob, ::buffa::Inline<Blob>>,
-    /// Lease ID; a stale lease fails with FAILED_PRECONDITION.
-    ///
-    /// Field 4: `lease_id`
-    #[serde(
-        rename = "leaseId",
-        alias = "lease_id",
-        with = "::buffa::json_helpers::proto_string",
-        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
-    )]
-    pub lease_id: ::buffa::alloc::string::String,
     /// Which cache.
     ///
-    /// Field 5: `kind`
+    /// Field 4: `kind`
     #[serde(
         rename = "kind",
         with = "::buffa::json_helpers::proto_enum",
@@ -7036,7 +6950,7 @@ pub struct CommitCacheRequest {
     pub kind: ::buffa::EnumValue<CacheKind>,
     /// For a dependency cache: its family.
     ///
-    /// Field 6: `family`
+    /// Field 5: `family`
     #[serde(
         rename = "family",
         with = "::buffa::json_helpers::proto_string",
@@ -7053,7 +6967,6 @@ impl ::core::fmt::Debug for CommitCacheRequest {
             .field("job_id", &self.job_id)
             .field("key", &self.key)
             .field("blob", &self.blob)
-            .field("lease_id", &self.lease_id)
             .field("kind", &self.kind)
             .field("family", &self.family)
             .finish()
@@ -7100,9 +7013,6 @@ impl ::buffa::Message for CommitCacheRequest {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
-        if !self.lease_id.is_empty() {
-            size += 1u64 + ::buffa::types::string_encoded_len(&self.lease_id) as u64;
-        }
         {
             let val = self.kind.to_i32();
             if val != 0 {
@@ -7136,17 +7046,14 @@ impl ::buffa::Message for CommitCacheRequest {
             );
             self.blob.write_to(__cache, buf);
         }
-        if !self.lease_id.is_empty() {
-            ::buffa::types::put_string_field(4u32, &self.lease_id, buf);
-        }
         {
             let val = self.kind.to_i32();
             if val != 0 {
-                ::buffa::types::put_int32_field(5u32, val, buf);
+                ::buffa::types::put_int32_field(4u32, val, buf);
             }
         }
         if !self.family.is_empty() {
-            ::buffa::types::put_string_field(6u32, &self.family, buf);
+            ::buffa::types::put_string_field(5u32, &self.family, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -7189,18 +7096,11 @@ impl ::buffa::Message for CommitCacheRequest {
             4u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
-                ::buffa::types::merge_string(&mut self.lease_id, buf)?;
-            }
-            5u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
                     ::buffa::encoding::WireType::Varint,
                 )?;
                 self.kind = ::buffa::EnumValue::from(::buffa::types::decode_int32(buf)?);
             }
-            6u32 => {
+            5u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
@@ -7218,7 +7118,6 @@ impl ::buffa::Message for CommitCacheRequest {
         self.job_id.clear();
         self.key.clear();
         self.blob = ::buffa::MessageField::none();
-        self.lease_id.clear();
         self.kind = ::buffa::EnumValue::from(0);
         self.family.clear();
         self.__buffa_unknown_fields.clear();
@@ -7386,7 +7285,7 @@ pub const __COMMIT_CACHE_RESPONSE_JSON_ANY: ::buffa::type_registry::JsonAnyEntry
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
 pub struct PrepareUploadRequest {
-    /// Job ID.
+    /// Job ID: the job token's job.
     ///
     /// Field 1: `job_id`
     #[serde(

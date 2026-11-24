@@ -128,6 +128,9 @@ impl Shared {
 
     /// A server client for one job's RPCs, with its job token.
     pub(crate) fn job_client(&self, job_token: &str) -> Result<Client> {
+        if job_token.is_empty() {
+            return Err("the assignment has no job token".into());
+        }
         client(&self.server, Some(job_token))
     }
 }
@@ -135,7 +138,7 @@ impl Shared {
 /// A job running here.
 struct Running {
     name: String,
-    lease_id: String,
+    lease: u64,
     /// How long stopping it can take: SIGTERM, then SIGKILL after this.
     grace: Duration,
     /// When to stop it unless a `Sync` renews its lease.
@@ -204,8 +207,8 @@ impl Drop for AbortOnDrop {
 /// Forgets a job whose task ended, unless a newer lease of it replaced the
 /// task: the same job given to this runner again while its fenced task was
 /// still stopping.
-fn ended(jobs: &mut HashMap<String, Running>, job: &str, lease: &str) {
-    if jobs.get(job).is_some_and(|r| r.lease_id == lease) {
+fn ended(jobs: &mut HashMap<String, Running>, job: &str, lease: u64) {
+    if jobs.get(job).is_some_and(|r| r.lease == lease) {
         jobs.remove(job);
     }
 }
@@ -446,7 +449,7 @@ async fn supervise(args: RunnerArgs, server: String, token: Option<String>) -> R
     let mut jobs: HashMap<String, Running> = HashMap::new();
     // A task that ended, with its lease: a newer task for the same job may
     // have replaced it in `jobs` meanwhile.
-    let (done_tx, mut done_rx) = mpsc::unbounded_channel::<(String, String)>();
+    let (done_tx, mut done_rx) = mpsc::unbounded_channel::<(String, u64)>();
     let mut sigint = signal(SignalKind::interrupt())?;
     let mut sigterm = signal(SignalKind::terminate())?;
     let mut stops = 0;
@@ -457,7 +460,7 @@ async fn supervise(args: RunnerArgs, server: String, token: Option<String>) -> R
 
     loop {
         while let Ok((job, lease)) = done_rx.try_recv() {
-            ended(&mut jobs, &job, &lease);
+            ended(&mut jobs, &job, lease);
         }
         if (stops > 0 || took_one) && jobs.is_empty() {
             break;
@@ -475,7 +478,7 @@ async fn supervise(args: RunnerArgs, server: String, token: Option<String>) -> R
                 .iter()
                 .map(|(id, r)| ir::RunningJob {
                     job_id: id.clone(),
-                    lease_id: r.lease_id.clone(),
+                    lease: r.lease,
                     ..Default::default()
                 })
                 .collect(),
@@ -545,18 +548,14 @@ async fn supervise(args: RunnerArgs, server: String, token: Option<String>) -> R
                                 a.job_id.clone(),
                                 Running {
                                     name: a.job_name.clone(),
-                                    lease_id: a.lease_id.clone(),
+                                    lease: a.lease,
                                     grace,
                                     deadline: lease_deadline(sent, ttl, grace),
                                     control,
                                 },
                             );
-                            let (shared, done, id, lease) = (
-                                shared.clone(),
-                                done_tx.clone(),
-                                a.job_id.clone(),
-                                a.lease_id.clone(),
-                            );
+                            let (shared, done, id, lease) =
+                                (shared.clone(), done_tx.clone(), a.job_id.clone(), a.lease);
                             tokio::spawn(async move {
                                 task::run(shared, a, rx).await;
                                 let _ = done.send((id, lease));
@@ -607,7 +606,7 @@ async fn supervise(args: RunnerArgs, server: String, token: Option<String>) -> R
                 tokio::select! {
                     () = tokio::time::sleep_until(until) => break,
                     Some((job, lease)) = done_rx.recv() => {
-                        ended(&mut jobs, &job, &lease);
+                        ended(&mut jobs, &job, lease);
                         break;
                     }
                     _ = watchdog.tick() => fence(&mut jobs),
@@ -631,7 +630,7 @@ async fn supervise(args: RunnerArgs, server: String, token: Option<String>) -> R
         }
         while !jobs.is_empty() {
             match done_rx.recv().await {
-                Some((job, lease)) => ended(&mut jobs, &job, &lease),
+                Some((job, lease)) => ended(&mut jobs, &job, lease),
                 None => break,
             }
         }
