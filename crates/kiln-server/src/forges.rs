@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use kiln_api::{JobResult, JobStatus, ReasonCode, RunResult, RunStatus};
 use kiln_forge::{CommitStatus, Hook, RepoRef, StatusState};
-use kiln_store::forges::WEBHOOK_LOCK;
+use kiln_store::forges::DELIVERY_LOCKS;
 use kiln_store::{ClaimedDelivery, DeliveryStatus, Job, LockedRun, NewStatus, RunTx, StoredStatus};
 use time::OffsetDateTime;
 use tokio::sync::Notify;
@@ -104,12 +104,29 @@ pub async fn process_deliveries(app: Arc<App>) {
     }
 }
 
-/// Processes every due delivery, one at a time, if no other server is.
+/// Orgs whose deliveries one server processes at once.
+const PARALLEL_ORGS: usize = 4;
+
+/// Processes every due delivery: each org's one at a time, in order, on
+/// whichever server takes the org's lock first, and up to
+/// [`PARALLEL_ORGS`] orgs at once.
 pub async fn process_pending(app: &App) -> Result<(), kiln_store::Error> {
-    let Some(lock) = app.store.try_advisory_lock(WEBHOOK_LOCK).await? else {
+    use futures_util::{StreamExt, TryStreamExt};
+    let orgs = app.store.orgs_with_due_deliveries(100).await?;
+    futures_util::stream::iter(orgs)
+        .map(|org| process_org(app, org))
+        .buffer_unordered(PARALLEL_ORGS)
+        .try_collect::<()>()
+        .await
+}
+
+/// Processes `org`'s due deliveries, if no other server is.
+async fn process_org(app: &App, org: kiln_store::OrgId) -> Result<(), kiln_store::Error> {
+    let name = org.as_uuid().to_string();
+    let Some(lock) = app.store.try_named_lock(DELIVERY_LOCKS, &name).await? else {
         return Ok(());
     };
-    while let Some(d) = app.store.next_delivery().await? {
+    while let Some(d) = app.store.next_delivery(org).await? {
         process(app, d).await?;
     }
     lock.release().await

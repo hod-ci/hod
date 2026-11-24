@@ -437,3 +437,32 @@ async fn old_test_databases_are_pruned() {
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn advisory_locks_are_held_by_one_holder_until_released_or_dropped() {
+    let Some(store) = database().await else {
+        return;
+    };
+    let lock = store.try_advisory_lock(42).await.unwrap().unwrap();
+    assert!(store.try_advisory_lock(42).await.unwrap().is_none());
+    lock.release().await.unwrap();
+
+    // Dropped (its holder panicked, say): Postgres releases it with the
+    // closed connection, which takes it a moment to notice.
+    let named = store.try_named_lock(7, "org-a").await.unwrap().unwrap();
+    assert!(store.try_named_lock(7, "org-a").await.unwrap().is_none());
+    assert!(
+        store.try_named_lock(7, "org-b").await.unwrap().is_some(),
+        "another name is another lock"
+    );
+    drop(named);
+    let mut again = None;
+    for _ in 0..50 {
+        again = store.try_named_lock(7, "org-a").await.unwrap();
+        if again.is_some() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert!(again.is_some(), "a dropped lock is released");
+}

@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT pg_try_advisory_xact_lock($1) AS \"got!\"",
+  "query": "SELECT pg_try_advisory_lock($1, hashtext($2)) AS \"got!\"",
   "describe": {
     "columns": [
       {
@@ -12,12 +12,13 @@
     ],
     "parameters": {
       "Left": [
-        "Int8"
+        "Int4",
+        "Text"
       ]
     },
     "nullable": [
       null
     ]
   },
-  "hash": "60ad7ffe0b491e07cfb95c53f7c35f3fa949c94064818a11344f09536e9c9555"
+  "hash": "b78ee09586c7888b0303047e0c052f72a70ea8c3c7db8210cffe9122a2c65956"
 }

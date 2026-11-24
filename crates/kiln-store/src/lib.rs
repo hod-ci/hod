@@ -171,15 +171,20 @@ impl Store {
     }
 }
 
-/// An advisory lock, held by an open transaction until dropped or
-/// [`AdvisoryLock::release`]d. It ends with its connection, so a server that
-/// dies doesn't keep it.
-pub struct AdvisoryLock(sqlx::Transaction<'static, sqlx::Postgres>);
+/// An advisory lock, held by a session on a connection of its own, outside
+/// the pool, until [`AdvisoryLock::release`]d or dropped. No transaction
+/// stays open while it is held, so the work it guards can take long (git
+/// fetches, blob storage). Dropping it closes the connection, and Postgres
+/// releases the lock with it, as it does when a server dies.
+pub struct AdvisoryLock(sqlx::PgConnection);
 
 impl AdvisoryLock {
-    /// Releases the lock.
-    pub async fn release(self) -> Result<()> {
-        self.0.commit().await?;
+    /// Releases the lock and closes its connection.
+    pub async fn release(mut self) -> Result<()> {
+        sqlx::query!("SELECT pg_advisory_unlock_all()")
+            .execute(&mut self.0)
+            .await?;
+        sqlx::Connection::close(self.0).await?;
         Ok(())
     }
 }
@@ -213,11 +218,28 @@ impl Store {
     /// The advisory lock `key` (such as [`runners::LEASE_WATCHER_LOCK`]), or
     /// `None` if another server holds it.
     pub async fn try_advisory_lock(&self, key: i64) -> Result<Option<AdvisoryLock>> {
-        let mut tx = self.pool.begin().await?;
-        let got = sqlx::query_scalar!(r#"SELECT pg_try_advisory_xact_lock($1) AS "got!""#, key)
-            .fetch_one(&mut *tx)
+        let mut conn = self.pool.acquire().await?;
+        let got = sqlx::query_scalar!(r#"SELECT pg_try_advisory_lock($1) AS "got!""#, key)
+            .fetch_one(&mut *conn)
             .await?;
-        Ok(got.then_some(AdvisoryLock(tx)))
+        // Held: the connection leaves the pool with it. Not held: it goes
+        // back, holding nothing.
+        Ok(got.then(|| AdvisoryLock(conn.detach())))
+    }
+
+    /// The advisory lock on `name` in the key space `space` (two-key
+    /// advisory locks, apart from [`Store::try_advisory_lock`]'s), or `None`
+    /// if another server holds it.
+    pub async fn try_named_lock(&self, space: i32, name: &str) -> Result<Option<AdvisoryLock>> {
+        let mut conn = self.pool.acquire().await?;
+        let got = sqlx::query_scalar!(
+            r#"SELECT pg_try_advisory_lock($1, hashtext($2)) AS "got!""#,
+            space,
+            name
+        )
+        .fetch_one(&mut *conn)
+        .await?;
+        Ok(got.then(|| AdvisoryLock(conn.detach())))
     }
 
     /// Listens on `channels`.

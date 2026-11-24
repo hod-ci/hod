@@ -76,28 +76,33 @@ async fn deliveries_are_stored_once_and_taken_in_order() {
         .await
         .unwrap();
 
+    // The org has deliveries due; others have none.
+    assert_eq!(store.orgs_with_due_deliveries(10).await.unwrap(), vec![org]);
+    let other = store.ensure_org("other").await.unwrap();
+    assert!(store.next_delivery(other).await.unwrap().is_none());
+
     // Oldest first, counting attempts. It stays due until it is ended or
     // rescheduled.
-    let first = store.next_delivery().await.unwrap().unwrap();
+    let first = store.next_delivery(org).await.unwrap().unwrap();
     assert_eq!((first.id, first.attempts), (a.id, 1));
     store
         .retry_delivery(org, a.id, Duration::from_secs(60), "fetch failed")
         .await
         .unwrap();
-    let second = store.next_delivery().await.unwrap().unwrap();
+    let second = store.next_delivery(org).await.unwrap().unwrap();
     assert_eq!(second.id, b.id);
     store
         .retry_delivery(org, b.id, Duration::from_secs(60), "fetch failed")
         .await
         .unwrap();
-    assert!(store.next_delivery().await.unwrap().is_none());
+    assert!(store.next_delivery(org).await.unwrap().is_none());
 
     // Retried: due again later, with the reason kept.
     store
         .retry_delivery(org, a.id, Duration::ZERO, "fetch failed")
         .await
         .unwrap();
-    let retried = store.next_delivery().await.unwrap().unwrap();
+    let retried = store.next_delivery(org).await.unwrap().unwrap();
     assert_eq!((retried.id, retried.attempts), (a.id, 2));
     assert!(
         store

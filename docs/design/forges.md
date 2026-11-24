@@ -62,7 +62,7 @@ A webhook is answered at once. Forgejo waits 5 s (`[webhook] DELIVER_TIMEOUT`) a
 2. a run candidate's clone URL must be on the configured forge (400 otherwise), so a webhook can't make the server fetch from anywhere else;
 3. store the delivery: `pending` for a run candidate, or `ignored` with the reason. A delivery ID already stored returns the stored delivery with 200 and starts nothing. A new one returns 202, including Forgejo's "Redeliver", which sends a new ID (section 3). Forgejo shows the answer, reason included, under the webhook's recent deliveries.
 
-A background loop, on one server at a time and oldest first, processes pending deliveries through the same path as `kiln runs trigger` (`trigger::start`):
+A background loop processes pending deliveries, each org's one at a time and oldest first (server-state.md §4, Deliveries), through the same path as `kiln runs trigger` (`trigger::start`):
 - fetch the pipeline at the commit, with its changed files (section 5);
 - compile, then check `on:`. If it doesn't fire, the delivery is `ignored` with the reason, such as `"docs" matches none of on.push.branches ["main"]`. Triggers are checked before vars are evaluated, since vars may read fields that the events they don't fire for lack;
 - plan the run, marking the delivery `done` in the same transaction.
