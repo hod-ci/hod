@@ -194,7 +194,7 @@ fn header(run: &Run, now: OffsetDateTime) -> String {
         ),
         _ => format!("started {} ago", duration(now - run.created_at)),
     };
-    format!(
+    let mut out = format!(
         "{}#{} {} · {} {} · {}{attempt} · {when}\n",
         run.project,
         run.number,
@@ -202,7 +202,12 @@ fn header(run: &Run, now: OffsetDateTime) -> String {
         short_ref(&run.git_ref),
         &run.sha[..run.sha.len().min(12)],
         run.trigger,
-    )
+    );
+    // Why a waiting run waits: its concurrency group is held.
+    if !run.reason.is_empty() {
+        out.push_str(&format!("  {}\n", run.reason));
+    }
+    out
 }
 
 /// How long a run took, or has taken so far.
@@ -314,6 +319,7 @@ mod tests {
             id: "j".into(),
             name: name.into(),
             matrix_of: None,
+            concurrency_group: None,
             needs: vec![],
             status,
             result,
@@ -345,6 +351,8 @@ mod tests {
             created_at: t(0),
             started_at: Some(t(2)),
             finished_at: Some(t(92)),
+            concurrency_group: None,
+            reason: String::new(),
             jobs: vec![
                 job(
                     "build",
@@ -387,5 +395,20 @@ mod tests {
         test failed (exit 101) at step: cargo test
           kiln logs api#412 --job test
         "#);
+    }
+
+    #[test]
+    fn shows_why_a_run_waits() {
+        let mut run = run();
+        run.status = RunStatus::Waiting;
+        run.result = None;
+        run.finished_at = None;
+        run.concurrency_group = Some("prod".into());
+        run.reason = "waiting for concurrency group prod (run #411 holds it)".into();
+        let now = run.created_at + time::Duration::seconds(5);
+        insta::assert_snapshot!(header(&run, now), @r"
+        api#412 waiting · main 0123456789ab · push · started 5s ago
+          waiting for concurrency group prod (run #411 holds it)
+        ");
     }
 }

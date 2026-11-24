@@ -1099,6 +1099,7 @@ mod tests {
             id: String::new(),
             name: name.into(),
             matrix_of: None,
+            concurrency_group: None,
             needs: vec![],
             status,
             result: end.map(|e| e.0),
@@ -1126,6 +1127,8 @@ mod tests {
             created_at: time::OffsetDateTime::UNIX_EPOCH,
             started_at: None,
             finished_at: None,
+            concurrency_group: None,
+            reason: String::new(),
             jobs: vec![
                 job("build", JobStatus::Queued, None, ""),
                 job(
@@ -1177,6 +1180,8 @@ mod tests {
             finished_at: took
                 .filter(|t| *t >= 0)
                 .map(|t| created + time::Duration::seconds(2 + t)),
+            concurrency_group: None,
+            reason: String::new(),
             jobs: vec![],
         }
     }

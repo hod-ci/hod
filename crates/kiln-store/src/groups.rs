@@ -75,6 +75,36 @@ impl Store {
     }
 }
 
+impl Store {
+    /// The member holding group `name`, for messages: its project, run
+    /// number and job name (empty for a run). `None` if none does.
+    pub async fn group_holder(
+        &self,
+        org: OrgId,
+        name: &str,
+    ) -> Result<Option<(String, i64, String)>> {
+        let row = sqlx::query!(
+            r#"SELECT p.name AS "project!", r.number AS "number!", '' AS "job!"
+               FROM runs r JOIN projects p ON p.org_id = r.org_id AND p.id = r.project_id
+               WHERE r.org_id = $1 AND r.concurrency_group = $2 AND r.status <> 'ended'
+                 AND r.group_admitted_at IS NOT NULL
+               UNION ALL
+               SELECT p.name, r.number, j.name
+               FROM jobs j
+               JOIN runs r ON r.org_id = j.org_id AND r.id = j.run_id
+               JOIN projects p ON p.org_id = r.org_id AND p.id = r.project_id
+               WHERE j.org_id = $1 AND j.concurrency_group = $2 AND j.status <> 'ended'
+                 AND j.group_admitted_at IS NOT NULL
+               LIMIT 1"#,
+            org.0,
+            name
+        )
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row.map(|r| (r.project, r.number, r.job)))
+    }
+}
+
 impl RunTx {
     /// Locks the group `name` until the transaction ends: only admission
     /// takes it, before locking any run, so a group's members are admitted

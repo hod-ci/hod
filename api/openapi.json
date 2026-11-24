@@ -1560,6 +1560,13 @@
             },
             "description": "Its attempts, oldest first. Only in the job endpoint."
           },
+          "concurrency_group": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its own concurrency group, if it has one; absent otherwise."
+          },
           "finished_at": {
             "type": [
               "string",
@@ -1600,7 +1607,7 @@
           },
           "reason": {
             "type": "string",
-            "description": "Why it didn't succeed, for people; for a queued job, why it may be\nwaiting (no online runner can take it); empty otherwise."
+            "description": "Why it didn't succeed, for people; for a queued or waiting job, why\nit may be waiting (no online runner can take it, its concurrency\ngroup is held); empty otherwise."
           },
           "reason_code": {
             "oneOf": [
@@ -1926,6 +1933,13 @@
             "format": "int32",
             "description": "The run's attempt, from 1: rerunning its failed jobs starts the next."
           },
+          "concurrency_group": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its concurrency group (docs/design/pipeline-format.md, section 12),\nif it is in one; absent otherwise."
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -1962,6 +1976,10 @@
           "project": {
             "type": "string",
             "description": "Project name."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why a `waiting` run waits, such as \"waiting for concurrency group\nprod (web run #12 holds it)\"; empty otherwise. Only in the run\nendpoint."
           },
           "ref": {
             "type": "string",

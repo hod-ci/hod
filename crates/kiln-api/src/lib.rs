@@ -128,6 +128,15 @@ pub struct Run {
     #[serde(with = "time::serde::rfc3339::option")]
     #[cfg_attr(feature = "openapi", schema(value_type = Option<String>, format = DateTime))]
     pub finished_at: Option<OffsetDateTime>,
+    /// Its concurrency group (docs/design/pipeline-format.md, section 12),
+    /// if it is in one; absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub concurrency_group: Option<String>,
+    /// Why a `waiting` run waits, such as "waiting for concurrency group
+    /// prod (web run #12 holds it)"; empty otherwise. Only in the run
+    /// endpoint.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub reason: String,
     /// Its jobs, sorted by name. Left out in run lists.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub jobs: Vec<Job>,
@@ -146,6 +155,9 @@ pub struct Job {
     /// For a matrix instance, its job key (`test`); absent otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub matrix_of: Option<String>,
+    /// Its own concurrency group, if it has one; absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub concurrency_group: Option<String>,
     /// Jobs it needs, each matrix as its instances.
     pub needs: Vec<String>,
     /// Where it is in its life (docs/design/server-state.md, section 3).
@@ -155,8 +167,9 @@ pub struct Job {
     /// Why it didn't succeed, for programs; `null` on success and until it
     /// has ended.
     pub reason_code: Option<ReasonCode>,
-    /// Why it didn't succeed, for people; for a queued job, why it may be
-    /// waiting (no online runner can take it); empty otherwise.
+    /// Why it didn't succeed, for people; for a queued or waiting job, why
+    /// it may be waiting (no online runner can take it, its concurrency
+    /// group is held); empty otherwise.
     pub reason: String,
     /// Assignments so far, over all of the run's attempts: 0 before the
     /// first. Logs are kept per attempt.
@@ -786,6 +799,8 @@ mod tests {
             created_at: OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap(),
             started_at: None,
             finished_at: None,
+            concurrency_group: None,
+            reason: String::new(),
             jobs: vec![],
         };
         let v = serde_json::to_value(&run).unwrap();

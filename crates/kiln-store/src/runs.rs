@@ -119,6 +119,8 @@ pub struct Run {
     pub finished_at: Option<OffsetDateTime>,
     /// Whether it was cancelled.
     pub cancelled: bool,
+    /// Its concurrency group, if it has one.
+    pub group: Option<String>,
 }
 
 /// A job as stored.
@@ -434,7 +436,8 @@ impl Store {
         let rows = sqlx::query!(
             r#"SELECT r.id, p.name AS project, p.repo_url, r.number, r.status, r.result,
                       r.attempt, r.trigger,
-                      r.sha, r.ref, r.created_at, r.started_at, r.finished_at, r.cancelled_at
+                      r.sha, r.ref, r.created_at, r.started_at, r.finished_at, r.cancelled_at,
+                      r.concurrency_group
                FROM runs r JOIN projects p ON p.org_id = r.org_id AND p.id = r.project_id
                WHERE r.org_id = $1
                  AND ($2::text IS NULL OR p.name = $2)
@@ -471,6 +474,7 @@ impl Store {
                     started_at: r.started_at,
                     finished_at: r.finished_at,
                     cancelled: r.cancelled_at.is_some(),
+                    group: r.concurrency_group,
                 })
             })
             .collect()

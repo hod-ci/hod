@@ -1448,3 +1448,67 @@ async fn docker_jobs_go_only_to_runners_that_allow_docker() {
     let docker = Runner::register_with(&f.s, &["linux"], &["docker", "dind"]).await;
     assert_eq!(docker.take().await.job_name, "dind");
 }
+
+/// Polls `run` until `done` holds of it, for at most 10 s.
+async fn until(f: &Fixture, run: &Run, done: impl Fn(&Run) -> bool) -> Run {
+    for _ in 0..200 {
+        let now = f.run(run).await;
+        if done(&now) {
+            return now;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!(
+        "run #{} never got there: {:?}",
+        run.number,
+        f.run(run).await
+    );
+}
+
+#[tokio::test]
+async fn a_newer_run_in_a_group_supersedes_one_a_runner_has() {
+    let Some(s) = TestServer::start().await else {
+        return;
+    };
+    let src = "version: 0\non: [push]\nconcurrency: {group: main, policy: cancel_other}\njobs:\n  build:\n    steps: [{run: make}]\n";
+    let f = Fixture {
+        s,
+        repo: GitRepo::new("runners-supersede", &[(".kiln/pipeline.yaml", src)]),
+        http: reqwest::Client::new(),
+    };
+    let first = f.trigger().await;
+    assert_eq!(first.concurrency_group.as_deref(), Some("main"));
+    // Admission, in the server's background loop, lets it go.
+    until(&f, &first, |r| r.status == RunStatus::Queued).await;
+    let r = Runner::register(&f.s, &["linux"]).await;
+    let a = r.take().await;
+
+    let second = f.trigger().await;
+    let now = until(&f, &first, |r| r.status == RunStatus::Canceling).await;
+    assert_eq!(status(&now, "build"), JobStatus::Canceling);
+    let waiting = f.run(&second).await;
+    assert_eq!(waiting.status, RunStatus::Waiting);
+    assert_eq!(
+        waiting.reason,
+        format!(
+            "waiting for concurrency group main (run #{} holds it)",
+            first.number
+        )
+    );
+
+    let reply = r.push(&a, vec![log(1, 0, 0, "x\n")]).await.unwrap();
+    assert!(reply.cancel, "PushJobEvents tells the runner to stop");
+    r.complete_with(&a, "cancelled", "cancelled").await.unwrap();
+    let now = f.run(&first).await;
+    assert_eq!(
+        (now.status, now.result),
+        (RunStatus::Ended, Some(RunResult::Cancelled))
+    );
+    let build = now.jobs.iter().find(|j| j.name == "build").unwrap();
+    assert_eq!(build.reason_code, Some(ReasonCode::Superseded));
+    assert_eq!(
+        build.reason,
+        format!("superseded by run #{}", second.number)
+    );
+    until(&f, &second, |r| r.status == RunStatus::Queued).await;
+}

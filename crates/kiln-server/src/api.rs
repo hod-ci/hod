@@ -16,7 +16,7 @@ use axum::{Json, Router};
 use kiln_api::{
     CreateRunnerToken, Delivery, DeliveryList, DeliveryStatus, Job, JobAttempt, JobStatus,
     LOG_COMPLETE, LOG_NEXT_OFFSET, PROBLEM_JSON, Problem, Project, ProjectList, RerunJobs,
-    RerunRequest, Run, RunPage, RunnerList, RunnerSummary, RunnerToken, RunnerTokenList,
+    RerunRequest, Run, RunPage, RunStatus, RunnerList, RunnerSummary, RunnerToken, RunnerTokenList,
     ServerInfo, TriggerRun,
 };
 use kiln_forge::{Hook, WebhookError};
@@ -328,7 +328,7 @@ async fn trigger_run(
         .get_run(org_id, id)
         .await?
         .ok_or_else(|| ApiError::internal(format!("run {id} vanished")))?;
-    let run = to_api(&org, run, with_hints(&app, org_id, jobs).await?);
+    let run = run_to_api(&app, &org, org_id, run, jobs).await?;
     let location = kiln_api::run_path(&org, &run.project, run.number);
     Ok((
         StatusCode::CREATED,
@@ -523,11 +523,7 @@ async fn get_run(
 ) -> Result<Json<Run>, ApiError> {
     let org_id = org_id(&app, &org).await?;
     let (run, jobs) = find_run(&app, org_id, &project, number).await?;
-    Ok(Json(to_api(
-        &org,
-        run,
-        with_hints(&app, org_id, jobs).await?,
-    )))
+    Ok(Json(run_to_api(&app, &org, org_id, run, jobs).await?))
 }
 
 /// Cancel a run.
@@ -610,11 +606,7 @@ async fn rerun_run(
         .map_err(ApiError::from_scheduler)?;
     tracing::info!(run = %run.id, attempt, ?which, "run rerun");
     let (run, jobs) = find_run(&app, org_id, &project, number).await?;
-    Ok(Json(to_api(
-        &org,
-        run,
-        with_hints(&app, org_id, jobs).await?,
-    )))
+    Ok(Json(run_to_api(&app, &org, org_id, run, jobs).await?))
 }
 
 /// Get a job of a run, with its attempts.
@@ -646,7 +638,9 @@ async fn get_job(
         .ok_or_else(|| ApiError::not_found(format!("run {project}#{number} has no job {job:?}")))?;
     let job_id = job.id;
     let attempts = app.store.job_attempts(org_id, job_id).await?;
-    let job = with_hints(&app, org_id, vec![job]).await?.remove(0);
+    let job = with_hints(&app, org_id, &project, vec![job])
+        .await?
+        .remove(0);
     let mut api = job_to_api(job);
     let mut out = Vec::with_capacity(attempts.len());
     for a in attempts {
@@ -1336,14 +1330,70 @@ async fn page(
     Ok(Json(RunPage { runs, next_cursor }))
 }
 
+/// A run with its jobs for the API, with [`with_hints`], and for a waiting
+/// run, what it waits for.
+async fn run_to_api(
+    app: &App,
+    org: &str,
+    org_id: OrgId,
+    run: kiln_store::Run,
+    jobs: Vec<kiln_store::Job>,
+) -> Result<Run, ApiError> {
+    let waiting = (run.status == RunStatus::Waiting)
+        .then(|| run.group.clone())
+        .flatten();
+    let project = run.project.clone();
+    let mut out = to_api(org, run, with_hints(app, org_id, &project, jobs).await?);
+    if let Some(group) = waiting {
+        out.reason = waiting_for(app, org_id, &group, &out.project).await?;
+    }
+    Ok(out)
+}
+
+/// Why a member of `group` waits: "waiting for concurrency group prod
+/// (web run #12 holds it)". `project` is the waiting member's, left out of
+/// the holder's name when the same.
+async fn waiting_for(
+    app: &App,
+    org: OrgId,
+    group: &str,
+    project: &str,
+) -> Result<String, ApiError> {
+    let holder = match app.store.group_holder(org, group).await? {
+        None => String::new(),
+        Some((p, number, job)) => {
+            let run = if p == project {
+                format!("run #{number}")
+            } else {
+                format!("{p} run #{number}")
+            };
+            let who = if job.is_empty() {
+                run
+            } else {
+                format!("{job} in {run}")
+            };
+            format!(" ({who} holds it)")
+        }
+    };
+    Ok(format!("waiting for concurrency group {group}{holder}"))
+}
+
 /// Explains why queued jobs may be waiting: no online runner offers what
 /// they need (the `no_runner` hint; they end that way after the queue
-/// timeout).
+/// timeout), or their concurrency group is held.
 async fn with_hints(
     app: &App,
     org: OrgId,
+    project: &str,
     mut jobs: Vec<kiln_store::Job>,
 ) -> Result<Vec<kiln_store::Job>, ApiError> {
+    for j in jobs
+        .iter_mut()
+        .filter(|j| j.status == JobStatus::Waiting && j.group_joined && !j.group_admitted)
+    {
+        let group = j.group.clone().unwrap_or_default();
+        j.reason = waiting_for(app, org, &group, project).await?;
+    }
     for j in jobs.iter_mut().filter(|j| j.status == JobStatus::Queued) {
         if !app
             .store
@@ -1367,6 +1417,7 @@ fn job_to_api(j: kiln_store::Job) -> Job {
         id: j.id.to_string(),
         name: j.name,
         matrix_of: Some(j.matrix_of).filter(|m| !m.is_empty()),
+        concurrency_group: j.group,
         needs: j.needs,
         status: j.status,
         result: j.result,
@@ -1398,6 +1449,8 @@ fn to_api(org: &str, r: kiln_store::Run, jobs: Vec<kiln_store::Job>) -> Run {
         created_at: r.created_at,
         started_at: r.started_at,
         finished_at: r.finished_at,
+        concurrency_group: r.group,
+        reason: String::new(),
         jobs,
     }
 }
