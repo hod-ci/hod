@@ -1,23 +1,26 @@
-//! Which `vars.*` and `jobs.*` an expression reads, and the patterns its
+//! Which `vars.*`, `jobs.*` and `matrix.*` an expression reads, and the patterns its
 //! `changed()` calls take, from cel-rust's AST.
 
 use cel::common::ast::{EntryExpr, Expr, IdedExpr, LiteralValue};
 
-/// Names read as `vars.<name>` and `jobs.<name>` (or `jobs["<name>"]`).
+/// Names read as `vars.<name>`, `jobs.<name>` (or `jobs["<name>"]`) and
+/// `matrix.<key>`.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct References {
     /// `vars.<name>` references, in order of appearance, without duplicates.
     pub vars: Vec<String>,
     /// `jobs.<name>` references, in order of appearance, without duplicates.
     pub jobs: Vec<String>,
+    /// `matrix.<key>` references, in order of appearance, without duplicates.
+    pub matrix: Vec<String>,
     /// The arguments of `changed()` calls, in order: the text of string
     /// literals, `None` for anything else.
     pub patterns: Vec<Option<String>>,
 }
 
 /// The references in `source`, or `None` if it doesn't parse (the checker
-/// reports the syntax error). Comprehension variables named `vars` or `jobs`
-/// shadow the globals.
+/// reports the syntax error). Comprehension variables named `vars`, `jobs` or
+/// `matrix` shadow the globals.
 pub fn references(source: &str) -> Option<References> {
     let env = cel::Env::stdlib();
     let ast = env.parser().parse(source).ok()?;
@@ -35,7 +38,8 @@ fn add(list: &mut Vec<String>, name: &str) {
 fn global<'a>(e: &'a IdedExpr, scope: &[String]) -> Option<&'a str> {
     match &e.expr {
         Expr::Ident(name)
-            if (name == "vars" || name == "jobs") && !scope.iter().any(|s| s == name) =>
+            if matches!(name.as_str(), "vars" | "jobs" | "matrix")
+                && !scope.iter().any(|s| s == name) =>
         {
             Some(name)
         }
@@ -47,16 +51,22 @@ fn walk(e: &IdedExpr, scope: &mut Vec<String>, refs: &mut References) {
     match &e.expr {
         Expr::Select(s) => match global(&s.operand, scope) {
             Some("vars") => add(&mut refs.vars, &s.field),
+            Some("matrix") => add(&mut refs.matrix, &s.field),
             Some(_) => add(&mut refs.jobs, &s.field),
             None => walk(&s.operand, scope, refs),
         },
         Expr::Call(c) => {
             if c.func_name == "_[_]"
                 && c.args.len() == 2
-                && global(&c.args[0], scope) == Some("jobs")
+                && let Some(g @ ("jobs" | "matrix")) = global(&c.args[0], scope)
                 && let Expr::Literal(LiteralValue::String(name)) = &c.args[1].expr
             {
-                add(&mut refs.jobs, name.inner());
+                let list = if g == "jobs" {
+                    &mut refs.jobs
+                } else {
+                    &mut refs.matrix
+                };
+                add(list, name.inner());
                 return;
             }
             if c.func_name == "changed" && c.target.is_none() {
@@ -118,6 +128,16 @@ mod tests {
         .unwrap();
         assert_eq!(r.vars, ["a"]);
         assert_eq!(r.jobs, ["build", "test"]);
+    }
+
+    #[test]
+    fn finds_matrix_keys() {
+        let r = references(r#"matrix.os == "linux" && matrix["go"] != "" && matrix.os != "x""#)
+            .unwrap();
+        assert_eq!(r.matrix, ["os", "go"]);
+        assert!(r.vars.is_empty() && r.jobs.is_empty());
+        let r = references("[1].exists(matrix, matrix.os == 1)").unwrap();
+        assert_eq!(r, References::default());
     }
 
     #[test]
