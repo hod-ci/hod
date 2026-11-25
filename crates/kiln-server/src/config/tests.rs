@@ -276,3 +276,78 @@ fn forgejo() {
     .unwrap_err();
     assert!(e.contains("32 characters"), "{e}");
 }
+
+#[test]
+fn gitlab() {
+    const SECRET: &str = "a-webhook-secret-of-32-characters!";
+    // whsec_ and 32 bytes, base64.
+    const SIGNING: &str = "whsec_AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
+    let base = [("DATABASE_URL", "x"), ("KILN_ADMIN_TOKEN", TOKEN)];
+    let with = |extra: &[(&'static str, &'static str)]| {
+        let mut vars = base.to_vec();
+        vars.extend_from_slice(extra);
+        Config::load(None, env(&vars))
+    };
+    assert!(with(&[]).unwrap().gitlab.is_none());
+    let g = with(&[
+        ("KILN_GITLAB_URL", "https://gitlab.test/"),
+        ("KILN_GITLAB_TOKEN", "glpat-x"),
+        ("KILN_GITLAB_SIGNING_TOKEN", SIGNING),
+    ])
+    .unwrap()
+    .gitlab
+    .unwrap();
+    assert_eq!(g.url, "https://gitlab.test");
+    assert!(g.webhook_secret.is_none() && g.signing_token.is_some());
+    assert!(
+        !format!("{g:?}").contains(SIGNING),
+        "secrets stay out of logs"
+    );
+    // A secret token alone is enough, too.
+    let g = with(&[
+        ("KILN_GITLAB_URL", "https://gitlab.test"),
+        ("KILN_GITLAB_TOKEN", "glpat-x"),
+        ("KILN_GITLAB_WEBHOOK_SECRET", SECRET),
+    ])
+    .unwrap()
+    .gitlab
+    .unwrap();
+    assert!(g.webhook_secret.is_some() && g.signing_token.is_none());
+
+    for (vars, want) in [
+        (
+            &[
+                ("KILN_GITLAB_URL", "https://gitlab.test"),
+                ("KILN_GITLAB_TOKEN", "t"),
+            ][..],
+            "KILN_GITLAB_SIGNING_TOKEN or",
+        ),
+        (
+            &[
+                ("KILN_GITLAB_URL", "http://gitlab.test"),
+                ("KILN_GITLAB_TOKEN", "t"),
+                ("KILN_GITLAB_SIGNING_TOKEN", SIGNING),
+            ][..],
+            "KILN_GIT_PROTOCOLS",
+        ),
+        (
+            &[
+                ("KILN_GITLAB_URL", "https://gitlab.test"),
+                ("KILN_GITLAB_TOKEN", "t"),
+                ("KILN_GITLAB_WEBHOOK_SECRET", "short"),
+            ][..],
+            "32 characters",
+        ),
+        (
+            &[
+                ("KILN_GITLAB_URL", "https://gitlab.test"),
+                ("KILN_GITLAB_TOKEN", "t"),
+                ("KILN_GITLAB_SIGNING_TOKEN", "nope"),
+            ][..],
+            "whsec_",
+        ),
+    ] {
+        let e = with(vars).unwrap_err();
+        assert!(e.contains(want), "{vars:?}: {e}");
+    }
+}

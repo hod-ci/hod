@@ -11,6 +11,7 @@
 
 mod cli;
 mod forgejo;
+mod gitlab;
 mod login;
 mod runner;
 mod runner_job;

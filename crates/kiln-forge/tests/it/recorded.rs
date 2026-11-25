@@ -1,5 +1,6 @@
-//! The payloads a real Forgejo sent (recorded by `just
-//! record-forgejo-fixtures` into tests/fixtures/forgejo/) and GitHub's
+//! The payloads a real Forgejo and a real GitLab sent (recorded by `just
+//! record-forgejo-fixtures` and `just record-gitlab-fixtures` into
+//! tests/fixtures/<forge>/) and GitHub's
 //! examples (tests/fixtures/github/README.md), converted. This is what checks
 //! the event schema against real payloads (pipeline-format.md, open
 //! question 1).
@@ -7,7 +8,7 @@
 use std::fmt::Write;
 use std::path::PathBuf;
 
-use kiln_forge::{DiffBase, Forge, Forgejo, GitHub, GitHubApp, Hook, RerunTarget};
+use kiln_forge::{DiffBase, Forge, Forgejo, GitHub, GitHubApp, GitLab, Hook, RerunTarget};
 
 fn fixtures(forge: &str) -> Vec<(String, String, Vec<u8>)> {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -71,6 +72,7 @@ fn summary(name: &str, hook: &Hook) -> String {
                 DiffBase::Before(b) => format!("before {}", short(b)),
                 DiffBase::NewBranch => "default branch".into(),
                 DiffBase::MergeBase(b) => format!("merge base {}", short(b)),
+                DiffBase::Branch(b) => format!("branch {b}"),
                 DiffBase::None => "none".into(),
             };
             write!(s, " diff={diff}").unwrap();
@@ -188,4 +190,98 @@ fn github_example_payloads() {
     push-new-branch: push refs/heads/master @6113728 branch=master diff=default branch messages=["Initial commit"] repo=Codertocat/Hello-World(master, github) actor=Codertocat
     push-with-installation: ignored: refs/tags/simple-tag was deleted
     "#);
+}
+
+#[test]
+fn recorded_gitlab_payloads() {
+    let f = GitLab::new("http://127.0.0.1:54332", "token", Some("secret"), None).unwrap();
+    let mut lines = Vec::new();
+    let mut fixtures = fixtures("gitlab");
+    // An update that changed no code, made from the recorded one: GitLab
+    // sends those when it rechecks a merge request, when it likes.
+    let (_, event, body) = fixtures
+        .iter()
+        .find(|(n, _, _)| n == "merge-request-updated")
+        .unwrap()
+        .clone();
+    let mut no_code: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    no_code["object_attributes"]
+        .as_object_mut()
+        .unwrap()
+        .remove("oldrev");
+    fixtures.push((
+        "merge-request-updated-no-code".into(),
+        event,
+        serde_json::to_vec(&no_code).unwrap(),
+    ));
+    for (name, event, body) in fixtures {
+        let hook = f
+            .parse(&event, &body)
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        if let Hook::Run(r) = &hook {
+            assert!(
+                f.repo_for_url(&r.clone_url).is_some(),
+                "{name}: {}",
+                r.clone_url
+            );
+            assert_eq!(r.event.sha.len(), 40, "{name}");
+        }
+        // The test users' names end in an ID of their own.
+        let line = summary(&name, &hook);
+        let line = hide_user_ids(&line);
+        lines.push(line);
+    }
+    assert_eq!(lines.len(), 13, "every recorded payload: {lines:#?}");
+    let text = lines.join("\n");
+    // GitLab lists the oldest commit first.
+    assert!(
+        text.contains(r#"messages=["first change", "second change"]"#),
+        "{text}"
+    );
+    insta::assert_snapshot!(text, @r#"
+    merge-request-closed: ignored: merge request action "close" doesn't start runs
+    merge-request-from-fork: ignored: merge requests from forks don't run yet: they need approval, which Kiln doesn't have
+    merge-request-opened: pull_request refs/merge-requests/1/head @435cb88 pr=#1 trunk<-change fork=false draft=false diff=branch trunk repo=kiln-[ID]/app(trunk, gitlab) actor=kiln-[ID]
+    merge-request-updated: pull_request refs/merge-requests/1/head @fa066bd pr=#1 trunk<-change fork=false draft=false diff=branch trunk repo=kiln-[ID]/app(trunk, gitlab) actor=kiln-[ID]
+    push: push refs/heads/trunk @f3148f7 branch=trunk diff=before 65e5ffe messages=["first change", "second change"] repo=kiln-[ID]/app(trunk, gitlab) actor=kiln-[ID]
+    push-branch-deleted: ignored: refs/heads/docs was deleted
+    push-branch-for-mr: push refs/heads/change @435cb88 branch=change diff=default branch messages=["commit"] repo=kiln-[ID]/app(trunk, gitlab) actor=kiln-[ID]
+    push-branch-not-in-on: push refs/heads/docs @f3148f7 branch=docs diff=default branch repo=kiln-[ID]/app(trunk, gitlab) actor=kiln-[ID]
+    push-branch-with-mr: push refs/heads/change @fa066bd branch=change diff=before 435cb88 messages=["commit"] repo=kiln-[ID]/app(trunk, gitlab) actor=kiln-[ID]
+    push-new-branch: push refs/heads/feature/fail @2aadaef branch=feature/fail diff=default branch messages=["commit"] repo=kiln-[ID]/app(trunk, gitlab) actor=kiln-[ID]
+    push-new-default-branch: push refs/heads/trunk @65e5ffe branch=trunk diff=default branch messages=["commit"] repo=kiln-[ID]/app(trunk, gitlab) actor=kiln-[ID]
+    tag-push-annotated: tag refs/tags/v1.0.0 @dc3816c tag=v1.0.0 diff=none peel repo=kiln-[ID]/app(trunk, gitlab) actor=kiln-[ID]
+    merge-request-updated-no-code: ignored: an update without new commits doesn't start runs
+    "#);
+}
+
+/// `kiln-1a2b3c4d` and `other-1a2b3c4d` (the test users) as `kiln-[ID]`.
+fn hide_user_ids(line: &str) -> String {
+    let mut out = String::new();
+    let mut rest = line;
+    while let Some(at) = rest.find(['k', 'o']) {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let prefix = ["kiln-", "other-"]
+            .into_iter()
+            .find(|p| rest.starts_with(p));
+        match prefix {
+            Some(p)
+                if rest.len() >= p.len() + 8
+                    && rest[p.len()..p.len() + 8]
+                        .bytes()
+                        .all(|b| b.is_ascii_hexdigit()) =>
+            {
+                out.push_str(p);
+                out.push_str("[ID]");
+                rest = &rest[p.len() + 8..];
+            }
+            _ => {
+                out.push_str(&rest[..1]);
+                rest = &rest[1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
 }

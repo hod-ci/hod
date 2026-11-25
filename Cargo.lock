@@ -2233,6 +2233,7 @@ dependencies = [
 name = "kiln"
 version = "0.0.0"
 dependencies = [
+ "base64 0.23.1",
  "buffa",
  "clap",
  "clap_complete",

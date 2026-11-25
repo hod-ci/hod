@@ -95,9 +95,12 @@ jobs:
       KILN_REQUIRE_DB: "1"
       CARGO_INCREMENTAL: "0"
     steps:
-      # nextest runs every test binary at once; cargo test runs them one
-      # after another. It doesn't run doc tests, so those follow.
+      # The test registry and GitLab start first, in the job's Docker
+      # daemon, so GitLab boots while the tests build (docs/design/testing.md,
+      # section 3). nextest runs every test binary at once; cargo test runs
+      # them one after another. It doesn't run doc tests, so those follow.
       - run: >-
+          eval "$(bash dev/start-test-services.sh)" && export KILN_DIND_IMAGE &&
           sh .kiln/install-nextest.sh &&
           cargo nextest run --workspace --profile ci &&
           cargo test --workspace --doc &&
@@ -113,6 +116,7 @@ jobs:
             - .kiln/
             - .cargo/
             - .config/
+            - dev/
             - buf.yaml
             - buf.gen.yaml
             - target/celcheck.wasm

@@ -37,6 +37,9 @@ pub struct Config {
     /// The Forgejo that sends webhooks and gets commit statuses
     /// (docs/design/forges.md), if any.
     pub forgejo: Option<ForgejoConfig>,
+    /// The GitLab that sends webhooks and gets commit statuses
+    /// (docs/design/forges.md, section 9), if any.
+    pub gitlab: Option<GitLabConfig>,
     /// The GitHub App that sends webhooks and gets check runs
     /// (docs/design/forges.md, section 8), if any.
     pub github: Option<kiln_forge::GitHubApp>,
@@ -63,6 +66,31 @@ pub struct ForgejoConfig {
     pub token: SecretString,
     /// The secret webhooks are signed with: at least 32 characters.
     pub webhook_secret: SecretString,
+}
+
+/// A GitLab instance (gitlab.com or self-managed).
+#[derive(Debug, Clone)]
+pub struct GitLabConfig {
+    /// Its URL, such as `https://gitlab.com`. No trailing slash.
+    pub url: String,
+    /// An API token (scopes `api` and `read_repository`).
+    pub token: SecretString,
+    /// The webhooks' secret token (`X-Gitlab-Token`): at least 32
+    /// characters, if set.
+    pub webhook_secret: Option<SecretString>,
+    /// The webhooks' signing token (`whsec_…`, GitLab 19.0 and later), if
+    /// set. At least one of the two.
+    pub signing_token: Option<SecretString>,
+}
+
+/// The file's `[gitlab]` table.
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GitLabFile {
+    url: Option<String>,
+    token: Option<String>,
+    webhook_secret: Option<String>,
+    signing_token: Option<String>,
 }
 
 /// The file's `[forgejo]` table.
@@ -103,6 +131,7 @@ struct File {
     git_protocols: Option<Vec<String>>,
     runner_token: Option<String>,
     forgejo: Option<ForgejoFile>,
+    gitlab: Option<GitLabFile>,
     github: Option<GitHubFile>,
     cache_scope_limit: Option<String>,
     cache_keep_days: Option<u64>,
@@ -118,7 +147,9 @@ impl Config {
     /// `KILN_DATABASE_MAX_CONNECTIONS`, `KILN_DATABASE_STATEMENT_TIMEOUT` and
     /// `KILN_DATABASE_LOCK_TIMEOUT` (durations), `KILN_ADMIN_TOKEN`, `KILN_STORAGE`, `KILN_ORG`, `KILN_GIT_PROTOCOLS`
     /// (comma-separated), `KILN_RUNNER_TOKEN`, `KILN_FORGEJO_URL`,
-    /// `KILN_FORGEJO_TOKEN`, `KILN_FORGEJO_WEBHOOK_SECRET`, `KILN_GITHUB_APP_ID`,
+    /// `KILN_FORGEJO_TOKEN`, `KILN_FORGEJO_WEBHOOK_SECRET`, `KILN_GITLAB_URL`,
+    /// `KILN_GITLAB_TOKEN`, `KILN_GITLAB_WEBHOOK_SECRET`,
+    /// `KILN_GITLAB_SIGNING_TOKEN`, `KILN_GITHUB_APP_ID`,
     /// `KILN_GITHUB_CLIENT_ID`, `KILN_GITHUB_PRIVATE_KEY_FILE` (or
     /// `KILN_GITHUB_PRIVATE_KEY`), `KILN_GITHUB_WEBHOOK_SECRET`, `KILN_GITHUB_URL`,
     /// `KILN_CACHE_SCOPE_LIMIT` (bytes, or with a `K`, `M`, `G` or `T`
@@ -246,6 +277,7 @@ impl Config {
                 );
             }
         };
+        let gitlab = gitlab(f.gitlab.unwrap_or_default(), &env, &git_protocols)?;
         let github = github_app(f.github.unwrap_or_default(), &env, &git_protocols)?;
         let cache_scope_limit = match env("KILN_CACHE_SCOPE_LIMIT").or(f.cache_scope_limit) {
             Some(v) => parse_size(&v).ok_or_else(|| {
@@ -322,6 +354,7 @@ impl Config {
             git_protocols,
             runner_token: runner_token.map(Into::into),
             forgejo,
+            gitlab,
             github,
             cache_scope_limit,
             cache_keep_days,
@@ -334,6 +367,52 @@ impl Config {
 
 /// The GitHub App from `KILN_GITHUB_*` and the `[github]` table: all of its
 /// ID, private key and webhook secret, or none of them.
+/// The GitLab from `KILN_GITLAB_*` or the file's `[gitlab]` table: the URL
+/// and token, and a webhook secret, a signing token or both; or none of it.
+fn gitlab(
+    f: GitLabFile,
+    env: &impl Fn(&str) -> Option<String>,
+    git_protocols: &[String],
+) -> Result<Option<GitLabConfig>, String> {
+    let url = env("KILN_GITLAB_URL").or(f.url);
+    let token = env("KILN_GITLAB_TOKEN").or(f.token);
+    let secret = env("KILN_GITLAB_WEBHOOK_SECRET").or(f.webhook_secret);
+    let signing = env("KILN_GITLAB_SIGNING_TOKEN").or(f.signing_token);
+    let (url, token) = match (url, token, &secret, &signing) {
+        (None, None, None, None) => return Ok(None),
+        (Some(url), Some(token), s, k) if s.is_some() || k.is_some() => (url, token),
+        _ => {
+            return Err("GitLab needs KILN_GITLAB_URL, KILN_GITLAB_TOKEN and \
+                 KILN_GITLAB_SIGNING_TOKEN or KILN_GITLAB_WEBHOOK_SECRET (or both)"
+                .into());
+        }
+    };
+    let url = url.trim_end_matches('/').to_string();
+    let parsed = url::Url::parse(&url).map_err(|e| format!("KILN_GITLAB_URL={url}: {e}"))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err(format!("KILN_GITLAB_URL={url}: want an http or https URL"));
+    }
+    if !git_protocols.iter().any(|p| p == parsed.scheme()) {
+        return Err(format!(
+            "KILN_GITLAB_URL is {url}, but KILN_GIT_PROTOCOLS doesn't allow {:?}: \
+             the server couldn't fetch its repositories",
+            parsed.scheme()
+        ));
+    }
+    if secret.as_ref().is_some_and(|s| s.len() < 32) {
+        return Err("the GitLab webhook secret must be at least 32 characters".into());
+    }
+    // Checks the signing token's shape.
+    kiln_forge::GitLab::new(&url, &token, secret.as_deref(), signing.as_deref())
+        .map_err(|e| format!("KILN_GITLAB_SIGNING_TOKEN: {e}"))?;
+    Ok(Some(GitLabConfig {
+        url,
+        token: token.into(),
+        webhook_secret: secret.map(Into::into),
+        signing_token: signing.map(Into::into),
+    }))
+}
+
 fn github_app(
     gf: GitHubFile,
     env: &impl Fn(&str) -> Option<String>,

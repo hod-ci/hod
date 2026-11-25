@@ -318,6 +318,7 @@ impl Git {
                 }
                 b.clone()
             }
+            DiffBase::Branch(branch) => format!("refs/heads/{branch}"),
             DiffBase::NewBranch => {
                 let default = format!("refs/heads/{default_branch}");
                 if default_branch.is_empty() || git_ref == default {
@@ -496,9 +497,11 @@ fn split_z(out: &[u8]) -> Vec<String> {
     files
 }
 
-/// A pull request's head ref, `refs/pull/<number>/head`.
+/// A pull request's head ref: `refs/pull/<number>/head` (Forgejo, GitHub)
+/// or `refs/merge-requests/<iid>/head` (GitLab).
 fn is_pull_ref(r: &str) -> bool {
     r.strip_prefix("refs/pull/")
+        .or_else(|| r.strip_prefix("refs/merge-requests/"))
         .and_then(|r| r.strip_suffix("/head"))
         .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
@@ -563,6 +566,8 @@ mod tests {
         assert!(is_pull_ref("refs/pull/12/head"));
         assert!(!is_pull_ref("refs/pull/x/head"));
         assert!(!is_pull_ref("refs/pull/1/merge"));
+        assert!(is_pull_ref("refs/merge-requests/3/head"));
+        assert!(!is_pull_ref("refs/merge-requests/3/merge"));
         assert!(full_ref("--upload-pack=x").is_err());
         assert!(check_sha(&"a".repeat(40)).is_ok());
         assert!(check_sha(&"0".repeat(64)).is_err());

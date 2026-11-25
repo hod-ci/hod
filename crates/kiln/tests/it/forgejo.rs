@@ -44,12 +44,12 @@ jobs:
 "#;
 
 /// A `kiln runner` process, killed when dropped.
-struct Runner(Child, PathBuf);
+pub(crate) struct Runner(Child, PathBuf);
 
 impl Runner {
     /// Starts a runner `name`, with work and state directories of its own:
     /// tests run in parallel.
-    fn start(s: &TestServer, name: &str) -> Runner {
+    pub(crate) fn start(s: &TestServer, name: &str) -> Runner {
         let work = crate::tmp(&format!("runner-{name}"));
         let _ = std::fs::remove_dir_all(&work);
         // Not under the work dir: jobs leave root-owned files there, which

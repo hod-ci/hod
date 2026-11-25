@@ -66,6 +66,59 @@ pub(super) async fn forgejo_webhook(
     .await
 }
 
+/// Receive a GitLab webhook (docs/design/forges.md, section 9).
+///
+/// Configure it on the project (or group) in GitLab: this URL, the push,
+/// tag push and merge request events, and the server's
+/// `KILN_GITLAB_SIGNING_TOKEN` as its signing token (GitLab 19.0 and
+/// later: `webhook-signature`, checked with `webhook-id` and a
+/// `webhook-timestamp` at most 5 minutes off) or `KILN_GITLAB_WEBHOOK_SECRET`
+/// as its secret token (`X-Gitlab-Token`), or both. Answered at once; pushes
+/// and merge requests are processed in the background. GitLab's "Resend
+/// Request" keeps the delivery's ID (`webhook-id`), so it starts nothing
+/// new.
+#[utoipa::path(
+    post,
+    path = "/orgs/{org}/webhooks/gitlab",
+    tag = "webhooks",
+    security(()),
+    params(
+        ("org" = String, Path, description = "Org name"),
+        ("webhook-signature" = Option<String>, Header, description = "Standard Webhooks signature: `v1,` and the base64 HMAC-SHA256 of `{webhook-id}.{webhook-timestamp}.{body}`"),
+        ("webhook-id" = String, Header, description = "The delivery's ID; a retry or resend repeats it (or `Idempotency-Key`)"),
+        ("webhook-timestamp" = Option<String>, Header, description = "When GitLab sent it, in Unix seconds"),
+        ("X-Gitlab-Token" = Option<String>, Header, description = "The webhook's secret token"),
+        ("X-Gitlab-Event" = String, Header, description = "The event: Push Hook, Tag Push Hook, Merge Request Hook, …"),
+    ),
+    request_body(content = String, description = "GitLab's JSON payload", content_type = "application/json"),
+    responses(
+        (status = ACCEPTED, body = Delivery, description = "Stored: pending, or ignored with the reason"),
+        (status = OK, body = Delivery, description = "A delivery already received"),
+        (status = BAD_REQUEST, body = Problem, content_type = "application/problem+json",
+         description = "Not a webhook GitLab sends, or a project on another forge"),
+        (status = UNAUTHORIZED, body = Problem, content_type = "application/problem+json",
+         description = "Missing or wrong signature or secret token, or a stale timestamp"),
+        (status = NOT_FOUND, body = Problem, content_type = "application/problem+json",
+         description = "No such org, or no GitLab configured"),
+    )
+)]
+pub(super) async fn gitlab_webhook(
+    State(app): State<Arc<App>>,
+    ApiPath(org): ApiPath<String>,
+    headers: axum::http::HeaderMap,
+    body: axum::body::Bytes,
+) -> Result<Response, ApiError> {
+    receive_webhook(
+        &app,
+        &org,
+        "gitlab",
+        "no GitLab is configured: set KILN_GITLAB_URL, KILN_GITLAB_TOKEN and KILN_GITLAB_SIGNING_TOKEN or KILN_GITLAB_WEBHOOK_SECRET",
+        &headers,
+        &body,
+    )
+    .await
+}
+
 /// Receive a GitHub App's webhook (docs/design/forges.md, section 8).
 ///
 /// Signed with the App's webhook secret. Answered at once: pushes and pull

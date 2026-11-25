@@ -13,8 +13,15 @@
 #   they reach a read-only copy, kiln-test-registry-bridge, on the host's
 #   address on Docker's bridge (172.17.0.1), which isn't reachable from
 #   the LAN. Registry mirrors in the runner itself are KIL-84.
+# - kiln-test-gitlab (http://127.0.0.1:54332): GitLab CE for the GitLab
+#   tests (kiln_server::testing::GitLabServer), on the host's network so
+#   its webhooks reach test servers on localhost. Its first start takes
+#   minutes, so it is started here, before the build, and kept, with its
+#   data in volumes. Settings follow GitLab's memory-constrained guide
+#   (about 2.5 GB of RAM), with Puma off port 8080 and no sshd.
 #
-# Prints the variables `just test` exports.
+# `start-test-services.sh gitlab` starts only GitLab (the test harness
+# does, when it isn't running). Prints the variables `just test` exports.
 set -euo pipefail
 
 root=$(git rev-parse --show-toplevel)
@@ -27,6 +34,53 @@ dind_image=kiln-test-dind:29.9.2-3
 images=(alpine:3.22 nginx:1.29-alpine)
 
 running() { [ "$(docker inspect --format '{{.State.Running}}' "$1" 2>/dev/null)" = true ]; }
+
+gitlab_image=gitlab/gitlab-ce:19.6.2-ce.0
+gitlab_port=54332
+start_gitlab() {
+    running kiln-test-gitlab && return
+    if docker inspect kiln-test-gitlab >/dev/null 2>&1 \
+        && [ "$(docker inspect --format '{{.Config.Image}}' kiln-test-gitlab)" = "$gitlab_image" ]; then
+        docker start kiln-test-gitlab >/dev/null
+        return
+    fi
+    docker rm -f kiln-test-gitlab >/dev/null 2>&1 || true
+    local config
+    config=$(cat <<RUBY
+external_url 'http://127.0.0.1:$gitlab_port'
+gitlab_rails['initial_root_password'] = 'Kn7qZr4-Xw9vLp2m-Tb6sHy3d'
+gitlab_rails['application_settings_cache_seconds'] = 0
+gitlab_rails['usage_ping_enabled'] = false
+gitlab_rails['webhook_timeout'] = 10
+gitlab_rails['env'] = { 'MALLOC_CONF' => 'dirty_decay_ms:1000,muzzy_decay_ms:1000' }
+puma['worker_processes'] = 0
+puma['listen'] = '127.0.0.1'
+puma['port'] = 54341
+sidekiq['concurrency'] = 5
+sidekiq['metrics_enabled'] = false
+prometheus_monitoring['enable'] = false
+gitlab_workhorse['prometheus_listen_addr'] = ''
+gitaly['env'] = { 'GITALY_COMMAND_SPAWN_MAX_PARALLEL' => '2', 'MALLOC_CONF' => 'dirty_decay_ms:1000,muzzy_decay_ms:1000' }
+gitlab_kas['enable'] = false
+registry['enable'] = false
+gitlab_pages['enable'] = false
+nginx['status']['enable'] = false
+letsencrypt['enable'] = false
+RUBY
+)
+    docker run -d --name kiln-test-gitlab --label dev.kiln.test=true \
+        --network host --shm-size 256m \
+        -e GITLAB_DISABLE_OPENSSH=true -e GITLAB_OMNIBUS_CONFIG="$config" \
+        -v kiln-test-gitlab-config:/etc/gitlab -v kiln-test-gitlab-data:/var/opt/gitlab \
+        -v kiln-test-gitlab-logs:/var/log/gitlab \
+        "$gitlab_image" >/dev/null
+}
+
+if [ "${1:-}" = gitlab ]; then
+    start_gitlab
+    exit
+fi
+start_gitlab
 
 # Both on the host's network, listening on one address each; their debug
 # listeners (:5001 by default, every interface) on localhost.

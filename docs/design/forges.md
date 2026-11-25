@@ -4,7 +4,7 @@ How Kiln hears about pushes and pull requests, and reports back on commits (walk
 
 ## 1. Forges, in the server's config
 
-A server has at most one Forgejo (or Gitea) and at most one GitHub App (section 8), and may have both. A webhook's URL says which forge sent it, and a repository's URL picks the forge that fetches, clones and reports for it. The Forgejo:
+A server has at most one Forgejo (or Gitea), one GitLab (section 9) and one GitHub App (section 8), and may have all three. A webhook's URL says which forge sent it, and a repository's URL picks the forge that fetches, clones and reports for it. The Forgejo:
 
 ```
 KILN_FORGEJO_URL=https://forge.example.com
@@ -186,9 +186,39 @@ A delivery that reran something is `done`, with the (first) run it reran; one th
 
 The output's title is section 6's description, and its summary adds the link. `details_url` is the job's link when the server's public URL is `https`. `started_at` and `completed_at` are the job's.
 
-## 9. Not yet
+## 9. GitLab
 
-- GitLab and Bitbucket adapters.
+gitlab.com or a self-managed GitLab (checked against GitLab 19.6; research/testing.md has the facts from GitLab's docs):
+
+```
+KILN_GITLAB_URL=https://gitlab.example.com
+KILN_GITLAB_TOKEN=<a personal, project or group access token: scopes api and read_repository>
+KILN_GITLAB_SIGNING_TOKEN=whsec_<base64 of 32 random bytes>   # GitLab 19.0 and later
+KILN_GITLAB_WEBHOOK_SECRET=<32+ characters>                   # the secret token; either or both
+```
+
+(or a `[gitlab]` table with `url`, `token`, `signing_token` and `webhook_secret`). The URL and token, and at least one of the two webhook settings; the server warns at startup when only the secret token is set. A project (or group) connects with a webhook to `<KILN_PUBLIC_URL>/api/v1/orgs/<org>/webhooks/gitlab` for push, tag push and merge request events, with the same signing token or secret token.
+
+- **Signature:** GitLab 19 signs deliveries per the [Standard Webhooks](https://www.standardwebhooks.com/) spec: `webhook-signature` holds `v1,` and the base64 HMAC-SHA256 of `{webhook-id}.{webhook-timestamp}.{raw body}`, keyed by the signing token's decoded bytes. Kiln checks it in constant time and refuses a `webhook-timestamp` more than 5 minutes off, so a captured delivery can't be replayed later: the first forge where it can tell. The older secret token comes back in plain text in `X-Gitlab-Token`, compared in constant time. With both set, both must match.
+- **Deliveries:** the ID is `webhook-id` (the same as `Idempotency-Key`). It stays the same across GitLab's retries and its "Resend Request" button, so a resend is a repeat and starts nothing; unlike Forgejo's "Redeliver" (section 3). Kiln answers at once; GitLab.com waits 10 s. Four failures in a row disable a hook for a while, 40 for good, so a server that is down for long loses its hooks until someone tests them again in GitLab.
+- **Events:** `X-Gitlab-Event` is stored as `push`, `tag_push` or `merge_request`.
+
+| Payload | Becomes |
+|---|---|
+| Push Hook | `push`: `branch`, `before_sha` (empty for a new branch), `commit_messages` (oldest first; GitLab sends the newest 20), `actor` = `user_username`. A push touching more than `push_event_hooks_limit` refs (3) sends no webhook at all |
+| Push Hook whose `after` is all zeros | Ignored: a deleted branch |
+| Tag Push Hook | `tag`. `after` is the tag object for an annotated tag (`checkout_sha` is the commit), so the server peels it, as for Forgejo |
+| Merge Request Hook, `open`, `reopen`, or `update` with `oldrev` (new commits) | `pull_request`: `ref` = `refs/merge-requests/<iid>/head`, `sha` = `last_commit.id`, `pull_request` with the iid as `number`, `base_branch`, `head_branch`, `draft`, `labels`. Changed files are compared with the target branch's tip: GitLab sends no base commit |
+| other merge request actions, and updates without new commits | Ignored. GitLab sends updates without code on its own as well, such as when it rechecks a merge request |
+| a merge request from a fork (`source_project_id` ≠ `target_project_id`) | Ignored, as on Forgejo |
+
+Every run's `repository.forge` is `gitlab`, and `full_name` is the project's path, which may have subgroups (`group/sub/app`: the owner is `group/sub`).
+
+**Commit statuses:** `POST /api/v4/projects/<URL-encoded path>/statuses/<sha>` with `name` (the context), `state`, `description` (255 characters at most) and `target_url`. GitLab's states are `pending`, `running` (a started job), `success`, `failed` (also errors and timeouts), `canceled` and `skipped`. Posting a status in the state it already has is refused with 400 "Cannot transition status", which Kiln treats as done. Retrying helps on network errors, 5xx, 409 (another update of the commit is in progress), 429 and 401/403; it doesn't on 400, 404 and 422. Git over HTTP authenticates with the token as the password of any user name. The kiln crate's `gitlab` tests run all of this against a real GitLab; their payloads are recorded in `crates/kiln-forge/tests/fixtures/gitlab/` (`just record-gitlab-fixtures`).
+
+## 10. Not yet
+
+- A Bitbucket adapter.
 - Webhooks created by Kiln, per-project secrets, several forges of one kind per org (org config repo; KIL-44, section 1).
 - One GitHub webhook URL for every org (KIL-45, section 8).
 - Annotations on check runs from failing steps, and `requested_action` buttons.

@@ -44,6 +44,7 @@ url.workspace = true
 yaml-rust2.workspace = true
 
 [dev-dependencies]
+base64.workspace = true
 insta.workspace = true
 kiln-server = { workspace = true, features = ["testing"] }
 reqwest = { workspace = true, features = ["json"] }

@@ -7,8 +7,8 @@
 //! deliveries, fetches the pipeline with git and decides whether a run
 //! starts.
 //!
-//! Forgejo ([`Forgejo`]) and GitHub ([`GitHub`]) exist so far; GitLab and
-//! Bitbucket come behind the same trait.
+//! Forgejo ([`Forgejo`]), GitHub ([`GitHub`]) and GitLab ([`GitLab`]) exist
+//! so far; Bitbucket comes behind the same trait.
 
 use std::fmt;
 use std::future::Future;
@@ -19,10 +19,14 @@ pub use reqwest::header::HeaderMap;
 
 mod forgejo;
 mod github;
+mod gitlab;
 
 pub use forgejo::{Forgejo, signature as forgejo_signature};
 pub use github::{
     GitHub, GitHubApp, check_run_body, check_run_name, signature as github_signature,
+};
+pub use gitlab::{
+    GitLab, SIGNATURE_TOLERANCE as GITLAB_SIGNATURE_TOLERANCE, signature as gitlab_signature,
 };
 
 /// A boxed future, so [`Forge`] can be used as `dyn Forge`.
@@ -31,7 +35,7 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 /// A forge Kiln receives webhooks from and reports to.
 pub trait Forge: Send + Sync {
     /// The forge kind, as in `event.repository.forge` and in webhook URLs:
-    /// `forgejo`.
+    /// `forgejo`, `github`, `gitlab`.
     fn kind(&self) -> &'static str;
 
     /// Checks a webhook's signature against the raw body.
@@ -229,6 +233,9 @@ pub enum DiffBase {
     NewBranch,
     /// The merge base of a pull request.
     MergeBase(String),
+    /// The tip of a branch, such as a merge request's target when the
+    /// forge sends no base commit (GitLab).
+    Branch(String),
     /// Nothing to compare with (tags, manual runs): no changed files.
     None,
 }

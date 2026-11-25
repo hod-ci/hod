@@ -78,6 +78,7 @@ fn routes() -> OpenApiRouter<Arc<App>> {
         .routes(routes!(logs::get_service_log))
         .routes(routes!(logs::stream_service_log))
         .routes(routes!(webhooks::forgejo_webhook))
+        .routes(routes!(webhooks::gitlab_webhook))
         .routes(routes!(webhooks::github_webhook))
         .routes(routes!(webhooks::list_deliveries))
         .routes(routes!(

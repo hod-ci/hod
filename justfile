@@ -175,6 +175,19 @@ record-forgejo-fixtures: tools
     KILN_RECORD_FIXTURES="$PWD/crates/kiln-forge/tests/fixtures/forgejo" KILN_REQUIRE_DOCKER=1 KILN_REQUIRE_DB=1 \
         PATH="$PWD/tools/rust/bin:$PATH" cargo nextest run -p kiln -E 'test(forgejo::)'
 
+# Record the webhook payloads a real GitLab sends (pushes, an annotated
+# tag, a deleted branch, merge requests, one from a fork) into kiln-forge's
+# test fixtures, by running the GitLab end-to-end tests
+# (crates/kiln/tests/it/gitlab.rs) against kiln-test-gitlab. Then review the
+# conversion snapshots: just snapshots.
+record-gitlab-fixtures: tools
+    #!/usr/bin/env bash
+    set -euo pipefail
+    set -a; eval "$(dev/start-test-services.sh)"; set +a
+    rm -rf crates/kiln-forge/tests/fixtures/gitlab
+    KILN_RECORD_FIXTURES="$PWD/crates/kiln-forge/tests/fixtures/gitlab" KILN_REQUIRE_DOCKER=1 KILN_REQUIRE_DB=1 \
+        PATH="$PWD/tools/rust/bin:$PATH" cargo nextest run -p kiln -E 'test(gitlab::)'
+
 # Run the tests, then review changed snapshots one by one (cargo-insta).
 # Accept a change only when it is intended (docs/design/testing.md, section 2).
 snapshots: tools

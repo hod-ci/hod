@@ -120,6 +120,22 @@ impl App {
                 f.webhook_secret.expose_secret(),
             )));
         }
+        if let Some(g) = &config.gitlab {
+            let gitlab = kiln_forge::GitLab::new(
+                &g.url,
+                g.token.expose_secret(),
+                g.webhook_secret.as_ref().map(|s| s.expose_secret()),
+                g.signing_token.as_ref().map(|s| s.expose_secret()),
+            )?;
+            tracing::info!(url = %g.url, "GitLab webhooks, commit statuses and clones on");
+            if gitlab.token_only() {
+                tracing::warn!(
+                    "GitLab webhooks are checked only by their secret token, which GitLab no \
+                     longer recommends: set KILN_GITLAB_SIGNING_TOKEN (GitLab 19.0 and later)"
+                );
+            }
+            forges.set(Arc::new(gitlab));
+        }
         if let Some(g) = &config.github {
             let github = kiln_forge::GitHub::new(g)?;
             tracing::info!(url = %g.url, app = %g.app_id, "GitHub App webhooks, check runs and clones on");

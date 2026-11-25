@@ -19,7 +19,9 @@ use kiln_forge::{
 use uuid::Uuid;
 
 mod context;
+mod gitlab;
 pub use context::{TestContext, filter_common, sandbox_dir};
+pub use gitlab::{GITLAB_PORT, GitLabServer};
 
 /// A git repository in a temporary directory, deleted on drop.
 pub struct GitRepo {
@@ -194,6 +196,10 @@ impl TestServer {
             "KILN_FORGEJO_URL" => opts.forgejo.as_ref().map(|f| f.0.clone()),
             "KILN_FORGEJO_TOKEN" => opts.forgejo.as_ref().map(|f| f.1.clone()),
             "KILN_FORGEJO_WEBHOOK_SECRET" => opts.forgejo.as_ref().map(|f| f.2.clone()),
+            "KILN_GITLAB_URL" => opts.gitlab.as_ref().map(|g| g.0.clone()),
+            "KILN_GITLAB_TOKEN" => opts.gitlab.as_ref().map(|g| g.1.clone()),
+            "KILN_GITLAB_WEBHOOK_SECRET" => opts.gitlab.as_ref().map(|g| g.2.clone()),
+            "KILN_GITLAB_SIGNING_TOKEN" => opts.gitlab.as_ref().map(|g| g.3.clone()),
             "KILN_RUNNER_TOKEN" => Some(TEST_RUNNER_TOKEN.into()),
             "KILN_TLS_CERT" => certs.as_ref().map(|c| c.1.display().to_string()),
             "KILN_TLS_KEY" => certs.as_ref().map(|c| c.2.display().to_string()),
@@ -340,6 +346,8 @@ pub struct TestOptions {
     pub git_protocols: String,
     /// A Forgejo to configure: URL, token, webhook secret.
     pub forgejo: Option<(String, String, String)>,
+    /// A GitLab to configure: URL, token, webhook secret, signing token.
+    pub gitlab: Option<(String, String, String, String)>,
     /// A forge to use instead of the configured one of its kind, such as
     /// [`TestForge`].
     pub forge: Option<Arc<dyn Forge>>,
@@ -361,6 +369,7 @@ impl Default for TestOptions {
             runner: TestServer::settings(),
             git_protocols: "file".into(),
             forgejo: None,
+            gitlab: None,
             forge: None,
             more_forges: Vec::new(),
             forge_settings: crate::forges::ForgeSettings {
