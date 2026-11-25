@@ -50,7 +50,7 @@ Migrations run while servers serve traffic, on tables that may hold millions of 
 - **Create indexes `CONCURRENTLY`**, alone in a migration that starts with `-- no-transaction` (sqlx then runs it outside a transaction, which `CONCURRENTLY` needs).
 - **New columns** are nullable or have a constant default: Postgres then adds them without rewriting the table.
 - **No backfills** of whole tables in a migration: the server does them in batches, or the code copes with both shapes.
-- **A new reason code** is an `INSERT INTO reason_codes`, with its `kiln_api::ReasonCode` variant (a test compares them).
+- **A new reason code** is an `INSERT INTO reason_codes`, with its `kiln_api::ReasonCode` variant (a test compares them). If runners report it, it is also a `JobOutcome` value in `runner.proto`, mapped in `crates/kiln/src/runner/job.rs` and `crates/kiln-server/src/runners.rs`.
 
 ## Dev environment
 

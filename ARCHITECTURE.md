@@ -215,7 +215,7 @@ To run multiple servers, scheduling uses DB-level locking (`SELECT … FOR UPDAT
 | Public API | REST/JSON on axum; OpenAPI from `utoipa`; RFC 9457 errors; `oasdiff` for breaking changes |
 | Runner RPC | ConnectRPC (`connectrpc`) over protobuf; protobuf in Rust via `buffa` |
 | Schema tooling | Buf CLI with local plugins (no Buf Schema Registry), pinned in `tools/go.mod`; CI runs `buf lint`, `buf format`, `buf breaking` |
-| Validation | protovalidate (rules written in CEL); Rust implementation not chosen yet ([ADR-0001](docs/adr/0001-protobuf-ir.md)) |
+| Validation | In Rust: the compiler for the IR, the server for what runners send; no protovalidate ([ADR-0001](docs/adr/0001-protobuf-ir.md)) |
 | Expressions | CEL: cel-go's checker compiled to WebAssembly, run in `wasmtime`, for type checks and cost estimates; `cel` (cel-rust) for evaluation ([ADR-0002](docs/adr/0002-cel-expressions.md)) |
 | Pipeline YAML | `yaml-rust2` parser events, for line and column in every diagnostic |
 | TypeScript types | protobuf-es (`@bufbuild/protobuf`) for the SDK and UI |

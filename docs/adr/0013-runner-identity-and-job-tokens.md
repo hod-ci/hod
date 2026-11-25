@@ -28,7 +28,7 @@ Current practice in other CI systems (researched 2026-11-22):
 - **A runner keeps its identity across restarts.** It registers again only when the server refuses its key, because the runner was deregistered or marked gone.
 - **Job tokens** (`kjob_…`) are issued with each assignment.
   - A token is valid only while its job is assigned or running under that lease: ending or requeueing the job revokes it.
-  - It authenticates the job's RPCs (events, completion, cache, uploads) and its clone through the server (ADR-0014).
+  - It authenticates the job's RPCs (events, completion, cache, uploads), which take no other credential, and its clone through the server (ADR-0014). `CompleteJob` still takes it for a few minutes after the job ended, so a retry after a lost reply is answered.
   - The supervisor holds it. The job process never sees it.
 - **Push tokens** (`kpush_…`) are issued to the steps of a job that are granted `push:` (ADR-0014).
 - **Every token is random and stored only as a SHA-256 hash.** Tokens are opaque rather than JWTs:
@@ -43,6 +43,6 @@ Current practice in other CI systems (researched 2026-11-22):
 - A runner restart no longer loses its running jobs, and a long job can finish even if its runner's access token lapsed.
 - Runners need a writable state directory. Containerised runners should mount a volume for it, or run as ephemeral runners.
 - Each runner makes one extra call an hour, and the server keeps a small table of recent `jti`s.
-- `SyncResponse` no longer carries credentials. The field is reserved.
+- `SyncResponse` no longer carries credentials.
 - Admins manage registration tokens with `kiln runner tokens`, and remove runners with `DELETE /api/v1/runners/{id}`.
 - Not yet: binding a one-time token to one specific job, which needs an autoscaler; signed job payloads; encrypting secrets to the runner's key.

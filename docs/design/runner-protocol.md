@@ -31,14 +31,16 @@ Background: [ADR-0013](../adr/0013-runner-identity-and-job-tokens.md).
   - whether it is **ephemeral**.
 - The server returns a runner ID and a first **access token**. The runner keeps its ID and private key in its state directory (`--state-dir`, by default `$XDG_STATE_HOME/kiln/runner`; the key file is readable only by its user), so a restarted runner keeps its identity and the jobs it was running.
 - **Access tokens** (`kacc_…`) last 1 h. Before one expires (at two thirds of its life), the runner calls `GetAccessToken` with a JWT ([RFC 7523](https://www.rfc-editor.org/rfc/rfc7523)) signed with its key: `iss` and `sub` are the runner ID, `aud` the server's public URL, `exp` at most 5 minutes away, and a `jti` the server remembers until then, so an assertion can't be replayed. A runner registers again only when the server refuses its key: it was deregistered (`DELETE /api/v1/runners/{id}`) or marked `gone`.
-- Every RPC except `RegisterRunner` and `GetAccessToken` sends a bearer token. `PushJobEvents`, `CompleteJob`, `LookupCache`, `CommitCache` and `PrepareUpload` also accept the job's **job token** (section 4), so a long job can finish even if the runner's access token lapsed.
+- Every RPC except `RegisterRunner` and `GetAccessToken` sends a bearer token. `Sync` takes the runner's access token. A job's own RPCs (`PushJobEvents`, `CompleteJob`, `LookupCache`, `CommitCache` and `PrepareUpload`) take only that job's **job token** (section 4): it names the job and its lease, so the requests carry no lease, and a long job finishes even if the runner's access token lapsed. A job token for another job is refused with `PERMISSION_DENIED`, a dead one (the job ended, or went to another runner) with `UNAUTHENTICATED`.
 - Tokens are random, carry a prefix (`kreg_`, `kacc_`, `kjob_`, `kpush_`) so secret scanners can recognise them, and are stored only as SHA-256 hashes.
 - **Ephemeral runners** (`kiln runner start --ephemeral`) keep their key in memory, take one job and exit; the server marks them `gone` when that job ends, and refuses their key from then on. With a **one-time registration token**, an autoscaler can start a runner with no long-lived secret on the machine (GitHub's just-in-time runners). This is the default for untrusted pull requests and autoscaled pools. Binding a one-time token to one specific job comes with an autoscaler.
 - **Capabilities, not version checks.** The server assigns a job only to a runner whose capabilities cover what the job needs. A job with `docker: true` needs `dind`; while no online runner offers it, the queued job's reason says so. Old runners keep running the jobs they can. The server can still refuse a runner outright: `RegisterRunner` fails, or `Sync` answers `stop`.
+- **A new IR field that a runner must act on comes with a capability**, and only jobs that use it need it: an older runner would ignore the unknown field and run the job wrongly. Fields only the server acts on (`retry:`, a job's `allow_failure:`, `concurrency:`) need none. What the IR has before the first release (services, step timeouts, a step's `allow_failure:`) is the baseline every runner supports.
+- **Until the first release, the protocol changes in place**: no runner has shipped, server and runner come from one commit, and `runner.proto` and the job process's protocol are renumbered freely. From the first release, fields are only added, and removed ones reserved. The pipeline IR and the event are stored with each run, so their field numbers never change.
 
 ## 3. Getting work: `Sync`
 
-The runner sends its full state: runner ID, free slots, and every job it is running with its lease ID. The server answers with:
+The runner sends its full state: runner ID, free slots, and every job it is running with its lease. The server answers with:
 - a list of actions:
   - `run_job`: a job assignment (section 4) with a new lease;
   - `cancel_job`: stop this job (section 7);
@@ -73,10 +75,10 @@ Several servers can dispatch at once. Fairness between projects (so one busy pro
 The runner runs one job with the same engine as `kiln run` ([ADR-0010](../adr/0010-sync-engine-async-edges.md)). The assignment carries:
 - job ID, attempt number and lease. The attempt counts every assignment of the job, across the run's attempts, so each attempt has its own log;
 - the **run attempt** (`run_attempt`, from 1): rerunning a run's failed jobs starts its next attempt. The engine passes it to steps as `KILN_RUN_ATTEMPT`;
-- the run's **pipeline IR snapshot** (`kiln.v1.Pipeline`), the event (`kiln.v1.Event`) and the job name. The whole IR is sent, including other jobs' scripts, so the engine can evaluate vars exactly as it does locally. Scripts contain no secrets (secrets arrive separately, later), so this is acceptable.
-- the results of the jobs it needs, for `jobs.*` in CEL;
+- the **job** (`kiln.v1.Job`) from the run's pipeline IR snapshot, the pipeline's vars, and the event (`kiln.v1.Event`). Other jobs aren't sent: the engine evaluates vars from the vars and the event exactly as it does locally;
+- what `jobs.<name>` reads in CEL: the results of the jobs it needs, by job key, a matrix's instances already combined;
 - where to get the source: the commit SHA, the repository's own URL and, for repositories on the configured forge, the server's **git proxy** URL to clone from, authenticated by the job token ([ADR-0014](../adr/0014-git-through-the-server.md)). The token goes in an `http.extraHeader` set through the environment, never in a URL or `.git/config`, and `origin` is the repository's own URL afterwards;
-- the outputs of the jobs it needs, as download URLs;
+- the jobs it needs, a matrix's instances one by one, in the order their outputs are laid into the workspace, with their outputs as download URLs;
 - the pool's default image and the **cancel grace period** (section 7);
 - a **job token** (`kjob_…`): valid only while this job is assigned or running under this lease, so ending or requeueing the job revokes it. It authenticates the clone, the job's RPCs and, later, OIDC token requests. The supervisor keeps it; the job process never sees it;
 - a **push token** (`kpush_…`) for each step granted `push:`, never on pull request runs. The engine gives that step alone the git config that sends `git push origin` through the proxy with the token, and the proxy refuses refs the step's patterns don't match.
@@ -84,14 +86,14 @@ The runner runs one job with the same engine as `kiln run` ([ADR-0010](../adr/00
 **Who evaluates what.**
 - The server decides whether a job runs (its `if:` and the `needs` results) and only assigns jobs that run.
 - The runner evaluates everything inside the job, as `kiln run` does: `image`, `env`, step `if:` and step `env`.
-- Vars are evaluated from the IR and event on both sides; they are deterministic.
+- Vars are evaluated from the IR and event on both sides; they are deterministic. The server also expands a matrix the job needs into its instances and combines their results, since the runner sees only its own job.
 
 Later: secrets (sent encrypted to the runner's key pair), and the job payload signed by the server.
 
 ## 5. Leases and lost runners
 
-**Lease IDs.**
-- Each assignment gets a lease ID: a counter per job that only goes up, sent as a decimal string (`jobs.lease_seq`).
+**Leases.**
+- Each assignment gets a lease: a counter per job that only goes up (`jobs.lease_seq`). The runner sends it back in `Sync`; the job token stands for it in the job's own RPCs.
 - Later, the lease can be passed to jobs as a fencing token for systems that check one, such as deploy locks.
 
 **Renewal.**
@@ -114,7 +116,7 @@ Later: secrets (sent encrypted to the runner's key pair), and the job payload si
 
 **Stale leases.**
 - A runner that reports a job whose lease is gone gets `cancel_job`.
-- `PushJobEvents` and `CompleteJob` with a stale lease fail with `FAILED_PRECONDITION`.
+- A job's RPCs after its lease is gone fail: the job token died with the lease (`UNAUTHENTICATED`), except that `CompleteJob` answers a retry (section 9).
 
 ## 6. Events and logs: `PushJobEvents`
 
@@ -122,10 +124,10 @@ Later: secrets (sent encrypted to the runner's key pair), and the job payload si
 - Every event in a job has a **sequence number**. Log chunks also carry the step index, or the setup log flag for image pulls and checkout, plus their byte offset in the **job's log**.
 - A job has one log: the setup log, then each step's log, as one byte stream. The server records where each step starts, so a step's log is a range of the job's log (GitLab's job trace with sections).
 - The server stores events in order and ignores sequence numbers it already has, so a retried batch is harmless. The reply says the last sequence number stored, durably: a batch is one transaction, log chunks included. The runner keeps every event after it and sends them again, so a server restart loses nothing.
-- Each **service** has a log of its own, written while the steps run: its chunks carry the service's name (`LogChunk.service`) and offsets in that log.
+- Each **service** has a log of its own, written while the steps run: its chunks carry the service's name and offsets in that log. A chunk says whose output it is: a step's, the setup's or a service's (the `LogChunk.stream` oneof).
 - Event kinds:
   - step started;
-  - step finished: outcome, exit code, duration;
+  - step finished: outcome, exit code (unset when the step didn't run), duration;
   - service ready: name and image;
   - service exited: name and exit code, for a service that stopped while the job ran;
   - log chunk: raw bytes, ANSI codes kept.
@@ -155,10 +157,9 @@ The runner can't tell the difference.
 - Jobs that need this one receive download URLs in their assignment.
 
 **Caches**. Two kinds of entry go through the same RPCs, told apart by `kind`:
-- **Step cache:** for a step with `cache.inputs`, the runner computes the key as the engine does locally and calls `LookupCache`. On a hit, the reply has a download URL for the stored outputs, and the step is skipped. On a miss, the runner runs the step, uploads its outputs (`PrepareUpload` with `BLOB_KIND_CACHE`) and calls `CommitCache`.
+- **Step cache:** for a step with `cache.inputs`, the runner computes the key as the engine does locally and calls `LookupCache`. On a hit, the reply's `CacheHit` has a download URL for the stored outputs, and the step is skipped; on a miss it is unset. On a miss, the runner runs the step, uploads its outputs (`PrepareUpload` with `BLOB_KIND_CACHE`) and calls `CommitCache`.
 - **Dependency cache:** for a job with `cache:` ([pipeline-format.md](pipeline-format.md), section 7), the lookup also sends the entry's `family`. Without an entry for the exact key, the server returns the newest entry of the same family, with `exact` false, and the runner saves a new entry after the job.
 - The first commit for a key wins, so runners racing on the same key are harmless; the loser's blob is deleted.
-- Cache RPCs carry the job's `lease_id`, like `CompleteJob`.
 - Before committing, the server checks that the blob is under the job's own prefix (`<org>/cache/<job>/`) and has the stated size. The runner checks every download against the entry's SHA-256, and unpacks only plain paths inside the target directory.
 
 **Cache scopes stop cache poisoning.** A pull request must not be able to plant a cache entry that a release build later restores (the GitHub Actions cache-poisoning attacks, [research/caching.md](../research/caching.md)). The server, not the runner, picks a job's scopes from its stored run (trigger, ref and event) and the project's default branch, and sends them in `JobAssignment.cache`. A branch's name alone is never trusted.
@@ -179,19 +180,19 @@ Scopes live inside an org and project ([ADR-0011](../adr/0011-multi-org.md)). Re
 
 ## 9. Completing a job
 
-- `CompleteJob` carries the result, the reason code, the reason, the outputs manifest and the last event sequence number sent. The runner sends every event before completing; if the server has stored fewer, it logs a warning and completes the job anyway (its log may be missing the end, for example after a server restart).
-- The result is `success`, `failure` or `cancelled`. With `failure`, the **reason code** says why, and decides whether the job ends as a `failure` (the pipeline's fault) or an `error` (Kiln's or the infrastructure's):
-  - from the engine: `script`, `missing_output`, `output_conflict`, `expression` (failures), `setup` (an error: image pull, container start, workspace, storing outputs);
-  - from the supervisor: `checkout` and `runner_error` (the job process died without a result), both errors;
-  - a failure without a code is a `script` failure; a code that isn't a failure or an error is refused with `INVALID_ARGUMENT`.
+- `CompleteJob` carries the outcome, the reason, the outputs manifest and the last event sequence number sent. The runner sends every event before completing; if the server has stored fewer, it logs a warning and completes the job anyway (its log may be missing the end, for example after a server restart).
+- The **outcome** (`JobOutcome`) is `SUCCESS`, or the reason code of why not, which decides whether the job ends as a `failure` (the pipeline's fault), an `error` (Kiln's or the infrastructure's), `timed_out` or `cancelled`:
+  - from the engine: `SCRIPT`, `MISSING_OUTPUT`, `OUTPUT_CONFLICT`, `EXPRESSION` (failures), `SETUP` (an error: image pull, container start, workspace, storing outputs), `TIMEOUT` and `CANCELLED`;
+  - from the supervisor: `CHECKOUT` and `RUNNER_ERROR` (the job process died without a result), both errors;
+  - `UNSPECIFIED` is refused with `INVALID_ARGUMENT`.
 
-  The codes and their results are listed in server-state.md, section 3.
-- It is idempotent. A retry after a lost reply returns OK if this lease already completed the job with the same result (also when the job was queued again by a `retry:` rule). A different result, or a stale lease, fails with `FAILED_PRECONDITION`.
+  Codes only the server decides (`condition`, `dependency`, `runner_lost`, `no_runner`, `superseded`) have no outcome. The codes and their results are listed in server-state.md, section 3.
+- It is idempotent. A retry after a lost reply returns OK if this lease already completed the job with the same outcome (also when the job was queued again by a `retry:` rule). For this, `CompleteJob`, and no other RPC, takes a job token for 10 minutes after its attempt ended. A different outcome, or a lease given to another runner, fails with `FAILED_PRECONDITION`.
 
 ## 10. The runner process
 
 - `kiln runner` is an async supervisor. It runs the `RegisterRunner`, `GetAccessToken` and `Sync` loop, makes every network call and holds the credentials: its key, its access token and its jobs' tokens.
-- Each job runs in a child process, `kiln runner job`, using the synchronous engine ([ADR-0010](../adr/0010-sync-engine-async-edges.md)). The child has no network access and no credentials. It talks to the supervisor over a pipe with length-prefixed protobuf: it sends events, and asks for cache lookups and blob transfers.
+- Each job runs in a child process, `kiln runner job`, using the synchronous engine ([ADR-0010](../adr/0010-sync-engine-async-edges.md)). The child has no network access and no credentials. It talks to the supervisor over a pipe with length-prefixed protobuf (`proto/kiln/internal/v1/job_process.proto`): it sends events, and asks for outputs and cache entries to be fetched or stored. Each request is answered `found` (a directory), `not_found`, `stored` or with an error.
 - A job that crashes or hangs can't take down the loop that renews other jobs' leases.
 - Each job process runs in a process group of its own. The supervisor cancels a job by sending SIGTERM to the group, and SIGKILL after the grace period. When the job process exits, the supervisor kills whatever is left in the group, such as a server a step left in the background. A terminal's Ctrl-C reaches only the supervisor, which decides what happens to its jobs.
 - Apart from its identity, the runner keeps no state between jobs: workspaces are deleted when a job ends, and a killed runner's jobs come back through lease expiry.
