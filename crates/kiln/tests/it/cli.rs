@@ -20,7 +20,7 @@ fn text(b: &[u8]) -> String {
 }
 
 fn temp_file(name: &str, contents: &str) -> String {
-    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let path = crate::tmp(name);
     std::fs::write(&path, contents).unwrap();
     path.to_string_lossy().into_owned()
 }
@@ -199,7 +199,7 @@ fn run_pipeline_with_env(
     extra: &[&str],
     envs: &[(&str, &str)],
 ) -> Output {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("run-{name}"));
+    let dir = crate::tmp(&format!("run-{name}"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join(".kiln")).unwrap();
     std::fs::write(dir.join("input.txt"), "data\n").unwrap();
@@ -238,7 +238,7 @@ fn run_succeeds_and_uses_the_cache() {
 
 /// Runs the pipeline from `run_pipeline` again, keeping its cache.
 fn run_pipeline_again(name: &str, extra: &[&str]) -> Output {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("run-{name}"));
+    let dir = crate::tmp(&format!("run-{name}"));
     let file = dir.join(".kiln/pipeline.yaml");
     let mut args = vec!["run", "--file", file.to_str().unwrap()];
     args.extend_from_slice(extra);
@@ -274,7 +274,7 @@ fn run_copies_outputs_out() {
         return;
     }
     let pipeline = "version: 0\non: [push]\njobs:\n  build:\n    image: alpine:3.22\n    steps:\n      - run: mkdir -p dist && cp input.txt dist/app\n        files: [dist/]\n  check:\n    image: alpine:3.22\n    steps: [{run: 'true'}]\n";
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("run-outputs-out");
+    let dir = crate::tmp("run-outputs-out");
     let _ = std::fs::remove_dir_all(&dir);
     let out = run_pipeline("outputs", pipeline, &["--files", "../run-outputs-out"]);
     let s = text(&out.stdout);
@@ -303,7 +303,7 @@ fn run_refuses_outputs_inside_the_project() {
     }
 
     // In a git repository, a directory .gitignore ignores is fine.
-    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("run-outputs-ignored");
+    let root = crate::tmp("run-outputs-ignored");
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join(".kiln")).unwrap();
     std::fs::write(root.join(".kiln/pipeline.yaml"), pipeline).unwrap();

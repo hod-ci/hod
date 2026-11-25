@@ -50,6 +50,8 @@ hmac = "0.13.0"
 libc = "0.2.191"
 # Snapshot tests (docs/design/testing.md, section 2).
 insta = "1.49.0"
+# Snapshot filters in the test helpers (kiln_server::testing::TestContext).
+regex = "1.13.2"
 object_store = { version = "0.14.2", features = ["aws"] }
 prost-reflect = "0.16.5"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }

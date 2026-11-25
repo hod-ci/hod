@@ -84,11 +84,11 @@ impl Runner {
         args: &[&str],
         log: Option<&std::path::Path>,
     ) -> Runner {
-        let work = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("runner-{name}"));
+        let work = crate::tmp(&format!("runner-{name}"));
         let _ = std::fs::remove_dir_all(&work);
         // Not under the work dir: jobs leave root-owned files there, which
         // can keep it from being removed.
-        let state = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("runner-{name}-state"));
+        let state = crate::tmp(&format!("runner-{name}-state"));
         let _ = std::fs::remove_dir_all(&state);
         let mut c = crate::kiln_cmd();
         c.args([
@@ -742,7 +742,7 @@ jobs:
 
 /// Starts `kiln runner --ephemeral` with `token`.
 fn ephemeral(s: &TestServer, name: &str, token: &str) -> Child {
-    let work = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("runner-{name}"));
+    let work = crate::tmp(&format!("runner-{name}"));
     let _ = std::fs::remove_dir_all(&work);
     let mut c = crate::kiln_cmd();
     c.args([
@@ -862,7 +862,7 @@ jobs:
         return;
     };
     let proxy = kiln_server::testing::TcpProxy::start(&s.url).await;
-    let log = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("runner-e2e-cut-1.log");
+    let log = crate::tmp("runner-e2e-cut-1.log");
     let _first = Runner::start_full(&s, &proxy.url, "e2e-cut-1", &[], Some(&log));
     let run = trigger(&s, &repo).await;
     wait_for(&s, &run, Duration::from_secs(60), |r| {
@@ -1016,8 +1016,7 @@ async fn commands_in_a_checkout_work_out_the_run() {
     let Some((s, repo)) = setup("e2e-clone", FLAKY).await else {
         return;
     };
-    let clone =
-        PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("checkout-{}", std::process::id()));
+    let clone = crate::tmp(&format!("checkout-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&clone);
     git_in(
         repo.path(),

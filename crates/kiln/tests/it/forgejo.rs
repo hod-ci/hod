@@ -50,11 +50,11 @@ impl Runner {
     /// Starts a runner `name`, with work and state directories of its own:
     /// tests run in parallel.
     fn start(s: &TestServer, name: &str) -> Runner {
-        let work = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("runner-{name}"));
+        let work = crate::tmp(&format!("runner-{name}"));
         let _ = std::fs::remove_dir_all(&work);
         // Not under the work dir: jobs leave root-owned files there, which
         // can keep it from being removed.
-        let state = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("runner-{name}-state"));
+        let state = crate::tmp(&format!("runner-{name}-state"));
         let _ = std::fs::remove_dir_all(&state);
         let mut c = crate::kiln_cmd();
         c.args(["runner", "start", "--server", &s.url, "--name", name])

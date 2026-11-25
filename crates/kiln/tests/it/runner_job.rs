@@ -78,7 +78,7 @@ impl Fixture {
         if !Docker::available_for_tests() {
             return None;
         }
-        let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("runner-job-{name}"));
+        let dir = crate::tmp(&format!("runner-job-{name}"));
         let _ = fs::remove_dir_all(&dir);
         let src = dir.join("src");
         fs::create_dir_all(&src).unwrap();

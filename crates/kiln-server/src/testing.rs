@@ -18,6 +18,9 @@ use kiln_forge::{
 };
 use uuid::Uuid;
 
+mod context;
+pub use context::{TestContext, filter_common, sandbox_dir};
+
 /// A git repository in a temporary directory, deleted on drop.
 pub struct GitRepo {
     /// The working tree.
