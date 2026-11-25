@@ -233,7 +233,7 @@ pub async fn advance(tx: &mut RunTx, run: Uuid, locked: &LockedRun) -> Result<()
         tx.set_run_status(run, status, result, started).await?;
     }
     // A member joined a group, or one that may hold one moved on:
-    // admission looks again (crate::groups).
+    // admission looks again (crate::concurrency).
     if changed && (locked.group.is_some() || jobs.iter().any(|j| j.group.is_some())) {
         tx.notify_groups().await?;
     }
