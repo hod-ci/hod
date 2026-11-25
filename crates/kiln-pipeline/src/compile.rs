@@ -499,7 +499,9 @@ impl Compiler<'_> {
 
         let mut out = Vec::new();
         for name in order {
-            let (mut x, site) = defs.remove(&name).unwrap();
+            let (mut x, site) = defs
+                .remove(&name)
+                .expect("the order lists each definition once");
             let ty = self
                 .check(&mut x, &site, Want::Any, Scope::Var)
                 .unwrap_or_else(|| "dyn".into());
@@ -674,7 +676,8 @@ impl Compiler<'_> {
                         ..Default::default()
                     })
                     .collect(),
-                index: i as u32 + 1,
+                // At most MAX_MATRIX_JOBS.
+                index: u32::try_from(i + 1).unwrap_or(u32::MAX),
                 fail_fast,
                 max_parallel,
                 ..Default::default()
@@ -1664,7 +1667,10 @@ impl Compiler<'_> {
             }
         }
         if let Err(cycle) = topo_sort(&names, &deps) {
-            let first = jobs.iter().find(|j| crate::job_key(j) == cycle[0]).unwrap();
+            let first = jobs
+                .iter()
+                .find(|j| crate::job_key(j) == cycle[0])
+                .expect("a cycle is made of job keys");
             let mut path = cycle.clone();
             path.push(cycle[0].clone());
             self.diags.add(
@@ -2076,7 +2082,10 @@ pub(crate) fn topo_sort(
         match state.get(n) {
             Some(State::Done) => return Ok(()),
             Some(State::Visiting) => {
-                let i = stack.iter().position(|s| s == n).unwrap();
+                let i = stack
+                    .iter()
+                    .position(|s| s == n)
+                    .expect("a node being visited is on the stack");
                 return Err(stack[i..].to_vec());
             }
             None => {}

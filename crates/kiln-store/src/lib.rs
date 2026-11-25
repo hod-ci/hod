@@ -87,6 +87,19 @@ impl From<sqlx::Error> for Error {
     }
 }
 
+/// A count, size, offset or sequence number as a Postgres `bigint`. Past
+/// `i64::MAX`, which none reaches, it saturates rather than wrapping to a
+/// negative number.
+pub(crate) fn to_db(v: u64) -> i64 {
+    i64::try_from(v).unwrap_or(i64::MAX)
+}
+
+/// A count, size, offset or sequence number from a `bigint` column. Those
+/// are never negative; a negative one reads as 0.
+pub(crate) fn from_db(v: i64) -> u64 {
+    u64::try_from(v).unwrap_or(0)
+}
+
 /// A result from the store.
 pub type Result<T> = std::result::Result<T, Error>;
 

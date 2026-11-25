@@ -244,7 +244,10 @@ async fn process(app: &App, d: ClaimedDelivery) -> Result<(), kiln_store::Error>
         Err(e @ (trigger::Error::Fetch(_) | trigger::Error::Internal(_))) => {
             let why = e.to_string();
             let retries = &app.forge_settings.fetch_retries;
-            match retries.get(d.attempts as usize - 1) {
+            match usize::try_from(d.attempts - 1)
+                .ok()
+                .and_then(|i| retries.get(i))
+            {
                 Some(after) => {
                     tracing::info!(error = %why, retry_in = ?after, "fetching failed; will retry");
                     store.retry_delivery(d.org, d.id, *after, &why).await?;
@@ -595,7 +598,7 @@ pub async fn send_statuses(app: Arc<App>) {
             app.forge_wake
                 .probed
                 .lock()
-                .unwrap()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .insert(forge.kind().to_string());
             app.forge_wake.statuses.notify_one();
         });
@@ -653,7 +656,7 @@ pub async fn send_due(app: &App) -> Result<bool, kiln_store::Error> {
         .forge_wake
         .probed
         .lock()
-        .unwrap()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .iter()
         .cloned()
         .collect();
@@ -664,7 +667,7 @@ pub async fn send_due(app: &App) -> Result<bool, kiln_store::Error> {
         .store
         .next_statuses(STATUS_BATCH, s.status_lease, &probed)
         .await?;
-    let full = batch.len() as i64 == STATUS_BATCH;
+    let full = i64::try_from(batch.len()) == Ok(STATUS_BATCH);
     for row in batch {
         let StoredStatus {
             org, id, version, ..

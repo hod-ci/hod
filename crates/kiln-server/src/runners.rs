@@ -1163,7 +1163,9 @@ async fn sweep(app: &App) -> Result<(), crate::Error> {
                 let limit = Duration::from_millis(u64::try_from(o.timeout_ms).unwrap_or(0));
                 let why = format!(
                     "the job ran out of time ({})",
-                    kiln_pipeline::failure::duration_text(limit.as_millis() as u64)
+                    kiln_pipeline::failure::duration_text(
+                        u64::try_from(limit.as_millis()).unwrap_or(u64::MAX)
+                    )
                 );
                 match scheduler::time_out(&app.store, o.org, o.run, o.job, &why).await {
                     Ok(()) => {

@@ -126,8 +126,10 @@ impl Follower {
                         if chunk.offset > self.offset {
                             break; // Missed some: read the database.
                         }
-                        let skip = (self.offset - chunk.offset) as usize;
-                        self.send(&chunk.data[skip..]).await?;
+                        let skip =
+                            usize::try_from(self.offset - chunk.offset).unwrap_or(usize::MAX);
+                        self.send(chunk.data.get(skip..).unwrap_or_default())
+                            .await?;
                     }
                     Some(Err(broadcast::error::RecvError::Lagged(_))) => break,
                     Some(Err(broadcast::error::RecvError::Closed)) => {

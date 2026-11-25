@@ -17,8 +17,13 @@ fn signal_group(pgid: u32, kill: bool) {
     #[cfg(unix)]
     {
         let sig = if kill { libc::SIGKILL } else { libc::SIGTERM };
+        // A group ID past i32 can't exist; wrapped, it would signal another
+        // process.
+        let Ok(pgid) = i32::try_from(pgid) else {
+            return;
+        };
         // SAFETY: kill(2) on a process group this process started.
-        unsafe { libc::kill(-(pgid as i32), sig) };
+        unsafe { libc::kill(-pgid, sig) };
     }
     #[cfg(not(unix))]
     let _ = (pgid, kill);
@@ -208,6 +213,7 @@ mod tests {
 }
 
 #[cfg(all(test, unix))]
+#[allow(clippy::unwrap_used)]
 mod stop_tests {
     use super::*;
     use std::time::{Duration, Instant};

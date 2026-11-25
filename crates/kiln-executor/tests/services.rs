@@ -1,6 +1,14 @@
 //! Service containers with real Docker. Skipped when Docker isn't
 //! available, unless `KILN_REQUIRE_DOCKER` is set.
 
+// Tests may unwrap and cast freely: a panic is a failed test.
+#![allow(
+    clippy::unwrap_used,
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss
+)]
+
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 

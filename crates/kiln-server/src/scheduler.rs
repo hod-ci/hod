@@ -610,7 +610,7 @@ fn limit_parallel(jobs: &[Job]) -> Vec<Change> {
         let mut instances: Vec<&Job> = jobs.iter().filter(|j| j.matrix_of == group).collect();
         instances.sort_by_key(|j| j.matrix_index);
         let busy = instances.iter().filter(|j| j.status.is_leased()).count();
-        let mut free = (max as usize).saturating_sub(busy);
+        let mut free = usize::try_from(max).unwrap_or(0).saturating_sub(busy);
         // Queued instances keep their place in the queue first; then
         // waiting ones are promoted, in matrix order.
         for status in [JobStatus::Queued, JobStatus::Waiting] {

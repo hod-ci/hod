@@ -313,9 +313,10 @@ pub fn new_jobs(ir: &ir::Pipeline) -> Vec<NewJob> {
                 runs_on: j.runs_on.clone(),
                 capabilities: job_capabilities(j),
                 matrix_of: m.map_or_else(String::new, |m| m.job.clone()),
-                matrix_index: m.map_or(0, |m| m.index as i32),
+                matrix_index: m.map_or(0, |m| i32::try_from(m.index).unwrap_or(i32::MAX)),
                 fail_fast: m.is_some_and(|m| m.fail_fast),
-                max_parallel: m.map_or(0, |m| m.max_parallel as i32),
+                // A limit past i32 is no limit, not a negative one.
+                max_parallel: m.map_or(0, |m| i32::try_from(m.max_parallel).unwrap_or(i32::MAX)),
                 group: None,
                 error: None,
                 // At most a century: the lease watcher's query turns it into

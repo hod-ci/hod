@@ -214,11 +214,14 @@ pub fn plan(pipeline: &Pipeline, event: &ir::Event) -> Result<Plan, PlanError> {
             {
                 Tri::False => {
                     jp.status = Status::Skip;
-                    jp.reason = format!("if: {} is false", cond.unwrap().source);
+                    jp.reason = format!("if: {} is false", cond.map_or("", |c| c.source.as_str()));
                 }
                 Tri::Unknown => {
                     jp.status = Status::Runtime;
-                    jp.reason = format!("if: {} depends on job results", cond.unwrap().source);
+                    jp.reason = format!(
+                        "if: {} depends on job results",
+                        cond.map_or("", |c| c.source.as_str())
+                    );
                 }
                 Tri::True => {}
             }
@@ -256,11 +259,15 @@ pub fn plan(pipeline: &Pipeline, event: &ir::Event) -> Result<Plan, PlanError> {
                 {
                     Tri::False => {
                         sp.status = Status::Skip;
-                        sp.reason = format!("if: {} is false", cond.unwrap().source);
+                        sp.reason =
+                            format!("if: {} is false", cond.map_or("", |c| c.source.as_str()));
                     }
                     Tri::Unknown => {
                         sp.status = Status::Runtime;
-                        sp.reason = format!("if: {} depends on job results", cond.unwrap().source);
+                        sp.reason = format!(
+                            "if: {} depends on job results",
+                            cond.map_or("", |c| c.source.as_str())
+                        );
                     }
                     Tri::True => {}
                 }

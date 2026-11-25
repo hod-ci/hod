@@ -98,6 +98,13 @@ unsafe_op_in_unsafe_fn = "deny"
 [workspace.lints.clippy]
 dbg_macro = "warn"
 todo = "warn"
+# Production code says why an Option or Result can't fail (expect), or
+# handles it; tests may unwrap (clippy.toml, and each tests/ crate's root).
+unwrap_used = "warn"
+# Casts that can silently truncate or wrap: use try_from, or say why not.
+cast_possible_truncation = "warn"
+cast_possible_wrap = "warn"
+cast_sign_loss = "warn"
 
 # wasmtime's compiler is optimized in dev builds: unoptimized, Cranelift takes
 # over a minute to compile the CEL checker module (kiln-cel). Only these crates,

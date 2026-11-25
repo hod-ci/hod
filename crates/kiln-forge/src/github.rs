@@ -4,7 +4,7 @@
 //! the App's key, and check runs.
 
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
@@ -179,7 +179,7 @@ impl GitHub {
     /// The installation of the App on `repo`, or `None` if it isn't
     /// installed there.
     async fn find_installation(&self, repo: &RepoRef) -> Result<Option<u64>, StatusError> {
-        if let Some((id, at)) = self.installations.lock().unwrap().get(repo)
+        if let Some((id, at)) = lock(&self.installations).get(repo)
             && at.elapsed() < INSTALLATION_TTL
         {
             return Ok(Some(*id));
@@ -205,10 +205,7 @@ impl GitHub {
             .json()
             .await
             .map_err(|e| bad_answer("an installation", e))?;
-        self.installations
-            .lock()
-            .unwrap()
-            .insert(repo.clone(), (i.id, Instant::now()));
+        lock(&self.installations).insert(repo.clone(), (i.id, Instant::now()));
         Ok(Some(i.id))
     }
 
@@ -234,7 +231,7 @@ impl GitHub {
     /// A token for `installation`: a cached one, or a new one. `None` if
     /// the installation is gone; `repo`'s cached installation is forgotten.
     async fn mint(&self, repo: &RepoRef, installation: u64) -> Result<Option<String>, StatusError> {
-        if let Some(t) = self.tokens.lock().unwrap().get(&installation)
+        if let Some(t) = lock(&self.tokens).get(&installation)
             && t.expires_at - TOKEN_MARGIN > OffsetDateTime::now_utc()
         {
             return Ok(Some(t.token.expose_secret().to_owned()));
@@ -254,8 +251,8 @@ impl GitHub {
             .await
             .map_err(|e| network(&self.api, e))?;
         if r.status() == reqwest::StatusCode::NOT_FOUND {
-            self.installations.lock().unwrap().remove(repo);
-            self.tokens.lock().unwrap().remove(&installation);
+            lock(&self.installations).remove(repo);
+            lock(&self.tokens).remove(&installation);
             return Ok(None);
         }
         let t: NewToken = ok(r, "minting an installation token")
@@ -265,7 +262,7 @@ impl GitHub {
             .map_err(|e| bad_answer("a token", e))?;
         let expires_at = OffsetDateTime::parse(&t.expires_at, &Rfc3339)
             .map_err(|e| bad_answer("a token's expiry", e))?;
-        self.tokens.lock().unwrap().insert(
+        lock(&self.tokens).insert(
             installation,
             Token {
                 token: t.token.as_str().into(),
@@ -277,9 +274,9 @@ impl GitHub {
 
     /// Forgets `repo`'s token, after GitHub refused it.
     fn forget_token(&self, repo: &RepoRef) {
-        let id = self.installations.lock().unwrap().remove(repo);
+        let id = lock(&self.installations).remove(repo);
         if let Some((id, _)) = id {
-            self.tokens.lock().unwrap().remove(&id);
+            lock(&self.tokens).remove(&id);
         }
     }
 
@@ -878,6 +875,13 @@ fn convert_check_suite(p: CheckSuitePayload) -> Result<Hook, WebhookError> {
             sha: p.check_suite.head_sha,
         },
     }))
+}
+
+/// Locks `m`. The maps behind these locks only cache what the server can
+/// look up again, so one a panicking thread left half-updated is still
+/// usable.
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 #[cfg(test)]

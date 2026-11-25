@@ -429,7 +429,9 @@ impl JobWork {
     fn timeout_reason(&self) -> String {
         format!(
             "the job ran out of time ({})",
-            kiln_pipeline::failure::duration_text(self.timeout.as_millis() as u64)
+            kiln_pipeline::failure::duration_text(
+                u64::try_from(self.timeout.as_millis()).unwrap_or(u64::MAX)
+            )
         )
     }
 

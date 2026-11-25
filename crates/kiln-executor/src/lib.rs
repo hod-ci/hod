@@ -514,7 +514,7 @@ mod tests {
             sent.lock().unwrap().push(kill);
             let sig = if kill { libc::SIGKILL } else { libc::SIGTERM };
             // SAFETY: kill(2) with a pid we spawned.
-            unsafe { libc::kill(pid as i32, sig) };
+            unsafe { libc::kill(i32::try_from(pid).unwrap(), sig) };
         };
         let stop = Stop {
             timeout: Some(Duration::from_millis(300)),

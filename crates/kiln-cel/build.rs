@@ -2,6 +2,9 @@
 //! KILN_CELCHECK_WASM to a prebuilt celcheck.wasm (a path relative to the
 //! workspace root, or absolute) to build without Go.
 
+// A build script: a panic is a failed build, with its message.
+#![allow(clippy::unwrap_used)]
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::{env, fs};

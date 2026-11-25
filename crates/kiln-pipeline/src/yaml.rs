@@ -67,19 +67,20 @@ pub(crate) fn parse(src: &str) -> Result<Node, YamlError> {
         .load(&mut b, true)
         .map_err(|e| YamlError {
             pos: Pos {
-                line: e.marker().line() as u32,
-                column: e.marker().col() as u32 + 1,
+                line: line_or_column(e.marker().line()),
+                column: line_or_column(e.marker().col() + 1),
             },
             message: e.info().to_string(),
         })?;
-    match b.docs.len() {
-        1 => Ok(b.docs.pop().unwrap()),
-        0 => Err(YamlError {
+    let mut docs = b.docs.into_iter();
+    match (docs.next(), docs.next()) {
+        (Some(doc), None) => Ok(doc),
+        (None, _) => Err(YamlError {
             pos: Pos { line: 1, column: 1 },
             message: "the file is empty".into(),
         }),
-        _ => Err(YamlError {
-            pos: b.docs[1].pos,
+        (Some(_), Some(second)) => Err(YamlError {
+            pos: second.pos,
             message: "a pipeline file must contain exactly one YAML document".into(),
         }),
     }
@@ -111,9 +112,14 @@ pub(crate) fn position(src: &str, offset: usize) -> Pos {
     let before = &src[..offset];
     let line_start = before.rfind('\n').map_or(0, |i| i + 1);
     Pos {
-        line: before.matches('\n').count() as u32 + 1,
-        column: src[line_start..offset].chars().count() as u32 + 1,
+        line: line_or_column(before.matches('\n').count() + 1),
+        column: line_or_column(src[line_start..offset].chars().count() + 1),
     }
+}
+
+/// A line or column number. Saturates in files of over 4 billion lines.
+fn line_or_column(n: usize) -> u32 {
+    u32::try_from(n).unwrap_or(u32::MAX)
 }
 
 enum Frame {
@@ -131,8 +137,8 @@ struct Builder<'a> {
 impl Builder<'_> {
     fn pos(&self, m: Marker) -> Pos {
         Pos {
-            line: m.line() as u32,
-            column: m.col() as u32 + 1,
+            line: line_or_column(m.line()),
+            column: line_or_column(m.col() + 1),
         }
     }
 

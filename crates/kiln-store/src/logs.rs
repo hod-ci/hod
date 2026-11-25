@@ -15,7 +15,7 @@ use sqlx::types::time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::runners::interval;
-use crate::{OrgId, Result, Store};
+use crate::{OrgId, Result, Store, from_db, to_db};
 
 /// The advisory lock of the log archiver's sweep, so one server runs it.
 pub const LOG_ARCHIVE_LOCK: i64 = 0x6b69_6c6e_6c6f_6773; // "kilnlogs"
@@ -220,11 +220,11 @@ impl Store {
         if row.log_stored {
             return Ok(None);
         }
-        let start_seq = row.events_seq as u64;
+        let start_seq = from_db(row.events_seq);
         let mut seq = start_seq;
         let mut log = Building {
-            received: row.log_received as u64,
-            len: row.log_len as u64,
+            received: from_db(row.log_received),
+            len: from_db(row.log_len),
             data: Vec::new(),
             max: MAX_LOG,
             truncated: TRUNCATED,
@@ -296,7 +296,7 @@ impl Store {
                         idx,
                         name,
                         at,
-                        log.end() as i64
+                        to_db(log.end())
                     )
                     .execute(&mut *tx)
                     .await?;
@@ -355,7 +355,7 @@ impl Store {
                     job,
                     attempt,
                     name,
-                    c.offset as i64,
+                    to_db(c.offset),
                     &c.data
                 )
                 .execute(&mut *tx)
@@ -371,8 +371,8 @@ impl Store {
                 job,
                 attempt,
                 name,
-                b.received as i64,
-                len as i64
+                to_db(b.received),
+                to_db(len)
             )
             .execute(&mut *tx)
             .await?;
@@ -391,7 +391,7 @@ impl Store {
                 org.0,
                 job,
                 attempt,
-                c.offset as i64,
+                to_db(c.offset),
                 &c.data
             )
             .execute(&mut *tx)
@@ -406,9 +406,9 @@ impl Store {
             org.0,
             job,
             attempt,
-            seq as i64,
-            log.received as i64,
-            len as i64
+            to_db(seq),
+            to_db(log.received),
+            to_db(len)
         )
         .execute(&mut *tx)
         .await?;
@@ -456,8 +456,8 @@ impl Store {
         .fetch_optional(&self.pool)
         .await?;
         Ok(row.map(|r| LogState {
-            events_seq: r.events_seq as u64,
-            len: r.log_len as u64,
+            events_seq: from_db(r.events_seq),
+            len: from_db(r.log_len),
             ended: r.ended,
             stored: r.log_stored,
         }))
@@ -482,15 +482,15 @@ impl Store {
             job,
             attempt,
             name,
-            // An offset past i64 would wrap to a negative one and read
-            // everything.
-            offset.min(i64::MAX as u64) as i64
+            // Saturates: an offset past i64 must not wrap to a negative one
+            // and read everything.
+            to_db(offset)
         )
         .fetch_all(&self.pool)
         .await?;
         let mut out = Vec::new();
         for r in rows {
-            let start = r.offset as u64;
+            let start = from_db(r.offset);
             let skip = usize::try_from(offset.saturating_sub(start)).unwrap_or(usize::MAX);
             out.extend_from_slice(r.data.get(skip..).unwrap_or_default());
         }
@@ -509,8 +509,8 @@ impl Store {
         .fetch_optional(&self.pool)
         .await?;
         Ok(row.map(|r| LogState {
-            events_seq: r.events_seq as u64,
-            len: r.log_len as u64,
+            events_seq: from_db(r.events_seq),
+            len: from_db(r.log_len),
             ended: r.ended,
             stored: r.log_stored,
         }))
@@ -533,15 +533,15 @@ impl Store {
             org.0,
             job,
             attempt,
-            // An offset past i64 would wrap to a negative one and read
-            // everything.
-            offset.min(i64::MAX as u64) as i64
+            // Saturates: an offset past i64 must not wrap to a negative one
+            // and read everything.
+            to_db(offset)
         )
         .fetch_all(&self.pool)
         .await?;
         let mut out = Vec::new();
         for r in rows {
-            let start = r.offset as u64;
+            let start = from_db(r.offset);
             let skip = usize::try_from(offset.saturating_sub(start)).unwrap_or(usize::MAX);
             out.extend_from_slice(r.data.get(skip..).unwrap_or_default());
         }
@@ -639,8 +639,8 @@ async fn service_row(
     .fetch_one(&mut **tx)
     .await?;
     Ok(Building {
-        received: row.log_received as u64,
-        len: row.log_len as u64,
+        received: from_db(row.log_received),
+        len: from_db(row.log_len),
         data: Vec::new(),
         max: MAX_SERVICE_LOG,
         truncated: SERVICE_TRUNCATED,

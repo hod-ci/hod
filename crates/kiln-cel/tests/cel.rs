@@ -1,5 +1,13 @@
 //! kiln-cel against Kiln's real descriptors and generated types.
 
+// Tests may unwrap and cast freely: a panic is a failed test.
+#![allow(
+    clippy::unwrap_used,
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss
+)]
+
 use buffa::{Message, MessageField};
 use kiln_cel::{Activation, Checker, Decl, Evaluator, Outcome, Reflector, Value};
 use kiln_proto::kiln::v1::{Event, PullRequest};

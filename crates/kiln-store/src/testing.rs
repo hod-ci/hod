@@ -19,6 +19,14 @@
 //! port 54330 instead of a published port, for machines where Docker's
 //! bridge network doesn't work (the same switch as `kiln run --network`).
 
+// Test helpers: a panic is a failed test.
+#![allow(
+    clippy::unwrap_used,
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss
+)]
+
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime};
 
