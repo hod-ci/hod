@@ -123,6 +123,10 @@ kiln github setup --server https://ci.example.com [--github-org <org>]
 
 This registers the App through GitHub's manifest flow, writes `github-app.pem` and `github-app.env` (the `KILN_GITHUB_*` settings for the server), and prints the link that installs the App on your repositories. GitHub must reach the server for webhooks; `--webhook-url` sends them to a relay instead.
 
+## Upgrading
+
+The server migrates its database when it starts. Before the first release, an upgrade may need a fresh database. From the first release on, migrations only go forward and any newer version can start on an older version's database, even when versions are skipped (KIL-43). Back up Postgres before upgrading: there are no down migrations, so going back means restoring the backup.
+
 ## TLS
 
 `kiln` and `kiln runner` refuse plain `http://` to another machine, so tokens never cross a network in the clear. Use https, or `--insecure-http` (`KILN_INSECURE_HTTP`) on a network you trust, as the Compose file does on its own network.

@@ -22,6 +22,8 @@ A repository connects by adding a webhook in Forgejo (on the repository, or on a
 
 `dev/forgejo.sh` does this for the dev forge. Projects are created on the first run for a repository URL, as for `kiln runs trigger`. Creating webhooks from Kiln, per-repository secrets and several forges come with the org config repo.
 
+**Later: forge connections per org** (KIL-44, [ADR-0011](../adr/0011-multi-org.md#self-hosted-and-saas)). A connection is a forge's URL, Kiln's credential on it and its webhook secret. Today they come only from the server's config, one per forge kind, shared by every org. Connections will be declared per org in the org config repo, with their secrets in the secrets store (milestone 3). The server keeps the applied copy in Postgres and looks connections up by connection, not by kind, and a webhook URL names its connection. The server's config keeps working: it creates one connection in the default org at startup, as Grafana provisions data sources from files. A new forge kind then needs only its adapter.
+
 ## 2. The adapter interface
 
 `kiln_forge::Forge`, shaped by Woodpecker's interface, minus logins and repository listing:
@@ -167,6 +169,8 @@ KILN_GITHUB_URL=https://github.com              # optional; GitHub Enterprise Se
 
 A delivery that reran something is `done`, with the (first) run it reran; one that found nothing to rerun, such as a run that hasn't ended or a check run that isn't Kiln's, is `ignored` with the reason. A pull request's payload doesn't carry the merge base, so `base.sha` stands in: when the base branch has moved on, files changed there count as changed too, which runs more, the safe mistake.
 
+**Later: one webhook URL for every org** (KIL-45). A GitHub App has one webhook URL, so with the org in the path one App serves one Kiln org. A shared App gets an org-free route, `/api/v1/webhooks/github`, that finds the org from the payload's `installation.id`, through an installations table filled at install time (a signed `state` on the setup URL) and kept current by `installation` events. The per-org route stays.
+
 **Check runs.** Each job of a run on GitHub gets a check run per attempt, named `<job> (<trigger>)` (section 6's context without `kiln/`, since GitHub shows the App's name), and the run's own status (`kiln (<trigger>)`, also used when the pipeline doesn't compile) one named `pipeline (<trigger>)`, per run attempt. The outbox (section 6) posts them: the first post of an attempt creates the check run (`POST /repos/{owner}/{repo}/check-runs`, with `external_id` `<run>/<job>`) and stores its ID; later ones update it (`PATCH …/check-runs/{id}`). A rerun creates new check runs, so GitHub shows every attempt.
 
 | Job | `status` | `conclusion` |
@@ -185,7 +189,8 @@ The output's title is section 6's description, and its summary adds the link. `d
 ## 9. Not yet
 
 - GitLab and Bitbucket adapters.
-- Webhooks created by Kiln, per-project secrets, several forges of one kind per org (org config repo).
+- Webhooks created by Kiln, per-project secrets, several forges of one kind per org (org config repo; KIL-44, section 1).
+- One GitHub webhook URL for every org (KIL-45, section 8).
 - Annotations on check runs from failing steps, and `requested_action` buttons.
 - The real merge base of a GitHub pull request.
 - Approving fork pull requests, and an untrusted runner pool for them.

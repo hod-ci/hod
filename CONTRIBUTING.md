@@ -43,6 +43,8 @@ just sqlx-prepare   # refresh .sqlx/, and commit it with your change
 
 `just check` fails if `.sqlx/` is out of date.
 
+Until the first release (`0.0.1-alpha.1`), migrations may still be edited in place. From then on they only go forward: a released migration is never changed, there are no down migrations, and upgrading from any released version must work when versions are skipped (KIL-43, [ADR-0011](docs/adr/0011-multi-org.md#self-hosted-and-saas)).
+
 Migrations run while servers serve traffic, on tables that may hold millions of rows, so a migration must not lock a busy table for long. `just lint-migrations` (part of `just check`, and a pipeline job) runs [squawk](https://squawkhq.com) on them; its settings are in `.squawk.toml`. The rules:
 
 - **Start with `SET LOCAL lock_timeout = '5s'`.** A migration waiting for a lock blocks every query behind it; better that it fails and the server restarts and tries again.

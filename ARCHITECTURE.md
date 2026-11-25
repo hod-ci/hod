@@ -177,9 +177,9 @@ Full design: [docs/design/runner-protocol.md](docs/design/runner-protocol.md); m
 
 ## Security model
 
-- **Identity:** OIDC SSO for humans and roles per org and project (RBAC). Policy checks come in v1. The language is open: OPA, Cedar, or CEL so users write conditions and policies in one language (see [docs/design/pipeline-format.md](docs/design/pipeline-format.md), open questions).
+- **Identity:** OIDC SSO for humans and roles per org and project (RBAC). Today one admin token from the server's config acts on every org; users, memberships and tokens scoped to one org replace it, with the admin token kept as the bootstrap superuser (KIL-46). Policy checks come in v1. The language is open: OPA, Cedar, or CEL so users write conditions and policies in one language (see [docs/design/pipeline-format.md](docs/design/pipeline-format.md), open questions).
 - **Secrets:** OIDC federation first. Each job receives a signed token (`iss=kiln`, with project, ref and pipeline claims) that it can exchange with AWS, GCP, Azure or Vault. Static secrets are encrypted at rest (envelope encryption) and injected only into jobs that declare them.
-- **Untrusted code:** pull requests from forks run without secrets by default, on separately labelled runners. Using microVMs for these is the long-term answer.
+- **Untrusted code:** pull requests from forks run without secrets by default, on separately labelled runners. Using microVMs for these is the long-term answer, and a must before Kiln runs other people's jobs on its own machines (hosted runners, [ADR-0011](docs/adr/0011-multi-org.md#self-hosted-and-saas)).
 - **Supply chain (v1):** SLSA provenance for every artifact, signed with Sigstore (keyless) or a configured key, plus SBOM generation for images.
 - **Audit log:** every human, API and AI action is recorded.
 
@@ -262,7 +262,7 @@ docs/
 
    **Then the pipeline engine** (chosen 2026-11-24, from what the CI-migration research found every project needs): build matrices (done 2026-11-24: [pipeline-format.md](docs/design/pipeline-format.md), section 11, with `fail_fast`, `max_parallel` and one status per run), then concurrency groups and cancelling superseded runs (done 2026-11-24: [pipeline-format.md](docs/design/pipeline-format.md), section 12, org-wide groups, pull requests superseded by default), timeouts, retries and allowed failures (done 2026-11-24: section 13, `timeout:`, Buildkite-style `retry:` rules, `allow_failure:`), service containers (done 2026-11-24: section 14, one network namespace per job, a log per service), schedules, and typed job outputs.
 3. **Differentiators:** AI failure triage, first-party setup and auth components in `kiln-components`, and the secrets those components need: per-step grants, in `kiln run` and on the server (research: [docs/research/secrets.md](docs/research/secrets.md); which kinds, and whether OIDC federation moves up from milestone 4, is decided when the milestone is planned).
-4. **Production (v0.5):** auth/RBAC, OIDC secrets, multiple servers (including live logs across servers), S3 in production.
+4. **Production (v0.5):** auth/RBAC (KIL-46), OIDC secrets, multiple servers (including live logs across servers), S3 in production.
 5. **v1.0:** Kubernetes executor + Helm, SLSA/Sigstore, test analytics, MCP server, policies.
 
 ## Open questions

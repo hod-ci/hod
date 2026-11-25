@@ -55,4 +55,6 @@ Environment variables given to a container appear in `docker inspect` and in too
 6. **Never cache a step that reads a secret, and never put a secret into a cache key.** This is already the design; it needs a test.
 7. **Fork pull requests get no secrets** (KIL-7).
 
+8. **Secrets belong to an org, and the encryption key sits behind a small trait:** a local key file for self-hosted installs, a cloud key-management service for a hosted one ([ADR-0011](../adr/0011-multi-org.md#self-hosted-and-saas)). Forge connections keep their tokens here too (KIL-44).
+
 Open for the planning: which of local secrets, static server secrets and OIDC federation milestone 3 needs. The auth components (`npm-auth`, `maven-settings`) need at least the first two. OIDC is in milestone 4 today.
