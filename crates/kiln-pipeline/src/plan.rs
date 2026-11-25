@@ -333,37 +333,63 @@ fn globs(patterns: &[String], name: &str, field: &str) -> (bool, String) {
 /// Go's `path.Match`: `*` matches any run of characters except `/`, `?` one
 /// character except `/`, `[...]` a class (`[^...]` or `[!...]` negates), and
 /// `\` escapes. A malformed pattern matches nothing.
+///
+/// Linear in the pattern times the name: patterns come from pipelines and
+/// names from pushes, so neither is trusted. Only the last `*` is ever
+/// backtracked to. That is enough because `*` doesn't cross `/`: a `/` in
+/// the pattern matches the name's `/` at the same depth, so an earlier
+/// segment's `*` never needs to change, and within a segment a later `*`
+/// can absorb whatever an earlier one would.
 pub fn glob_match(pattern: &str, name: &str) -> bool {
     let p: Vec<char> = pattern.chars().collect();
     let n: Vec<char> = name.chars().collect();
-    glob(&p, &n)
+    let (mut pi, mut ni) = (0, 0);
+    // The pattern after the last `*`, and where in the name its run ends.
+    let mut star: Option<(usize, usize)> = None;
+    loop {
+        if p.get(pi) == Some(&'*') {
+            pi += 1;
+            star = Some((pi, ni));
+            continue;
+        }
+        match (p.get(pi), n.get(ni)) {
+            (None, None) => return true,
+            (Some(_), Some(&c)) => match token(&p, pi, c) {
+                None => return false,
+                Some(Some(next)) => {
+                    pi = next;
+                    ni += 1;
+                    continue;
+                }
+                Some(None) => {}
+            },
+            _ => {}
+        }
+        // A mismatch: the last `*` takes one more character, if it can.
+        match star {
+            Some((sp, sn)) if n.get(sn).is_some_and(|&c| c != '/') => {
+                star = Some((sp, sn + 1));
+                (pi, ni) = (sp, sn + 1);
+            }
+            _ => return false,
+        }
+    }
 }
 
-fn glob(p: &[char], n: &[char]) -> bool {
-    match p.first() {
-        None => n.is_empty(),
-        Some('*') => {
-            let rest = &p[1..];
-            (0..=n.len())
-                .take_while(|&i| i == 0 || n[i - 1] != '/')
-                .any(|i| glob(rest, &n[i..]))
+/// Matches one name character `c` against the pattern token at `pi` (not a
+/// `*`): `None` if the token is malformed, `Some(None)` if it doesn't
+/// match, else where the next token starts.
+fn token(p: &[char], pi: usize, c: char) -> Option<Option<usize>> {
+    let matched = |ok: bool, next: usize| Some(ok.then_some(next));
+    match *p.get(pi)? {
+        '?' => matched(c != '/', pi + 1),
+        '[' => {
+            let rest = p.get(pi + 1..)?;
+            let (ok, after) = class(rest, c)?;
+            matched(ok && c != '/', p.len() - after.len())
         }
-        Some('?') => matches!(n.first(), Some(c) if *c != '/') && glob(&p[1..], &n[1..]),
-        Some('[') => {
-            let Some(&c) = n.first() else { return false };
-            if c == '/' {
-                return false;
-            }
-            let Some((matched, rest)) = class(&p[1..], c) else {
-                return false;
-            };
-            matched && glob(rest, &n[1..])
-        }
-        Some('\\') => match (p.get(1), n.first()) {
-            (Some(a), Some(b)) => a == b && glob(&p[2..], &n[1..]),
-            _ => false,
-        },
-        Some(c) => n.first() == Some(c) && glob(&p[1..], &n[1..]),
+        '\\' => matched(*p.get(pi + 1)? == c, pi + 2),
+        lit => matched(lit == c, pi + 1),
     }
 }
 
@@ -597,5 +623,69 @@ mod tests {
         for (p, n, want) in cases {
             assert_eq!(glob_match(p, n), want, "{p} vs {n}");
         }
+    }
+
+    /// The straightforward recursive matcher, exponential in `*`s: the
+    /// reference the linear one is checked against.
+    fn reference(p: &[char], n: &[char]) -> bool {
+        match p.first() {
+            None => n.is_empty(),
+            Some('*') => (0..=n.len())
+                .take_while(|&i| i == 0 || n[i - 1] != '/')
+                .any(|i| reference(&p[1..], &n[i..])),
+            Some('?') => matches!(n.first(), Some(c) if *c != '/') && reference(&p[1..], &n[1..]),
+            Some('[') => {
+                let Some(&c) = n.first().filter(|&&c| c != '/') else {
+                    return false;
+                };
+                match super::class(&p[1..], c) {
+                    Some((matched, rest)) => matched && reference(rest, &n[1..]),
+                    None => false,
+                }
+            }
+            Some('\\') => match (p.get(1), n.first()) {
+                (Some(a), Some(b)) => a == b && reference(&p[2..], &n[1..]),
+                _ => false,
+            },
+            Some(c) => n.first() == Some(c) && reference(&p[1..], &n[1..]),
+        }
+    }
+
+    /// Every string up to `max` characters long over `alphabet`.
+    fn strings(alphabet: &[char], max: usize) -> Vec<String> {
+        let mut all = vec![String::new()];
+        let mut last = vec![String::new()];
+        for _ in 0..max {
+            last = last
+                .iter()
+                .flat_map(|s| alphabet.iter().map(move |c| format!("{s}{c}")))
+                .collect();
+            all.extend(last.iter().cloned());
+        }
+        all
+    }
+
+    #[test]
+    fn globs_agree_with_the_reference_matcher() {
+        let patterns = strings(&['a', '/', '*', '?', '[', ']', '\\', '!'], 4);
+        let names = strings(&['a', 'b', '/', ']'], 4);
+        for p in &patterns {
+            let pc: Vec<char> = p.chars().collect();
+            for n in &names {
+                let nc: Vec<char> = n.chars().collect();
+                assert_eq!(glob_match(p, n), reference(&pc, &nc), "{p:?} vs {n:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn globs_take_linear_time() {
+        // Exponential before: 8 stars against 60 characters took 12 s.
+        let pattern = format!("{}b", "*a".repeat(20));
+        let name = "a".repeat(255);
+        assert!(!glob_match(&pattern, &name));
+        assert!(glob_match(&pattern, &format!("{name}b")));
+        let deep = format!("{}/x", "a".repeat(200));
+        assert!(!glob_match(&format!("{}/y", "*a".repeat(20)), &deep));
     }
 }
