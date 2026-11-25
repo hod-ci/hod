@@ -187,6 +187,16 @@ fn missing_file() {
 
 /// A pipeline in its own directory (not a git repository), run with its own cache.
 fn run_pipeline(name: &str, pipeline: &str, extra: &[&str]) -> Output {
+    run_pipeline_with_env(name, pipeline, extra, &[])
+}
+
+/// [`run_pipeline`] with extra environment variables.
+fn run_pipeline_with_env(
+    name: &str,
+    pipeline: &str,
+    extra: &[&str],
+    envs: &[(&str, &str)],
+) -> Output {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("run-{name}"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join(".kiln")).unwrap();
@@ -199,6 +209,7 @@ fn run_pipeline(name: &str, pipeline: &str, extra: &[&str]) -> Output {
         .args(&args)
         .env("KILN_CACHE_DIR", dir.join("cache"))
         .env("NO_COLOR", "1")
+        .envs(envs.iter().copied())
         .current_dir(&dir)
         .output()
         .unwrap()
@@ -328,4 +339,54 @@ fn run_unknown_job() {
         err.contains("no job \"nope\" (jobs: a)") || err.contains("Docker isn't available"),
         "{err}"
     );
+}
+
+#[test]
+fn run_passes_secrets_from_env_file_and_cmd_and_masks_them() {
+    if !kiln_executor::Docker::available_for_tests() {
+        return;
+    }
+    let pipeline = "version: 0\non: [push]\njobs:\n  a:\n    image: alpine:3.22\n    secrets: [FROM_ENV, FROM_FILE, FROM_CMD]\n    steps:\n      - run: cd \"$KILN_SECRETS\" && for f in FROM_ENV FROM_FILE FROM_CMD; do echo \"$f=$(cat $f)\"; done\n";
+    let out = run_pipeline_with_env(
+        "secrets",
+        pipeline,
+        &[
+            "--secret",
+            "FROM_ENV=env:KILN_T_SECRET",
+            "--secret",
+            "FROM_FILE=file:input.txt",
+            "--secret",
+            "FROM_CMD=cmd:echo cmd-value-1234",
+            "--secret",
+            "NOT_GRANTED=cmd:echo never-run >&2; exit 3",
+        ],
+        &[("KILN_T_SECRET", "env-value-1234")],
+    );
+    let (s, err) = (text(&out.stdout), text(&out.stderr));
+    assert!(out.status.success(), "{s}\n{err}");
+    for name in ["FROM_ENV", "FROM_FILE", "FROM_CMD"] {
+        assert!(s.contains(&format!("a │ {name}=***")), "{s}");
+    }
+    assert!(!s.contains("value-1234") && !s.contains("data"), "{s}");
+    assert!(
+        err.contains("--secret NOT_GRANTED isn't granted to any step that runs; ignored"),
+        "{err}"
+    );
+    assert!(
+        !err.contains("never-run"),
+        "an unused source isn't read: {err}"
+    );
+}
+
+#[test]
+fn run_without_a_granted_secret_fails_before_it_starts() {
+    let pipeline = "version: 0\non: [push]\njobs:\n  a:\n    image: alpine:3.22\n    steps:\n      - run: echo ran\n        secrets: [NPM_TOKEN]\n";
+    let out = run_pipeline("no-secret", pipeline, &[]);
+    let err = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(
+        err.contains("no value for NPM_TOKEN: say where each comes from, such as --secret NPM_TOKEN=env:NPM_TOKEN"),
+        "{err}"
+    );
+    assert!(!text(&out.stdout).contains("ran"));
 }

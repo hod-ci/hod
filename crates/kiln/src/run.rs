@@ -11,6 +11,8 @@ use kiln_executor::Docker;
 use crate::console::Console;
 use crate::{EventArgs, FileArg, Result, event, git, load};
 
+mod secrets;
+
 /// How many old run directories (logs, files) to keep.
 const KEEP_RUNS: usize = 20;
 
@@ -46,6 +48,11 @@ pub(crate) struct RunArgs {
     /// Image of the Docker daemon that `docker: true` jobs get
     #[arg(long, value_name = "IMAGE", default_value = kiln_executor::DIND_IMAGE)]
     dind_image: String,
+    /// Where a secret the pipeline grants comes from: NAME=env:VAR,
+    /// NAME=file:PATH or NAME=cmd:COMMAND; repeat for several. A granted
+    /// secret without one is asked for on a terminal
+    #[arg(long = "secret", value_name = "NAME=SOURCE", value_parser = secrets::parse)]
+    secrets: Vec<secrets::SecretArg>,
     /// Print services' output as it comes. Without it, a service's last
     /// lines are printed when its job fails; all of it is in the run's logs
     #[arg(long)]
@@ -80,6 +87,8 @@ pub(crate) fn run(args: RunArgs) -> Result<ExitCode> {
     if !args.jobs.is_empty() {
         opts.only = Some(args.jobs);
     }
+    let granted = kiln_engine::granted_secrets(&pipeline, opts.only.as_deref())?;
+    opts.secrets = secrets::resolve(&args.secrets, &granted, crate::context::interactive())?;
 
     let needs_docker = pipeline
         .ir

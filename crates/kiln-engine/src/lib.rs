@@ -662,6 +662,24 @@ pub fn run(
     })
 }
 
+/// The names of the secrets that the jobs a run selects are granted
+/// ([`Options::only`]): what [`Options::secrets`] needs.
+pub fn granted_secrets(
+    pipeline: &Pipeline,
+    only: Option<&[String]>,
+) -> Result<std::collections::BTreeSet<String>, Error> {
+    let selected = select(&pipeline.ir.jobs, only)?;
+    Ok(pipeline
+        .ir
+        .jobs
+        .iter()
+        .filter(|j| selected.contains(&j.name))
+        .flat_map(|j| &j.steps)
+        .flat_map(|s| &s.secrets)
+        .map(|g| g.name.clone())
+        .collect())
+}
+
 /// The jobs to run: `only` and everything it needs, or every job. `only`
 /// names jobs by key, which selects every instance of a matrix, or by name,
 /// which selects one instance (with all of what it needs).

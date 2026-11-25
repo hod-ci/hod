@@ -218,6 +218,9 @@ Options:
 
           [default: docker:29.9.2-dind]
 
+      --secret <NAME=SOURCE>
+          Where a secret the pipeline grants comes from: NAME=env:VAR, NAME=file:PATH or NAME=cmd:COMMAND; repeat for several. A granted secret without one is asked for on a terminal
+
       --service-logs
           Print services' output as it comes. Without it, a service's last lines are printed when its job fails; all of it is in the run's logs
 
