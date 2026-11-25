@@ -35,6 +35,7 @@ pub mod __buffa {
         reg.register_json_any(super::__SUPERVISOR_MESSAGE_JSON_ANY);
         reg.register_json_any(super::__JOB_START_JSON_ANY);
         reg.register_json_any(super::__STORAGE_REPLY_JSON_ANY);
+        reg.register_json_any(super::__STORAGE_ERROR_JSON_ANY);
         reg.register_json_any(super::__FOUND_JSON_ANY);
         reg.register_json_any(super::__NOT_FOUND_JSON_ANY);
         reg.register_json_any(super::__STORED_JSON_ANY);
@@ -61,6 +62,10 @@ pub use self::__buffa::view::JobStartOwnedView;
 pub use self::__buffa::view::StorageReplyView;
 #[doc(inline)]
 pub use self::__buffa::view::StorageReplyOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::StorageErrorView;
+#[doc(inline)]
+pub use self::__buffa::view::StorageErrorOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::FoundView;
 #[doc(inline)]

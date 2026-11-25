@@ -59,7 +59,7 @@ pub mod storage_reply {
         Found(::buffa::alloc::boxed::Box<super::super::super::Found>),
         NotFound(::buffa::alloc::boxed::Box<super::super::super::NotFound>),
         Stored(::buffa::alloc::boxed::Box<super::super::super::Stored>),
-        Error(::buffa::alloc::string::String),
+        Error(::buffa::alloc::boxed::Box<super::super::super::StorageError>),
     }
     impl ::buffa::Oneof for Result {}
     impl From<super::super::super::Found> for Result {
@@ -92,6 +92,16 @@ pub mod storage_reply {
             Self::Some(Result::from(v))
         }
     }
+    impl From<super::super::super::StorageError> for Result {
+        fn from(v: super::super::super::StorageError) -> Self {
+            Self::Error(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::StorageError> for ::core::option::Option<Result> {
+        fn from(v: super::super::super::StorageError) -> Self {
+            Self::Some(Result::from(v))
+        }
+    }
     impl ::serde::Serialize for Result {
         fn serialize<S: ::serde::Serializer>(
             &self,
@@ -110,7 +120,7 @@ pub mod storage_reply {
                     map.serialize_entry("stored", &**v)?;
                 }
                 Self::Error(v) => {
-                    map.serialize_entry("error", v)?;
+                    map.serialize_entry("error", &**v)?;
                 }
             }
             map.end()

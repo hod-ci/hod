@@ -38,7 +38,11 @@ pub mod storage_reply {
                 super::super::super::super::__buffa::view::StoredView<'a>,
             >,
         ),
-        Error(&'a str),
+        Error(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::StorageErrorView<'a>,
+            >,
+        ),
     }
 }
 pub mod job_message {

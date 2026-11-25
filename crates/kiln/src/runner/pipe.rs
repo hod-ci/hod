@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, mpsc};
 
 use buffa::Message;
+use kiln_engine::{StorageError, StorageErrorKind};
 use kiln_proto::kiln::internal::v1 as pipe;
 use pipe::__buffa::oneof::{job_message, storage_reply, supervisor_message};
 
@@ -72,23 +73,27 @@ pub(crate) enum Reply {
 }
 
 /// A storage request's reply, or why it failed.
-pub(crate) type Answer = Result<Reply, String>;
+pub(crate) type Answer = Result<Reply, StorageError>;
 
 impl Reply {
     /// The answer to a get request.
-    pub(crate) fn found(self) -> Result<Option<(PathBuf, bool)>, String> {
+    pub(crate) fn found(self) -> Result<Option<(PathBuf, bool)>, StorageError> {
         match self {
             Reply::Found(dir, exact) => Ok(Some((dir, exact))),
             Reply::NotFound => Ok(None),
-            Reply::Stored => Err("the runner answered a get with stored".into()),
+            Reply::Stored => Err(StorageError::failed(
+                "the runner answered a get with stored",
+            )),
         }
     }
 
     /// The answer to a put request.
-    pub(crate) fn stored(self) -> Result<(), String> {
+    pub(crate) fn stored(self) -> Result<(), StorageError> {
         match self {
             Reply::Stored => Ok(()),
-            other => Err(format!("the runner answered a put with {other:?}")),
+            other => Err(StorageError::failed(format!(
+                "the runner answered a put with {other:?}"
+            ))),
         }
     }
 }
@@ -136,7 +141,7 @@ impl<W: Write + Send> Pipe<W> {
             Some(waiting) => {
                 waiting.insert(id, tx);
             }
-            None => return Err("the runner closed the pipe".into()),
+            None => return Err(StorageError::failed("the runner closed the pipe")),
         }
         let req = pipe::StorageRequest {
             id,
@@ -144,9 +149,9 @@ impl<W: Write + Send> Pipe<W> {
             ..Default::default()
         };
         self.send(req.into())
-            .map_err(|e| format!("writing to the runner: {e}"))?;
+            .map_err(|e| StorageError::failed(format!("writing to the runner: {e}")))?;
         rx.recv()
-            .unwrap_or_else(|_| Err("the runner closed the pipe".into()))
+            .unwrap_or_else(|_| Err(StorageError::failed("the runner closed the pipe")))
     }
 
     /// Reads the supervisor's messages until the pipe closes, routing replies
@@ -162,8 +167,8 @@ impl<W: Write + Send> Pipe<W> {
                 }
                 Some(storage_reply::Result::NotFound(_)) => Ok(Reply::NotFound),
                 Some(storage_reply::Result::Stored(_)) => Ok(Reply::Stored),
-                Some(storage_reply::Result::Error(e)) => Err(e),
-                None => Err("empty reply from the runner".into()),
+                Some(storage_reply::Result::Error(e)) => Err(from_wire(&e)),
+                None => Err(StorageError::failed("empty reply from the runner")),
             };
             let tx = self
                 .waiting
@@ -180,6 +185,29 @@ impl<W: Write + Send> Pipe<W> {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .take();
+    }
+}
+
+/// A storage error as it crosses the pipe.
+pub(crate) fn to_wire(e: StorageError) -> pipe::StorageError {
+    use pipe::storage_error::Kind;
+    let kind = match e.kind {
+        StorageErrorKind::Unavailable => Kind::KIND_UNAVAILABLE,
+        _ => Kind::KIND_FAILED,
+    };
+    pipe::StorageError {
+        kind: kind.into(),
+        message: e.message,
+        ..Default::default()
+    }
+}
+
+/// A storage error from the pipe. An unknown kind is a failure.
+fn from_wire(e: &pipe::StorageError) -> StorageError {
+    use pipe::storage_error::Kind;
+    match e.kind {
+        buffa::EnumValue::Known(Kind::KIND_UNAVAILABLE) => StorageError::unavailable(&e.message),
+        _ => StorageError::failed(&e.message),
     }
 }
 
@@ -223,6 +251,6 @@ mod tests {
             }
             .into(),
         );
-        assert_eq!(r, Err("the runner closed the pipe".into()));
+        assert_eq!(r, Err(StorageError::failed("the runner closed the pipe")));
     }
 }

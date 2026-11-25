@@ -170,6 +170,7 @@ fn reported_ending(
         EnumValue::Known(O::JOB_OUTCOME_OUTPUT_CONFLICT) => ReasonCode::OutputConflict,
         EnumValue::Known(O::JOB_OUTCOME_EXPRESSION) => ReasonCode::Expression,
         EnumValue::Known(O::JOB_OUTCOME_SETUP) => ReasonCode::Setup,
+        EnumValue::Known(O::JOB_OUTCOME_STORAGE) => ReasonCode::Storage,
         EnumValue::Known(O::JOB_OUTCOME_CHECKOUT) => ReasonCode::Checkout,
         EnumValue::Known(O::JOB_OUTCOME_RUNNER_ERROR) => ReasonCode::RunnerError,
         EnumValue::Known(O::JOB_OUTCOME_TIMEOUT) => ReasonCode::Timeout,

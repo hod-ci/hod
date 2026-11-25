@@ -410,8 +410,8 @@ message CompleteJobRequest {
 
 // JobOutcome is how a job on a runner ended: success, or why not
 // (docs/design/runner-protocol.md, section 6). The server derives the
-// job's result from it: SETUP, CHECKOUT and RUNNER_ERROR end the job as an
-// error (Kiln's or the infrastructure's fault), TIMEOUT as timed out, and
+// job's result from it: SETUP, CHECKOUT, RUNNER_ERROR and STORAGE end the
+// job as an error (Kiln's or the infrastructure's fault), TIMEOUT as timed out, and
 // the others but SUCCESS and CANCELLED as a failure.
 enum JobOutcome {
   // Not set: refused.
@@ -427,7 +427,7 @@ enum JobOutcome {
   // An expression (`if:`, `image`, `env`) couldn't be evaluated.
   JOB_OUTCOME_EXPRESSION = 5;
   // Preparing the job failed: the image pull, the container, the
-  // workspace, storing outputs.
+  // workspace.
   JOB_OUTCOME_SETUP = 6;
   // The runner couldn't check out the source.
   JOB_OUTCOME_CHECKOUT = 7;
@@ -437,6 +437,8 @@ enum JobOutcome {
   JOB_OUTCOME_TIMEOUT = 9;
   // It was cancelled.
   JOB_OUTCOME_CANCELLED = 10;
+  // Fetching the outputs of a job it needs, or storing its own, failed.
+  JOB_OUTCOME_STORAGE = 11;
 }
 
 // CompleteJobResponse acknowledges a completed job.

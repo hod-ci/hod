@@ -19,6 +19,7 @@ use buffa::{EnumValue, Message, MessageField};
 use connectrpc::ErrorCode;
 use connectrpc::client::CallOptions;
 use kiln_api::ReasonCode;
+use kiln_engine::{StorageError, StorageErrorKind};
 use kiln_pipeline::ir;
 use kiln_proto::kiln::internal::v1 as pipe;
 use pipe::__buffa::oneof::{job_message, storage_reply, storage_request, supervisor_message};
@@ -27,7 +28,7 @@ use tokio::process::{ChildStdin, ChildStdout, Command};
 use tokio::sync::{mpsc, watch};
 
 use super::job::outcome;
-use super::pipe::{check_len, encode_frame};
+use super::pipe::{check_len, encode_frame, to_wire as pipe_to_wire};
 use super::supervisor::{Client, Shared};
 use super::{archive, source};
 
@@ -113,7 +114,7 @@ struct Task {
 /// What a storage request asked for, answered: a directory (and, for a
 /// dependency cache, whether it is the key asked for), or nothing; a put
 /// answers nothing.
-type Reply = Result<Option<(PathBuf, bool)>, String>;
+type Reply = Result<Option<(PathBuf, bool)>, StorageError>;
 
 /// The assigned job's name.
 pub(crate) fn job_name(a: &ir::JobAssignment) -> &str {
@@ -514,7 +515,7 @@ impl StorageCtx {
                 let _ = tokio::fs::remove_dir_all(staged).await;
                 done.map(|()| None)
             }
-            None => Err("empty storage request".into()),
+            None => Err(StorageError::failed("empty storage request")),
         };
         let result = match result {
             Ok(_) if put => pipe::Stored::default().into(),
@@ -525,7 +526,7 @@ impl StorageCtx {
             }
             .into(),
             Ok(None) => pipe::NotFound::default().into(),
-            Err(e) => storage_reply::Result::Error(e),
+            Err(e) => storage_reply::Result::Error(Box::new(pipe_to_wire(e))),
         };
         let reply = pipe::SupervisorMessage {
             message: Some(supervisor_message::Message::Reply(Box::new(
@@ -555,9 +556,9 @@ impl StorageCtx {
         let dir = self.dir.join("inputs").join(kiln_pipeline::path_name(job));
         for (i, blob) in outputs.archives.iter().enumerate() {
             let file = self.dir.join(format!("input-{id}-{i}.tar.gz"));
-            let got = self.fetch(blob, &file, &dir).await;
+            let got = retrying(&STORAGE_RETRIES, || self.fetch(blob, &file, &dir)).await;
             let _ = tokio::fs::remove_file(&file).await;
-            got.map_err(|e| format!("the outputs of {job}: {e}"))?;
+            got.map_err(|e| e.context(format_args!("the outputs of {job}")))?;
         }
         Ok(Some((dir, true)))
     }
@@ -568,29 +569,32 @@ impl StorageCtx {
         if self.a.cache.is_unset() {
             return Ok(None);
         }
-        let hit = self
-            .client
-            .lookup_cache(ir::LookupCacheRequest {
-                job_id: self.a.job_id.clone(),
-                key: key.into(),
-                kind: kind(family).into(),
-                family: family.into(),
-                ..Default::default()
-            })
-            .await
-            .map_err(|e| format!("looking the cache up: {e}"))?
-            .into_owned();
+        let req = ir::LookupCacheRequest {
+            job_id: self.a.job_id.clone(),
+            key: key.into(),
+            kind: kind(family).into(),
+            family: family.into(),
+            ..Default::default()
+        };
+        let hit = retrying(&STORAGE_RETRIES, || async {
+            self.client
+                .lookup_cache(req.clone())
+                .await
+                .map(|r| r.into_owned())
+                .map_err(|e| rpc_error("looking the cache up", &e))
+        })
+        .await?;
         let Some(hit) = hit.hit.as_option() else {
             return Ok(None);
         };
         let Some(entry) = hit.blob.as_option() else {
-            return Err("a cache hit without a blob".into());
+            return Err(StorageError::failed("a cache hit without a blob"));
         };
         let file = self.dir.join(format!("cache-{id}.tar.gz"));
         let dir = self.dir.join("cache").join(id.to_string());
-        let got = self.fetch(entry, &file, &dir).await;
+        let got = retrying(&STORAGE_RETRIES, || self.fetch(entry, &file, &dir)).await;
         let _ = tokio::fs::remove_file(&file).await;
-        got.map_err(|e| format!("the cache entry from {}: {e}", hit.scope))?;
+        got.map_err(|e| e.context(format_args!("the cache entry from {}", hit.scope)))?;
         Ok(Some((dir, hit.exact || family.is_empty())))
     }
 
@@ -602,41 +606,45 @@ impl StorageCtx {
         family: &str,
         staged: &Path,
         id: u64,
-    ) -> Result<(), String> {
+    ) -> Result<(), StorageError> {
         if self.a.cache.is_unset() {
             return Ok(());
         }
         let blob = self
             .pack_and_upload(staged, ir::BlobKind::BLOB_KIND_CACHE, id)
             .await?;
-        self.client
-            .commit_cache(ir::CommitCacheRequest {
-                job_id: self.a.job_id.clone(),
-                key: key.into(),
-                blob: MessageField::some(blob),
-                kind: kind(family).into(),
-                family: family.into(),
-                ..Default::default()
-            })
-            .await
-            .map_err(|e| format!("storing the cache entry: {e}"))?;
-        Ok(())
+        let req = ir::CommitCacheRequest {
+            job_id: self.a.job_id.clone(),
+            key: key.into(),
+            blob: MessageField::some(blob),
+            kind: kind(family).into(),
+            family: family.into(),
+            ..Default::default()
+        };
+        retrying(&STORAGE_RETRIES, || async {
+            self.client
+                .commit_cache(req.clone())
+                .await
+                .map(|_| ())
+                .map_err(|e| rpc_error("storing the cache entry", &e))
+        })
+        .await
     }
 
     /// Downloads `blob` to `file`, checks it, and unpacks it into `dir`.
-    async fn fetch(&self, blob: &ir::Blob, file: &Path, dir: &Path) -> Result<(), String> {
+    async fn fetch(&self, blob: &ir::Blob, file: &Path, dir: &Path) -> Result<(), StorageError> {
         let sha256 = download(&self.shared.http, &blob.url, file).await?;
         if !blob.sha256.is_empty() && sha256 != blob.sha256 {
-            return Err(format!(
+            return Err(StorageError::failed(format!(
                 "the download's SHA-256 is {sha256}, not {}",
                 blob.sha256
-            ));
+            )));
         }
         let (f, d) = (file.to_path_buf(), dir.to_path_buf());
         tokio::task::spawn_blocking(move || archive::unpack(&f, &d))
             .await
-            .map_err(|e| e.to_string())?
-            .map_err(|e| format!("unpacking: {e}"))
+            .map_err(|e| StorageError::failed(e.to_string()))?
+            .map_err(|e| StorageError::failed(format!("unpacking: {e}")))
     }
 
     /// Packs `staged` and uploads it as a blob of `kind`.
@@ -645,30 +653,32 @@ impl StorageCtx {
         staged: &Path,
         kind: ir::BlobKind,
         id: u64,
-    ) -> Result<ir::Blob, String> {
+    ) -> Result<ir::Blob, StorageError> {
         let file = self.dir.join(format!("upload-{id}.tar.gz"));
         let (s, f) = (staged.to_path_buf(), file.clone());
         let packed = tokio::task::spawn_blocking(move || archive::pack(&s, &f))
             .await
-            .map_err(|e| e.to_string())?
-            .map_err(|e| format!("packing: {e}"))?;
+            .map_err(|e| StorageError::failed(e.to_string()))?
+            .map_err(|e| StorageError::failed(format!("packing: {e}")))?;
         let size = i64::try_from(packed.size).unwrap_or(i64::MAX);
-        let up = async {
+        let req = ir::PrepareUploadRequest {
+            job_id: self.a.job_id.clone(),
+            kind: kind.into(),
+            size,
+            sha256: packed.sha256.clone(),
+            ..Default::default()
+        };
+        // A new upload URL for each try: the last one may have expired.
+        let up = retrying(&STORAGE_RETRIES, || async {
             let up = self
                 .client
-                .prepare_upload(ir::PrepareUploadRequest {
-                    job_id: self.a.job_id.clone(),
-                    kind: kind.into(),
-                    size,
-                    sha256: packed.sha256.clone(),
-                    ..Default::default()
-                })
+                .prepare_upload(req.clone())
                 .await
-                .map_err(|e| format!("preparing the upload: {e}"))?
+                .map_err(|e| rpc_error("preparing the upload", &e))?
                 .into_owned();
             upload(&self.shared.http, &up.url, &file, packed.size).await?;
-            Ok::<_, String>(up.key)
-        }
+            Ok(up.key)
+        })
         .await;
         let _ = tokio::fs::remove_file(&file).await;
         Ok(ir::Blob {
@@ -710,36 +720,38 @@ fn kind(family: &str) -> ir::CacheKind {
 }
 
 /// Downloads `url` to `to`; returns its SHA-256, in hex.
-async fn download(http: &reqwest::Client, url: &str, to: &Path) -> Result<String, String> {
+async fn download(http: &reqwest::Client, url: &str, to: &Path) -> Result<String, StorageError> {
     use sha2::Digest;
+    let file_error = |e: std::io::Error| StorageError::failed(format!("{}: {e}", to.display()));
     let mut resp = http
         .get(url)
         .send()
         .await
         .and_then(reqwest::Response::error_for_status)
-        .map_err(|e| format!("downloading: {e}"))?;
-    let mut file = tokio::fs::File::create(to)
-        .await
-        .map_err(|e| format!("{}: {e}", to.display()))?;
+        .map_err(|e| http_error("downloading", &e))?;
+    let mut file = tokio::fs::File::create(to).await.map_err(file_error)?;
     let mut hash = sha2::Sha256::new();
     while let Some(chunk) = resp
         .chunk()
         .await
-        .map_err(|e| format!("downloading: {e}"))?
+        .map_err(|e| http_error("downloading", &e))?
     {
         hash.update(&chunk);
-        file.write_all(&chunk)
-            .await
-            .map_err(|e| format!("{}: {e}", to.display()))?;
+        file.write_all(&chunk).await.map_err(file_error)?;
     }
-    file.flush().await.map_err(|e| e.to_string())?;
+    file.flush().await.map_err(file_error)?;
     Ok(hex::encode(hash.finalize()))
 }
 
-async fn upload(http: &reqwest::Client, url: &str, from: &Path, size: u64) -> Result<(), String> {
+async fn upload(
+    http: &reqwest::Client,
+    url: &str,
+    from: &Path,
+    size: u64,
+) -> Result<(), StorageError> {
     let file = tokio::fs::File::open(from)
         .await
-        .map_err(|e| format!("{}: {e}", from.display()))?;
+        .map_err(|e| StorageError::failed(format!("{}: {e}", from.display())))?;
     let body = reqwest::Body::wrap_stream(tokio_util::io::ReaderStream::new(file));
     http.put(url)
         .header(reqwest::header::CONTENT_LENGTH, size)
@@ -747,8 +759,63 @@ async fn upload(http: &reqwest::Client, url: &str, from: &Path, size: u64) -> Re
         .send()
         .await
         .and_then(reqwest::Response::error_for_status)
-        .map_err(|e| format!("uploading: {e}"))?;
+        .map_err(|e| http_error("uploading", &e))?;
     Ok(())
+}
+
+/// How long to wait before each retry of a storage request that may pass
+/// (a busy or unreachable server or blob store), as GitHub's and
+/// Buildkite's artifact uploads do.
+const STORAGE_RETRIES: [Duration; 2] = [Duration::from_secs(1), Duration::from_secs(4)];
+
+/// Runs `op`, again after each of `waits` while it fails in a way that may
+/// pass.
+async fn retrying<T, F, Fut>(waits: &[Duration], mut op: F) -> Result<T, StorageError>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<T, StorageError>>,
+{
+    let mut waits = waits.iter();
+    loop {
+        match op().await {
+            Err(e) if e.kind == StorageErrorKind::Unavailable => match waits.next() {
+                Some(wait) => {
+                    eprintln!("kiln runner: {e}; will retry in {}s", wait.as_secs());
+                    tokio::time::sleep(*wait).await;
+                }
+                None => return Err(e),
+            },
+            done => return done,
+        }
+    }
+}
+
+/// An HTTP failure, which may pass if there was no answer, or a 5xx or
+/// 429 one.
+fn http_error(what: &str, e: &reqwest::Error) -> StorageError {
+    let may_pass = match e.status() {
+        Some(s) => s.is_server_error() || s == reqwest::StatusCode::TOO_MANY_REQUESTS,
+        None => !(e.is_builder() || e.is_redirect() || e.is_decode()),
+    };
+    let message = format!("{what}: {e}");
+    if may_pass {
+        StorageError::unavailable(message)
+    } else {
+        StorageError::failed(message)
+    }
+}
+
+/// A failed call to the server, which may pass if the server was busy or
+/// unreachable.
+fn rpc_error(what: &str, e: &connectrpc::ConnectError) -> StorageError {
+    let message = format!("{what}: {e}");
+    match e.code {
+        ErrorCode::Unavailable
+        | ErrorCode::DeadlineExceeded
+        | ErrorCode::ResourceExhausted
+        | ErrorCode::Aborted => StorageError::unavailable(message),
+        _ => StorageError::failed(message),
+    }
 }
 
 async fn write_frame(w: &mut ChildStdin, m: &impl Message) -> std::io::Result<()> {
@@ -799,6 +866,46 @@ fn now_ms() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn storage_retries_only_what_may_pass() {
+        use wiremock::matchers::path;
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let server = MockServer::start().await;
+        let mock =
+            |p: &str, status: u16| Mock::given(path(p)).respond_with(ResponseTemplate::new(status));
+        mock("/busy", 503).expect(3).mount(&server).await;
+        mock("/gone", 404).expect(1).mount(&server).await;
+        mock("/flaky", 503).up_to_n_times(2).mount(&server).await;
+        Mock::given(path("/flaky"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("hi"))
+            .mount(&server)
+            .await;
+        let http = reqwest::Client::new();
+        let file = std::env::temp_dir().join(format!("kiln-retry-{}", std::process::id()));
+        let get = |url: String| {
+            let (http, file) = (&http, &file);
+            retrying(&[Duration::ZERO; 2], move || {
+                let url = url.clone();
+                async move { download(http, &url, file).await }
+            })
+        };
+
+        let busy = get(format!("{}/busy", server.uri())).await.unwrap_err();
+        assert_eq!(busy.kind, StorageErrorKind::Unavailable, "{busy}");
+        let gone = get(format!("{}/gone", server.uri())).await.unwrap_err();
+        assert_eq!(gone.kind, StorageErrorKind::Failed, "{gone}");
+        let flaky = get(format!("{}/flaky", server.uri())).await.unwrap();
+        assert_eq!(
+            flaky,
+            hex::encode(<sha2::Sha256 as sha2::Digest>::digest(b"hi"))
+        );
+        // Nothing listens on port 1.
+        let refused = get("http://127.0.0.1:1/x".into()).await.unwrap_err();
+        assert_eq!(refused.kind, StorageErrorKind::Unavailable, "{refused}");
+        let _ = std::fs::remove_file(&file);
+        server.verify().await;
+    }
 
     /// Whether process `pid` is still running: it exists and, where /proc
     /// tells, isn't a zombie waiting to be reaped.

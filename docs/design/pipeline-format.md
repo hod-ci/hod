@@ -466,7 +466,7 @@ jobs:
 - **`timeout:`** is a duration (`90s`, `30m`, `1h30m`, `2d`) on a job or a step. When it runs out, the running step gets SIGTERM, then SIGKILL after 10 s (the server's cancel grace), with everything it started: a host step runs in a process group of its own, and a container step's group is killed inside the container. A step that runs out of time ends `timed_out` and fails its job; a job that does ends `timed_out`. Both have reason code `timeout`, and read as `failure` in CEL.
 - **Default and cap.** A job without `timeout:` gets 6 h (GitHub's default), the server's `KILN_JOB_TIMEOUT`; `KILN_MAX_JOB_TIMEOUT` caps every job (no cap by default). Runners enforce the limit; the server's lease watcher stops a job a runner lets run past it by the grace and two lease renewals.
 - **`retry:`** runs a job that didn't succeed again, as a new attempt on any runner (Buildkite's `retry.automatic`). It is a list of rules `{when, exit_codes, max}`:
-  - `when` is one or more of `failure` (the pipeline's: a step failed), `timeout` and `error` (setup, checkout, the runner); a rule without `when` or `exit_codes` matches all three;
+  - `when` is one or more of `failure` (the pipeline's: a step failed), `timeout` and `error` (setup, storage, checkout, the runner); a rule without `when` or `exit_codes` matches all three;
   - `exit_codes` matches failures of a step with one of those codes (so `when` must include `failure`, if given);
   - `max` is how many more attempts the rule allows: 2 by default, at most 10, counted per run attempt;
   - the first rule that matches and has attempts left runs the job again; `retry: 3` is short for `[{max: 3}]`.

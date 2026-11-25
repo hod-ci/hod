@@ -190,6 +190,7 @@ INSERT INTO reason_codes (code, result) VALUES
     ('output_conflict', 'failure'),
     ('expression', 'failure'),
     ('setup', 'error'),
+    ('storage', 'error'),
     ('checkout', 'error'),
     ('runner_error', 'error'),
     ('runner_lost', 'error'),

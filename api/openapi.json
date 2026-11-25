@@ -2125,6 +2125,7 @@
           "output_conflict",
           "expression",
           "setup",
+          "storage",
           "checkout",
           "runner_error",
           "runner_lost",

@@ -14,7 +14,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ir::__buffa::oneof::log_chunk;
 use kiln_engine::{
-    JobRequest, Options, ReasonCode, Reporter, RunEvent, Source, StepOutcome, Storage,
+    JobRequest, Options, ReasonCode, Reporter, RunEvent, Source, StepOutcome, Storage, StorageError,
 };
 use kiln_executor::Docker;
 use kiln_pipeline::{Pipeline, ir};
@@ -38,6 +38,7 @@ pub(crate) fn outcome(code: Option<ReasonCode>) -> ir::JobOutcome {
         Some(ReasonCode::OutputConflict) => O::JOB_OUTCOME_OUTPUT_CONFLICT,
         Some(ReasonCode::Expression) => O::JOB_OUTCOME_EXPRESSION,
         Some(ReasonCode::Setup) => O::JOB_OUTCOME_SETUP,
+        Some(ReasonCode::Storage) => O::JOB_OUTCOME_STORAGE,
         Some(ReasonCode::Checkout) => O::JOB_OUTCOME_CHECKOUT,
         Some(ReasonCode::Timeout) => O::JOB_OUTCOME_TIMEOUT,
         Some(ReasonCode::Cancelled | ReasonCode::Superseded) => O::JOB_OUTCOME_CANCELLED,
@@ -216,7 +217,7 @@ fn push_config(proxy: &str, clone_url: &str, token: &str) -> Vec<(String, String
 struct PipeStorage(Arc<Out>);
 
 impl Storage for PipeStorage {
-    fn outputs(&self, job: &str) -> std::result::Result<Option<PathBuf>, String> {
+    fn outputs(&self, job: &str) -> std::result::Result<Option<PathBuf>, StorageError> {
         self.0
             .request(storage_request::Request::from(pipe::GetOutputs {
                 job: job.into(),
@@ -226,7 +227,7 @@ impl Storage for PipeStorage {
             .map(|r| r.map(|(dir, _)| dir))
     }
 
-    fn put_outputs(&self, job: &str, staged: &Path) -> std::result::Result<(), String> {
+    fn put_outputs(&self, job: &str, staged: &Path) -> std::result::Result<(), StorageError> {
         self.0
             .request(storage_request::Request::from(pipe::PutOutputs {
                 job: job.into(),
@@ -236,7 +237,7 @@ impl Storage for PipeStorage {
             .and_then(Reply::stored)
     }
 
-    fn cache_get(&self, key: &str) -> std::result::Result<Option<PathBuf>, String> {
+    fn cache_get(&self, key: &str) -> std::result::Result<Option<PathBuf>, StorageError> {
         self.0
             .request(storage_request::Request::from(pipe::CacheGet {
                 key: key.into(),
@@ -250,7 +251,7 @@ impl Storage for PipeStorage {
         &self,
         family: &str,
         key: &str,
-    ) -> std::result::Result<Option<(PathBuf, bool)>, String> {
+    ) -> std::result::Result<Option<(PathBuf, bool)>, StorageError> {
         self.0
             .request(storage_request::Request::from(pipe::DepsGet {
                 family: family.into(),
@@ -260,7 +261,12 @@ impl Storage for PipeStorage {
             .and_then(Reply::found)
     }
 
-    fn deps_put(&self, family: &str, key: &str, staged: &Path) -> std::result::Result<(), String> {
+    fn deps_put(
+        &self,
+        family: &str,
+        key: &str,
+        staged: &Path,
+    ) -> std::result::Result<(), StorageError> {
         self.0
             .request(storage_request::Request::from(pipe::DepsPut {
                 family: family.into(),
@@ -271,7 +277,7 @@ impl Storage for PipeStorage {
             .and_then(Reply::stored)
     }
 
-    fn cache_put(&self, key: &str, staged: &Path) -> std::result::Result<(), String> {
+    fn cache_put(&self, key: &str, staged: &Path) -> std::result::Result<(), StorageError> {
         self.0
             .request(storage_request::Request::from(pipe::CachePut {
                 key: key.into(),

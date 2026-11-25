@@ -706,8 +706,11 @@ status_enum! {
         /// An expression (`if:`, `image`, `env`) couldn't be evaluated.
         Expression = "expression",
         /// Preparing the job failed: the image pull, the container, the
-        /// workspace, storing outputs.
+        /// workspace.
         Setup = "setup",
+        /// Fetching the outputs of a job it needs, or storing its own,
+        /// failed.
+        Storage = "storage",
         /// The runner couldn't check out the source.
         Checkout = "checkout",
         /// The job's process on the runner died without a result, or the job
@@ -737,7 +740,7 @@ impl ReasonCode {
         use ReasonCode::*;
         match self {
             Script | MissingOutput | OutputConflict | Expression => JobResult::Failure,
-            Setup | Checkout | RunnerError | RunnerLost | NoRunner => JobResult::Error,
+            Setup | Storage | Checkout | RunnerError | RunnerLost | NoRunner => JobResult::Error,
             Condition | Dependency => JobResult::Skipped,
             Cancelled | Superseded => JobResult::Cancelled,
             Timeout => JobResult::TimedOut,

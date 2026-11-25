@@ -202,8 +202,8 @@ impl ::buffa::Enumeration for StepOutcome {
 }
 /// JobOutcome is how a job on a runner ended: success, or why not
 /// (docs/design/runner-protocol.md, section 6). The server derives the
-/// job's result from it: SETUP, CHECKOUT and RUNNER_ERROR end the job as an
-/// error (Kiln's or the infrastructure's fault), TIMEOUT as timed out, and
+/// job's result from it: SETUP, CHECKOUT, RUNNER_ERROR and STORAGE end the
+/// job as an error (Kiln's or the infrastructure's fault), TIMEOUT as timed out, and
 /// the others but SUCCESS and CANCELLED as a failure.
 #[allow(non_camel_case_types)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -222,7 +222,7 @@ pub enum JobOutcome {
     /// An expression (`if:`, `image`, `env`) couldn't be evaluated.
     JOB_OUTCOME_EXPRESSION = 5i32,
     /// Preparing the job failed: the image pull, the container, the
-    /// workspace, storing outputs.
+    /// workspace.
     JOB_OUTCOME_SETUP = 6i32,
     /// The runner couldn't check out the source.
     JOB_OUTCOME_CHECKOUT = 7i32,
@@ -232,6 +232,8 @@ pub enum JobOutcome {
     JOB_OUTCOME_TIMEOUT = 9i32,
     /// It was cancelled.
     JOB_OUTCOME_CANCELLED = 10i32,
+    /// Fetching the outputs of a job it needs, or storing its own, failed.
+    JOB_OUTCOME_STORAGE = 11i32,
 }
 impl JobOutcome {
     ///Idiomatic alias for [`Self::JOB_OUTCOME_UNSPECIFIED`]; `Debug` prints the variant name.
@@ -267,6 +269,9 @@ impl JobOutcome {
     ///Idiomatic alias for [`Self::JOB_OUTCOME_CANCELLED`]; `Debug` prints the variant name.
     #[allow(non_upper_case_globals)]
     pub const Cancelled: Self = Self::JOB_OUTCOME_CANCELLED;
+    ///Idiomatic alias for [`Self::JOB_OUTCOME_STORAGE`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const Storage: Self = Self::JOB_OUTCOME_STORAGE;
 }
 impl ::core::default::Default for JobOutcome {
     fn default() -> Self {
@@ -373,6 +378,7 @@ impl ::buffa::Enumeration for JobOutcome {
             8i32 => ::core::option::Option::Some(Self::JOB_OUTCOME_RUNNER_ERROR),
             9i32 => ::core::option::Option::Some(Self::JOB_OUTCOME_TIMEOUT),
             10i32 => ::core::option::Option::Some(Self::JOB_OUTCOME_CANCELLED),
+            11i32 => ::core::option::Option::Some(Self::JOB_OUTCOME_STORAGE),
             _ => ::core::option::Option::None,
         }
     }
@@ -392,6 +398,7 @@ impl ::buffa::Enumeration for JobOutcome {
             Self::JOB_OUTCOME_RUNNER_ERROR => "JOB_OUTCOME_RUNNER_ERROR",
             Self::JOB_OUTCOME_TIMEOUT => "JOB_OUTCOME_TIMEOUT",
             Self::JOB_OUTCOME_CANCELLED => "JOB_OUTCOME_CANCELLED",
+            Self::JOB_OUTCOME_STORAGE => "JOB_OUTCOME_STORAGE",
         }
     }
     fn from_proto_name(name: &str) -> ::core::option::Option<Self> {
@@ -427,6 +434,9 @@ impl ::buffa::Enumeration for JobOutcome {
             "JOB_OUTCOME_CANCELLED" => {
                 ::core::option::Option::Some(Self::JOB_OUTCOME_CANCELLED)
             }
+            "JOB_OUTCOME_STORAGE" => {
+                ::core::option::Option::Some(Self::JOB_OUTCOME_STORAGE)
+            }
             _ => ::core::option::Option::None,
         }
     }
@@ -443,6 +453,7 @@ impl ::buffa::Enumeration for JobOutcome {
             Self::JOB_OUTCOME_RUNNER_ERROR,
             Self::JOB_OUTCOME_TIMEOUT,
             Self::JOB_OUTCOME_CANCELLED,
+            Self::JOB_OUTCOME_STORAGE,
         ]
     }
 }

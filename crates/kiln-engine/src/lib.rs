@@ -35,7 +35,7 @@ pub use files::{Inputs, Source, copy_entry, walk};
 pub use kiln_api::JobResult;
 pub use kiln_api::ReasonCode;
 pub use kiln_pipeline::failure::Cause;
-pub use storage::{LocalStorage, Storage};
+pub use storage::{LocalStorage, Storage, StorageError, StorageErrorKind};
 
 /// How a step ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1460,10 +1460,13 @@ fn execute(work: &JobWork, ctx: &RunCtx, log: Log<'_>) -> Result<Executed, Strin
     let mut upstream = Sha256::new();
     let mut received = Vec::new();
     for need in &work.needs {
-        let outputs = ctx
-            .storage
-            .outputs(need)
-            .map_err(|e| format!("outputs of {need}: {e}"))?;
+        let outputs = match ctx.storage.outputs(need) {
+            Ok(outputs) => outputs,
+            Err(e) => {
+                let reason = format!("fetching the outputs of {need}: {e}");
+                return Ok((Some(ReasonCode::Storage), reason, Vec::new()));
+            }
+        };
         if let Some(dir) = outputs.filter(|d| d.is_dir()) {
             received.push((need.as_str(), dir));
         }
@@ -1674,8 +1677,13 @@ fn execute(work: &JobWork, ctx: &RunCtx, log: Log<'_>) -> Result<Executed, Strin
     }
     let stored = ctx.storage.put_outputs(job, &staged);
     let _ = fs::remove_dir_all(&staged);
-    stored.map_err(|e| format!("storing outputs: {e}"))?;
-    Ok((None, String::new(), reports))
+    match stored {
+        Ok(()) => Ok((None, String::new(), reports)),
+        Err(e) => {
+            let reason = format!("storing outputs: {e}");
+            Ok((Some(ReasonCode::Storage), reason, reports))
+        }
+    }
 }
 
 /// The first path two needed jobs both put in the workspace with different

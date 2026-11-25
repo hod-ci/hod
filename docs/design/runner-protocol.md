@@ -182,7 +182,7 @@ Scopes live inside an org and project ([ADR-0011](../adr/0011-multi-org.md)). Re
 
 - `CompleteJob` carries the outcome, the reason, the outputs manifest and the last event sequence number sent. The runner sends every event before completing; if the server has stored fewer, it logs a warning and completes the job anyway (its log may be missing the end, for example after a server restart).
 - The **outcome** (`JobOutcome`) is `SUCCESS`, or the reason code of why not, which decides whether the job ends as a `failure` (the pipeline's fault), an `error` (Kiln's or the infrastructure's), `timed_out` or `cancelled`:
-  - from the engine: `SCRIPT`, `MISSING_OUTPUT`, `OUTPUT_CONFLICT`, `EXPRESSION` (failures), `SETUP` (an error: image pull, container start, workspace, storing outputs), `TIMEOUT` and `CANCELLED`;
+  - from the engine: `SCRIPT`, `MISSING_OUTPUT`, `OUTPUT_CONFLICT`, `EXPRESSION` (failures), `SETUP` (an error: image pull, container start, workspace), `STORAGE` (an error: fetching a needed job's outputs or storing its own), `TIMEOUT` and `CANCELLED`;
   - from the supervisor: `CHECKOUT` and `RUNNER_ERROR` (the job process died without a result), both errors;
   - `UNSPECIFIED` is refused with `INVALID_ARGUMENT`.
 
@@ -192,7 +192,7 @@ Scopes live inside an org and project ([ADR-0011](../adr/0011-multi-org.md)). Re
 ## 10. The runner process
 
 - `kiln runner` is an async supervisor. It runs the `RegisterRunner`, `GetAccessToken` and `Sync` loop, makes every network call and holds the credentials: its key, its access token and its jobs' tokens.
-- Each job runs in a child process, `kiln runner job`, using the synchronous engine ([ADR-0010](../adr/0010-sync-engine-async-edges.md)). The child has no network access and no credentials. It talks to the supervisor over a pipe with length-prefixed protobuf (`proto/kiln/internal/v1/job_process.proto`): it sends events, and asks for outputs and cache entries to be fetched or stored. Each request is answered `found` (a directory), `not_found`, `stored` or with an error.
+- Each job runs in a child process, `kiln runner job`, using the synchronous engine ([ADR-0010](../adr/0010-sync-engine-async-edges.md)). The child has no network access and no credentials. It talks to the supervisor over a pipe with length-prefixed protobuf (`proto/kiln/internal/v1/job_process.proto`): it sends events, and asks for outputs and cache entries to be fetched or stored. Each request is answered `found` (a directory), `not_found`, `stored` or with an error, `unavailable` (the server or blob store was unreachable or busy) or `failed` (anything else). The supervisor retries what may pass, twice, after 1 s and 4 s (as GitHub's and Buildkite's artifact uploads do), so an `unavailable` answer is final; the job then ends with `storage`.
 - A job that crashes or hangs can't take down the loop that renews other jobs' leases.
 - Each job process runs in a process group of its own. The supervisor cancels a job by sending SIGTERM to the group, and SIGKILL after the grace period. When the job process exits, the supervisor kills whatever is left in the group, such as a server a step left in the background. A terminal's Ctrl-C reaches only the supervisor, which decides what happens to its jobs.
 - Apart from its identity, the runner keeps no state between jobs: workspaces are deleted when a job ends, and a killed runner's jobs come back through lease expiry.

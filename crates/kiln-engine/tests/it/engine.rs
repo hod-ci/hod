@@ -12,7 +12,7 @@ use std::path::Path;
 
 use kiln_engine::{
     JobRequest, JobResult, Options, ReasonCode, Reporter, RunEvent, RunReport, Source, StepOutcome,
-    Storage, copy_entry, run, run_job,
+    Storage, StorageError, copy_entry, run, run_job,
 };
 use kiln_pipeline::ir;
 
@@ -432,10 +432,12 @@ jobs:
 }
 
 /// Storage in a temp directory that records every call, standing in for the
-/// runner's storage over the pipe.
+/// runner's storage over the pipe. With `fail`, getting and putting
+/// outputs fail with it.
 struct Recorded {
     root: PathBuf,
     calls: Mutex<Vec<String>>,
+    fail: Option<StorageError>,
 }
 
 impl Recorded {
@@ -449,29 +451,35 @@ impl Recorded {
 }
 
 impl Storage for Recorded {
-    fn outputs(&self, job: &str) -> Result<Option<PathBuf>, String> {
+    fn outputs(&self, job: &str) -> Result<Option<PathBuf>, StorageError> {
         self.call(format!("outputs {job}"));
+        if let Some(e) = &self.fail {
+            return Err(e.clone());
+        }
         let dir = self.root.join("outputs").join(job);
         Ok(dir.is_dir().then_some(dir))
     }
 
-    fn put_outputs(&self, job: &str, staged: &Path) -> Result<(), String> {
+    fn put_outputs(&self, job: &str, staged: &Path) -> Result<(), StorageError> {
         self.call(format!("put_outputs {job}"));
-        copy_entry(staged, &self.root.join("outputs").join(job)).map_err(|e| e.to_string())
+        if let Some(e) = &self.fail {
+            return Err(e.clone());
+        }
+        Ok(copy_entry(staged, &self.root.join("outputs").join(job))?)
     }
 
-    fn cache_get(&self, key: &str) -> Result<Option<PathBuf>, String> {
+    fn cache_get(&self, key: &str) -> Result<Option<PathBuf>, StorageError> {
         self.call("cache_get".into());
         let dir = self.root.join("cache").join(key);
         Ok(dir.is_dir().then_some(dir))
     }
 
-    fn cache_put(&self, key: &str, staged: &Path) -> Result<(), String> {
+    fn cache_put(&self, key: &str, staged: &Path) -> Result<(), StorageError> {
         self.call("cache_put".into());
-        copy_entry(staged, &self.root.join("cache").join(key)).map_err(|e| e.to_string())
+        Ok(copy_entry(staged, &self.root.join("cache").join(key))?)
     }
 
-    fn deps_get(&self, family: &str, key: &str) -> Result<Option<(PathBuf, bool)>, String> {
+    fn deps_get(&self, family: &str, key: &str) -> Result<Option<(PathBuf, bool)>, StorageError> {
         self.call("deps_get".into());
         let dir = self.root.join("deps").join(family);
         let exact = std::fs::read_to_string(dir.join("key")).is_ok_and(|k| k == key);
@@ -481,12 +489,12 @@ impl Storage for Recorded {
             .then(|| (dir.join("entry"), exact)))
     }
 
-    fn deps_put(&self, family: &str, key: &str, staged: &Path) -> Result<(), String> {
+    fn deps_put(&self, family: &str, key: &str, staged: &Path) -> Result<(), StorageError> {
         self.call("deps_put".into());
         let dir = self.root.join("deps").join(family);
         let _ = std::fs::remove_dir_all(&dir);
-        copy_entry(staged, &dir.join("entry")).map_err(|e| e.to_string())?;
-        std::fs::write(dir.join("key"), key).map_err(|e| e.to_string())
+        copy_entry(staged, &dir.join("entry"))?;
+        Ok(std::fs::write(dir.join("key"), key)?)
     }
 }
 
@@ -530,6 +538,7 @@ jobs:
     let storage = Arc::new(Recorded {
         root: f.dir.join("storage"),
         calls: Mutex::new(Vec::new()),
+        fail: None,
     });
     let job = |name: &str, results: &HashMap<String, ir::JobResult>, n: usize| {
         let reporter = Arc::new(Collect::default());
@@ -610,6 +619,93 @@ jobs:
 }
 
 #[test]
+fn storage_failures_end_the_job_with_the_storage_code() {
+    let f = Fixture::new("run-job-storage");
+    let mut checker = kiln_cel::Checker::new(kiln_proto::DESCRIPTOR_SET).unwrap();
+    let p = kiln_pipeline::compile(
+        "p.yaml",
+        r#"
+version: 0
+on: [push]
+jobs:
+  make:
+    steps:
+      - run: mkdir -p out && echo made > out/a
+        outputs: [out/]
+  use:
+    needs: [make]
+    steps:
+      - run: echo use
+"#,
+        &mut checker,
+    )
+    .unwrap_or_else(|d| panic!("{d}"));
+    let mut opts = Options::new(Source::from_dir(&f.src()).unwrap(), f.dir.join("state"));
+    opts.docker = Arc::new(kiln_executor::Host::new());
+    let ev = ir::Event {
+        r#type: "push".into(),
+        r#ref: "refs/heads/main".into(),
+        ..Default::default()
+    };
+    let storage = Arc::new(Recorded {
+        root: f.dir.join("storage"),
+        calls: Mutex::new(Vec::new()),
+        fail: Some(StorageError::unavailable("the server is down")),
+    });
+    let needs: HashMap<String, ir::JobResult> = [(
+        "make".to_string(),
+        ir::JobResult {
+            result: "success".into(),
+            ..Default::default()
+        },
+    )]
+    .into();
+    let job = |name: &str, results: &HashMap<String, ir::JobResult>| {
+        let def = p.ir.jobs.iter().find(|j| j.name == name).unwrap();
+        run_job(
+            JobRequest {
+                pipeline: &p,
+                event: &ev,
+                job: name,
+                results,
+                needs: &p.concrete_needs(def),
+                attempt: 1,
+                run_attempt: 1,
+                run_id: "r1",
+                run_dir: &f.dir.join(name),
+                opts: &opts,
+            },
+            storage.clone(),
+            Arc::new(Collect::default()),
+        )
+        .unwrap()
+    };
+
+    let make = job("make", &HashMap::new());
+    assert_eq!(make.result, JobResult::Error, "{make:#?}");
+    assert_eq!(make.code, Some(ReasonCode::Storage));
+    assert_eq!(make.reason, "storing outputs: the server is down");
+    assert_eq!(
+        make.steps.len(),
+        1,
+        "the steps that ran are kept: {make:#?}"
+    );
+    assert_eq!(
+        storage.calls(),
+        ["put_outputs make"],
+        "the engine doesn't retry"
+    );
+
+    let used = job("use", &needs);
+    assert_eq!(used.code, Some(ReasonCode::Storage), "{used:#?}");
+    assert_eq!(
+        used.reason,
+        "fetching the outputs of make: the server is down"
+    );
+    assert!(used.steps.is_empty(), "no step runs without its inputs");
+}
+
+#[test]
 fn run_job_rejects_unknown_jobs_and_honours_cancel() {
     let f = Fixture::new("run-job-cancel");
     let mut checker = kiln_cel::Checker::new(kiln_proto::DESCRIPTOR_SET).unwrap();
@@ -625,6 +721,7 @@ fn run_job_rejects_unknown_jobs_and_honours_cancel() {
     let storage = Arc::new(Recorded {
         root: f.dir.join("storage"),
         calls: Mutex::new(Vec::new()),
+        fail: None,
     });
     let results = HashMap::new();
     let run_dir = f.dir.join("run");

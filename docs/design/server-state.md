@@ -84,7 +84,8 @@ A job's **status** says where it is; once it has ended, its **result** says how,
 | `missing_output` | failure | engine: a declared output doesn't exist |
 | `output_conflict` | failure | engine: two needed jobs output one path with different contents |
 | `expression` | failure | `decide_job` (`if:`), engine (`image`, `env`, a step's `if:` or `env`) |
-| `setup` | error | engine: image pull, container start, workspace, storing outputs |
+| `setup` | error | engine: image pull, container start, workspace |
+| `storage` | error | engine: fetching a needed job's outputs or storing its own failed (on a runner, after the supervisor's retries) |
 | `checkout` | error | runner: cloning the source failed |
 | `runner_error` | error | runner: the job process died without a result; server: assigned 10 times without starting |
 | `runner_lost` | error | lease watcher, lost reply: the runner stopped renewing a job it had started |

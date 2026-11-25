@@ -23,10 +23,11 @@ A job that runs and doesn't succeed ends with one of these reason codes:
 | `missing_output` | a step's declared output doesn't exist |
 | `output_conflict` | two jobs it needs output the same path with different contents (section 5) |
 | `timeout` | the job, or one of its steps, ran out of time (`timed_out`; [pipeline-format.md](pipeline-format.md), section 13) |
-| `setup` | preparing the job failed: the image pull, the container, the workspace, storing outputs |
+| `setup` | preparing the job failed: the image pull, the container, the workspace |
+| `storage` | fetching the outputs of a job it needs, or storing its own, failed |
 | `cancelled` | the run was cancelled while it ran |
 
-The code is for programs, the reason text for people. On the server, `setup` ends the job as an `error` rather than a `failure`: it is Kiln's or the infrastructure's fault, not the pipeline's (server-state.md, section 3). Runners add `checkout` and `runner_error`, the server `runner_lost` and `no_runner`.
+The code is for programs, the reason text for people. On the server, `setup` and `storage` end the job as an `error` rather than a `failure`: it is Kiln's or the infrastructure's fault, not the pipeline's (server-state.md, section 3). Runners add `checkout` and `runner_error`, the server `runner_lost` and `no_runner`.
 
 A job whose `if:` reads `jobs.*` decides for itself, so it can react to failures:
 

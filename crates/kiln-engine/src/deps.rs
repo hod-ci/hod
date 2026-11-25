@@ -205,7 +205,9 @@ impl DepCaches {
                     };
                 }
                 if any {
-                    storage.deps_put(&e.family, &e.key, &staged)?;
+                    storage
+                        .deps_put(&e.family, &e.key, &staged)
+                        .map_err(|e| e.to_string())?;
                 }
                 Ok(any)
             })();

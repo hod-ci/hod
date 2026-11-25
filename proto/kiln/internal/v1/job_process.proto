@@ -60,7 +60,27 @@ message StorageReply {
     // Stored.
     Stored stored = 4;
     // The request failed.
-    string error = 5;
+    StorageError error = 5;
+  }
+}
+
+// StorageError is why a storage request failed.
+message StorageError {
+  // Whether trying again later may work.
+  Kind kind = 1;
+  // What failed, for people.
+  string message = 2;
+
+  // Kind says whether a failure may pass.
+  enum Kind {
+    // Treated as KIND_FAILED.
+    KIND_UNSPECIFIED = 0;
+    // The server or the blob store couldn't be reached or was busy, after
+    // the supervisor's retries: trying later may work.
+    KIND_UNAVAILABLE = 1;
+    // Anything else, such as a full disk, a bad download or a refusal:
+    // trying again won't help.
+    KIND_FAILED = 2;
   }
 }
 
