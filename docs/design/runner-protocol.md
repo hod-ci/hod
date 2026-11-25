@@ -14,7 +14,7 @@ How `kiln runner` and `kiln-server` talk: registration, getting work, leases, ev
 | `GetAccessToken` | about once an hour | Assertion signed with the runner's key → access token |
 | `Sync` | in a loop | Report state, renew leases, receive actions (run, cancel, stop) |
 | `PushJobEvents` | while a job runs, about every 500 ms | Step events and log chunks, in order; the reply can cancel the job |
-| `CompleteJob` | when a job ends | Final result and the files manifest |
+| `CompleteJob` | when a job ends | Final result, the files manifest and the output values |
 | `LookupCache` / `CommitCache` | per cached step | Check and fill the step cache |
 | `PrepareUpload` | per output or cache entry | Get a URL to upload a blob to |
 
@@ -76,7 +76,7 @@ The runner runs one job with the same engine as `kiln run` ([ADR-0010](../adr/00
 - job ID, attempt number and lease. The attempt counts every assignment of the job, across the run's attempts, so each attempt has its own log;
 - the **run attempt** (`run_attempt`, from 1): rerunning a run's failed jobs starts its next attempt. The engine passes it to steps as `KILN_RUN_ATTEMPT`;
 - the **job** (`kiln.v1.Job`) from the run's pipeline IR snapshot, the pipeline's vars, and the event (`kiln.v1.Event`). Other jobs aren't sent: the engine evaluates vars from the vars and the event exactly as it does locally;
-- what `jobs.<name>` reads in CEL: the results of the jobs it needs, by job key, a matrix's instances already combined;
+- what `jobs.<name>` reads in CEL: the results of the jobs it needs, by job key, a matrix's instances already combined, with the outputs the job's expressions read (only those, so a job that needs a large matrix doesn't get 64 KiB from each instance);
 - where to get the source: the commit SHA, the repository's own URL and, for repositories on the configured forge, the server's **git proxy** URL to clone from, authenticated by the job token ([ADR-0014](../adr/0014-git-through-the-server.md)). The token goes in an `http.extraHeader` set through the environment, never in a URL or `.git/config`, and `origin` is the repository's own URL afterwards;
 - the jobs it needs, a matrix's instances one by one, in the order their files are laid into the workspace, with their files as download URLs;
 - the pool's default image and the **cancel grace period** (section 7);
@@ -143,7 +143,7 @@ Later: secrets (sent encrypted to the runner's key pair), and the job payload si
   - containers are removed;
   - the job is completed as `cancelled`.
 
-## 8. Outputs and the step cache
+## 8. Files, outputs and the step cache
 
 Blobs never go through the server's RPCs. They go to blob storage with short-lived URLs ([ADR-0009](../adr/0009-blob-storage.md)):
 - with a cloud backend, these are the backend's presigned URLs;
@@ -151,10 +151,12 @@ Blobs never go through the server's RPCs. They go to blob storage with short-liv
 
 The runner can't tell the difference.
 
-**Outputs.**
+**Files.**
 - When the job succeeds, the runner packs each step's declared files into a tar archive.
 - It asks `PrepareUpload` for a URL, uploads the archive, and lists the archives in `CompleteJob`.
 - Jobs that need this one receive download URLs in their assignment.
+
+**Outputs** (typed values, [pipeline-format.md](pipeline-format.md), section 15) are small, so they travel in the RPCs, not in blobs: a succeeded job's values go in `CompleteJob.outputs`, and the jobs that read them get them in `JobAssignment.job_results`. The server checks them again (names the job's steps declare, their types, 16 KiB each and 64 KiB per job) and refuses others with `INVALID_ARGUMENT`.
 
 **Caches**. Two kinds of entry go through the same RPCs, told apart by `kind`:
 - **Step cache:** for a step with `cache.inputs`, the runner computes the key as the engine does locally and calls `LookupCache`. On a hit, the reply's `CacheHit` has a download URL for the stored files, and the step is skipped; on a miss it is unset. On a miss, the runner runs the step, uploads its files (`PrepareUpload` with `BLOB_KIND_CACHE`) and calls `CommitCache`.
@@ -180,9 +182,9 @@ Scopes live inside an org and project ([ADR-0011](../adr/0011-multi-org.md)). Re
 
 ## 9. Completing a job
 
-- `CompleteJob` carries the outcome, the reason, the files manifest and the last event sequence number sent. The runner sends every event before completing; if the server has stored fewer, it logs a warning and completes the job anyway (its log may be missing the end, for example after a server restart).
+- `CompleteJob` carries the outcome, the reason, the files manifest, the output values (only on success) and the last event sequence number sent. The runner sends every event before completing; if the server has stored fewer, it logs a warning and completes the job anyway (its log may be missing the end, for example after a server restart).
 - The **outcome** (`JobOutcome`) is `SUCCESS`, or the reason code of why not, which decides whether the job ends as a `failure` (the pipeline's fault), an `error` (Kiln's or the infrastructure's), `timed_out` or `cancelled`:
-  - from the engine: `SCRIPT`, `MISSING_OUTPUT`, `OUTPUT_CONFLICT`, `EXPRESSION` (failures), `SETUP` (an error: image pull, container start, workspace), `STORAGE` (an error: fetching a needed job's files or storing its own), `TIMEOUT` and `CANCELLED`;
+  - from the engine: `SCRIPT`, `MISSING_OUTPUT`, `BAD_OUTPUT`, `OUTPUT_CONFLICT`, `EXPRESSION` (failures), `SETUP` (an error: image pull, container start, workspace), `STORAGE` (an error: fetching a needed job's files or storing its own), `TIMEOUT` and `CANCELLED`;
   - from the supervisor: `CHECKOUT` and `RUNNER_ERROR` (the job process died without a result), both errors;
   - `UNSPECIFIED` is refused with `INVALID_ARGUMENT`.
 

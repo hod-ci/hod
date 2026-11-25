@@ -29,7 +29,8 @@ What `kiln-server` keeps in Postgres ([ADR-0008](../adr/0008-postgres.md)), the 
 | `job_services` | `(org_id, job_id, attempt, name)` | `idx` (the order they appeared), `image`, `status` (`starting`, `ready`, `exited`), `exit_code`, `ready_at`, `exited_at`, `log_received` and `log_len` (the service's log, as for the attempt's): an attempt's services ([pipeline-format.md](pipeline-format.md), section 14) |
 | `service_log_chunks` | `(org_id, job_id, attempt, service, offset)` | `data`: a running attempt's service's log, like `log_chunks` |
 | `steps` | `(org_id, job_id, attempt, idx)` | `name`, `outcome` (`success`, `failure`, `skipped`, `cached`, `cancelled`, `timed_out`), `allowed`, `exit_code`, `reason`, `started_at`, `duration_ms`, `log_offset` (where the step starts in the job's log) |
-| `job_files` | `(org_id, job_id, blob_key)` | `size`, `sha256` |
+| `job_files` | `(org_id, job_id, blob_key)` | `size`, `sha256`: a succeeded job's file archives |
+| `job_output_values` | `(org_id, job_id, name)` | `value` (`jsonb`: `"1.2.0"`, `true`, `42`, `["a"]`): a succeeded job's outputs ([pipeline-format.md](pipeline-format.md), section 15), written in `CompleteJob`'s transaction and read when the scheduler decides the jobs that need it. Not a column of `jobs`, which is updated often, and not in blob storage, since deciding `if:` reads them |
 | `runners` | `(org_id, id)` | `pool`, `name`, `labels[]`, `capabilities[]`, `os`, `arch`, `version`, `slots`, `ephemeral`, `status`, `public_key` (Ed25519, [ADR-0013](../adr/0013-runner-identity-and-job-tokens.md)), `last_seen_at` |
 | `registration_tokens` | `(org_id, id)` | `pool`, `token_hash` (unique), `one_time`, `expires_at`, `used_at` |
 | `cache_entries` | `(org_id, project_id, scope, key)` | `kind` (`step` or `dependency`), `family` (a dependency cache's fallback, empty for steps), `blob_key` (unique), `size`, `sha256`, `job_id` (who wrote it), `created_at`, `last_used_at`: the step and dependency caches, by ref scope ([runner-protocol.md](runner-protocol.md) section 8). The first entry for a key wins (`ON CONFLICT DO NOTHING`) |
@@ -81,8 +82,9 @@ A job's **status** says where it is; once it has ended, its **result** says how,
 | Code | Result | Set by |
 |---|---|---|
 | `script` | failure | engine: a step failed |
-| `missing_output` | failure | engine: a declared output doesn't exist |
-| `output_conflict` | failure | engine: two needed jobs output one path with different contents |
+| `missing_output` | failure | engine: a declared file or output doesn't exist |
+| `bad_output` | failure | engine: an output isn't of its declared type, or is over 16 KiB (64 KiB per job) |
+| `output_conflict` | failure | engine: two needed jobs have one path with different contents; `decide_job`, engine: instances of a needed matrix wrote different values for an output the job reads |
 | `expression` | failure | `decide_job` (`if:`), engine (`image`, `env`, a step's `if:` or `env`) |
 | `setup` | error | engine: image pull, container start, workspace |
 | `storage` | error | engine: fetching a needed job's files or storing its own failed (on a runner, after the supervisor's retries) |
@@ -143,7 +145,7 @@ Every transition is one transaction, and two servers racing on the same row can'
 
   There is no background loop: advancing runs in the same transaction as whatever changed a job (planning, cancelling, a job's completion), so no change is missed.
 - **Cancel a run**: set `cancelled_at`, `cancel_code` and `cancel_reason` (once: the first cancel's reason stays), then advance. `canceling` jobs are left to their runners, which `Sync` and `PushJobEvents` tell to stop; when one completes `cancelled`, it ends with the cancel's code and reason, not the runner's. A job that loses its runner while `canceling` ends with them too.
-- **Rerun a run** (`scheduler::rerun`): lock the run, which must have ended (otherwise 409); add one to `attempt`, clear `cancelled_at` and the cancel's reason, and join the run's group again (`group_joined_at = now()`, not admitted); reset the chosen jobs to `pending` (clearing their result, reason, timestamps, group admission and `job_files`, with `run_attempt` set to the new attempt); advance. With `failed`, the chosen jobs are those whose result is `failure`, `error`, `cancelled` or `timed_out`, and every job that needs them, transitively; with `all`, every job; a job's name picks it, and a matrix's job key every instance. Jobs that succeeded keep their files, so the jobs that need them get them as before.
+- **Rerun a run** (`scheduler::rerun`): lock the run, which must have ended (otherwise 409); add one to `attempt`, clear `cancelled_at` and the cancel's reason, and join the run's group again (`group_joined_at = now()`, not admitted); reset the chosen jobs to `pending` (clearing their result, reason, timestamps, group admission, `job_files` and `job_output_values`, with `run_attempt` set to the new attempt); advance. With `failed`, the chosen jobs are those whose result is `failure`, `error`, `cancelled` or `timed_out`, and every job that needs them, transitively; with `all`, every job; a job's name picks it, and a matrix's job key every instance. Jobs that succeeded keep their files and outputs, so the jobs that need them get them as before.
 - **Admit group members** (`kiln-server/src/groups.rs`), for each group with waiting members, in its own transaction:
   - take the group's advisory lock (`pg_advisory_xact_lock(<"kgrp">, hashtext(<org>/<group>))`, blocking, so it sees every member that left before it got the lock);
   - read the group's members that haven't ended, in the order they joined;

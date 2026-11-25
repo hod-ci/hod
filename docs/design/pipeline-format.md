@@ -6,6 +6,7 @@ The design of Kiln's pipeline format. Each section says what we chose, why, and 
 |---|---|
 | `kiln-pipeline.yaml` / `github-ci.yml` | A typical Go service (test, lint, build, deploy) in Kiln and in GitHub Actions |
 | `kiln-pipeline-advanced.yaml` / `github-ci-advanced.yml` | Cross-platform CLI, npm and Maven publishing, multi-arch image |
+| `kiln-pipeline-outputs.yaml` | Typed outputs: a `plan` job decides, the jobs after it read the answer (section 15) |
 
 ---
 
@@ -24,6 +25,8 @@ The design of Kiln's pipeline format. Each section says what we chose, why, and 
 11. **Matrices expand at compile time** into one job per combination of values, named `test (linux, 1.22)`.
 12. **Concurrency groups** run a group's runs or jobs one at a time, across the org; a new push to a pull request supersedes its older runs by default.
 13. **Failure handling:** `timeout:` on jobs and steps (6 h for a job by default), `retry:` rules on jobs, and `allow_failure:` on jobs and steps.
+14. **Service containers** run beside a job and share its network namespace.
+15. **Outputs are typed values** a step writes to `$KILN_OUTPUTS/<name>` and the jobs that need it read as `jobs.<job>.outputs.<name>`; files between jobs are `files:`.
 
 ---
 
@@ -402,7 +405,7 @@ test:
 - **`needs: [test]` waits for every instance**, gets all their files (execution.md, section 5), and `jobs.test.result` reads the matrix as one: `failure` if any instance failed (or errored), else `cancelled` if any was cancelled, else `skipped` if all were skipped, else `success`. Instances skipped by their `if:` don't skip the jobs that need the matrix. Needing a single instance isn't supported.
 - **`fail_fast: true`** (default off: independent jobs keep going, section 1 of execution.md) cancels the matrix's other instances once one fails. **`max_parallel: N`** runs at most N of them at once. Both work in `kiln run` and on the server, and are compile errors without `matrix:`.
 - **Limits:** 256 instances per job (GitHub's and Tekton's), 512 jobs per pipeline after expansion.
-- **Not yet:** matrices built from a job's output (GitHub's `fromJSON(needs.x.outputs.y)`; it needs typed job outputs and pipelines that grow at run time, open question 4), and `${{ matrix.* }}` in `files:` paths.
+- **Not yet:** matrices built from a job's output (GitHub's `fromJSON(needs.x.outputs.y)`; outputs are typed now, section 15, but this needs pipelines that grow at run time, open question 4; KIL-36), and `${{ matrix.* }}` in `files:` paths.
 
 **Prior art:** GitHub's `strategy.matrix` (naming, `fail-fast`, `max-parallel`; its `include` merge rules are the part users get wrong most), GitLab's `parallel: matrix:` (the list of products, values as strings), Buildkite's `matrix` (adjustments add whole combinations), Tekton's `matrix` (the 256 limit).
 
@@ -507,6 +510,41 @@ test:
 
 **Prior art (services):** GitHub's `services` (the label as hostname in container jobs but `localhost` on the runner, which is its most-asked question; a wait only if the image has a health check), GitLab's `services` (aliases, a port wait, service logs behind `CI_DEBUG_SERVICES`), CircleCI's secondary images and Tekton's sidecars (one namespace, `localhost`), Bitbucket's per-service memory, Dagger's service bindings. Research: [docs/research/services.md](../research/services.md).
 
+## 15. Outputs
+
+A step's `outputs:` declares typed values it writes, one file each, to `$KILN_OUTPUTS/<name>`. The jobs that need its job read them as `jobs.<job>.outputs.<name>`. Files between jobs are `files:` (execution.md, section 5).
+
+```yaml
+jobs:
+  plan:
+    steps:
+      - run: |
+          ./scripts/version.sh > "$KILN_OUTPUTS/version"
+          echo true > "$KILN_OUTPUTS/publish"
+          echo '["linux", "macos"]' > "$KILN_OUTPUTS/targets"
+        outputs: {version: string, publish: bool, targets: list(string)}
+  release:
+    needs: [plan]
+    if: jobs.plan.outputs.publish
+    env:
+      VERSION: '${{ jobs.plan.outputs.version }}'
+    steps:
+      - run: ./release.sh "$VERSION"
+```
+
+- **Declared on the step, with a type**, so a step cache hit knows which values to restore. Names are CEL identifiers (`[A-Za-z_][A-Za-z0-9_]*`, not a reserved word) and unique in the job; there is no job-level map to repeat them in (GitHub writes them twice).
+- **Four types:** `string` (the file's text, without trailing newlines, so `echo` works; inner newlines stay), `bool` (`true` or `false`), `int` (a decimal 64-bit integer) and `list(string)` (a JSON array of strings). Whitespace around a `bool`, `int` or list is ignored. Maps and lists of other types come with matrices built from outputs (KIL-36).
+- **Written as files, one per value.** No `name=value` lines and delimiters as with `$GITHUB_OUTPUT`, so multi-line strings just work and nothing can be injected. `$KILN_OUTPUTS` is outside the workspace (`/kiln/outputs` in containers), so values never show up in `git status`, `files:` or `cache.inputs`; it lasts the whole job, so a later step can read an earlier one's file.
+- **Checked when the step ends.** A declared output the step didn't write fails the job with `missing_output`, as a missing file does. A value that isn't of its type, over 16 KiB, or outputs over 64 KiB per job fail it with `bad_output`, naming the output and the rule; the message points to `files:` for anything large. `retry:` and `allow_failure:` don't apply: the step would write the same again.
+- **Read by the jobs that directly need the producer**, like its files and `jobs.<job>.result`: in the job's `if:`, `image:` and `env:`, its services, and its steps' `if:` and `env:`. Not in `runs-on` or `concurrency.group` (chosen when the run is planned), and not in vars. A job name with `-` reads as `jobs["build-linux"].outputs.x`.
+- **Type-checked when the pipeline compiles.** `if: jobs.plan.outputs.version` is an error ("must be bool, but … is string"), and so is a typo, with a hint: `job plan has no output "publsh" (did you mean "jobs.plan.outputs.publish"?); it has version, publish, targets`. Reading the outputs of a job not in `needs` says to add it.
+- **Only a succeeded job has outputs.** Reading one of a job that failed or was skipped is an evaluation error, which fails the reading job with `expression`, unless guarded: `jobs.plan.result == "success" && jobs.plan.outputs.publish`. GitHub reads an empty string instead, which hides the mistake. A job allowed to fail (`allow_failure:`) reads as a success but has no outputs.
+- **Matrices:** the instances must agree, as with files. Each value read is the one every succeeded instance wrote; two different values fail the reading job with `output_conflict`, naming the instances. Per-instance values wait for needing a single instance (KIL-38).
+- **Where they show up:** `kiln run` prints each job's outputs in its summary, and `--files <dir>` writes `<dir>/<job>.outputs.json`. The REST API's run and job endpoints list them (rest-api.md), and `kiln view` prints them under the jobs. On the server they are rows of `job_output_values` (server-state.md); an assignment carries only the outputs its job reads.
+- **Not yet:** a later step reading an earlier step's value in expressions (GitHub's `steps.<id>.outputs`), a `default:` per output, matrices built from outputs (KIL-36), per-instance outputs (KIL-38), and the rule for secrets: when secrets exist, a value that contains one will fail the step instead of being silently dropped, as GitHub does.
+
+**Prior art (outputs):** GitHub's `$GITHUB_OUTPUT` and job `outputs:` (untyped strings, declared twice, empty when the producer was skipped, silently dropped when they contain a secret, 1 MB per job), GitLab's dotenv reports (`artifacts:reports:dotenv`, 5 KB per file), Tekton's `results` (one file per value at `$(results.x.path)`, typed `string`, `array`, `object`, 4 KB by default), Argo's `outputs.parameters` (with `default`), Buildkite's `meta-data` (100 KB, over 1 KB discouraged). Research: [docs/research/job-values.md](../research/job-values.md).
+
 ---
 
 ## Open questions
@@ -519,4 +557,4 @@ test:
 6. ~~**Matrix overrides.**~~ Answered (2026-11-24): no overrides and no `include`; a matrix is a list of entries (section 11).
 7. **Job environment interface.** The exact typed format components use to export `PATH`, env vars and files to later steps.
 8. **Component startup cost.** Pulling an image for a short step is slow. How aggressively should runners cache component images?
-9. **Still to design:** cross-repo triggers (concurrency groups are in section 12, timeouts and retries in section 13; schedules, manual inputs and resource pools in [scheduling.md](scheduling.md)), cleanup steps (`post:`), environments and approvals, test-result parsing, resource requests, typed step and job outputs.
+9. **Still to design:** cross-repo triggers (concurrency groups are in section 12, timeouts and retries in section 13; schedules, manual inputs and resource pools in [scheduling.md](scheduling.md)), cleanup steps (`post:`), environments and approvals, test-result parsing, resource requests. Typed outputs are in section 15.

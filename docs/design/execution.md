@@ -113,14 +113,18 @@ A job gets the files of all the jobs it needs, every instance of a matrix includ
 
 Locally they are kept in `<run dir>/files/<job>/`, laid out like the workspace (`<job>` in its `path_name` form). `kiln run --files <dir>` copies them into `<dir>/<job>/` when the run ends (replacing that job's directory from an earlier run), so a local build's artifacts are easy to get at. Since a job's directory is replaced, `<dir>` must be outside the project or ignored by git (`out/` in `.gitignore`): a job named `docs` must never replace the project's own `docs/`, and files inside the project would be copied into the next run.
 
+### Outputs
+
+A step's `outputs:` are typed values ([pipeline-format.md](pipeline-format.md), section 15), written to `$KILN_OUTPUTS/<name>`. Each job gets an empty outputs directory outside its workspace, `<run dir>/outputs/<job>/` on this machine, mounted at `/kiln/outputs` in containers, and keeps it for all its steps. After a step succeeds (or is restored from the cache), the engine reads the outputs it declares and nothing else: a missing file is `missing_output`, a value of the wrong type or over the limits (16 KiB each, 64 KiB per job) is `bad_output`. A succeeded job's values go to the jobs that need it, as `jobs.<job>.outputs` in their expressions; scripts see them only through `env:`, like any expression value.
+
 ## 6. Step cache
 
-A step with `cache.inputs` is skipped when a step with the same key already succeeded, and its declared files are restored. The key is a SHA-256 over:
+A step with `cache.inputs` is skipped when a step with the same key already succeeded, and its declared files and outputs are restored. The key is a SHA-256 over:
 
 - what runs it: the image ID (not the tag) or `host:<os>/<arch>`;
 - the script and `dir`;
 - the user's environment from `env:` (Kiln's per-run variables such as `KILN_SHA` are left out, so a new commit alone doesn't invalidate cached steps);
-- the declared files;
+- the declared files, and the declared outputs with their types;
 - the paths and contents of the files matched by `cache.inputs`;
 - the paths and contents of the files received from the jobs this one needs, per job, every instance of a matrix in order.
 
@@ -128,7 +132,7 @@ A step with `cache.inputs` is skipped when a step with the same key already succ
 
 Correctness rests on the inputs being complete: a step that reads a file it doesn't declare can be wrongly skipped. Declare generously. `kiln run --no-cache` runs every step.
 
-Locally, entries are stored in `~/.cache/kiln/steps/<key>/` (`$KILN_CACHE_DIR` overrides), and an entry becomes visible atomically, by renaming it into place. On a runner, the same keys index the server's cache, in the scopes the server picks from the run ([runner-protocol.md](runner-protocol.md), section 8): a hit is downloaded, checked against its SHA-256 and unpacked; a miss runs the step and uploads its files. A job without cache scopes (a tag run) runs every step and stores nothing, as `--no-cache` does.
+An entry holds `files/` (the step's files, laid out like the workspace) and `outputs/<name>` (each output as the step wrote it). The values a step reads from the jobs it needs reach it through `env:`, which is in the key. Locally, entries are stored in `~/.cache/kiln/steps/<key>/` (`$KILN_CACHE_DIR` overrides), and an entry becomes visible atomically, by renaming it into place. On a runner, the same keys index the server's cache, in the scopes the server picks from the run ([runner-protocol.md](runner-protocol.md), section 8): a hit is downloaded, checked against its SHA-256 and unpacked; a miss runs the step and uploads its files. A job without cache scopes (a tag run) runs every step and stores nothing, as `--no-cache` does.
 
 **Dependency caches** (job-level `cache:`, [pipeline-format.md](pipeline-format.md), section 7) restore folders instead of skipping steps:
 
@@ -141,7 +145,7 @@ Locally, entries are stored in `~/.cache/kiln/steps/<key>/` (`$KILN_CACHE_DIR` o
 
 ## 7. Logs and run state
 
-Each run gets a directory, `~/.cache/kiln/runs/<id>/`, with `logs/<job>/NN.log` per step (`00-setup.log` for image pulls), `logs/<job>/service-<name>.log` per service, and `files/<job>/`. `kiln run` keeps the 20 newest run directories.
+Each run gets a directory, `~/.cache/kiln/runs/<id>/`, with `logs/<job>/NN.log` per step (`00-setup.log` for image pulls), `logs/<job>/service-<name>.log` per service, `files/<job>/` and `outputs/<job>/`. `kiln run` keeps the 20 newest run directories.
 
 Run events (job started, step started, log line, service log line, service ready or stopped, step finished, job finished) go to a `Reporter`. The CLI prints them, and the server will turn them into stored state and live log streams.
 
@@ -160,7 +164,7 @@ On a runner, each job runs in its own process, `kiln runner job`:
 - The supervisor writes a `JobStart` (the assignment, a checked-out source directory, a work directory) to its stdin, framed as in `proto/kiln/internal/v1/job_process.proto`.
 - The job writes `kiln.v1.JobEvent`s to stdout: steps started and finished, services ready and stopped, and log chunks with byte offsets in the job's log or a service's.
 - Storage operations are requests to the supervisor, which moves the directories to and from blob storage, each in a task of its own, so events and cancels keep flowing during a large transfer. Archives are unpacked only inside their target directory: absolute paths, `..`, hard links out of the archive, devices and FIFOs are refused. The job process holds no credentials.
-- `JobDone` is the last message. SIGTERM, or the supervisor closing the pipe, cancels the job as Ctrl-C does. The job process runs in a process group of its own, and the supervisor signals the whole group, so steps' processes get the signal as they do from a terminal's Ctrl-C.
+- `JobDone` is the last message, with a succeeded job's outputs, which the supervisor sends to the server in `CompleteJob`. SIGTERM, or the supervisor closing the pipe, cancels the job as Ctrl-C does. The job process runs in a process group of its own, and the supervisor signals the whole group, so steps' processes get the signal as they do from a terminal's Ctrl-C.
 
 ## 10. Not yet
 
