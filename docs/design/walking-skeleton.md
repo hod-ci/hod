@@ -47,7 +47,7 @@ Order (revised 2026-11-19): the shortest path to something useful comes first. R
 
 Decisions made along the way: a new `manual` event type, always allowed for now (`on.manual` and inputs come with scheduling.md); the project is created on the first trigger for a repository URL; the ref defaults to the remote's default branch; the server shells out to `git`, fenced in by `GIT_ALLOW_PROTOCOL` and `KILN_GIT_PROTOCOLS`.
 
-**Demo:** `kiln trigger` creates a run whose first jobs wait in the queue. Done 2026-11-19: `crates/kiln/tests/it/trigger.rs` triggers Kiln's own pipeline (`celcheck` and `protos` queued, the rest pending); `crates/kiln-server/tests/it/scheduler.rs` drives runs to their end.
+**Demo:** `kiln trigger` creates a run whose first jobs wait in the queue. Done 2026-11-19: `crates/kiln/tests/it/trigger.rs` triggers Kiln's own pipeline (`celcheck` and `protos` queued, the rest pending); `crates/kiln-server/tests/it/advance.rs` drives runs to their end.
 
 ## Phase 4: Runners run jobs, and you can watch them
 The fastest path to Kiln running its own pipeline on its own server, with the minimum needed to watch and stop a run. Cut down on 2026-11-19: the step cache, credential rotation, ephemeral runners and job tokens moved to phases 6 and 7.

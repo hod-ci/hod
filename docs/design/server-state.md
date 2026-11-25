@@ -130,7 +130,7 @@ A job's **status** says where it is; once it has ended, its **result** says how,
 Every transition is one transaction, and two servers racing on the same row can't both win.
 
 - **Plan a run**: take the run's number from its project (`UPDATE projects SET next_run_number = next_run_number + 1`, which also serializes concurrent triggers), insert the run and all its jobs as `pending` (a job whose concurrency group doesn't evaluate is inserted ended, `expression`), with their groups (the run's joins at once), then advance it. One transaction, so a run is never half-created. Projects are found by repository URL, and created on the first trigger. A run from a webhook marks its delivery `done` in the same transaction, only if it is still `pending`; otherwise the transaction rolls back, so a delivery never starts two runs.
-- **Advance a run** (`kiln-server/src/scheduler.rs`):
+- **Advance a run** (`kiln-server/src/advance.rs`):
   - lock the run's row (`SELECT … FOR UPDATE`), so changes to one run's jobs are decided one at a time;
   - decide each `pending` job whose needs are all terminal with `kiln_pipeline::decide_job`, the rules `kiln run` uses: queue it, skip it, or fail it (an `if:` that doesn't evaluate). Repeat until nothing changes, so skips cascade;
   - `fail_fast`: when an instance of a matrix with `fail_fast` failed (`failure`, `error` or `timed_out`) in the run's current attempt, end its `pending`, `waiting` and `queued` siblings as `cancelled` and move `assigned` and `running` ones to `canceling`. Failures of earlier attempts don't count, so rerunning one instance doesn't cancel it again;
@@ -146,7 +146,7 @@ Every transition is one transaction, and two servers racing on the same row can'
   There is no background loop: advancing runs in the same transaction as whatever changed a job (planning, cancelling, a job's completion), so no change is missed.
 - **Cancel a run**: set `cancelled_at`, `cancel_code` and `cancel_reason` (once: the first cancel's reason stays), then advance. `canceling` jobs are left to their runners, which `Sync` and `PushJobEvents` tell to stop; when one completes `cancelled`, it ends with the cancel's code and reason, not the runner's. A job that loses its runner while `canceling` ends with them too.
 - **Rerun a run** (`scheduler::rerun`): lock the run, which must have ended (otherwise 409); add one to `attempt`, clear `cancelled_at` and the cancel's reason, and join the run's group again (`group_joined_at = now()`, not admitted); reset the chosen jobs to `pending` (clearing their result, reason, timestamps, group admission, `job_files` and `job_output_values`, with `run_attempt` set to the new attempt); advance. With `failed`, the chosen jobs are those whose result is `failure`, `error`, `cancelled` or `timed_out`, and every job that needs them, transitively; with `all`, every job; a job's name picks it, and a matrix's job key every instance. Jobs that succeeded keep their files and outputs, so the jobs that need them get them as before.
-- **Admit group members** (`kiln-server/src/groups.rs`), for each group with waiting members, in its own transaction:
+- **Admit group members** (`kiln-server/src/concurrency.rs`), for each group with waiting members, in its own transaction:
   - take the group's advisory lock (`pg_advisory_xact_lock(<"kgrp">, hashtext(<org>/<group>))`, blocking, so it sees every member that left before it got the lock);
   - read the group's members that haven't ended, in the order they joined;
   - for each waiting member, in turn, apply its policy to the members ahead of it from other runs: `buffer_one` supersedes the waiting ones, `cancel_other` all of them, `skip` supersedes the member itself if any is ahead. A member being cancelled holds the group until it has ended;
@@ -180,7 +180,7 @@ Every transition is one transaction, and two servers racing on the same row can'
 - Fair dispatch between projects (today: oldest queued job first).
 - Row-level security as a second guard for `org_id`.
 - Partitioning, if batched deletes fall behind: range partitions on the UUIDv7 `id`, which every key already contains, so no key would change (unlike GitLab, which had to add a `partition_id` to its CI tables' keys).
-- Fetching pipelines (the server shells out to `git`; `kiln-server/src/git.rs`):
+- Fetching pipelines (the server shells out to `git`; `kiln-server/src/git/fetch.rs`):
   - URLs with credentials in them are refused; private repositories are read with the forge's own credentials ([ADR-0014](../adr/0014-git-through-the-server.md));
   - `https` URLs can still reach hosts on the server's own network. Webhooks only name repositories on the configured forge (their clone URL must start with its URL), and only the admin can trigger other URLs; admins restricting hosts comes later;
   - the server doesn't check that the commit is on the ref it is run for.

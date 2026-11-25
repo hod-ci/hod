@@ -99,7 +99,7 @@ When the server assigns a job, for each step that is granted secrets:
 
 ### Phase S2: Masking hardening and leftover processes
 - [ ] `Masker`: the encodings in section 3; values split across chunks; the whole job stream, including setup and services.
-- [ ] The runner masks in `Events::log` and `Events::service_log` before it computes offsets (`crates/kiln/src/runner/job.rs`), and in setup chunks (`crates/kiln/src/runner/task.rs`). This makes `LogChunk`'s comment "secrets already masked" true.
+- [ ] The runner masks in `Events::log` and `Events::service_log` before it computes offsets (`crates/kiln/src/runner/job_process.rs`), and in setup chunks (`crates/kiln/src/runner/assignment.rs`). This makes `LogChunk`'s comment "secrets already masked" true.
 - [ ] Values under 8 bytes are refused.
 - [ ] The leftover-process warning before a granted step.
 
@@ -121,7 +121,7 @@ When the server assigns a job, for each step that is granted secrets:
 
 ### Phase S4: Releasing secrets to jobs
 - [ ] The release steps in section 5, when the server builds a job assignment (`crates/kiln-server/src/runners.rs`).
-- [ ] Protocol: `JobAssignment` field 19, `repeated StepSecret { step, name, value [debug_redact], env }` (`proto/kiln/v1/runner.proto`, shaped like `PushGrant`). The runner maps it into `Options::step_secrets` (`crates/kiln/src/runner/job.rs`) and passes it to the job process in `JobStart`.
+- [ ] Protocol: `JobAssignment` field 19, `repeated StepSecret { step, name, value [debug_redact], env }` (`proto/kiln/v1/runner.proto`, shaped like `PushGrant`). The runner maps it into `Options::step_secrets` (`crates/kiln/src/runner/job_process.rs`) and passes it to the job process in `JobStart`.
 - [ ] `secret_releases` rows. `PR_SET_DUMPABLE` in the supervisor. Values in `SecretBox` on the runner.
 
 **Done when,** end to end on a test server with a real runner:

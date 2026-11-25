@@ -3,7 +3,7 @@
 The public API of `kiln-server`: what the `kiln` CLI, the web UI, scripts and integrations call. It is REST and JSON over HTTP, as in the CI systems people script against (GitHub, GitLab, Buildkite) and in Rust infrastructure projects (Qdrant, Quickwit, Meilisearch, Restate). Protobuf stays where machines talk to machines: the pipeline IR and event (CEL type-checks against them) and the runner protocol ([runner-protocol.md](runner-protocol.md)). See [ADR-0001](../adr/0001-protobuf-ir.md).
 
 - **Types:** `crates/kiln-api`, shared by the server and the CLI.
-- **Handlers:** `crates/kiln-server/src/api.rs`, on axum.
+- **Handlers:** `crates/kiln-server/src/api.rs` (routes, errors, extractors) and `api/`, one file per resource, on axum.
 - **Contract:** [`api/openapi.json`](../../api/openapi.json) (OpenAPI 3.1).
   - It is generated from the handlers' `#[utoipa::path]` annotations and the `kiln-api` types (utoipa), served at `/api/v1/openapi.json`, and committed.
   - `just openapi` rewrites it; a test fails when the committed file is out of date.
