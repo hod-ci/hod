@@ -32,6 +32,10 @@ pub const WORKSPACE: &str = "/workspace";
 /// inside containers: `$KILN_OUTPUTS`.
 pub const OUTPUTS: &str = "/kiln/outputs";
 
+/// Where a step's secrets are, one file each, inside containers:
+/// `$KILN_SECRETS`, a tmpfs ([`JobSpec::secrets`]).
+pub const SECRETS: &str = "/run/kiln/secrets";
+
 /// What a job needs from an executor.
 #[derive(Debug, Clone, Default)]
 pub struct JobSpec {
@@ -46,6 +50,10 @@ pub struct JobSpec {
     /// The directory steps write their outputs to (`$KILN_OUTPUTS`), if
     /// any: mounted at [`OUTPUTS`] in containers, used as it is on the host.
     pub outputs: Option<PathBuf>,
+    /// Set when a step of the job has secrets: the directory they are
+    /// written to on the host (`$KILN_SECRETS`), which the caller creates
+    /// with mode 0700. Containers get a tmpfs at [`SECRETS`] instead.
+    pub secrets: Option<PathBuf>,
     /// Give the job its own Docker daemon and the `docker` CLI
     /// (`docker: true`). Only [`Docker`] supports it.
     pub docker: bool,
@@ -146,11 +154,27 @@ pub struct StepSpec {
     /// grant's token (ADR-0014): executors pass them out of band, where
     /// `ps` can't show them. They come after `env`.
     pub secret_env: Vec<(String, String)>,
+    /// Secrets granted to the step ([`SecretFile`]): written just before
+    /// it runs, removed when it ends.
+    pub secrets: Vec<SecretFile>,
     /// Stop the step once it has run this long: its processes get SIGTERM,
     /// then SIGKILL after `grace`. `None`: no limit.
     pub timeout: Option<Duration>,
     /// How long a stopped step gets between SIGTERM and SIGKILL.
     pub grace: Duration,
+}
+
+/// One secret of a step: a file named after it in `$KILN_SECRETS`, mode
+/// 0400, owned by the user steps run as. Its `Debug` shows no value.
+#[derive(Debug, Clone)]
+pub struct SecretFile {
+    /// The secret's name, also its file's name: a variable name, so it is
+    /// safe in a path and a shell script.
+    pub name: String,
+    /// Its value.
+    pub value: secrecy::SecretString,
+    /// A variable the step also gets the value in; empty for none.
+    pub env: String,
 }
 
 /// How a step's process ended.
@@ -181,6 +205,7 @@ impl std::fmt::Debug for StepSpec {
             .field("dir", &self.dir)
             .field("env", &self.env)
             .field("secret_env", &secret_names)
+            .field("secrets", &self.secrets)
             .field("timeout", &self.timeout)
             .finish()
     }

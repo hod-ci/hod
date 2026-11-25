@@ -10,12 +10,14 @@ use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use kiln_executor::{JobSpec, OUTPUTS, StepSpec, WORKSPACE};
+use kiln_executor::{JobSpec, OUTPUTS, SECRETS, StepSpec, WORKSPACE};
 use kiln_pipeline::outputs::{MAX_JOB_OUTPUT_BYTES, MAX_OUTPUT_BYTES};
 use kiln_pipeline::{Context, Decision, Pipeline, Skip, Tri, VarValues, ir};
+use secrecy::ExposeSecret;
 use sha2::{Digest, Sha256};
 
 use crate::files::Inputs;
+use crate::mask::Masker;
 use crate::matrix::FailFast;
 use crate::services::{render_services, service_log};
 use crate::{
@@ -109,6 +111,29 @@ pub(crate) fn prepare(
                 Err(e) => gate = Err(StepOutcome::Error(format!("env.{e}"))),
             }
         }
+        let mut secrets = Vec::new();
+        for g in &step.secrets {
+            let Some(value) = ctx.opts.secrets.get(&g.name) else {
+                // A step that won't run doesn't need its secrets.
+                if gate.is_err() {
+                    continue;
+                }
+                return Err((
+                    ReasonCode::Setup,
+                    format!(
+                        "secret {} isn't set; step {} ({}) is granted it",
+                        g.name,
+                        index + 1,
+                        step.name
+                    ),
+                ));
+            };
+            secrets.push(kiln_executor::SecretFile {
+                name: g.name.clone(),
+                value: value.clone(),
+                env: g.env.clone(),
+            });
+        }
         steps.push(StepWork {
             name: step.name.clone(),
             script: step.run.clone(),
@@ -128,10 +153,17 @@ pub(crate) fn prepare(
                 .get(&index)
                 .cloned()
                 .unwrap_or_default(),
+            secrets,
             timeout: (step.timeout_ms > 0).then(|| Duration::from_millis(step.timeout_ms)),
             allow: step.allow_failure.as_option().cloned(),
         });
     }
+    let masker = Masker::new(
+        steps
+            .iter()
+            .flat_map(|s| &s.secrets)
+            .map(|s| s.value.expose_secret()),
+    );
     let mut timeout = if job.timeout_ms > 0 {
         Duration::from_millis(job.timeout_ms)
     } else {
@@ -158,6 +190,7 @@ pub(crate) fn prepare(
         retry: job.retry.clone(),
         retry_used: Vec::new(),
         allow: job.allow_failure.as_option().cloned(),
+        masker: Arc::new(masker),
     })
 }
 
@@ -169,11 +202,15 @@ fn job_env(
     in_docker: bool,
 ) -> Vec<(String, String)> {
     let path = kiln_pipeline::path_name(&job.name);
-    let (workspace_var, outputs_var) = if in_docker {
-        (WORKSPACE.to_string(), OUTPUTS.to_string())
+    let (workspace_var, outputs_var, secrets_var) = if in_docker {
+        (
+            WORKSPACE.to_string(),
+            OUTPUTS.to_string(),
+            SECRETS.to_string(),
+        )
     } else {
         let host = |dir: &str| ctx.dir.join(dir).join(&path).to_string_lossy().into_owned();
-        (host("work"), host("outputs"))
+        (host("work"), host("outputs"), host("secrets"))
     };
     let mut env: Vec<(String, String)> = vec![
         ("CI".into(), "true".into()),
@@ -197,6 +234,7 @@ fn job_env(
         ),
         ("KILN_WORKSPACE".into(), workspace_var),
         ("KILN_OUTPUTS".into(), outputs_var),
+        ("KILN_SECRETS".into(), secrets_var),
     ];
     if in_docker {
         // The mounted .git belongs to another user with rootful Docker.
@@ -258,11 +296,12 @@ pub(crate) fn run_work(work: JobWork, ctx: &RunCtx) -> JobReport {
     let start = Instant::now();
     let job = work.name.clone();
     let reporter = ctx.reporter.clone();
+    let masker = work.masker.clone();
     let log = |step: Option<usize>, line: &str| {
         reporter.report(RunEvent::Log {
             job: job.clone(),
             step,
-            line: line.to_string(),
+            line: masker.mask(line).into_owned(),
         })
     };
     reporter.report(RunEvent::JobStarted {
@@ -334,6 +373,8 @@ pub(crate) fn run_work(work: JobWork, ctx: &RunCtx) -> JobReport {
         let _ = fs::remove_dir_all(ctx.dir.join("work").join(&path));
         let _ = fs::remove_dir_all(ctx.dir.join("outputs").join(&path));
     }
+    // Kept workspaces or not, secrets never outlive their job.
+    let _ = fs::remove_dir_all(ctx.dir.join("secrets").join(&path));
     report.duration = start.elapsed();
     reporter.report(RunEvent::JobFinished {
         job,
@@ -384,20 +425,28 @@ fn execute(
         logs = logs.join(format!("attempt-{}", work.retried + 1));
     }
     fs::create_dir_all(&logs).map_err(|e| format!("logs: {e}"))?;
+    let secrets = if work.steps.iter().any(|s| !s.secrets.is_empty()) {
+        let dir = ctx.dir.join("secrets").join(&path);
+        private_dir(&dir).map_err(|e| format!("secrets directory: {e}"))?;
+        Some(dir)
+    } else {
+        None
+    };
     let spec = JobSpec {
         name: container_name(ctx, job, work.attempt),
         image: work.image.clone(),
         workspace: workspace.clone(),
         git_dir: ctx.opts.source.git_dir.clone(),
         outputs: Some(outputs_dir.clone()),
+        secrets,
         docker: work.docker,
         services: work.services.clone(),
-        service_log: service_log(ctx, job, &logs),
+        service_log: service_log(ctx, job, &logs, work.masker.clone()),
     };
     let mut setup_log = fs::File::create(logs.join("00-setup.log")).ok();
     let mut setup = |line: &str| {
         if let Some(f) = setup_log.as_mut() {
-            let _ = writeln!(f, "{line}");
+            let _ = writeln!(f, "{}", work.masker.mask(line));
         }
         log(None, line);
     };
@@ -627,6 +676,17 @@ impl JobRun<'_> {
         outputs: &mut BTreeMap<String, ir::OutputValue>,
     ) -> Result<(), (ReasonCode, String)> {
         for (name, ty) in &step.outputs {
+            if !self.work.masker.is_empty()
+                && fs::read_to_string(self.outputs_dir.join(name))
+                    .is_ok_and(|v| self.work.masker.contains(&v))
+            {
+                return Err((
+                    ReasonCode::BadOutput,
+                    format!(
+                        "output {name} contains a secret; outputs are shown and passed on in the clear"
+                    ),
+                ));
+            }
             let value = read_output(&self.outputs_dir, name, ty)?;
             outputs.insert(name.clone(), value);
         }
@@ -852,7 +912,9 @@ fn run_step(
         user_env.push((k.clone(), v.clone()));
     }
 
+    // A step with secrets is never cached: what it did may depend on them.
     let key = match (&step.cache_inputs, ctx.opts.use_cache) {
+        _ if !step.secrets.is_empty() => None,
         (Some(inputs), true) => {
             // Services are part of what the step ran against.
             let identity = match env.services_identity() {
@@ -928,12 +990,13 @@ fn run_step(
         dir: step.dir.clone(),
         env: user_env,
         secret_env,
+        secrets: step.secrets.clone(),
         timeout: step.timeout,
         grace: ctx.opts.stop_grace,
     };
     let exit = match env.run(&spec, &mut |line| {
         if let Some(f) = file.as_mut() {
-            let _ = writeln!(f, "{line}");
+            let _ = writeln!(f, "{}", work.masker.mask(line));
         }
         log(Some(index), line);
     }) {
@@ -955,6 +1018,26 @@ fn run_step(
         store_cache(ctx, &k, step, workspace, outputs_dir);
     }
     StepOutcome::Success
+}
+
+/// Creates `dir` and its parent, readable by this user only: a job's
+/// secrets directory on the host.
+fn private_dir(dir: &Path) -> std::io::Result<()> {
+    let mut b = fs::DirBuilder::new();
+    b.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+    b.create(dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // An existing directory keeps its mode: make sure.
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+        if let Some(parent) = dir.parent() {
+            fs::set_permissions(parent, fs::Permissions::from_mode(0o700))?;
+        }
+    }
+    Ok(())
 }
 
 /// Puts a step cache entry's `files/` into the workspace and its

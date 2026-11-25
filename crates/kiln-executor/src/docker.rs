@@ -12,9 +12,11 @@ use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
+use secrecy::ExposeSecret;
+
 use crate::{
-    Error, Executor, Exit, JobEnv, JobSpec, OUTPUTS, ServiceExit, StepSpec, Stop, WORKSPACE,
-    WRAPPER, join_dir, nothing, stream,
+    Error, Executor, Exit, JobEnv, JobSpec, OUTPUTS, SECRETS, SecretFile, ServiceExit, StepSpec,
+    Stop, WORKSPACE, WRAPPER, join_dir, nothing, stream,
 };
 
 mod services;
@@ -275,6 +277,32 @@ impl Docker {
             .stderr(Stdio::null())
             .status()
             .is_ok_and(|s| s.success())
+    }
+
+    /// Runs the CLI with `input` on its stdin, which keeps values such as
+    /// secrets off its command line.
+    fn with_input<S: AsRef<OsStr>>(&self, args: &[S], input: &[u8]) -> Result<(), Error> {
+        use std::io::Write;
+        let mut child = self
+            .cli()
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| Error(format!("running docker: {e} (is Docker installed?)")))?;
+        let written = child.stdin.take().map(|mut w| w.write_all(input));
+        let out = child
+            .wait_with_output()
+            .map_err(|e| Error(format!("running docker: {e}")))?;
+        if out.status.success() && !matches!(written, Some(Err(_))) {
+            return Ok(());
+        }
+        Err(Error(format!(
+            "docker {}: {}",
+            args[0].as_ref().to_string_lossy(),
+            String::from_utf8_lossy(&out.stderr).trim()
+        )))
     }
 
     fn output<S: AsRef<OsStr>>(&self, args: &[S]) -> Result<String, Error> {
@@ -606,6 +634,13 @@ impl Executor for Docker {
                 format!("{}:{OUTPUTS}", outputs.display()),
             ]);
         }
+        if job.secrets.is_some() {
+            // In memory only, never in the container's layer or a volume.
+            args.extend([
+                "--tmpfs".into(),
+                format!("{SECRETS}:rw,noexec,nosuid,nodev,size=1m,mode=0700"),
+            ]);
+        }
         // Keep the container alive until it is removed; exit at once on TERM.
         args.extend([
             job.image.clone(),
@@ -636,6 +671,8 @@ impl Executor for Docker {
             identity: id,
             services_identity: Docker::services_identity(job, &service_ids),
             resources: res,
+            secrets: job.secrets.is_some(),
+            user: None,
             finished: false,
         }))
     }
@@ -647,7 +684,87 @@ struct Container {
     identity: String,
     services_identity: String,
     resources: Resources,
+    /// It has a tmpfs at [`SECRETS`].
+    secrets: bool,
+    /// `uid:gid` of the user steps run as, once looked up.
+    user: Option<String>,
     finished: bool,
+}
+
+impl Container {
+    /// `uid:gid` of the user steps run as: the image's.
+    fn user(&mut self) -> Result<String, Error> {
+        if let Some(u) = &self.user {
+            return Ok(u.clone());
+        }
+        let u = self
+            .docker
+            .output(&["exec", &self.name, "sh", "-c", "echo $(id -u):$(id -g)"])?;
+        self.user = Some(u.trim().to_string());
+        Ok(u.trim().to_string())
+    }
+
+    /// Writes the step's secrets to [`SECRETS`], values through stdin, and
+    /// returns their paths. On an error, what was written is removed.
+    fn put_secrets(&mut self, secrets: &[SecretFile]) -> Result<Vec<String>, Error> {
+        if secrets.is_empty() {
+            return Ok(Vec::new());
+        }
+        if !self.secrets {
+            return Err(Error("the job has no secrets directory".into()));
+        }
+        let user = self.user()?;
+        let mut paths = Vec::new();
+        for s in secrets {
+            let path = format!("{SECRETS}/{}", s.name);
+            paths.push(path.clone());
+            let script = "umask 077; chown \"$2\" \"${1%/*}\" && rm -f \"$1\" && cat >\"$1\" && chown \"$2\" \"$1\" && chmod 0400 \"$1\"";
+            let args = [
+                "exec",
+                "-i",
+                "--user",
+                "0",
+                &self.name,
+                "sh",
+                "-c",
+                script,
+                "kiln-secret",
+                &path,
+                &user,
+            ];
+            if let Err(e) = self
+                .docker
+                .with_input(&args, s.value.expose_secret().as_bytes())
+            {
+                self.remove_secrets(&paths);
+                return Err(Error(format!("writing secret {}: {e}", s.name)));
+            }
+        }
+        Ok(paths)
+    }
+
+    fn remove_secrets(&self, paths: &[String]) {
+        if paths.is_empty() {
+            return;
+        }
+        let mut args = vec!["exec", "--user", "0", &self.name, "rm", "-f", "--"];
+        args.extend(paths.iter().map(String::as_str));
+        let _ = self.docker.output(&args);
+    }
+}
+
+/// Shell that sets each of `secrets`' variables from its file, trailing
+/// newlines and all, before the step's script runs. Only names are in it,
+/// and names are variable names.
+fn secret_env_prelude(secrets: &[SecretFile]) -> String {
+    let mut out = String::new();
+    for s in secrets.iter().filter(|s| !s.env.is_empty()) {
+        let (env, name) = (&s.env, &s.name);
+        out.push_str(&format!(
+            "{env}=\"$(cat {SECRETS}/{name}; printf x)\"; {env}=\"${{{env}%x}}\"; export {env}; "
+        ));
+    }
+    out
 }
 
 impl JobEnv for Container {
@@ -679,7 +796,11 @@ impl JobEnv for Container {
         // container: the step's shell records its ID, so a timeout can stop
         // its whole process group there. Signalling the docker CLI wouldn't
         // reach it.
-        let wrapper = format!("echo $$ 2>/dev/null >{STEP_PID}; {WRAPPER}");
+        let secrets = self.put_secrets(&step.secrets)?;
+        let wrapper = format!(
+            "echo $$ 2>/dev/null >{STEP_PID}; {}{WRAPPER}",
+            secret_env_prelude(&step.secrets)
+        );
         cmd.args([&self.name, "sh", "-c", &wrapper, "kiln-step", &step.script]);
         let (docker, name) = (self.docker.clone(), self.name.clone());
         let signal = move |_pid: u32, kill: bool| {
@@ -693,7 +814,9 @@ impl JobEnv for Container {
             grace: step.grace,
             signal: &signal,
         };
-        stream(cmd, log, &stop, &nothing)
+        let exit = stream(cmd, log, &stop, &nothing);
+        self.remove_secrets(&secrets);
+        exit
     }
 
     fn can_copy(&self) -> bool {

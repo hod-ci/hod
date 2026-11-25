@@ -36,6 +36,15 @@ fn run_in_docker(
     pipeline: &str,
     with_git: bool,
 ) -> Option<(RunReport, Vec<(String, String)>)> {
+    run_in_docker_with(name, pipeline, with_git, |_| {})
+}
+
+fn run_in_docker_with(
+    name: &str,
+    pipeline: &str,
+    with_git: bool,
+    tweak: impl FnOnce(&mut Options),
+) -> Option<(RunReport, Vec<(String, String)>)> {
     if !Docker::available_for_tests() {
         return None;
     }
@@ -53,7 +62,8 @@ fn run_in_docker(
     let mut checker = kiln_cel::Checker::new(kiln_proto::DESCRIPTOR_SET).unwrap();
     let p =
         kiln_pipeline::compile("p.yaml", pipeline, &mut checker).unwrap_or_else(|d| panic!("{d}"));
-    let opts = Options::new(source, dir.join("state"));
+    let mut opts = Options::new(source, dir.join("state"));
+    tweak(&mut opts);
     let reporter = Arc::new(Collect::default());
     let ev = ir::Event {
         r#type: "push".into(),
@@ -564,5 +574,58 @@ jobs:
     assert!(
         lines(&logs, "brief").contains(&"kiln: service brief exited with code 4".to_string()),
         "{logs:#?}"
+    );
+}
+
+#[test]
+fn secrets_are_files_on_a_tmpfs_for_the_granted_step_only() {
+    let pipeline = format!(
+        r#"
+version: 0
+on: [push]
+jobs:
+  deploy:
+    image: {IMAGE}
+    steps:
+      - run: test -d "$KILN_SECRETS" && test -z "$(ls -A "$KILN_SECRETS")" && test -z "${{DOCKER_PASSWORD:-}}" && echo before
+      - run: |
+          echo "$KILN_SECRETS $(stat -c '%a' "$KILN_SECRETS/KILN_T_KEY") $(grep " $KILN_SECRETS " /proc/mounts | cut -d' ' -f3)"
+          echo "file $(cat "$KILN_SECRETS/KILN_T_KEY")"
+          echo "env $DOCKER_PASSWORD"
+          echo "len ${{#KILN_T_MULTI}}"
+          printf '%s' "$KILN_T_MULTI"
+        secrets:
+          - {{ name: KILN_T_KEY, env: DOCKER_PASSWORD }}
+          - {{ name: KILN_T_MULTI_VALUE, env: KILN_T_MULTI }}
+      - run: test -z "$(ls -A "$KILN_SECRETS")" && test -z "${{DOCKER_PASSWORD:-}}" && echo after
+"#
+    );
+    let Some((r, logs)) = run_in_docker_with("secrets", &pipeline, false, |o| {
+        for (k, v) in [
+            ("KILN_T_KEY", "s3cret-value"),
+            ("KILN_T_MULTI_VALUE", "line-one\nline-two\n"),
+        ] {
+            o.secrets
+                .insert(k.into(), secrecy::SecretString::from(v.to_string()));
+        }
+    }) else {
+        return;
+    };
+    let lines = lines(&logs, "deploy");
+    assert!(r.success(), "{r:#?} {lines:?}");
+    assert_eq!(
+        lines,
+        [
+            "before",
+            "/run/kiln/secrets 400 tmpfs",
+            "file ***",
+            // DOCKER_PASSWORD reached the step, not the docker CLI.
+            "env ***",
+            // Trailing newlines are kept.
+            "len 18",
+            "***",
+            "***",
+            "after"
+        ]
     );
 }

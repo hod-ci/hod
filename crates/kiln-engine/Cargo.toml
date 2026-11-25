@@ -12,10 +12,12 @@ kiln-api.workspace = true
 kiln-cel.workspace = true
 kiln-executor.workspace = true
 kiln-pipeline.workspace = true
+secrecy.workspace = true
 sha2.workspace = true
 
 [dev-dependencies]
 kiln-proto.workspace = true
+secrecy.workspace = true
 
 [lints]
 workspace = true

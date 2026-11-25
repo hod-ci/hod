@@ -1,10 +1,14 @@
 //! Jobs directly on this machine.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
 
-use crate::{Error, Executor, Exit, JobEnv, JobSpec, StepSpec, Stop, WRAPPER, join_dir, stream};
+use secrecy::ExposeSecret;
+
+use crate::{
+    Error, Executor, Exit, JobEnv, JobSpec, SecretFile, StepSpec, Stop, WRAPPER, join_dir, stream,
+};
 
 /// The process groups of running host steps, with their job's name. Each
 /// step runs in a group of its own, so it can be stopped with everything
@@ -100,6 +104,7 @@ impl Executor for Host {
             name: job.name.clone(),
             groups: Vec::new(),
             workspace: job.workspace.clone(),
+            secrets: job.secrets.clone(),
             identity: format!("host:{}/{}", Host::os_label(), Host::arch_label()),
         }))
     }
@@ -125,7 +130,42 @@ struct HostEnv {
     /// the background is stopped when the job ends ([`JobEnv::finish`]).
     groups: Vec<u32>,
     workspace: PathBuf,
+    /// Where steps' secrets are written ([`JobSpec::secrets`]).
+    secrets: Option<PathBuf>,
     identity: String,
+}
+
+/// A step's secret files, removed when it is dropped.
+struct WrittenSecrets(Vec<PathBuf>);
+
+impl WrittenSecrets {
+    /// Writes each secret to `dir/<name>`, mode 0400.
+    fn write(dir: &Path, secrets: &[SecretFile]) -> Result<WrittenSecrets, Error> {
+        let mut out = WrittenSecrets(Vec::new());
+        for s in secrets {
+            let path = dir.join(&s.name);
+            // A file a crashed step left behind would be read-only.
+            let _ = std::fs::remove_file(&path);
+            let mut opts = std::fs::OpenOptions::new();
+            opts.write(true).create_new(true);
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o400);
+            let written = opts.open(&path).and_then(|mut f| {
+                std::io::Write::write_all(&mut f, s.value.expose_secret().as_bytes())
+            });
+            out.0.push(path);
+            written.map_err(|e| Error(format!("writing secret {}: {e}", s.name)))?;
+        }
+        Ok(out)
+    }
+}
+
+impl Drop for WrittenSecrets {
+    fn drop(&mut self) {
+        for p in &self.0 {
+            let _ = std::fs::remove_file(p);
+        }
+    }
 }
 
 impl JobEnv for HostEnv {
@@ -141,11 +181,19 @@ impl JobEnv for HostEnv {
                 step.dir
             )));
         }
+        let _written = match (&self.secrets, step.secrets.is_empty()) {
+            (_, true) => None,
+            (Some(secrets), false) => Some(WrittenSecrets::write(secrets, &step.secrets)?),
+            (None, false) => return Err(Error("the job has no secrets directory".into())),
+        };
         let mut cmd = Command::new("sh");
         cmd.args(["-c", WRAPPER, "kiln-step", &step.script])
             .current_dir(dir)
             .envs(step.env.iter().cloned())
             .envs(step.secret_env.iter().cloned());
+        for s in step.secrets.iter().filter(|s| !s.env.is_empty()) {
+            cmd.env(&s.env, s.value.expose_secret());
+        }
         #[cfg(unix)]
         {
             use std::os::unix::process::CommandExt;

@@ -1413,3 +1413,114 @@ jobs:
         u.reason
     );
 }
+
+fn secret(opts: &mut Options, name: &str, value: &str) {
+    opts.secrets
+        .insert(name.into(), secrecy::SecretString::from(value.to_string()));
+}
+
+#[test]
+fn a_granted_step_gets_its_secret_and_no_other_step_does() {
+    let f = Fixture::new("secrets");
+    let pipeline = r#"
+version: 0
+on: [push]
+jobs:
+  deploy:
+    steps:
+      - run: test ! -e "$KILN_SECRETS/KILN_T_KEY" && test -z "${KILN_T_TOKEN:-}" && echo before
+      - run: |
+          test "$(stat -c %a "$KILN_SECRETS/KILN_T_KEY")" = 400
+          echo "file $(cat "$KILN_SECRETS/KILN_T_KEY")"
+          echo "env $KILN_T_TOKEN"
+          printf '%s\n' "$KILN_T_MULTI" | sed 's/^/multi /'
+        secrets:
+          - { name: KILN_T_KEY, env: KILN_T_TOKEN }
+          - KILN_T_MULTI
+      - run: test ! -e "$KILN_SECRETS/KILN_T_KEY" && test -z "${KILN_T_TOKEN:-}" && echo after
+"#;
+    let (r, logs) = f.run(pipeline, |o| {
+        secret(o, "KILN_T_KEY", "s3cret-value");
+        secret(o, "KILN_T_MULTI", "line-one\nline-two\n");
+    });
+    assert!(r.success(), "{r:#?} {:?}", logs.logs("deploy"));
+    assert_eq!(
+        logs.logs("deploy"),
+        ["before", "file ***", "env ***", "multi ", "after"],
+        "values are masked; an unmapped secret has no variable"
+    );
+    let log = fs::read_to_string(r.dir.join("logs/deploy/02.log")).unwrap();
+    assert!(log.contains("file ***") && !log.contains("s3cret"), "{log}");
+    assert!(
+        !r.dir.join("secrets/deploy").exists(),
+        "the secrets directory goes with the job"
+    );
+}
+
+#[test]
+fn a_job_level_grant_reaches_every_step_and_masks_setup_and_output() {
+    let f = Fixture::new("job-secrets");
+    let pipeline = r#"
+version: 0
+on: [push]
+jobs:
+  a:
+    secrets: [KILN_T_KEY]
+    steps:
+      - run: cat "$KILN_SECRETS/KILN_T_KEY"; echo
+      - run: echo "again $(cat "$KILN_SECRETS/KILN_T_KEY")" >&2
+"#;
+    let (r, logs) = f.run(pipeline, |o| secret(o, "KILN_T_KEY", "job-wide-value"));
+    assert!(r.success(), "{r:#?}");
+    assert_eq!(logs.logs("a"), ["***", "again ***"]);
+}
+
+#[test]
+fn a_missing_secret_fails_the_job_before_it_starts() {
+    let f = Fixture::new("missing-secret");
+    let pipeline = r#"
+version: 0
+on: [push]
+jobs:
+  a:
+    steps:
+      - run: echo ran
+      - run: echo never
+        secrets: [KILN_T_NOPE]
+      - run: echo skipped
+        if: false
+        secrets: [KILN_T_ALSO_NOPE]
+"#;
+    let (r, logs) = f.run(pipeline, |_| {});
+    let a = r.job("a").unwrap();
+    assert_eq!(a.code, Some(ReasonCode::Setup), "{a:#?}");
+    assert!(
+        a.reason.contains("secret KILN_T_NOPE isn't set; step 2"),
+        "{}",
+        a.reason
+    );
+    assert!(logs.logs("a").is_empty(), "nothing ran");
+}
+
+#[test]
+fn an_output_that_contains_a_secret_fails_the_step() {
+    let f = Fixture::new("secret-output");
+    let pipeline = r#"
+version: 0
+on: [push]
+jobs:
+  a:
+    steps:
+      - run: cat "$KILN_SECRETS/KILN_T_KEY" > "$KILN_OUTPUTS/leak"
+        secrets: [KILN_T_KEY]
+        outputs: { leak: string }
+"#;
+    let (r, _) = f.run(pipeline, |o| secret(o, "KILN_T_KEY", "outbound-value"));
+    let a = r.job("a").unwrap();
+    assert_eq!(a.code, Some(ReasonCode::BadOutput), "{a:#?}");
+    assert!(
+        a.reason.contains("output leak contains a secret"),
+        "{}",
+        a.reason
+    );
+}

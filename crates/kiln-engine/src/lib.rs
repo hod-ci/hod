@@ -22,6 +22,7 @@ use kiln_pipeline::{Pipeline, ir};
 mod dep_caches;
 mod files;
 mod job;
+mod mask;
 mod matrix;
 mod order;
 mod services;
@@ -34,6 +35,7 @@ pub use files::{Inputs, Source, copy_entry, walk};
 pub use kiln_api::JobResult;
 pub use kiln_api::ReasonCode;
 pub use kiln_pipeline::failure::Cause;
+pub use mask::{MASK, Masker};
 pub use storage::{LocalStorage, Storage, StorageError, StorageErrorKind};
 
 use job::{prepare, run_work};
@@ -302,6 +304,11 @@ pub struct Options {
     /// (ADR-0014). It goes into that step's environment only, after the
     /// step cache key is computed, and never into a log.
     pub step_git_config: HashMap<usize, Vec<(String, String)>>,
+    /// Secret values by name. A step gets those its `secrets:` grant, as
+    /// files and the variables they map to, never in its cache key; a
+    /// granted name that isn't here fails the job before it starts. Every
+    /// value a job is granted is masked in all of its output.
+    pub secrets: BTreeMap<String, secrecy::SecretString>,
     /// The CA a runner checks its server's certificate with, when it isn't a
     /// system one: steps with git config reach the server's git proxy, so
     /// they get it too, scoped to the proxy's URL.
@@ -349,6 +356,7 @@ impl Options {
             cancel: Arc::new(AtomicBool::new(false)),
             only: None,
             step_git_config: HashMap::new(),
+            secrets: BTreeMap::new(),
             server_ca: None,
             job_timeout: JOB_TIMEOUT,
             max_job_timeout: None,
@@ -415,6 +423,8 @@ struct JobWork {
     retry_used: Vec<u32>,
     /// Its `allow_failure:`.
     allow: Option<ir::AllowFailure>,
+    /// Masks the values of every secret its steps are granted.
+    masker: Arc<Masker>,
 }
 
 impl JobWork {
@@ -467,6 +477,8 @@ struct StepWork {
     outputs: Vec<(String, String)>,
     /// Extra git config for this step alone ([`Options::step_git_config`]).
     git_config: Vec<(String, String)>,
+    /// The secrets it is granted, with their values ([`Options::secrets`]).
+    secrets: Vec<kiln_executor::SecretFile>,
     /// Its `timeout:`.
     timeout: Option<Duration>,
     /// Its `allow_failure:`.

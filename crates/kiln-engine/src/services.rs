@@ -11,7 +11,7 @@ use kiln_executor::{ServiceLog, ServiceSpec};
 use kiln_pipeline::{Context, Pipeline, ir};
 
 use crate::job::render_env;
-use crate::{RunCtx, RunEvent};
+use crate::{Masker, RunCtx, RunEvent};
 
 /// How long a service may take to be ready without `ready: {timeout}`.
 const SERVICE_READY: Duration = Duration::from_secs(60);
@@ -61,11 +61,12 @@ pub(crate) fn render_services(
 }
 
 /// Where a job's services' output goes: `service-<name>.log` in its logs
-/// directory, and [`RunEvent::ServiceLog`].
-pub(crate) fn service_log(ctx: &RunCtx, job: &str, logs: &Path) -> ServiceLog {
+/// directory, and [`RunEvent::ServiceLog`], with secrets masked.
+pub(crate) fn service_log(ctx: &RunCtx, job: &str, logs: &Path, masker: Arc<Masker>) -> ServiceLog {
     let files: Mutex<HashMap<String, Option<fs::File>>> = Mutex::default();
     let (reporter, job, logs) = (ctx.reporter.clone(), job.to_string(), logs.to_path_buf());
     ServiceLog(Arc::new(move |service, line| {
+        let line = masker.mask(line);
         {
             let mut files = files.lock().unwrap_or_else(|e| e.into_inner());
             let file = files.entry(service.to_string()).or_insert_with(|| {
@@ -78,7 +79,7 @@ pub(crate) fn service_log(ctx: &RunCtx, job: &str, logs: &Path) -> ServiceLog {
         reporter.report(RunEvent::ServiceLog {
             job: job.clone(),
             service: service.to_string(),
-            line: line.to_string(),
+            line: line.into_owned(),
         });
     }))
 }
