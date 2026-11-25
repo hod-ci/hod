@@ -87,8 +87,9 @@ pub(crate) fn run(args: RunArgs) -> Result<ExitCode> {
     if !args.jobs.is_empty() {
         opts.only = Some(args.jobs);
     }
-    let granted = kiln_engine::granted_secrets(&pipeline, opts.only.as_deref())?;
+    let granted = kiln_engine::granted_secrets(&pipeline, &event, opts.only.as_deref())?;
     opts.secrets = secrets::resolve(&args.secrets, &granted, crate::context::interactive())?;
+    opts.hide_env = secrets::env_sources(&args.secrets);
 
     let needs_docker = pipeline
         .ir

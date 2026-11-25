@@ -121,10 +121,11 @@ pub(crate) fn prepare(
                 return Err((
                     ReasonCode::Setup,
                     format!(
-                        "secret {} isn't set; step {} ({}) is granted it",
+                        "secret {} isn't set; step {} ({}) is granted it{}",
                         g.name,
                         index + 1,
-                        step.name
+                        step.name,
+                        ctx.opts.missing_secret_hint
                     ),
                 ));
             };
@@ -439,6 +440,7 @@ fn execute(
         git_dir: ctx.opts.source.git_dir.clone(),
         outputs: Some(outputs_dir.clone()),
         secrets,
+        hide_env: ctx.opts.hide_env.clone(),
         docker: work.docker,
         services: work.services.clone(),
         service_log: service_log(ctx, job, &logs, work.masker.clone()),

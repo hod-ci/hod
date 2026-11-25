@@ -62,6 +62,17 @@ pub(crate) fn parse(s: &str) -> std::result::Result<SecretArg, String> {
     })
 }
 
+/// The variables `args` read values from (`env:`), whatever was granted:
+/// host steps must not inherit them.
+pub(crate) fn env_sources(args: &[SecretArg]) -> Vec<String> {
+    args.iter()
+        .filter_map(|a| match &a.source {
+            Source::Env(var) => Some(var.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
 fn is_name(s: &str) -> bool {
     let mut chars = s.chars();
     chars

@@ -1524,3 +1524,72 @@ jobs:
         a.reason
     );
 }
+
+#[test]
+fn host_steps_dont_inherit_hidden_variables() {
+    // Set by cargo and nextest for every test process.
+    if std::env::var_os("CARGO_MANIFEST_DIR").is_none() {
+        return;
+    }
+    let f = Fixture::new("hide-env");
+    let pipeline = r#"
+version: 0
+on: [push]
+jobs:
+  a:
+    steps:
+      - run: test -z "${CARGO_MANIFEST_DIR:-}" && echo hidden
+      - run: echo "granted $CARGO_MANIFEST_DIR"
+        secrets: [{ name: KILN_T_KEY, env: CARGO_MANIFEST_DIR }]
+"#;
+    let (r, logs) = f.run(pipeline, |o| {
+        secret(o, "KILN_T_KEY", "from-the-grant");
+        o.hide_env = vec!["CARGO_MANIFEST_DIR".into()];
+    });
+    assert!(r.success(), "{r:#?} {:?}", logs.logs("a"));
+    assert_eq!(logs.logs("a"), ["hidden", "granted ***"]);
+}
+
+#[test]
+fn granted_secrets_leave_out_steps_and_jobs_that_cant_run() {
+    let src = r#"
+version: 0
+on: [push]
+jobs:
+  build:
+    steps:
+      - run: x
+        secrets: [ALWAYS]
+      - run: x
+        if: event.branch == "release"
+        secrets: [RELEASE_ONLY]
+  deploy:
+    if: event.branch == "release"
+    secrets: [DEPLOY_KEY]
+    steps: [{run: x}]
+  after:
+    needs: [build]
+    steps:
+      - run: x
+        if: jobs.build.result == "success"
+        secrets: [MAYBE]
+"#;
+    let mut checker = kiln_cel::Checker::new(kiln_proto::DESCRIPTOR_SET).unwrap();
+    let p = kiln_pipeline::compile("p.yaml", src, &mut checker).unwrap_or_else(|d| panic!("{d}"));
+    let on = |branch: &str| -> Vec<String> {
+        let ev = ir::Event {
+            r#type: "push".into(),
+            branch: branch.into(),
+            ..Default::default()
+        };
+        kiln_engine::granted_secrets(&p, &ev, None)
+            .unwrap()
+            .into_iter()
+            .collect()
+    };
+    assert_eq!(on("main"), ["ALWAYS", "MAYBE"]);
+    assert_eq!(
+        on("release"),
+        ["ALWAYS", "DEPLOY_KEY", "MAYBE", "RELEASE_ONLY"]
+    );
+}

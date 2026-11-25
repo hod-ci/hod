@@ -2,7 +2,9 @@
 //! section 3).
 //!
 //! Output arrives line by line, so a value is matched line by line too:
-//! each line of a multi-line value is masked wherever it appears.
+//! each line of a multi-line value is masked wherever it appears. Lines
+//! of a multi-line value are trimmed, and short ones such as `{` are left
+//! out: they would hide ordinary output and refuse ordinary outputs.
 //! Encodings and values split across chunks are later work (phase S2).
 
 use std::borrow::Cow;
@@ -10,11 +12,22 @@ use std::borrow::Cow;
 /// What a value is replaced with.
 pub const MASK: &str = "***";
 
-/// Replaces secret values in lines of output.
-#[derive(Debug, Clone, Default)]
+/// The shortest line of a multi-line value that is masked on its own.
+const MIN_LINE: usize = 4;
+
+/// Replaces secret values in lines of output. Its `Debug` shows no value.
+#[derive(Clone, Default)]
 pub struct Masker {
     /// What to find: each value's lines that aren't blank, longest first.
     needles: Vec<String>,
+}
+
+impl std::fmt::Debug for Masker {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Masker")
+            .field("needles", &self.needles.len())
+            .finish()
+    }
 }
 
 impl Masker {
@@ -22,9 +35,18 @@ impl Masker {
     pub fn new<'a>(values: impl IntoIterator<Item = &'a str>) -> Masker {
         let mut needles: Vec<String> = Vec::new();
         for value in values {
-            for line in value.split('\n') {
-                let line = line.strip_suffix('\r').unwrap_or(line);
-                if !line.trim().is_empty() && !needles.iter().any(|n| n == line) {
+            let lines: Vec<&str> = value
+                .split('\n')
+                .map(|l| l.strip_suffix('\r').unwrap_or(l))
+                .filter(|l| !l.trim().is_empty())
+                .collect();
+            let multi = lines.len() > 1;
+            for line in lines {
+                let line = if multi { line.trim() } else { line };
+                if multi && line.len() < MIN_LINE {
+                    continue;
+                }
+                if !needles.iter().any(|n| n == line) {
                     needles.push(line.to_string());
                 }
             }
@@ -101,6 +123,15 @@ mod tests {
         assert_eq!(m.mask(""), "");
         assert!(m.contains("x AAAABBBB y"));
         assert!(!m.contains("AAAA"));
+    }
+
+    #[test]
+    fn short_lines_of_a_multi_line_value_are_left_out() {
+        let m = Masker::new(["{\n  \"key\": \"s3cret-token\"\n}\n"]);
+        assert_eq!(m.mask("{ ok }"), "{ ok }");
+        assert!(!m.contains("}"));
+        assert_eq!(m.mask("    \"key\": \"s3cret-token\""), "    ***");
+        assert!(!format!("{m:?}").contains("s3cret"));
     }
 
     #[test]

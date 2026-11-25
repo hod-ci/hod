@@ -105,6 +105,7 @@ impl Executor for Host {
             groups: Vec::new(),
             workspace: job.workspace.clone(),
             secrets: job.secrets.clone(),
+            hide_env: job.hide_env.clone(),
             identity: format!("host:{}/{}", Host::os_label(), Host::arch_label()),
         }))
     }
@@ -132,6 +133,8 @@ struct HostEnv {
     workspace: PathBuf,
     /// Where steps' secrets are written ([`JobSpec::secrets`]).
     secrets: Option<PathBuf>,
+    /// Variables steps don't inherit ([`JobSpec::hide_env`]).
+    hide_env: Vec<String>,
     identity: String,
 }
 
@@ -187,6 +190,9 @@ impl JobEnv for HostEnv {
             (None, false) => return Err(Error("the job has no secrets directory".into())),
         };
         let mut cmd = Command::new("sh");
+        for k in &self.hide_env {
+            cmd.env_remove(k);
+        }
         cmd.args(["-c", WRAPPER, "kiln-step", &step.script])
             .current_dir(dir)
             .envs(step.env.iter().cloned())

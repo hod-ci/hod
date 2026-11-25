@@ -309,6 +309,13 @@ pub struct Options {
     /// granted name that isn't here fails the job before it starts. Every
     /// value a job is granted is masked in all of its output.
     pub secrets: BTreeMap<String, secrecy::SecretString>,
+    /// Variables of this process that host steps must not inherit: where
+    /// `kiln run --secret NAME=env:VAR` read its values. Containers never
+    /// inherit this process's environment.
+    pub hide_env: Vec<String>,
+    /// Added to the error when a granted secret has no value, to say how
+    /// to supply one here.
+    pub missing_secret_hint: String,
     /// The CA a runner checks its server's certificate with, when it isn't a
     /// system one: steps with git config reach the server's git proxy, so
     /// they get it too, scoped to the proxy's URL.
@@ -357,6 +364,8 @@ impl Options {
             only: None,
             step_git_config: HashMap::new(),
             secrets: BTreeMap::new(),
+            hide_env: Vec::new(),
+            missing_secret_hint: String::new(),
             server_ca: None,
             job_timeout: JOB_TIMEOUT,
             max_job_timeout: None,
@@ -662,22 +671,41 @@ pub fn run(
     })
 }
 
-/// The names of the secrets that the jobs a run selects are granted
-/// ([`Options::only`]): what [`Options::secrets`] needs.
+/// The names of the secrets that the jobs a run selects
+/// ([`Options::only`]) are granted, for `event`: what
+/// [`Options::secrets`] needs. A job or step whose `if:` is already false
+/// for the event doesn't need its secrets; one whose `if:` depends on
+/// other jobs' results might, so it counts.
 pub fn granted_secrets(
     pipeline: &Pipeline,
+    event: &ir::Event,
     only: Option<&[String]>,
 ) -> Result<std::collections::BTreeSet<String>, Error> {
     let selected = select(&pipeline.ir.jobs, only)?;
-    Ok(pipeline
+    let vars = pipeline.eval_vars(event).ok();
+    let skipped = |job: &ir::Job, x: Option<&ir::Expr>| {
+        vars.as_ref().is_some_and(|vars| {
+            let ctx = pipeline.context(Some(job), event, vars, None);
+            matches!(pipeline.condition(x, &ctx), Ok(kiln_pipeline::Tri::False))
+        })
+    };
+    let mut out = std::collections::BTreeSet::new();
+    for job in pipeline
         .ir
         .jobs
         .iter()
         .filter(|j| selected.contains(&j.name))
-        .flat_map(|j| &j.steps)
-        .flat_map(|s| &s.secrets)
-        .map(|g| g.name.clone())
-        .collect())
+    {
+        if skipped(job, job.condition.as_option()) {
+            continue;
+        }
+        for step in &job.steps {
+            if !step.secrets.is_empty() && !skipped(job, step.condition.as_option()) {
+                out.extend(step.secrets.iter().map(|g| g.name.clone()));
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// The jobs to run: `only` and everything it needs, or every job. `only`

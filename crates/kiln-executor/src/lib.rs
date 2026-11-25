@@ -54,6 +54,9 @@ pub struct JobSpec {
     /// written to on the host (`$KILN_SECRETS`), which the caller creates
     /// with mode 0700. Containers get a tmpfs at [`SECRETS`] instead.
     pub secrets: Option<PathBuf>,
+    /// Variables of this process that steps must not inherit, such as where
+    /// a secret's value was read from. Only [`Host`] inherits any.
+    pub hide_env: Vec<String>,
     /// Give the job its own Docker daemon and the `docker` CLI
     /// (`docker: true`). Only [`Docker`] supports it.
     pub docker: bool,

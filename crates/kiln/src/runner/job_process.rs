@@ -158,6 +158,11 @@ fn run_job(
     let source = Source::from_git(Path::new(&start.source_dir))?;
 
     let mut opts = Options::new(source, work_dir.join("state"));
+    // Until secrets are stored on the server (docs/design/secrets.md, S3
+    // and S4), a job granted any fails before it starts.
+    opts.missing_secret_hint = ". The server can't supply secrets yet: they come in milestone 3; \
+        until then, run jobs that need secrets with kiln run --secret"
+        .into();
     if !a.default_image.is_empty() {
         opts.default_image = a.default_image.clone();
     }
