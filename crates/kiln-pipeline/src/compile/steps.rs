@@ -1,0 +1,308 @@
+//! Steps: their keys, `cache:` and `outputs:`.
+
+use buffa::MessageField;
+use kiln_proto::kiln::v1 as ir;
+
+use super::names::{closest, first_line, is_ident};
+use super::{CEL_RESERVED, Compiler, OUTPUT_TYPES, STEP_FUTURE, STEP_KEYS, Scope, Want, loc};
+use crate::presets;
+use crate::yaml::{Kind, Node};
+
+/// The outputs a job's steps declare, read without reporting anything:
+/// the ones with a valid name and type, for the jobs that need it. The
+/// job's own compilation reports the rest.
+pub(super) fn declared_outputs(job: &Node) -> Vec<(String, String)> {
+    fn field<'a>(m: &'a [(Node, Node)], key: &str) -> Option<&'a Node> {
+        m.iter()
+            .find(|(k, _)| matches!(&k.kind, Kind::Scalar(s) if s.value == key))
+            .map(|(_, v)| v)
+    }
+    let Kind::Map(fields) = &job.kind else {
+        return Vec::new();
+    };
+    let Some(Kind::Seq(steps)) = field(fields, "steps").map(|n| &n.kind) else {
+        return Vec::new();
+    };
+    let mut out: Vec<(String, String)> = Vec::new();
+    for step in steps {
+        let Kind::Map(step) = &step.kind else {
+            continue;
+        };
+        let Some(Kind::Map(decls)) = field(step, "outputs").map(|n| &n.kind) else {
+            continue;
+        };
+        for (k, v) in decls {
+            if let (Kind::Scalar(name), Kind::Scalar(ty)) = (&k.kind, &v.kind)
+                && output_name_problem(&name.value).is_none()
+                && let Some(ty) = output_type(&ty.value)
+                && !out.iter().any(|(n, _)| *n == name.value)
+            {
+                out.push((name.value.clone(), ty.to_string()));
+            }
+        }
+    }
+    out
+}
+
+/// Why `name` can't name an output, if it can't.
+pub(super) fn output_name_problem(name: &str) -> Option<String> {
+    if !is_ident(name) {
+        return Some(format!(
+            "{name:?} is not a valid output name (letters, digits and _, not starting with a digit)"
+        ));
+    }
+    if CEL_RESERVED.contains(&name) {
+        return Some(format!(
+            "{name:?} is a reserved word in expressions; pick another name"
+        ));
+    }
+    None
+}
+
+/// The output type `ty` names, spaces ignored: one of [`OUTPUT_TYPES`].
+pub(super) fn output_type(ty: &str) -> Option<&'static str> {
+    let ty: String = ty.chars().filter(|c| !c.is_whitespace()).collect();
+    OUTPUT_TYPES.iter().copied().find(|t| *t == ty)
+}
+
+impl Compiler<'_> {
+    /// A job's `cache:`: a list of preset names and `{paths, key_files}`
+    /// mappings (pipeline-format.md, section 7).
+    pub(super) fn dependency_caches(&mut self, n: &Node, job: &str) -> Vec<ir::DependencyCache> {
+        let what = format!("{job}: cache");
+        let Kind::Seq(items) = &n.kind else {
+            self.diags.add(
+                n.pos,
+                format!(
+                    "{what} must be a list of presets ({}) or {{paths, key_files}} entries",
+                    presets::cache_presets().join(", ")
+                ),
+            );
+            return Vec::new();
+        };
+        let mut out: Vec<ir::DependencyCache> = Vec::new();
+        for item in items {
+            let mut c = if let Kind::Scalar(name) = &item.kind {
+                match presets::cache_preset(&name.value) {
+                    Some(c) => c,
+                    None => {
+                        let known = presets::cache_presets();
+                        let hint = closest(&name.value, &known)
+                            .map(|s| format!(" (did you mean {s:?}?)"))
+                            .unwrap_or_default();
+                        self.diags.add(
+                            item.pos,
+                            format!(
+                                "{what}: unknown preset {:?}{hint}; built in: {}",
+                                name.value,
+                                known.join(", ")
+                            ),
+                        );
+                        continue;
+                    }
+                }
+            } else {
+                let entries = self.mapping(item, &what);
+                if entries.is_empty() {
+                    continue;
+                }
+                self.check_keys(&entries, &["paths", "key_files"], &[], &what);
+                let mut c = ir::DependencyCache::default();
+                for e in &entries {
+                    match e.key.as_str() {
+                        "paths" => c.paths = self.string_list(&e.value, &format!("{what}: paths")),
+                        "key_files" => {
+                            c.key_files = self.string_list(&e.value, &format!("{what}: key_files"))
+                        }
+                        _ => {}
+                    }
+                }
+                // Without key files an entry's key never changes, so it
+                // would be saved once and never refreshed.
+                for (key, list) in [("paths", &c.paths), ("key_files", &c.key_files)] {
+                    if list.is_empty() {
+                        self.diags.add(
+                            item.pos,
+                            format!("{what}: needs at least one entry in {key}"),
+                        );
+                    }
+                }
+                let problems: Vec<String> = c
+                    .paths
+                    .iter()
+                    .filter_map(|p| presets::check_path(p).err())
+                    .chain(
+                        c.key_files
+                            .iter()
+                            .filter_map(|k| presets::check_key_file(k).err()),
+                    )
+                    .collect();
+                for p in problems {
+                    self.diags.add(item.pos, format!("{what}: {p}"));
+                }
+                c
+            };
+            if out
+                .iter()
+                .any(|o| o.paths == c.paths && o.origin == c.origin)
+            {
+                self.diags
+                    .add(item.pos, format!("{what}: the same entry is listed twice"));
+                continue;
+            }
+            c.location = loc(item.pos);
+            out.push(c);
+        }
+        out
+    }
+
+    /// A step's `outputs:`: a mapping from names to types.
+    pub(super) fn step_outputs(&mut self, n: &Node, what: &str) -> Vec<ir::StepOutput> {
+        let what = format!("{what}: outputs");
+        if matches!(n.kind, Kind::Seq(_)) {
+            self.diags.add(
+                n.pos,
+                format!(
+                    "{what}: file paths are listed in `files:`; `outputs:` declares typed values, such as {{version: string}}"
+                ),
+            );
+            return Vec::new();
+        }
+        let mut out: Vec<ir::StepOutput> = Vec::new();
+        for e in self.mapping(n, &what) {
+            if let Some(problem) = output_name_problem(&e.key) {
+                self.diags.add(e.key_pos, format!("{what}: {problem}"));
+                continue;
+            }
+            let Some(ty) = self.scalar(&e.value, &format!("{what}: {}", e.key)) else {
+                continue;
+            };
+            let Some(ty) = output_type(&ty) else {
+                self.diags.add(
+                    e.value.pos,
+                    format!(
+                        "{what}: {}: unknown type {ty:?}; an output is one of {}",
+                        e.key,
+                        OUTPUT_TYPES.join(", ")
+                    ),
+                );
+                continue;
+            };
+            out.push(ir::StepOutput {
+                name: e.key,
+                r#type: ty.to_string(),
+                ..Default::default()
+            });
+        }
+        out
+    }
+
+    pub(super) fn step(&mut self, n: &Node, job: &str, index: usize, scope: Scope<'_>) -> ir::Step {
+        let what = format!("{job}: step {index}");
+        let mut s = ir::Step {
+            location: loc(n.pos),
+            ..Default::default()
+        };
+        let entries = self.mapping(n, &what);
+        self.check_keys(&entries, STEP_KEYS, STEP_FUTURE, &what);
+        let mut have_run = false;
+        for f in &entries {
+            match f.key.as_str() {
+                "name" => {
+                    s.name = self
+                        .scalar(&f.value, &format!("{what}: name"))
+                        .unwrap_or_default()
+                }
+                "run" => {
+                    have_run = true;
+                    s.run = self
+                        .scalar(&f.value, &format!("{what}: run"))
+                        .unwrap_or_default();
+                    if s.run.contains("${{") {
+                        self.diags.add(
+                            f.value.pos,
+                            format!(
+                                "{what}: run must not contain ${{{{ }}}} expressions; \
+                                 pass values through env and read them as $VARS (ADR-0002)"
+                            ),
+                        );
+                    }
+                }
+                "dir" => {
+                    s.dir = self
+                        .scalar(&f.value, &format!("{what}: dir"))
+                        .unwrap_or_default()
+                }
+                "env" => s.env = self.env(&f.value, &format!("{what}: env"), scope),
+                "if" => {
+                    if let Some(x) = self.expr(&f.value, format!("{what}: if"), Want::Bool, scope) {
+                        s.condition = MessageField::some(x);
+                    }
+                }
+                "cache" => {
+                    let entries = self.mapping(&f.value, &format!("{what}: cache"));
+                    self.check_keys(&entries, &["inputs"], &[], &format!("{what}: cache"));
+                    let mut cache = ir::StepCache::default();
+                    for x in &entries {
+                        cache.inputs = self.string_list(&x.value, &format!("{what}: cache.inputs"));
+                    }
+                    if cache.inputs.is_empty() {
+                        self.diags.add(
+                            f.value.pos,
+                            format!("{what}: cache needs at least one entry in inputs"),
+                        );
+                    }
+                    s.cache = MessageField::some(cache);
+                }
+                "files" => s.files = self.string_list(&f.value, &format!("{what}: files")),
+                "outputs" => s.outputs = self.step_outputs(&f.value, &what),
+                "timeout" => {
+                    s.timeout_ms = self
+                        .duration(&f.value, &format!("{what}: timeout"))
+                        .unwrap_or_default()
+                }
+                "allow_failure" => {
+                    let w = format!("{what}: allow_failure");
+                    if let Some(a) = self.allow_failure(&f.value, &w) {
+                        s.allow_failure = MessageField::some(a);
+                    }
+                }
+                "push" => {
+                    s.push = self.string_list(&f.value, &format!("{what}: push"));
+                    if s.push.is_empty() {
+                        self.diags.add(
+                            f.value.pos,
+                            format!(
+                                "{what}: push needs at least one ref pattern, such as refs/tags/v*"
+                            ),
+                        );
+                    }
+                    for p in &s.push {
+                        if let Some(e) = crate::push::pattern_error(p) {
+                            self.diags.add(f.value.pos, format!("{what}: push: {e}"));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        if !s.push.is_empty() && s.cache.is_set() {
+            let pos = entries
+                .iter()
+                .find(|e| e.key == "cache")
+                .map_or(n.pos, |e| e.key_pos);
+            self.diags.add(
+                pos,
+                format!("{what}: a step that pushes has side effects, so it can't have cache:"),
+            );
+        }
+        if !have_run && !entries.iter().any(|e| e.key == "uses") {
+            self.diags
+                .add(n.pos, format!("{what}: missing required key \"run\""));
+        }
+        if s.name.is_empty() {
+            s.name = first_line(&s.run, 60);
+        }
+        s
+    }
+}
