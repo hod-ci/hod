@@ -181,6 +181,7 @@ fn job_env(
         ("KILN_SHA".into(), event.sha.clone()),
         ("KILN_BRANCH".into(), event.branch.clone()),
         ("KILN_TAG".into(), event.tag.clone()),
+        ("KILN_SCHEDULE".into(), event.name.clone()),
         (
             "KILN_BASE_BRANCH".into(),
             event

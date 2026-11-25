@@ -4,15 +4,16 @@
 /// Event is the forge-neutral trigger of a run. It is the type of the `event`
 /// variable in CEL expressions, so its field names are a public API.
 ///
-/// v0 covers push, pull request, tag and manual events. Schedule and API
-/// events, and inputs for manual runs (docs/design/scheduling.md), come later.
+/// Push, pull request, tag, manual and schedule events. API events and
+/// inputs (docs/design/scheduling.md) come later.
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
 pub struct Event {
-    /// One of "push", "pull_request", "tag", "manual". A manual run (`kiln
-    /// trigger`) sets ref, sha, and branch or tag, like a push or tag event;
-    /// it has no before_sha, changed_files or commit_messages.
+    /// One of "push", "pull_request", "tag", "manual", "schedule". A manual
+    /// run (`kiln trigger`) sets ref, sha, and branch or tag, like a push or
+    /// tag event; it has no before_sha, changed_files or commit_messages. A
+    /// scheduled run is like a manual run on a branch, and sets name.
     ///
     /// Field 1: `type`
     #[serde(
@@ -144,6 +145,15 @@ pub struct Event {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub semver: ::buffa::MessageField<Semver, ::buffa::Inline<Semver>>,
+    /// The schedule's name for schedule events ("nightly"). Empty otherwise.
+    ///
+    /// Field 15: `name`
+    #[serde(
+        rename = "name",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub name: ::buffa::alloc::string::String,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -165,6 +175,7 @@ impl ::core::fmt::Debug for Event {
             .field("short_sha", &self.short_sha)
             .field("is_default_branch", &self.is_default_branch)
             .field("semver", &self.semver)
+            .field("name", &self.name)
             .finish()
     }
 }
@@ -257,6 +268,9 @@ impl ::buffa::Message for Event {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if !self.name.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.name) as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -328,6 +342,9 @@ impl ::buffa::Message for Event {
                 buf,
             );
             self.semver.write_to(__cache, buf);
+        }
+        if !self.name.is_empty() {
+            ::buffa::types::put_string_field(15u32, &self.name, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -464,6 +481,13 @@ impl ::buffa::Message for Event {
                     ctx,
                 )?;
             }
+            15u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.name, buf)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -486,6 +510,7 @@ impl ::buffa::Message for Event {
         self.short_sha.clear();
         self.is_default_branch = false;
         self.semver = ::buffa::MessageField::none();
+        self.name.clear();
         self.__buffa_unknown_fields.clear();
     }
 }

@@ -4,13 +4,14 @@
 /// Event is the forge-neutral trigger of a run. It is the type of the `event`
 /// variable in CEL expressions, so its field names are a public API.
 ///
-/// v0 covers push, pull request, tag and manual events. Schedule and API
-/// events, and inputs for manual runs (docs/design/scheduling.md), come later.
+/// Push, pull request, tag, manual and schedule events. API events and
+/// inputs (docs/design/scheduling.md) come later.
 #[derive(Clone, Debug, Default)]
 pub struct EventView<'a> {
-    /// One of "push", "pull_request", "tag", "manual". A manual run (`kiln
-    /// trigger`) sets ref, sha, and branch or tag, like a push or tag event;
-    /// it has no before_sha, changed_files or commit_messages.
+    /// One of "push", "pull_request", "tag", "manual", "schedule". A manual
+    /// run (`kiln trigger`) sets ref, sha, and branch or tag, like a push or
+    /// tag event; it has no before_sha, changed_files or commit_messages. A
+    /// scheduled run is like a manual run on a branch, and sets name.
     ///
     /// Field 1: `type`
     pub r#type: &'a str,
@@ -74,6 +75,10 @@ pub struct EventView<'a> {
     ///
     /// Field 14: `semver`
     pub semver: ::buffa::MessageFieldView<super::super::__buffa::view::SemverView<'a>>,
+    /// The schedule's name for schedule events ("nightly"). Empty otherwise.
+    ///
+    /// Field 15: `name`
+    pub name: &'a str,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for EventView<'a> {
@@ -246,6 +251,13 @@ impl<'a> ::buffa::MessageView<'a> for EventView<'a> {
                     }
                 }
             }
+            15u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.name = ::buffa::types::borrow_str(&mut cur)?;
+            }
             7u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
@@ -340,6 +352,7 @@ impl<'a> ::buffa::MessageView<'a> for EventView<'a> {
                 }
                 None => ::buffa::MessageField::none(),
             },
+            name: self.name.to_string(),
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -412,6 +425,9 @@ impl<'a> ::buffa::ViewEncode<'a> for EventView<'a> {
             size
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
+        }
+        if !self.name.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.name) as u64;
         }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
@@ -486,6 +502,9 @@ impl<'a> ::buffa::ViewEncode<'a> for EventView<'a> {
             );
             self.semver.write_to(__cache, buf);
         }
+        if !self.name.is_empty() {
+            ::buffa::types::put_string_field(15u32, &self.name, buf);
+        }
         self.__buffa_unknown_fields.write_to(buf);
     }
 }
@@ -556,6 +575,9 @@ impl<'__a> ::serde::Serialize for EventView<'__a> {
             if let ::core::option::Option::Some(__v) = self.semver.as_option() {
                 __map.serialize_entry("semver", __v)?;
             }
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.name) {
+            __map.serialize_entry("name", self.name)?;
         }
         __map.end()
     }
@@ -644,9 +666,10 @@ impl EventOwnedView {
     pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
         self.0.into_bytes()
     }
-    /// One of "push", "pull_request", "tag", "manual". A manual run (`kiln
-    /// trigger`) sets ref, sha, and branch or tag, like a push or tag event;
-    /// it has no before_sha, changed_files or commit_messages.
+    /// One of "push", "pull_request", "tag", "manual", "schedule". A manual
+    /// run (`kiln trigger`) sets ref, sha, and branch or tag, like a push or
+    /// tag event; it has no before_sha, changed_files or commit_messages. A
+    /// scheduled run is like a manual run on a branch, and sets name.
     ///
     /// Field 1: `type`
     #[must_use]
@@ -755,6 +778,13 @@ impl EventOwnedView {
         &self,
     ) -> &::buffa::MessageFieldView<super::super::__buffa::view::SemverView<'_>> {
         &self.0.reborrow().semver
+    }
+    /// The schedule's name for schedule events ("nightly"). Empty otherwise.
+    ///
+    /// Field 15: `name`
+    #[must_use]
+    pub fn name(&self) -> &'_ str {
+        self.0.reborrow().name
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<EventView<'static>>> for EventOwnedView {

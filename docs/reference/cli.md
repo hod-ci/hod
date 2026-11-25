@@ -103,7 +103,7 @@ Options:
           Event type
 
           [default: push]
-          [possible values: push, pull_request, tag, manual]
+          [possible values: push, pull_request, tag, manual, schedule]
 
       --ref <REF>
           Branch or tag name, or a full ref (manual: a tag needs refs/tags/) [default: the current git branch]
@@ -118,6 +118,9 @@ Options:
 
       --from-fork
           pull_request: the head branch is in a fork
+
+      --schedule <NAME>
+          schedule: the schedule's name (event.name)
 
   -h, --help
           Print help
@@ -167,7 +170,7 @@ Options:
           Event type
 
           [default: push]
-          [possible values: push, pull_request, tag, manual]
+          [possible values: push, pull_request, tag, manual, schedule]
 
       --ref <REF>
           Branch or tag name, or a full ref (manual: a tag needs refs/tags/) [default: the current git branch]
@@ -182,6 +185,9 @@ Options:
 
       --from-fork
           pull_request: the head branch is in a fork
+
+      --schedule <NAME>
+          schedule: the schedule's name (event.name)
 
       --job <NAME>
           Run only this job and the jobs it needs; repeat for several

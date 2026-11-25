@@ -87,9 +87,11 @@ const ERROR_CASES: &[(&str, &str, &[&str])] = &[
         &[r#"job a: "environment" is not supported in v0 yet"#],
     ),
     (
-        "future trigger",
+        "schedule in on",
         "version: 0\non:\n  schedule: {}\njobs:\n  a:\n    steps: [{run: x}]\n",
-        &[r#"on: "schedule" is not supported in v0 yet"#],
+        &[
+            "on: schedules aren't part of the pipeline: create them on the server with `kiln schedules create`, and every pipeline runs on them",
+        ],
     ),
     (
         "if must be bool",

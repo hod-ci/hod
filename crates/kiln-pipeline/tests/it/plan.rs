@@ -223,6 +223,38 @@ fn manual_runs_ignore_on_filters() {
     assert_eq!(statuses(&plan)["lint"], Status::Run);
 }
 
+#[test]
+fn scheduled_runs_fire_without_on_and_see_their_name() {
+    // Schedules live on the server (ADR-0017): every pipeline runs on them,
+    // and jobs pick theirs with event.name.
+    let src = r#"
+version: 0
+on: [push]
+jobs:
+  nightly:
+    if: event.type == "schedule" && event.name == "nightly"
+    steps: [{run: x}]
+  always:
+    steps: [{run: x}]
+"#;
+    let p = compile("p.yaml", src, &mut checker()).unwrap_or_else(|d| panic!("{d}"));
+    let ev = |name: &str| ir::Event {
+        r#type: "schedule".into(),
+        name: name.into(),
+        branch: "main".into(),
+        r#ref: "refs/heads/main".into(),
+        sha: "abcdef0123".into(),
+        ..Default::default()
+    };
+    let nightly = plan(&p, &ev("nightly")).unwrap();
+    assert!(nightly.triggered, "{}", nightly.trigger_reason);
+    assert_eq!(nightly.trigger_reason, "scheduled runs are always allowed");
+    assert_eq!(statuses(&nightly)["nightly"], Status::Run);
+    let hourly = plan(&p, &ev("hourly")).unwrap();
+    assert_ne!(statuses(&hourly)["nightly"], Status::Run);
+    assert_eq!(statuses(&hourly)["always"], Status::Run);
+}
+
 fn results(rs: &[(&str, &str)]) -> HashMap<String, ir::JobResult> {
     rs.iter()
         .map(|(n, r)| {

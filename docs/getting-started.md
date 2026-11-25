@@ -125,8 +125,10 @@ What each part does:
 | A release of one package in a monorepo (`api/v1.2.0`) | `has(event.semver) && event.semver.prefix == "api/"` |
 | Files under some paths changed | `changed("api/**", "proto/**", "buf.yaml")` |
 | A pull request into `main` | `has(event.pull_request) && event.pull_request.base_branch == "main"` |
+| Only on the `nightly` schedule | `event.type == "schedule" && event.name == "nightly"` |
+| Not on schedules | `event.type != "schedule"` |
 
-`changed()` takes up to ten string patterns, with the same rules as `cache.inputs`: `*` stays within a directory, `**` crosses directories, a directory name (`docs`) covers everything under it, and `./src` is the same as `src`. When Kiln doesn't know what changed (tags, manual runs, `kiln run` without `--changed`), `changed()` is true, so the work runs.
+`changed()` takes up to ten string patterns, with the same rules as `cache.inputs`: `*` stays within a directory, `**` crosses directories, a directory name (`docs`) covers everything under it, and `./src` is the same as `src`. When Kiln doesn't know what changed (tags, manual and scheduled runs, `kiln run` without `--changed`), `changed()` is true, so the work runs.
 
 ### Values Kiln gives you
 
@@ -134,13 +136,14 @@ In expressions (`if:`, `vars`, `${{ }}`) the event is `event`, and in every step
 
 | Event field | Example | Environment variable |
 |---|---|---|
-| `event.type` | `"push"`, `"pull_request"`, `"tag"`, `"manual"` | `KILN_EVENT` |
+| `event.type` | `"push"`, `"pull_request"`, `"tag"`, `"manual"`, `"schedule"` | `KILN_EVENT` |
 | `event.ref` | `"refs/heads/main"` | `KILN_REF` |
 | `event.sha` | `"3f9c2a1…"` | `KILN_SHA` |
 | `event.short_sha` | `"3f9c2a1"` | |
-| `event.branch` | `"main"` (pushes, and manual runs on a branch) | `KILN_BRANCH` |
+| `event.branch` | `"main"` (pushes, scheduled runs, and manual runs on a branch) | `KILN_BRANCH` |
 | `event.is_default_branch` | `true` for a push to the default branch | |
 | `event.tag` | `"v1.2.0"` (tags only) | `KILN_TAG` |
+| `event.name` | `"nightly"`: the schedule's name (scheduled runs only) | `KILN_SCHEDULE` |
 | `event.semver` | set for version tags: `prefix`, `major`, `minor`, `patch`, `prerelease`, `build`, `version` (`"1.2.0-rc.1"`, without `v` or prefix) | |
 | `event.before_sha` | the commit before a push | |
 | `event.changed_files` | `["src/app.ts"]` | |

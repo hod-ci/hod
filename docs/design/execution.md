@@ -55,7 +55,7 @@ Each step's script runs with `bash -eo pipefail` if the environment has bash, el
 
 Environment, in increasing precedence:
 
-1. Kiln's variables: `CI=true`, `KILN=true`, `KILN_RUN_ID`, `KILN_RUN_ATTEMPT`, `KILN_JOB`, `KILN_EVENT`, `KILN_REF`, `KILN_SHA`, `KILN_BRANCH`, `KILN_TAG`, `KILN_BASE_BRANCH` (a pull request's base branch), `KILN_WORKSPACE`, and `DOCKER_HOST` for `docker: true` jobs. `env:` can't set `KILN` or these `KILN_*` names (`kiln_pipeline::BUILTIN_ENV`); other `KILN_*` names, such as the CLI's `KILN_SERVER`, are free. `KILN_RUN_ATTEMPT` is the run's attempt, from 1: rerunning a run's failed jobs on the server starts its next attempt (server-state.md). It is always 1 for `kiln run`.
+1. Kiln's variables: `CI=true`, `KILN=true`, `KILN_RUN_ID`, `KILN_RUN_ATTEMPT`, `KILN_JOB`, `KILN_EVENT`, `KILN_REF`, `KILN_SHA`, `KILN_BRANCH`, `KILN_TAG`, `KILN_SCHEDULE` (a scheduled run's schedule), `KILN_BASE_BRANCH` (a pull request's base branch), `KILN_WORKSPACE`, and `DOCKER_HOST` for `docker: true` jobs. `env:` can't set `KILN` or these `KILN_*` names (`kiln_pipeline::BUILTIN_ENV`); other `KILN_*` names, such as the CLI's `KILN_SERVER`, are free. `KILN_RUN_ATTEMPT` is the run's attempt, from 1: rerunning a run's failed jobs on the server starts its next attempt (server-state.md). It is always 1 for `kiln run`.
 2. The job's `env:`.
 3. The step's `env:`.
 

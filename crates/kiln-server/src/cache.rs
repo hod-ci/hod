@@ -88,7 +88,7 @@ pub fn access(trigger: &str, git_ref: &str, event: &ir::Event, default_branch: &
             Some(pr) if pr.number > 0 => format!("refs/pull/{}", pr.number),
             _ => return Access::Off("the pull request has no number"),
         },
-        "push" | "manual" => {
+        "push" | "manual" | "schedule" => {
             if !git_ref.starts_with("refs/heads/") || default_branch.is_empty() {
                 return Access::Off("the run isn't on a branch");
             }

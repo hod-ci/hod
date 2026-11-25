@@ -18,7 +18,7 @@ use yaml_rust2::scanner::TScalarStyle;
 const TOP_KEYS: &[&str] = &["version", "on", "vars", "concurrency", "jobs"];
 const TOP_FUTURE: &[&str] = &["inputs", "registries"];
 const TRIGGER_KEYS: &[&str] = &["push", "pull_request"];
-const TRIGGER_FUTURE: &[&str] = &["schedule", "manual", "api"];
+const TRIGGER_FUTURE: &[&str] = &["manual", "api"];
 const JOB_KEYS: &[&str] = &[
     "needs",
     "runs-on",
@@ -360,6 +360,15 @@ impl Compiler<'_> {
     fn check_keys(&mut self, entries: &[Entry], allowed: &[&str], future: &[&str], what: &str) {
         for e in entries {
             if allowed.contains(&e.key.as_str()) {
+                continue;
+            }
+            if what == "on" && e.key == "schedule" {
+                self.diags.add(
+                    e.key_pos,
+                    "on: schedules aren't part of the pipeline: create them on the server \
+                     with `kiln schedules create`, and every pipeline runs on them"
+                        .to_string(),
+                );
                 continue;
             }
             if future.contains(&e.key.as_str()) {

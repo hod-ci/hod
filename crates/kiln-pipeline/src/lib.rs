@@ -43,6 +43,7 @@ pub const BUILTIN_ENV: &[&str] = &[
     "KILN_SHA",
     "KILN_BRANCH",
     "KILN_TAG",
+    "KILN_SCHEDULE",
     "KILN_BASE_BRANCH",
     "KILN_WORKSPACE",
 ];

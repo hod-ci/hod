@@ -156,6 +156,9 @@ pub(crate) struct EventArgs {
     /// pull_request: the head branch is in a fork
     #[arg(long)]
     from_fork: bool,
+    /// schedule: the schedule's name (event.name)
+    #[arg(long, value_name = "NAME")]
+    schedule: Option<String>,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -165,6 +168,7 @@ enum EventType {
     PullRequest,
     Tag,
     Manual,
+    Schedule,
 }
 
 /// The command tree, as `kiln` parses it and documents it.
@@ -351,6 +355,11 @@ fn event_from_flags(a: &EventArgs) -> Result<ir::Event> {
             ev.r#ref = format!("refs/tags/{name}");
             ev.tag = name;
         }
+        EventType::Schedule => {
+            ev.r#type = "schedule".into();
+            ev.r#ref = format!("refs/heads/{name}");
+            ev.branch = name;
+        }
         EventType::Manual => {
             ev.r#type = "manual".into();
             match a
@@ -379,6 +388,12 @@ fn event_from_flags(a: &EventArgs) -> Result<ir::Event> {
                 ..Default::default()
             });
         }
+    }
+    if let Some(s) = &a.schedule {
+        if !matches!(a.event, EventType::Schedule) {
+            return Err("plan: --schedule needs --event schedule".into());
+        }
+        ev.name = s.clone();
     }
     ev.changed_files = match (&a.changed, a.event) {
         (Some(list), _) => list
