@@ -665,7 +665,7 @@ impl Executor for Docker {
             res.remove(self);
             return Err(e);
         }
-        Ok(Box::new(Container {
+        let mut container = Container {
             docker: self.clone(),
             name: job.name.clone(),
             identity: id,
@@ -674,7 +674,15 @@ impl Executor for Docker {
             secrets: job.secrets.is_some(),
             user: None,
             finished: false,
-        }))
+        };
+        if container.secrets {
+            // Every step can list the directory, empty while it has no
+            // secrets; the tmpfs starts out root's.
+            container.user().and_then(|user| {
+                self.output(&["exec", "--user", "0", &job.name, "chown", &user, SECRETS])
+            })?;
+        }
+        Ok(Box::new(container))
     }
 }
 
@@ -718,7 +726,7 @@ impl Container {
         for s in secrets {
             let path = format!("{SECRETS}/{}", s.name);
             paths.push(path.clone());
-            let script = "umask 077; chown \"$2\" \"${1%/*}\" && rm -f \"$1\" && cat >\"$1\" && chown \"$2\" \"$1\" && chmod 0400 \"$1\"";
+            let script = "umask 077; rm -f \"$1\" && cat >\"$1\" && chown \"$2\" \"$1\" && chmod 0400 \"$1\"";
             let args = [
                 "exec",
                 "-i",
