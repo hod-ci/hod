@@ -79,7 +79,7 @@ pub(crate) struct RunnerArgs {
     #[arg(long, env = "KILN_RUNNER_ALLOW_DOCKER")]
     allow_docker: bool,
     /// Image of the Docker daemon `docker: true` jobs get
-    #[arg(long, value_name = "IMAGE", default_value = kiln_executor::DIND_IMAGE)]
+    #[arg(long, value_name = "IMAGE", env = "KILN_DIND_IMAGE", default_value = kiln_executor::DIND_IMAGE)]
     dind_image: String,
     /// Image for jobs without image: [default: the engine's, debian:12-slim]
     #[arg(long, value_name = "IMAGE")]

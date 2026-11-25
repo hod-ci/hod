@@ -46,7 +46,7 @@ pub(crate) struct RunArgs {
     #[arg(long, value_name = "NAME")]
     network: Option<String>,
     /// Image of the Docker daemon that `docker: true` jobs get
-    #[arg(long, value_name = "IMAGE", default_value = kiln_executor::DIND_IMAGE)]
+    #[arg(long, value_name = "IMAGE", env = "KILN_DIND_IMAGE", default_value = kiln_executor::DIND_IMAGE)]
     dind_image: String,
     /// Where a secret the pipeline grants comes from: NAME=env:VAR,
     /// NAME=file:PATH or NAME=cmd:COMMAND; repeat for several. A granted

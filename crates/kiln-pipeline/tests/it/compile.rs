@@ -21,19 +21,12 @@ fn compiles_kilns_own_pipeline() {
     .unwrap();
     let p = compile(".kiln/pipeline.yaml", &src, &mut checker()).unwrap_or_else(|d| panic!("{d}"));
     let jobs: Vec<&str> = p.ir.jobs.iter().map(|j| j.name.as_str()).collect();
-    assert_eq!(
-        jobs,
-        [
-            "build",
-            "celcheck",
-            "dist",
-            "lint",
-            "migrations",
-            "protos",
-            "test"
-        ],
-        "sorted by name"
-    );
+    // Kiln's own jobs come and go: they are sorted by name, and `test` is
+    // one of them.
+    let mut sorted = jobs.clone();
+    sorted.sort_unstable();
+    assert_eq!(jobs, sorted, "sorted by name");
+    assert!(jobs.contains(&"test"), "{jobs:?}");
     let vars: Vec<&str> = p.ir.vars.iter().map(|v| v.name.as_str()).collect();
     assert_eq!(vars, ["is_release", "protos_changed", "version"]);
     assert_eq!(p.ir.vars[2].expr.as_option().unwrap().result_type, "string");

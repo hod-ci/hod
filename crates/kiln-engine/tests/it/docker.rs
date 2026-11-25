@@ -63,6 +63,12 @@ fn run_in_docker_with(
     let p =
         kiln_pipeline::compile("p.yaml", pipeline, &mut checker).unwrap_or_else(|d| panic!("{d}"));
     let mut opts = Options::new(source, dir.join("state"));
+    // KILN_DOCKER_NETWORK=host, for machines whose bridge network doesn't
+    // work, and so `docker: true` jobs reach the test registry their
+    // daemon pulls through (dev/start-test-services.sh).
+    if let Ok(network) = std::env::var("KILN_DOCKER_NETWORK") {
+        opts.docker = Arc::new(Docker::new().with_network(Some(network)));
+    }
     tweak(&mut opts);
     let reporter = Arc::new(Collect::default());
     let ev = ir::Event {
@@ -228,9 +234,13 @@ jobs:
     for want in ["tcp://127.0.0.1:2375", "inner", "from-tmp", "hello"] {
         assert!(a.iter().any(|l| l == want), "{want:?} missing in {a:#?}");
     }
+    // The default daemon image, or the one KILN_DIND_IMAGE names (Kiln's
+    // own tests: dev/start-test-services.sh).
+    let dind =
+        std::env::var("KILN_DIND_IMAGE").unwrap_or_else(|_| kiln_executor::DIND_IMAGE.into());
     assert!(
         a.iter()
-            .any(|l| l.starts_with("starting Docker daemon (docker:")),
+            .any(|l| l.starts_with(&format!("starting Docker daemon ({dind},"))),
         "{a:#?}"
     );
     assert_eq!(lines(&logs, "plain"), ["no docker"]);

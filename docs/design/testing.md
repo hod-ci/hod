@@ -37,6 +37,8 @@ Every tier runs in every `just test` and in every run of Kiln's pipeline, apart 
 | Ecosystem *(planned)* | Real repositories' CI ported to Kiln pipelines (docs/research/ci-migration): `kiln plan` snapshotted. It doubles as a check of the pipeline format |
 | Real hosted forges | GitHub (checked by hand on github.com, phase 9). Test accounts on hosted forges need secrets, so they would run on the default branch only, never for fork pull requests. Later |
 
+**Pulls inside job daemons.** Each `docker: true` job's daemon starts with no images, and pulling the same ones from Docker Hub for every test ran into its rate limit (429). `dev/start-test-services.sh` keeps a local registry, `kiln-test-registry`, filled from this machine's own images (`images=` in the script: add any image a test pulls inside a job's daemon), and builds `kiln-test-dind`, a daemon image that uses it as its mirror. `just test` sets `KILN_DIND_IMAGE` to it, which `kiln_executor::Docker::new()` and `--dind-image` read. Registry mirrors for every runner are KIL-84.
+
 GitLab takes minutes to start, so it must never be on the critical path. `just test` starts the test services (`dev/start-test-services.sh` *(planned)*: Postgres, Forgejo, GitLab) before cargo builds anything, so they boot while the tests compile, and the harness only waits for them. Kiln's own `test` job does the same as its first command.
 
 ## 4. Running tests

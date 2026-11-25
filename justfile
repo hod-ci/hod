@@ -156,9 +156,15 @@ breaking against="main":
 # nextest doesn't run. Docker and Postgres tests must run here, not skip:
 # they fail if either is missing (KILN_REQUIRE_DOCKER, KILN_REQUIRE_DB).
 # Pass nextest arguments to narrow it down: just test -E 'test(runner)'.
+# dev/start-test-services.sh starts what the tests need first, so it is up
+# by the time they have built.
 test *args: tools
-    KILN_REQUIRE_DOCKER=1 KILN_REQUIRE_DB=1 PATH="$PWD/tools/rust/bin:$PATH" cargo nextest run --workspace {{args}}
-    KILN_REQUIRE_DOCKER=1 KILN_REQUIRE_DB=1 cargo test --workspace --doc
+    #!/usr/bin/env bash
+    set -euo pipefail
+    set -a; eval "$(dev/start-test-services.sh)"; set +a
+    export KILN_REQUIRE_DOCKER=1 KILN_REQUIRE_DB=1 PATH="$PWD/tools/rust/bin:$PATH"
+    cargo nextest run --workspace {{args}}
+    cargo test --workspace --doc
 
 # Record the webhook payloads a real Forgejo sends (pushes, tags, pull
 # requests, a fork's pull request) into kiln-forge's test fixtures, by running

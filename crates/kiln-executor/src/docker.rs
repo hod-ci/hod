@@ -26,7 +26,8 @@ mod services;
 const STEP_PID: &str = "/tmp/.kiln-step.pid";
 
 /// The default image of a job's Docker daemon: the same Docker version as
-/// the CLI in Kiln's own image.
+/// the CLI in Kiln's own image. `KILN_DIND_IMAGE` replaces it
+/// ([`Docker::new`], and the CLI's `--dind-image`).
 pub const DIND_IMAGE: &str = "docker:29.9.2-dind";
 
 /// Where a `docker: true` job reaches its daemon: the loopback of the network
@@ -107,7 +108,12 @@ impl Default for Docker {
         Docker {
             program: "docker".into(),
             network: None,
-            dind_image: DIND_IMAGE.into(),
+            // Kiln's own tests set it, to a daemon that pulls through a
+            // local registry (dev/start-test-services.sh).
+            dind_image: std::env::var("KILN_DIND_IMAGE")
+                .ok()
+                .filter(|i| !i.is_empty())
+                .unwrap_or_else(|| DIND_IMAGE.into()),
             allow_dind: true,
         }
     }

@@ -216,6 +216,7 @@ Options:
       --dind-image <IMAGE>
           Image of the Docker daemon that `docker: true` jobs get
 
+          [env: KILN_DIND_IMAGE]
           [default: docker:29.9.2-dind]
 
       --secret <NAME=SOURCE>
@@ -1004,6 +1005,7 @@ Options:
       --dind-image <IMAGE>
           Image of the Docker daemon `docker: true` jobs get
 
+          [env: KILN_DIND_IMAGE]
           [default: docker:29.9.2-dind]
 
       --default-image <IMAGE>
