@@ -50,6 +50,9 @@ hmac = "0.13.0"
 libc = "0.2.191"
 # Snapshot tests (docs/design/testing.md, section 2).
 insta = "1.49.0"
+# Property tests (docs/design/testing.md, section 3): PROPTEST_CASES raises
+# the case count in the nightly run.
+proptest = { version = "1", default-features = false, features = ["std", "bit-set"] }
 # Snapshot filters in the test helpers (kiln_server::testing::TestContext).
 regex = "1.13.2"
 object_store = { version = "0.14.2", features = ["aws"] }

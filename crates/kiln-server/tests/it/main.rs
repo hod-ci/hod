@@ -11,6 +11,7 @@
 
 mod advance;
 mod cache;
+mod cron_props;
 mod git;
 mod openapi;
 mod runners;

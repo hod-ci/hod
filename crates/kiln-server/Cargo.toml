@@ -58,6 +58,7 @@ uuid.workspace = true
 testing = ["dep:rcgen", "dep:regex", "kiln-store/testing"]
 
 [dev-dependencies]
+proptest.workspace = true
 kiln-server = { workspace = true, features = ["testing"] }
 connectrpc = { workspace = true, features = ["client"] }
 kiln-proto = { workspace = true, features = ["client"] }
