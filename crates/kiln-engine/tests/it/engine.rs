@@ -531,14 +531,16 @@ jobs:
         root: f.dir.join("storage"),
         calls: Mutex::new(Vec::new()),
     });
-    let job = |name: &str, needs: &HashMap<String, ir::JobResult>, n: usize| {
+    let job = |name: &str, results: &HashMap<String, ir::JobResult>, n: usize| {
         let reporter = Arc::new(Collect::default());
+        let def = p.ir.jobs.iter().find(|j| j.name == name).unwrap();
         let report = run_job(
             JobRequest {
                 pipeline: &p,
                 event: &ev,
                 job: name,
-                needs,
+                results,
+                needs: &p.concrete_needs(def),
                 attempt: 1,
                 run_attempt: 2,
                 run_id: "r1",
@@ -624,13 +626,14 @@ fn run_job_rejects_unknown_jobs_and_honours_cancel() {
         root: f.dir.join("storage"),
         calls: Mutex::new(Vec::new()),
     });
-    let needs = HashMap::new();
+    let results = HashMap::new();
     let run_dir = f.dir.join("run");
     let req = |job| JobRequest {
         pipeline: &p,
         event: &ev,
         job,
-        needs: &needs,
+        results: &results,
+        needs: &[],
         attempt: 1,
         run_attempt: 1,
         run_id: "r",

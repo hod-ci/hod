@@ -194,6 +194,11 @@ impl Runner {
     }
 }
 
+/// The assigned job's name.
+pub(crate) fn job_name(a: &ir::JobAssignment) -> &str {
+    a.job.name.as_str()
+}
+
 fn assigned(r: &ir::SyncResponse) -> Vec<ir::JobAssignment> {
     r.actions
         .iter()
@@ -737,7 +742,7 @@ async fn duplicate_and_late_calls_are_harmless() {
     // A runner that goes quiet loses its job to another; its late calls,
     // with the old lease or its job token, are refused.
     let quiet = r.take().await;
-    assert_eq!(quiet.job_name, "test");
+    assert_eq!(job_name(&quiet), "test");
     let other = Runner::register(&f.s, &["linux"]).await;
     let deadline = Instant::now() + Duration::from_secs(10);
     let taken = loop {
@@ -778,12 +783,10 @@ async fn a_run_goes_through_a_runner_with_its_log() {
 
     // Only build can run: test needs it, and gpu needs a label r lacks.
     let a = r.take().await;
-    assert_eq!(
-        (a.job_name.as_str(), a.attempt, a.run_attempt),
-        ("build", 1, 1)
-    );
+    assert_eq!((job_name(&a), a.attempt, a.run_attempt), ("build", 1, 1));
     assert!(a.source.clone_url.starts_with("file://"));
-    assert_eq!(a.pipeline.jobs.len(), 3);
+    // Only its own job, not the whole pipeline.
+    assert_eq!(a.job.steps.len(), 2);
     let now = f.run(&run).await;
     assert_eq!(now.status, RunStatus::Running);
     assert_eq!(status(&now, "build"), JobStatus::Assigned);
@@ -841,8 +844,8 @@ async fn a_run_goes_through_a_runner_with_its_log() {
 
     // test is next, and knows how build ended.
     let b = r.take().await;
-    assert_eq!(b.job_name, "test");
-    assert_eq!(b.needs["build"].result, "success");
+    assert_eq!(job_name(&b), "test");
+    assert_eq!(b.job_results["build"].result, "success");
     // An outcome that isn't set is refused; a checkout failure is an
     // error (the outcome's code decides).
     let err = r.complete(&b, "unspecified").await.unwrap_err();
@@ -858,7 +861,7 @@ async fn a_run_goes_through_a_runner_with_its_log() {
     // A runner with the gpu label takes the last one.
     let g = Runner::register(&f.s, &["linux", "gpu"]).await;
     let c = g.take().await;
-    assert_eq!(c.job_name, "gpu");
+    assert_eq!(job_name(&c), "gpu");
     g.complete(&c, "success").await.unwrap();
     let now = f.run(&run).await;
     assert_eq!(
@@ -1394,8 +1397,10 @@ async fn outputs_must_be_the_jobs_own_uploads() {
 
     // The job that needs it gets a URL to download it.
     let b = r.take().await;
-    assert_eq!(b.job_name, "test");
-    let blob = &b.inputs["build"].archives[0];
+    assert_eq!(job_name(&b), "test");
+    assert_eq!(b.needs.len(), 1);
+    assert_eq!(b.needs[0].name, "build");
+    let blob = &b.needs[0].outputs.archives[0];
     assert_eq!(blob.key, up.key);
     let got = f.http.get(&blob.url).send().await.unwrap();
     assert_eq!(got.text().await.unwrap(), "hello");
@@ -1453,14 +1458,14 @@ async fn docker_jobs_go_only_to_runners_that_allow_docker() {
     // docker job says why it waits.
     let plain = Runner::register_with(&f.s, &["linux"], &["docker"]).await;
     let a = plain.take().await;
-    assert_eq!(a.job_name, "plain");
+    assert_eq!(job_name(&a), "plain");
     assert!(assigned(&plain.sync(&[(&a.job_id, a.lease)], 1).await).is_empty());
     let dind = f.job(&run, "dind").await;
     assert_eq!(dind.status, JobStatus::Queued);
     assert_eq!(dind.reason, "no online runner offers capability dind");
 
     let docker = Runner::register_with(&f.s, &["linux"], &["docker", "dind"]).await;
-    assert_eq!(docker.take().await.job_name, "dind");
+    assert_eq!(job_name(&docker.take().await), "dind");
 }
 
 /// Polls `run` until `done` holds of it, for at most 10 s.
@@ -1558,4 +1563,50 @@ async fn a_timed_out_job_is_retried_on_the_next_sync() {
         Some((JobResult::TimedOut, Some(ReasonCode::Timeout))),
         "the rule's one retry is used up"
     );
+}
+
+#[tokio::test]
+async fn an_assignment_carries_its_job_and_what_it_needs_by_key() {
+    let Some(s) = TestServer::start().await else {
+        return;
+    };
+    let src = r#"version: 0
+on: [push]
+vars:
+  greeting: '"hi"'
+jobs:
+  m:
+    matrix: {x: [a, b]}
+    steps: [{run: make}]
+  use:
+    needs: [m]
+    steps: [{run: make use}]
+"#;
+    let f = Fixture {
+        s,
+        repo: GitRepo::new("runners-slim", &[(".kiln/pipeline.yaml", src)]),
+        http: reqwest::Client::new(),
+    };
+    f.trigger().await;
+    let r = Runner::register(&f.s, &["linux"]).await;
+    for want in ["m (a)", "m (b)"] {
+        let a = r.take().await;
+        assert_eq!(job_name(&a), want);
+        assert!(a.needs.is_empty() && a.job_results.is_empty());
+        r.complete(&a, "success").await.unwrap();
+    }
+    let a = r.take().await;
+    assert_eq!(job_name(&a), "use");
+    assert_eq!(a.job.steps.len(), 1);
+    assert_eq!(a.vars.len(), 1, "the pipeline's vars come along");
+    // `jobs.m` is the matrix as a whole; its outputs come per instance, in
+    // matrix order.
+    let results: Vec<_> = a
+        .job_results
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.result.as_str()))
+        .collect();
+    assert_eq!(results, [("m", "success")]);
+    let needs: Vec<_> = a.needs.iter().map(|n| n.name.as_str()).collect();
+    assert_eq!(needs, ["m (a)", "m (b)"]);
 }

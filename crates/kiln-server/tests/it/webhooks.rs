@@ -333,7 +333,7 @@ async fn a_push_starts_a_run_once_and_reports_statuses() {
     // A runner takes build: starting, then running once it reports in.
     let runner = Runner::register(&f.s, &["linux"]).await;
     let a = runner.take().await;
-    assert_eq!(a.job_name, "build");
+    assert_eq!(crate::runners::job_name(&a), "build");
     f.described(&second, "kiln/build (push)", "starting").await;
     runner.push(&a, vec![]).await.unwrap();
     f.described(&second, "kiln/build (push)", "running").await;

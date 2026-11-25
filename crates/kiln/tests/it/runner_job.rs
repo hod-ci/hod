@@ -133,14 +133,21 @@ impl Fixture {
         let assignment = ir::JobAssignment {
             job_id: format!("{job}-{n}"),
             run_id: self.run_id.clone(),
-            job_name: job.into(),
-            pipeline: MessageField::some(self.pipeline.clone()),
+            job: MessageField::some(
+                self.pipeline
+                    .jobs
+                    .iter()
+                    .find(|j| j.name == job)
+                    .cloned()
+                    .unwrap(),
+            ),
+            vars: self.pipeline.vars.clone(),
             event: MessageField::some(ir::Event {
                 r#type: "push".into(),
                 r#ref: "refs/heads/main".into(),
                 ..Default::default()
             }),
-            needs: needs
+            job_results: needs
                 .iter()
                 .map(|n| {
                     (
@@ -150,6 +157,13 @@ impl Fixture {
                             ..Default::default()
                         },
                     )
+                })
+                .collect(),
+            needs: needs
+                .iter()
+                .map(|n| ir::NeededJob {
+                    name: n.to_string(),
+                    ..Default::default()
                 })
                 .collect(),
             cache: if cache {

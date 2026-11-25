@@ -547,7 +547,7 @@ async fn supervise(args: RunnerArgs, server: String, token: Option<String>) -> R
                             jobs.insert(
                                 a.job_id.clone(),
                                 Running {
-                                    name: a.job_name.clone(),
+                                    name: task::job_name(&a).to_string(),
                                     lease: a.lease,
                                     grace,
                                     deadline: lease_deadline(sent, ttl, grace),

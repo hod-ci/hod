@@ -123,18 +123,26 @@ fn run_job(
         .assignment
         .as_option()
         .ok_or("JobStart has no assignment")?;
-    let ir = a
-        .pipeline
+    let job = a
+        .job
         .as_option()
         .cloned()
-        .ok_or("the assignment has no pipeline")?;
-    let pipeline = Pipeline::from_ir(ir);
+        .ok_or("the assignment has no job")?;
+    let name = job.name.clone();
+    // The pipeline as far as the job sees it: the vars and itself. The
+    // server sent the results of what it needs combined by job key.
+    let pipeline = Pipeline::from_ir(ir::Pipeline {
+        vars: a.vars.clone(),
+        jobs: vec![job],
+        ..Default::default()
+    });
     let event = a.event.as_option().cloned().unwrap_or_default();
-    let needs: HashMap<String, ir::JobResult> = a
-        .needs
+    let results: HashMap<String, ir::JobResult> = a
+        .job_results
         .iter()
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
+    let needs: Vec<String> = a.needs.iter().map(|n| n.name.clone()).collect();
     let work_dir = PathBuf::from(&start.work_dir);
     let source = Source::from_git(Path::new(&start.source_dir))?;
 
@@ -177,7 +185,8 @@ fn run_job(
         JobRequest {
             pipeline: &pipeline,
             event: &event,
-            job: &a.job_name,
+            job: &name,
+            results: &results,
             needs: &needs,
             run_id: &a.run_id,
             attempt: a.attempt,

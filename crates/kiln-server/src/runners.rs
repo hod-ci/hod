@@ -362,17 +362,25 @@ impl Runners {
             .set_steps(job, lease.attempt, step_names(&pipeline, &data.job_name));
         let (_, access) = cache::job_access(app, org, job).await?;
 
-        let mut needs = Vec::new();
-        let mut inputs = Vec::new();
+        let pipeline = kiln_pipeline::Pipeline::from_ir(pipeline);
+        let def = pipeline
+            .ir
+            .jobs
+            .iter()
+            .find(|j| j.name == data.job_name)
+            .ok_or_else(|| format!("the run's pipeline has no job {:?}", data.job_name))?;
+
+        // The needed jobs' results, by job key as `jobs.*` reads them, and
+        // their outputs, in the order the job lays them out.
+        let mut results = HashMap::new();
+        let mut outputs = HashMap::new();
         for n in data.needs {
             if let Some(result) = n.result.map(JobResult::cel) {
-                needs.push((
-                    n.name.clone(),
-                    ir::JobResult {
-                        result: result.into(),
-                        ..Default::default()
-                    },
-                ));
+                let result = ir::JobResult {
+                    result: result.into(),
+                    ..Default::default()
+                };
+                results.insert(n.name.clone(), result);
             }
             let mut archives = Vec::new();
             for o in n.outputs {
@@ -389,16 +397,20 @@ impl Runners {
                     ..Default::default()
                 });
             }
-            if !archives.is_empty() {
-                inputs.push((
-                    n.name,
-                    ir::JobOutputs {
-                        archives,
-                        ..Default::default()
-                    },
-                ));
-            }
+            outputs.insert(n.name, archives);
         }
+        let needs = pipeline
+            .concrete_needs(def)
+            .into_iter()
+            .map(|name| ir::NeededJob {
+                outputs: MessageField::some(ir::JobOutputs {
+                    archives: outputs.remove(&name).unwrap_or_default(),
+                    ..Default::default()
+                }),
+                name,
+                ..Default::default()
+            })
+            .collect();
         let job_token =
             crate::tokens::new(crate::tokens::Kind::Job).map_err(|e| format!("random: {e}"))?;
         app.store
@@ -409,13 +421,7 @@ impl Runners {
         let proxy = proxy_url(app, job, &data.repo_url);
         let mut push_grants = Vec::new();
         if !proxy.is_empty() && !event.pull_request.is_set() {
-            let granted = pipeline
-                .jobs
-                .iter()
-                .find(|j| j.name == data.job_name)
-                .map(|j| j.steps.as_slice())
-                .unwrap_or_default();
-            for (i, step) in granted.iter().enumerate() {
+            for (i, step) in def.steps.iter().enumerate() {
                 if step.push.is_empty() {
                     continue;
                 }
@@ -438,17 +444,17 @@ impl Runners {
             job_id: job.to_string(),
             lease: u64::try_from(lease.seq).unwrap_or_default(),
             attempt: u32::try_from(lease.attempt).unwrap_or_default(),
-            pipeline: MessageField::some(pipeline),
+            job: MessageField::some(def.clone()),
             event: MessageField::some(event),
-            job_name: data.job_name,
-            needs: needs.into_iter().collect(),
+            vars: pipeline.ir.vars.clone(),
+            job_results: pipeline.aggregate(&results).into_iter().collect(),
+            needs,
             source: MessageField::some(ir::SourceRef {
                 proxy_url: proxy,
                 clone_url: data.repo_url,
                 sha: data.sha,
                 ..Default::default()
             }),
-            inputs: inputs.into_iter().collect(),
             cancel_grace_ms: millis(app.runner.cancel_grace),
             job_timeout_ms: millis(app.runner.job_timeout),
             max_job_timeout_ms: app.runner.max_job_timeout.map_or(0, millis),

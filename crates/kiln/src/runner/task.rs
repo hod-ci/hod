@@ -115,9 +115,14 @@ struct Task {
 /// answers nothing.
 type Reply = Result<Option<(PathBuf, bool)>, String>;
 
+/// The assigned job's name.
+pub(crate) fn job_name(a: &ir::JobAssignment) -> &str {
+    a.job.as_option().map_or("", |j| j.name.as_str())
+}
+
 impl Task {
     async fn run(&mut self) {
-        let name = format!("{} (attempt {})", self.a.job_name, self.a.attempt);
+        let name = format!("{} (attempt {})", job_name(&self.a), self.a.attempt);
         let cache = match self.a.cache.as_option() {
             Some(c) => format!(
                 "cache writes {}, reads {}",
@@ -354,14 +359,14 @@ impl Task {
                 self.events.retain(|e| e.seq > r.stored_seq);
                 self.event_bytes = self.events.iter().map(|e| e.encoded_len() as usize).sum();
                 if r.cancel && !self.cancelled {
-                    eprintln!("kiln runner: {} was cancelled", self.a.job_name);
+                    eprintln!("kiln runner: {} was cancelled", job_name(&self.a));
                     self.cancelled = true;
                 }
             }
             Err(e) if e.code == ErrorCode::FailedPrecondition => {
                 eprintln!(
                     "kiln runner: {}: {}; stopping it",
-                    self.a.job_name,
+                    job_name(&self.a),
                     e.message.as_deref().unwrap_or("the lease is gone")
                 );
                 self.abandoned = true;
@@ -418,19 +423,22 @@ impl Task {
                         ErrorCode::FailedPrecondition | ErrorCode::InvalidArgument
                     ) =>
                 {
-                    eprintln!("kiln runner: completing {}: {e}", self.a.job_name);
+                    eprintln!("kiln runner: completing {}: {e}", job_name(&self.a));
                     return;
                 }
                 Err(e) if tokio::time::Instant::now() < deadline => {
                     eprintln!(
                         "kiln runner: completing {}: {e}; will retry",
-                        self.a.job_name
+                        job_name(&self.a)
                     );
                     tokio::time::sleep(wait).await;
                     wait = (wait * 2).min(Duration::from_secs(10));
                 }
                 Err(e) => {
-                    eprintln!("kiln runner: giving up completing {}: {e}", self.a.job_name);
+                    eprintln!(
+                        "kiln runner: giving up completing {}: {e}",
+                        job_name(&self.a)
+                    );
                     return;
                 }
             }
@@ -519,7 +527,14 @@ impl StorageCtx {
 
     /// Downloads and unpacks the outputs of `job`, one the job needs.
     async fn get_outputs(&self, job: &str, id: u64) -> Reply {
-        let Some(outputs) = self.a.inputs.get(job) else {
+        let Some(outputs) = self
+            .a
+            .needs
+            .iter()
+            .find(|n| n.name == job)
+            .and_then(|n| n.outputs.as_option())
+            .filter(|o| !o.archives.is_empty())
+        else {
             return Ok(None);
         };
         let dir = self.dir.join("inputs").join(kiln_pipeline::path_name(job));

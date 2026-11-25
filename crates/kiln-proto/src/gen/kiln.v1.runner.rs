@@ -3106,14 +3106,14 @@ pub struct JobAssignment {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u32"
     )]
     pub attempt: u32,
-    /// Pipeline IR snapshot of the run.
+    /// The job, from the run's pipeline IR snapshot.
     ///
-    /// Field 4: `pipeline`
+    /// Field 4: `job`
     #[serde(
-        rename = "pipeline",
+        rename = "job",
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
-    pub pipeline: ::buffa::MessageField<Pipeline, ::buffa::Inline<Pipeline>>,
+    pub job: ::buffa::MessageField<Job, ::buffa::Inline<Job>>,
     /// Event the run is for.
     ///
     /// Field 5: `event`
@@ -3122,25 +3122,29 @@ pub struct JobAssignment {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub event: ::buffa::MessageField<Event, ::buffa::Inline<Event>>,
-    /// Name of the job in the pipeline.
+    /// The pipeline's vars, for the job's expressions.
     ///
-    /// Field 6: `job_name`
+    /// Field 6: `vars`
     #[serde(
-        rename = "jobName",
-        alias = "job_name",
-        with = "::buffa::json_helpers::proto_string",
-        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+        rename = "vars",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
-    pub job_name: ::buffa::alloc::string::String,
-    /// Results of the jobs this one needs, by job name, for `jobs.*` in CEL.
+    pub vars: ::buffa::alloc::vec::Vec<Var>,
+    /// What `jobs.<name>` reads in the job's expressions: the results of the
+    /// jobs it needs, by job key, a matrix's instances already combined.
     ///
-    /// Field 7: `needs`
+    /// Field 7: `job_results`
     #[serde(
-        rename = "needs",
+        rename = "jobResults",
+        alias = "job_results",
         skip_serializing_if = "::buffa::__private::HashMap::is_empty",
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
-    pub needs: ::buffa::__private::HashMap<::buffa::alloc::string::String, JobResult>,
+    pub job_results: ::buffa::__private::HashMap<
+        ::buffa::alloc::string::String,
+        JobResult,
+    >,
     /// Where to get the source.
     ///
     /// Field 8: `source`
@@ -3149,15 +3153,16 @@ pub struct JobAssignment {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub source: ::buffa::MessageField<SourceRef, ::buffa::Inline<SourceRef>>,
-    /// Outputs of the jobs this one needs, by job name.
+    /// The jobs this one needs, a matrix's instances one by one, in the order
+    /// their outputs are laid into the workspace.
     ///
-    /// Field 9: `inputs`
+    /// Field 9: `needs`
     #[serde(
-        rename = "inputs",
-        skip_serializing_if = "::buffa::__private::HashMap::is_empty",
+        rename = "needs",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
-    pub inputs: ::buffa::__private::HashMap<::buffa::alloc::string::String, JobOutputs>,
+    pub needs: ::buffa::alloc::vec::Vec<NeededJob>,
     /// Image for a job without `image:`.
     ///
     /// Field 10: `default_image`
@@ -3263,12 +3268,12 @@ impl ::core::fmt::Debug for JobAssignment {
             .field("job_id", &self.job_id)
             .field("lease", &self.lease)
             .field("attempt", &self.attempt)
-            .field("pipeline", &self.pipeline)
+            .field("job", &self.job)
             .field("event", &self.event)
-            .field("job_name", &self.job_name)
-            .field("needs", &self.needs)
+            .field("vars", &self.vars)
+            .field("job_results", &self.job_results)
             .field("source", &self.source)
-            .field("inputs", &self.inputs)
+            .field("needs", &self.needs)
             .field("default_image", &self.default_image)
             .field("job_token", &::core::format_args!("[REDACTED]"))
             .field("cancel_grace_ms", &self.cancel_grace_ms)
@@ -3317,9 +3322,9 @@ impl ::buffa::Message for JobAssignment {
         if self.attempt != 0u32 {
             size += 1u64 + ::buffa::types::uint32_encoded_len(self.attempt) as u64;
         }
-        if self.pipeline.is_set() {
+        if self.job.is_set() {
             let __slot = __cache.reserve();
-            let inner_size = self.pipeline.compute_size(__cache);
+            let inner_size = self.job.compute_size(__cache);
             __cache.set(__slot, inner_size);
             size
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
@@ -3333,18 +3338,9 @@ impl ::buffa::Message for JobAssignment {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
-        if !self.job_name.is_empty() {
-            size += 1u64 + ::buffa::types::string_encoded_len(&self.job_name) as u64;
-        }
-        size
-            += ::buffa::map_codec::message_field_len::<
-                ::buffa::map_codec::Str,
-                _,
-                _,
-            >(&self.needs, 1u64, __cache);
-        if self.source.is_set() {
+        for v in &self.vars {
             let __slot = __cache.reserve();
-            let inner_size = self.source.compute_size(__cache);
+            let inner_size = v.compute_size(__cache);
             __cache.set(__slot, inner_size);
             size
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
@@ -3355,7 +3351,23 @@ impl ::buffa::Message for JobAssignment {
                 ::buffa::map_codec::Str,
                 _,
                 _,
-            >(&self.inputs, 1u64, __cache);
+            >(&self.job_results, 1u64, __cache);
+        if self.source.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.source.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        for v in &self.needs {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         if !self.default_image.is_empty() {
             size
                 += 1u64 + ::buffa::types::string_encoded_len(&self.default_image) as u64;
@@ -3418,13 +3430,13 @@ impl ::buffa::Message for JobAssignment {
         if self.attempt != 0u32 {
             ::buffa::types::put_uint32_field(3u32, self.attempt, buf);
         }
-        if self.pipeline.is_set() {
+        if self.job.is_set() {
             ::buffa::types::put_len_delimited_header(
                 4u32,
                 u64::from(__cache.consume_next()),
                 buf,
             );
-            self.pipeline.write_to(__cache, buf);
+            self.job.write_to(__cache, buf);
         }
         if self.event.is_set() {
             ::buffa::types::put_len_delimited_header(
@@ -3434,14 +3446,19 @@ impl ::buffa::Message for JobAssignment {
             );
             self.event.write_to(__cache, buf);
         }
-        if !self.job_name.is_empty() {
-            ::buffa::types::put_string_field(6u32, &self.job_name, buf);
+        for v in &self.vars {
+            ::buffa::types::put_len_delimited_header(
+                6u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            v.write_to(__cache, buf);
         }
         ::buffa::map_codec::write_message_field::<
             ::buffa::map_codec::Str,
             _,
             _,
-        >(&self.needs, 7u32, __cache, buf);
+        >(&self.job_results, 7u32, __cache, buf);
         if self.source.is_set() {
             ::buffa::types::put_len_delimited_header(
                 8u32,
@@ -3450,11 +3467,14 @@ impl ::buffa::Message for JobAssignment {
             );
             self.source.write_to(__cache, buf);
         }
-        ::buffa::map_codec::write_message_field::<
-            ::buffa::map_codec::Str,
-            _,
-            _,
-        >(&self.inputs, 9u32, __cache, buf);
+        for v in &self.needs {
+            ::buffa::types::put_len_delimited_header(
+                9u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            v.write_to(__cache, buf);
+        }
         if !self.default_image.is_empty() {
             ::buffa::types::put_string_field(10u32, &self.default_image, buf);
         }
@@ -3532,7 +3552,7 @@ impl ::buffa::Message for JobAssignment {
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
                 ::buffa::Message::merge_length_delimited(
-                    self.pipeline.get_or_insert_default(),
+                    self.job.get_or_insert_default(),
                     buf,
                     ctx,
                 )?;
@@ -3553,7 +3573,12 @@ impl ::buffa::Message for JobAssignment {
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
-                ::buffa::types::merge_string(&mut self.job_name, buf)?;
+                let mut elem = ::core::default::Default::default();
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&elem),
+                )?;
+                ::buffa::Message::merge_length_delimited(&mut elem, buf, ctx)?;
+                self.vars.push(elem);
             }
             7u32 => {
                 ::buffa::encoding::check_wire_type(
@@ -3564,7 +3589,7 @@ impl ::buffa::Message for JobAssignment {
                     ::buffa::map_codec::Str,
                     ::buffa::map_codec::Msg<_>,
                     _,
-                >(&mut self.needs, buf, ctx)?;
+                >(&mut self.job_results, buf, ctx)?;
             }
             8u32 => {
                 ::buffa::encoding::check_wire_type(
@@ -3582,11 +3607,12 @@ impl ::buffa::Message for JobAssignment {
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
-                ::buffa::map_codec::merge_entry::<
-                    ::buffa::map_codec::Str,
-                    ::buffa::map_codec::Msg<_>,
-                    _,
-                >(&mut self.inputs, buf, ctx)?;
+                let mut elem = ::core::default::Default::default();
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&elem),
+                )?;
+                ::buffa::Message::merge_length_delimited(&mut elem, buf, ctx)?;
+                self.needs.push(elem);
             }
             10u32 => {
                 ::buffa::encoding::check_wire_type(
@@ -3671,12 +3697,12 @@ impl ::buffa::Message for JobAssignment {
         self.job_id.clear();
         self.lease = 0u64;
         self.attempt = 0u32;
-        self.pipeline = ::buffa::MessageField::none();
+        self.job = ::buffa::MessageField::none();
         self.event = ::buffa::MessageField::none();
-        self.job_name.clear();
-        self.needs.clear();
+        self.vars.clear();
+        self.job_results.clear();
         self.source = ::buffa::MessageField::none();
-        self.inputs.clear();
+        self.needs.clear();
         self.default_image.clear();
         self.job_token.clear();
         self.cancel_grace_ms = 0u64;
@@ -3716,6 +3742,172 @@ pub const __JOB_ASSIGNMENT_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::bu
     type_url: "type.googleapis.com/kiln.v1.JobAssignment",
     to_json: ::buffa::type_registry::any_to_json::<JobAssignment>,
     from_json: ::buffa::type_registry::any_from_json::<JobAssignment>,
+    is_wkt: false,
+};
+/// NeededJob is a job that the assigned job needs.
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct NeededJob {
+    /// The job's name: for a matrix instance, such as "test (linux, 1.22)".
+    ///
+    /// Field 1: `name`
+    #[serde(
+        rename = "name",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub name: ::buffa::alloc::string::String,
+    /// Its output archives, one per step with outputs.
+    ///
+    /// Field 2: `outputs`
+    #[serde(
+        rename = "outputs",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub outputs: ::buffa::MessageField<JobOutputs, ::buffa::Inline<JobOutputs>>,
+    #[serde(skip)]
+    #[doc(hidden)]
+    pub __buffa_unknown_fields: ::buffa::UnknownFields,
+}
+impl ::core::fmt::Debug for NeededJob {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("NeededJob")
+            .field("name", &self.name)
+            .field("outputs", &self.outputs)
+            .finish()
+    }
+}
+impl NeededJob {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/kiln.v1.NeededJob";
+}
+::buffa::impl_default_instance!(NeededJob);
+impl ::buffa::MessageName for NeededJob {
+    const PACKAGE: &'static str = "kiln.v1";
+    const NAME: &'static str = "NeededJob";
+    const FULL_NAME: &'static str = "kiln.v1.NeededJob";
+    const TYPE_URL: &'static str = "type.googleapis.com/kiln.v1.NeededJob";
+}
+impl ::buffa::Message for NeededJob {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if !self.name.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.name) as u64;
+        }
+        if self.outputs.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.outputs.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u64;
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if !self.name.is_empty() {
+            ::buffa::types::put_string_field(1u32, &self.name, buf);
+        }
+        if self.outputs.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                2u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.outputs.write_to(__cache, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.name, buf)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.outputs.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            _ => {
+                self.__buffa_unknown_fields
+                    .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.name.clear();
+        self.outputs = ::buffa::MessageField::none();
+        self.__buffa_unknown_fields.clear();
+    }
+}
+impl ::buffa::ExtensionSet for NeededJob {
+    const PROTO_FQN: &'static str = "kiln.v1.NeededJob";
+    fn unknown_fields(&self) -> &::buffa::UnknownFields {
+        &self.__buffa_unknown_fields
+    }
+    fn unknown_fields_mut(&mut self) -> &mut ::buffa::UnknownFields {
+        &mut self.__buffa_unknown_fields
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for NeededJob {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __NEEDED_JOB_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/kiln.v1.NeededJob",
+    to_json: ::buffa::type_registry::any_to_json::<NeededJob>,
+    from_json: ::buffa::type_registry::any_from_json::<NeededJob>,
     is_wkt: false,
 };
 /// PushGrant lets one step push, through the git proxy, to the refs its

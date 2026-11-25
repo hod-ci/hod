@@ -508,8 +508,13 @@ pub struct JobRequest<'a> {
     pub event: &'a ir::Event,
     /// The job's name.
     pub job: &'a str,
-    /// Results of the jobs it needs, for `jobs.*` in CEL.
-    pub needs: &'a HashMap<String, ir::JobResult>,
+    /// The results of the jobs it needs, for `jobs.*` in CEL: by job name,
+    /// or already by job key, a matrix's instances combined.
+    pub results: &'a HashMap<String, ir::JobResult>,
+    /// The names of the jobs it needs, a matrix's instances one by one, in
+    /// the order their outputs are laid into the workspace
+    /// ([`Pipeline::concrete_needs`]).
+    pub needs: &'a [String],
     /// The run's ID (`KILN_RUN_ID`).
     pub run_id: &'a str,
     /// The attempt, from 1. A runner retries a job whose runner was lost,
@@ -561,7 +566,16 @@ pub fn run_job(
         ));
     }
     Ok(
-        match prepare(req.pipeline, job, req.event, &vars, req.needs, &ctx, None) {
+        match prepare(
+            req.pipeline,
+            job,
+            req.event,
+            &vars,
+            req.results,
+            req.needs.to_vec(),
+            &ctx,
+            None,
+        ) {
             Ok(work) => run_work(work, &ctx),
             Err((code, reason)) => ctx.decided(&job.name, code, reason),
         },
@@ -714,6 +728,7 @@ pub fn run(
                 event,
                 &vars,
                 &results,
+                pipeline.concrete_needs(job),
                 &ctx,
                 matrices.fail_fast(job),
             ) {
@@ -1078,13 +1093,16 @@ fn decide(
     }
 }
 
-/// Evaluates everything a job needs and picks its executor.
+/// Evaluates everything a job needs and picks its executor. `needs` are
+/// the names of the jobs whose outputs it gets, in order.
+#[allow(clippy::too_many_arguments)]
 fn prepare(
     pipeline: &Pipeline,
     job: &ir::Job,
     event: &ir::Event,
     vars: &VarValues,
     results: &HashMap<String, ir::JobResult>,
+    needs: Vec<String>,
     ctx: &RunCtx,
     fail_fast: Option<Arc<FailFast>>,
 ) -> Result<JobWork, (ReasonCode, String)> {
@@ -1206,7 +1224,7 @@ fn prepare(
     }
     Ok(JobWork {
         name: job.name.clone(),
-        needs: pipeline.concrete_needs(job),
+        needs,
         fail_fast,
         executor,
         image,

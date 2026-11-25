@@ -178,18 +178,20 @@ message JobAssignment {
   // The job's attempt number, from 1, counting every assignment of the job
   // (docs/design/server-state.md). Logs are kept per attempt.
   uint32 attempt = 3;
-  // Pipeline IR snapshot of the run.
-  Pipeline pipeline = 4;
+  // The job, from the run's pipeline IR snapshot.
+  Job job = 4;
   // Event the run is for.
   Event event = 5;
-  // Name of the job in the pipeline.
-  string job_name = 6;
-  // Results of the jobs this one needs, by job name, for `jobs.*` in CEL.
-  map<string, JobResult> needs = 7;
+  // The pipeline's vars, for the job's expressions.
+  repeated Var vars = 6;
+  // What `jobs.<name>` reads in the job's expressions: the results of the
+  // jobs it needs, by job key, a matrix's instances already combined.
+  map<string, JobResult> job_results = 7;
   // Where to get the source.
   SourceRef source = 8;
-  // Outputs of the jobs this one needs, by job name.
-  map<string, JobOutputs> inputs = 9;
+  // The jobs this one needs, a matrix's instances one by one, in the order
+  // their outputs are laid into the workspace.
+  repeated NeededJob needs = 9;
   // Image for a job without `image:`.
   string default_image = 10;
   // Token valid only for this job and lease, until it ends. Authenticates
@@ -215,6 +217,14 @@ message JobAssignment {
   // Milliseconds no job may run longer than, whatever its `timeout:`;
   // 0 for no cap.
   uint64 max_job_timeout_ms = 18;
+}
+
+// NeededJob is a job that the assigned job needs.
+message NeededJob {
+  // The job's name: for a matrix instance, such as "test (linux, 1.22)".
+  string name = 1;
+  // Its output archives, one per step with outputs.
+  JobOutputs outputs = 2;
 }
 
 // PushGrant lets one step push, through the git proxy, to the refs its
