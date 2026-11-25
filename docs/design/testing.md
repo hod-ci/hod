@@ -63,7 +63,7 @@ The budget, measured from `--profile ci` JUnit: the whole suite well under 30 s 
 - end-to-end tests (containers, real runners, a real forge) in the `e2e` test group (`.config/nextest.toml`) with a high nextest `priority`, and the half-dozen longest higher still, so they start first and none is left as the run's tail. Capping the group's threads (8) made the run slower, not steadier;
 - long end-to-end scenarios split into tests that run in parallel, such as Forgejo's pushes and pull requests.
 
-On pull requests, Kiln's pipeline runs only the tests of the crates a change touches and of the crates that depend on them (a nextest `rdeps()` filterset) *(planned)*. Changes to the workspace's root files (`Cargo.toml`, `Cargo.lock`, `.cargo/`, `.config/`), protos or the pipeline itself run everything, as do pushes to main.
+On pull requests, Kiln's pipeline runs only the tests of the crates a change touches and of the crates that depend on them: `.kiln/test-filter.sh` turns the diff against the base branch into a nextest filterset such as `rdeps(kiln-forge)`. Docs, Markdown and `fuzz/` change no test. Anything else outside `crates/` (`Cargo.toml`, `Cargo.lock`, `.cargo/`, `.config/`, protos, `api/`, `.kiln/`, `dev/`) runs everything, as do pushes to main and the nightly run. The filtered run is a step of its own (`if: has(event.pull_request)`), so its cached result never stands in for a full run of the same inputs.
 
 ## 6. Nightly
 

@@ -99,10 +99,39 @@ jobs:
       # daemon, so GitLab boots while the tests build (docs/design/testing.md,
       # section 3). nextest runs every test binary at once; cargo test runs
       # them one after another. It doesn't run doc tests, so those follow.
-      - run: >-
+      - name: all tests
+        if: '!has(event.pull_request)'
+        run: >-
           eval "$(bash dev/start-test-services.sh)" && export KILN_DIND_IMAGE &&
           sh .kiln/install-nextest.sh &&
           cargo nextest run --workspace --profile ci &&
+          cargo test --workspace --doc &&
+          sh .kiln/trim-target.sh target/debug
+        cache:
+          inputs:
+            - Cargo.toml
+            - Cargo.lock
+            - crates/
+            - proto/
+            - api/
+            - .sqlx/
+            - .kiln/
+            - .cargo/
+            - .config/
+            - dev/
+            - buf.yaml
+            - buf.gen.yaml
+            - target/celcheck.wasm
+      # A pull request runs the tests of the crates it changes and of the
+      # crates that depend on them (.kiln/test-filter.sh; section 5). A step
+      # of its own, so its cached result never stands in for a full run.
+      - name: tests of what changed
+        if: has(event.pull_request)
+        run: >-
+          eval "$(bash dev/start-test-services.sh)" && export KILN_DIND_IMAGE &&
+          sh .kiln/install-nextest.sh &&
+          filter=$(sh .kiln/test-filter.sh) && echo "tests: $filter" &&
+          cargo nextest run --workspace --profile ci --no-tests=pass -E "$filter" &&
           cargo test --workspace --doc &&
           sh .kiln/trim-target.sh target/debug
         cache:
