@@ -250,6 +250,11 @@ impl<'a> Schedule<'a> {
             report.name.clone(),
             ir::JobResult {
                 result: report.cel().to_string(),
+                outputs: report
+                    .outputs
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect(),
                 ..Default::default()
             },
         );
@@ -269,6 +274,7 @@ impl<'a> Schedule<'a> {
                 attempts: 0,
                 duration: Duration::ZERO,
                 steps: Vec::new(),
+                outputs: Default::default(),
             });
         }
     }

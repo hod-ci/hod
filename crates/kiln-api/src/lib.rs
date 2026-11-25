@@ -910,16 +910,21 @@ status_enum! {
     ReasonCode {
         /// A step failed.
         Script = "script",
-        /// A step's declared output doesn't exist.
+        /// A step's declared file or output doesn't exist.
         MissingOutput = "missing_output",
-        /// Two jobs it needs output the same path with different contents.
+        /// A step wrote an output that isn't of its declared type, or is too
+        /// large.
+        BadOutput = "bad_output",
+        /// Two jobs it needs have different files at the same path, or
+        /// instances of a matrix it needs wrote different values for an
+        /// output it reads.
         OutputConflict = "output_conflict",
         /// An expression (`if:`, `image`, `env`) couldn't be evaluated.
         Expression = "expression",
         /// Preparing the job failed: the image pull, the container, the
         /// workspace.
         Setup = "setup",
-        /// Fetching the outputs of a job it needs, or storing its own,
+        /// Fetching the files of a job it needs, or storing its own,
         /// failed.
         Storage = "storage",
         /// The runner couldn't check out the source.
@@ -950,7 +955,7 @@ impl ReasonCode {
     pub fn result(self) -> JobResult {
         use ReasonCode::*;
         match self {
-            Script | MissingOutput | OutputConflict | Expression => JobResult::Failure,
+            Script | MissingOutput | BadOutput | OutputConflict | Expression => JobResult::Failure,
             Setup | Storage | Checkout | RunnerError | RunnerLost | NoRunner => JobResult::Error,
             Condition | Dependency => JobResult::Skipped,
             Cancelled | Superseded => JobResult::Cancelled,

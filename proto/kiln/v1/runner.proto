@@ -422,7 +422,8 @@ enum JobOutcome {
   JOB_OUTCOME_SCRIPT = 2;
   // A step's declared file or output doesn't exist.
   JOB_OUTCOME_MISSING_OUTPUT = 3;
-  // Two jobs it needs output the same path with different contents.
+  // Two jobs it needs have different files at the same path, or matrix
+  // instances different values for an output it reads.
   JOB_OUTCOME_OUTPUT_CONFLICT = 4;
   // An expression (`if:`, `image`, `env`) couldn't be evaluated.
   JOB_OUTCOME_EXPRESSION = 5;
@@ -439,6 +440,9 @@ enum JobOutcome {
   JOB_OUTCOME_CANCELLED = 10;
   // Fetching the files of a job it needs, or storing its own, failed.
   JOB_OUTCOME_STORAGE = 11;
+  // A step wrote an output that isn't of its declared type, or is too
+  // large.
+  JOB_OUTCOME_BAD_OUTPUT = 12;
 }
 
 // CompleteJobResponse acknowledges a completed job.

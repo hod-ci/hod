@@ -203,7 +203,7 @@ Options:
           Keep job workspaces in the run directory, for debugging
 
       --files <DIR>
-          Copy each job's `files:` into DIR/<job>/ when the run ends
+          Copy each job's `files:` into DIR/<job>/, and its `outputs:` into DIR/<job>.outputs.json, when the run ends
 
       --default-image <IMAGE>
           Image for jobs without `image:` (that don't target macOS or Windows)

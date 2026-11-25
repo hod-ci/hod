@@ -110,7 +110,8 @@ What each part does:
 - **`vars`** are named [CEL](https://cel.dev) expressions, computed once per run, that other expressions read as `vars.<name>`.
 - **`if`** on a job or a step is a CEL expression. Every expression is type-checked when the pipeline is compiled, so a typo in a field name is an error from `kiln validate`, not a job that silently never runs. Quote expressions that start with `!` or contain `: ` (YAML would read them otherwise).
 - **`needs`** orders jobs. A job runs when every job it needs succeeded, and is skipped otherwise, unless its `if` reads their results (`if: jobs.test.result == "failure"` runs a job when `test` failed). Jobs without `needs` between them run at the same time.
-- **`files`** on a step lists files or directories it produces. When the job succeeds, they are copied into every job that directly `needs` it, at the same paths. Nothing else passes between jobs: each job starts from a fresh copy of your project.
+- **`files`** on a step lists files or directories it produces. When the job succeeds, they are copied into every job that directly `needs` it, at the same paths. Besides `outputs` (below), nothing else passes between jobs: each job starts from a fresh copy of your project.
+- **`outputs`** on a step declares typed values it writes, one file each in `$KILN_OUTPUTS`: `outputs: {version: string, publish: bool}` with `echo 1.2.0 > "$KILN_OUTPUTS/version"`. Jobs that directly `needs` it read them as `jobs.<job>.outputs.<name>`, type-checked, in `if:` and `${{ }}`. The types are `string` (trailing newlines dropped), `bool`, `int` and `list(string)` (a JSON array); each output is at most 16 KiB, so anything bigger goes in `files`.
 - **`env`** sets environment variables, on a job or a step. `${{ ... }}` is a CEL expression whose value is put into the variable. Values from the event reach scripts only through variables like this, never pasted into the script, so a branch name can't inject shell code.
 - **`cache: [npm]`** on a job keeps npm's download cache between runs. Presets exist for `npm`, `pip`, `go` and `rust` (`kiln plan --expand` shows what one becomes). Your own: `cache: [{paths: [$HOME/.m2/repository], key_files: [pom.xml]}]`; paths are expanded in the job's shell, so `$HOME` is the container's.
 - **`cache.inputs`** on a step is the step cache: when nothing the step depends on changed (the files matching the inputs, its script, env, image, and the files it got from needed jobs), the step is skipped and its declared files are restored. Use it on steps whose result only depends on those inputs.
@@ -152,7 +153,7 @@ In expressions (`if:`, `vars`, `${{ }}`) the event is `event`, and in every step
 | `event.actor` | `login` | |
 | `event.pull_request` | set for pull requests: `number`, `title`, `base_branch`, `head_branch`, `from_fork`, `draft`, `labels` | `KILN_BASE_BRANCH` (`base_branch`) |
 
-Steps also get `CI=true`, `KILN=true`, `KILN_JOB`, `KILN_RUN_ID`, `KILN_RUN_ATTEMPT` and `KILN_WORKSPACE`. Kiln's own variables (`KILN` and the `KILN_*` names in this section) can't be set in `env:`; other names, such as `KILN_SERVER` for a job that calls `kiln`, can.
+Steps also get `CI=true`, `KILN=true`, `KILN_JOB`, `KILN_RUN_ID`, `KILN_RUN_ATTEMPT`, `KILN_WORKSPACE` and `KILN_OUTPUTS` (the directory a step writes its `outputs` to). Kiln's own variables (`KILN` and the `KILN_*` names in this section) can't be set in `env:`; other names, such as `KILN_SERVER` for a job that calls `kiln`, can.
 
 ## Running it
 

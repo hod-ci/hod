@@ -28,6 +28,10 @@ pub use host::Host;
 /// Where the workspace is mounted inside containers.
 pub const WORKSPACE: &str = "/workspace";
 
+/// Where the job's outputs directory ([`JobSpec::outputs`]) is mounted
+/// inside containers: `$KILN_OUTPUTS`.
+pub const OUTPUTS: &str = "/kiln/outputs";
+
 /// What a job needs from an executor.
 #[derive(Debug, Clone, Default)]
 pub struct JobSpec {
@@ -39,6 +43,9 @@ pub struct JobSpec {
     pub workspace: PathBuf,
     /// A git directory to expose read-only at `<workspace>/.git`, if any.
     pub git_dir: Option<PathBuf>,
+    /// The directory steps write their outputs to (`$KILN_OUTPUTS`), if
+    /// any: mounted at [`OUTPUTS`] in containers, used as it is on the host.
+    pub outputs: Option<PathBuf>,
     /// Give the job its own Docker daemon and the `docker` CLI
     /// (`docker: true`). Only [`Docker`] supports it.
     pub docker: bool,

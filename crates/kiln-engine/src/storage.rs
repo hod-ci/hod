@@ -84,11 +84,12 @@ pub trait Storage: Send + Sync {
     /// workspace. The storage may move `staged` away.
     fn put_files(&self, job: &str, staged: &Path) -> Result<(), StorageError>;
 
-    /// The files stored under a step cache key, or `None` on a miss. The
-    /// directory exists and is laid out like the workspace.
+    /// The entry stored under a step cache key, or `None` on a miss: a
+    /// directory with `files/` (laid out like the workspace) and
+    /// `outputs/<name>`, either of which may be missing.
     fn cache_get(&self, key: &str) -> Result<Option<PathBuf>, StorageError>;
 
-    /// Stores a step's files from `staged` under `key`. When the key is
+    /// Stores a step cache entry from `staged` under `key`. When the key is
     /// already stored, the stored entry wins. The storage may move `staged`
     /// away.
     fn cache_put(&self, key: &str, staged: &Path) -> Result<(), StorageError>;
@@ -106,7 +107,7 @@ pub trait Storage: Send + Sync {
 
 /// Storage on this machine (docs/design/execution.md): a run's files in
 /// `<run dir>/files/<job>/` (with [`kiln_pipeline::path_name`]), step-cache entries in
-/// `<state dir>/steps/<key>/files/`, and dependency caches in
+/// `<state dir>/steps/<key>/entry/`, and dependency caches in
 /// `<state dir>/deps/<family>/<key>/entry/`, only the newest of a family
 /// kept. Entries are marked complete by a `done` file.
 #[derive(Debug, Clone)]
@@ -152,13 +153,11 @@ impl Storage for LocalStorage {
         if !entry.join("done").exists() {
             return Ok(None);
         }
-        let files = entry.join("files");
-        fs::create_dir_all(&files)?;
-        Ok(Some(files))
+        Ok(Some(entry.join("entry")))
     }
 
     fn cache_put(&self, key: &str, staged: &Path) -> Result<(), StorageError> {
-        put_entry(&self.entry(key), "files", staged)
+        put_entry(&self.entry(key), "entry", staged)
     }
 
     fn deps_get(&self, family: &str, key: &str) -> Result<Option<(PathBuf, bool)>, StorageError> {

@@ -2820,6 +2820,7 @@
         "enum": [
           "script",
           "missing_output",
+          "bad_output",
           "output_conflict",
           "expression",
           "setup",

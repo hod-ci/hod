@@ -90,11 +90,14 @@ jobs:
         dir: web
       - run: mkdir -p dist && cp web/page.txt dist/ && echo "$KILN_WORKSPACE"
         files: [dist/]
+      - run: echo "$KILN_OUTPUTS" && cut -d. -f1 /etc/alpine-release > "$KILN_OUTPUTS/major"
+        outputs: {{major: int}}
   ship:
     needs: [build]
     image: {IMAGE}
+    env: {{MAJOR: '${{{{ jobs.build.outputs.major }}}}'}}
     steps:
-      - run: cat dist/page.txt && test ! -e /tmp/marker && echo fresh container
+      - run: cat dist/page.txt && test ! -e /tmp/marker && echo fresh container $MAJOR
 "#
     );
     let Some((r, logs)) = run_in_docker("share", &pipeline, false) else {
@@ -103,9 +106,15 @@ jobs:
     assert!(r.success(), "{r:#?}\n{logs:#?}");
     assert_eq!(
         lines(&logs, "build"),
-        ["3.22", "state", "/workspace/web", "/workspace"]
+        [
+            "3.22",
+            "state",
+            "/workspace/web",
+            "/workspace",
+            "/kiln/outputs"
+        ]
     );
-    assert_eq!(lines(&logs, "ship"), ["hello", "fresh container"]);
+    assert_eq!(lines(&logs, "ship"), ["hello", "fresh container 3"]);
 }
 
 #[test]

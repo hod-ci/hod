@@ -13,8 +13,8 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use crate::{
-    Error, Executor, Exit, JobEnv, JobSpec, ServiceExit, StepSpec, Stop, WORKSPACE, WRAPPER,
-    join_dir, nothing, stream,
+    Error, Executor, Exit, JobEnv, JobSpec, OUTPUTS, ServiceExit, StepSpec, Stop, WORKSPACE,
+    WRAPPER, join_dir, nothing, stream,
 };
 
 mod services;
@@ -598,6 +598,12 @@ impl Executor for Docker {
             args.extend([
                 "--volume".into(),
                 format!("{}:{WORKSPACE}/.git:ro", git.display()),
+            ]);
+        }
+        if let Some(outputs) = &job.outputs {
+            args.extend([
+                "--volume".into(),
+                format!("{}:{OUTPUTS}", outputs.display()),
             ]);
         }
         // Keep the container alive until it is removed; exit at once on TERM.

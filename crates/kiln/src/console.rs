@@ -193,6 +193,14 @@ impl Console {
                 notes.join("; "),
                 w = self.width
             );
+            // Its outputs, as JSON, under it: `version = "1.2.0"`.
+            for (name, value) in &j.outputs {
+                let _ = writeln!(
+                    out,
+                    "      {name} = {}",
+                    kiln_pipeline::outputs::to_json(value)
+                );
+            }
         }
         let _ = writeln!(out, "logs: {}", report.dir.join("logs").display());
     }

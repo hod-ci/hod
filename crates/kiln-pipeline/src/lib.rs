@@ -47,6 +47,7 @@ pub const BUILTIN_ENV: &[&str] = &[
     "KILN_SCHEDULE",
     "KILN_BASE_BRANCH",
     "KILN_WORKSPACE",
+    "KILN_OUTPUTS",
 ];
 
 /// The job key a compiled job belongs to: the name under `jobs:`, which

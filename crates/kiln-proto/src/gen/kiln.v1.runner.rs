@@ -217,7 +217,8 @@ pub enum JobOutcome {
     JOB_OUTCOME_SCRIPT = 2i32,
     /// A step's declared file or output doesn't exist.
     JOB_OUTCOME_MISSING_OUTPUT = 3i32,
-    /// Two jobs it needs output the same path with different contents.
+    /// Two jobs it needs have different files at the same path, or matrix
+    /// instances different values for an output it reads.
     JOB_OUTCOME_OUTPUT_CONFLICT = 4i32,
     /// An expression (`if:`, `image`, `env`) couldn't be evaluated.
     JOB_OUTCOME_EXPRESSION = 5i32,
@@ -234,6 +235,9 @@ pub enum JobOutcome {
     JOB_OUTCOME_CANCELLED = 10i32,
     /// Fetching the files of a job it needs, or storing its own, failed.
     JOB_OUTCOME_STORAGE = 11i32,
+    /// A step wrote an output that isn't of its declared type, or is too
+    /// large.
+    JOB_OUTCOME_BAD_OUTPUT = 12i32,
 }
 impl JobOutcome {
     ///Idiomatic alias for [`Self::JOB_OUTCOME_UNSPECIFIED`]; `Debug` prints the variant name.
@@ -272,6 +276,9 @@ impl JobOutcome {
     ///Idiomatic alias for [`Self::JOB_OUTCOME_STORAGE`]; `Debug` prints the variant name.
     #[allow(non_upper_case_globals)]
     pub const Storage: Self = Self::JOB_OUTCOME_STORAGE;
+    ///Idiomatic alias for [`Self::JOB_OUTCOME_BAD_OUTPUT`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const BadOutput: Self = Self::JOB_OUTCOME_BAD_OUTPUT;
 }
 impl ::core::default::Default for JobOutcome {
     fn default() -> Self {
@@ -379,6 +386,7 @@ impl ::buffa::Enumeration for JobOutcome {
             9i32 => ::core::option::Option::Some(Self::JOB_OUTCOME_TIMEOUT),
             10i32 => ::core::option::Option::Some(Self::JOB_OUTCOME_CANCELLED),
             11i32 => ::core::option::Option::Some(Self::JOB_OUTCOME_STORAGE),
+            12i32 => ::core::option::Option::Some(Self::JOB_OUTCOME_BAD_OUTPUT),
             _ => ::core::option::Option::None,
         }
     }
@@ -399,6 +407,7 @@ impl ::buffa::Enumeration for JobOutcome {
             Self::JOB_OUTCOME_TIMEOUT => "JOB_OUTCOME_TIMEOUT",
             Self::JOB_OUTCOME_CANCELLED => "JOB_OUTCOME_CANCELLED",
             Self::JOB_OUTCOME_STORAGE => "JOB_OUTCOME_STORAGE",
+            Self::JOB_OUTCOME_BAD_OUTPUT => "JOB_OUTCOME_BAD_OUTPUT",
         }
     }
     fn from_proto_name(name: &str) -> ::core::option::Option<Self> {
@@ -437,6 +446,9 @@ impl ::buffa::Enumeration for JobOutcome {
             "JOB_OUTCOME_STORAGE" => {
                 ::core::option::Option::Some(Self::JOB_OUTCOME_STORAGE)
             }
+            "JOB_OUTCOME_BAD_OUTPUT" => {
+                ::core::option::Option::Some(Self::JOB_OUTCOME_BAD_OUTPUT)
+            }
             _ => ::core::option::Option::None,
         }
     }
@@ -454,6 +466,7 @@ impl ::buffa::Enumeration for JobOutcome {
             Self::JOB_OUTCOME_TIMEOUT,
             Self::JOB_OUTCOME_CANCELLED,
             Self::JOB_OUTCOME_STORAGE,
+            Self::JOB_OUTCOME_BAD_OUTPUT,
         ]
     }
 }

@@ -7,7 +7,7 @@
 //! [`run`] locally; the runner runs one job at a time with [`run_job`]
 //! (ADR-0010). Outputs and the step cache go through [`Storage`].
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -198,6 +198,9 @@ pub struct JobReport {
     pub duration: Duration,
     /// Its steps, if it started (in its last attempt).
     pub steps: Vec<StepReport>,
+    /// The values its steps wrote to their `outputs:`, by name: only when it
+    /// succeeded.
+    pub outputs: BTreeMap<String, ir::OutputValue>,
 }
 
 impl JobReport {
@@ -455,6 +458,8 @@ struct StepWork {
     gate: Result<(), StepOutcome>,
     cache_inputs: Option<Vec<String>>,
     files: Vec<String>,
+    /// Its `outputs:`, as (name, type).
+    outputs: Vec<(String, String)>,
     /// Extra git config for this step alone ([`Options::step_git_config`]).
     git_config: Vec<(String, String)>,
     /// Its `timeout:`.
@@ -498,6 +503,7 @@ impl RunCtx {
             attempts: 0,
             duration: Duration::ZERO,
             steps: Vec::new(),
+            outputs: BTreeMap::new(),
         }
     }
 }

@@ -167,6 +167,7 @@ fn reported_ending(
         EnumValue::Known(O::JOB_OUTCOME_SUCCESS) => return Ok(Ending::success()),
         EnumValue::Known(O::JOB_OUTCOME_SCRIPT) => ReasonCode::Script,
         EnumValue::Known(O::JOB_OUTCOME_MISSING_OUTPUT) => ReasonCode::MissingOutput,
+        EnumValue::Known(O::JOB_OUTCOME_BAD_OUTPUT) => ReasonCode::BadOutput,
         EnumValue::Known(O::JOB_OUTCOME_OUTPUT_CONFLICT) => ReasonCode::OutputConflict,
         EnumValue::Known(O::JOB_OUTCOME_EXPRESSION) => ReasonCode::Expression,
         EnumValue::Known(O::JOB_OUTCOME_SETUP) => ReasonCode::Setup,

@@ -32,7 +32,8 @@ pub(crate) struct RunArgs {
     /// Keep job workspaces in the run directory, for debugging
     #[arg(long)]
     keep_workspaces: bool,
-    /// Copy each job's `files:` into DIR/<job>/ when the run ends
+    /// Copy each job's `files:` into DIR/<job>/, and its `outputs:` into
+    /// DIR/<job>.outputs.json, when the run ends
     #[arg(long, value_name = "DIR")]
     files: Option<PathBuf>,
     /// Image for jobs without `image:` (that don't target macOS or Windows)
@@ -115,13 +116,27 @@ pub(crate) fn run(args: RunArgs) -> Result<ExitCode> {
     })
 }
 
-/// Copies the files of the run's jobs into `dir/<job>/`, replacing what an
-/// earlier run left there for the same job. Jobs that stored no files
-/// (they declare none, or didn't succeed) are left out.
+/// Copies the files of the run's jobs into `dir/<job>/`, and writes their
+/// outputs to `dir/<job>.outputs.json`, replacing what an earlier run left
+/// there for the same job. Jobs that stored no files or outputs (they
+/// declare none, or didn't succeed) are left out.
 fn copy_files(report: &kiln_engine::RunReport, dir: &Path) -> Result<()> {
     let mut copied = 0;
     for job in &report.jobs {
         let path = kiln_pipeline::path_name(&job.name);
+        let json = dir.join(format!("{path}.outputs.json"));
+        let _ = std::fs::remove_file(&json);
+        if !job.outputs.is_empty() {
+            let values: serde_json::Map<String, serde_json::Value> = job
+                .outputs
+                .iter()
+                .map(|(k, v)| (k.clone(), kiln_pipeline::outputs::to_json(v)))
+                .collect();
+            std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            let text = serde_json::to_string_pretty(&values).map_err(|e| e.to_string())? + "\n";
+            std::fs::write(&json, text).map_err(|e| format!("{}: {e}", json.display()))?;
+            copied += 1;
+        }
         let from = report.dir.join("files").join(&path);
         if !from.is_dir() {
             continue;

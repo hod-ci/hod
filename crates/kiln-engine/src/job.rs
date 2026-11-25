@@ -1,7 +1,7 @@
 //! One job: deciding whether it runs, preparing it, and running its steps
 //! in a workspace of its own.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -10,7 +10,8 @@ use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use kiln_executor::{JobSpec, StepSpec, WORKSPACE};
+use kiln_executor::{JobSpec, OUTPUTS, StepSpec, WORKSPACE};
+use kiln_pipeline::outputs::{MAX_JOB_OUTPUT_BYTES, MAX_OUTPUT_BYTES};
 use kiln_pipeline::{Context, Decision, Pipeline, Skip, Tri, VarValues, ir};
 use sha2::{Digest, Sha256};
 
@@ -116,6 +117,11 @@ pub(crate) fn prepare(
             gate,
             cache_inputs: step.cache.as_option().map(|c| c.inputs.clone()),
             files: step.files.clone(),
+            outputs: step
+                .outputs
+                .iter()
+                .map(|o| (o.name.clone(), o.r#type.clone()))
+                .collect(),
             git_config: ctx
                 .opts
                 .step_git_config
@@ -162,14 +168,12 @@ fn job_env(
     ctx: &RunCtx,
     in_docker: bool,
 ) -> Vec<(String, String)> {
-    let workspace_var = if in_docker {
-        WORKSPACE.to_string()
+    let path = kiln_pipeline::path_name(&job.name);
+    let (workspace_var, outputs_var) = if in_docker {
+        (WORKSPACE.to_string(), OUTPUTS.to_string())
     } else {
-        ctx.dir
-            .join("work")
-            .join(kiln_pipeline::path_name(&job.name))
-            .to_string_lossy()
-            .into_owned()
+        let host = |dir: &str| ctx.dir.join(dir).join(&path).to_string_lossy().into_owned();
+        (host("work"), host("outputs"))
     };
     let mut env: Vec<(String, String)> = vec![
         ("CI".into(), "true".into()),
@@ -192,6 +196,7 @@ fn job_env(
                 .unwrap_or_default(),
         ),
         ("KILN_WORKSPACE".into(), workspace_var),
+        ("KILN_OUTPUTS".into(), outputs_var),
     ];
     if in_docker {
         // The mounted .git belongs to another user with rootful Docker.
@@ -284,7 +289,8 @@ pub(crate) fn run_work(work: JobWork, ctx: &RunCtx) -> JobReport {
             }
         });
     }
-    let (mut code, mut reason, steps) = match execute(&work, ctx, &log) {
+    let mut outputs = BTreeMap::new();
+    let (mut code, mut reason, steps) = match execute(&work, ctx, &log, &mut outputs) {
         Ok((code, reason, steps)) => (code, reason, steps),
         // Cancelling removes the job's container, which can make starting
         // it fail: that is the cancel, not a setup error.
@@ -314,6 +320,11 @@ pub(crate) fn run_work(work: JobWork, ctx: &RunCtx) -> JobReport {
         attempts: work.retried + 1,
         duration: Duration::ZERO,
         steps,
+        outputs: if code.is_none() {
+            outputs
+        } else {
+            BTreeMap::new()
+        },
     };
     report.allowed = report
         .cause()
@@ -339,14 +350,25 @@ type Executed = (Option<ReasonCode>, String, Vec<StepReport>);
 /// Sends a line of a job's output: for a step (1-based) or the setup.
 type Log<'a> = &'a dyn Fn(Option<usize>, &str);
 
-/// Runs a prepared job's steps in a fresh workspace. An `Err` is a setup
+/// Runs a prepared job's steps in a fresh workspace, collecting the values
+/// they write to their `outputs:` into `outputs`. An `Err` is a setup
 /// error; every other way a job ends is in the `Executed`.
-fn execute(work: &JobWork, ctx: &RunCtx, log: Log<'_>) -> Result<Executed, String> {
+fn execute(
+    work: &JobWork,
+    ctx: &RunCtx,
+    log: Log<'_>,
+    outputs: &mut BTreeMap<String, ir::OutputValue>,
+) -> Result<Executed, String> {
     let job = &work.name;
     let path = kiln_pipeline::path_name(job);
     let workspace = ctx.dir.join("work").join(&path);
     let _ = fs::remove_dir_all(&workspace);
     fs::create_dir_all(&workspace).map_err(|e| format!("workspace: {e}"))?;
+    // `$KILN_OUTPUTS`: outside the workspace, so outputs never show up in
+    // `git status`, `files:` or `cache.inputs`.
+    let outputs_dir = ctx.dir.join("outputs").join(&path);
+    let _ = fs::remove_dir_all(&outputs_dir);
+    fs::create_dir_all(&outputs_dir).map_err(|e| format!("outputs directory: {e}"))?;
     ctx.opts
         .source
         .copy_to(&workspace)
@@ -366,6 +388,7 @@ fn execute(work: &JobWork, ctx: &RunCtx, log: Log<'_>) -> Result<Executed, Strin
         image: work.image.clone(),
         workspace: workspace.clone(),
         git_dir: ctx.opts.source.git_dir.clone(),
+        outputs: Some(outputs_dir.clone()),
         docker: work.docker,
         services: work.services.clone(),
         service_log: service_log(ctx, job, &logs),
@@ -407,11 +430,12 @@ fn execute(work: &JobWork, ctx: &RunCtx, log: Log<'_>) -> Result<Executed, Strin
         work,
         ctx,
         workspace,
+        outputs_dir,
         logs,
         upstream,
         log,
     };
-    let (reports, failed) = run.steps(env.as_mut(), &mut deps);
+    let (reports, failed) = run.steps(env.as_mut(), &mut deps, outputs);
     let cancelled = reports.iter().any(|s| s.outcome == StepOutcome::Cancelled);
     if failed.is_none() && !cancelled {
         deps.save(
@@ -488,6 +512,8 @@ struct JobRun<'a> {
     work: &'a JobWork,
     ctx: &'a RunCtx,
     workspace: PathBuf,
+    /// `$KILN_OUTPUTS` on this machine.
+    outputs_dir: PathBuf,
     logs: PathBuf,
     /// The hash of the needed jobs' files, for step cache keys.
     upstream: Vec<u8>,
@@ -502,6 +528,7 @@ impl JobRun<'_> {
         &self,
         env: &mut dyn kiln_executor::JobEnv,
         deps: &mut deps::DepCaches,
+        outputs: &mut BTreeMap<String, ir::OutputValue>,
     ) -> (Vec<StepReport>, Option<(String, ReasonCode)>) {
         let (work, ctx, job) = (self.work, self.ctx, &self.work.name);
         let mut reports = Vec::new();
@@ -509,7 +536,7 @@ impl JobRun<'_> {
         for (i, step) in work.steps.iter().enumerate() {
             let index = i + 1;
             let start = Instant::now();
-            let outcome = if work.cancelled(ctx).is_some() {
+            let mut outcome = if work.cancelled(ctx).is_some() {
                 StepOutcome::Cancelled
             } else if let Some((f, _)) = &failed {
                 StepOutcome::Skipped(format!("{f} failed"))
@@ -527,6 +554,7 @@ impl JobRun<'_> {
                     index,
                     env,
                     &self.workspace,
+                    &self.outputs_dir,
                     &self.logs,
                     &self.upstream,
                     deps,
@@ -536,12 +564,28 @@ impl JobRun<'_> {
             };
             let duration = start.elapsed();
             self.service_exits(env, index);
+            // A step that succeeded (or was cached) must have written its
+            // outputs; a problem with them fails the job, and neither
+            // `retry:` nor `allow_failure:` applies: running it again
+            // writes the same.
+            let mut bad_output = None;
+            if matches!(outcome, StepOutcome::Success | StepOutcome::Cached)
+                && let Err((code, why)) = self.read_outputs(step, outputs)
+            {
+                (self.log)(Some(index), &format!("kiln: {why}"));
+                outcome = StepOutcome::Error(why);
+                bad_output = Some(code);
+            }
             let cause = match &outcome {
+                _ if bad_output.is_some() => None,
                 StepOutcome::Failure(code) => Some(Cause::Failure(Some(*code))),
                 StepOutcome::Error(_) => Some(Cause::Failure(None)),
                 StepOutcome::TimedOut => Some(Cause::TimedOut),
                 _ => None,
             };
+            if let (Some(code), None) = (bad_output, &failed) {
+                failed = Some((format!("step {index} ({})", step.name), code));
+            }
             let allowed =
                 cause.is_some_and(|c| kiln_pipeline::failure::allowed(step.allow.as_ref(), c));
             if let Some(cause) = cause.filter(|_| !allowed && failed.is_none()) {
@@ -572,6 +616,31 @@ impl JobRun<'_> {
             });
         }
         (reports, failed)
+    }
+
+    /// Reads the outputs `step` declares from `$KILN_OUTPUTS` into
+    /// `outputs`, checking their types and sizes.
+    fn read_outputs(
+        &self,
+        step: &StepWork,
+        outputs: &mut BTreeMap<String, ir::OutputValue>,
+    ) -> Result<(), (ReasonCode, String)> {
+        for (name, ty) in &step.outputs {
+            let value = read_output(&self.outputs_dir, name, ty)?;
+            outputs.insert(name.clone(), value);
+        }
+        let total: usize = outputs.values().map(kiln_pipeline::outputs::size).sum();
+        if total > MAX_JOB_OUTPUT_BYTES {
+            return Err((
+                ReasonCode::BadOutput,
+                format!(
+                    "the job's outputs take {} together, over the limit of {} per job; write large values to files and list them in `files:` instead",
+                    kib(total),
+                    kib(MAX_JOB_OUTPUT_BYTES)
+                ),
+            ));
+        }
+        Ok(())
     }
 
     /// Reports the services that exited during step `index`.
@@ -694,6 +763,54 @@ fn file_conflict(received: &[(&str, PathBuf)]) -> Result<Option<String>, String>
     Ok(None)
 }
 
+/// Reads output `name` of type `ty` from the outputs directory `dir`.
+fn read_output(dir: &Path, name: &str, ty: &str) -> Result<ir::OutputValue, (ReasonCode, String)> {
+    let path = dir.join(name);
+    let raw = match fs::read(&path) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Err((
+                ReasonCode::MissingOutput,
+                format!(
+                    "the step declares the output {name:?}, but didn't write $KILN_OUTPUTS/{name}"
+                ),
+            ));
+        }
+        Err(e) => {
+            return Err((
+                ReasonCode::BadOutput,
+                format!("reading output {name:?}: {e}"),
+            ));
+        }
+    };
+    if raw.len() > MAX_OUTPUT_BYTES {
+        return Err((
+            ReasonCode::BadOutput,
+            format!(
+                "output {name:?} is {}, over the limit of {} per output; write it to a file and list it in `files:` instead",
+                kib(raw.len()),
+                kib(MAX_OUTPUT_BYTES)
+            ),
+        ));
+    }
+    kiln_pipeline::outputs::parse(ty, &raw).map_err(|e| {
+        (
+            ReasonCode::BadOutput,
+            format!("output {name:?} ({ty}): {e}"),
+        )
+    })
+}
+
+/// A size in KiB, for messages: `41.3 KiB`.
+fn kib(bytes: usize) -> String {
+    let tenths = bytes.saturating_mul(10) / 1024;
+    if tenths.is_multiple_of(10) {
+        format!("{} KiB", tenths / 10)
+    } else {
+        format!("{}.{} KiB", tenths / 10, tenths % 10)
+    }
+}
+
 /// Copies declared files from the workspace into `staged`, at the same
 /// relative paths. `Ok(Err(path))` names a declared file that doesn't
 /// exist.
@@ -720,6 +837,7 @@ fn run_step(
     index: usize,
     env: &mut dyn kiln_executor::JobEnv,
     workspace: &Path,
+    outputs_dir: &Path,
     logs: &Path,
     upstream: &[u8],
     deps: &mut deps::DepCaches,
@@ -749,12 +867,15 @@ fn run_step(
     if let Some(k) = &key {
         match ctx.storage.cache_get(k) {
             Ok(Some(entry)) => {
-                if entry.is_dir() && files::copy_entry(&entry, workspace).is_err() {
-                    return StepOutcome::Error("restoring cached files failed".into());
+                if let Err(e) = restore_entry(&entry, workspace, outputs_dir) {
+                    return StepOutcome::Error(format!("restoring the cached step: {e}"));
                 }
                 log(
                     Some(index),
-                    &format!("cache hit {}: skipped, files restored", &k[..12]),
+                    &format!(
+                        "cache hit {}: skipped, files and outputs restored",
+                        &k[..12]
+                    ),
                 );
                 return StepOutcome::Cached;
             }
@@ -829,9 +950,21 @@ fn run_step(
         };
     }
     if let Some(k) = key {
-        store_cache(ctx, &k, step, workspace);
+        store_cache(ctx, &k, step, workspace, outputs_dir);
     }
     StepOutcome::Success
+}
+
+/// Puts a step cache entry's `files/` into the workspace and its
+/// `outputs/` into the outputs directory.
+fn restore_entry(entry: &Path, workspace: &Path, outputs_dir: &Path) -> Result<(), String> {
+    for (part, into) in [("files", workspace), ("outputs", outputs_dir)] {
+        let from = entry.join(part);
+        if from.is_dir() {
+            files::copy_entry(&from, into).map_err(|e| format!("{part}: {e}"))?;
+        }
+    }
+    Ok(())
 }
 
 /// The step cache key: what runs it (image ID or host), the script, `dir`,
@@ -847,7 +980,7 @@ fn cache_key(
 ) -> Result<String, String> {
     let mut h = Sha256::new();
     h.update(format!(
-        "kiln step cache v2\n{identity}\n{}\n{}\n",
+        "kiln step cache v3\n{identity}\n{}\n{}\n",
         step.dir, step.script
     ));
     let mut env: Vec<&(String, String)> = env
@@ -865,6 +998,9 @@ fn cache_key(
     for o in &step.files {
         h.update(format!("output {o}\n"));
     }
+    for (name, ty) in &step.outputs {
+        h.update(format!("value {name}: {ty}\n"));
+    }
     Inputs::new(inputs)?
         .hash(workspace, &mut h)
         .map_err(|e| e.to_string())?;
@@ -872,17 +1008,28 @@ fn cache_key(
     Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
-/// Stores a successful step's files under its key. Best effort: a failure
+/// Stores a successful step's files and outputs under its key, as an
+/// entry with `files/` (laid out like the workspace) and `outputs/<name>`.
+/// Only outputs that read back correctly are stored. Best effort: a failure
 /// only means the next run runs the step again.
-fn store_cache(ctx: &RunCtx, key: &str, step: &StepWork, workspace: &Path) {
+fn store_cache(ctx: &RunCtx, key: &str, step: &StepWork, workspace: &Path, outputs_dir: &Path) {
     let staged = ctx
         .dir
         .join("stage")
         .join(format!("{key}-{:?}", thread::current().id()));
     let _ = fs::remove_dir_all(&staged);
-    if fs::create_dir_all(&staged).is_ok()
-        && matches!(stage_files(&step.files, workspace, &staged), Ok(Ok(())))
-    {
+    let outputs = staged.join("outputs");
+    let ok = fs::create_dir_all(&outputs).is_ok()
+        && fs::create_dir_all(staged.join("files")).is_ok()
+        && matches!(
+            stage_files(&step.files, workspace, &staged.join("files")),
+            Ok(Ok(()))
+        )
+        && step.outputs.iter().all(|(name, ty)| {
+            read_output(outputs_dir, name, ty).is_ok()
+                && fs::copy(outputs_dir.join(name), outputs.join(name)).is_ok()
+        });
+    if ok {
         let _ = ctx.storage.cache_put(key, &staged);
     }
     let _ = fs::remove_dir_all(&staged);

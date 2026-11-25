@@ -1184,3 +1184,225 @@ fn fail_fast_waits_for_a_retry_to_fail() {
     assert_eq!((a.result, a.attempts), (JobResult::Success, 2), "{a:#?}");
     assert_eq!(result(&r, "t (b)"), JobResult::Success);
 }
+
+fn out_json(r: &RunReport, job: &str) -> Vec<(String, String)> {
+    r.job(job)
+        .unwrap()
+        .outputs
+        .iter()
+        .map(|(k, v)| (k.clone(), kiln_pipeline::outputs::to_json(v).to_string()))
+        .collect()
+}
+
+#[test]
+fn outputs_reach_the_if_and_env_of_jobs_that_need_them() {
+    let f = Fixture::new("values");
+    let (r, logs) = f.run(
+        r#"
+version: 0
+on: [push]
+jobs:
+  plan:
+    steps:
+      - run: |
+          echo 1.2.0 > "$KILN_OUTPUTS/version"
+          echo true > "$KILN_OUTPUTS/publish"
+        outputs: {version: string, publish: bool}
+      - run: |
+          printf '["a","b"]' > "$KILN_OUTPUTS/targets"
+          echo " 3 " > "$KILN_OUTPUTS/n"
+          echo "seen $(cat "$KILN_OUTPUTS/version")"
+        outputs: {targets: list(string), n: int}
+  release:
+    needs: [plan]
+    if: jobs.plan.outputs.publish && jobs.plan.outputs.n == 3
+    env:
+      V: ${{ jobs.plan.outputs.version }}
+      T: ${{ jobs.plan.outputs.targets.join(",") }}
+    steps:
+      - run: test "$V" = 1.2.0 && test "$T" = a,b && echo "release $V"
+  skipped:
+    needs: [plan]
+    if: '!jobs.plan.outputs.publish'
+    steps: [{run: 'true'}]
+"#,
+        |_| {},
+    );
+    assert!(
+        r.job("release").unwrap().result == JobResult::Success,
+        "{r:#?}"
+    );
+    assert_eq!(result(&r, "skipped"), JobResult::Skipped);
+    assert_eq!(
+        out_json(&r, "plan"),
+        [
+            ("n".to_string(), "3".to_string()),
+            ("publish".into(), "true".into()),
+            ("targets".into(), r#"["a","b"]"#.into()),
+            ("version".into(), r#""1.2.0""#.into()),
+        ]
+    );
+    assert!(logs.logs("plan").contains(&"seen 1.2.0".to_string()));
+    assert!(logs.logs("release").contains(&"release 1.2.0".to_string()));
+}
+
+#[test]
+fn outputs_that_are_missing_or_malformed_fail_the_job() {
+    let f = Fixture::new("bad-values");
+    let (r, _) = f.run(
+        r#"
+version: 0
+on: [push]
+jobs:
+  missing:
+    steps:
+      - run: 'true'
+        outputs: {v: string}
+      - run: echo never
+  wrong:
+    steps:
+      - run: echo yes > "$KILN_OUTPUTS/ok"
+        outputs: {ok: bool}
+  big:
+    steps:
+      - run: head -c 17000 /dev/zero | tr '\0' x > "$KILN_OUTPUTS/blob"
+        outputs: {blob: string}
+  many:
+    steps:
+      - run: |
+          for i in 1 2 3 4 5; do head -c 15000 /dev/zero | tr '\0' x > "$KILN_OUTPUTS/o$i"; done
+        outputs: {o1: string, o2: string, o3: string, o4: string, o5: string}
+"#,
+        |_| {},
+    );
+    let job = |n: &str| {
+        let j = r.job(n).unwrap();
+        (j.result, j.code, j.reason.clone())
+    };
+    assert_eq!(
+        job("missing"),
+        (
+            JobResult::Failure,
+            Some(ReasonCode::MissingOutput),
+            "step 1 (true) failed: the step declares the output \"v\", but didn't write $KILN_OUTPUTS/v".into()
+        )
+    );
+    let missing = r.job("missing").unwrap();
+    assert!(matches!(missing.steps[1].outcome, StepOutcome::Skipped(_)));
+    assert!(missing.outputs.is_empty());
+    assert_eq!(
+        job("wrong"),
+        (
+            JobResult::Failure,
+            Some(ReasonCode::BadOutput),
+            "step 1 (echo yes > \"$KILN_OUTPUTS/ok\") failed: output \"ok\" (bool): a bool is true or false, not \"yes\"".into()
+        )
+    );
+    let (_, code, reason) = job("big");
+    assert_eq!(code, Some(ReasonCode::BadOutput));
+    assert!(
+        reason.ends_with("output \"blob\" is 16.6 KiB, over the limit of 16 KiB per output; write it to a file and list it in `files:` instead"),
+        "{reason}"
+    );
+    let (_, code, reason) = job("many");
+    assert_eq!(code, Some(ReasonCode::BadOutput));
+    assert!(
+        reason
+            .contains("the job's outputs take 73.2 KiB together, over the limit of 64 KiB per job"),
+        "{reason}"
+    );
+}
+
+#[test]
+fn a_cache_hit_restores_the_steps_outputs() {
+    let f = Fixture::new("values-cache");
+    let pipeline = r#"
+version: 0
+on: [push]
+jobs:
+  gen:
+    steps:
+      - run: date +%s%N > "$KILN_OUTPUTS/stamp"
+        cache: {inputs: [input.txt]}
+        outputs: {stamp: string}
+  use:
+    needs: [gen]
+    env: {S: '${{ jobs.gen.outputs.stamp }}'}
+    steps: [{run: 'echo "got $S"'}]
+"#;
+    let (first, _) = f.run(pipeline, |_| {});
+    let (second, logs) = f.run(pipeline, |_| {});
+    let gen2 = second.job("gen").unwrap();
+    assert_eq!(gen2.steps[0].outcome, StepOutcome::Cached);
+    assert_eq!(out_json(&second, "gen"), out_json(&first, "gen"));
+    let stamp = out_json(&first, "gen")[0].1.trim_matches('"').to_string();
+    assert!(logs.logs("use").contains(&format!("got {stamp}")));
+}
+
+#[test]
+fn matrix_instances_that_disagree_on_an_output_fail_who_reads_it() {
+    let f = Fixture::new("values-matrix");
+    let (r, _) = f.run(
+        r#"
+version: 0
+on: [push]
+jobs:
+  build:
+    matrix: {t: [x, y]}
+    env: {T: '${{ matrix.t }}'}
+    steps:
+      - run: echo 1.0 > "$KILN_OUTPUTS/version" && echo $T > "$KILN_OUTPUTS/target"
+        outputs: {version: string, target: string}
+  same:
+    needs: [build]
+    env: {V: '${{ jobs.build.outputs.version }}'}
+    steps: [{run: 'test "$V" = 1.0'}]
+  differ:
+    needs: [build]
+    if: jobs.build.outputs.target != ""
+    steps: [{run: 'true'}]
+"#,
+        |_| {},
+    );
+    assert_eq!(result(&r, "same"), JobResult::Success);
+    let differ = r.job("differ").unwrap();
+    assert_eq!(differ.code, Some(ReasonCode::OutputConflict));
+    assert_eq!(
+        differ.reason,
+        "build (x) and build (y) wrote different values for output \"target\" (\"x\" and \"y\"), which differ reads"
+    );
+}
+
+#[test]
+fn reading_outputs_of_a_job_that_failed_is_an_error_unless_guarded() {
+    let f = Fixture::new("values-failed");
+    let (r, _) = f.run(
+        r#"
+version: 0
+on: [push]
+jobs:
+  plan:
+    steps:
+      - run: echo true > "$KILN_OUTPUTS/ok" && exit 1
+        outputs: {ok: bool}
+  guarded:
+    needs: [plan]
+    if: jobs.plan.result == "success" && jobs.plan.outputs.ok
+    steps: [{run: 'true'}]
+  unguarded:
+    needs: [plan]
+    if: jobs.plan.result != "cancelled" && jobs.plan.outputs.ok
+    steps: [{run: 'true'}]
+"#,
+        |_| {},
+    );
+    assert_eq!(result(&r, "guarded"), JobResult::Skipped);
+    let u = r.job("unguarded").unwrap();
+    assert_eq!(u.code, Some(ReasonCode::Expression));
+    assert!(
+        u.reason
+            .contains("jobs.plan.outputs.ok: plan ended with failure, so it has no outputs"),
+        "{}",
+        u.reason
+    );
+}
