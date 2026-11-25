@@ -9897,6 +9897,16 @@ pub struct CompleteJobRequestView<'a> {
     ///
     /// Field 5: `last_seq`
     pub last_seq: u64,
+    /// The values its steps wrote to their `outputs:`, by name: only when it
+    /// succeeded. The server refuses names the job doesn't declare, values of
+    /// another type and values over the size limits.
+    ///
+    /// Field 6: `outputs` (map)
+    pub outputs: ::buffa::MapView<
+        'a,
+        &'a str,
+        super::super::__buffa::view::OutputValueView<'a>,
+    >,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for CompleteJobRequestView<'a> {
@@ -9980,6 +9990,53 @@ impl<'a> ::buffa::MessageView<'a> for CompleteJobRequestView<'a> {
                 )?;
                 view.last_seq = ::buffa::types::decode_uint64(&mut cur)?;
             }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let entry_bytes = ::buffa::types::borrow_bytes(&mut cur)?;
+                let mut entry_cur: &'a [u8] = entry_bytes;
+                let mut key = "";
+                let mut val = ::core::default::Default::default();
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&key)
+                        + ::buffa::__private::element_footprint(&val),
+                )?;
+                while !entry_cur.is_empty() {
+                    let entry_tag = ::buffa::encoding::Tag::decode(&mut entry_cur)?;
+                    match entry_tag.field_number() {
+                        1 => {
+                            ::buffa::encoding::check_wire_type(
+                                entry_tag,
+                                ::buffa::encoding::WireType::LengthDelimited,
+                            )?;
+                            key = ::buffa::types::borrow_str(&mut entry_cur)?;
+                        }
+                        2 => {
+                            ::buffa::encoding::check_wire_type(
+                                entry_tag,
+                                ::buffa::encoding::WireType::LengthDelimited,
+                            )?;
+                            let __sub_ctx = ctx.descend()?;
+                            let sub = ::buffa::types::borrow_bytes(&mut entry_cur)?;
+                            <super::super::__buffa::view::OutputValueView as ::buffa::MessageView>::merge_into_view(
+                                &mut val,
+                                sub,
+                                __sub_ctx,
+                            )?;
+                        }
+                        _ => {
+                            ::buffa::encoding::skip_field_depth(
+                                entry_tag,
+                                &mut entry_cur,
+                                ctx.depth(),
+                            )?;
+                        }
+                    }
+                }
+                view.outputs.push(key, val);
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
                 let span_len = before_tag.len() - cur.len();
@@ -10015,6 +10072,16 @@ impl<'a> ::buffa::MessageView<'a> for CompleteJobRequestView<'a> {
                 None => ::buffa::MessageField::none(),
             },
             last_seq: self.last_seq,
+            outputs: self
+                .outputs
+                .iter()
+                .map(|(k, v)| {
+                    ::core::result::Result::<
+                        _,
+                        ::buffa::DecodeError,
+                    >::Ok((k.to_string(), v.to_owned_from_source(__buffa_src)?))
+                })
+                .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -10049,6 +10116,18 @@ impl<'a> ::buffa::ViewEncode<'a> for CompleteJobRequestView<'a> {
         if self.last_seq != 0u64 {
             size += 1u64 + ::buffa::types::uint64_encoded_len(self.last_seq) as u64;
         }
+        #[allow(clippy::for_kv_map)]
+        for (k, v) in &self.outputs {
+            let entry_size: u64 = 1u64 + ::buffa::types::string_encoded_len(k) as u64
+                + 1u64
+                + {
+                    let __slot = __cache.reserve();
+                    let inner = v.compute_size(__cache);
+                    __cache.set(__slot, inner);
+                    ::buffa::encoding::varint_len(inner as u64) as u64 + inner as u64
+                };
+            size += 1u64 + ::buffa::encoding::varint_len(entry_size) as u64 + entry_size;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -10082,6 +10161,32 @@ impl<'a> ::buffa::ViewEncode<'a> for CompleteJobRequestView<'a> {
         }
         if self.last_seq != 0u64 {
             ::buffa::types::put_uint64_field(5u32, self.last_seq, buf);
+        }
+        for (k, v) in &self.outputs {
+            let __v_len = __cache.consume_next();
+            let entry_size: u64 = 1u64 + ::buffa::types::string_encoded_len(k) as u64
+                + 1u64
+                + (::buffa::encoding::varint_len(__v_len as u64) as u64
+                    + __v_len as u64);
+            ::buffa::encoding::Tag::new(
+                    6u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::encoding::encode_varint(entry_size, buf);
+            ::buffa::encoding::Tag::new(
+                    1u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::types::encode_string(k, buf);
+            ::buffa::encoding::Tag::new(
+                    2u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::encoding::encode_varint(__v_len as u64, buf);
+            v.write_to(__cache, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -10124,6 +10229,30 @@ impl<'__a> ::serde::Serialize for CompleteJobRequestView<'__a> {
                     "lastSeq",
                     &::buffa::json_helpers::ProtoJson(&self.last_seq),
                 )?;
+        }
+        if !self.outputs.is_empty() {
+            struct _WM<'__a, '__x>(
+                &'__x ::buffa::MapView<
+                    '__x,
+                    &'__a str,
+                    super::super::__buffa::view::OutputValueView<'__a>,
+                >,
+            );
+            impl<'__a> ::serde::Serialize for _WM<'__a, '_> {
+                fn serialize<__S: ::serde::Serializer>(
+                    &self,
+                    __s: __S,
+                ) -> ::core::result::Result<__S::Ok, __S::Error> {
+                    use ::serde::ser::SerializeMap as _;
+                    let mut __m = __s
+                        .serialize_map(::core::option::Option::Some(self.0.len()))?;
+                    for (k, v) in self.0.iter_unique() {
+                        __m.serialize_entry(k, v)?;
+                    }
+                    __m.end()
+                }
+            }
+            __map.serialize_entry("outputs", &_WM(&self.outputs))?;
         }
         __map.end()
     }
@@ -10257,6 +10386,21 @@ impl CompleteJobRequestOwnedView {
     #[must_use]
     pub fn last_seq(&self) -> u64 {
         self.0.reborrow().last_seq
+    }
+    /// The values its steps wrote to their `outputs:`, by name: only when it
+    /// succeeded. The server refuses names the job doesn't declare, values of
+    /// another type and values over the size limits.
+    ///
+    /// Field 6: `outputs` (map)
+    #[must_use]
+    pub fn outputs(
+        &self,
+    ) -> &::buffa::MapView<
+        '_,
+        &'_ str,
+        super::super::__buffa::view::OutputValueView<'_>,
+    > {
+        &self.0.reborrow().outputs
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<CompleteJobRequestView<'static>>>

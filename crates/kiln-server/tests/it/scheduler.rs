@@ -172,12 +172,12 @@ async fn finish(
         size: 1,
         sha256: "x".into(),
     }];
-    let done = scheduler::complete_job(store, org, run, id, runner, lease, &end, &files)
+    let done = scheduler::complete_job(store, org, run, id, runner, lease, &end, &files, &[])
         .await
         .unwrap();
     assert_eq!(done, Completed::Done);
     // A retry of the same completion is accepted; another result isn't.
-    let again = scheduler::complete_job(store, org, run, id, runner, lease, &end, &files)
+    let again = scheduler::complete_job(store, org, run, id, runner, lease, &end, &files, &[])
         .await
         .unwrap();
     assert_eq!(again, Completed::Again);
@@ -187,7 +187,7 @@ async fn finish(
         Ending::new(ReasonCode::Script, "x")
     };
     assert_eq!(
-        scheduler::complete_job(store, org, run, id, runner, lease, &other, &[])
+        scheduler::complete_job(store, org, run, id, runner, lease, &other, &[], &[])
             .await
             .unwrap(),
         Completed::Stale
@@ -314,7 +314,7 @@ async fn cancelling_ends_unstarted_jobs_and_winds_down_running_ones() {
             .cancelled
     );
     let end = Ending::new(ReasonCode::Cancelled, "the run was cancelled");
-    scheduler::complete_job(&store, org, run, build, r, lease, &end, &[])
+    scheduler::complete_job(&store, org, run, build, r, lease, &end, &[], &[])
         .await
         .unwrap();
     let (status, jobs) = state(&store, org, run).await;
@@ -426,9 +426,19 @@ async fn rerun_resets_failures_and_dependents_and_keeps_successes() {
             .collect::<Vec<_>>(),
         [(1, 1), (2, 2)]
     );
-    scheduler::complete_job(&store, org, run, test, r, lease, &Ending::success(), &[])
-        .await
-        .unwrap();
+    scheduler::complete_job(
+        &store,
+        org,
+        run,
+        test,
+        r,
+        lease,
+        &Ending::success(),
+        &[],
+        &[],
+    )
+    .await
+    .unwrap();
     for job in ["deploy", "notify"] {
         finish(&store, org, run, r, job, None).await;
     }
@@ -550,7 +560,7 @@ async fn matrix_instances_wait_for_a_free_slot_and_their_dependents_for_all() {
     let (_, jobs) = state(&store, org, run).await;
     assert_eq!(jobs["test (b)"], "waiting");
     let id = job_id(&store, org, run, "test (a)").await;
-    scheduler::complete_job(&store, org, run, id, r, lease, &Ending::success(), &[])
+    scheduler::complete_job(&store, org, run, id, r, lease, &Ending::success(), &[], &[])
         .await
         .unwrap();
     let (_, jobs) = state(&store, org, run).await;
@@ -617,7 +627,7 @@ async fn fail_fast_cancels_the_other_instances_of_this_attempt() {
     // The runner stops b.
     let b = job_id(&store, org, run, "test (b)").await;
     let stopped = Ending::new(ReasonCode::Cancelled, "the run was cancelled");
-    scheduler::complete_job(&store, org, run, b, r, lease, &stopped, &[])
+    scheduler::complete_job(&store, org, run, b, r, lease, &stopped, &[], &[])
         .await
         .unwrap();
     let (status, _) = state(&store, org, run).await;
@@ -746,7 +756,7 @@ async fn a_new_pull_request_run_supersedes_the_older_ones() {
     // The runner stops a: it ends superseded, not with the runner's words.
     let a = job_id(&store, org, first, "a").await;
     let end = Ending::new(ReasonCode::Cancelled, "the job was cancelled");
-    scheduler::complete_job(&store, org, first, a, r, lease, &end, &[])
+    scheduler::complete_job(&store, org, first, a, r, lease, &end, &[], &[])
         .await
         .unwrap();
     assert_eq!(
@@ -944,7 +954,7 @@ async fn a_job_its_runner_lets_run_too_long_is_stopped() {
         .unwrap();
     assert_eq!(state(&store, org, run).await.1["a"], "canceling");
     let end = Ending::new(ReasonCode::Cancelled, "the job was cancelled");
-    scheduler::complete_job(&store, org, run, a, r, lease, &end, &[])
+    scheduler::complete_job(&store, org, run, a, r, lease, &end, &[], &[])
         .await
         .unwrap();
     let (code, why) = reason(&store, org, run, "a").await;

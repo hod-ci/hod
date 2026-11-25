@@ -6805,6 +6805,20 @@ pub struct CompleteJobRequest {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u64"
     )]
     pub last_seq: u64,
+    /// The values its steps wrote to their `outputs:`, by name: only when it
+    /// succeeded. The server refuses names the job doesn't declare, values of
+    /// another type and values over the size limits.
+    ///
+    /// Field 6: `outputs`
+    #[serde(
+        rename = "outputs",
+        skip_serializing_if = "::buffa::__private::HashMap::is_empty",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub outputs: ::buffa::__private::HashMap<
+        ::buffa::alloc::string::String,
+        OutputValue,
+    >,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -6817,6 +6831,7 @@ impl ::core::fmt::Debug for CompleteJobRequest {
             .field("reason", &self.reason)
             .field("files", &self.files)
             .field("last_seq", &self.last_seq)
+            .field("outputs", &self.outputs)
             .finish()
     }
 }
@@ -6870,6 +6885,12 @@ impl ::buffa::Message for CompleteJobRequest {
         if self.last_seq != 0u64 {
             size += 1u64 + ::buffa::types::uint64_encoded_len(self.last_seq) as u64;
         }
+        size
+            += ::buffa::map_codec::message_field_len::<
+                ::buffa::map_codec::Str,
+                _,
+                _,
+            >(&self.outputs, 1u64, __cache);
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -6903,6 +6924,11 @@ impl ::buffa::Message for CompleteJobRequest {
         if self.last_seq != 0u64 {
             ::buffa::types::put_uint64_field(5u32, self.last_seq, buf);
         }
+        ::buffa::map_codec::write_message_field::<
+            ::buffa::map_codec::Str,
+            _,
+            _,
+        >(&self.outputs, 6u32, __cache, buf);
         self.__buffa_unknown_fields.write_to(buf);
     }
     fn merge_field(
@@ -6957,6 +6983,17 @@ impl ::buffa::Message for CompleteJobRequest {
                 )?;
                 self.last_seq = ::buffa::types::decode_uint64(buf)?;
             }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::map_codec::merge_entry::<
+                    ::buffa::map_codec::Str,
+                    ::buffa::map_codec::Msg<_>,
+                    _,
+                >(&mut self.outputs, buf, ctx)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -6970,6 +7007,7 @@ impl ::buffa::Message for CompleteJobRequest {
         self.reason.clear();
         self.files = ::buffa::MessageField::none();
         self.last_seq = 0u64;
+        self.outputs.clear();
         self.__buffa_unknown_fields.clear();
     }
 }

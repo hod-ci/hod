@@ -215,6 +215,60 @@ fn step_names(pipeline: &ir::Pipeline, name: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// A completed job's output values, as JSON for the store, once checked
+/// against what its steps declare: no other names, the declared types,
+/// sizes within the limits the runner also checks.
+fn checked_outputs<'a>(
+    def: &ir::Job,
+    outputs: impl IntoIterator<Item = (&'a String, &'a ir::OutputValue)>,
+) -> Result<Vec<(String, String)>, String> {
+    use kiln_pipeline::outputs::{self, MAX_JOB_OUTPUT_BYTES, MAX_OUTPUT_BYTES};
+    let mut checked = Vec::new();
+    let mut total = 0;
+    for (name, value) in outputs {
+        let declared = def
+            .steps
+            .iter()
+            .flat_map(|s| &s.outputs)
+            .find(|o| &o.name == name)
+            .ok_or_else(|| format!("job {} declares no output {name:?}", def.name))?;
+        let ty = outputs::type_of(value);
+        if ty != declared.r#type {
+            return Err(format!(
+                "output {name:?} is a {}, not a {ty}",
+                declared.r#type
+            ));
+        }
+        let size = outputs::size(value);
+        if size > MAX_OUTPUT_BYTES {
+            return Err(format!(
+                "output {name:?} takes {size} bytes, over the {MAX_OUTPUT_BYTES} allowed"
+            ));
+        }
+        total += size;
+        checked.push((name.clone(), outputs::to_json(value).to_string()));
+    }
+    if total > MAX_JOB_OUTPUT_BYTES {
+        return Err(format!(
+            "the outputs take {total} bytes, over the {MAX_JOB_OUTPUT_BYTES} allowed per job"
+        ));
+    }
+    checked.sort();
+    Ok(checked)
+}
+
+/// A needed job's output values from the store's JSON. A value that
+/// doesn't read back is left out: reading it fails as for a missing one.
+fn stored_outputs(values: &[(String, String)]) -> HashMap<String, ir::OutputValue> {
+    values
+        .iter()
+        .filter_map(|(name, json)| {
+            let v = serde_json::from_str(json).ok()?;
+            Some((name.clone(), kiln_pipeline::outputs::from_json(&v)?))
+        })
+        .collect()
+}
+
 /// A step's display name: its `name:`, or the first line of its script.
 fn step_name(s: &ir::Step) -> String {
     if !s.name.is_empty() {
@@ -380,6 +434,7 @@ impl Runners {
             if let Some(result) = n.result.map(JobResult::cel) {
                 let result = ir::JobResult {
                     result: result.into(),
+                    outputs: stored_outputs(&n.outputs).into_iter().collect(),
                     ..Default::default()
                 };
                 results.insert(n.name.clone(), result);
@@ -517,6 +572,7 @@ impl Runners {
                         runner.id,
                         lease.seq,
                         &end,
+                        &[],
                         &[],
                     )
                     .await
@@ -945,13 +1001,35 @@ impl RunnerService for Runners {
         }
         // The token's lease was checked: the job completes as the runner it
         // was leased to.
+        // Only a succeeded job has outputs; the runner sends none otherwise.
+        let outputs = if end.result == JobResult::Success && !req.outputs.is_empty() {
+            let data = app
+                .store
+                .assignment_data(org, job)
+                .await
+                .map_err(internal)?
+                .ok_or_else(|| ConnectError::not_found(format!("no job {job}")))?;
+            let pipeline = ir::Pipeline::decode_from_slice(&data.pipeline_ir)
+                .map_err(|e| internal(format!("the run's pipeline is unreadable: {e}")))?;
+            let def = pipeline
+                .jobs
+                .iter()
+                .find(|j| j.name == data.job_name)
+                .ok_or_else(|| {
+                    internal(format!("the run's pipeline has no job {:?}", data.job_name))
+                })?;
+            checked_outputs(def, &req.outputs).map_err(ConnectError::invalid_argument)?
+        } else {
+            Vec::new()
+        };
         let holder = state.runner.ok_or_else(|| {
             ConnectError::failed_precondition("the job's lease is gone: it has no runner")
         })?;
-        let done =
-            scheduler::complete_job(&app.store, org, state.run, job, holder, lease, &end, &files)
-                .await
-                .map_err(internal)?;
+        let done = scheduler::complete_job(
+            &app.store, org, state.run, job, holder, lease, &end, &files, &outputs,
+        )
+        .await
+        .map_err(internal)?;
         if done != Completed::Stale
             && let Err(e) = logs::store_log(app, org, job, state.attempt).await
         {

@@ -1610,3 +1610,135 @@ jobs:
     let needs: Vec<_> = a.needs.iter().map(|n| n.name.as_str()).collect();
     assert_eq!(needs, ["m (a)", "m (b)"]);
 }
+
+/// An output value for a fake runner to send.
+fn value(kind: ir::output_value::Kind) -> ir::OutputValue {
+    ir::OutputValue {
+        kind: Some(kind),
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn outputs_flow_from_a_job_to_the_jobs_that_need_it() {
+    use ir::output_value::Kind;
+    let Some(s) = TestServer::start().await else {
+        return;
+    };
+    let src = r#"version: 0
+on: [push]
+jobs:
+  plan:
+    steps:
+      - run: ./plan.sh
+        outputs: {version: string, publish: bool}
+  release:
+    needs: [plan]
+    if: jobs.plan.outputs.publish
+    env: {VERSION: '${{ jobs.plan.outputs.version }}'}
+    steps: [{run: ./release.sh}]
+  dry:
+    needs: [plan]
+    if: '!jobs.plan.outputs.publish'
+    steps: [{run: ./dry.sh}]
+"#;
+    let f = Fixture {
+        s,
+        repo: GitRepo::new("runners-outputs", &[(".kiln/pipeline.yaml", src)]),
+        http: reqwest::Client::new(),
+    };
+    let run = f.trigger().await;
+    let r = Runner::register(&f.s, &["linux"]).await;
+    let a = r.take().await;
+    assert_eq!(job_name(&a), "plan");
+    let complete = |outputs: Vec<(&str, ir::OutputValue)>| ir::CompleteJobRequest {
+        job_id: a.job_id.clone(),
+        outcome: ir::JobOutcome::JOB_OUTCOME_SUCCESS.into(),
+        outputs: outputs
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v))
+            .collect(),
+        ..Default::default()
+    };
+    // The server checks what the runner sends against the job's steps.
+    for (bad, why) in [
+        (
+            vec![("versoin", value(Kind::String("1.2.0".into())))],
+            "declares no output \"versoin\"",
+        ),
+        (
+            vec![("publish", value(Kind::String("yes".into())))],
+            "is a bool, not a string",
+        ),
+        (
+            vec![("version", value(Kind::String("x".repeat(16 * 1024 + 1))))],
+            "over the 16384 allowed",
+        ),
+    ] {
+        let err = r.job(&a).complete_job(complete(bad)).await.unwrap_err();
+        assert_eq!(err.code, ErrorCode::InvalidArgument);
+        assert!(
+            err.message.as_deref().unwrap_or_default().contains(why),
+            "{err:?}"
+        );
+    }
+    r.job(&a)
+        .complete_job(complete(vec![
+            ("version", value(Kind::String("1.2.0".into()))),
+            ("publish", value(Kind::Bool(true))),
+        ]))
+        .await
+        .unwrap();
+
+    // `if:` reads them on the server; the job that runs gets them.
+    let now = f.run(&run).await;
+    assert_eq!(
+        result(&now, "dry"),
+        Some((JobResult::Skipped, Some(ReasonCode::Condition)))
+    );
+    let b = r.take().await;
+    assert_eq!(job_name(&b), "release");
+    let plan = &b.job_results["plan"];
+    assert_eq!(plan.result, "success");
+    assert_eq!(plan.outputs["version"], value(Kind::String("1.2.0".into())));
+    assert_eq!(plan.outputs["publish"], value(Kind::Bool(true)));
+    r.complete(&b, "success").await.unwrap();
+    until(&f, &run, |r| r.status == RunStatus::Ended).await;
+
+    // A rerun forgets them: this time `plan` doesn't publish.
+    let r2 = f
+        .http
+        .post(format!(
+            "{}/api/v1/orgs/acme/projects/{}/runs/{}/rerun",
+            f.s.url, run.project, run.number
+        ))
+        .bearer_auth(TEST_TOKEN)
+        .json(&json!({"jobs": "all"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r2.status(), 200);
+    let a = r.take().await;
+    assert_eq!(job_name(&a), "plan");
+    r.job(&a)
+        .complete_job(ir::CompleteJobRequest {
+            job_id: a.job_id.clone(),
+            outcome: ir::JobOutcome::JOB_OUTCOME_SUCCESS.into(),
+            outputs: [
+                ("version".to_string(), value(Kind::String("1.2.1".into()))),
+                ("publish".to_string(), value(Kind::Bool(false))),
+            ]
+            .into_iter()
+            .collect(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let b = r.take().await;
+    assert_eq!(job_name(&b), "dry");
+    let now = f.run(&run).await;
+    assert_eq!(
+        result(&now, "release"),
+        Some((JobResult::Skipped, Some(ReasonCode::Condition)))
+    );
+}

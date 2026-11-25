@@ -168,23 +168,26 @@ impl Task {
                 outcome(Some(ReasonCode::Checkout)),
                 &format!("checkout failed: {e}"),
                 1,
+                [],
             )
             .await;
             return;
         }
 
-        let (outcome, reason, last_seq) = match self.supervise(&src).await {
-            Ok(done) => (done.outcome, done.reason, done.last_seq),
+        let (outcome, reason, last_seq, outputs) = match self.supervise(&src).await {
+            Ok(done) => (done.outcome, done.reason, done.last_seq, done.outputs),
             Err(e) if self.cancelled => (
                 outcome(Some(ReasonCode::Cancelled)).into(),
                 e,
                 self.last_seq(),
+                Default::default(),
             ),
             // The job process died without a result.
             Err(e) => (
                 outcome(Some(ReasonCode::RunnerError)).into(),
                 e,
                 self.last_seq(),
+                Default::default(),
             ),
         };
         self.flush_all().await;
@@ -192,7 +195,7 @@ impl Task {
             eprintln!("kiln runner: stopped {name} without completing it");
             return;
         }
-        self.complete(outcome, &reason, last_seq).await;
+        self.complete(outcome, &reason, last_seq, outputs).await;
         eprintln!(
             "kiln runner: {name} ended: {}",
             match outcome {
@@ -407,6 +410,7 @@ impl Task {
         outcome: impl Into<EnumValue<ir::JobOutcome>>,
         reason: &str,
         last_seq: u64,
+        outputs: impl IntoIterator<Item = (String, ir::OutputValue)>,
     ) {
         let req = ir::CompleteJobRequest {
             job_id: self.a.job_id.clone(),
@@ -417,6 +421,7 @@ impl Task {
                 ..Default::default()
             }),
             last_seq,
+            outputs: outputs.into_iter().collect(),
             ..Default::default()
         };
         let deadline = tokio::time::Instant::now() + RETRY_FOR;

@@ -85,16 +85,24 @@ pub(crate) fn run() -> Result<ExitCode> {
     }
 
     let reporter = Arc::new(Events::new(out.clone()));
-    let (ended, reason) = match run_job(
+    let (ended, reason, outputs) = match run_job(
         &start,
         cancel.clone(),
         docker.clone(),
         out.clone(),
         reporter.clone(),
     ) {
-        Ok(report) => (outcome(report.code), report.reason),
+        Ok(report) => (
+            outcome(report.code),
+            report.reason,
+            report.outputs.into_iter().collect(),
+        ),
         // The job couldn't be set up: a bad assignment, a broken checkout.
-        Err(e) => (outcome(Some(ReasonCode::Setup)), e.to_string()),
+        Err(e) => (
+            outcome(Some(ReasonCode::Setup)),
+            e.to_string(),
+            Default::default(),
+        ),
     };
     // A cancelled job's containers are being removed by another thread
     // (cancel.rs). Report the end only once they are gone, so the supervisor
@@ -107,6 +115,7 @@ pub(crate) fn run() -> Result<ExitCode> {
             outcome: ended.into(),
             reason,
             last_seq: reporter.last_seq(),
+            outputs,
             ..Default::default()
         }
         .into(),

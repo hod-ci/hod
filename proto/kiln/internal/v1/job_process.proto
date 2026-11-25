@@ -2,6 +2,7 @@ syntax = "proto3";
 
 package kiln.internal.v1;
 
+import "kiln/v1/pipeline.proto";
 import "kiln/v1/runner.proto";
 
 // The pipe between `kiln runner` (the supervisor) and `kiln runner job` (one
@@ -191,4 +192,7 @@ message JobDone {
   string reason = 2;
   // Sequence number of the last event sent.
   uint64 last_seq = 3;
+  // The values its steps wrote to their `outputs:`, by name: only when it
+  // succeeded.
+  map<string, kiln.v1.OutputValue> outputs = 4;
 }

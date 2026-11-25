@@ -1152,3 +1152,49 @@ async fn a_matrix_runs_on_runners_and_its_outputs_reach_what_needs_it() {
     let log = text(&kiln(&s, &["logs", &name, "--job", "build (y)"]).await);
     assert!(!log.contains("build (x) |"), "{log}");
 }
+
+const VALUES: &str = r#"version: 0
+on: [push]
+jobs:
+  plan:
+    image: alpine:3.22
+    steps:
+      - run: |
+          echo 1.2.0 > "$KILN_OUTPUTS/version"
+          echo true > "$KILN_OUTPUTS/publish"
+          echo '["x", "y"]' > "$KILN_OUTPUTS/targets"
+        outputs: {version: string, publish: bool, targets: list(string)}
+  release:
+    needs: [plan]
+    if: jobs.plan.outputs.publish
+    image: alpine:3.22
+    env:
+      VERSION: '${{ jobs.plan.outputs.version }}'
+      FIRST: '${{ jobs.plan.outputs.targets[0] }}'
+    steps:
+      - run: echo "releasing $VERSION, first $FIRST"
+  dry:
+    needs: [plan]
+    if: '!jobs.plan.outputs.publish'
+    image: alpine:3.22
+    steps: [{run: echo dry}]
+"#;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn outputs_a_runner_reports_decide_and_reach_the_jobs_that_need_them() {
+    let Some((s, repo)) = setup("e2e-values", VALUES).await else {
+        return;
+    };
+    let _r = Runner::start(&s, "values");
+    let run = trigger(&s, &repo).await;
+    let run = wait_for(&s, &run, Duration::from_secs(120), ended).await;
+    assert_eq!(run.result, Some(RunResult::Success), "{run:#?}");
+    assert_eq!(job(&run, "release").result, Some(JobResult::Success));
+    assert_eq!(
+        (job(&run, "dry").result, job(&run, "dry").reason_code),
+        (Some(JobResult::Skipped), Some(ReasonCode::Condition))
+    );
+    let name = format!("{}#{}", run.project, run.number);
+    let log = text(&kiln(&s, &["logs", &name, "--job", "release"]).await);
+    assert!(log.contains("releasing 1.2.0, first x"), "{log}");
+}

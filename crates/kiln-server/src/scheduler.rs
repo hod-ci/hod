@@ -198,7 +198,19 @@ fn rerun_set(jobs: &[Job], which: &Rerun) -> HashSet<Uuid> {
 /// made to the run's row since.
 pub async fn advance(tx: &mut RunTx, run: Uuid, locked: &LockedRun) -> Result<(), Error> {
     let mut jobs = tx.jobs(run).await?;
-    let changes = plan_changes(locked, &jobs);
+    // The outputs of ended jobs, for the pending jobs that read them.
+    let mut outputs: Outputs = HashMap::new();
+    if jobs.iter().any(|j| j.status == JobStatus::Pending) {
+        for (job, name, json) in tx.output_values(run).await? {
+            if let Some(v) = serde_json::from_str(&json)
+                .ok()
+                .and_then(|v| kiln_pipeline::outputs::from_json(&v))
+            {
+                outputs.entry(job).or_default().insert(name, v);
+            }
+        }
+    }
+    let changes = plan_changes(locked, &jobs, &outputs);
     for (id, to) in &changes {
         match to {
             To::Queued => tx.queue_job(*id).await?,
@@ -300,7 +312,8 @@ pub enum Completed {
 }
 
 /// Ends a job leased to `runner` with lease `lease_seq` as `end` says,
-/// records its files, and advances its run, in one transaction.
+/// records its files and output values, and advances its run, in one
+/// transaction.
 /// Idempotent for the same lease and result.
 #[allow(clippy::too_many_arguments)]
 pub async fn complete_job(
@@ -312,6 +325,7 @@ pub async fn complete_job(
     lease_seq: i64,
     end: &Ending,
     files: &[JobFile],
+    outputs: &[(String, String)],
 ) -> Result<Completed, Error> {
     let mut tx = store.begin(org).await?;
     let locked = tx.lock_run(run).await?.ok_or(Error::NotFound)?;
@@ -338,6 +352,7 @@ pub async fn complete_job(
         .await?
     {
         tx.put_files(job, files).await?;
+        tx.put_output_values(job, outputs).await?;
         advance(&mut tx, run, &locked).await?;
         tx.commit().await?;
         return Ok(Completed::Done);
@@ -479,11 +494,14 @@ enum To {
 
 type Change = (Uuid, To);
 
+/// Ended jobs' output values, by job ID and output name.
+type Outputs = HashMap<Uuid, HashMap<String, ir::OutputValue>>;
+
 /// Every change [`advance`] makes, each job's final one only: decide
 /// pending jobs, then cancel the siblings of failed `fail_fast` instances,
 /// then hold back what `max_parallel` doesn't allow yet. Each pass sees the
 /// states the ones before it chose.
-fn plan_changes(locked: &LockedRun, jobs: &[Job]) -> Vec<Change> {
+fn plan_changes(locked: &LockedRun, jobs: &[Job], outputs: &Outputs) -> Vec<Change> {
     if locked.cancelled {
         return cancel_unstarted(jobs, &locked.cancel);
     }
@@ -492,7 +510,7 @@ fn plan_changes(locked: &LockedRun, jobs: &[Job]) -> Vec<Change> {
         return Vec::new();
     }
     let mut sim = jobs.to_vec();
-    let mut all = decide_pending(&locked.pipeline_ir, &locked.event, &sim);
+    let mut all = decide_pending(&locked.pipeline_ir, &locked.event, &sim, outputs);
     apply(&mut sim, &all);
     let fail_fast = fail_fast_changes(&sim, locked.attempt);
     apply(&mut sim, &fail_fast);
@@ -665,7 +683,12 @@ fn cancel_unstarted(jobs: &[Job], why: &Ending) -> Vec<Change> {
 
 /// Decides pending jobs until nothing changes: a skipped job can make the
 /// jobs that need it decidable too.
-fn decide_pending(pipeline_ir: &[u8], event: &[u8], jobs: &[Job]) -> Vec<Change> {
+fn decide_pending(
+    pipeline_ir: &[u8],
+    event: &[u8],
+    jobs: &[Job],
+    outputs: &Outputs,
+) -> Vec<Change> {
     let pending: Vec<&Job> = jobs
         .iter()
         .filter(|j| j.status == JobStatus::Pending)
@@ -709,6 +732,10 @@ fn decide_pending(pipeline_ir: &[u8], event: &[u8], jobs: &[Job]) -> Vec<Change>
             )
         })
         .collect();
+    let outputs: HashMap<&str, &HashMap<String, ir::OutputValue>> = jobs
+        .iter()
+        .filter_map(|j| Some((j.name.as_str(), outputs.get(&j.id)?)))
+        .collect();
     let mut changes = Vec::new();
     loop {
         let mut progressed = false;
@@ -724,6 +751,10 @@ fn decide_pending(pipeline_ir: &[u8], event: &[u8], jobs: &[Job]) -> Vec<Change>
                         n.clone(),
                         ir::JobResult {
                             result: r.to_string(),
+                            outputs: outputs
+                                .get(n.as_str())
+                                .map(|o| o.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+                                .unwrap_or_default(),
                             ..Default::default()
                         },
                     );

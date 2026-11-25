@@ -263,6 +263,8 @@ pub struct Need {
     pub result: Option<JobResult>,
     /// Its file archives.
     pub files: Vec<JobFile>,
+    /// Its output values, `(name, value as JSON)`: only when it succeeded.
+    pub outputs: Vec<(String, String)>,
 }
 
 /// Everything about a job that its assignment needs.
@@ -1210,6 +1212,7 @@ impl Store {
                     name: n.name.clone(),
                     result: parse_opt(n.result.as_deref())?,
                     files: Vec::new(),
+                    outputs: Vec::new(),
                 });
             }
             if let (Some(blob_key), Some(size), Some(sha256)) = (n.blob_key, n.size, n.sha256)
@@ -1220,6 +1223,22 @@ impl Store {
                     size,
                     sha256,
                 });
+            }
+        }
+        let values = sqlx::query!(
+            r#"SELECT j.name AS job, v.name, v.value::text AS "value!"
+               FROM job_output_values v
+               JOIN jobs j ON j.org_id = v.org_id AND j.id = v.job_id
+               WHERE v.org_id = $1 AND j.run_id = $2 AND j.name = ANY($3)"#,
+            org.0,
+            row.run_id,
+            &row.needs
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        for v in values {
+            if let Some(n) = needs.iter_mut().find(|n| n.name == v.job) {
+                n.outputs.push((v.name, v.value));
             }
         }
         Ok(Some(AssignmentData {
@@ -1757,6 +1776,47 @@ impl RunTx {
             .await?;
         }
         Ok(())
+    }
+
+    /// Records a finished job's output values: `(name, value as JSON)`.
+    pub async fn put_output_values(
+        &mut self,
+        job: Uuid,
+        values: &[(String, String)],
+    ) -> Result<()> {
+        for (name, value) in values {
+            sqlx::query!(
+                r#"INSERT INTO job_output_values (org_id, job_id, name, value)
+                   VALUES ($1, $2, $3, $4::text::jsonb)
+                   ON CONFLICT (org_id, job_id, name) DO NOTHING"#,
+                self.org.0,
+                job,
+                name,
+                value
+            )
+            .execute(&mut *self.tx)
+            .await?;
+        }
+        Ok(())
+    }
+
+    /// The output values of a run's jobs: `(job, name, value as JSON)`.
+    pub async fn output_values(&mut self, run: Uuid) -> Result<Vec<(Uuid, String, String)>> {
+        let rows = sqlx::query!(
+            r#"SELECT v.job_id, v.name, v.value::text AS "value!"
+               FROM job_output_values v
+               JOIN jobs j ON j.org_id = v.org_id AND j.id = v.job_id
+               WHERE v.org_id = $1 AND j.run_id = $2
+               ORDER BY v.job_id, v.name"#,
+            self.org.0,
+            run
+        )
+        .fetch_all(&mut *self.tx)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|r| (r.job_id, r.name, r.value))
+            .collect())
     }
 
     /// Wakes runners waiting for work in this org, once the transaction

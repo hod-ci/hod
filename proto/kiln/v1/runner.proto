@@ -406,6 +406,10 @@ message CompleteJobRequest {
   // Sequence number of the last event sent, so the server knows the log is
   // complete.
   uint64 last_seq = 5;
+  // The values its steps wrote to their `outputs:`, by name: only when it
+  // succeeded. The server refuses names the job doesn't declare, values of
+  // another type and values over the size limits.
+  map<string, OutputValue> outputs = 6;
 }
 
 // JobOutcome is how a job on a runner ended: success, or why not

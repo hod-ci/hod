@@ -1,0 +1,48 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT v.job_id, v.name, v.value::text AS \"value!\"\n               FROM job_output_values v\n               JOIN jobs j ON j.org_id = v.org_id AND j.id = v.job_id\n               WHERE v.org_id = $1 AND j.run_id = $2\n               ORDER BY v.job_id, v.name",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "job_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "job_output_values",
+            "name": "job_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "job_output_values",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "value!",
+        "type_info": "Text",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      null
+    ]
+  },
+  "hash": "a7a1ea93b6589ede693fbddefcb0a60881edacdb34f63c6497b2abbac5d9ad62"
+}

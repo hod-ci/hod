@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO job_output_values (org_id, job_id, name, value)\n                   VALUES ($1, $2, $3, $4::text::jsonb)\n                   ON CONFLICT (org_id, job_id, name) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "3c79a6b718dc650b8ad1e91fb67de8099164f34a8ed4355f8e13d781e9248df3"
+}
