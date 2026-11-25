@@ -8,7 +8,7 @@
 //!   owner.
 
 use std::io::Write;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use kiln_proto::identity::{self, SigningKey};
@@ -96,7 +96,13 @@ impl Identity {
     /// Saves the identity in `dir`, for `server`: the key first, readable
     /// only by its owner, then the state file.
     pub(crate) fn save(&self, dir: &Path, server: &str) -> Result<()> {
-        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        // Created private, so there's no moment it is readable by others;
+        // then made private in case it already existed.
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)
+            .map_err(|e| format!("{}: {e}", dir.display()))?;
         std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
             .map_err(|e| format!("{}: {e}", dir.display()))?;
         write_new(
