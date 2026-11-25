@@ -34,8 +34,10 @@ pub enum Skip {
 /// Decides `job` from the results of the jobs it needs, by name, which must
 /// all be in `results` (every instance of a matrix it needs; see
 /// [`Pipeline::aggregate`]):
-/// - a needed job that didn't succeed skips it, unless its `if:` reads
-///   `jobs.*`, so it can react to failures;
+/// - a needed job that didn't succeed skips it, unless its `if:` reads a
+///   needed job's `result` (`jobs.<x>.result`), so it can react to
+///   failures; reading only outputs doesn't count, as on GitHub, since a
+///   job that didn't succeed has none;
 /// - an `if:` that is false skips it;
 /// - an `if:` that fails to evaluate fails it;
 /// - an output it reads that a needed matrix's instances wrote with
@@ -50,10 +52,10 @@ pub fn decide_job(
     let raw = results;
     let results = &pipeline.aggregate(raw);
     let cond = job.condition.as_option();
-    let reads_jobs = cond
+    let reads_results = cond
         .and_then(|c| kiln_cel::references(&c.source))
-        .is_some_and(|r| !r.jobs.is_empty());
-    if !reads_jobs
+        .is_some_and(|r| !r.results.is_empty());
+    if !reads_results
         && let Some(n) = job
             .needs
             .iter()

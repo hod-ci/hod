@@ -335,7 +335,7 @@ fn with_outputs(result: &str, outputs: &[(&str, ir::OutputValue)]) -> ir::JobRes
 
 #[test]
 fn outputs_reach_the_jobs_that_need_them() {
-    use kiln_pipeline::{Decision, decide_job};
+    use kiln_pipeline::{Decision, Skip, decide_job};
     let src = "version: 0\non: [push]\njobs:
   plan:
     steps:
@@ -376,9 +376,18 @@ fn outputs_reach_the_jobs_that_need_them() {
     let render = |k: &str| p.template(env.get(k), &ctx).unwrap().0;
     assert_eq!((render("V"), render("T")), ("1.2.0".into(), "a,b".into()));
 
-    // A job that didn't succeed has no outputs: reading one is an error
-    // that says why.
+    // A job that didn't succeed has no outputs. A job that reads only
+    // outputs is skipped, as on GitHub; one that also reads the result
+    // decides itself, and reading a missing output is an error that says
+    // why.
     let failed = HashMap::from([("plan".to_string(), with_outputs("failure", &[]))]);
+    assert_eq!(
+        decide_job(&p, job("release"), &ev, &vars, &failed),
+        Decision::Skip(
+            Skip::Dependency,
+            "needs plan, which ended with failure".into()
+        )
+    );
     match decide_job(&p, job("report"), &ev, &vars, &failed) {
         Decision::Fail(r) => assert!(
             r.contains("jobs.plan.outputs.publish: plan ended with failure, so it has no outputs"),

@@ -9,7 +9,7 @@ Jobs form a DAG through `needs`. A job is decided once every job it needs has en
 | Situation | Result | Reason code |
 |---|---|---|
 | The run was cancelled | `cancelled` | `cancelled` |
-| A needed job didn't succeed, and the job's `if:` doesn't read `jobs.*` | `skipped` ("needs X, which ended with failure") | `dependency` |
+| A needed job didn't succeed, and the job's `if:` doesn't read a `jobs.<name>.result` | `skipped` ("needs X, which ended with failure") | `dependency` |
 | `if:` is false | `skipped` | `condition` |
 | `if:` fails to evaluate | `failure` | `expression` |
 | Otherwise | runs; `success` if every step succeeds or is skipped, else `failure` | see below |
@@ -20,8 +20,9 @@ A job that runs and doesn't succeed ends with one of these reason codes:
 |---|---|
 | `script` | a step failed (or couldn't run: a bad `dir:`) |
 | `expression` | the job's `image:` or `env:`, or a step's `if:` or `env:`, couldn't be evaluated |
-| `missing_output` | a step's declared output doesn't exist |
-| `output_conflict` | two jobs it needs output the same path with different contents (section 5) |
+| `missing_output` | a step's declared file or output doesn't exist |
+| `bad_output` | a step wrote an output of the wrong type, or too large (section 5) |
+| `output_conflict` | two jobs it needs have the same path with different contents, or instances of a matrix it needs wrote different values for an output it reads (section 5) |
 | `timeout` | the job, or one of its steps, ran out of time (`timed_out`; [pipeline-format.md](pipeline-format.md), section 13) |
 | `setup` | preparing the job failed: the image pull, the container, the workspace |
 | `storage` | fetching the files of a job it needs, or storing its own, failed |
@@ -29,7 +30,7 @@ A job that runs and doesn't succeed ends with one of these reason codes:
 
 The code is for programs, the reason text for people. On the server, `setup` and `storage` end the job as an `error` rather than a `failure`: it is Kiln's or the infrastructure's fault, not the pipeline's (server-state.md, section 3). Runners add `checkout` and `runner_error`, the server `runner_lost` and `no_runner`.
 
-A job whose `if:` reads `jobs.*` decides for itself, so it can react to failures:
+A job whose `if:` reads a needed job's `result` decides for itself, so it can react to failures. Reading only outputs (`jobs.plan.outputs.publish`) doesn't count, as on GitHub: a job whose need failed is skipped, since that need has no outputs. For example:
 
 ```yaml
 notify:

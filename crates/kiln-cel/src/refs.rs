@@ -16,6 +16,10 @@ pub struct References {
     /// `jobs.<job>.outputs.<name>` references as `(job, name)`, in order of
     /// appearance, without duplicates. Their jobs are in `jobs` too.
     pub outputs: Vec<(String, String)>,
+    /// The jobs in `jobs` read other than through their outputs: their
+    /// `result`, or the whole job. Reading these is how an `if:` reacts to
+    /// a failed need.
+    pub results: Vec<String>,
     /// The arguments of `changed()` calls, in order: the text of string
     /// literals, `None` for anything else.
     pub patterns: Vec<Option<String>>,
@@ -109,7 +113,10 @@ fn walk(e: &IdedExpr, scope: &mut Vec<String>, refs: &mut References) {
         Expr::Select(s) => match global(&s.operand, scope) {
             Some("vars") => add(&mut refs.vars, &s.field),
             Some("matrix") => add(&mut refs.matrix, &s.field),
-            Some(_) => add(&mut refs.jobs, &s.field),
+            Some(_) => {
+                add(&mut refs.jobs, &s.field);
+                add(&mut refs.results, &s.field);
+            }
             None => walk(&s.operand, scope, refs),
         },
         Expr::Call(c) => {
@@ -118,12 +125,12 @@ fn walk(e: &IdedExpr, scope: &mut Vec<String>, refs: &mut References) {
                 && let Some(g @ ("jobs" | "matrix")) = global(&c.args[0], scope)
                 && let Expr::Literal(LiteralValue::String(name)) = &c.args[1].expr
             {
-                let list = if g == "jobs" {
-                    &mut refs.jobs
+                if g == "jobs" {
+                    add(&mut refs.jobs, name.inner());
+                    add(&mut refs.results, name.inner());
                 } else {
-                    &mut refs.matrix
-                };
-                add(list, name.inner());
+                    add(&mut refs.matrix, name.inner());
+                }
                 return;
             }
             if c.func_name == "changed" && c.target.is_none() {
@@ -212,6 +219,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(r.jobs, ["plan", "build-linux", "test"]);
+        assert_eq!(r.results, ["test"], "only test is read but for its outputs");
         assert_eq!(
             r.outputs,
             [
