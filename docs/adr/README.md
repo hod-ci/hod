@@ -23,6 +23,7 @@ One file per decision, numbered. Longer reasoning lives in [`docs/design/`](../d
 | [0015](0015-github-app.md) | GitHub through an App: check runs, tokens in memory, setup from the CLI | Accepted | 2026-11-23 |
 | [0016](0016-services-share-the-jobs-network.md) | Services share the job's network namespace | Accepted | 2026-11-24 |
 | [0017](0017-schedules-live-on-the-server.md) | Schedules live on the server, not in the pipeline | Accepted | 2026-11-25 |
+| [0018](0018-secrets-storage.md) | Secrets are encrypted in the server, with a key per value | Accepted | 2026-11-25 |
 
 ## Template
 
