@@ -212,7 +212,14 @@ pub(super) async fn update_schedule(
         only_if_changed: req.only_if_changed.unwrap_or(old.only_if_changed),
     };
     let parsed = spec(p.id, &name, &new.cron, &new.timezone).map_err(ApiError::bad_request)?;
-    let warnings = check(&app, &p, &new.branch, &name).await?;
+    // A branch that is gone only refuses the change that names it: other
+    // fields of the schedule can still be changed, with a warning.
+    let warnings = match check(&app, &p, &new.branch, &name).await {
+        Err(e) if new.branch == old.branch && e.status == StatusCode::BAD_REQUEST => {
+            vec![e.detail]
+        }
+        other => other?,
+    };
     // The next slot stays unless when it fires changed: moving it from now
     // could skip a slot that is due but not ticked yet.
     let next_fire_at = if new.cron == old.cron && new.timezone == old.timezone {
@@ -318,10 +325,13 @@ async fn set_paused(
     let next = if paused || s.paused_at.is_none() {
         s.next_fire_at
     } else {
+        // A spec that no longer parses resumes now: the tick records why
+        // and tries again later, rather than catching up paused slots.
+        let now = OffsetDateTime::now_utc();
         spec(s.project_id, &s.name, &s.cron, &s.timezone)
             .ok()
-            .and_then(|p| p.next_after(OffsetDateTime::now_utc()))
-            .unwrap_or(s.next_fire_at)
+            .and_then(|p| p.next_after(now))
+            .unwrap_or(now.max(s.next_fire_at))
     };
     app.store
         .set_schedule_paused(org_id, s.id, paused, next)

@@ -33,6 +33,9 @@ use crate::trigger::{self, Origin, Source, Started};
 /// when a schedule changes.
 const MAX_TICK_WAIT: Duration = Duration::from_secs(30);
 
+/// How long the tick loop waits after a tick failed.
+const TICK_RETRY: Duration = Duration::from_secs(5);
+
 /// How often the fire loop looks for fires whose retry is due, besides
 /// being woken for new ones.
 const FIRE_POLL: Duration = Duration::from_secs(10);
@@ -73,10 +76,16 @@ pub fn spec(project_id: Uuid, name: &str, cron: &str, tz: &str) -> Result<Spec, 
 pub async fn tick_loop(app: Arc<App>) {
     loop {
         let now = OffsetDateTime::now_utc();
-        if let Err(e) = tick(&app.store, now).await {
-            tracing::warn!(error = %e, "ticking schedules failed");
-        }
+        let failed = match tick(&app.store, now).await {
+            Ok(_) => false,
+            Err(e) => {
+                tracing::warn!(error = %e, "ticking schedules failed");
+                true
+            }
+        };
         let wait = match app.store.next_slot().await {
+            // The slot that failed is still due: don't retry it at once.
+            Ok(_) if failed => TICK_RETRY,
             Ok(Some(at)) => {
                 let until = at - OffsetDateTime::now_utc();
                 Duration::try_from(until)
@@ -285,17 +294,31 @@ pub async fn fire_loop(app: Arc<App>) {
 /// many it took.
 pub async fn process_fires(app: &App, now: OffsetDateTime) -> Result<usize, kiln_store::Error> {
     let mut n = 0;
-    while let Some(f) = app.store.claim_fire(now, HOLD).await? {
+    // Each fetch takes a while: move `now` on with it, so later fires'
+    // holds, retries and catch-up deadlines aren't counted from the start.
+    let started = std::time::Instant::now();
+    loop {
+        let now = now + started.elapsed();
+        let Some(f) = app.store.claim_fire(now, HOLD).await? else {
+            return Ok(n);
+        };
         n += 1;
         let span =
             tracing::info_span!("fire", id = %f.id, schedule = %f.schedule, project = %f.project);
         process(app, f, now).instrument(span).await?;
     }
-    Ok(n)
 }
 
 async fn process(app: &App, f: ClaimedFire, now: OffsetDateTime) -> Result<(), kiln_store::Error> {
     let store = &app.store;
+    // Paused after the slot was recorded, while it waited for a retry: no
+    // slot fires until the schedule resumes. Run now runs anyway.
+    if f.paused && !f.manual {
+        store
+            .end_fire(f.org, f.id, FireStatus::Skipped, "the schedule was paused")
+            .await?;
+        return Ok(());
+    }
     let deadline = f.scheduled_for + f.catch_up;
     if !f.manual && now > deadline {
         let why = format!(

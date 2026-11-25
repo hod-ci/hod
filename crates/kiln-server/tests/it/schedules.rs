@@ -579,3 +579,28 @@ mod api {
         );
     }
 }
+
+#[tokio::test]
+async fn a_fire_waiting_for_a_retry_is_skipped_once_paused() {
+    let Some(f) = Fixture::new("sched-paused", PIPELINE).await else {
+        return;
+    };
+    let id = f.schedule("nightly", spec()).await;
+    std::fs::rename(&f.repo.dir, f.repo.dir.with_extension("moved")).unwrap();
+    f.at(T).await;
+    assert_eq!(f.fires(id).await[0].status, FireStatus::Pending);
+    std::fs::rename(f.repo.dir.with_extension("moved"), &f.repo.dir).unwrap();
+    f.s.app
+        .store
+        .set_schedule_paused(f.org, id, true, T + DAY)
+        .await
+        .unwrap();
+    process_fires(&f.s.app, T + Duration::from_secs(10))
+        .await
+        .unwrap();
+    let fires = f.fires(id).await;
+    assert_eq!(
+        (fires[0].status, fires[0].reason.as_str()),
+        (FireStatus::Skipped, "the schedule was paused")
+    );
+}

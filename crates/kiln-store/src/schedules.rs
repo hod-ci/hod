@@ -160,6 +160,9 @@ pub struct ClaimedFire {
     pub catch_up: Duration,
     /// Skip when the branch hasn't moved since the last run.
     pub only_if_changed: bool,
+    /// The schedule is paused now (it may have been paused after the slot
+    /// was recorded).
+    pub paused: bool,
     /// The project's name.
     pub project: String,
     /// The repository.
@@ -447,7 +450,8 @@ impl Store {
                )
                SELECT f.org_id, f.id, f.scheduled_for, f.manual, f.attempts, f.schedule_id,
                       s.name AS schedule, s.branch, s.overlap, s.catch_up_secs,
-                      s.only_if_changed, p.name AS project, p.repo_url, p.default_branch
+                      s.only_if_changed, s.paused_at IS NOT NULL AS "paused!",
+                      p.name AS project, p.repo_url, p.default_branch
                FROM f
                JOIN schedules s ON s.org_id = f.org_id AND s.id = f.schedule_id
                JOIN projects p ON p.org_id = s.org_id AND p.id = s.project_id"#,
@@ -469,6 +473,7 @@ impl Store {
             overlap: parse(&r.overlap)?,
             catch_up: duration(r.catch_up_secs),
             only_if_changed: r.only_if_changed,
+            paused: r.paused,
             project: r.project,
             repo_url: r.repo_url,
             default_branch: r.default_branch,

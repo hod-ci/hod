@@ -118,11 +118,6 @@ pub async fn trigger(
     sha: &str,
     git_ref: &str,
 ) -> Result<Uuid, Error> {
-    if sha.is_empty() {
-        return Err(Error::Invalid(
-            "commit \"\": want a full SHA (40 lowercase hex characters)".into(),
-        ));
-    }
     let event = ir::Event {
         r#type: "manual".into(),
         sha: sha.to_string(),
@@ -155,6 +150,13 @@ pub async fn trigger(
 
 /// Fetches, compiles and checks the pipeline for `src`, then plans the run.
 pub async fn start(app: &App, org: OrgId, src: Source) -> Result<Started, Error> {
+    // Only a schedule runs whatever its branch points to when it fires; a
+    // webhook or API event without a commit is wrong, not "the head now".
+    if src.event.sha.is_empty() && src.event.r#type != "schedule" {
+        return Err(Error::Invalid(
+            "commit \"\": want a full SHA (40 lowercase hex characters)".into(),
+        ));
+    }
     let on_forge = app.forges.for_url(&src.repo_url);
     let auth = match &on_forge {
         Some((f, repo)) => f
