@@ -274,10 +274,37 @@ const (
 	maxStringSize = 64 << 10
 )
 
+// A step output (jobs.<job>.outputs.<name>) is at most 16 KiB however it is
+// split. The estimator bounds a list's length and its items' size
+// separately and multiplies them, so a list output is taken as up to
+// outputListItems items of up to outputListItems bytes: the right total
+// for join() and loops. Runtime limits (a deadline and an iteration cap)
+// still bound a list of many short items.
+const (
+	maxOutputSize   = 16 << 10
+	outputListItems = 128
+)
+
+// outputSize bounds a step output, or an item of a list output.
+func outputSize(n checker.AstNode, path []string) *checker.SizeEstimate {
+	switch {
+	case n.Type().Kind() == types.ListKind:
+		return &checker.SizeEstimate{Min: 0, Max: outputListItems}
+	case len(path) > 1 && path[len(path)-1] == "@items":
+		return &checker.SizeEstimate{Min: 0, Max: outputListItems}
+	case n.Type().Kind() == types.StringKind:
+		return &checker.SizeEstimate{Min: 0, Max: maxOutputSize}
+	}
+	return nil
+}
+
 // kilnSizes bounds every list, map and string an expression reads.
 type kilnSizes struct{}
 
 func (kilnSizes) EstimateSize(n checker.AstNode) *checker.SizeEstimate {
+	if p := n.Path(); len(p) > 0 && strings.HasPrefix(p[0], "jobs.") && strings.Contains(p[0], ".outputs.") {
+		return outputSize(n, p)
+	}
 	switch n.Type().Kind() {
 	case types.ListKind, types.MapKind:
 		return &checker.SizeEstimate{Min: 0, Max: maxListSize}

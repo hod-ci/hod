@@ -78,6 +78,9 @@ impl VarValues {
 /// The values expressions are evaluated against.
 pub struct Context {
     activation: Activation,
+    /// The needed jobs' results and output names by job key, to explain a
+    /// missing output.
+    results: HashMap<String, (String, Vec<String>)>,
 }
 
 impl Pipeline {
@@ -158,13 +161,96 @@ impl Pipeline {
             } else {
                 "success"
             };
+            // The instances that succeeded wrote every output they
+            // declare; with different values, the first one's is kept here
+            // and `output_conflict` reports them.
+            let mut outputs = ir::JobResult::default().outputs;
+            for j in self.instances(key) {
+                if let Some(r) = results.get(&j.name).filter(|r| r.result == "success") {
+                    for (name, v) in &r.outputs {
+                        outputs.entry(name.clone()).or_insert_with(|| v.clone());
+                    }
+                }
+            }
             out.insert(
                 key.clone(),
                 ir::JobResult {
                     result: result.into(),
+                    outputs,
                     ..Default::default()
                 },
             );
+        }
+        out
+    }
+
+    /// The first output `job` reads that two instances of a needed matrix
+    /// wrote with different values, described for people. Instances must
+    /// agree, as with files (docs/design/execution.md, section 5).
+    pub fn output_conflict(
+        &self,
+        job: &ir::Job,
+        results: &HashMap<String, ir::JobResult>,
+    ) -> Option<String> {
+        for (key, name) in self.outputs_read(job) {
+            let mut first: Option<(&str, &ir::OutputValue)> = None;
+            for j in self.instances(&key) {
+                let Some(v) = results.get(&j.name).and_then(|r| r.outputs.get(&name)) else {
+                    continue;
+                };
+                match first {
+                    None => first = Some((&j.name, v)),
+                    Some((other, theirs)) if theirs != v => {
+                        return Some(format!(
+                            "{other} and {} wrote different values for output {name:?} ({} and {}), which {} reads",
+                            j.name,
+                            crate::outputs::to_json(theirs),
+                            crate::outputs::to_json(v),
+                            job.name
+                        ));
+                    }
+                    Some(_) => {}
+                }
+            }
+        }
+        None
+    }
+
+    /// The outputs `job`'s expressions read, as (job key, output name): in
+    /// its `if:`, image, env, services and steps.
+    pub fn outputs_read(&self, job: &ir::Job) -> Vec<(String, String)> {
+        use ir::__buffa::oneof::template_part::Part;
+        let mut exprs: Vec<&ir::Expr> = Vec::new();
+        let mut templates: Vec<&ir::Template> = Vec::new();
+        exprs.extend(job.condition.as_option());
+        templates.extend(job.image.as_option());
+        templates.extend(job.env.values());
+        for s in &job.services {
+            templates.extend(s.image.as_option());
+            templates.extend(s.env.values());
+            templates.extend(&s.command);
+            templates.extend(&s.entrypoint);
+        }
+        for s in &job.steps {
+            exprs.extend(s.condition.as_option());
+            templates.extend(s.env.values());
+        }
+        for t in templates {
+            exprs.extend(t.parts.iter().filter_map(|p| match &p.part {
+                Some(Part::Expr(x)) => Some(&**x),
+                _ => None,
+            }));
+        }
+        let mut out: Vec<(String, String)> = Vec::new();
+        for x in exprs {
+            for r in kiln_cel::references(&x.source)
+                .map(|r| r.outputs)
+                .unwrap_or_default()
+            {
+                if !out.contains(&r) {
+                    out.push(r);
+                }
+            }
         }
         out
     }
@@ -221,29 +307,35 @@ impl Pipeline {
                 .collect();
             act = act.set("matrix", Value::Map(Map { map: Arc::new(map) }));
         }
+        let mut results = HashMap::new();
         act = match jobs {
             Some(jobs) => {
                 let map = self
                     .aggregate(jobs)
-                    .iter()
+                    .into_iter()
                     .map(|(name, r)| {
-                        (
-                            Key::from(name.clone()),
-                            self.message("kiln.v1.JobResult", r),
-                        )
+                        let job: HashMap<Key, Value> = HashMap::from([
+                            (Key::from("result"), Value::from(r.result.clone())),
+                            (Key::from("outputs"), crate::outputs::to_cel_map(&r.outputs)),
+                        ]);
+                        results.insert(name.clone(), (r.result, r.outputs.into_keys().collect()));
+                        (Key::from(name), Value::Map(Map { map: Arc::new(job) }))
                     })
                     .collect();
                 act.set("jobs", Value::Map(Map { map: Arc::new(map) }))
             }
             None => act.unknown("jobs"),
         };
-        Context { activation: act }
+        Context {
+            activation: act,
+            results,
+        }
     }
 
     /// Evaluates an `if:`. `None` means "always".
     pub fn condition(&self, x: Option<&ir::Expr>, ctx: &Context) -> Result<Tri, EvalError> {
         let Some(x) = x else { return Ok(Tri::True) };
-        match self.eval(x, &ctx.activation)? {
+        match self.eval_in(x, ctx)? {
             Outcome::Unknown => Ok(Tri::Unknown),
             Outcome::Value(Value::Bool(true)) => Ok(Tri::True),
             Outcome::Value(Value::Bool(false)) => Ok(Tri::False),
@@ -269,7 +361,7 @@ impl Pipeline {
         for part in &t.parts {
             match &part.part {
                 Some(Part::Literal(s)) => out.push_str(s),
-                Some(Part::Expr(x)) => match self.eval(x, &ctx.activation)? {
+                Some(Part::Expr(x)) => match self.eval_in(x, ctx)? {
                     Outcome::Unknown => {
                         known = false;
                         out.push_str(&format!("${{{{ {} }}}}", x.source));
@@ -291,6 +383,34 @@ impl Pipeline {
             }
         }
         Ok((out, known))
+    }
+
+    /// Evaluates `x` in `ctx`. When it reads an output its job doesn't
+    /// have, which cel-rust reports as a missing key, the error says why:
+    /// only a job that succeeded has outputs.
+    fn eval_in(&self, x: &ir::Expr, ctx: &Context) -> Result<Outcome, EvalError> {
+        self.eval(x, &ctx.activation).map_err(|mut e| {
+            let missing = kiln_cel::references(&x.source)
+                .map(|r| r.outputs)
+                .unwrap_or_default()
+                .into_iter()
+                .find_map(|(job, name)| {
+                    let (result, has) = ctx.results.get(&job)?;
+                    (!has.contains(&name)).then(|| (job, name, result.clone()))
+                });
+            if let Some((job, name, result)) = missing {
+                e.message = if result == "success" {
+                    format!(
+                        "jobs.{job}.outputs.{name}: {job} has no value for it (a failure that allow_failure let through, or a matrix whose instances were all skipped)"
+                    )
+                } else {
+                    format!(
+                        "jobs.{job}.outputs.{name}: {job} ended with {result}, so it has no outputs; read it only after checking jobs.{job}.result == \"success\""
+                    )
+                };
+            }
+            e
+        })
     }
 
     fn eval(&self, x: &ir::Expr, act: &Activation) -> Result<Outcome, EvalError> {

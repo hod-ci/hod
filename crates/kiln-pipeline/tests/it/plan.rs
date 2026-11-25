@@ -317,6 +317,138 @@ fn decide_job_follows_needs_and_if() {
     assert!(matches!(decide("broken", &[]), Decision::Fail(r) if r.starts_with("if: ")));
 }
 
+fn output(ty: &str, raw: &str) -> ir::OutputValue {
+    kiln_pipeline::outputs::parse(ty, raw.as_bytes()).unwrap()
+}
+
+/// A result with outputs.
+fn with_outputs(result: &str, outputs: &[(&str, ir::OutputValue)]) -> ir::JobResult {
+    let mut r = ir::JobResult {
+        result: result.into(),
+        ..Default::default()
+    };
+    for (n, v) in outputs {
+        r.outputs.insert((*n).to_string(), v.clone());
+    }
+    r
+}
+
+#[test]
+fn outputs_reach_the_jobs_that_need_them() {
+    use kiln_pipeline::{Decision, decide_job};
+    let src = "version: 0\non: [push]\njobs:
+  plan:
+    steps:
+      - run: x
+        outputs: {version: string, publish: bool, targets: list(string), n: int}
+  release:
+    needs: [plan]
+    if: jobs.plan.outputs.publish && jobs.plan.outputs.n > 1
+    env:
+      V: ${{ jobs.plan.outputs.version }}
+      T: ${{ jobs.plan.outputs.targets.join(\",\") }}
+    steps: [{run: x}]
+  report:
+    needs: [plan]
+    if: jobs.plan.result != \"cancelled\" && jobs.plan.outputs.publish
+    steps: [{run: x}]
+";
+    let p = compile("p.yaml", src, &mut checker()).unwrap_or_else(|d| panic!("{d}"));
+    let ev = push("main");
+    let vars = p.eval_vars(&ev).unwrap();
+    let job = |n: &str| p.ir.jobs.iter().find(|j| j.name == n).unwrap();
+    let plan_ok = with_outputs(
+        "success",
+        &[
+            ("version", output("string", "1.2.0\n")),
+            ("publish", output("bool", "true")),
+            ("targets", output("list(string)", r#"["a","b"]"#)),
+            ("n", output("int", "2")),
+        ],
+    );
+    let results = HashMap::from([("plan".to_string(), plan_ok)]);
+    assert_eq!(
+        decide_job(&p, job("release"), &ev, &vars, &results),
+        Decision::Run
+    );
+    let ctx = p.context(Some(job("release")), &ev, &vars, Some(&results));
+    let env = &job("release").env;
+    let render = |k: &str| p.template(env.get(k), &ctx).unwrap().0;
+    assert_eq!((render("V"), render("T")), ("1.2.0".into(), "a,b".into()));
+
+    // A job that didn't succeed has no outputs: reading one is an error
+    // that says why.
+    let failed = HashMap::from([("plan".to_string(), with_outputs("failure", &[]))]);
+    match decide_job(&p, job("report"), &ev, &vars, &failed) {
+        Decision::Fail(r) => assert!(
+            r.contains("jobs.plan.outputs.publish: plan ended with failure, so it has no outputs"),
+            "{r}"
+        ),
+        d => panic!("{d:?}"),
+    }
+}
+
+#[test]
+fn matrix_instances_must_agree_on_the_outputs_read() {
+    use kiln_pipeline::{Decision, decide_job};
+    let src = "version: 0\non: [push]\njobs:
+  build:
+    matrix: {os: [x, y]}
+    steps:
+      - run: x
+        outputs: {version: string, digest: string}
+  release:
+    needs: [build]
+    env: {V: '${{ jobs.build.outputs.version }}'}
+    steps: [{run: x}]
+  other:
+    needs: [build]
+    steps: [{run: x}]
+";
+    let p = compile("p.yaml", src, &mut checker()).unwrap_or_else(|d| panic!("{d}"));
+    let ev = push("main");
+    let vars = p.eval_vars(&ev).unwrap();
+    let job = |n: &str| p.ir.jobs.iter().find(|j| j.name == n).unwrap();
+    let inst = |version: &str, digest: &str| {
+        with_outputs(
+            "success",
+            &[
+                ("version", output("string", version)),
+                ("digest", output("string", digest)),
+            ],
+        )
+    };
+    let same = HashMap::from([
+        ("build (x)".to_string(), inst("1.0", "aa")),
+        ("build (y)".to_string(), inst("1.0", "bb")),
+    ]);
+    // The digests differ, but release only reads the version.
+    assert_eq!(
+        decide_job(&p, job("release"), &ev, &vars, &same),
+        Decision::Run
+    );
+    let ctx = p.context(Some(job("release")), &ev, &vars, Some(&same));
+    assert_eq!(
+        p.template(job("release").env.get("V"), &ctx).unwrap().0,
+        "1.0"
+    );
+
+    let differ = HashMap::from([
+        ("build (x)".to_string(), inst("1.0", "aa")),
+        ("build (y)".to_string(), inst("1.1", "aa")),
+    ]);
+    assert_eq!(
+        decide_job(&p, job("release"), &ev, &vars, &differ),
+        Decision::Conflict(
+            "build (x) and build (y) wrote different values for output \"version\" (\"1.0\" and \"1.1\"), which release reads".into()
+        )
+    );
+    assert_eq!(
+        decide_job(&p, job("other"), &ev, &vars, &differ),
+        Decision::Run
+    );
+}
+
 #[test]
 fn plans_matrix_instances() {
     let src = "version: 0\non: [push]\njobs:\n  test:\n    matrix: {os: [linux, macos], go: ['1.9', '1.10']}\n    fail_fast: true\n    max_parallel: 2\n    if: matrix.os == \"linux\"\n    image: 'golang:${{ matrix.go }}'\n    steps: [{run: x}]\n  release:\n    needs: [test]\n    steps: [{run: x}]\n  docs:\n    if: \"false\"\n    matrix: {lang: [en, fr]}\n    steps: [{run: x}]\n  publish:\n    needs: [docs]\n    steps: [{run: x}]\n";

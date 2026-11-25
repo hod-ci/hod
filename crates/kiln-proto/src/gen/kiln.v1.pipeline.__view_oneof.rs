@@ -14,3 +14,18 @@ pub mod template_part {
         ),
     }
 }
+pub mod output_value {
+    #[allow(unused_imports)]
+    use super::*;
+    #[derive(Clone, Debug)]
+    pub enum Kind<'a> {
+        String(&'a str),
+        Bool(bool),
+        Int(i64),
+        List(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::StringListView<'a>,
+            >,
+        ),
+    }
+}

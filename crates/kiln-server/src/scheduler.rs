@@ -744,6 +744,7 @@ fn decide_pending(pipeline_ir: &[u8], event: &[u8], jobs: &[Job]) -> Vec<Change>
                         To::Ended(Ending::new(ReasonCode::Dependency, r))
                     }
                     Decision::Fail(r) => To::Ended(Ending::new(ReasonCode::Expression, r)),
+                    Decision::Conflict(r) => To::Ended(Ending::new(ReasonCode::OutputConflict, r)),
                 },
             };
             let result = match &to {

@@ -312,10 +312,34 @@ message StepCache {
   repeated string inputs = 1;
 }
 
-// JobResult is the type of `jobs.<name>` in CEL expressions.
+// JobResult is what `jobs.<name>` reads in CEL expressions.
 message JobResult {
   // One of "success", "failure", "skipped", "cancelled".
   string result = 1;
+  // The values its steps wrote to their declared `outputs:`, by name: set
+  // only when it succeeded.
+  map<string, OutputValue> outputs = 2;
+}
+
+// OutputValue is a step output's value, of its declared type.
+message OutputValue {
+  // The value.
+  oneof kind {
+    // A `string` output.
+    string string = 1;
+    // A `bool` output.
+    bool bool = 2;
+    // An `int` output.
+    int64 int = 3;
+    // A `list(string)` output.
+    StringList list = 4;
+  }
+}
+
+// StringList is a list of strings.
+message StringList {
+  // The items, in order.
+  repeated string items = 1;
 }
 
 // Location points at a position in a source file.

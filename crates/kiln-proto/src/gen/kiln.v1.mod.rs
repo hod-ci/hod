@@ -64,6 +64,8 @@ pub mod __buffa {
         reg.register_json_any(super::__STEP_OUTPUT_JSON_ANY);
         reg.register_json_any(super::__STEP_CACHE_JSON_ANY);
         reg.register_json_any(super::__JOB_RESULT_JSON_ANY);
+        reg.register_json_any(super::__OUTPUT_VALUE_JSON_ANY);
+        reg.register_json_any(super::__STRING_LIST_JSON_ANY);
         reg.register_json_any(super::__LOCATION_JSON_ANY);
         reg.register_json_any(super::__REGISTER_RUNNER_REQUEST_JSON_ANY);
         reg.register_json_any(super::__RUNNER_INFO_JSON_ANY);
@@ -207,6 +209,14 @@ pub use self::__buffa::view::StepCacheOwnedView;
 pub use self::__buffa::view::JobResultView;
 #[doc(inline)]
 pub use self::__buffa::view::JobResultOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::OutputValueView;
+#[doc(inline)]
+pub use self::__buffa::view::OutputValueOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::StringListView;
+#[doc(inline)]
+pub use self::__buffa::view::StringListOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::LocationView;
 #[doc(inline)]

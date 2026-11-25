@@ -40,3 +40,50 @@ pub mod template_part {
         }
     }
 }
+pub mod output_value {
+    #[allow(unused_imports)]
+    use super::*;
+    /// The value.
+    #[derive(Clone, PartialEq, Debug)]
+    pub enum Kind {
+        String(::buffa::alloc::string::String),
+        Bool(bool),
+        Int(i64),
+        List(::buffa::alloc::boxed::Box<super::super::super::StringList>),
+    }
+    impl ::buffa::Oneof for Kind {}
+    impl From<super::super::super::StringList> for Kind {
+        fn from(v: super::super::super::StringList) -> Self {
+            Self::List(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::StringList> for ::core::option::Option<Kind> {
+        fn from(v: super::super::super::StringList) -> Self {
+            Self::Some(Kind::from(v))
+        }
+    }
+    impl ::serde::Serialize for Kind {
+        fn serialize<S: ::serde::Serializer>(
+            &self,
+            s: S,
+        ) -> ::core::result::Result<S::Ok, S::Error> {
+            use ::serde::ser::SerializeMap;
+            let mut map = s.serialize_map(Some(1))?;
+            match self {
+                Self::String(v) => {
+                    map.serialize_entry("string", v)?;
+                }
+                Self::Bool(v) => {
+                    map.serialize_entry("bool", v)?;
+                }
+                Self::Int(v) => {
+                    map.serialize_entry("int", &::buffa::json_helpers::ProtoJson(v))?;
+                }
+                Self::List(v) => {
+                    map.serialize_entry("list", &**v)?;
+                }
+            }
+            map.end()
+        }
+    }
+}

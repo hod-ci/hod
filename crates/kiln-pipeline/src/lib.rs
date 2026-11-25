@@ -19,6 +19,7 @@ mod diag;
 mod eval;
 pub mod event;
 pub mod failure;
+pub mod outputs;
 pub mod plan;
 pub mod presets;
 pub mod push;

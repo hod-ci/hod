@@ -2349,6 +2349,7 @@ dependencies = [
  "kiln-cel",
  "kiln-proto",
  "semver",
+ "serde_json",
  "yaml-rust2",
 ]
 

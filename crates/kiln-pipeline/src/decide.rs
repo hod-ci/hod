@@ -17,6 +17,9 @@ pub enum Decision {
     /// The job fails without running: its `if:` couldn't be evaluated (an
     /// `expression` failure), for this reason.
     Fail(String),
+    /// The job fails without running: instances of a matrix it needs wrote
+    /// different values for an output it reads (an `output_conflict`).
+    Conflict(String),
 }
 
 /// Why a job is skipped.
@@ -34,7 +37,9 @@ pub enum Skip {
 /// - a needed job that didn't succeed skips it, unless its `if:` reads
 ///   `jobs.*`, so it can react to failures;
 /// - an `if:` that is false skips it;
-/// - an `if:` that fails to evaluate fails it.
+/// - an `if:` that fails to evaluate fails it;
+/// - an output it reads that a needed matrix's instances wrote with
+///   different values fails it.
 pub fn decide_job(
     pipeline: &Pipeline,
     job: &ir::Job,
@@ -56,6 +61,9 @@ pub fn decide_job(
     {
         let r = results.get(n).map_or("unknown", |r| r.result.as_str());
         return Decision::Skip(Skip::Dependency, format!("needs {n}, which ended with {r}"));
+    }
+    if let Some(conflict) = pipeline.output_conflict(job, raw) {
+        return Decision::Conflict(conflict);
     }
     let context = pipeline.context(Some(job), event, vars, Some(raw));
     match pipeline.condition(cond, &context) {

@@ -41,6 +41,7 @@ pub(crate) fn decide(
         Decision::Skip(Skip::Condition, reason) => Some((ReasonCode::Condition, reason)),
         Decision::Skip(Skip::Dependency, reason) => Some((ReasonCode::Dependency, reason)),
         Decision::Fail(reason) => Some((ReasonCode::Expression, reason)),
+        Decision::Conflict(reason) => Some((ReasonCode::OutputConflict, reason)),
     }
 }
 
