@@ -19,11 +19,11 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use kiln_executor::{Docker, Executor, Host, ServiceSpec};
 use kiln_pipeline::{Pipeline, ir};
 
-mod deps;
+mod dep_caches;
 mod files;
 mod job;
 mod matrix;
-mod schedule;
+mod order;
 mod services;
 mod storage;
 
@@ -637,7 +637,7 @@ pub fn run(
         storage: Arc::new(LocalStorage::new(&opts.state_dir, &dir)),
     });
 
-    let mut schedule = schedule::Schedule::new(pipeline, event, &vars, &selected, ctx);
+    let mut schedule = order::Schedule::new(pipeline, event, &vars, &selected, ctx);
     schedule.run();
     if !opts.keep_workspaces {
         let _ = fs::remove_dir_all(dir.join("source"));

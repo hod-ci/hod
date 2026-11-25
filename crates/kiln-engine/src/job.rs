@@ -20,7 +20,7 @@ use crate::matrix::FailFast;
 use crate::services::{render_services, service_log};
 use crate::{
     Cause, JobReport, JobResult, JobWork, Placement, ReasonCode, RunCtx, RunEvent,
-    SERVER_CA_IN_CONTAINER, StepOutcome, StepReport, StepWork, container_name, deps, files,
+    SERVER_CA_IN_CONTAINER, StepOutcome, StepReport, StepWork, container_name, dep_caches, files,
     placement,
 };
 
@@ -414,7 +414,7 @@ fn execute(
     }
     let mut deps = if ctx.opts.use_cache {
         let identity = env.identity().to_string();
-        deps::DepCaches::prepare(
+        dep_caches::DepCaches::prepare(
             &work.caches,
             job,
             &identity,
@@ -424,7 +424,7 @@ fn execute(
             &mut setup,
         )
     } else {
-        deps::DepCaches::default()
+        dep_caches::DepCaches::default()
     };
 
     let run = JobRun {
@@ -528,7 +528,7 @@ impl JobRun<'_> {
     fn steps(
         &self,
         env: &mut dyn kiln_executor::JobEnv,
-        deps: &mut deps::DepCaches,
+        deps: &mut dep_caches::DepCaches,
         outputs: &mut BTreeMap<String, ir::OutputValue>,
     ) -> (Vec<StepReport>, Option<(String, ReasonCode)>) {
         let (work, ctx, job) = (self.work, self.ctx, &self.work.name);
@@ -842,7 +842,7 @@ fn run_step(
     outputs_dir: &Path,
     logs: &Path,
     upstream: &[u8],
-    deps: &mut deps::DepCaches,
+    deps: &mut dep_caches::DepCaches,
     ctx: &RunCtx,
     log: Log<'_>,
 ) -> StepOutcome {
