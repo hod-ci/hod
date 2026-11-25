@@ -587,7 +587,8 @@ pub const __JOB_START_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::
     from_json: ::buffa::type_registry::any_from_json::<JobStart>,
     is_wkt: false,
 };
-/// StorageReply answers one StorageRequest.
+/// StorageReply answers one StorageRequest. Each request says which
+/// answers it takes; any request can fail.
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize)]
 #[serde(default)]
@@ -647,22 +648,32 @@ impl ::buffa::Message for StorageReply {
         }
         if let ::core::option::Option::Some(ref v) = self.result {
             match v {
-                __buffa::oneof::storage_reply::Result::Dir(x) => {
-                    size += 1u64 + ::buffa::types::string_encoded_len(x) as u64;
-                }
-                __buffa::oneof::storage_reply::Result::Ok(_x) => {
-                    size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
-                }
-                __buffa::oneof::storage_reply::Result::Error(x) => {
-                    size += 1u64 + ::buffa::types::string_encoded_len(x) as u64;
-                }
-                __buffa::oneof::storage_reply::Result::DepsHit(x) => {
+                __buffa::oneof::storage_reply::Result::Found(x) => {
                     let __slot = __cache.reserve();
                     let inner = x.compute_size(__cache);
                     __cache.set(__slot, inner);
                     size
                         += 1u64 + ::buffa::encoding::varint_len(inner as u64) as u64
                             + inner as u64;
+                }
+                __buffa::oneof::storage_reply::Result::NotFound(x) => {
+                    let __slot = __cache.reserve();
+                    let inner = x.compute_size(__cache);
+                    __cache.set(__slot, inner);
+                    size
+                        += 1u64 + ::buffa::encoding::varint_len(inner as u64) as u64
+                            + inner as u64;
+                }
+                __buffa::oneof::storage_reply::Result::Stored(x) => {
+                    let __slot = __cache.reserve();
+                    let inner = x.compute_size(__cache);
+                    __cache.set(__slot, inner);
+                    size
+                        += 1u64 + ::buffa::encoding::varint_len(inner as u64) as u64
+                            + inner as u64;
+                }
+                __buffa::oneof::storage_reply::Result::Error(x) => {
+                    size += 1u64 + ::buffa::types::string_encoded_len(x) as u64;
                 }
             }
         }
@@ -681,22 +692,32 @@ impl ::buffa::Message for StorageReply {
         }
         if let ::core::option::Option::Some(ref v) = self.result {
             match v {
-                __buffa::oneof::storage_reply::Result::Dir(x) => {
-                    ::buffa::types::put_string_field(2u32, x, buf);
-                }
-                __buffa::oneof::storage_reply::Result::Ok(x) => {
-                    ::buffa::types::put_bool_field(3u32, *x, buf);
-                }
-                __buffa::oneof::storage_reply::Result::Error(x) => {
-                    ::buffa::types::put_string_field(4u32, x, buf);
-                }
-                __buffa::oneof::storage_reply::Result::DepsHit(x) => {
+                __buffa::oneof::storage_reply::Result::Found(x) => {
                     ::buffa::types::put_len_delimited_header(
-                        5u32,
+                        2u32,
                         u64::from(__cache.consume_next()),
                         buf,
                     );
                     x.write_to(__cache, buf);
+                }
+                __buffa::oneof::storage_reply::Result::NotFound(x) => {
+                    ::buffa::types::put_len_delimited_header(
+                        3u32,
+                        u64::from(__cache.consume_next()),
+                        buf,
+                    );
+                    x.write_to(__cache, buf);
+                }
+                __buffa::oneof::storage_reply::Result::Stored(x) => {
+                    ::buffa::types::put_len_delimited_header(
+                        4u32,
+                        u64::from(__cache.consume_next()),
+                        buf,
+                    );
+                    x.write_to(__cache, buf);
+                }
+                __buffa::oneof::storage_reply::Result::Error(x) => {
+                    ::buffa::types::put_string_field(5u32, x, buf);
                 }
             }
         }
@@ -725,24 +746,62 @@ impl ::buffa::Message for StorageReply {
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
-                self.result = ::core::option::Option::Some(
-                    __buffa::oneof::storage_reply::Result::Dir(
-                        ::buffa::types::decode_string(buf)?,
-                    ),
-                );
+                if let ::core::option::Option::Some(
+                    __buffa::oneof::storage_reply::Result::Found(ref mut existing),
+                ) = self.result
+                {
+                    ::buffa::Message::merge_length_delimited(&mut **existing, buf, ctx)?;
+                } else {
+                    let mut val = ::core::default::Default::default();
+                    ::buffa::Message::merge_length_delimited(&mut val, buf, ctx)?;
+                    self.result = ::core::option::Option::Some(
+                        __buffa::oneof::storage_reply::Result::Found(
+                            ::buffa::alloc::boxed::Box::new(val),
+                        ),
+                    );
+                }
             }
             3u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
-                    ::buffa::encoding::WireType::Varint,
+                    ::buffa::encoding::WireType::LengthDelimited,
                 )?;
-                self.result = ::core::option::Option::Some(
-                    __buffa::oneof::storage_reply::Result::Ok(
-                        ::buffa::types::decode_bool(buf)?,
-                    ),
-                );
+                if let ::core::option::Option::Some(
+                    __buffa::oneof::storage_reply::Result::NotFound(ref mut existing),
+                ) = self.result
+                {
+                    ::buffa::Message::merge_length_delimited(&mut **existing, buf, ctx)?;
+                } else {
+                    let mut val = ::core::default::Default::default();
+                    ::buffa::Message::merge_length_delimited(&mut val, buf, ctx)?;
+                    self.result = ::core::option::Option::Some(
+                        __buffa::oneof::storage_reply::Result::NotFound(
+                            ::buffa::alloc::boxed::Box::new(val),
+                        ),
+                    );
+                }
             }
             4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                if let ::core::option::Option::Some(
+                    __buffa::oneof::storage_reply::Result::Stored(ref mut existing),
+                ) = self.result
+                {
+                    ::buffa::Message::merge_length_delimited(&mut **existing, buf, ctx)?;
+                } else {
+                    let mut val = ::core::default::Default::default();
+                    ::buffa::Message::merge_length_delimited(&mut val, buf, ctx)?;
+                    self.result = ::core::option::Option::Some(
+                        __buffa::oneof::storage_reply::Result::Stored(
+                            ::buffa::alloc::boxed::Box::new(val),
+                        ),
+                    );
+                }
+            }
+            5u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
                     ::buffa::encoding::WireType::LengthDelimited,
@@ -752,26 +811,6 @@ impl ::buffa::Message for StorageReply {
                         ::buffa::types::decode_string(buf)?,
                     ),
                 );
-            }
-            5u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
-                if let ::core::option::Option::Some(
-                    __buffa::oneof::storage_reply::Result::DepsHit(ref mut existing),
-                ) = self.result
-                {
-                    ::buffa::Message::merge_length_delimited(&mut **existing, buf, ctx)?;
-                } else {
-                    let mut val = ::core::default::Default::default();
-                    ::buffa::Message::merge_length_delimited(&mut val, buf, ctx)?;
-                    self.result = ::core::option::Option::Some(
-                        __buffa::oneof::storage_reply::Result::DepsHit(
-                            ::buffa::alloc::boxed::Box::new(val),
-                        ),
-                    );
-                }
             }
             _ => {
                 self.__buffa_unknown_fields
@@ -834,14 +873,12 @@ impl<'de> ::serde::Deserialize<'de> for StorageReply {
                                 map.next_value_seed(_S)?
                             });
                         }
-                        "dir" => {
-                            let v: ::core::option::Option<
-                                ::buffa::alloc::string::String,
-                            > = map
+                        "found" => {
+                            let v: ::core::option::Option<Found> = map
                                 .next_value_seed(
                                     ::buffa::json_helpers::NullableDeserializeSeed(
                                         ::buffa::json_helpers::DefaultDeserializeSeed::<
-                                            ::buffa::alloc::string::String,
+                                            Found,
                                         >::new(),
                                     ),
                                 )?;
@@ -854,15 +891,19 @@ impl<'de> ::serde::Deserialize<'de> for StorageReply {
                                     );
                                 }
                                 __oneof_result = Some(
-                                    __buffa::oneof::storage_reply::Result::Dir(v),
+                                    __buffa::oneof::storage_reply::Result::Found(
+                                        ::buffa::alloc::boxed::Box::new(v),
+                                    ),
                                 );
                             }
                         }
-                        "ok" => {
-                            let v: ::core::option::Option<bool> = map
+                        "notFound" | "not_found" => {
+                            let v: ::core::option::Option<NotFound> = map
                                 .next_value_seed(
                                     ::buffa::json_helpers::NullableDeserializeSeed(
-                                        ::buffa::json_helpers::DefaultDeserializeSeed::<bool>::new(),
+                                        ::buffa::json_helpers::DefaultDeserializeSeed::<
+                                            NotFound,
+                                        >::new(),
                                     ),
                                 )?;
                             if let Some(v) = v {
@@ -874,7 +915,33 @@ impl<'de> ::serde::Deserialize<'de> for StorageReply {
                                     );
                                 }
                                 __oneof_result = Some(
-                                    __buffa::oneof::storage_reply::Result::Ok(v),
+                                    __buffa::oneof::storage_reply::Result::NotFound(
+                                        ::buffa::alloc::boxed::Box::new(v),
+                                    ),
+                                );
+                            }
+                        }
+                        "stored" => {
+                            let v: ::core::option::Option<Stored> = map
+                                .next_value_seed(
+                                    ::buffa::json_helpers::NullableDeserializeSeed(
+                                        ::buffa::json_helpers::DefaultDeserializeSeed::<
+                                            Stored,
+                                        >::new(),
+                                    ),
+                                )?;
+                            if let Some(v) = v {
+                                if __oneof_result.is_some() {
+                                    return Err(
+                                        ::serde::de::Error::custom(
+                                            "multiple oneof fields set for 'result'",
+                                        ),
+                                    );
+                                }
+                                __oneof_result = Some(
+                                    __buffa::oneof::storage_reply::Result::Stored(
+                                        ::buffa::alloc::boxed::Box::new(v),
+                                    ),
                                 );
                             }
                         }
@@ -899,30 +966,6 @@ impl<'de> ::serde::Deserialize<'de> for StorageReply {
                                 }
                                 __oneof_result = Some(
                                     __buffa::oneof::storage_reply::Result::Error(v),
-                                );
-                            }
-                        }
-                        "depsHit" | "deps_hit" => {
-                            let v: ::core::option::Option<DepsHit> = map
-                                .next_value_seed(
-                                    ::buffa::json_helpers::NullableDeserializeSeed(
-                                        ::buffa::json_helpers::DefaultDeserializeSeed::<
-                                            DepsHit,
-                                        >::new(),
-                                    ),
-                                )?;
-                            if let Some(v) = v {
-                                if __oneof_result.is_some() {
-                                    return Err(
-                                        ::serde::de::Error::custom(
-                                            "multiple oneof fields set for 'result'",
-                                        ),
-                                    );
-                                }
-                                __oneof_result = Some(
-                                    __buffa::oneof::storage_reply::Result::DepsHit(
-                                        ::buffa::alloc::boxed::Box::new(v),
-                                    ),
                                 );
                             }
                         }
@@ -970,12 +1013,13 @@ pub mod storage_reply {
     #[doc(inline)]
     pub use super::__buffa::view::oneof::storage_reply::Result as ResultView;
 }
-/// DepsHit is a dependency cache entry found.
+/// Found is what a get request asked for.
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
-pub struct DepsHit {
-    /// Directory with one entry per path: p0, p1, …
+pub struct Found {
+    /// The directory with it: laid out like the workspace, or for a
+    /// dependency cache entry, one entry per path (p0, p1, …).
     ///
     /// Field 1: `dir`
     #[serde(
@@ -984,7 +1028,8 @@ pub struct DepsHit {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
     )]
     pub dir: ::buffa::alloc::string::String,
-    /// It is the key asked for, not an older entry of its family.
+    /// It is the key asked for, not an older entry of its family. Always true
+    /// but for DepsGet.
     ///
     /// Field 2: `exact`
     #[serde(
@@ -997,29 +1042,29 @@ pub struct DepsHit {
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
 }
-impl ::core::fmt::Debug for DepsHit {
+impl ::core::fmt::Debug for Found {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        f.debug_struct("DepsHit")
+        f.debug_struct("Found")
             .field("dir", &self.dir)
             .field("exact", &self.exact)
             .finish()
     }
 }
-impl DepsHit {
+impl Found {
     /// Protobuf type URL for this message, for use with `Any::pack` and
     /// `Any::unpack_if`.
     ///
     /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
-    pub const TYPE_URL: &'static str = "type.googleapis.com/kiln.internal.v1.DepsHit";
+    pub const TYPE_URL: &'static str = "type.googleapis.com/kiln.internal.v1.Found";
 }
-::buffa::impl_default_instance!(DepsHit);
-impl ::buffa::MessageName for DepsHit {
+::buffa::impl_default_instance!(Found);
+impl ::buffa::MessageName for Found {
     const PACKAGE: &'static str = "kiln.internal.v1";
-    const NAME: &'static str = "DepsHit";
-    const FULL_NAME: &'static str = "kiln.internal.v1.DepsHit";
-    const TYPE_URL: &'static str = "type.googleapis.com/kiln.internal.v1.DepsHit";
+    const NAME: &'static str = "Found";
+    const FULL_NAME: &'static str = "kiln.internal.v1.Found";
+    const TYPE_URL: &'static str = "type.googleapis.com/kiln.internal.v1.Found";
 }
-impl ::buffa::Message for DepsHit {
+impl ::buffa::Message for Found {
     /// Returns the total encoded size in bytes.
     ///
     /// Accumulates in `u64` (which cannot overflow for in-memory
@@ -1094,8 +1139,8 @@ impl ::buffa::Message for DepsHit {
         self.__buffa_unknown_fields.clear();
     }
 }
-impl ::buffa::ExtensionSet for DepsHit {
-    const PROTO_FQN: &'static str = "kiln.internal.v1.DepsHit";
+impl ::buffa::ExtensionSet for Found {
+    const PROTO_FQN: &'static str = "kiln.internal.v1.Found";
     fn unknown_fields(&self) -> &::buffa::UnknownFields {
         &self.__buffa_unknown_fields
     }
@@ -1103,7 +1148,7 @@ impl ::buffa::ExtensionSet for DepsHit {
         &mut self.__buffa_unknown_fields
     }
 }
-impl ::buffa::json_helpers::ProtoElemJson for DepsHit {
+impl ::buffa::json_helpers::ProtoElemJson for Found {
     fn serialize_proto_json<S: ::serde::Serializer>(
         v: &Self,
         s: S,
@@ -1117,10 +1162,218 @@ impl ::buffa::json_helpers::ProtoElemJson for DepsHit {
     }
 }
 #[doc(hidden)]
-pub const __DEPS_HIT_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
-    type_url: "type.googleapis.com/kiln.internal.v1.DepsHit",
-    to_json: ::buffa::type_registry::any_to_json::<DepsHit>,
-    from_json: ::buffa::type_registry::any_from_json::<DepsHit>,
+pub const __FOUND_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/kiln.internal.v1.Found",
+    to_json: ::buffa::type_registry::any_to_json::<Found>,
+    from_json: ::buffa::type_registry::any_from_json::<Found>,
+    is_wkt: false,
+};
+/// NotFound answers a get request with nothing stored under its name.
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct NotFound {
+    #[serde(skip)]
+    #[doc(hidden)]
+    pub __buffa_unknown_fields: ::buffa::UnknownFields,
+}
+impl ::core::fmt::Debug for NotFound {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("NotFound").finish()
+    }
+}
+impl NotFound {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/kiln.internal.v1.NotFound";
+}
+::buffa::impl_default_instance!(NotFound);
+impl ::buffa::MessageName for NotFound {
+    const PACKAGE: &'static str = "kiln.internal.v1";
+    const NAME: &'static str = "NotFound";
+    const FULL_NAME: &'static str = "kiln.internal.v1.NotFound";
+    const TYPE_URL: &'static str = "type.googleapis.com/kiln.internal.v1.NotFound";
+}
+impl ::buffa::Message for NotFound {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        size += self.__buffa_unknown_fields.encoded_len() as u64;
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            _ => {
+                self.__buffa_unknown_fields
+                    .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.__buffa_unknown_fields.clear();
+    }
+}
+impl ::buffa::ExtensionSet for NotFound {
+    const PROTO_FQN: &'static str = "kiln.internal.v1.NotFound";
+    fn unknown_fields(&self) -> &::buffa::UnknownFields {
+        &self.__buffa_unknown_fields
+    }
+    fn unknown_fields_mut(&mut self) -> &mut ::buffa::UnknownFields {
+        &mut self.__buffa_unknown_fields
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for NotFound {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __NOT_FOUND_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/kiln.internal.v1.NotFound",
+    to_json: ::buffa::type_registry::any_to_json::<NotFound>,
+    from_json: ::buffa::type_registry::any_from_json::<NotFound>,
+    is_wkt: false,
+};
+/// Stored answers a put request.
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct Stored {
+    #[serde(skip)]
+    #[doc(hidden)]
+    pub __buffa_unknown_fields: ::buffa::UnknownFields,
+}
+impl ::core::fmt::Debug for Stored {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("Stored").finish()
+    }
+}
+impl Stored {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/kiln.internal.v1.Stored";
+}
+::buffa::impl_default_instance!(Stored);
+impl ::buffa::MessageName for Stored {
+    const PACKAGE: &'static str = "kiln.internal.v1";
+    const NAME: &'static str = "Stored";
+    const FULL_NAME: &'static str = "kiln.internal.v1.Stored";
+    const TYPE_URL: &'static str = "type.googleapis.com/kiln.internal.v1.Stored";
+}
+impl ::buffa::Message for Stored {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        size += self.__buffa_unknown_fields.encoded_len() as u64;
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            _ => {
+                self.__buffa_unknown_fields
+                    .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.__buffa_unknown_fields.clear();
+    }
+}
+impl ::buffa::ExtensionSet for Stored {
+    const PROTO_FQN: &'static str = "kiln.internal.v1.Stored";
+    fn unknown_fields(&self) -> &::buffa::UnknownFields {
+        &self.__buffa_unknown_fields
+    }
+    fn unknown_fields_mut(&mut self) -> &mut ::buffa::UnknownFields {
+        &mut self.__buffa_unknown_fields
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for Stored {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __STORED_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/kiln.internal.v1.Stored",
+    to_json: ::buffa::type_registry::any_to_json::<Stored>,
+    from_json: ::buffa::type_registry::any_from_json::<Stored>,
     is_wkt: false,
 };
 /// JobMessage is what the job process writes to its stdout.

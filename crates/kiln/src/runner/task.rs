@@ -111,7 +111,8 @@ struct Task {
 }
 
 /// What a storage request asked for, answered: a directory (and, for a
-/// dependency cache, whether it is the key asked for), or nothing.
+/// dependency cache, whether it is the key asked for), or nothing; a put
+/// answers nothing.
 type Reply = Result<Option<(PathBuf, bool)>, String>;
 
 impl Task {
@@ -454,7 +455,14 @@ impl StorageCtx {
         r: pipe::StorageRequest,
     ) -> (pipe::SupervisorMessage, Option<ir::Blob>) {
         let id = r.id;
-        let dependency = matches!(r.request, Some(storage_request::Request::DepsGet(_)));
+        let put = matches!(
+            r.request,
+            Some(
+                storage_request::Request::PutOutputs(_)
+                    | storage_request::Request::CachePut(_)
+                    | storage_request::Request::DepsPut(_)
+            )
+        );
         let mut output = None;
         let result: Reply = match r.request {
             Some(storage_request::Request::GetOutputs(g)) => self.get_outputs(&g.job, id).await,
@@ -486,15 +494,14 @@ impl StorageCtx {
             None => Err("empty storage request".into()),
         };
         let result = match result {
-            Ok(Some((dir, exact))) if dependency => {
-                storage_reply::Result::DepsHit(Box::new(pipe::DepsHit {
-                    dir: dir.to_string_lossy().into_owned(),
-                    exact,
-                    ..Default::default()
-                }))
+            Ok(_) if put => pipe::Stored::default().into(),
+            Ok(Some((dir, exact))) => pipe::Found {
+                dir: dir.to_string_lossy().into_owned(),
+                exact,
+                ..Default::default()
             }
-            Ok(Some((dir, _))) => storage_reply::Result::Dir(dir.to_string_lossy().into_owned()),
-            Ok(None) => storage_reply::Result::Ok(true),
+            .into(),
+            Ok(None) => pipe::NotFound::default().into(),
             Err(e) => storage_reply::Result::Error(e),
         };
         let reply = pipe::SupervisorMessage {

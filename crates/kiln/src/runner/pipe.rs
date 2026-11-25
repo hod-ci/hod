@@ -59,16 +59,46 @@ pub(crate) fn read_frame<M: Message>(r: &mut impl Read) -> io::Result<Option<M>>
         .map_err(|e| io::Error::other(format!("bad message: {e}")))
 }
 
-/// What a storage request returned: a directory (and, for a dependency
-/// cache, whether it is the key asked for), nothing, or an error.
-pub(crate) type Reply = Result<Option<(PathBuf, bool)>, String>;
+/// What a storage request got back, unless it failed.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Reply {
+    /// A directory with what was asked for, and whether it is for the key
+    /// asked for (only a dependency cache's may not be).
+    Found(PathBuf, bool),
+    /// Nothing is stored under that name.
+    NotFound,
+    /// Stored.
+    Stored,
+}
+
+/// A storage request's reply, or why it failed.
+pub(crate) type Answer = Result<Reply, String>;
+
+impl Reply {
+    /// The answer to a get request.
+    pub(crate) fn found(self) -> Result<Option<(PathBuf, bool)>, String> {
+        match self {
+            Reply::Found(dir, exact) => Ok(Some((dir, exact))),
+            Reply::NotFound => Ok(None),
+            Reply::Stored => Err("the runner answered a get with stored".into()),
+        }
+    }
+
+    /// The answer to a put request.
+    pub(crate) fn stored(self) -> Result<(), String> {
+        match self {
+            Reply::Stored => Ok(()),
+            other => Err(format!("the runner answered a put with {other:?}")),
+        }
+    }
+}
 
 /// The job process's end of the pipe: sends messages to the supervisor and
 /// waits for replies to storage requests. Shared by the engine's threads.
 pub(crate) struct Pipe<W: Write + Send> {
     out: Mutex<W>,
     next_id: AtomicU64,
-    waiting: Mutex<Option<HashMap<u64, mpsc::Sender<Reply>>>>,
+    waiting: Mutex<Option<HashMap<u64, mpsc::Sender<Answer>>>>,
 }
 
 impl<W: Write + Send> Pipe<W> {
@@ -91,7 +121,10 @@ impl<W: Write + Send> Pipe<W> {
     }
 
     /// Sends a storage request and waits for its reply.
-    pub(crate) fn request(&self, request: pipe::__buffa::oneof::storage_request::Request) -> Reply {
+    pub(crate) fn request(
+        &self,
+        request: pipe::__buffa::oneof::storage_request::Request,
+    ) -> Answer {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = mpsc::channel();
         match self
@@ -124,11 +157,11 @@ impl<W: Write + Send> Pipe<W> {
                 continue;
             };
             let result = match reply.result {
-                Some(storage_reply::Result::Dir(d)) => Ok(Some((PathBuf::from(d), true))),
-                Some(storage_reply::Result::DepsHit(h)) => {
-                    Ok(Some((PathBuf::from(&h.dir), h.exact)))
+                Some(storage_reply::Result::Found(f)) => {
+                    Ok(Reply::Found(PathBuf::from(&f.dir), f.exact))
                 }
-                Some(storage_reply::Result::Ok(_)) => Ok(None),
+                Some(storage_reply::Result::NotFound(_)) => Ok(Reply::NotFound),
+                Some(storage_reply::Result::Stored(_)) => Ok(Reply::Stored),
                 Some(storage_reply::Result::Error(e)) => Err(e),
                 None => Err("empty reply from the runner".into()),
             };

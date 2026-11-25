@@ -255,14 +255,19 @@ impl Supervisor {
     fn handle(&mut self, r: storage_request::Request) -> storage_reply::Result {
         let found = |dir: PathBuf| {
             if dir.is_dir() {
-                storage_reply::Result::Dir(dir.to_string_lossy().into_owned())
+                pipe::Found {
+                    dir: dir.to_string_lossy().into_owned(),
+                    exact: true,
+                    ..Default::default()
+                }
+                .into()
             } else {
-                storage_reply::Result::Ok(true)
+                pipe::NotFound::default().into()
             }
         };
         let store = |from: &str, to: PathBuf| {
             kiln_engine::copy_entry(Path::new(from), &to).unwrap();
-            storage_reply::Result::Ok(true)
+            pipe::Stored::default().into()
         };
         match r {
             storage_request::Request::GetOutputs(g) => {
@@ -285,13 +290,14 @@ impl Supervisor {
                 self.requests.push("deps_get".into());
                 let dir = self.storage.join("deps").join(&d.family);
                 if dir.is_dir() {
-                    storage_reply::Result::DepsHit(Box::new(pipe::DepsHit {
+                    pipe::Found {
                         dir: dir.to_string_lossy().into_owned(),
                         exact: false,
                         ..Default::default()
-                    }))
+                    }
+                    .into()
                 } else {
-                    storage_reply::Result::Ok(true)
+                    pipe::NotFound::default().into()
                 }
             }
             storage_request::Request::DepsPut(d) => {

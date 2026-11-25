@@ -56,19 +56,39 @@ pub mod storage_reply {
     /// The answer.
     #[derive(Clone, PartialEq, Debug)]
     pub enum Result {
-        Dir(::buffa::alloc::string::String),
-        Ok(bool),
+        Found(::buffa::alloc::boxed::Box<super::super::super::Found>),
+        NotFound(::buffa::alloc::boxed::Box<super::super::super::NotFound>),
+        Stored(::buffa::alloc::boxed::Box<super::super::super::Stored>),
         Error(::buffa::alloc::string::String),
-        DepsHit(::buffa::alloc::boxed::Box<super::super::super::DepsHit>),
     }
     impl ::buffa::Oneof for Result {}
-    impl From<super::super::super::DepsHit> for Result {
-        fn from(v: super::super::super::DepsHit) -> Self {
-            Self::DepsHit(::buffa::alloc::boxed::Box::new(v))
+    impl From<super::super::super::Found> for Result {
+        fn from(v: super::super::super::Found) -> Self {
+            Self::Found(::buffa::alloc::boxed::Box::new(v))
         }
     }
-    impl From<super::super::super::DepsHit> for ::core::option::Option<Result> {
-        fn from(v: super::super::super::DepsHit) -> Self {
+    impl From<super::super::super::Found> for ::core::option::Option<Result> {
+        fn from(v: super::super::super::Found) -> Self {
+            Self::Some(Result::from(v))
+        }
+    }
+    impl From<super::super::super::NotFound> for Result {
+        fn from(v: super::super::super::NotFound) -> Self {
+            Self::NotFound(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::NotFound> for ::core::option::Option<Result> {
+        fn from(v: super::super::super::NotFound) -> Self {
+            Self::Some(Result::from(v))
+        }
+    }
+    impl From<super::super::super::Stored> for Result {
+        fn from(v: super::super::super::Stored) -> Self {
+            Self::Stored(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::Stored> for ::core::option::Option<Result> {
+        fn from(v: super::super::super::Stored) -> Self {
             Self::Some(Result::from(v))
         }
     }
@@ -80,17 +100,17 @@ pub mod storage_reply {
             use ::serde::ser::SerializeMap;
             let mut map = s.serialize_map(Some(1))?;
             match self {
-                Self::Dir(v) => {
-                    map.serialize_entry("dir", v)?;
+                Self::Found(v) => {
+                    map.serialize_entry("found", &**v)?;
                 }
-                Self::Ok(v) => {
-                    map.serialize_entry("ok", v)?;
+                Self::NotFound(v) => {
+                    map.serialize_entry("notFound", &**v)?;
+                }
+                Self::Stored(v) => {
+                    map.serialize_entry("stored", &**v)?;
                 }
                 Self::Error(v) => {
                     map.serialize_entry("error", v)?;
-                }
-                Self::DepsHit(v) => {
-                    map.serialize_entry("depsHit", &**v)?;
                 }
             }
             map.end()

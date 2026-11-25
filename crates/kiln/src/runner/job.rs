@@ -21,7 +21,7 @@ use kiln_pipeline::{Pipeline, ir};
 use kiln_proto::kiln::internal::v1 as pipe;
 use pipe::__buffa::oneof::{storage_request, supervisor_message};
 
-use super::pipe::{Pipe, read_frame};
+use super::pipe::{Pipe, Reply, read_frame};
 use crate::Result;
 
 type Out = Pipe<Stdout>;
@@ -213,6 +213,7 @@ impl Storage for PipeStorage {
                 job: job.into(),
                 ..Default::default()
             }))
+            .and_then(Reply::found)
             .map(|r| r.map(|(dir, _)| dir))
     }
 
@@ -223,7 +224,7 @@ impl Storage for PipeStorage {
                 dir: staged.to_string_lossy().into_owned(),
                 ..Default::default()
             }))
-            .map(drop)
+            .and_then(Reply::stored)
     }
 
     fn cache_get(&self, key: &str) -> std::result::Result<Option<PathBuf>, String> {
@@ -232,6 +233,7 @@ impl Storage for PipeStorage {
                 key: key.into(),
                 ..Default::default()
             }))
+            .and_then(Reply::found)
             .map(|r| r.map(|(dir, _)| dir))
     }
 
@@ -246,6 +248,7 @@ impl Storage for PipeStorage {
                 key: key.into(),
                 ..Default::default()
             }))
+            .and_then(Reply::found)
     }
 
     fn deps_put(&self, family: &str, key: &str, staged: &Path) -> std::result::Result<(), String> {
@@ -256,7 +259,7 @@ impl Storage for PipeStorage {
                 dir: staged.to_string_lossy().into_owned(),
                 ..Default::default()
             }))
-            .map(drop)
+            .and_then(Reply::stored)
     }
 
     fn cache_put(&self, key: &str, staged: &Path) -> std::result::Result<(), String> {
@@ -266,7 +269,7 @@ impl Storage for PipeStorage {
                 dir: staged.to_string_lossy().into_owned(),
                 ..Default::default()
             }))
-            .map(drop)
+            .and_then(Reply::stored)
     }
 }
 

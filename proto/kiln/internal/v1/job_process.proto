@@ -46,30 +46,39 @@ message JobStart {
   string ca_cert = 7;
 }
 
-// StorageReply answers one StorageRequest.
+// StorageReply answers one StorageRequest. Each request says which
+// answers it takes; any request can fail.
 message StorageReply {
   // ID of the request.
   uint64 id = 1;
   // The answer.
   oneof result {
-    // A directory with what was asked for.
-    string dir = 2;
-    // Done, with no directory: nothing stored under that name, or stored.
-    bool ok = 3;
+    // What was asked for, in a directory.
+    Found found = 2;
+    // Nothing is stored under that name.
+    NotFound not_found = 3;
+    // Stored.
+    Stored stored = 4;
     // The request failed.
-    string error = 4;
-    // A dependency cache entry (DepsGet).
-    DepsHit deps_hit = 5;
+    string error = 5;
   }
 }
 
-// DepsHit is a dependency cache entry found.
-message DepsHit {
-  // Directory with one entry per path: p0, p1, …
+// Found is what a get request asked for.
+message Found {
+  // The directory with it: laid out like the workspace, or for a
+  // dependency cache entry, one entry per path (p0, p1, …).
   string dir = 1;
-  // It is the key asked for, not an older entry of its family.
+  // It is the key asked for, not an older entry of its family. Always true
+  // but for DepsGet.
   bool exact = 2;
 }
+
+// NotFound answers a get request with nothing stored under its name.
+message NotFound {}
+
+// Stored answers a put request.
+message Stored {}
 
 // JobMessage is what the job process writes to its stdout.
 message JobMessage {
@@ -91,17 +100,18 @@ message StorageRequest {
   uint64 id = 1;
   // The operation.
   oneof request {
-    // Outputs of a job of this run. Reply: `dir`, or `ok` if it had none.
+    // Outputs of a job of this run. Reply: found, or not_found if it had
+    // none.
     GetOutputs get_outputs = 2;
-    // Store this job's outputs. Reply: `ok`.
+    // Store this job's outputs. Reply: stored.
     PutOutputs put_outputs = 3;
-    // A step cache entry. Reply: `dir`, or `ok` on a miss.
+    // A step cache entry. Reply: found, or not_found on a miss.
     CacheGet cache_get = 4;
-    // Store a step cache entry. Reply: `ok`.
+    // Store a step cache entry. Reply: stored.
     CachePut cache_put = 5;
-    // A dependency cache entry. Reply: `deps_hit`, or `ok` on a miss.
+    // A dependency cache entry. Reply: found, or not_found on a miss.
     DepsGet deps_get = 6;
-    // Store a dependency cache entry. Reply: `ok`.
+    // Store a dependency cache entry. Reply: stored.
     DepsPut deps_put = 7;
   }
 }

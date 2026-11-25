@@ -23,14 +23,22 @@ pub mod storage_reply {
     use super::*;
     #[derive(Clone, Debug)]
     pub enum Result<'a> {
-        Dir(&'a str),
-        Ok(bool),
-        Error(&'a str),
-        DepsHit(
+        Found(
             ::buffa::alloc::boxed::Box<
-                super::super::super::super::__buffa::view::DepsHitView<'a>,
+                super::super::super::super::__buffa::view::FoundView<'a>,
             >,
         ),
+        NotFound(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::NotFoundView<'a>,
+            >,
+        ),
+        Stored(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::StoredView<'a>,
+            >,
+        ),
+        Error(&'a str),
     }
 }
 pub mod job_message {
