@@ -1631,7 +1631,7 @@ jobs:
   plan:
     steps:
       - run: ./plan.sh
-        outputs: {version: string, publish: bool}
+        outputs: {version: string, publish: bool, notes: string}
   release:
     needs: [plan]
     if: jobs.plan.outputs.publish
@@ -1686,6 +1686,7 @@ jobs:
         .complete_job(complete(vec![
             ("version", value(Kind::String("1.2.0".into()))),
             ("publish", value(Kind::Bool(true))),
+            ("notes", value(Kind::String("nobody reads these".into()))),
         ]))
         .await
         .unwrap();
@@ -1702,11 +1703,16 @@ jobs:
     assert_eq!(plan.result, "success");
     assert_eq!(plan.outputs["version"], value(Kind::String("1.2.0".into())));
     assert_eq!(plan.outputs["publish"], value(Kind::Bool(true)));
+    assert!(
+        !plan.outputs.contains_key("notes"),
+        "only the outputs release reads travel"
+    );
     r.complete(&b, "success").await.unwrap();
     let ended = until(&f, &run, |r| r.status == RunStatus::Ended).await;
 
     // The REST API shows them, in the run and in the job.
     let want = [
+        ("notes".to_string(), json!("nobody reads these")),
         ("publish".to_string(), json!(true)),
         ("version".to_string(), json!("1.2.0")),
     ]

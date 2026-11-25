@@ -426,6 +426,15 @@ impl Runners {
             .find(|j| j.name == data.job_name)
             .ok_or_else(|| format!("the run's pipeline has no job {:?}", data.job_name))?;
 
+        // The outputs the job's expressions read, by instance name: only
+        // those travel, so a job that needs a large matrix gets what it
+        // uses, not every instance's 64 KiB.
+        let mut read: HashSet<(String, String)> = HashSet::new();
+        for (key, name) in pipeline.outputs_read(def) {
+            for j in pipeline.instances(&key) {
+                read.insert((j.name.clone(), name.clone()));
+            }
+        }
         // The needed jobs' results, by job key as `jobs.*` reads them, and
         // their files, in the order the job lays them out.
         let mut results = HashMap::new();
@@ -434,7 +443,10 @@ impl Runners {
             if let Some(result) = n.result.map(JobResult::cel) {
                 let result = ir::JobResult {
                     result: result.into(),
-                    outputs: stored_outputs(&n.outputs).into_iter().collect(),
+                    outputs: stored_outputs(&n.outputs)
+                        .into_iter()
+                        .filter(|(o, _)| read.contains(&(n.name.clone(), o.clone())))
+                        .collect(),
                     ..Default::default()
                 };
                 results.insert(n.name.clone(), result);
