@@ -646,7 +646,7 @@ async fn get_job(
     ApiPath((org, project, number, job)): ApiPath<(String, String, i64, String)>,
 ) -> Result<Json<Job>, ApiError> {
     let org_id = org_id(&app, &org).await?;
-    let (_, jobs) = find_run(&app, org_id, &project, number).await?;
+    let (run, jobs) = find_run(&app, org_id, &project, number).await?;
     let job = jobs
         .into_iter()
         .find(|j| j.name == job)
@@ -656,7 +656,9 @@ async fn get_job(
     let job = with_hints(&app, org_id, &project, vec![job])
         .await?
         .remove(0);
-    let mut api = job_to_api(job);
+    let mut api = [job_to_api(job)];
+    with_outputs(&app, org_id, run.id, &mut api).await?;
+    let [mut api] = api;
     let mut out = Vec::with_capacity(attempts.len());
     for a in attempts {
         let steps = app.store.job_steps(org_id, job_id, a.attempt).await?;
@@ -1545,8 +1547,9 @@ async fn run_to_api(
     let waiting = (run.status == RunStatus::Waiting)
         .then(|| run.group.clone())
         .flatten();
-    let project = run.project.clone();
+    let (project, id) = (run.project.clone(), run.id);
     let mut out = to_api(org, run, with_hints(app, org_id, &project, jobs).await?);
+    with_outputs(app, org_id, id, &mut out.jobs).await?;
     if let Some(group) = waiting {
         out.reason = waiting_for(app, org_id, &group, &out.project).await?;
     }
@@ -1632,8 +1635,21 @@ fn job_to_api(j: kiln_store::Job) -> Job {
         queued_at: j.queued_at,
         started_at: j.started_at,
         finished_at: j.finished_at,
+        outputs: Default::default(),
         attempts: Vec::new(),
     }
+}
+
+/// Fills in the jobs' output values.
+async fn with_outputs(app: &App, org: OrgId, run: Uuid, jobs: &mut [Job]) -> Result<(), ApiError> {
+    for (job, name, json) in app.store.run_output_values(org, run).await? {
+        let id = job.to_string();
+        if let Some(j) = jobs.iter_mut().find(|j| j.id == id) {
+            let value = serde_json::from_str(&json).map_err(ApiError::internal)?;
+            j.outputs.insert(name, value);
+        }
+    }
+    Ok(())
 }
 
 fn to_api(org: &str, r: kiln_store::Run, jobs: Vec<kiln_store::Job>) -> Run {

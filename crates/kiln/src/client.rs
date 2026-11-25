@@ -1164,6 +1164,7 @@ mod tests {
             queued_at: None,
             started_at: None,
             finished_at: None,
+            outputs: Default::default(),
             attempts: vec![],
         };
         let run = Run {

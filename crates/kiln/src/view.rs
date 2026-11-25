@@ -65,9 +65,10 @@ pub(crate) fn view(args: ViewArgs, server: &ServerArgs) -> Result<ExitCode> {
     let failures = failures(&api, &org, &run)?;
     let now = OffsetDateTime::now_utc();
     print_out(&format!(
-        "{}{}{}",
+        "{}{}{}{}",
         header(&run, now),
         jobs(&run, now, false),
+        outputs(&run),
         explain(&run, &failures)
     ))?;
     Ok(ExitCode::SUCCESS)
@@ -248,6 +249,24 @@ fn jobs(run: &Run, now: OffsetDateTime, marks: bool) -> String {
     t.lines().map(|l| format!("  {l}\n")).collect()
 }
 
+/// The outputs of the jobs that have them, as JSON, one per line; a value
+/// longer than a line is cut short.
+fn outputs(run: &Run) -> String {
+    let mut out = String::new();
+    for j in run.jobs.iter().filter(|j| !j.outputs.is_empty()) {
+        out.push_str(&format!("\n{} outputs\n", j.name));
+        let width = j.outputs.keys().map(String::len).max().unwrap_or(0);
+        for (name, value) in &j.outputs {
+            let mut v = value.to_string();
+            if v.chars().count() > 60 {
+                v = v.chars().take(59).collect::<String>() + "…";
+            }
+            out.push_str(&format!("  {name:width$}  {v}\n"));
+        }
+    }
+    out
+}
+
 /// A job's state at a glance.
 fn mark(j: &Job) -> &'static str {
     match (j.status, j.result) {
@@ -341,6 +360,7 @@ mod tests {
             queued_at: None,
             started_at: start.map(t),
             finished_at: end.map(t),
+            outputs: Default::default(),
             attempts: vec![],
         };
         Run {
@@ -401,6 +421,29 @@ mod tests {
 
         test failed (exit 101) at step: cargo test
           kiln logs api#412 --job test
+        "#);
+    }
+
+    #[test]
+    fn shows_outputs() {
+        let mut run = run();
+        let build = &mut run.jobs[0];
+        build.outputs = [
+            ("version", serde_json::json!("1.2.0")),
+            ("publish", serde_json::json!(true)),
+            ("targets", serde_json::json!(["linux", "macos"])),
+            ("notes", serde_json::json!("x".repeat(100))),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v))
+        .collect();
+        insta::assert_snapshot!(outputs(&run), @r#"
+
+        build outputs
+          notes    "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…
+          publish  true
+          targets  ["linux","macos"]
+          version  "1.2.0"
         "#);
     }
 

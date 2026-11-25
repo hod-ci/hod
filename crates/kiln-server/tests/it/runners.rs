@@ -1703,7 +1703,19 @@ jobs:
     assert_eq!(plan.outputs["version"], value(Kind::String("1.2.0".into())));
     assert_eq!(plan.outputs["publish"], value(Kind::Bool(true)));
     r.complete(&b, "success").await.unwrap();
-    until(&f, &run, |r| r.status == RunStatus::Ended).await;
+    let ended = until(&f, &run, |r| r.status == RunStatus::Ended).await;
+
+    // The REST API shows them, in the run and in the job.
+    let want = [
+        ("publish".to_string(), json!(true)),
+        ("version".to_string(), json!("1.2.0")),
+    ]
+    .into_iter()
+    .collect();
+    let plan = ended.jobs.iter().find(|j| j.name == "plan").unwrap();
+    assert_eq!(plan.outputs, want);
+    assert_eq!(f.job(&run, "plan").await.outputs, want);
+    assert!(f.job(&run, "release").await.outputs.is_empty());
 
     // A rerun forgets them: this time `plan` doesn't publish.
     let r2 = f
@@ -1736,6 +1748,7 @@ jobs:
         .unwrap();
     let b = r.take().await;
     assert_eq!(job_name(&b), "dry");
+    assert_eq!(f.job(&run, "plan").await.outputs["version"], json!("1.2.1"));
     let now = f.run(&run).await;
     assert_eq!(
         result(&now, "release"),

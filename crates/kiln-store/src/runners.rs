@@ -1309,6 +1309,30 @@ impl Store {
         .await?)
     }
 
+    /// The output values of a run's jobs, for the REST API: `(job, name,
+    /// value as JSON)`.
+    pub async fn run_output_values(
+        &self,
+        org: OrgId,
+        run: Uuid,
+    ) -> Result<Vec<(Uuid, String, String)>> {
+        let rows = sqlx::query!(
+            r#"SELECT v.job_id, v.name, v.value::text AS "value!"
+               FROM job_output_values v
+               JOIN jobs j ON j.org_id = v.org_id AND j.id = v.job_id
+               WHERE v.org_id = $1 AND j.run_id = $2
+               ORDER BY v.job_id, v.name"#,
+            org.0,
+            run
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|r| (r.job_id, r.name, r.value))
+            .collect())
+    }
+
     /// A job's attempts, oldest first.
     pub async fn job_attempts(&self, org: OrgId, job: Uuid) -> Result<Vec<Attempt>> {
         let rows = sqlx::query!(

@@ -2520,6 +2520,14 @@
             },
             "description": "Jobs it needs, each matrix as its instances."
           },
+          "outputs": {
+            "type": "object",
+            "description": "The values its steps wrote to their `outputs:`, by name, as JSON\n(`\"1.2.0\"`, `true`, `42`, `[\"a\"]`): only once it has succeeded, and\nonly in the run and job endpoints, not in lists of runs.",
+            "additionalProperties": {},
+            "propertyNames": {
+              "type": "string"
+            }
+          },
           "queued_at": {
             "type": [
               "string",

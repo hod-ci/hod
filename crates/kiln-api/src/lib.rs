@@ -5,6 +5,7 @@
 //! The OpenAPI document is generated from these types (the `openapi`
 //! feature) and committed as `api/openapi.json`.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::str::FromStr;
 
@@ -192,6 +193,11 @@ pub struct Job {
     #[serde(with = "time::serde::rfc3339::option")]
     #[cfg_attr(feature = "openapi", schema(value_type = Option<String>, format = DateTime))]
     pub finished_at: Option<OffsetDateTime>,
+    /// The values its steps wrote to their `outputs:`, by name, as JSON
+    /// (`"1.2.0"`, `true`, `42`, `["a"]`): only once it has succeeded, and
+    /// only in the run and job endpoints, not in lists of runs.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub outputs: BTreeMap<String, serde_json::Value>,
     /// Its attempts, oldest first. Only in the job endpoint.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attempts: Vec<JobAttempt>,
