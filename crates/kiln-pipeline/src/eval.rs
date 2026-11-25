@@ -401,7 +401,7 @@ impl Pipeline {
             if let Some((job, name, result)) = missing {
                 e.message = if result == "success" {
                     format!(
-                        "jobs.{job}.outputs.{name}: {job} has no value for it (a failure that allow_failure let through, or a matrix whose instances were all skipped)"
+                        "jobs.{job}.outputs.{name}: {job} has no value for it (the step that writes it was skipped by its `if:`, or failed and allow_failure let it through)"
                     )
                 } else {
                     format!(

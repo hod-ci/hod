@@ -1668,7 +1668,7 @@ jobs:
         ),
         (
             vec![("publish", value(Kind::String("yes".into())))],
-            "is a bool, not a string",
+            "is declared a bool, but the value is a string",
         ),
         (
             vec![("version", value(Kind::String("x".repeat(16 * 1024 + 1))))],

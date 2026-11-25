@@ -1301,14 +1301,14 @@ jobs:
     let (_, code, reason) = job("big");
     assert_eq!(code, Some(ReasonCode::BadOutput));
     assert!(
-        reason.ends_with("output \"blob\" is 16.6 KiB, over the limit of 16 KiB per output; write it to a file and list it in `files:` instead"),
+        reason.ends_with("output \"blob\" is 16.7 KiB, over the limit of 16 KiB per output; write it to a file and list it in `files:` instead"),
         "{reason}"
     );
     let (_, code, reason) = job("many");
     assert_eq!(code, Some(ReasonCode::BadOutput));
     assert!(
         reason
-            .contains("the job's outputs take 73.2 KiB together, over the limit of 64 KiB per job"),
+            .contains("the job's outputs take 73.3 KiB together, over the limit of 64 KiB per job"),
         "{reason}"
     );
 }

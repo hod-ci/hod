@@ -329,9 +329,10 @@ pub(crate) fn run_work(work: JobWork, ctx: &RunCtx) -> JobReport {
     report.allowed = report
         .cause()
         .is_some_and(|c| kiln_pipeline::failure::allowed(work.allow.as_ref(), c));
-    let workspace = ctx.dir.join("work").join(kiln_pipeline::path_name(&job));
+    let path = kiln_pipeline::path_name(&job);
     if !ctx.opts.keep_workspaces {
-        let _ = fs::remove_dir_all(&workspace);
+        let _ = fs::remove_dir_all(ctx.dir.join("work").join(&path));
+        let _ = fs::remove_dir_all(ctx.dir.join("outputs").join(&path));
     }
     report.duration = start.elapsed();
     reporter.report(RunEvent::JobFinished {
@@ -801,9 +802,10 @@ fn read_output(dir: &Path, name: &str, ty: &str) -> Result<ir::OutputValue, (Rea
     })
 }
 
-/// A size in KiB, for messages: `41.3 KiB`.
+/// A size in KiB, for messages: `41.3 KiB`. Rounded up, so a size just
+/// over a limit never reads as the limit itself.
 fn kib(bytes: usize) -> String {
-    let tenths = bytes.saturating_mul(10) / 1024;
+    let tenths = bytes.saturating_mul(10).div_ceil(1024);
     if tenths.is_multiple_of(10) {
         format!("{} KiB", tenths / 10)
     } else {

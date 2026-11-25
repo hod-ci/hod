@@ -755,7 +755,8 @@ impl JobEnv for Container {
         }
         self.finished = true;
         // With rootful Docker, files the steps wrote belong to root; hand them
-        // back so the engine can delete the workspace. Harmless when rootless.
+        // back so the engine can delete the workspace and the outputs
+        // directory. Harmless when rootless, and when there are no outputs.
         #[cfg(unix)]
         {
             // SAFETY: getuid and getgid can't fail and have no preconditions.
@@ -765,10 +766,9 @@ impl JobEnv for Container {
                 "--user",
                 "0",
                 &self.name,
-                "chown",
-                "-R",
-                &format!("{uid}:{gid}"),
-                WORKSPACE,
+                "sh",
+                "-c",
+                &format!("chown -R {uid}:{gid} {WORKSPACE}; [ ! -d {OUTPUTS} ] || chown -R {uid}:{gid} {OUTPUTS}"),
             ]);
         }
         // Services first: they lose their network with the job container.

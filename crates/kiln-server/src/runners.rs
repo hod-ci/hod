@@ -235,7 +235,7 @@ fn checked_outputs<'a>(
         let ty = outputs::type_of(value);
         if ty != declared.r#type {
             return Err(format!(
-                "output {name:?} is a {}, not a {ty}",
+                "output {name:?} is declared a {}, but the value is a {ty}",
                 declared.r#type
             ));
         }

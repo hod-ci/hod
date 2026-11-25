@@ -571,7 +571,10 @@ async fn cancel_run(
         .map_err(ApiError::from_scheduler)?;
     tracing::info!(run = %run.id, "run cancelled");
     let (run, jobs) = find_run(&app, org_id, &project, number).await?;
-    Ok(Json(to_api(&org, run, jobs)))
+    let id = run.id;
+    let mut out = to_api(&org, run, jobs);
+    with_outputs(&app, org_id, id, &mut out.jobs).await?;
+    Ok(Json(out))
 }
 
 /// Rerun an ended run's failed jobs, or all of its jobs.
