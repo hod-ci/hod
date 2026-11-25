@@ -1619,13 +1619,8 @@ fn value(kind: ir::output_value::Kind) -> ir::OutputValue {
     }
 }
 
-#[tokio::test]
-async fn outputs_flow_from_a_job_to_the_jobs_that_need_it() {
-    use ir::output_value::Kind;
-    let Some(s) = TestServer::start().await else {
-        return;
-    };
-    let src = r#"version: 0
+/// `plan` writes outputs; `release` and `dry` decide on them.
+const OUTPUTS: &str = r#"version: 0
 on: [push]
 jobs:
   plan:
@@ -1642,10 +1637,21 @@ jobs:
     if: '!jobs.plan.outputs.publish'
     steps: [{run: ./dry.sh}]
 "#;
-    let f = Fixture {
-        s,
-        repo: GitRepo::new("runners-outputs", &[(".kiln/pipeline.yaml", src)]),
+
+/// A server and a repository with [`OUTPUTS`].
+async fn outputs_fixture(name: &str) -> Option<Fixture> {
+    Some(Fixture {
+        s: TestServer::start().await?,
+        repo: GitRepo::new(name, &[(".kiln/pipeline.yaml", OUTPUTS)]),
         http: reqwest::Client::new(),
+    })
+}
+
+#[tokio::test]
+async fn outputs_flow_from_a_job_to_the_jobs_that_need_it() {
+    use ir::output_value::Kind;
+    let Some(f) = outputs_fixture("runners-outputs").await else {
+        return;
     };
     let run = f.trigger().await;
     let r = Runner::register(&f.s, &["linux"]).await;
@@ -1660,28 +1666,6 @@ jobs:
             .collect(),
         ..Default::default()
     };
-    // The server checks what the runner sends against the job's steps.
-    for (bad, why) in [
-        (
-            vec![("versoin", value(Kind::String("1.2.0".into())))],
-            "declares no output \"versoin\"",
-        ),
-        (
-            vec![("publish", value(Kind::String("yes".into())))],
-            "is declared a bool, but the value is a string",
-        ),
-        (
-            vec![("version", value(Kind::String("x".repeat(16 * 1024 + 1))))],
-            "over the 16384 allowed",
-        ),
-    ] {
-        let err = r.job(&a).complete_job(complete(bad)).await.unwrap_err();
-        assert_eq!(err.code, ErrorCode::InvalidArgument);
-        assert!(
-            err.message.as_deref().unwrap_or_default().contains(why),
-            "{err:?}"
-        );
-    }
     r.job(&a)
         .complete_job(complete(vec![
             ("version", value(Kind::String("1.2.0".into()))),
@@ -1760,4 +1744,55 @@ jobs:
         result(&now, "release"),
         Some((JobResult::Skipped, Some(ReasonCode::Condition)))
     );
+}
+
+#[tokio::test]
+async fn outputs_the_server_refuses_end_the_job_as_bad_output() {
+    use ir::output_value::Kind;
+    let Some(f) = outputs_fixture("runners-bad-outputs").await else {
+        return;
+    };
+    let r = Runner::register(&f.s, &["linux"]).await;
+    // A runner that disagrees with the server (another version, say):
+    // the job fails at once, saying why, instead of timing out.
+    for (bad, why) in [
+        (
+            ("versoin", value(Kind::String("1.2.0".into()))),
+            "job plan declares no output \"versoin\"",
+        ),
+        (
+            ("publish", value(Kind::String("yes".into()))),
+            "output \"publish\" is declared a bool, but the value is a string",
+        ),
+        (
+            ("version", value(Kind::String("x".repeat(16 * 1024 + 1)))),
+            "over the 16384 allowed",
+        ),
+    ] {
+        let run = f.trigger().await;
+        let a = r.take().await;
+        assert_eq!(job_name(&a), "plan");
+        r.job(&a)
+            .complete_job(ir::CompleteJobRequest {
+                job_id: a.job_id.clone(),
+                outcome: ir::JobOutcome::JOB_OUTCOME_SUCCESS.into(),
+                outputs: [(bad.0.to_string(), bad.1)].into_iter().collect(),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let now = until(&f, &run, |r| r.status == RunStatus::Ended).await;
+        assert_eq!(
+            result(&now, "plan"),
+            Some((JobResult::Failure, Some(ReasonCode::BadOutput)))
+        );
+        let plan = now.jobs.iter().find(|j| j.name == "plan").unwrap();
+        assert!(plan.reason.contains(why), "{}", plan.reason);
+        assert!(plan.outputs.is_empty());
+        // The jobs that read only its outputs are skipped, not failed.
+        assert_eq!(
+            result(&now, "release"),
+            Some((JobResult::Skipped, Some(ReasonCode::Dependency)))
+        );
+    }
 }

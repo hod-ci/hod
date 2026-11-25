@@ -156,7 +156,7 @@ The runner can't tell the difference.
 - It asks `PrepareUpload` for a URL, uploads the archive, and lists the archives in `CompleteJob`.
 - Jobs that need this one receive download URLs in their assignment.
 
-**Outputs** (typed values, [pipeline-format.md](pipeline-format.md), section 15) are small, so they travel in the RPCs, not in blobs: a succeeded job's values go in `CompleteJob.outputs`, and the jobs that read them get them in `JobAssignment.job_results`. The server checks them again (names the job's steps declare, their types, 16 KiB each and 64 KiB per job) and refuses others with `INVALID_ARGUMENT`.
+**Outputs** (typed values, [pipeline-format.md](pipeline-format.md), section 15) are small, so they travel in the RPCs, not in blobs: a succeeded job's values go in `CompleteJob.outputs`, and the jobs that read them get them in `JobAssignment.job_results`. The server checks them again (names the job's steps declare, their types, 16 KiB each and 64 KiB per job). Outputs that fail the check end the job as a `failure` with `bad_output`, saying which check, and nothing of it is stored: a runner that disagrees with the server (another version) gets a clear failure, not a job left to time out as `runner_lost`.
 
 **Caches**. Two kinds of entry go through the same RPCs, told apart by `kind`:
 - **Step cache:** for a step with `cache.inputs`, the runner computes the key as the engine does locally and calls `LookupCache`. On a hit, the reply's `CacheHit` has a download URL for the stored files, and the step is skipped; on a miss it is unset. On a miss, the runner runs the step, uploads its files (`PrepareUpload` with `BLOB_KIND_CACHE`) and calls `CommitCache`.

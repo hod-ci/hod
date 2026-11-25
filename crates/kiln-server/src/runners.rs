@@ -973,7 +973,7 @@ impl RunnerService for Runners {
     ) -> ServiceResult<ir::CompleteJobResponse> {
         let token = self.job_token(&ctx, true).await?;
         let req = request.to_owned_message();
-        let end = reported_ending(req.outcome, &req.reason)?;
+        let mut end = reported_ending(req.outcome, &req.reason)?;
         let (org, lease) = (token.org, token.lease_seq);
         let (job, state) = self.leased(&token, &req.job_id).await?;
         let app = self.app();
@@ -1011,9 +1011,11 @@ impl RunnerService for Runners {
             tracing::warn!(%job, sent = req.last_seq, stored,
                 "the job completed before all its events were stored; its log may be incomplete");
         }
-        // The token's lease was checked: the job completes as the runner it
-        // was leased to.
         // Only a succeeded job has outputs; the runner sends none otherwise.
+        // Outputs the job doesn't declare, or of another type or size than
+        // it allows, end it as `bad_output` (a runner that disagrees with
+        // this server, such as another version), rather than refusing the
+        // call and leaving the job to time out as `runner_lost`.
         let outputs = if end.result == JobResult::Success && !req.outputs.is_empty() {
             let data = app
                 .store
@@ -1030,10 +1032,23 @@ impl RunnerService for Runners {
                 .ok_or_else(|| {
                     internal(format!("the run's pipeline has no job {:?}", data.job_name))
                 })?;
-            checked_outputs(def, &req.outputs).map_err(ConnectError::invalid_argument)?
+            match checked_outputs(def, &req.outputs) {
+                Ok(checked) => checked,
+                Err(why) => {
+                    tracing::warn!(%job, %why, "the runner's outputs were refused");
+                    end = Ending::new(
+                        ReasonCode::BadOutput,
+                        format!("the server refused the job's outputs: {why}"),
+                    );
+                    files.clear();
+                    Vec::new()
+                }
+            }
         } else {
             Vec::new()
         };
+        // The token's lease was checked: the job completes as the runner it
+        // was leased to.
         let holder = state.runner.ok_or_else(|| {
             ConnectError::failed_precondition("the job's lease is gone: it has no runner")
         })?;

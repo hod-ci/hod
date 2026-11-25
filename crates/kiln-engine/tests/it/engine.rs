@@ -1260,6 +1260,8 @@ jobs:
         outputs: {v: string}
       - run: echo never
   wrong:
+    retry: 2
+    allow_failure: true
     steps:
       - run: echo yes > "$KILN_OUTPUTS/ok"
         outputs: {ok: bool}
@@ -1298,6 +1300,11 @@ jobs:
             "step 1 (echo yes > \"$KILN_OUTPUTS/ok\") failed: output \"ok\" (bool): a bool is true or false, not \"yes\"".into()
         )
     );
+    // Neither the job's retry: nor its allow_failure: takes a bad output:
+    // it would be written the same again.
+    let wrong = r.job("wrong").unwrap();
+    assert_eq!(wrong.attempts, 1);
+    assert!(!wrong.allowed);
     let (_, code, reason) = job("big");
     assert_eq!(code, Some(ReasonCode::BadOutput));
     assert!(

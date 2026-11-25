@@ -214,8 +214,13 @@ impl JobReport {
     }
 
     /// Why it didn't succeed, as the failure rules see it (`None` when it
-    /// did, or was skipped or cancelled).
+    /// did, or was skipped or cancelled, or wrote a bad output, which
+    /// neither `retry:` nor `allow_failure:` takes: it would write the same
+    /// again).
     pub fn cause(&self) -> Option<Cause> {
+        if self.code == Some(ReasonCode::BadOutput) {
+            return None;
+        }
         match self.result {
             JobResult::Failure => Some(Cause::Failure(self.steps.iter().find_map(
                 |s| match s.outcome {

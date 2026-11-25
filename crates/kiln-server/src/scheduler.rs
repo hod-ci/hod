@@ -333,7 +333,7 @@ pub async fn complete_job(
     // lets it go (pipeline-format.md, section 13).
     let (retry, allowed) = match tx.retry_facts(job).await? {
         Some(f) if !locked.cancelled && f.status != JobStatus::Canceling => {
-            after_failure(&locked.pipeline_ir, &f, end.result)
+            after_failure(&locked.pipeline_ir, &f, end)
         }
         _ => (None, false),
     };
@@ -382,16 +382,17 @@ pub async fn complete_job(
     })
 }
 
-/// What happens to a job whose attempt ended with `result`: the `retry:`
+/// What happens to a job whose attempt ended as `end` says: the `retry:`
 /// rule that runs it again, if one matches with attempts left, else
 /// whether its `allow_failure:` allows the failure.
-fn after_failure(
-    pipeline_ir: &[u8],
-    facts: &RetryFacts,
-    result: JobResult,
-) -> (Option<usize>, bool) {
+fn after_failure(pipeline_ir: &[u8], facts: &RetryFacts, end: &Ending) -> (Option<usize>, bool) {
     use kiln_pipeline::failure::{self, Cause};
-    let cause = match result {
+    // A bad output would be written the same again, as in the engine
+    // (`JobReport::cause`).
+    if end.code == Some(ReasonCode::BadOutput) {
+        return (None, false);
+    }
+    let cause = match end.result {
         JobResult::Failure => Cause::Failure(facts.exit_code),
         JobResult::TimedOut => Cause::TimedOut,
         JobResult::Error => Cause::Error,
