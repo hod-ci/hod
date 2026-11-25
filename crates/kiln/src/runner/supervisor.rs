@@ -2,7 +2,7 @@
 //! It registers with the server once, keeping its identity in its state
 //! directory (identity.rs), then syncs in a loop: each `Sync` reports the
 //! jobs it runs, renewing their leases, and brings back jobs to start and
-//! jobs to cancel. Each job runs in its own task (task.rs) and process.
+//! jobs to cancel. Each job runs in its own task (assignment.rs) and process.
 //!
 //! **Access tokens.** The runner gets a 1 h access token with an assertion
 //! signed by its key, at start and again at two thirds of the token's life.
@@ -35,8 +35,8 @@ use tokio::signal::unix::{Signal, SignalKind, signal};
 use tokio::sync::{mpsc, watch};
 use tokio::time::Instant;
 
+use super::assignment::{self, Control};
 use super::identity::{self, Identity};
-use super::task::{self, Control};
 use crate::Result;
 
 use ir::__buffa::oneof::runner_action;
@@ -671,11 +671,11 @@ impl Supervisor {
     fn start_job(&mut self, a: ir::JobAssignment, sent: Instant, ttl: Duration) {
         self.took_one = self.ephemeral;
         let (control, rx) = watch::channel(Control::Run);
-        let grace = task::grace(&a);
+        let grace = assignment::grace(&a);
         self.jobs.insert(
             a.job_id.clone(),
             Running {
-                name: task::job_name(&a).to_string(),
+                name: assignment::job_name(&a).to_string(),
                 lease: a.lease,
                 grace,
                 deadline: lease_deadline(sent, ttl, grace),
@@ -685,7 +685,7 @@ impl Supervisor {
         let (shared, done) = (self.shared.clone(), self.done_tx.clone());
         let (id, lease) = (a.job_id.clone(), a.lease);
         tokio::spawn(async move {
-            task::run(shared, a, rx).await;
+            assignment::run(shared, a, rx).await;
             let _ = done.send((id, lease));
         });
     }

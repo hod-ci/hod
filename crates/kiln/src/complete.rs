@@ -18,8 +18,9 @@ use clap_complete::engine::CompletionCandidate;
 use time::OffsetDateTime;
 
 use crate::Result;
-use crate::client::{Api, ServerArgs, duration, run_state};
+use crate::api::{Api, ServerArgs};
 use crate::context::{self, Checkout, short_ref};
+use crate::output::{duration, run_state};
 
 /// How long completion waits for the server.
 const TIMEOUT: Duration = Duration::from_secs(1);
@@ -125,7 +126,7 @@ pub(crate) fn jobs() -> Vec<CompletionCandidate> {
                 out.push(CompletionCandidate::new(key).help(Some("every instance".into())));
             }
             out.push(
-                CompletionCandidate::new(&j.name).help(Some(crate::client::job_state(j).into())),
+                CompletionCandidate::new(&j.name).help(Some(crate::output::job_state(j).into())),
             );
         }
         Ok(out)

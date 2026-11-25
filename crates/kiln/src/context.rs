@@ -11,7 +11,7 @@ use kiln_api::{ProjectList, Run, RunPage};
 use time::OffsetDateTime;
 
 use crate::Result;
-use crate::client::Api;
+use crate::api::Api;
 use crate::git;
 
 /// A run, as `<project>#<number>`.
@@ -275,9 +275,9 @@ fn pick(api: &Api, org: &str) -> Result<RunRef> {
         .map(|r| {
             [
                 format!("{}#{}", r.project, r.number),
-                crate::client::run_state(r),
+                crate::output::run_state(r),
                 short_ref(&r.git_ref).to_string(),
-                format!("{} ago", crate::client::duration(now - r.created_at)),
+                format!("{} ago", crate::output::duration(now - r.created_at)),
             ]
         })
         .collect();

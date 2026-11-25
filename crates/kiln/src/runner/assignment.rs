@@ -27,7 +27,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::{ChildStdin, ChildStdout, Command};
 use tokio::sync::{mpsc, watch};
 
-use super::job::outcome;
+use super::job_process::outcome;
 use super::pipe::{check_len, encode_frame, to_wire as pipe_to_wire};
 use super::supervisor::{Client, Shared};
 use super::{archive, source};

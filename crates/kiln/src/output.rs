@@ -2,7 +2,10 @@
 //! or YAML for scripts and agents (docs/design/cli.md, section 3). The JSON
 //! and YAML fields are kiln-api's, so they're versioned with the API.
 
+use std::io::Write;
+
 use clap::{Args, ValueEnum};
+use kiln_api::{Job, JobStatus, Run, RunStatus};
 use serde::Serialize;
 use yaml_rust2::{Yaml, YamlEmitter};
 
@@ -44,7 +47,7 @@ impl OutputArg {
             }
             Format::Yaml => yaml(&serde_json::to_value(value)?),
         };
-        crate::client::print_out(&text)?;
+        crate::output::print_out(&text)?;
         Ok(())
     }
 
@@ -86,6 +89,69 @@ fn to_yaml(v: &serde_json::Value) -> Yaml {
                 .map(|(k, v)| (Yaml::String(k.clone()), to_yaml(v)))
                 .collect(),
         ),
+    }
+}
+
+/// Writes to stdout in one call, so lines from jobs' streams don't mix.
+pub(crate) fn print_out(s: &str) -> std::io::Result<()> {
+    let mut out = std::io::stdout().lock();
+    out.write_all(s.as_bytes())?;
+    out.flush()
+}
+
+/// Where a run is, or how it ended once it has.
+pub(crate) fn run_state(r: &Run) -> String {
+    match (r.status, r.result) {
+        (RunStatus::Ended, Some(result)) => result.to_string(),
+        (status, _) => status.to_string(),
+    }
+}
+
+/// Where a job is, or how it ended once it has.
+pub(crate) fn job_state(j: &Job) -> String {
+    match (j.status, j.result) {
+        (JobStatus::Ended, Some(result)) if j.allowed => format!("{result} (allowed)"),
+        (JobStatus::Ended, Some(result)) => result.to_string(),
+        (status, _) => status.to_string(),
+    }
+}
+
+/// Rows under a header, in columns padded to their widest cell.
+pub(crate) fn table<const N: usize>(head: [&str; N], rows: &[[String; N]]) -> String {
+    let mut widths = head.map(str::len);
+    for row in rows {
+        for (w, c) in widths.iter_mut().zip(row) {
+            *w = (*w).max(c.chars().count());
+        }
+    }
+    let line = |cells: &[&str]| {
+        let mut s = String::new();
+        for (i, (c, w)) in cells.iter().zip(widths).enumerate() {
+            if i + 1 == cells.len() {
+                s.push_str(c);
+            } else {
+                let pad = w.saturating_sub(c.chars().count());
+                s.push_str(c);
+                s.push_str(&" ".repeat(pad + 2));
+            }
+        }
+        s.trim_end().to_string() + "\n"
+    };
+    let mut out = line(&head);
+    for row in rows {
+        out.push_str(&line(&row.each_ref().map(String::as_str)));
+    }
+    out
+}
+
+/// A duration, short: 42s, 3m12s, 2h05m, 4d.
+pub(crate) fn duration(d: time::Duration) -> String {
+    let s = d.whole_seconds().max(0);
+    match s {
+        0..60 => format!("{s}s"),
+        60..3600 => format!("{}m{:02}s", s / 60, s % 60),
+        3600..86400 => format!("{}h{:02}m", s / 3600, s % 3600 / 60),
+        _ => format!("{}d", s / 86400),
     }
 }
 

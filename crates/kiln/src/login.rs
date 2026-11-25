@@ -9,7 +9,7 @@ use clap::Args;
 use secrecy::{ExposeSecret, SecretString};
 
 use crate::Result;
-use crate::client::{Api, ServerArgs, env_token};
+use crate::api::{Api, ServerArgs, env_token};
 use crate::config::{Host, Hosts};
 
 /// `kiln login`.

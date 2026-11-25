@@ -99,7 +99,7 @@ pub(crate) fn run(args: RunArgs) -> Result<ExitCode> {
             eprintln!("kiln: removed {n} containers, networks or volumes that killed runs left");
         }
     }
-    crate::cancel::on_interrupt(opts.cancel.clone(), Docker::new(), true)?;
+    crate::signals::on_interrupt(opts.cancel.clone(), Docker::new(), true)?;
 
     let names: Vec<String> = pipeline.ir.jobs.iter().map(|j| j.name.clone()).collect();
     let console = Arc::new(Console::new(&names).with_service_logs(args.service_logs));

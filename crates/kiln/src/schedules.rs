@@ -11,9 +11,11 @@ use kiln_api::{CreateSchedule, Fire, FireList, Overlap, Schedule, ScheduleList, 
 use time::OffsetDateTime;
 
 use crate::Result;
-use crate::client::{Api, ServerArgs, duration, parse_duration, table};
+use crate::api::{Api, ServerArgs};
 use crate::context;
 use crate::output::OutputArg;
+use crate::output::{duration, table};
+use crate::runner_tokens::parse_duration;
 
 /// `kiln schedules`.
 #[derive(Subcommand)]
@@ -357,7 +359,7 @@ fn show(s: &Schedule, now: OffsetDateTime) -> String {
     line("overlap", s.overlap.to_string());
     line(
         "catch up",
-        crate::client::duration(time::Duration::seconds(
+        crate::output::duration(time::Duration::seconds(
             i64::try_from(s.catch_up).unwrap_or(i64::MAX),
         )),
     );

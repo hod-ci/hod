@@ -7,19 +7,23 @@ use buffa::MessageField;
 use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 use kiln_pipeline::{Pipeline, ir};
 
-mod cancel;
-mod client;
+mod api;
 mod complete;
 mod config;
 mod console;
 mod context;
+mod deliveries;
 mod github;
 mod help;
 mod login;
+mod logs;
 mod output;
 mod run;
 mod runner;
+mod runner_tokens;
+mod runs;
 mod schedules;
+mod signals;
 mod tls;
 mod view;
 
@@ -53,7 +57,7 @@ struct Cli {
     #[command(subcommand)]
     command: Cmd,
     #[command(flatten)]
-    server: client::ServerArgs,
+    server: api::ServerArgs,
 }
 
 #[derive(Subcommand)]
@@ -82,10 +86,10 @@ enum Cmd {
     /// Forget a saved server and its token
     Logout(login::LogoutArgs),
     /// List, follow, trigger, rerun and cancel a server's runs
-    Runs(client::RunsCmd),
+    Runs(runs::RunsCmd),
     /// Print a run's job logs; -f follows them (kiln runs logs)
     #[command(after_help = LOGS_EXAMPLES)]
-    Logs(client::LogsArgs),
+    Logs(logs::LogsArgs),
     /// Follow a run until it ends, then exit with its result (kiln runs watch)
     #[command(after_help = WATCH_EXAMPLES)]
     Watch(view::WatchArgs),
@@ -101,7 +105,7 @@ enum Cmd {
     Github(github::GithubCmd),
     /// See the webhook deliveries a server received
     #[command(subcommand)]
-    Webhooks(client::WebhooksCmd),
+    Webhooks(deliveries::WebhooksCmd),
     /// Run a project's pipeline on a cron: create, list, pause and run
     /// schedules
     #[command(subcommand)]
@@ -200,7 +204,7 @@ fn main() -> ExitCode {
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-fn run(cmd: Cmd, server: &client::ServerArgs) -> Result<ExitCode> {
+fn run(cmd: Cmd, server: &api::ServerArgs) -> Result<ExitCode> {
     match cmd {
         Cmd::Completion(args) => complete::completion(args),
         Cmd::Docs(args) => help::docs(args, cli_command()),
@@ -242,13 +246,13 @@ fn run(cmd: Cmd, server: &client::ServerArgs) -> Result<ExitCode> {
         Cmd::Run(args) => run::run(args),
         Cmd::Login(args) => login::login(args, server),
         Cmd::Logout(args) => login::logout(args),
-        Cmd::Runs(cmd) => client::runs_cmd(cmd, server),
-        Cmd::Logs(args) => client::logs(args, server),
+        Cmd::Runs(cmd) => runs::runs_cmd(cmd, server),
+        Cmd::Logs(args) => logs::logs(args, server),
         Cmd::Watch(args) => view::watch(args, server),
         Cmd::View(args) => view::view(args, server),
         Cmd::Runner(cmd) => runner::run(cmd, server),
         Cmd::Github(cmd) => github::run(cmd, server),
-        Cmd::Webhooks(cmd) => client::webhooks(cmd, server),
+        Cmd::Webhooks(cmd) => deliveries::webhooks(cmd, server),
         Cmd::Schedules(cmd) => schedules::run(cmd, server),
     }
 }

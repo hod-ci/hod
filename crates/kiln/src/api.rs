@@ -1,0 +1,269 @@
+//! A Kiln server's REST API from the CLI (docs/design/rest-api.md): which
+//! server to talk to (the global `--server`, or `KILN_SERVER`), its admin
+//! token (`KILN_TOKEN`; never a flag, so it doesn't show up in `ps`), and
+//! the HTTP client.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use clap::Args;
+use kiln_api::{PREFIX, Problem, ServerInfo};
+use reqwest::blocking::{Client, RequestBuilder, Response};
+use secrecy::{ExposeSecret, SecretString};
+
+use crate::Result;
+
+/// Where the server is, and which org to use: global flags, for every
+/// command that talks to a server.
+#[derive(Args, Clone, Default)]
+pub(crate) struct ServerArgs {
+    /// Kiln server URL
+    #[arg(
+        long,
+        env = "KILN_SERVER",
+        global = true,
+        value_name = "URL",
+        help_heading = "Server options"
+    )]
+    pub(crate) server: Option<String>,
+    /// Org [default: the server's org]
+    #[arg(long, env = "KILN_ORG", global = true, help_heading = "Server options")]
+    pub(crate) org: Option<String>,
+    #[command(flatten)]
+    pub(crate) tls: crate::tls::TlsArgs,
+}
+
+impl ServerArgs {
+    /// The server's URL, without a trailing slash: `--server` or
+    /// `KILN_SERVER`, else the server `kiln login` saved as current.
+    pub(crate) fn url(&self) -> Result<String> {
+        Ok(self.resolve_without_token()?.url)
+    }
+
+    /// [`ServerArgs::resolve`], for commands that don't use the admin
+    /// token (`kiln runner start`, `kiln github setup`).
+    pub(crate) fn resolve_without_token(&self) -> Result<Server> {
+        self.resolve_with(false)
+    }
+
+    /// The server, its token, org and TLS settings: the flags and
+    /// environment first, then what `kiln login` saved for that server. A
+    /// broken `hosts.yaml` is an error, unless the server and token are
+    /// given, as in CI: then it is skipped with a warning.
+    pub(crate) fn resolve(&self) -> Result<Server> {
+        self.resolve_with(true)
+    }
+
+    fn resolve_with(&self, uses_token: bool) -> Result<Server> {
+        let server = self.server.as_deref().filter(|s| !s.is_empty());
+        let env_token = env_token();
+        let hosts = match crate::config::Hosts::load() {
+            Ok(h) => h,
+            // With the server and token given, as in CI and on runners, the
+            // saved servers aren't needed: a broken file doesn't stop them.
+            Err(e) if server.is_some() && (env_token.is_some() || !uses_token) => {
+                eprintln!("warning: ignoring saved servers: {e}");
+                crate::config::Hosts::default()
+            }
+            Err(e) => return Err(e),
+        };
+        let (url, from) = match server {
+            Some(s) => (
+                s.trim_end_matches('/').to_string(),
+                "--server or KILN_SERVER",
+            ),
+            None => match &hosts.current {
+                Some(c) => (c.clone(), "kiln login"),
+                None => {
+                    return Err(
+                        "no server: run `kiln login <url>`, or pass --server or set KILN_SERVER"
+                            .into(),
+                    );
+                }
+            },
+        };
+        let host = hosts.hosts.get(&url).cloned().unwrap_or_default();
+        let token =
+            env_token.or_else(|| Some(host.token).filter(|t| !t.expose_secret().is_empty()));
+        Ok(Server {
+            org: self.org.clone().filter(|o| !o.is_empty()).or(host.org),
+            tls: crate::tls::TlsArgs {
+                ca_cert: self.tls.ca_cert.clone().or(host.ca_cert),
+                insecure_http: self.tls.insecure_http || host.insecure_http,
+            },
+            url,
+            token,
+            from,
+        })
+    }
+}
+
+/// The admin token in `KILN_TOKEN`, if set and not empty. It is read from
+/// the environment only, never a flag, so it doesn't show up in `ps`.
+pub(crate) fn env_token() -> Option<SecretString> {
+    std::env::var("KILN_TOKEN")
+        .ok()
+        .filter(|t| !t.is_empty())
+        .map(SecretString::from)
+}
+
+/// A server to talk to, resolved by [`ServerArgs::resolve`].
+pub(crate) struct Server {
+    /// Its URL, without a trailing slash.
+    pub(crate) url: String,
+    /// The admin token: `KILN_TOKEN`, else the one `kiln login` saved.
+    pub(crate) token: Option<SecretString>,
+    /// The org: `--org`, else the one `kiln login` saved.
+    pub(crate) org: Option<String>,
+    pub(crate) tls: crate::tls::TlsArgs,
+    /// Where the URL came from, for errors.
+    from: &'static str,
+}
+
+/// A client for the server's REST API.
+#[derive(Clone)]
+pub(crate) struct Api {
+    http: Client,
+    /// For log streams: no overall timeout.
+    streams: Client,
+    base: String,
+    token: SecretString,
+    org: Option<String>,
+    /// Where the server's URL came from, for errors.
+    from: &'static str,
+}
+
+impl Api {
+    /// A client for the server the flags, the environment or `kiln login`
+    /// name, with its token.
+    pub(crate) fn new(args: &ServerArgs) -> Result<Api> {
+        let server = args.resolve()?;
+        let token = server.token.clone().ok_or_else(|| {
+            format!(
+                "not logged in to {}: run `kiln login {}`, or set KILN_TOKEN to its admin token",
+                server.url, server.url
+            )
+        })?;
+        Api::with_token(&server, token)
+    }
+
+    /// A client for `server` with `token`.
+    pub(crate) fn with_token(server: &Server, token: SecretString) -> Result<Api> {
+        server
+            .tls
+            .check_url(&server.url)
+            .map_err(|e| format!("{e} (the server came from {})", server.from))?;
+        let tls = Arc::unwrap_or_clone(server.tls.client_config()?);
+        let builder = || {
+            Client::builder()
+                .use_preconfigured_tls(tls.clone())
+                .user_agent(concat!("kiln/", env!("CARGO_PKG_VERSION")))
+                .connect_timeout(Duration::from_secs(10))
+        };
+        // Triggering fetches the repository, which can take a while.
+        let http = builder().timeout(Duration::from_secs(120)).build()?;
+        // A stream lasts as long as its job. A blocking response applies
+        // the timeout to each read of its body, and the server sends a
+        // comment every 15 s, so only a dead connection times out.
+        let streams = builder().timeout(Duration::from_secs(60)).build()?;
+        Ok(Api {
+            http,
+            streams,
+            base: format!("{}{PREFIX}", server.url),
+            token,
+            org: server.org.clone(),
+            from: server.from,
+        })
+    }
+
+    /// The org: `--org` or the saved one, else the server's.
+    pub(crate) fn org(&self) -> Result<String> {
+        match &self.org {
+            Some(o) => Ok(o.clone()),
+            None => Ok(self.info()?.org),
+        }
+    }
+
+    /// What the server is; also checks the token.
+    pub(crate) fn info(&self) -> Result<ServerInfo> {
+        self.send(self.get("/server"))
+    }
+
+    pub(crate) fn get(&self, path: &str) -> RequestBuilder {
+        self.http
+            .get(format!("{}{path}", self.base))
+            .bearer_auth(self.token.expose_secret())
+    }
+
+    /// A Server-Sent Events request.
+    pub(crate) fn stream(&self, path: &str) -> RequestBuilder {
+        self.streams
+            .get(format!("{}{path}", self.base))
+            .bearer_auth(self.token.expose_secret())
+            .header("accept", "text/event-stream")
+    }
+
+    pub(crate) fn post(&self, path: &str) -> RequestBuilder {
+        self.http
+            .post(format!("{}{path}", self.base))
+            .bearer_auth(self.token.expose_secret())
+    }
+
+    pub(crate) fn delete(&self, path: &str) -> RequestBuilder {
+        self.http
+            .delete(format!("{}{path}", self.base))
+            .bearer_auth(self.token.expose_secret())
+    }
+
+    pub(crate) fn patch(&self, path: &str) -> RequestBuilder {
+        self.http
+            .patch(format!("{}{path}", self.base))
+            .bearer_auth(self.token.expose_secret())
+    }
+
+    /// Sends a request and reads a JSON response, or the server's problem
+    /// details as the error.
+    pub(crate) fn send<T: serde::de::DeserializeOwned>(&self, req: RequestBuilder) -> Result<T> {
+        let resp = self.request(req)?;
+        Ok(resp.json()?)
+    }
+
+    /// Sends a request; a failed response becomes an error that says how to
+    /// fix it.
+    pub(crate) fn request(&self, req: RequestBuilder) -> Result<Response> {
+        let resp = req.send().map_err(|e| {
+            let server = self.base.strip_suffix(PREFIX).unwrap_or(&self.base);
+            let mut msg = format!("{server}: {e}");
+            if e.is_connect() || e.is_timeout() {
+                msg.push_str(&format!(
+                    "\n  is the server running? (this server came from {})",
+                    self.from
+                ));
+            }
+            msg
+        })?;
+        if resp.status().is_success() {
+            return Ok(resp);
+        }
+        let status = resp.status();
+        let mut msg = error(resp);
+        if matches!(status.as_u16(), 401 | 403) {
+            let server = self.base.strip_suffix(PREFIX).unwrap_or(&self.base);
+            msg.push_str(&format!(
+                "\n  run `kiln login {server}`, or set KILN_TOKEN to its admin token"
+            ));
+        }
+        Err(msg.into())
+    }
+}
+
+/// A failed response as a message: the problem's detail when the server sent
+/// one.
+pub(crate) fn error(resp: Response) -> String {
+    let status = resp.status();
+    let text = resp.text().unwrap_or_default();
+    match serde_json::from_str::<Problem>(&text) {
+        Ok(p) => format!("{} ({}): {}", p.title, p.status, p.detail),
+        Err(_) => format!("{status}: {}", text.trim()),
+    }
+}

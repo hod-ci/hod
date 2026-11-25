@@ -71,7 +71,7 @@ pub(crate) fn run() -> Result<ExitCode> {
         .with_network(Some(start.network.clone()))
         .with_dind_allowed(start.allow_docker)
         .with_dind_image(Some(start.dind_image.clone()));
-    crate::cancel::on_interrupt(cancel.clone(), docker.clone(), false)?;
+    crate::signals::on_interrupt(cancel.clone(), docker.clone(), false)?;
     {
         // Replies arrive on stdin. When the supervisor goes away, the job
         // stops: nobody would receive its results.
@@ -105,7 +105,7 @@ pub(crate) fn run() -> Result<ExitCode> {
         ),
     };
     // A cancelled job's containers are being removed by another thread
-    // (cancel.rs). Report the end only once they are gone, so the supervisor
+    // (signals.rs). Report the end only once they are gone, so the supervisor
     // never deletes a workspace a container still uses.
     if cancel.load(Ordering::SeqCst) {
         docker.remove_own_containers_and_wait(Duration::from_secs(10));
