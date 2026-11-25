@@ -365,8 +365,6 @@ impl Config {
     }
 }
 
-/// The GitHub App from `KILN_GITHUB_*` and the `[github]` table: all of its
-/// ID, private key and webhook secret, or none of them.
 /// The GitLab from `KILN_GITLAB_*` or the file's `[gitlab]` table: the URL
 /// and token, and a webhook secret, a signing token or both; or none of it.
 fn gitlab(
@@ -413,6 +411,8 @@ fn gitlab(
     }))
 }
 
+/// The GitHub App from `KILN_GITHUB_*` and the `[github]` table: all of its
+/// ID, private key and webhook secret, or none of them.
 fn github_app(
     gf: GitHubFile,
     env: &impl Fn(&str) -> Option<String>,

@@ -102,7 +102,7 @@ jobs:
       - name: all tests
         if: '!has(event.pull_request)'
         run: >-
-          eval "$(bash dev/start-test-services.sh)" && export KILN_DIND_IMAGE &&
+          services=$(bash dev/start-test-services.sh) && eval "$services" && export KILN_DIND_IMAGE &&
           sh .kiln/install-nextest.sh &&
           cargo nextest run --workspace --profile ci &&
           cargo test --workspace --doc &&
@@ -128,7 +128,7 @@ jobs:
       - name: tests of what changed
         if: has(event.pull_request)
         run: >-
-          eval "$(bash dev/start-test-services.sh)" && export KILN_DIND_IMAGE &&
+          services=$(bash dev/start-test-services.sh) && eval "$services" && export KILN_DIND_IMAGE &&
           sh .kiln/install-nextest.sh &&
           filter=$(sh .kiln/test-filter.sh) && echo "tests: $filter" &&
           cargo nextest run --workspace --profile ci --no-tests=pass -E "$filter" &&
@@ -169,7 +169,10 @@ jobs:
       CARGO_INCREMENTAL: "0"
     timeout: 3h
     steps:
+      # The test registry and GitLab first, as in the test job: 20 runs of
+      # the Docker tests pulling from Docker Hub would hit its rate limit.
       - run: >-
+          services=$(bash dev/start-test-services.sh) && eval "$services" && export KILN_DIND_IMAGE &&
           sh .kiln/install-nextest.sh &&
           cargo nextest run --workspace --profile ci --stress-count 20 -E 'group(e2e)'
 
@@ -219,7 +222,13 @@ jobs:
       # no GitLab or test registry: only Postgres, which the tests start.
       - run: |
           if [ -n "${KILN_BASE_BRANCH:-}" ]; then
-            git diff "$KILN_BASE_BRANCH...HEAD" > target/mutants.diff
+            # The checkout is one commit: fetch the base branch and the
+            # history the two share.
+            refspec="+refs/heads/$KILN_BASE_BRANCH:refs/remotes/origin/$KILN_BASE_BRANCH"
+            git fetch --quiet --no-tags --unshallow origin "$refspec" ||
+              git fetch --quiet --no-tags origin "$refspec"
+            mkdir -p target
+            git diff "origin/$KILN_BASE_BRANCH...HEAD" > target/mutants.diff
             sh .kiln/mutants.sh --in-diff target/mutants.diff --shard "$SHARD"
           else
             sh .kiln/mutants.sh --shard "$SHARD"
@@ -247,7 +256,7 @@ jobs:
     timeout: 2h
     steps:
       - run: |
-          eval "$(bash dev/start-test-services.sh)" && export KILN_DIND_IMAGE
+          services=$(bash dev/start-test-services.sh) && eval "$services" && export KILN_DIND_IMAGE
           sh .kiln/install-nextest.sh
           rustup component add llvm-tools-preview
           cargo install --quiet --locked cargo-llvm-cov@0.9.2

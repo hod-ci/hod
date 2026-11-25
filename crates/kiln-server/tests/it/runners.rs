@@ -1212,11 +1212,19 @@ async fn long_polls_wake_up_when_a_job_is_queued() {
         !held.is_finished(),
         "a long poll with nothing to do returned"
     );
-    f.s.advance(Duration::from_secs(120));
-    let reply = tokio::time::timeout(Duration::from_secs(10), held)
-        .await
-        .expect("the long poll ends when its time is up")
-        .unwrap();
+    // The server reads the clock when the call reaches it: on a loaded
+    // machine that can be after an advance, which a second one then ends.
+    // Three in all stay well short of runner_gone.
+    let mut held = held;
+    let mut reply = None;
+    for _ in 0..3 {
+        f.s.advance(Duration::from_secs(120));
+        if let Ok(r) = tokio::time::timeout(Duration::from_secs(5), &mut held).await {
+            reply = Some(r.unwrap());
+            break;
+        }
+    }
+    let reply = reply.expect("the long poll ends when its time is up");
     assert!(reply.actions.is_empty());
 
     // A sync waiting when a run is triggered gets its job at once: without

@@ -6,6 +6,15 @@
 # cargo nextest run -E "$(sh .kiln/test-filter.sh)".
 set -eu
 base=${KILN_BASE_BRANCH:-}
+# A job's checkout is its one commit (a depth-1 fetch): fetch the base
+# branch, and the history the two share, when it isn't here.
+if [ -n "$base" ] && ! git rev-parse --verify --quiet "$base^{commit}" >/dev/null; then
+    refspec="+refs/heads/$base:refs/remotes/origin/$base"
+    if git fetch --quiet --no-tags --unshallow origin "$refspec" >/dev/null 2>&1 ||
+        git fetch --quiet --no-tags origin "$refspec" >/dev/null 2>&1; then
+        base=origin/$base
+    fi
+fi
 if [ -z "$base" ] || ! changed=$(git diff --name-only "$base...HEAD" 2>/dev/null); then
     echo 'all()'
     exit

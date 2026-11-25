@@ -164,7 +164,7 @@ breaking against="main":
 test *args: tools
     #!/usr/bin/env bash
     set -euo pipefail
-    set -a; eval "$(dev/start-test-services.sh)"; set +a
+    services=$(dev/start-test-services.sh); set -a; eval "$services"; set +a
     export KILN_REQUIRE_DOCKER=1 KILN_REQUIRE_DB=1 PATH="$PWD/tools/rust/bin:$PATH"
     cargo nextest run --workspace {{args}}
     cargo test --workspace --doc
@@ -186,7 +186,7 @@ record-forgejo-fixtures: tools
 record-gitlab-fixtures: tools
     #!/usr/bin/env bash
     set -euo pipefail
-    set -a; eval "$(dev/start-test-services.sh)"; set +a
+    services=$(dev/start-test-services.sh); set -a; eval "$services"; set +a
     rm -rf crates/kiln-forge/tests/fixtures/gitlab
     KILN_RECORD_FIXTURES="$PWD/crates/kiln-forge/tests/fixtures/gitlab" KILN_REQUIRE_DOCKER=1 KILN_REQUIRE_DB=1 \
         PATH="$PWD/tools/rust/bin:$PATH" cargo nextest run -p kiln -E 'test(gitlab::)'
@@ -203,8 +203,9 @@ fuzz seconds="60" *targets:
 mutants base="main" *args:
     #!/usr/bin/env bash
     set -euo pipefail
-    set -a; eval "$(dev/start-test-services.sh)"; set +a
+    services=$(dev/start-test-services.sh); set -a; eval "$services"; set +a
     export KILN_REQUIRE_DOCKER=1 KILN_REQUIRE_DB=1
+    mkdir -p target
     git diff "{{base}}...HEAD" > target/mutants.diff
     sh .kiln/mutants.sh --in-diff target/mutants.diff {{args}}
 
@@ -214,7 +215,7 @@ mutants base="main" *args:
 coverage *args: tools
     #!/usr/bin/env bash
     set -euo pipefail
-    set -a; eval "$(dev/start-test-services.sh)"; set +a
+    services=$(dev/start-test-services.sh); set -a; eval "$services"; set +a
     export KILN_REQUIRE_DOCKER=1 KILN_REQUIRE_DB=1 PATH="$PWD/tools/rust/bin:$PATH"
     cargo llvm-cov nextest --workspace --no-report --no-fail-fast {{args}}
     # Generated protobuf code is most of the lines and is tested upstream.

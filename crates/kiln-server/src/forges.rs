@@ -673,7 +673,8 @@ pub async fn send_due(app: &App) -> Result<bool, kiln_store::Error> {
         let StoredStatus {
             org, id, version, ..
         } = row;
-        let repo = RepoRef::parse(&row.status.forge_repo);
+        // GitLab's projects may be in nested groups: `group/sub/app`.
+        let repo = RepoRef::parse_nested(&row.status.forge_repo);
         let state = row.status.state;
         let (Some(repo), Some(forge)) = (repo, app.forges.by_kind(&row.status.forge)) else {
             let why = "not a status this server can post";

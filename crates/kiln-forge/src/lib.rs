@@ -265,6 +265,23 @@ impl RepoRef {
             name: name.into(),
         })
     }
+
+    /// Parses `namespace/name`, where the namespace may have several parts
+    /// (GitLab's `group/sub/project`), as [`RepoRef::to_string`] writes it.
+    pub fn parse_nested(full_name: &str) -> Option<RepoRef> {
+        let (owner, name) = full_name.rsplit_once('/')?;
+        let ok = |s: &str| {
+            !s.is_empty()
+                && s.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+                && s != "."
+                && s != ".."
+        };
+        (owner.split('/').all(ok) && ok(name)).then(|| RepoRef {
+            owner: owner.into(),
+            name: name.into(),
+        })
+    }
 }
 
 impl fmt::Display for RepoRef {

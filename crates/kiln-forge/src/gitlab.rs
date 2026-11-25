@@ -395,18 +395,7 @@ impl Forge for GitLab {
 /// A GitLab project path (`group/sub/project`) as a [`RepoRef`]: the
 /// namespace, which may have several parts, and the project.
 fn repo_ref(path: &str) -> Option<RepoRef> {
-    let (owner, name) = path.rsplit_once('/')?;
-    let ok = |s: &str| {
-        !s.is_empty()
-            && s.chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
-            && s != "."
-            && s != ".."
-    };
-    (owner.split('/').all(ok) && ok(name)).then(|| RepoRef {
-        owner: owner.into(),
-        name: name.into(),
-    })
+    RepoRef::parse_nested(path)
 }
 
 /// A project's ID in API paths: its URL-encoded path.
@@ -734,6 +723,8 @@ mod tests {
             .unwrap();
         assert_eq!((r.owner.as_str(), r.name.as_str()), ("group/sub", "app"));
         assert_eq!(project_id(&r), "group%2Fsub%2Fapp");
+        // As statuses store it, and the sender reads it back.
+        assert_eq!(RepoRef::parse_nested(&r.to_string()), Some(r.clone()));
         assert!(
             g.repo_for_url("https://gitlab.example.com/app.git")
                 .is_none()

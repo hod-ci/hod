@@ -30,8 +30,9 @@ slow-timeout = { period = "60s", terminate-after = 20 }
 # Tests that must not run next to each other.
 serial = { max-threads = 1 }
 # End-to-end tests: containers, real runners, a real forge. They are most of
-# the suite's time, so they start first (priority), and at most 8 run at
-# once: more starved each other of the machine and broke on timing.
+# the suite's time, so they start first (priority), and at most one per
+# CPU runs at once: more starved each other of the machine and broke on
+# timing.
 e2e = { max-threads = "num-cpus" }
 
 # The longest of them (from the JUnit times of --profile ci), first of all:
