@@ -22,6 +22,7 @@ One file per decision, numbered. Longer reasoning lives in [`docs/design/`](../d
 | [0014](0014-git-through-the-server.md) | Git goes through the server; pushes need a step grant | Accepted | 2026-11-22 |
 | [0015](0015-github-app.md) | GitHub through an App: check runs, tokens in memory, setup from the CLI | Accepted | 2026-11-23 |
 | [0016](0016-services-share-the-jobs-network.md) | Services share the job's network namespace | Accepted | 2026-11-24 |
+| [0017](0017-schedules-live-on-the-server.md) | Schedules live on the server, not in the pipeline | Accepted | 2026-11-25 |
 
 ## Template
 

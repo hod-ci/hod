@@ -106,7 +106,7 @@ jobs:
 
 What each part does:
 
-- **`on`** says which events a forge would start runs for: pushes to `main` and tags starting with `v`, and pull requests. `kiln run` runs your jobs whatever `on` says, so you can try any event; `kiln plan` shows whether it would trigger.
+- **`on`** says which events a forge would start runs for: pushes to `main` and tags starting with `v`, and pull requests. Schedules aren't here: they are created on the server (`kiln schedules create nightly --cron 'H 3 * * *'`), and every pipeline runs on its project's schedules. `kiln run` runs your jobs whatever `on` says, so you can try any event; `kiln plan` shows whether it would trigger.
 - **`vars`** are named [CEL](https://cel.dev) expressions, computed once per run, that other expressions read as `vars.<name>`.
 - **`if`** on a job or a step is a CEL expression. Every expression is type-checked when the pipeline is compiled, so a typo in a field name is an error from `kiln validate`, not a job that silently never runs. Quote expressions that start with `!` or contain `: ` (YAML would read them otherwise).
 - **`needs`** orders jobs. A job runs when every job it needs succeeded, and is skipped otherwise, unless its `if` reads their results (`if: jobs.test.result == "failure"` runs a job when `test` failed). Jobs without `needs` between them run at the same time.
@@ -161,6 +161,7 @@ kiln run                               # a push to the current branch
 kiln run --event pull_request --base main   # changed files from git diff main...HEAD
 kiln run --event tag --ref v1.2.0      # a tag
 kiln run --event manual                # a manual run, as `kiln runs trigger` would start on a server
+kiln run --event schedule --schedule nightly   # a run of the nightly schedule
 kiln run --changed docs/a.md,docs/b.md # say which files changed
 kiln run --job build                   # only build and the jobs it needs
 kiln run -j 2                          # at most two jobs at once (default: CPUs, up to 4)
