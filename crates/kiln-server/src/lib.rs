@@ -46,6 +46,9 @@ pub const VERSION: &str = match option_env!("KILN_VERSION") {
 pub struct App {
     /// The database.
     pub store: Store,
+    /// The clock the server's deadlines run on: the store's
+    /// ([`kiln_store::Clock`]), which a test can move forward.
+    pub clock: kiln_store::Clock,
     /// The server's org.
     pub org: OrgId,
     /// The org's name.
@@ -123,6 +126,7 @@ impl App {
             forges.set(Arc::new(github));
         }
         Ok(App {
+            clock: store.clock().clone(),
             store,
             org,
             org_name: config.org.clone(),

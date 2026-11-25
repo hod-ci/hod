@@ -29,7 +29,7 @@ fn job(name: &str, status: JobStatus, result: Option<JobResult>, needs: &[&str])
 
 #[test]
 fn run_statuses() {
-    let t = |m: i64| OffsetDateTime::UNIX_EPOCH + time::Duration::minutes(m);
+    let t = |m: i64| time::OffsetDateTime::UNIX_EPOCH + time::Duration::minutes(m);
     let mut a = job("a", JobStatus::Ended, Some(JobResult::Success), &[]);
     a.started_at = Some(t(0));
     a.finished_at = Some(t(1));

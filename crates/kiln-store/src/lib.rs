@@ -12,6 +12,7 @@ use sqlx::postgres::PgPoolOptions;
 use uuid::Uuid;
 
 pub mod cache;
+pub mod clock;
 pub mod concurrency;
 pub mod forges;
 pub mod logs;
@@ -22,6 +23,7 @@ pub mod schedules;
 pub mod testing;
 
 pub use cache::{CacheContext, CacheEntry, NewCacheEntry};
+pub use clock::Clock;
 pub use forges::{ClaimedDelivery, Delivery, DeliveryStatus, NewDelivery, NewStatus, StoredStatus};
 pub use runners::{
     AssertionId, JobToken, NewRunner, RegistrationToken, Runner, RunnerInfo, RunnerKey, RunnerRow,
@@ -144,10 +146,25 @@ impl Default for DbSettings {
     }
 }
 
+/// Sets a test clock's offset on a connection (see [`Clock`]).
+async fn set_offset(
+    conn: &mut sqlx::PgConnection,
+    offset: Option<String>,
+) -> std::result::Result<(), sqlx::Error> {
+    if let Some(offset) = offset {
+        sqlx::query("SELECT set_config('kiln.now_offset', $1, false)")
+            .bind(offset)
+            .execute(conn)
+            .await?;
+    }
+    Ok(())
+}
+
 /// The server's database.
 #[derive(Debug, Clone)]
 pub struct Store {
     pool: PgPool,
+    clock: Clock,
 }
 
 impl Store {
@@ -162,6 +179,17 @@ impl Store {
     /// minute: no code path holds one open that long. Refuses a Postgres
     /// older than [`MIN_POSTGRES`].
     pub async fn connect_with(url: &str, settings: &DbSettings) -> Result<Store> {
+        Store::connect_with_clock(url, settings, Clock::system()).await
+    }
+
+    /// As [`Store::connect_with`], with the time read from `clock`. A test
+    /// clock's offset is set (`kiln.now_offset`, read by `kiln_now()`) on
+    /// every connection the pool hands out, so queries see its jumps.
+    pub async fn connect_with_clock(
+        url: &str,
+        settings: &DbSettings,
+        clock: Clock,
+    ) -> Result<Store> {
         let ms = |d: Duration| d.as_millis().to_string();
         let options = url
             .parse::<sqlx::postgres::PgConnectOptions>()?
@@ -171,11 +199,22 @@ impl Store {
                 ("lock_timeout", ms(settings.lock_timeout)),
                 ("idle_in_transaction_session_timeout", "60000".to_string()),
             ]);
-        let pool = PgPoolOptions::new()
+        let mut pool = PgPoolOptions::new()
             .max_connections(settings.max_connections)
-            .acquire_timeout(Duration::from_secs(10))
-            .connect_with(options)
-            .await?;
+            .acquire_timeout(Duration::from_secs(10));
+        if clock.is_test() {
+            let c = clock.clone();
+            pool = pool.after_connect(move |conn, _| {
+                let offset = c.pg_offset();
+                Box::pin(async move { set_offset(conn, offset).await })
+            });
+            let c = clock.clone();
+            pool = pool.before_acquire(move |conn, _| {
+                let offset = c.pg_offset();
+                Box::pin(async move { set_offset(conn, offset).await.map(|()| true) })
+            });
+        }
+        let pool = pool.connect_with(options).await?;
         let version: i32 =
             sqlx::query_scalar!(r#"SELECT current_setting('server_version_num')::int AS "v!""#)
                 .fetch_one(&pool)
@@ -187,7 +226,12 @@ impl Store {
                     .await?;
             return Err(Error::OldPostgres(name));
         }
-        Ok(Store { pool })
+        Ok(Store { pool, clock })
+    }
+
+    /// The clock queries read the time from.
+    pub fn clock(&self) -> &Clock {
+        &self.clock
     }
 
     /// The connection pool.

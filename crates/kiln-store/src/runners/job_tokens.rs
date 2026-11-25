@@ -113,7 +113,7 @@ impl Store {
         sqlx::query!(
             r#"INSERT INTO kiln_pushes (org_id, repo_url, git_ref, sha, job_id)
                VALUES ($1, $2, $3, $4, $5)
-               ON CONFLICT (org_id, repo_url, git_ref, sha) DO UPDATE SET created_at = now()"#,
+               ON CONFLICT (org_id, repo_url, git_ref, sha) DO UPDATE SET created_at = kiln_now()"#,
             org.0,
             repo_url,
             git_ref,
@@ -137,7 +137,7 @@ impl Store {
         Ok(sqlx::query_scalar!(
             r#"SELECT job_id FROM kiln_pushes
                WHERE org_id = $1 AND repo_url = $2 AND git_ref = $3 AND sha = $4
-                 AND created_at > now() - interval '1 day'"#,
+                 AND created_at > kiln_now() - interval '1 day'"#,
             org.0,
             repo_url,
             git_ref,
@@ -172,7 +172,7 @@ impl Store {
 
     /// Forgets Kiln's pushes older than a day.
     pub async fn delete_old_kiln_pushes(&self) -> Result<()> {
-        sqlx::query!("DELETE FROM kiln_pushes WHERE created_at < now() - interval '1 day'")
+        sqlx::query!("DELETE FROM kiln_pushes WHERE created_at < kiln_now() - interval '1 day'")
             .execute(&self.pool)
             .await?;
         Ok(())
@@ -190,7 +190,7 @@ impl Store {
                  AND NOT EXISTS (SELECT 1 FROM job_attempts a
                                  WHERE a.org_id = t.org_id AND a.job_id = t.job_id
                                    AND a.lease_seq = t.lease_seq
-                                   AND a.finished_at > now() - interval '10 minutes')"#
+                                   AND a.finished_at > kiln_now() - interval '10 minutes')"#
         )
         .execute(&self.pool)
         .await?

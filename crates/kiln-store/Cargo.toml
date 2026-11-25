@@ -10,7 +10,8 @@ license = "AGPL-3.0-only"
 getrandom.workspace = true
 kiln-api.workspace = true
 sqlx.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["sync"] }
+time.workspace = true
 uuid.workspace = true
 
 [features]

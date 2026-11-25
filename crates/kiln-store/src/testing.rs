@@ -71,6 +71,11 @@ static PRUNED: OnceCell<()> = OnceCell::const_new();
 /// A fresh, migrated database, or `None` (with a note on stderr) when no
 /// Postgres is available.
 pub async fn database() -> Option<Store> {
+    database_with_clock(crate::Clock::system()).await
+}
+
+/// As [`database`], with queries reading the time from `clock`.
+pub async fn database_with_clock(clock: crate::Clock) -> Option<Store> {
     let admin = admin_or_skip()?;
     let mut conn = connect_retrying(&admin).await;
     prune_once(&mut conn).await;
@@ -84,9 +89,13 @@ pub async fn database() -> Option<Store> {
     .execute(&mut conn)
     .await
     .expect("creating the test database");
-    let store = Store::connect(&with_database(&admin, &name))
-        .await
-        .expect("connecting to the test database");
+    let store = Store::connect_with_clock(
+        &with_database(&admin, &name),
+        &crate::DbSettings::default(),
+        clock,
+    )
+    .await
+    .expect("connecting to the test database");
     Some(store)
 }
 

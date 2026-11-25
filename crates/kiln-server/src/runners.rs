@@ -9,7 +9,7 @@ mod messages;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use axum::http::Method;
 use buffa::{EnumValue, Message, MessageField};
@@ -650,7 +650,8 @@ impl RunnerService for Runners {
             } else {
                 settings.long_poll.min(settings.heartbeat)
             };
-            let deadline = tokio::time::Instant::from_std(Instant::now() + hold);
+            // On the server's clock, so a test moving it on ends the hold.
+            let until = app.clock.now() + hold;
             let notify = app.wake.org(org);
             loop {
                 let woken = notify.notified();
@@ -661,8 +662,13 @@ impl RunnerService for Runners {
                     actions.extend(assigned);
                     break;
                 }
-                if tokio::time::timeout_at(deadline, woken).await.is_err() {
+                let left = until - app.clock.now();
+                if !left.is_positive() {
                     break;
+                }
+                tokio::select! {
+                    () = woken => {}
+                    () = app.clock.sleep(left.unsigned_abs()) => break,
                 }
             }
         }

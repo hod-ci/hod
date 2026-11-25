@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM kiln_pushes WHERE created_at < kiln_now() - interval '1 day'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "d18e7d2b850a59054520d61ed39f816bd1f5625b8c96b031ff2363f778089ca9"
+}

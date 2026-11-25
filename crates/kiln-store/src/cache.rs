@@ -171,9 +171,9 @@ impl Store {
         };
         if let Some((e, _)) = &found {
             sqlx::query!(
-                r#"UPDATE cache_entries SET last_used_at = now()
+                r#"UPDATE cache_entries SET last_used_at = kiln_now()
                    WHERE org_id = $1 AND project_id = $2 AND scope = $3 AND key = $4
-                     AND last_used_at < now() - make_interval(secs => $5)"#,
+                     AND last_used_at < kiln_now() - make_interval(secs => $5)"#,
                 org.0,
                 project,
                 e.scope,
@@ -248,7 +248,7 @@ impl Store {
     pub async fn collect_cache_entries(&self, age: Duration, cap: i64) -> Result<u64> {
         let mut tx = self.maintenance().await?;
         let expired = sqlx::query!(
-            "DELETE FROM cache_entries WHERE last_used_at < now() - make_interval(secs => $1)",
+            "DELETE FROM cache_entries WHERE last_used_at < kiln_now() - make_interval(secs => $1)",
             secs(age)
         )
         .execute(&mut *tx)

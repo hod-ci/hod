@@ -33,7 +33,7 @@ pub async fn admit_loop(app: Arc<App>) {
         if let Err(e) = admit_waiting(&app.store).await {
             tracing::warn!(error = %e, "admitting concurrency group members failed");
         }
-        let _ = tokio::time::timeout(SWEEP, app.groups_wake.notified()).await;
+        app.clock.wait(SWEEP, &app.groups_wake).await;
     }
 }
 

@@ -16,7 +16,12 @@ pub async fn watch_leases(app: Arc<App>) {
     let mut tick = tokio::time::interval(app.runner.lease_check);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
-        tick.tick().await;
+        // A test moving the clock on makes leases expire at once: look
+        // again then, too.
+        tokio::select! {
+            _ = tick.tick() => {}
+            () = app.clock.advanced() => {}
+        }
         if let Err(e) = sweep(&app).await {
             tracing::warn!(error = %e, "lease watcher");
         }

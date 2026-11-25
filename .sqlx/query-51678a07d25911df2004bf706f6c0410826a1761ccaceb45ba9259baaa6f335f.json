@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE runs SET group_admitted_at = kiln_now(), version = version + 1\n               WHERE org_id = $1 AND id = $2 AND group_admitted_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "51678a07d25911df2004bf706f6c0410826a1761ccaceb45ba9259baaa6f335f"
+}

@@ -953,7 +953,8 @@ async fn an_allowed_failure_reads_as_success() {
 
 #[tokio::test]
 async fn a_job_its_runner_lets_run_too_long_is_stopped() {
-    let Some(store) = kiln_store::testing::database().await else {
+    let clock = kiln_store::Clock::test();
+    let Some(store) = kiln_store::testing::database_with_clock(clock.clone()).await else {
         return;
     };
     let org = store.ensure_org("acme").await.unwrap();
@@ -962,7 +963,7 @@ async fn a_job_its_runner_lets_run_too_long_is_stopped() {
     let run = plan_in(&store, org, "web", src, push("main")).await;
     let lease = start(&store, org, run, r, "a").await;
     start(&store, org, run, r, "b").await;
-    tokio::time::sleep(Duration::from_millis(1100)).await;
+    clock.advance(Duration::from_millis(1100));
     let long = Duration::from_secs(3600);
     let overdue = store
         .overdue_jobs(long, None, Duration::ZERO, 10)

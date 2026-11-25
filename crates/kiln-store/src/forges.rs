@@ -165,7 +165,7 @@ impl Store {
             r#"INSERT INTO webhook_deliveries (org_id, id, forge, delivery_id, event, ref, sha,
                                                body, status, reason, finished_at)
                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
-                       CASE WHEN $11 THEN now() END)
+                       CASE WHEN $11 THEN kiln_now() END)
                ON CONFLICT (org_id, forge, delivery_id) DO NOTHING"#,
             org.0,
             id,
@@ -190,7 +190,7 @@ impl Store {
             && d.status == DeliveryStatus::Pending
             && sqlx::query!(
                 r#"UPDATE webhook_deliveries
-                   SET status = 'pending', reason = '', attempts = 0, next_attempt_at = now(),
+                   SET status = 'pending', reason = '', attempts = 0, next_attempt_at = kiln_now(),
                        finished_at = NULL
                    WHERE org_id = $1 AND forge = $2 AND delivery_id = $3 AND status = 'failed'"#,
                 org.0,
@@ -327,7 +327,7 @@ impl Store {
     pub async fn orgs_with_due_deliveries(&self, limit: i64) -> Result<Vec<OrgId>> {
         let orgs = sqlx::query_scalar!(
             r#"SELECT org_id AS "org_id!" FROM webhook_deliveries
-               WHERE status = 'pending' AND next_attempt_at <= now()
+               WHERE status = 'pending' AND next_attempt_at <= kiln_now()
                GROUP BY org_id ORDER BY min(received_at) LIMIT $1"#,
             limit
         )
@@ -346,7 +346,7 @@ impl Store {
             r#"UPDATE webhook_deliveries d
                SET attempts = d.attempts + 1
                FROM (SELECT org_id, id FROM webhook_deliveries
-                     WHERE org_id = $1 AND status = 'pending' AND next_attempt_at <= now()
+                     WHERE org_id = $1 AND status = 'pending' AND next_attempt_at <= kiln_now()
                      ORDER BY received_at, id LIMIT 1
                      FOR UPDATE SKIP LOCKED) n
                WHERE d.org_id = n.org_id AND d.id = n.id
@@ -379,7 +379,7 @@ impl Store {
             DeliveryStatus::Ignored | DeliveryStatus::Failed
         ));
         Ok(sqlx::query!(
-            r#"UPDATE webhook_deliveries SET status = $3, reason = $4, finished_at = now()
+            r#"UPDATE webhook_deliveries SET status = $3, reason = $4, finished_at = kiln_now()
                WHERE org_id = $1 AND id = $2 AND status = 'pending'"#,
             org.0,
             id,
@@ -403,7 +403,7 @@ impl Store {
     ) -> Result<bool> {
         Ok(sqlx::query!(
             r#"UPDATE webhook_deliveries
-               SET status = 'done', run_id = $3, reason = $4, finished_at = now()
+               SET status = 'done', run_id = $3, reason = $4, finished_at = kiln_now()
                WHERE org_id = $1 AND id = $2 AND status = 'pending'"#,
             org.0,
             id,
@@ -427,7 +427,7 @@ impl Store {
     ) -> Result<()> {
         sqlx::query!(
             r#"UPDATE webhook_deliveries
-               SET next_attempt_at = now() + make_interval(secs => $3), reason = $4
+               SET next_attempt_at = kiln_now() + make_interval(secs => $3), reason = $4
                WHERE org_id = $1 AND id = $2 AND status = 'pending'"#,
             org.0,
             id,
@@ -446,7 +446,7 @@ impl Store {
         let mut tx = self.maintenance().await?;
         let n = sqlx::query!(
             r#"DELETE FROM webhook_deliveries
-               WHERE status <> 'pending' AND received_at < now() - make_interval(secs => $1)"#,
+               WHERE status <> 'pending' AND received_at < kiln_now() - make_interval(secs => $1)"#,
             secs(age)
         )
         .execute(&mut *tx)
@@ -474,7 +474,7 @@ impl Store {
                DO UPDATE SET state = excluded.state, description = excluded.description,
                    target_url = excluded.target_url, started_at = excluded.started_at,
                    completed_at = excluded.completed_at, version = commit_statuses.version + 1,
-                   attempts = 0, next_attempt_at = now(), last_error = '', updated_at = now()"#,
+                   attempts = 0, next_attempt_at = kiln_now(), last_error = '', updated_at = kiln_now()"#,
             org.0,
             Uuid::now_v7(),
             delivery,
@@ -511,10 +511,10 @@ impl Store {
     ) -> Result<Vec<StoredStatus>> {
         let rows = sqlx::query!(
             r#"UPDATE commit_statuses c
-               SET claimed_until = now() + make_interval(secs => $2)
+               SET claimed_until = kiln_now() + make_interval(secs => $2)
                FROM (SELECT org_id, id FROM commit_statuses
-                     WHERE version > sent_version AND next_attempt_at <= now()
-                       AND claimed_until <= now() AND forge = ANY($3)
+                     WHERE version > sent_version AND next_attempt_at <= kiln_now()
+                       AND claimed_until <= kiln_now() AND forge = ANY($3)
                      ORDER BY updated_at LIMIT $1
                      FOR UPDATE SKIP LOCKED) n
                WHERE c.org_id = n.org_id AND c.id = n.id
@@ -574,7 +574,7 @@ impl Store {
         sqlx::query!(
             r#"UPDATE commit_statuses
                SET sent_version = greatest(sent_version, $3), attempts = 0, last_error = $4,
-                   next_attempt_at = now(), claimed_until = '-infinity',
+                   next_attempt_at = kiln_now(), claimed_until = '-infinity',
                    external_id = coalesce($5, external_id),
                    external_attempt = coalesce($6, external_attempt)
                WHERE org_id = $1 AND id = $2"#,
@@ -601,7 +601,7 @@ impl Store {
         sqlx::query!(
             r#"UPDATE commit_statuses
                SET attempts = attempts + 1, last_error = $4,
-                   next_attempt_at = now() + make_interval(secs => $3), claimed_until = '-infinity'
+                   next_attempt_at = kiln_now() + make_interval(secs => $3), claimed_until = '-infinity'
                WHERE org_id = $1 AND id = $2"#,
             org.0,
             id,
@@ -675,7 +675,7 @@ impl RunTx {
     pub async fn delivery_done(&mut self, delivery: Uuid, run: Uuid) -> Result<bool> {
         Ok(sqlx::query!(
             r#"UPDATE webhook_deliveries
-               SET status = 'done', run_id = $3, reason = '', finished_at = now()
+               SET status = 'done', run_id = $3, reason = '', finished_at = kiln_now()
                WHERE org_id = $1 AND id = $2 AND status = 'pending'"#,
             self.org.0,
             delivery,
@@ -715,8 +715,8 @@ impl RunTx {
                    target_url = excluded.target_url, sha = excluded.sha,
                    attempt = excluded.attempt, started_at = excluded.started_at,
                    completed_at = excluded.completed_at,
-                   version = commit_statuses.version + 1, attempts = 0, next_attempt_at = now(),
-                   last_error = '', updated_at = now()
+                   version = commit_statuses.version + 1, attempts = 0, next_attempt_at = kiln_now(),
+                   last_error = '', updated_at = kiln_now()
                WHERE (commit_statuses.state, commit_statuses.description,
                       commit_statuses.target_url, commit_statuses.sha, commit_statuses.attempt,
                       commit_statuses.started_at, commit_statuses.completed_at)

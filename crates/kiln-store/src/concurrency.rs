@@ -185,7 +185,7 @@ impl RunTx {
     /// Admits a waiting run into its group: its jobs can be decided.
     pub async fn admit_run(&mut self, run: Uuid) -> Result<()> {
         sqlx::query!(
-            r#"UPDATE runs SET group_admitted_at = now(), version = version + 1
+            r#"UPDATE runs SET group_admitted_at = kiln_now(), version = version + 1
                WHERE org_id = $1 AND id = $2 AND group_admitted_at IS NULL"#,
             self.org.0,
             run
@@ -198,7 +198,7 @@ impl RunTx {
     /// Admits a waiting job into its group: it can be queued.
     pub async fn admit_job(&mut self, job: Uuid) -> Result<()> {
         sqlx::query!(
-            r#"UPDATE jobs SET group_admitted_at = now(), version = version + 1
+            r#"UPDATE jobs SET group_admitted_at = kiln_now(), version = version + 1
                WHERE org_id = $1 AND id = $2 AND group_admitted_at IS NULL"#,
             self.org.0,
             job
@@ -215,7 +215,7 @@ impl RunTx {
         let code = why.code.map(ReasonCode::as_str);
         sqlx::query!(
             r#"UPDATE jobs SET status = 'ended', result = $3, reason_code = $4, reason = $5,
-                   finished_at = now(), version = version + 1
+                   finished_at = kiln_now(), version = version + 1
                WHERE org_id = $1 AND id = $2 AND status IN ('pending', 'waiting', 'queued')"#,
             self.org.0,
             job,

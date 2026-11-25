@@ -199,7 +199,7 @@ impl Store {
         let r = sqlx::query!(
             r#"INSERT INTO registration_tokens
                    (org_id, id, pool, token_hash, one_time, expires_at, source)
-               VALUES ($1, $2, $3, $4, $5, now() + $6, 'api')
+               VALUES ($1, $2, $3, $4, $5, kiln_now() + $6, 'api')
                RETURNING id, pool, one_time, expires_at, used_at, created_at, source"#,
             org.0,
             Uuid::now_v7(),
@@ -270,9 +270,9 @@ impl Store {
     ) -> Result<Option<(OrgId, Uuid)>> {
         let mut tx = self.pool.begin().await?;
         let token = sqlx::query!(
-            r#"UPDATE registration_tokens SET used_at = now()
+            r#"UPDATE registration_tokens SET used_at = kiln_now()
                WHERE token_hash = $1
-                 AND (expires_at IS NULL OR expires_at > now())
+                 AND (expires_at IS NULL OR expires_at > kiln_now())
                  AND (NOT one_time OR used_at IS NULL)
                RETURNING org_id, pool"#,
             token_hash
@@ -305,7 +305,7 @@ impl Store {
         .await?;
         sqlx::query!(
             r#"INSERT INTO runner_access_tokens (token_hash, org_id, runner_id, expires_at)
-               VALUES ($1, $2, $3, now() + $4)"#,
+               VALUES ($1, $2, $3, kiln_now() + $4)"#,
             runner.access_token_hash,
             token.org_id,
             id,
@@ -365,7 +365,7 @@ impl Store {
         }
         let updated = sqlx::query!(
             r#"UPDATE runners SET name = $3, labels = $4, capabilities = $5, os = $6, arch = $7,
-                                  version = $8, slots = $9, last_seen_at = now()
+                                  version = $8, slots = $9, last_seen_at = kiln_now()
                WHERE org_id = $1 AND id = $2 AND status IN ('online', 'draining')"#,
             org.0,
             id,
@@ -386,7 +386,7 @@ impl Store {
         }
         sqlx::query!(
             r#"INSERT INTO runner_access_tokens (token_hash, org_id, runner_id, expires_at)
-               VALUES ($1, $2, $3, now() + $4)"#,
+               VALUES ($1, $2, $3, kiln_now() + $4)"#,
             token_hash,
             org.0,
             id,
@@ -405,7 +405,7 @@ impl Store {
             r#"SELECT id, pool, name, labels, capabilities, os, arch, version, slots, ephemeral,
                       status, created_at, last_seen_at
                FROM runners
-               WHERE org_id = $1 AND (status <> 'gone' OR last_seen_at > now() - interval '1 day')
+               WHERE org_id = $1 AND (status <> 'gone' OR last_seen_at > kiln_now() - interval '1 day')
                ORDER BY status = 'gone', name, id"#,
             org.0
         )
@@ -460,10 +460,10 @@ impl Store {
 
     /// Deletes expired access tokens and the IDs of expired assertions.
     pub async fn delete_expired_runner_tokens(&self) -> Result<()> {
-        sqlx::query!("DELETE FROM runner_access_tokens WHERE expires_at < now()")
+        sqlx::query!("DELETE FROM runner_access_tokens WHERE expires_at < kiln_now()")
             .execute(&self.pool)
             .await?;
-        sqlx::query!("DELETE FROM runner_assertions WHERE expires_at < now()")
+        sqlx::query!("DELETE FROM runner_assertions WHERE expires_at < kiln_now()")
             .execute(&self.pool)
             .await?;
         Ok(())
@@ -477,13 +477,13 @@ impl Store {
             r#"WITH r AS (
                    SELECT r.org_id, r.id, r.pool, r.name, r.labels, r.capabilities,
                           r.status = 'draining' AS draining, r.ephemeral,
-                          r.last_seen_at < now() - interval '30 seconds' AS stale
+                          r.last_seen_at < kiln_now() - interval '30 seconds' AS stale
                    FROM runner_access_tokens t
                    JOIN runners r ON r.org_id = t.org_id AND r.id = t.runner_id
-                   WHERE t.token_hash = $1 AND t.expires_at > now()
+                   WHERE t.token_hash = $1 AND t.expires_at > kiln_now()
                      AND r.status IN ('online', 'draining')
                ), seen AS (
-                   UPDATE runners u SET last_seen_at = now()
+                   UPDATE runners u SET last_seen_at = kiln_now()
                    FROM r WHERE r.stale AND u.org_id = r.org_id AND u.id = r.id
                )
                SELECT org_id AS "org_id!", id AS "id!", pool AS "pool!", name AS "name!",
@@ -551,7 +551,7 @@ impl Store {
     pub async fn mark_gone_runners(&self, older_than: Duration) -> Result<u64> {
         Ok(sqlx::query!(
             r#"UPDATE runners SET status = 'gone'
-               WHERE status <> 'gone' AND last_seen_at < now() - $1::interval"#,
+               WHERE status <> 'gone' AND last_seen_at < kiln_now() - $1::interval"#,
             interval(older_than)
         )
         .execute(&self.pool)

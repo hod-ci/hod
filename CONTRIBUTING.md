@@ -51,6 +51,7 @@ Migrations run while servers serve traffic, on tables that may hold millions of 
 - **Add constraints `NOT VALID`, then `VALIDATE CONSTRAINT`** in the next migration. Adding one checks every row under a lock that blocks writes; validating checks them under one that doesn't. Postgres 18 can do this for `NOT NULL` too.
 - **Create indexes `CONCURRENTLY`**, alone in a migration that starts with `-- no-transaction` (sqlx then runs it outside a transaction, which `CONCURRENTLY` needs).
 - **New columns** are nullable or have a constant default: Postgres then adds them without rewriting the table.
+- **Read the time from `kiln_now()`**, in queries and in column defaults, never from `now()`: tests move it (docs/design/testing.md, section 1).
 - **No backfills** of whole tables in a migration: the server does them in batches, or the code copes with both shapes.
 - **A new reason code** is an `INSERT INTO reason_codes`, with its `kiln_api::ReasonCode` variant (a test compares them). If runners report it, it is also a `JobOutcome` value in `runner.proto`, mapped in `crates/kiln/src/runner/job_process.rs` and `crates/kiln-server/src/runners/messages.rs`.
 

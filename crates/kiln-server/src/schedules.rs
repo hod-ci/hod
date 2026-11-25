@@ -77,7 +77,7 @@ pub fn spec(project_id: Uuid, name: &str, cron: &str, tz: &str) -> Result<Spec, 
 /// Ticks until the server stops.
 pub async fn tick_loop(app: Arc<App>) {
     loop {
-        let now = OffsetDateTime::now_utc();
+        let now = app.clock.now();
         let failed = match tick(&app.store, now).await {
             Ok(_) => false,
             Err(e) => {
@@ -89,7 +89,7 @@ pub async fn tick_loop(app: Arc<App>) {
             // The slot that failed is still due: don't retry it at once.
             Ok(_) if failed => TICK_RETRY,
             Ok(Some(at)) => {
-                let until = at - OffsetDateTime::now_utc();
+                let until = at - app.clock.now();
                 Duration::try_from(until)
                     .unwrap_or(Duration::ZERO)
                     .min(MAX_TICK_WAIT)
@@ -100,7 +100,7 @@ pub async fn tick_loop(app: Arc<App>) {
                 MAX_TICK_WAIT
             }
         };
-        let _ = tokio::time::timeout(wait, app.schedules_wake.tick.notified()).await;
+        app.clock.wait(wait, &app.schedules_wake.tick).await;
     }
 }
 
@@ -277,7 +277,7 @@ pub fn plan_slots(
 pub async fn fire_loop(app: Arc<App>) {
     let mut last_prune: Option<tokio::time::Instant> = None;
     loop {
-        if let Err(e) = process_fires(&app, OffsetDateTime::now_utc()).await {
+        if let Err(e) = process_fires(&app, app.clock.now()).await {
             tracing::warn!(error = %e, "starting scheduled runs failed");
         }
         if last_prune.is_none_or(|t| t.elapsed() > Duration::from_secs(3600)) {
@@ -288,7 +288,7 @@ pub async fn fire_loop(app: Arc<App>) {
                 Err(e) => tracing::warn!(error = %e, "pruning schedule fires failed"),
             }
         }
-        let _ = tokio::time::timeout(FIRE_POLL, app.schedules_wake.fires.notified()).await;
+        app.clock.wait(FIRE_POLL, &app.schedules_wake.fires).await;
     }
 }
 

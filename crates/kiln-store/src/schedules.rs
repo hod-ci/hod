@@ -311,7 +311,7 @@ impl Store {
         let found = sqlx::query!(
             r#"UPDATE schedules
                SET cron = $3, timezone = $4, branch = $5, overlap = $6, catch_up_secs = $7,
-                   only_if_changed = $8, next_fire_at = $9, updated_at = now()
+                   only_if_changed = $8, next_fire_at = $9, updated_at = kiln_now()
                WHERE org_id = $1 AND id = $2"#,
             org.0,
             id,
@@ -346,9 +346,9 @@ impl Store {
         let mut tx = self.pool.begin().await?;
         let found = sqlx::query!(
             r#"UPDATE schedules
-               SET paused_at = CASE WHEN $3 THEN coalesce(paused_at, now()) END,
+               SET paused_at = CASE WHEN $3 THEN coalesce(paused_at, kiln_now()) END,
                    next_fire_at = CASE WHEN $3 THEN next_fire_at ELSE $4 END,
-                   updated_at = now()
+                   updated_at = kiln_now()
                WHERE org_id = $1 AND id = $2"#,
             org.0,
             id,
@@ -512,7 +512,7 @@ impl Store {
         reason: &str,
     ) -> Result<bool> {
         Ok(sqlx::query!(
-            r#"UPDATE schedule_fires SET status = $3, reason = $4, finished_at = now()
+            r#"UPDATE schedule_fires SET status = $3, reason = $4, finished_at = kiln_now()
                WHERE org_id = $1 AND id = $2 AND status = 'pending'"#,
             org.0,
             id,
@@ -578,7 +578,7 @@ impl Store {
         let mut tx = self.maintenance().await?;
         let n = sqlx::query!(
             r#"DELETE FROM schedule_fires
-               WHERE status <> 'pending' AND created_at < now() - make_interval(secs => $1)"#,
+               WHERE status <> 'pending' AND created_at < kiln_now() - make_interval(secs => $1)"#,
             age.as_secs_f64()
         )
         .execute(&mut *tx)
@@ -641,7 +641,7 @@ impl TickTx {
         let inserted = sqlx::query!(
             r#"INSERT INTO schedule_fires (org_id, schedule_id, scheduled_for, status, reason,
                                            next_attempt_at, finished_at)
-               VALUES ($1, $2, $3, $4, $5, $3, CASE WHEN $6 THEN NULL ELSE now() END)
+               VALUES ($1, $2, $3, $4, $5, $3, CASE WHEN $6 THEN NULL ELSE kiln_now() END)
                ON CONFLICT (org_id, schedule_id, scheduled_for) DO NOTHING"#,
             s.org.0,
             s.id,
@@ -700,7 +700,7 @@ impl RunTx {
     pub async fn fire_done(&mut self, fire: Uuid, run: Uuid) -> Result<bool> {
         Ok(sqlx::query!(
             r#"UPDATE schedule_fires
-               SET status = 'done', run_id = $3, reason = '', finished_at = now()
+               SET status = 'done', run_id = $3, reason = '', finished_at = kiln_now()
                WHERE org_id = $1 AND id = $2 AND status = 'pending'"#,
             self.org.0,
             fire,

@@ -237,13 +237,13 @@ impl Store {
         let row = sqlx::query!(
             r#"WITH cur AS (
                    SELECT j.id, j.run_id, j.attempt, j.status,
-                          j.status = 'assigned' OR l.expires_at < now() + $6 AS extend
+                          j.status = 'assigned' OR l.expires_at < kiln_now() + $6 AS extend
                    FROM jobs j JOIN job_leases l ON l.org_id = j.org_id AND l.job_id = j.id
                    WHERE j.org_id = $1 AND j.id = $3 AND j.lease_seq = $4
                      AND l.lease_seq = $4 AND ($2::uuid IS NULL OR l.runner_id = $2)
                      AND j.status IN ('assigned', 'running', 'canceling')
                ), lease AS (
-                   UPDATE job_leases l SET expires_at = now() + $5
+                   UPDATE job_leases l SET expires_at = kiln_now() + $5
                    FROM cur WHERE cur.extend AND l.org_id = $1 AND l.job_id = cur.id
                      AND l.lease_seq = $4
                    RETURNING l.job_id
@@ -253,13 +253,13 @@ impl Store {
                    -- but has started too.
                    UPDATE jobs j SET status = CASE j.status WHEN 'assigned' THEN 'running'
                                                             ELSE j.status END,
-                       started_at = coalesce(j.started_at, now()), version = j.version + 1
+                       started_at = coalesce(j.started_at, kiln_now()), version = j.version + 1
                    FROM cur WHERE j.org_id = $1 AND j.id = cur.id AND j.status = cur.status
                      AND j.lease_seq = $4
                      AND (j.status = 'assigned' OR (j.status = 'canceling' AND j.started_at IS NULL))
                    RETURNING j.id, old.status = 'assigned' AS moved
                ), a AS (
-                   UPDATE job_attempts a SET started_at = coalesce(a.started_at, now())
+                   UPDATE job_attempts a SET started_at = coalesce(a.started_at, kiln_now())
                    FROM cur JOIN started ON started.id = cur.id
                    WHERE a.org_id = $1 AND a.job_id = cur.id AND a.attempt = cur.attempt
                )
@@ -333,7 +333,7 @@ impl Store {
                WHERE j.status = 'running' AND j.started_at IS NOT NULL
                  AND j.started_at + make_interval(secs =>
                        (least(CASE j.timeout_ms WHEN 0 THEN $1 ELSE j.timeout_ms END, $2) + $3)
-                       / 1000.0) < now()
+                       / 1000.0) < kiln_now()
                LIMIT $4"#,
             ms(default),
             max.map_or(i64::MAX, ms),
@@ -359,7 +359,7 @@ impl Store {
         let rows = sqlx::query!(
             r#"SELECT j.org_id, j.id, j.run_id, j.status, j.lease_seq, j.attempt
                FROM job_leases l JOIN jobs j ON j.org_id = l.org_id AND j.id = l.job_id
-               WHERE l.expires_at < now()
+               WHERE l.expires_at < kiln_now()
                ORDER BY l.expires_at
                LIMIT $1"#,
             limit
@@ -385,7 +385,7 @@ impl Store {
     pub async fn expired_queued(&self, older_than: Duration, limit: i64) -> Result<Vec<JobRef>> {
         let rows = sqlx::query!(
             r#"SELECT org_id, id, run_id FROM jobs
-               WHERE status = 'queued' AND queued_at < now() - $1::interval
+               WHERE status = 'queued' AND queued_at < kiln_now() - $1::interval
                ORDER BY queued_at
                LIMIT $2"#,
             interval(older_than),
@@ -467,7 +467,7 @@ impl RunTx {
         };
         sqlx::query!(
             r#"INSERT INTO job_leases (org_id, job_id, runner_id, lease_seq, expires_at)
-               VALUES ($1, $2, $3, $4, now() + $5)"#,
+               VALUES ($1, $2, $3, $4, kiln_now() + $5)"#,
             self.org.0,
             job,
             runner,
@@ -523,7 +523,7 @@ impl RunTx {
                                   AND cancel_code IS NOT NULL
                                  THEN cancel_reason ELSE $7 END,
                    allowed_failure = $8,
-                   finished_at = now(), version = version + 1
+                   finished_at = kiln_now(), version = version + 1
                WHERE org_id = $1 AND id = $2 AND lease_seq = $4
                  AND status IN ('assigned', 'running', 'canceling')
                  AND EXISTS (SELECT 1 FROM job_leases l
@@ -606,7 +606,7 @@ impl RunTx {
         rule: usize,
     ) -> Result<bool> {
         let attempt = sqlx::query_scalar!(
-            r#"UPDATE jobs SET status = 'queued', queued_at = now(), started_at = NULL,
+            r#"UPDATE jobs SET status = 'queued', queued_at = kiln_now(), started_at = NULL,
                    version = version + 1
                WHERE org_id = $1 AND id = $2 AND lease_seq = $4
                  AND status IN ('assigned', 'running')
@@ -653,7 +653,7 @@ impl RunTx {
         retry_rule: Option<i16>,
     ) -> Result<()> {
         sqlx::query!(
-            r#"UPDATE job_attempts a SET finished_at = now(), result = $4, reason_code = $5,
+            r#"UPDATE job_attempts a SET finished_at = kiln_now(), result = $4, reason_code = $5,
                    reason = $6, retry_rule = $7,
                    exit_code = (SELECT s.exit_code FROM steps s
                                 WHERE s.org_id = a.org_id AND s.job_id = a.job_id
@@ -748,7 +748,7 @@ impl RunTx {
             Some(end) => {
                 sqlx::query!(
                     r#"UPDATE jobs SET status = 'ended', result = $3, reason_code = $4,
-                           reason = $5, finished_at = now(), version = version + 1
+                           reason = $5, finished_at = kiln_now(), version = version + 1
                        WHERE org_id = $1 AND id = $2"#,
                     self.org.0,
                     job,
@@ -762,7 +762,7 @@ impl RunTx {
             }
             None => {
                 sqlx::query!(
-                    r#"UPDATE jobs SET status = 'queued', queued_at = now(), started_at = NULL,
+                    r#"UPDATE jobs SET status = 'queued', queued_at = kiln_now(), started_at = NULL,
                            version = version + 1
                        WHERE org_id = $1 AND id = $2"#,
                     self.org.0,
@@ -784,9 +784,9 @@ impl RunTx {
         );
         let done = sqlx::query!(
             r#"UPDATE jobs SET status = 'ended', result = $3, reason_code = $4, reason = $5,
-                   finished_at = now(), version = version + 1
+                   finished_at = kiln_now(), version = version + 1
                WHERE org_id = $1 AND id = $2 AND status = 'queued'
-                 AND queued_at < now() - $6::interval"#,
+                 AND queued_at < kiln_now() - $6::interval"#,
             self.org.0,
             job,
             end.result.as_str(),

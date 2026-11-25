@@ -1185,10 +1185,10 @@ async fn a_log_streams_live_and_resumes_by_offset() {
 
 #[tokio::test]
 async fn long_polls_wake_up_when_a_job_is_queued() {
-    // A long poll of 5 s, well apart from a wake-up even when triggering
-    // the run is slow (a loaded machine, such as Kiln's own test job).
+    // A long poll far longer than the test: only a wake-up or a clock
+    // advance can end it (docs/design/testing.md, section 1).
     let settings = kiln_server::runners::RunnerSettings {
-        long_poll: Duration::from_secs(5),
+        long_poll: Duration::from_secs(600),
         ..TestServer::settings()
     };
     let Some(s) = TestServer::start_with(settings).await else {
@@ -1199,27 +1199,37 @@ async fn long_polls_wake_up_when_a_job_is_queued() {
         repo: GitRepo::new("runners-wake", &[(".kiln/pipeline.yaml", PIPELINE)]),
         http: reqwest::Client::new(),
     };
-    let r = Runner::register(&f.s, &["linux"]).await;
-    // Nothing to do: the call is held for the whole long poll.
-    let t = Instant::now();
-    assert!(r.sync(&[], 1).await.actions.is_empty());
-    assert!(
-        t.elapsed() >= Duration::from_millis(4800),
-        "{:?}",
-        t.elapsed()
-    );
-
-    // A sync waiting when a run is triggered gets its job at once.
-    let waiting = tokio::spawn(async move {
-        let t = Instant::now();
-        let reply = r.sync(&[], 1).await;
-        (assigned(&reply), t.elapsed())
+    let r = std::sync::Arc::new(Runner::register(&f.s, &["linux"]).await);
+    // Nothing to do: the call is held until the long poll is over.
+    let held = tokio::spawn({
+        let r = r.clone();
+        async move { r.sync(&[], 1).await }
     });
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(
+        !held.is_finished(),
+        "a long poll with nothing to do returned"
+    );
+    f.s.advance(Duration::from_secs(600));
+    let reply = tokio::time::timeout(Duration::from_secs(10), held)
+        .await
+        .expect("the long poll ends when its time is up")
+        .unwrap();
+    assert!(reply.actions.is_empty());
+
+    // A sync waiting when a run is triggered gets its job at once: without
+    // the wake-up, it would be held for the whole 10 minutes.
+    let waiting = tokio::spawn({
+        let r = r.clone();
+        async move { assigned(&r.sync(&[], 1).await) }
+    });
+    tokio::time::sleep(Duration::from_millis(200)).await;
     f.trigger().await;
-    let (jobs, took) = waiting.await.unwrap();
-    assert_eq!(jobs.len(), 1, "woken after {took:?}");
-    assert!(took < Duration::from_millis(4500), "woken after {took:?}");
+    let jobs = tokio::time::timeout(Duration::from_secs(10), waiting)
+        .await
+        .expect("a queued job wakes the long poll")
+        .unwrap();
+    assert_eq!(jobs.len(), 1);
 }
 
 #[tokio::test]
@@ -1297,12 +1307,14 @@ async fn lost_replies_and_expired_leases_requeue_jobs() {
     assert_eq!(started, [false, true]);
     assert_eq!(job.attempts[0].reason_code, Some(ReasonCode::RunnerLost));
 
-    // Its runner goes quiet: the lease (3 s) expires, and the watcher
-    // requeues the job. Each runner after it starts the job and goes quiet
-    // too, until three attempts have started: then the job ends as an
-    // error.
+    // Its runner goes quiet: the clock moves past its lease, and the
+    // watcher requeues the job. Each runner after it starts the job and
+    // goes quiet too, until three attempts have started: then the job ends
+    // as an error.
+    let past_lease = TestServer::settings().lease_ttl + Duration::from_secs(1);
     for n in 3..=4 {
         let other = Runner::register(&f.s, &["linux"]).await;
+        f.s.advance(past_lease);
         let deadline = Instant::now() + Duration::from_secs(10);
         let next = loop {
             let reply = other.sync(&[], 1).await;
@@ -1319,6 +1331,7 @@ async fn lost_replies_and_expired_leases_requeue_jobs() {
         let line = format!("attempt {n}\n");
         other.push(&next, vec![log(1, 0, 0, &line)]).await.unwrap();
     }
+    f.s.advance(past_lease);
 
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {

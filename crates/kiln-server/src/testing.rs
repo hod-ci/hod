@@ -171,7 +171,9 @@ impl TestServer {
     /// Starts a server like [`TestServer::start`], with these options.
     pub async fn start_opts(opts: TestOptions) -> Option<TestServer> {
         let settings = opts.runner;
-        let store = kiln_store::testing::database().await?;
+        // Every test server's clock can be moved on (TestServer::advance);
+        // until then it is the real time.
+        let store = kiln_store::testing::database_with_clock(kiln_store::Clock::test()).await?;
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let blobs = std::env::temp_dir().join(format!("kiln-test-blobs-{}", Uuid::now_v7()));
@@ -212,6 +214,14 @@ impl TestServer {
             config,
             task,
         })
+    }
+
+    /// Moves the server's clock (Rust and Postgres) forward by `by`: leases,
+    /// retries, backoff and schedules come due without waiting
+    /// (docs/design/testing.md, section 1). Real time goes on passing, so
+    /// runners in other processes still work.
+    pub fn advance(&self, by: std::time::Duration) {
+        self.app.clock.advance(by);
     }
 
     /// Kills the server, as a crash would, and starts a new one on the same

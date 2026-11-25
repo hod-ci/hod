@@ -333,8 +333,9 @@ async fn a_killed_runners_job_is_requeued_and_finished_elsewhere() {
 
     first.kill();
     let _second = Runner::start(&s, "e2e-kill-2");
-    // The lease (10 s in these tests) expires, the job is queued again, and the
-    // second runner runs it from the start.
+    // The server's clock moves past the lease: the job is queued again, and
+    // the second runner runs it from the start.
+    s.advance(TestServer::e2e_settings().lease_ttl + Duration::from_secs(1));
     let done = wait_for(&s, &run, Duration::from_secs(60), ended).await;
     assert_eq!(done.result, Some(RunResult::Success));
     let slow = get_job(&s, &run, "slow").await;
@@ -878,7 +879,10 @@ jobs:
         Duration::from_secs(30),
     )
     .await;
+    // Once it has, the server's clock moves past the lease, rather than the
+    // test waiting out the rest of it.
     let _second = Runner::start(&s, "e2e-cut-2");
+    s.advance(TestServer::e2e_settings().lease_ttl);
     let done = wait_for(&s, &run, Duration::from_secs(120), ended).await;
     assert_eq!(done.result, Some(RunResult::Success));
     let slow = get_job(&s, &run, "slow").await;
@@ -895,8 +899,8 @@ jobs:
         ]
     );
     // The two copies never ran at once: the second started after the first
-    // had stopped.
-    let second_start = slow.attempts[1].started_at.unwrap();
+    // had stopped. The server's times are ahead by the advance.
+    let second_start = slow.attempts[1].started_at.unwrap() - s.app.clock.ahead();
     assert!(
         second_start > fenced,
         "attempt 2 started at {second_start}, attempt 1 stopped at {fenced}"

@@ -12,7 +12,6 @@ use kiln_api::{CreateSchedule, Fire, FireList, Problem, Schedule, ScheduleList, 
 use kiln_store::schedules::{NewSchedule, ScheduleSpec};
 use kiln_store::{OrgId, Project};
 use serde::Deserialize;
-use time::OffsetDateTime;
 use utoipa::IntoParams;
 
 use super::{Admin, ApiError, ApiJson, ApiPath, ApiQuery, DEFAULT_LIMIT, MAX_LIMIT, org_id};
@@ -116,7 +115,7 @@ pub(super) async fn create_schedule(
     let parsed =
         spec(project.id, &req.name, &new.cron, &new.timezone).map_err(ApiError::bad_request)?;
     let warnings = check(&app, &project, &new.branch, &req.name).await?;
-    let now = OffsetDateTime::now_utc();
+    let now = app.clock.now();
     let next_fire_at = parsed
         .next_after(now)
         .ok_or_else(|| ApiError::bad_request(format!("cron {:?} never fires again", new.cron)))?;
@@ -225,11 +224,9 @@ pub(super) async fn update_schedule(
     let next_fire_at = if new.cron == old.cron && new.timezone == old.timezone {
         old.next_fire_at
     } else {
-        parsed
-            .next_after(OffsetDateTime::now_utc())
-            .ok_or_else(|| {
-                ApiError::bad_request(format!("cron {:?} never fires again", new.cron))
-            })?
+        parsed.next_after(app.clock.now()).ok_or_else(|| {
+            ApiError::bad_request(format!("cron {:?} never fires again", new.cron))
+        })?
     };
     app.store
         .update_schedule(org_id, old.id, &new, next_fire_at)
@@ -327,7 +324,7 @@ async fn set_paused(
     } else {
         // A spec that no longer parses resumes now: the tick records why
         // and tries again later, rather than catching up paused slots.
-        let now = OffsetDateTime::now_utc();
+        let now = app.clock.now();
         spec(s.project_id, &s.name, &s.cron, &s.timezone)
             .ok()
             .and_then(|p| p.next_after(now))
@@ -367,7 +364,7 @@ pub(super) async fn run_schedule(
 ) -> Result<(StatusCode, Json<Fire>), ApiError> {
     let org_id = org_id(&app, &org).await?;
     let s = get(&app, org_id, &project, &name).await?;
-    let at = OffsetDateTime::now_utc();
+    let at = app.clock.now();
     let id = app
         .store
         .run_schedule_now(org_id, s.id, at)

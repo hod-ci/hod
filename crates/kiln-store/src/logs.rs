@@ -592,7 +592,7 @@ impl Store {
         let rows = sqlx::query!(
             r#"SELECT org_id, job_id, attempt FROM job_attempts
                WHERE finished_at IS NOT NULL AND NOT log_stored
-                 AND finished_at < now() - $1::interval
+                 AND finished_at < kiln_now() - $1::interval
                ORDER BY finished_at LIMIT $2"#,
             interval(older_than),
             limit

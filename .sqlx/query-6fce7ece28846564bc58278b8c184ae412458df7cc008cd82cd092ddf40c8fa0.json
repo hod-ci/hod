@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO job_leases (org_id, job_id, runner_id, lease_seq, expires_at)\n               VALUES ($1, $2, $3, $4, kiln_now() + $5)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Int8",
+        "Interval"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6fce7ece28846564bc58278b8c184ae412458df7cc008cd82cd092ddf40c8fa0"
+}

@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE runs SET cancelled_at = kiln_now(), cancel_code = $3, cancel_reason = $4,\n                   version = version + 1\n               WHERE org_id = $1 AND id = $2 AND status <> 'ended' AND cancelled_at IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c161da929b56e5023958fb93989b067b3c8597c2799dc4fcab0022c278f35972"
+}

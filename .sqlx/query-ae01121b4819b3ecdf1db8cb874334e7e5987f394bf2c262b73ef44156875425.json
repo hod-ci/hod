@@ -1,0 +1,71 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE jobs SET status = 'ended',\n                   result = CASE WHEN status = 'canceling' AND $5 = 'cancelled'\n                                  AND cancel_code = 'timeout'\n                                 THEN 'timed_out' ELSE $5 END,\n                   reason_code = CASE WHEN status = 'canceling' AND $5 = 'cancelled'\n                                       AND cancel_code IS NOT NULL\n                                      THEN cancel_code ELSE $6 END,\n                   reason = CASE WHEN status = 'canceling' AND $5 = 'cancelled'\n                                  AND cancel_code IS NOT NULL\n                                 THEN cancel_reason ELSE $7 END,\n                   allowed_failure = $8,\n                   finished_at = kiln_now(), version = version + 1\n               WHERE org_id = $1 AND id = $2 AND lease_seq = $4\n                 AND status IN ('assigned', 'running', 'canceling')\n                 AND EXISTS (SELECT 1 FROM job_leases l\n                             WHERE l.org_id = $1 AND l.job_id = $2 AND l.runner_id = $3\n                               AND l.lease_seq = $4)\n               RETURNING attempt, result AS \"result!\", reason_code, reason",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "attempt",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "attempt"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "result!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "result"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "reason_code",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "reason_code"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "reason",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "reason"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Int8",
+        "Text",
+        "Text",
+        "Text",
+        "Bool"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true,
+      false
+    ]
+  },
+  "hash": "ae01121b4819b3ecdf1db8cb874334e7e5987f394bf2c262b73ef44156875425"
+}

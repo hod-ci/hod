@@ -555,7 +555,7 @@ impl RunTx {
                                  event, pipeline_ir, forge, forge_repo, concurrency_group,
                                  concurrency_policy, group_joined_at)
                VALUES ($1, $2, $3, $4, 'queued', $5, $6, $7, $8, $9, $10, $11, $12, $13,
-                       CASE WHEN $12::text IS NULL THEN NULL ELSE now() END)"#,
+                       CASE WHEN $12::text IS NULL THEN NULL ELSE kiln_now() END)"#,
             org,
             id,
             run.project_id,
@@ -584,7 +584,7 @@ impl RunTx {
                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $12::text IS NULL,
                            $17, CASE WHEN $14::text IS NULL THEN 'pending' ELSE 'ended' END,
                            $14, $15, coalesce($16, ''),
-                           CASE WHEN $14::text IS NULL THEN NULL ELSE now() END)"#,
+                           CASE WHEN $14::text IS NULL THEN NULL ELSE kiln_now() END)"#,
                 org,
                 Uuid::now_v7(),
                 id,
@@ -654,7 +654,7 @@ impl RunTx {
     /// Queues a pending job, stamping `queued_at`.
     pub async fn queue_job(&mut self, job: Uuid) -> Result<()> {
         sqlx::query!(
-            r#"UPDATE jobs SET status = 'queued', queued_at = now(), version = version + 1
+            r#"UPDATE jobs SET status = 'queued', queued_at = kiln_now(), version = version + 1
                WHERE org_id = $1 AND id = $2 AND status <> 'ended'"#,
             self.org.0,
             job
@@ -671,7 +671,7 @@ impl RunTx {
     pub async fn wait_job(&mut self, job: Uuid, join: bool) -> Result<()> {
         sqlx::query!(
             r#"UPDATE jobs SET status = 'waiting', queued_at = NULL,
-                   group_joined_at = CASE WHEN $3 THEN coalesce(group_joined_at, now())
+                   group_joined_at = CASE WHEN $3 THEN coalesce(group_joined_at, kiln_now())
                                           ELSE group_joined_at END,
                    version = version + 1
                WHERE org_id = $1 AND id = $2 AND status IN ('pending', 'queued', 'waiting')"#,
@@ -707,7 +707,7 @@ impl RunTx {
     pub async fn end_job(&mut self, job: Uuid, end: &Ending) -> Result<()> {
         sqlx::query!(
             r#"UPDATE jobs SET status = 'ended', result = $3, reason_code = $4, reason = $5,
-                   finished_at = now(), version = version + 1
+                   finished_at = kiln_now(), version = version + 1
                WHERE org_id = $1 AND id = $2 AND status <> 'ended'"#,
             self.org.0,
             job,
@@ -731,8 +731,8 @@ impl RunTx {
     ) -> Result<()> {
         sqlx::query!(
             r#"UPDATE runs SET status = $3, result = $4,
-                   started_at = CASE WHEN $5 THEN coalesce(started_at, now()) ELSE started_at END,
-                   finished_at = CASE WHEN $3 = 'ended' THEN coalesce(finished_at, now())
+                   started_at = CASE WHEN $5 THEN coalesce(started_at, kiln_now()) ELSE started_at END,
+                   finished_at = CASE WHEN $3 = 'ended' THEN coalesce(finished_at, kiln_now())
                                       ELSE NULL END,
                    version = version + 1
                WHERE org_id = $1 AND id = $2"#,
@@ -755,7 +755,7 @@ impl RunTx {
             r#"UPDATE runs SET attempt = attempt + 1, cancelled_at = NULL, started_at = NULL,
                    finished_at = NULL, cancel_code = DEFAULT, cancel_reason = DEFAULT,
                    group_joined_at = CASE WHEN concurrency_group IS NULL THEN NULL
-                                          ELSE now() END,
+                                          ELSE kiln_now() END,
                    group_admitted_at = NULL, version = version + 1
                WHERE org_id = $1 AND id = $2
                RETURNING attempt"#,
@@ -805,7 +805,7 @@ impl RunTx {
     /// stays.
     pub async fn mark_cancelled(&mut self, run: Uuid, why: &Ending) -> Result<()> {
         sqlx::query!(
-            r#"UPDATE runs SET cancelled_at = now(), cancel_code = $3, cancel_reason = $4,
+            r#"UPDATE runs SET cancelled_at = kiln_now(), cancel_code = $3, cancel_reason = $4,
                    version = version + 1
                WHERE org_id = $1 AND id = $2 AND status <> 'ended' AND cancelled_at IS NULL"#,
             self.org.0,

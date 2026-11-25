@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM runner_access_tokens WHERE expires_at < kiln_now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "bacda3f51b21a9b2f79833bd97a5ef7a41a5458c01d365d14add4bb32c39b368"
+}

@@ -14,7 +14,6 @@ use kiln_api::{JobResult, JobStatus, ReasonCode, RunResult, RunStatus};
 use kiln_forge::{CommitStatus, Hook, RepoRef, StatusState};
 use kiln_store::forges::DELIVERY_LOCKS;
 use kiln_store::{ClaimedDelivery, DeliveryStatus, Job, LockedRun, NewStatus, RunTx, StoredStatus};
-use time::OffsetDateTime;
 use tokio::sync::Notify;
 use tracing::Instrument;
 use uuid::Uuid;
@@ -71,9 +70,9 @@ pub struct ForgeWake {
     pub probed: std::sync::Mutex<std::collections::HashSet<String>>,
 }
 
-/// Waits until woken or `poll` has passed.
-async fn wait(notify: &Notify, poll: Duration) {
-    let _ = tokio::time::timeout(poll, notify.notified()).await;
+/// Waits until woken or `poll` has passed on the server's clock.
+async fn wait(app: &App, notify: &Notify, poll: Duration) {
+    app.clock.wait(poll, notify).await;
 }
 
 // ---- Deliveries ---------------------------------------------------------
@@ -100,7 +99,7 @@ pub async fn process_deliveries(app: Arc<App>) {
                 Err(e) => tracing::warn!(error = %e, "pruning webhook deliveries failed"),
             }
         }
-        wait(&app.forge_wake.deliveries, app.forge_settings.poll).await;
+        wait(&app, &app.forge_wake.deliveries, app.forge_settings.poll).await;
     }
 }
 
@@ -612,7 +611,7 @@ pub async fn send_statuses(app: Arc<App>) {
             Ok(false) => {}
             Err(e) => tracing::warn!(error = %e, "sending commit statuses failed"),
         }
-        wait(&app.forge_wake.statuses, app.forge_settings.poll).await;
+        wait(&app, &app.forge_wake.statuses, app.forge_settings.poll).await;
     }
 }
 
@@ -635,7 +634,7 @@ async fn probe(app: &App, forge: &dyn kiln_forge::Forge) {
             }
             Err(e) if e.retryable => {
                 tracing::warn!(forge = forge.kind(), error = %e, retry_in = ?backoff, "forge probe failed");
-                tokio::time::sleep(backoff).await;
+                app.clock.sleep(backoff).await;
                 backoff = (backoff * 2).min(app.forge_settings.status_backoff_max);
             }
             Err(e) => {
@@ -719,7 +718,7 @@ pub async fn send_due(app: &App) -> Result<bool, kiln_store::Error> {
                 app.store.status_sent(org, id, version, "", posted).await?
             }
             Err(e) => {
-                let age = OffsetDateTime::now_utc() - row.updated_at;
+                let age = app.clock.now() - row.updated_at;
                 if !e.retryable || age > s.status_give_up {
                     tracing::warn!(
                         context = %status.context, sha = %row.status.sha, error = %e,

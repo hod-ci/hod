@@ -487,3 +487,82 @@ async fn connections_are_named_and_have_timeouts() {
     assert_eq!(show("lock_timeout").await, "10s");
     assert_eq!(show("idle_in_transaction_session_timeout").await, "1min");
 }
+
+#[tokio::test]
+async fn a_test_clock_moves_the_databases_time_on_every_connection() {
+    use kiln_store::Clock;
+    let clock = Clock::test();
+    let Some(store) = kiln_store::testing::database_with_clock(clock.clone()).await else {
+        return;
+    };
+    let now = || async {
+        sqlx::query_scalar::<_, time::OffsetDateTime>("SELECT kiln_now()")
+            .fetch_one(store.pool())
+            .await
+            .unwrap()
+    };
+    let before = now().await;
+    // Hold a few connections, so the pool has more than one to hand out.
+    let held = hold_connections(&store, 4).await;
+    drop(held);
+    clock.advance(std::time::Duration::from_secs(3600));
+    for _ in 0..8 {
+        let after = now().await;
+        assert!(
+            after - before >= time::Duration::hours(1),
+            "{before} → {after}"
+        );
+    }
+    // The Rust side agrees with Postgres.
+    assert!((clock.now() - now().await).abs() < time::Duration::seconds(5));
+}
+
+async fn hold_connections(
+    store: &kiln_store::Store,
+    n: usize,
+) -> Vec<sqlx::pool::PoolConnection<sqlx::Postgres>> {
+    let mut held = Vec::new();
+    for _ in 0..n {
+        held.push(store.pool().acquire().await.unwrap());
+    }
+    held
+}
+
+/// Every query reads the time from `kiln_now()`, which a test clock moves
+/// (kiln_store::clock), never from `now()` itself.
+#[test]
+fn queries_read_the_time_from_kiln_now() {
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut bad = Vec::new();
+    let mut stack = vec![src];
+    while let Some(dir) = stack.pop() {
+        for e in std::fs::read_dir(&dir).unwrap() {
+            let path = e.unwrap().path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.extension().is_some_and(|x| x == "rs") {
+                let text = std::fs::read_to_string(&path).unwrap();
+                for (i, line) in text.lines().enumerate() {
+                    if line.trim_start().starts_with("//") {
+                        continue;
+                    }
+                    let mut rest = line;
+                    while let Some(at) = rest.find("now()") {
+                        let before = rest[..at].chars().next_back();
+                        if !before.is_some_and(|c| {
+                            c == '_' || c == ':' || c == '.' || c.is_alphanumeric()
+                        }) {
+                            bad.push(format!("{}:{}: {}", path.display(), i + 1, line.trim()));
+                        }
+                        rest = &rest[at + 5..];
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        bad.is_empty(),
+        "use kiln_now() instead of now():\n{}",
+        bad.join("\n")
+    );
+}
