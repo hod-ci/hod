@@ -188,6 +188,11 @@ record-gitlab-fixtures: tools
     KILN_RECORD_FIXTURES="$PWD/crates/kiln-forge/tests/fixtures/gitlab" KILN_REQUIRE_DOCKER=1 KILN_REQUIRE_DB=1 \
         PATH="$PWD/tools/rust/bin:$PATH" cargo nextest run -p kiln -E 'test(gitlab::)'
 
+# Fuzz the targets in fuzz/ (cargo-fuzz, a pinned nightly toolchain) for
+# SECONDS each, or only the targets named: just fuzz 60 webhook_parse
+fuzz seconds="60" *targets:
+    sh .kiln/fuzz.sh {{seconds}} {{targets}}
+
 # Run the tests, then review changed snapshots one by one (cargo-insta).
 # Accept a change only when it is intended (docs/design/testing.md, section 2).
 snapshots: tools

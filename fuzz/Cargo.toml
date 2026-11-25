@@ -1,0 +1,59 @@
+# Fuzz targets (docs/design/testing.md, section 6), run with cargo-fuzz on a
+# nightly toolchain: just fuzz <target> [seconds]. Not part of the
+# workspace: libFuzzer needs nightly and its own build flags.
+[package]
+name = "kiln-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "AGPL-3.0-only"
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+buffa = { version = "0.9.2", features = ["json"] }
+http = "1"
+kiln-cel = { path = "../crates/kiln-cel" }
+kiln-engine = { path = "../crates/kiln-engine" }
+kiln-forge = { path = "../crates/kiln-forge" }
+kiln-pipeline = { path = "../crates/kiln-pipeline" }
+kiln-proto = { path = "../crates/kiln-proto" }
+
+[[bin]]
+name = "webhook_parse"
+path = "fuzz_targets/webhook_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "webhook_verify"
+path = "fuzz_targets/webhook_verify.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pipeline_compile"
+path = "fuzz_targets/pipeline_compile.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mask"
+path = "fuzz_targets/mask.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "proto_decode"
+path = "fuzz_targets/proto_decode.rs"
+test = false
+doc = false
+bench = false

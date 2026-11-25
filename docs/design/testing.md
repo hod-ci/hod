@@ -72,7 +72,7 @@ A server-side schedule named `nightly` (ADR-0017) runs Kiln's pipeline every nig
 | Job | What |
 |---|---|
 | stress | `cargo nextest run --stress-count 20 -E 'group(e2e)'`: any failure is a flake to fix (section 1) |
-| fuzz *(planned)* | `cargo-fuzz` (`fuzz/`, nightly toolchain), 10 minutes per target: each forge's webhook parsing and signature check, pipeline compiling, log masking, the runner protos. The seed corpus comes from the recorded fixtures and docs/examples; each crash becomes an ordinary regression test |
+| fuzz | `cargo-fuzz` (`fuzz/`, outside the workspace, on a pinned nightly: `.kiln/fuzz.sh`, `just fuzz [seconds] [targets]`), 10 minutes per target: `webhook_parse` (every forge), `webhook_verify` (GitLab's and Forgejo's signatures: random headers are never accepted), `pipeline_compile` (without the address sanitizer, which slows CEL's WebAssembly checker to one input a second), `mask` (a secret never shows) and `proto_decode` (runner messages, stored IR and events). Seeds in `fuzz/seeds/` come from the recorded payloads and Kiln's pipelines; the growing corpus is kept in the job's cache. A crash's input is kept as a job file and becomes an ordinary regression test |
 | mutants *(planned)* | `cargo-mutants` over the workspace, sharded, its report kept as job files. Pull requests get an advisory `--in-diff` run (`allow_failure`) |
 | coverage *(planned)* | `cargo llvm-cov nextest --branch`, lcov and HTML as job files (also on main, and `just coverage` locally). A report, not a gate |
 | cold *(planned)* | the full suite with an empty cache, and property tests with more cases |

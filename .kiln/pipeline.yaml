@@ -144,6 +144,23 @@ jobs:
           sh .kiln/install-nextest.sh &&
           cargo nextest run --workspace --profile ci --stress-count 20 -E 'group(e2e)'
 
+  # Nightly fuzzing (docs/design/testing.md, section 6): 10 minutes per
+  # target in fuzz/, with the corpus kept in the cache between nights.
+  fuzz:
+    needs: [celcheck]
+    if: event.type == "schedule" && event.name == "nightly"
+    image: rust:1.99
+    cache:
+      - rust
+      - paths: [fuzz/target, fuzz/corpus, tools/rust]
+        key_files: [fuzz/Cargo.lock, .kiln/fuzz.sh]
+    env:
+      KILN_CELCHECK_WASM: target/celcheck.wasm
+    timeout: 2h
+    steps:
+      - run: sh .kiln/fuzz.sh 600
+        files: [fuzz/artifacts/]
+
   build:
     needs: [protos, migrations, celcheck, lint, test]
     image: rust:1.99

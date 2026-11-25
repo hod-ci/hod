@@ -1,0 +1,149 @@
+{
+  "changes": {
+    "merge_status": {
+      "current": "unchecked",
+      "previous": "preparing"
+    },
+    "prepared_at": {
+      "current": "2026-11-25T21:06:10.556Z",
+      "previous": null
+    },
+    "updated_at": {
+      "current": "2026-11-25T21:06:10.559Z",
+      "previous": "2026-11-25T21:06:09.382Z"
+    }
+  },
+  "event_type": "merge_request",
+  "labels": [],
+  "object_attributes": {
+    "action": "open",
+    "actioned_at": "2026-11-25T21:06:10.574Z",
+    "assignee_id": null,
+    "assignee_ids": [],
+    "author_id": 29,
+    "blocking_discussions_resolved": true,
+    "created_at": "2026-11-25T21:06:09.382Z",
+    "description": null,
+    "detailed_merge_status": "unchecked",
+    "draft": false,
+    "file_count": 1,
+    "first_contribution": true,
+    "head_pipeline_id": null,
+    "human_time_change": null,
+    "human_time_estimate": null,
+    "human_total_time_spent": null,
+    "id": 17,
+    "iid": 1,
+    "labels": [],
+    "last_commit": {
+      "author": {
+        "email": "t@t",
+        "name": "t"
+      },
+      "id": "435cb8814af9b05bb88eb38787363394cb0cd2ab",
+      "message": "commit\n",
+      "timestamp": "2026-11-25T23:06:04+02:00",
+      "title": "commit",
+      "url": "http://127.0.0.1:54332/kiln-c3fe301c/app/-/commit/435cb8814af9b05bb88eb38787363394cb0cd2ab"
+    },
+    "last_edited_at": null,
+    "last_edited_by_id": null,
+    "merge_commit_sha": null,
+    "merge_error": null,
+    "merge_params": {
+      "force_remove_source_branch": true
+    },
+    "merge_status": "unchecked",
+    "merge_user_id": null,
+    "merge_when_pipeline_succeeds": false,
+    "merged_at": null,
+    "milestone_id": null,
+    "prepared_at": "2026-11-25T21:06:10.556Z",
+    "reviewer_ids": [],
+    "source": {
+      "avatar_url": null,
+      "ci_config_path": null,
+      "default_branch": "trunk",
+      "description": null,
+      "git_http_url": "http://127.0.0.1:54332/kiln-c3fe301c/app.git",
+      "git_ssh_url": "git@127.0.0.1:kiln-c3fe301c/app.git",
+      "homepage": "http://127.0.0.1:54332/kiln-c3fe301c/app",
+      "http_url": "http://127.0.0.1:54332/kiln-c3fe301c/app.git",
+      "id": 26,
+      "name": "app",
+      "namespace": "kiln-c3fe301c",
+      "path_with_namespace": "kiln-c3fe301c/app",
+      "ssh_url": "git@127.0.0.1:kiln-c3fe301c/app.git",
+      "url": "git@127.0.0.1:kiln-c3fe301c/app.git",
+      "visibility_level": 20,
+      "web_url": "http://127.0.0.1:54332/kiln-c3fe301c/app"
+    },
+    "source_branch": "change",
+    "source_project_id": 26,
+    "squash_commit_sha": null,
+    "state": "opened",
+    "state_id": 1,
+    "system": false,
+    "target": {
+      "avatar_url": null,
+      "ci_config_path": null,
+      "default_branch": "trunk",
+      "description": null,
+      "git_http_url": "http://127.0.0.1:54332/kiln-c3fe301c/app.git",
+      "git_ssh_url": "git@127.0.0.1:kiln-c3fe301c/app.git",
+      "homepage": "http://127.0.0.1:54332/kiln-c3fe301c/app",
+      "http_url": "http://127.0.0.1:54332/kiln-c3fe301c/app.git",
+      "id": 26,
+      "name": "app",
+      "namespace": "kiln-c3fe301c",
+      "path_with_namespace": "kiln-c3fe301c/app",
+      "ssh_url": "git@127.0.0.1:kiln-c3fe301c/app.git",
+      "url": "git@127.0.0.1:kiln-c3fe301c/app.git",
+      "visibility_level": 20,
+      "web_url": "http://127.0.0.1:54332/kiln-c3fe301c/app"
+    },
+    "target_branch": "trunk",
+    "target_branch_protected": true,
+    "target_project_id": 26,
+    "time_change": 0,
+    "time_estimate": 0,
+    "title": "A change",
+    "total_time_spent": 0,
+    "updated_at": "2026-11-25T21:06:10.559Z",
+    "updated_by_id": null,
+    "url": "http://127.0.0.1:54332/kiln-c3fe301c/app/-/merge_requests/1",
+    "work_in_progress": false
+  },
+  "object_kind": "merge_request",
+  "project": {
+    "avatar_url": null,
+    "ci_config_path": null,
+    "default_branch": "trunk",
+    "description": null,
+    "git_http_url": "http://127.0.0.1:54332/kiln-c3fe301c/app.git",
+    "git_ssh_url": "git@127.0.0.1:kiln-c3fe301c/app.git",
+    "homepage": "http://127.0.0.1:54332/kiln-c3fe301c/app",
+    "http_url": "http://127.0.0.1:54332/kiln-c3fe301c/app.git",
+    "id": 26,
+    "name": "app",
+    "namespace": "kiln-c3fe301c",
+    "path_with_namespace": "kiln-c3fe301c/app",
+    "ssh_url": "git@127.0.0.1:kiln-c3fe301c/app.git",
+    "url": "git@127.0.0.1:kiln-c3fe301c/app.git",
+    "visibility_level": 20,
+    "web_url": "http://127.0.0.1:54332/kiln-c3fe301c/app"
+  },
+  "repository": {
+    "description": null,
+    "homepage": "http://127.0.0.1:54332/kiln-c3fe301c/app",
+    "name": "app",
+    "url": "git@127.0.0.1:kiln-c3fe301c/app.git"
+  },
+  "user": {
+    "avatar_url": "https://www.gravatar.com/avatar/3a123bc31a3a00525dc7e7ae902bc4d633aec1d0aa87841760b8909f85cf9947?s=80&d=identicon",
+    "email": "[REDACTED]",
+    "id": 29,
+    "name": "kiln-c3fe301c",
+    "username": "kiln-c3fe301c"
+  }
+}
