@@ -173,4 +173,4 @@ On a runner, each job runs in its own process, `kiln runner job`:
 - Matrices built from a job's output.
 - Resource limits on containers.
 - Images for `docker: true` jobs kept between runs: each job's daemon pulls what it uses.
-- Secrets.
+- Secrets on the server: planned for milestone 3 in [secrets.md](secrets.md). Grants and `kiln run --secret` are built (section 3 of that doc: files in `$KILN_SECRETS`, masking).

@@ -27,6 +27,7 @@ The design of Kiln's pipeline format. Each section says what we chose, why, and 
 13. **Failure handling:** `timeout:` on jobs and steps (6 h for a job by default), `retry:` rules on jobs, and `allow_failure:` on jobs and steps.
 14. **Service containers** run beside a job and share its network namespace.
 15. **Outputs are typed values** a step writes to `$KILN_OUTPUTS/<name>` and the jobs that need it read as `jobs.<job>.outputs.<name>`; files between jobs are `files:`.
+16. **Secrets are granted per step** (`secrets:`, or on the job for every step) and arrive as files in `$KILN_SECRETS`, optionally also as a variable.
 
 ---
 
@@ -187,7 +188,7 @@ GitHub's `setup-*` actions do much more than install a binary: they cache depend
 | Checkout | automatic, `checkout:` |
 | Step cache: skip a step on a content hash hit | `cache.inputs`, `files:` (see [ARCHITECTURE.md](../../ARCHITECTURE.md#caching)) |
 | Dependency cache: restore folders so a step runs faster | `cache:` (paths and key files, or presets) |
-| Secrets and OIDC identity, granted per step | `secrets:`, `identity: true` |
+| Secrets and OIDC identity, granted per step ([secrets.md](secrets.md)) | `secrets:`, `identity: { audience: ... }` |
 | Test results and static-analysis reports | `reports:` (JUnit, `go test -json`, SARIF) |
 | Annotations in the UI and on the forge PR | from `reports:` and `annotate:` |
 | Docker daemon for the job | `docker: true` (a daemon per job, [ADR-0012](../adr/0012-docker-in-jobs.md)) |
@@ -277,7 +278,7 @@ publish:
 
 **Rule:** no execution logic may exist only in the server. The shared run model (job decisions, workspaces, files, the step cache) is in [execution.md](execution.md).
 
-Local-only concerns: events come from flags or local git state (`--event push --ref main`, `--event-file`), and secrets come from a file or a prompt, never from production by default.
+Local-only concerns: events come from flags or local git state (`--event push --ref main`, `--event-file`), and secrets come from where `--secret NAME=env:VAR|file:PATH|cmd:COMMAND` says, or a prompt, never from production by default (section 16).
 
 ## 9. No GitHub Actions compatibility and no converter
 
@@ -541,9 +542,39 @@ jobs:
 - **Only a succeeded job has outputs.** A job that reads outputs and nothing else of a need is skipped when the need didn't succeed (`dependency`), as any job is. One whose `if:` also reads the need's `result` decides for itself, and reading an output of a need that failed or was skipped is then an evaluation error, which fails it with `expression`, unless guarded: `jobs.plan.result == "success" && jobs.plan.outputs.publish`. GitHub reads an empty string instead, which hides the mistake. A job allowed to fail (`allow_failure:`) reads as a success but has no outputs.
 - **Matrices:** the instances must agree, as with files. Each value read is the one every succeeded instance wrote; two different values fail the reading job with `output_conflict`, naming the instances. Per-instance values wait for needing a single instance (KIL-38).
 - **Where they show up:** `kiln run` prints each job's outputs in its summary, and `--files <dir>` writes `<dir>/<job>.outputs.json`. The REST API's run and job endpoints list them (rest-api.md), and `kiln view` prints them under the jobs. On the server they are rows of `job_output_values` (server-state.md); an assignment carries only the outputs its job reads.
-- **Not yet:** a later step reading an earlier step's value in expressions (GitHub's `steps.<id>.outputs`), a `default:` per output, matrices built from outputs (KIL-36), per-instance outputs (KIL-38), and the rule for secrets: when secrets exist, a value that contains one will fail the step instead of being silently dropped, as GitHub does.
+- **Not yet:** a later step reading an earlier step's value in expressions (GitHub's `steps.<id>.outputs`), a `default:` per output, matrices built from outputs (KIL-36), per-instance outputs (KIL-38), A value that contains a granted secret fails the step (`bad_output`) instead of being silently dropped, as GitHub does (section 16).
 
 **Prior art (outputs):** GitHub's `$GITHUB_OUTPUT` and job `outputs:` (untyped strings, declared twice, empty when the producer was skipped, silently dropped when they contain a secret, 1 MB per job), GitLab's dotenv reports (`artifacts:reports:dotenv`, 5 KB per file), Tekton's `results` (one file per value at `$(results.x.path)`, typed `string`, `array`, `object`, 4 KB by default), Argo's `outputs.parameters` (with `default`), Buildkite's `meta-data` (100 KB, over 1 KB discouraged). Research: [docs/research/job-values.md](../research/job-values.md).
+
+## 16. Secrets
+
+A job or a step names the secrets it is granted; the full design, with what it protects against and the phases still to come, is [secrets.md](secrets.md).
+
+```yaml
+jobs:
+  publish:
+    secrets: [NPM_TOKEN]                          # every step of the job
+    steps:
+      - run: npm publish --ignore-scripts
+  deploy:
+    steps:
+      - run: ./scripts/fetch-config               # no secrets
+      - run: ./scripts/deploy
+        secrets:
+          - DEPLOY_KEY                            # $KILN_SECRETS/DEPLOY_KEY
+          - { name: SLACK, env: SLACK_TOKEN }     # also in $SLACK_TOKEN
+```
+
+- **A grant is a name, or `{ name, env }`** to also put the value in a variable. Names are variable names and match exactly. A step's own grant of a name the job grants too wins, so it can add a variable.
+- **Files first.** Each granted secret is a file in `$KILN_SECRETS` (a tmpfs at `/run/kiln/secrets` in containers), mode 0400, written just before the step and removed when it ends. Steps that aren't granted a secret don't see it.
+- **No values in expressions.** There is no `secrets` variable in CEL: a value can't reach `env:`, `if:`, names or outputs, and is never in the IR.
+- **A step with secrets is never cached;** `cache:` on it is an error, as for `push:`.
+- **Errors when the pipeline compiles:** an empty list, a bad name, a name granted twice, a built-in variable as `env`, two secrets mapped to one variable, and a variable also set in `env:`.
+- **Masked:** every value a job is granted is replaced by `***` in all of its output, line by line. Masking catches accidents, not attackers: a step that has a secret can send it anywhere. The job, not the step, is the isolation boundary: steps share a container.
+- **`kiln run`** asks for each granted secret: `--secret NAME=env:VAR`, `NAME=file:PATH` or `NAME=cmd:COMMAND`, else a prompt on a terminal, else an error before anything runs. It reads nothing it wasn't told to.
+- **Not yet:** secrets stored on the server and their release rules, encoded forms in the masker, OIDC identity (`identity:`), and component `needs: { secrets }` checks ([secrets.md](secrets.md), phases S2 to S6).
+
+**Prior art (secrets):** GitHub's `${{ secrets.X }}` (any step can read any secret in an expression, an empty string when missing), GitLab's file variables, BuildKit's `RUN --mount=type=secret,id=X,env=Y`, Buildkite's pipeline `secrets:`, Dagger's `env://`, `file://` and `cmd://` providers, act's `-s NAME`. Research: [docs/research/secrets.md](../research/secrets.md).
 
 ---
 

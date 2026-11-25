@@ -1,11 +1,11 @@
 # Secrets (milestone 3): design and phases
 
-Tracks the secrets work for milestone 3 (ARCHITECTURE.md, Milestones): pipelines get credentials for private registries, publishing, deploys and notifications, in `kiln run` and on the server, plus short-lived OIDC identity for clouds and Vault. Planned 2026-11-25, from the research in [docs/research/secrets.md](../research/secrets.md): a dozen CI systems, eight incidents, and Postgres and Rust specifics. Nothing here is built yet.
+Tracks the secrets work for milestone 3 (ARCHITECTURE.md, Milestones): pipelines get credentials for private registries, publishing, deploys and notifications, in `kiln run` and on the server, plus short-lived OIDC identity for clouds and Vault. Planned 2026-11-25, from the research in [docs/research/secrets.md](../research/secrets.md): a dozen CI systems, eight incidents, and Postgres and Rust specifics. Phase S1 (grants and local secrets in `kiln run`) was built on 2026-11-25; the rest is not built yet.
 
 Decided with the user on 2026-11-25:
 - **Kinds:** local secrets (`kiln run`), then static secrets stored on the server, then OIDC identity as the last phase. OIDC moves into milestone 3 from milestone 4.
 - **Release rules:** a stored secret can carry an optional CEL rule over the run's event, such as `event.is_default_branch || event.type == "tag"`. Without one, it is released to every run of its project that isn't from a fork.
-- **Grants:** per step, with a job-level shorthand that grants every step.
+- **Grants:** per step, with a job-level shorthand that grants every step. The long form is `{ name, env }`.
 - **Delivery:** a file per secret by default, with a mapping to an environment variable on request.
 
 Storage decisions: [ADR-0018](../adr/0018-secrets-storage.md).
@@ -50,8 +50,9 @@ jobs:
 
 ## 3. Delivery and masking
 
-- **Files.** Before a granted step runs, each of its secrets is written to `/run/kiln/secrets/<NAME>` in the job container, on a tmpfs, mode 0400. They are removed when the step ends. On the host executor, the directory is a 0700 directory in the job's work directory, and `KILN_SECRETS` points to it.
-- **Env mapping** uses the path push tokens already take (`StepSpec::secret_env`, `docker exec --env NAME` with the value in the docker CLI's environment). The value is never on a command line, and never in `docker inspect`, because it isn't set when the container is created.
+- **Files.** Before a granted step runs, each of its secrets is written to `/run/kiln/secrets/<NAME>` in the job container, on a tmpfs, mode 0400, owned by the user steps run as; the value goes through `docker exec -i`'s stdin. They are removed when the step ends. On the host executor, the directory is `<run dir>/secrets/<job>`, mode 0700, removed with the job. `$KILN_SECRETS` points to the directory on both executors, in every step; it holds only the running step's secrets.
+- **Env mapping** is set by the step's shell wrapper from the file, trailing newlines kept, before the script runs. No value passes through the docker CLI's environment (so a name like `DOCKER_PASSWORD` is fine, KIL-65), and none is on a command line or in `docker inspect`. On the host, the variable is set on the step's process.
+- **Outputs.** A step fails (`bad_output`) if one of its `outputs:` contains a granted value: outputs are printed in the summary and passed to other jobs in the clear.
 - **Masking covers the job's whole output,** from the moment a secret is released until the job ends: every step, setup, background processes and service logs, not only the granted step. Matching is on:
   - the exact value, and each line of a multi-line value;
   - base64 (standard and URL-safe, with and without padding), URL-encoded and JSON-escaped forms;
@@ -87,13 +88,13 @@ When the server assigns a job, for each step that is granted secrets:
 
 ## 6. Phases
 
-### Phase S1: Grants and local secrets in `kiln run`
-- [ ] Compiler: move `secrets` from the reserved keys into the job and step keys (`crates/kiln-pipeline/src/compile.rs`, `JOB_FUTURE`/`STEP_FUTURE`). Compile it like `push:`, including the "can't have `cache:`" error. The job-level form expands into every step. Errors for empty lists, bad names and duplicates.
-- [ ] IR: `Step.secrets` (`proto/kiln/v1/pipeline.proto`, field 12): a name and an optional env name.
-- [ ] Engine: `Options::step_secrets` next to `step_git_config` (`crates/kiln-engine/src/lib.rs`). Values stay out of `user_env`, so they never reach `cache_key` (`crates/kiln-engine/src/job.rs`), and a granted step is never looked up in or stored to the cache.
-- [ ] Executors: the per-step tmpfs files for Docker and the 0700 directory for host (`crates/kiln-executor`). The env mapping goes through `StepSpec::secret_env`.
-- [ ] `kiln run --secret NAME=env:VAR`, `NAME=file:PATH` or `NAME=cmd:"…"` (`crates/kiln/src/run.rs`). A granted secret without a `--secret` is prompted for on a TTY, and otherwise is an error before the run starts. Nothing is read that wasn't named: no default secrets file, and never the user's `gh` token.
-- [ ] Masking v1: a `Masker` in `kiln-engine` (Apache-2.0, so the runner can use it too) for exact values and each line of a value, applied to the engine's log files.
+### Phase S1: Grants and local secrets in `kiln run` (done 2026-11-25)
+- [x] Compiler: `secrets` on jobs and steps (`crates/kiln-pipeline/src/compile/steps.rs`). The job-level form expands into every step; a step's own grant of the same name wins. Errors for empty lists, bad names, duplicates, built-in variable names, two secrets mapped to one variable, a variable also set in `env:`, and `cache:`.
+- [x] IR: `Step.secrets` (`proto/kiln/v1/pipeline.proto`, field 13): `StepSecret { name, env }`, names only.
+- [x] Engine: `Options::secrets`, values by name (`crates/kiln-engine/src/lib.rs`); each step gets what the IR grants it. Values stay out of `user_env` and `cache_key`, and a granted step is never looked up in or stored to the cache. A granted secret with no value fails the job (`setup`) before it starts. `granted_secrets()` lists what a run needs.
+- [x] Executors: `StepSpec::secrets` and `JobSpec::secrets` (`crates/kiln-executor`): the tmpfs for Docker, the 0700 directory for host, the env mapping in the wrapper.
+- [x] `kiln run --secret NAME=env:VAR`, `NAME=file:PATH` or `NAME=cmd:COMMAND` (`crates/kiln/src/run/secrets.rs`). `env:` and `file:` are taken exactly; `cmd:` drops one trailing newline. A granted secret without a `--secret` is prompted for on a TTY, and otherwise is an error before the run starts. A `--secret` nothing is granted gets a warning and isn't read. Nothing is read that wasn't named: no default secrets file, and never the user's `gh` token.
+- [x] Masking v1: `Masker` in `kiln-engine` (`crates/kiln-engine/src/mask.rs`, Apache-2.0, so the runner can use it too) for exact values and each line of a value, overlaps merged. Applied to the job's events and log files: steps, setup and services.
 
 **Done when:** in `kiln run`, a granted step reads `/run/kiln/secrets/X` and, when mapped, `$X`; the step before and the step after can't; the value is masked in the logs; the step isn't cached; and the compile errors have tests.
 
@@ -122,6 +123,7 @@ When the server assigns a job, for each step that is granted secrets:
 ### Phase S4: Releasing secrets to jobs
 - [ ] The release steps in section 5, when the server builds a job assignment (`crates/kiln-server/src/runners.rs`).
 - [ ] Protocol: `JobAssignment` field 19, `repeated StepSecret { step, name, value [debug_redact], env }` (`proto/kiln/v1/runner.proto`, shaped like `PushGrant`). The runner maps it into `Options::step_secrets` (`crates/kiln/src/runner/job_process.rs`) and passes it to the job process in `JobStart`.
+- [ ] A reason code for secrets (`secret`: a failure, where a missing secret is `setup`'s error today), for a missing or denied secret; a migration adds it to the reason codes table.
 - [ ] `secret_releases` rows. `PR_SET_DUMPABLE` in the supervisor. Values in `SecretBox` on the runner.
 
 **Done when,** end to end on a test server with a real runner:
@@ -179,7 +181,6 @@ jobs:
 
 ## 9. Left for the team to settle while building
 
-- The exact long form of a grant (`{ name, env }` above).
 - Whether the leftover-process warning gets an opt-in to stop those processes first.
 - The name of the key-file command.
 - The minimum length (8 bytes proposed) once real tokens have been tried against the masker.
