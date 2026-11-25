@@ -144,9 +144,17 @@ fn release_tag_renders_vars() {
         "{:?}",
         r.vars
     );
+    // The release job runs. Columns are aligned to the longest job name,
+    // which Kiln's own jobs change: compare without the spacing.
     let out = r.to_string();
+    let words: Vec<String> = out
+        .lines()
+        .map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "))
+        .collect();
     assert!(
-        out.contains("✓ dist        needs celcheck, lint, test; image rust:1.99"),
+        words
+            .iter()
+            .any(|l| l.starts_with("✓ dist needs celcheck, lint, test; image rust:1.99")),
         "{out}"
     );
 }

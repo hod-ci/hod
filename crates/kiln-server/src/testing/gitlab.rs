@@ -136,6 +136,18 @@ impl GitLabServer {
             .unwrap_or_else(|e| panic!("{e}"))
     }
 
+    /// Calls the API (`/api/v4<path>`) with `token`; the error says what
+    /// GitLab answered.
+    pub async fn try_api_as(
+        &self,
+        token: &str,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<serde_json::Value>,
+    ) -> Result<serde_json::Value, String> {
+        api(&self.http, &self.url, token, method, path, body).await
+    }
+
     /// Calls the API as the test user.
     pub async fn api(
         &self,

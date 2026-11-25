@@ -15,6 +15,7 @@ sqlx_version := "0.9.1"
 # Also pinned, with checksums, in .kiln/install-nextest.sh (the pipeline).
 nextest_version := "0.9.152"
 insta_version := "1.49.0"
+llvm_cov_version := "0.9.2"
 
 # The dev database started by `just db` (ADR-0008). With KILN_DOCKER_NETWORK=host
 # it uses the host network, for machines where Docker's bridge network fails.
@@ -31,6 +32,8 @@ tools:
     cargo install --quiet --locked --root tools/rust sqlx-cli@{{sqlx_version}} --no-default-features --features postgres,rustls
     cargo install --quiet --locked --root tools/rust --target-dir target/tools cargo-nextest@{{nextest_version}}
     cargo install --quiet --locked --root tools/rust --target-dir target/tools cargo-insta@{{insta_version}}
+    cargo install --quiet --locked --root tools/rust --target-dir target/tools cargo-llvm-cov@{{llvm_cov_version}}
+    rustup component add llvm-tools-preview
 
 # Generate Rust code and the descriptor image from proto/ into crates/kiln-proto
 gen: tools
@@ -204,6 +207,21 @@ mutants base="main" *args:
     export KILN_REQUIRE_DOCKER=1 KILN_REQUIRE_DB=1
     git diff "{{base}}...HEAD" > target/mutants.diff
     sh .kiln/mutants.sh --in-diff target/mutants.diff {{args}}
+
+# Line and region coverage of the test suite (cargo-llvm-cov over nextest),
+# as target/coverage/html/index.html and target/coverage/lcov.info. A
+# report, not a gate. Its instrumented build is in target/llvm-cov-target.
+coverage *args: tools
+    #!/usr/bin/env bash
+    set -euo pipefail
+    set -a; eval "$(dev/start-test-services.sh)"; set +a
+    export KILN_REQUIRE_DOCKER=1 KILN_REQUIRE_DB=1 PATH="$PWD/tools/rust/bin:$PATH"
+    cargo llvm-cov nextest --workspace --no-report --no-fail-fast {{args}}
+    # Generated protobuf code is most of the lines and is tested upstream.
+    ignore='kiln-proto/src/(gen|connect)/'
+    cargo llvm-cov report --ignore-filename-regex "$ignore" --html --output-dir target/coverage
+    cargo llvm-cov report --ignore-filename-regex "$ignore" --lcov --output-path target/coverage/lcov.info
+    cargo llvm-cov report --ignore-filename-regex "$ignore" --summary-only | tail -1
 
 # Run the tests, then review changed snapshots one by one (cargo-insta).
 # Accept a change only when it is intended (docs/design/testing.md, section 2).

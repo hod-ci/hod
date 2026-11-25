@@ -197,6 +197,38 @@ jobs:
           fi
         files: [mutants.out/]
 
+  # Coverage of the test suite (docs/design/testing.md, section 6), on main
+  # and every night: a report as job files, not a gate.
+  coverage:
+    needs: [celcheck]
+    if: >-
+      (event.type == "push" && event.branch == "main")
+      || (event.type == "schedule" && event.name == "nightly")
+    image: rust:1.99
+    docker: true
+    cache:
+      - rust
+      - paths: [target/llvm-cov-target, tools/rust]
+        key_files: ['**/Cargo.lock', .kiln/trim-target.sh]
+    env:
+      KILN_CELCHECK_WASM: target/celcheck.wasm
+      KILN_REQUIRE_DOCKER: "1"
+      KILN_REQUIRE_DB: "1"
+      CARGO_INCREMENTAL: "0"
+    timeout: 2h
+    steps:
+      - run: |
+          eval "$(bash dev/start-test-services.sh)" && export KILN_DIND_IMAGE
+          sh .kiln/install-nextest.sh
+          rustup component add llvm-tools-preview
+          cargo install --quiet --locked cargo-llvm-cov@0.9.2
+          cargo llvm-cov nextest --workspace --no-fail-fast --profile ci --no-report
+          ignore='kiln-proto/src/(gen|connect)/'
+          cargo llvm-cov report --ignore-filename-regex "$ignore" --html --output-dir target/coverage
+          cargo llvm-cov report --ignore-filename-regex "$ignore" --lcov --output-path target/coverage/lcov.info
+          cargo llvm-cov report --ignore-filename-regex "$ignore" --summary-only
+        files: [target/coverage/]
+
   build:
     needs: [protos, migrations, celcheck, lint, test]
     image: rust:1.99

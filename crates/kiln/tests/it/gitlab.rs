@@ -256,6 +256,32 @@ impl E2e {
     }
 }
 
+/// Opens a merge request in `project` (an ID or encoded path) as `token`.
+/// GitLab records a pushed branch in the background, after it sends the
+/// push's webhook, so until it has, the request fails with "source_branch
+/// does not exist": asks again until it doesn't.
+async fn open_merge_request(
+    gitlab: &GitLabServer,
+    token: &str,
+    project: &str,
+    body: serde_json::Value,
+) {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        let path = format!("/projects/{project}/merge_requests");
+        match gitlab
+            .try_api_as(token, Method::POST, &path, Some(body.clone()))
+            .await
+        {
+            Ok(_) => return,
+            Err(e) if e.contains("does not exist") && Instant::now() < deadline => {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            }
+            Err(e) => panic!("{e}"),
+        }
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn gitlab_pushes_run_and_report_statuses() {
     let Some(mut e) = e2e("gitlab-e2e-push").await else {
@@ -368,13 +394,14 @@ async fn gitlab_merge_requests_run_and_report_statuses() {
     e.push("HEAD:refs/heads/change");
     let d = e.next("push-branch-for-mr").await;
     assert_eq!(d.status, DeliveryStatus::Ignored, "{d:?}");
-    e.gitlab
-        .api(
-            Method::POST,
-            &format!("/projects/{id}/merge_requests"),
-            Some(json!({"source_branch": "change", "target_branch": "trunk", "title": "A change"})),
-        )
-        .await;
+    let token = e.gitlab.token.clone();
+    open_merge_request(
+        &e.gitlab,
+        &token,
+        &id,
+        json!({"source_branch": "change", "target_branch": "trunk", "title": "A change"}),
+    )
+    .await;
     let d = e.next("merge-request-opened").await;
     assert_eq!(
         (d.status, d.event.as_str()),
@@ -445,45 +472,22 @@ async fn gitlab_merge_requests_run_and_report_statuses() {
     let fork_url = format!("{}/{other_login}/app.git", e.gitlab.url);
     e.gitlab
         .push(&e.repo, &fork_url, &other, "HEAD:refs/heads/from-fork");
-    // GitLab records a pushed branch in the background, and the fork has
-    // no webhook to say when: ask until it knows it.
-    let deadline = Instant::now() + Duration::from_secs(60);
-    loop {
-        let branches = e
-            .gitlab
-            .api_as(
-                &other,
-                Method::GET,
-                &format!("/projects/{fork_id}/repository/branches?search=from-fork"),
-                None,
-            )
-            .await;
-        if branches.as_array().is_some_and(|b| !b.is_empty()) {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "the fork's branch never showed up"
-        );
-        tokio::time::sleep(Duration::from_millis(300)).await;
-    }
     let target = e
         .gitlab
         .api(Method::GET, &format!("/projects/{id}"), None)
         .await;
-    e.gitlab
-        .api_as(
-            &other,
-            Method::POST,
-            &format!("/projects/{fork_id}/merge_requests"),
-            Some(json!({
-                "source_branch": "from-fork",
-                "target_branch": "trunk",
-                "target_project_id": target["id"],
-                "title": "From a fork",
-            })),
-        )
-        .await;
+    open_merge_request(
+        &e.gitlab,
+        &other,
+        &fork_id.to_string(),
+        json!({
+            "source_branch": "from-fork",
+            "target_branch": "trunk",
+            "target_project_id": target["id"],
+            "title": "From a fork",
+        }),
+    )
+    .await;
     let d = e.next("merge-request-from-fork").await;
     assert_eq!(d.status, DeliveryStatus::Ignored, "{d:?}");
     assert!(d.reason.contains("forks"), "{}", d.reason);
