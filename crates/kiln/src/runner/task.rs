@@ -192,7 +192,13 @@ impl Task {
             return;
         }
         self.complete(outcome, &reason, last_seq).await;
-        eprintln!("kiln runner: {name} ended: {outcome:?}");
+        eprintln!(
+            "kiln runner: {name} ended: {}",
+            match outcome {
+                EnumValue::Known(o) => format!("{o:?}"),
+                EnumValue::Unknown(n) => format!("unknown outcome {n}"),
+            }
+        );
     }
 
     fn last_seq(&self) -> u64 {
@@ -363,7 +369,14 @@ impl Task {
                     self.cancelled = true;
                 }
             }
-            Err(e) if e.code == ErrorCode::FailedPrecondition => {
+            // A dead job token (the job ended, or went to another runner)
+            // is refused as UNAUTHENTICATED: the lease is gone either way.
+            Err(e)
+                if matches!(
+                    e.code,
+                    ErrorCode::FailedPrecondition | ErrorCode::Unauthenticated
+                ) =>
+            {
                 eprintln!(
                     "kiln runner: {}: {}; stopping it",
                     job_name(&self.a),
@@ -420,7 +433,9 @@ impl Task {
                 Err(e)
                     if matches!(
                         e.code,
-                        ErrorCode::FailedPrecondition | ErrorCode::InvalidArgument
+                        ErrorCode::FailedPrecondition
+                            | ErrorCode::InvalidArgument
+                            | ErrorCode::Unauthenticated
                     ) =>
                 {
                     eprintln!("kiln runner: completing {}: {e}", job_name(&self.a));
