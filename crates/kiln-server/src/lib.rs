@@ -180,8 +180,8 @@ pub fn router(app: Arc<App>) -> Router {
 /// deliveries, changed statuses and concurrency groups wake their loops. When the connection drops,
 /// everyone is woken to look again: announcements were lost.
 async fn listen(app: Arc<App>) {
+    use kiln_store::concurrency::GROUPS_CHANNEL;
     use kiln_store::forges::{STATUSES_CHANNEL, WEBHOOKS_CHANNEL};
-    use kiln_store::groups::GROUPS_CHANNEL;
     use kiln_store::runners::JOBS_CHANNEL;
     use kiln_store::schedules::SCHEDULES_CHANNEL;
     let wake_all = || {

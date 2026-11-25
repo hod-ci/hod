@@ -12,8 +12,8 @@ use sqlx::postgres::PgPoolOptions;
 use uuid::Uuid;
 
 pub mod cache;
+pub mod concurrency;
 pub mod forges;
-pub mod groups;
 pub mod logs;
 pub mod runners;
 pub mod runs;

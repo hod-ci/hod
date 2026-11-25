@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use kiln_api::ReasonCode;
 use kiln_pipeline::concurrency::Policy;
-use kiln_store::groups::{Member, MemberKind};
+use kiln_store::concurrency::{Member, MemberKind};
 use kiln_store::{Ending, OrgId, Store};
 use uuid::Uuid;
 
