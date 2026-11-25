@@ -10,6 +10,7 @@ import (
 
 	"cel.dev/cel-go/cel"
 	"cel.dev/cel-go/checker"
+	"cel.dev/cel-go/common/ast"
 	"cel.dev/cel-go/common/types"
 	"cel.dev/cel-go/ext"
 	"google.golang.org/protobuf/proto"
@@ -154,7 +155,11 @@ func check(req request) response {
 	if err != nil {
 		return response{Fatal: err.Error()}
 	}
-	ast, iss := env.Compile(req.Source)
+	parsed, iss := env.Parse(req.Source)
+	if iss.Err() == nil {
+		rewriteJobIndexes(parsed.NativeRep().Expr(), ast.NewExprFactory(), nil)
+		parsed, iss = env.Check(parsed)
+	}
 	if iss.Err() != nil {
 		var resp response
 		lines := strings.SplitAfter(req.Source, "\n")
@@ -163,11 +168,85 @@ func check(req request) response {
 		}
 		return resp
 	}
-	resp := response{Type: cel.FormatCELType(ast.OutputType())}
-	if est, err := env.EstimateCost(ast, kilnSizes{}); err == nil {
+	resp := response{Type: cel.FormatCELType(parsed.OutputType())}
+	if est, err := env.EstimateCost(parsed, kilnSizes{}); err == nil {
 		resp.CostMin, resp.CostMax = est.Min, est.Max
 	}
 	return resp
+}
+
+// rewriteJobIndexes turns `jobs["build-linux"]`, and any `["<literal>"]`
+// further along a path that starts at `jobs`, into a field selection.
+// Kiln declares what a job reads of the jobs it needs as dotted variables
+// (`jobs.build-linux.outputs.version`), which cel-go resolves by name; an
+// index wouldn't resolve, and a job name with "-" can't be written as a
+// selection. The rewritten tree is only type-checked: cel-rust evaluates
+// the source, where `jobs` is a map. `shadow` holds comprehension
+// variables, which hide the global `jobs`.
+func rewriteJobIndexes(e ast.Expr, fac ast.ExprFactory, shadow []string) {
+	switch e.Kind() {
+	case ast.CallKind:
+		c := e.AsCall()
+		if c.IsMemberFunction() {
+			rewriteJobIndexes(c.Target(), fac, shadow)
+		}
+		for _, a := range c.Args() {
+			rewriteJobIndexes(a, fac, shadow)
+		}
+		if c.FunctionName() == "_[_]" && len(c.Args()) == 2 && rootedAtJobs(c.Args()[0], shadow) {
+			if lit := c.Args()[1]; lit.Kind() == ast.LiteralKind {
+				if s, ok := lit.AsLiteral().(types.String); ok {
+					e.SetKindCase(fac.NewSelect(e.ID(), c.Args()[0], string(s)))
+				}
+			}
+		}
+	case ast.SelectKind:
+		rewriteJobIndexes(e.AsSelect().Operand(), fac, shadow)
+	case ast.ListKind:
+		for _, x := range e.AsList().Elements() {
+			rewriteJobIndexes(x, fac, shadow)
+		}
+	case ast.MapKind:
+		for _, en := range e.AsMap().Entries() {
+			m := en.AsMapEntry()
+			rewriteJobIndexes(m.Key(), fac, shadow)
+			rewriteJobIndexes(m.Value(), fac, shadow)
+		}
+	case ast.StructKind:
+		for _, f := range e.AsStruct().Fields() {
+			rewriteJobIndexes(f.AsStructField().Value(), fac, shadow)
+		}
+	case ast.ComprehensionKind:
+		c := e.AsComprehension()
+		rewriteJobIndexes(c.IterRange(), fac, shadow)
+		rewriteJobIndexes(c.AccuInit(), fac, shadow)
+		inner := append(append([]string(nil), shadow...), c.IterVar(), c.AccuVar())
+		if c.HasIterVar2() {
+			inner = append(inner, c.IterVar2())
+		}
+		rewriteJobIndexes(c.LoopCondition(), fac, inner)
+		rewriteJobIndexes(c.LoopStep(), fac, inner)
+		rewriteJobIndexes(c.Result(), fac, inner)
+	}
+}
+
+// rootedAtJobs reports whether e is the global `jobs` or a selection from it.
+func rootedAtJobs(e ast.Expr, shadow []string) bool {
+	switch e.Kind() {
+	case ast.IdentKind:
+		if e.AsIdent() != "jobs" {
+			return false
+		}
+		for _, s := range shadow {
+			if s == "jobs" {
+				return false
+			}
+		}
+		return true
+	case ast.SelectKind:
+		return !e.AsSelect().IsTestOnly() && rootedAtJobs(e.AsSelect().Operand(), shadow)
+	}
+	return false
 }
 
 // offset turns a 1-based line and 0-based column in code points into a byte offset.

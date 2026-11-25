@@ -75,7 +75,42 @@ const ERROR_CASES: &[(&str, &str, &[&str])] = &[
         "file paths in outputs",
         "version: 0\non: [push]\njobs:\n  a:\n    steps:\n      - run: x\n        outputs: [dist/]\n",
         &[
-            "a: step 1: outputs: file paths are listed in `files:`; `outputs:` declares typed values",
+            "7:18: job a: step 1: outputs: file paths are listed in `files:`; `outputs:` declares typed values",
+        ],
+    ),
+    (
+        "unknown output",
+        "version: 0\non: [push]\njobs:\n  plan:\n    steps:\n      - run: x\n        outputs: {version: string, publish: bool, targets: list(string)}\n  rel:\n    needs: [plan]\n    if: jobs.plan.outputs.publsh\n    steps: [{run: x}]\n",
+        &[
+            r#"job rel: if: job plan has no output "publsh" (did you mean "jobs.plan.outputs.publish"?); it has version, publish, targets"#,
+        ],
+    ),
+    (
+        "output of a job that declares none",
+        "version: 0\non: [push]\njobs:\n  a:\n    steps: [{run: x}]\n  b:\n    needs: [a]\n    if: jobs.a.outputs.x\n    steps: [{run: x}]\n",
+        &["job b: if: jobs.a.outputs.x: job a declares no outputs"],
+    ),
+    (
+        "output of a job not needed",
+        "version: 0\non: [push]\njobs:\n  plan:\n    steps:\n      - run: x\n        outputs: {v: string}\n  rel:\n    env: {V: '${{ jobs.plan.outputs.v }}'}\n    steps: [{run: x}]\n",
+        &[r#"jobs.plan is only available to jobs that need "plan"; add it to needs"#],
+    ),
+    (
+        "output used with the wrong type",
+        "version: 0\non: [push]\njobs:\n  plan:\n    steps:\n      - run: x\n        outputs: {version: string, publish: bool, targets: list(string)}\n  rel:\n    needs: [plan]\n    if: jobs.plan.outputs.version\n    env: {N: '${{ jobs.plan.outputs.publish + \"x\" }}'}\n    steps: [{run: x}]\n",
+        &[
+            r#"job rel: if: must be bool, but "jobs.plan.outputs.version" is string"#,
+            "found no matching overload for '_+_' applied to '(bool, string)'",
+        ],
+    ),
+    (
+        "bad output declarations",
+        "version: 0\non: [push]\njobs:\n  a:\n    steps:\n      - run: x\n        outputs: {v: str, 1x: string, in: bool}\n      - run: y\n        outputs: {w: int}\n      - run: z\n        outputs: {w: bool}\n",
+        &[
+            r#"job a: step 1: outputs: v: unknown type "str"; an output is one of string, bool, int, list(string)"#,
+            r#"job a: step 1: outputs: "1x" is not a valid output name"#,
+            r#"job a: step 1: outputs: "in" is a reserved word in expressions"#,
+            r#"job a: step 3: output "w" is already declared by step 2"#,
         ],
     ),
     (
@@ -523,6 +558,29 @@ fn condition_unknown_until_jobs_finish() {
             .unwrap(),
         Tri::True
     );
+}
+
+#[test]
+fn outputs_are_typed_for_the_jobs_that_need_them() {
+    let src = "version: 0\non: [push]\njobs:\n  build-linux:\n    steps:\n      - run: x\n        outputs: {version: string, n: int}\n      - run: y\n        outputs: {targets: 'list( string )'}\n  rel:\n    needs: [build-linux]\n    if: 'jobs[\"build-linux\"].outputs.targets.exists(t, t == \"a\") && jobs[\"build-linux\"][\"outputs\"].n > 1'\n    env:\n      V: '${{ jobs[\"build-linux\"].outputs.version }}'\n    steps: [{run: x}]\n";
+    let p = compile_src(src).unwrap_or_else(|d| panic!("{d}"));
+    let build = &p.ir.jobs[0];
+    let declared: Vec<(&str, &str)> = build
+        .steps
+        .iter()
+        .flat_map(|s| &s.outputs)
+        .map(|o| (o.name.as_str(), o.r#type.as_str()))
+        .collect();
+    assert_eq!(
+        declared,
+        [
+            ("version", "string"),
+            ("n", "int"),
+            ("targets", "list(string)")
+        ]
+    );
+    let rel = &p.ir.jobs[1];
+    assert_eq!(rel.condition.as_option().unwrap().result_type, "bool");
 }
 
 #[test]

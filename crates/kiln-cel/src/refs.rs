@@ -13,6 +13,9 @@ pub struct References {
     pub jobs: Vec<String>,
     /// `matrix.<key>` references, in order of appearance, without duplicates.
     pub matrix: Vec<String>,
+    /// `jobs.<job>.outputs.<name>` references as `(job, name)`, in order of
+    /// appearance, without duplicates. Their jobs are in `jobs` too.
+    pub outputs: Vec<(String, String)>,
     /// The arguments of `changed()` calls, in order: the text of string
     /// literals, `None` for anything else.
     pub patterns: Vec<Option<String>>,
@@ -47,8 +50,62 @@ fn global<'a>(e: &'a IdedExpr, scope: &[String]) -> Option<&'a str> {
     }
 }
 
+/// The job `e` names: `jobs.<job>` or `jobs["<job>"]`.
+fn job_ref<'a>(e: &'a IdedExpr, scope: &[String]) -> Option<&'a str> {
+    match &e.expr {
+        Expr::Select(s) if global(&s.operand, scope) == Some("jobs") => Some(&s.field),
+        Expr::Call(c) => index_of(c, scope, |x, scope| {
+            (global(x, scope) == Some("jobs")).then_some(())
+        })
+        .map(|(_, name)| name),
+        _ => None,
+    }
+}
+
+/// The job whose outputs `e` is: `<job ref>.outputs` or `<job ref>["outputs"]`.
+fn outputs_ref<'a>(e: &'a IdedExpr, scope: &[String]) -> Option<&'a str> {
+    match &e.expr {
+        Expr::Select(s) if s.field == "outputs" => job_ref(&s.operand, scope),
+        Expr::Call(c) => index_of(c, scope, job_ref)
+            .filter(|(_, key)| *key == "outputs")
+            .map(|(job, _)| job),
+        _ => None,
+    }
+}
+
+/// For `x["<literal>"]` where `of` accepts `x`: what it returned, and the literal.
+fn index_of<'a, T>(
+    c: &'a cel::common::ast::CallExpr,
+    scope: &[String],
+    of: impl Fn(&'a IdedExpr, &[String]) -> Option<T>,
+) -> Option<(T, &'a str)> {
+    if c.func_name != "_[_]" || c.args.len() != 2 {
+        return None;
+    }
+    let Expr::Literal(LiteralValue::String(key)) = &c.args[1].expr else {
+        return None;
+    };
+    Some((of(&c.args[0], scope)?, key.inner()))
+}
+
+fn add_output(refs: &mut References, job: &str, name: &str) {
+    add(&mut refs.jobs, job);
+    if !refs.outputs.iter().any(|(j, n)| j == job && n == name) {
+        refs.outputs.push((job.to_string(), name.to_string()));
+    }
+}
+
 fn walk(e: &IdedExpr, scope: &mut Vec<String>, refs: &mut References) {
     match &e.expr {
+        Expr::Select(s) if outputs_ref(&s.operand, scope).is_some() => {
+            let job = outputs_ref(&s.operand, scope).unwrap_or_default();
+            add_output(refs, job, &s.field);
+        }
+        Expr::Call(c) if index_of(c, scope, outputs_ref).is_some() => {
+            if let Some((job, name)) = index_of(c, scope, outputs_ref) {
+                add_output(refs, job, name);
+            }
+        }
         Expr::Select(s) => match global(&s.operand, scope) {
             Some("vars") => add(&mut refs.vars, &s.field),
             Some("matrix") => add(&mut refs.matrix, &s.field),
@@ -145,6 +202,25 @@ mod tests {
         let r = references(r#""vars.x" + "jobs.y""#).unwrap();
         assert_eq!(r, References::default());
         let r = references("[1].exists(vars, vars == 1) && cel.bind(jobs, 2, jobs > 1)").unwrap();
+        assert_eq!(r, References::default());
+    }
+
+    #[test]
+    fn finds_job_outputs() {
+        let r = references(
+            r#"jobs.plan.outputs.publish && jobs["build-linux"].outputs.version != "" && jobs.plan["outputs"]["targets"].size() > 0 && jobs.test.result == "success""#,
+        )
+        .unwrap();
+        assert_eq!(r.jobs, ["plan", "build-linux", "test"]);
+        assert_eq!(
+            r.outputs,
+            [
+                ("plan".to_string(), "publish".to_string()),
+                ("build-linux".into(), "version".into()),
+                ("plan".into(), "targets".into())
+            ]
+        );
+        let r = references("[1].exists(jobs, jobs.plan.outputs.x == 1)").unwrap();
         assert_eq!(r, References::default());
     }
 

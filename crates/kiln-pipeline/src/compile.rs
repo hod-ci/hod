@@ -75,6 +75,35 @@ pub const MAX_MATRIX_JOBS: usize = 256;
 /// Most jobs a pipeline may have once its matrices are expanded.
 pub const MAX_JOBS: usize = 512;
 
+/// The types a step's `outputs:` may declare, as CEL writes them.
+pub const OUTPUT_TYPES: &[&str] = &["string", "bool", "int", "list(string)"];
+
+/// CEL's reserved words: an output can't be named one, since
+/// `jobs.x.outputs.<name>` wouldn't parse.
+const CEL_RESERVED: &[&str] = &[
+    "true",
+    "false",
+    "null",
+    "in",
+    "as",
+    "break",
+    "const",
+    "continue",
+    "else",
+    "for",
+    "function",
+    "if",
+    "import",
+    "let",
+    "loop",
+    "package",
+    "namespace",
+    "return",
+    "var",
+    "void",
+    "while",
+];
+
 /// Result types a `${{ }}` part may have; they are converted to text.
 const TEXT_TYPES: &[&str] = &["string", "int", "uint", "double", "bool", "dyn"];
 
@@ -161,6 +190,7 @@ pub fn compile(path: &str, src: &str, checker: &mut Checker) -> Result<ir::Pipel
         var_names: Vec::new(),
         var_types: Vec::new(),
         job_names: Vec::new(),
+        job_outputs: HashMap::new(),
         evaluator: None,
     };
     let pipeline = c.pipeline();
@@ -181,6 +211,9 @@ struct Compiler<'a> {
     /// Checked vars and their types, in dependency order.
     var_types: Vec<(String, String)>,
     job_names: Vec<String>,
+    /// Each job's declared outputs and their types, read before any job is
+    /// compiled, for the expressions of the jobs that need it.
+    job_outputs: HashMap<String, Vec<(String, String)>>,
     /// Evaluates matrix jobs' `runs-on`, made when first needed.
     evaluator: Option<Evaluator>,
 }
@@ -229,13 +262,15 @@ impl Compiler<'_> {
                 .add(root.pos, "pipeline: missing required key \"on\""),
             Some(e) => p.triggers = MessageField::some(self.triggers(&e.value)),
         }
-        // Job names first, for suggestions in expressions that name jobs.
+        // Job names first, for suggestions in expressions that name jobs,
+        // and their outputs, for the jobs that need them. Problems with
+        // either are reported when the job itself is compiled.
         if let Some(e) = get("jobs") {
-            self.job_names = self
-                .mapping(&e.value, "jobs")
-                .into_iter()
-                .map(|e| e.key)
-                .collect();
+            for job in self.mapping(&e.value, "jobs") {
+                self.job_outputs
+                    .insert(job.key.clone(), declared_outputs(&job.value));
+                self.job_names.push(job.key);
+            }
         }
         if let Some(e) = get("vars") {
             p.vars = self.vars(&e.value);
@@ -665,6 +700,26 @@ impl Compiler<'_> {
         if !have_steps {
             self.diags
                 .add(e.key_pos, format!("{what}: missing required key \"steps\""));
+        }
+        // Other jobs read outputs by name, so a name is declared once.
+        let mut seen: HashMap<&str, usize> = HashMap::new();
+        for (i, step) in j.steps.iter().enumerate() {
+            for o in &step.outputs {
+                if let Some(first) = seen.insert(&o.name, i + 1) {
+                    let pos = step.location.as_option().map_or(e.key_pos, |l| Pos {
+                        line: l.line,
+                        column: l.column,
+                    });
+                    self.diags.add(
+                        pos,
+                        format!(
+                            "{what}: step {}: output {:?} is already declared by step {first}; output names are unique in a job",
+                            i + 1,
+                            o.name
+                        ),
+                    );
+                }
+            }
         }
         let instances = matrix.map(|m| m.instances).unwrap_or_default();
         if instances.is_empty() {
@@ -1334,6 +1389,47 @@ impl Compiler<'_> {
         out
     }
 
+    /// A step's `outputs:`: a mapping from names to types.
+    fn step_outputs(&mut self, n: &Node, what: &str) -> Vec<ir::StepOutput> {
+        let what = format!("{what}: outputs");
+        if matches!(n.kind, Kind::Seq(_)) {
+            self.diags.add(
+                n.pos,
+                format!(
+                    "{what}: file paths are listed in `files:`; `outputs:` declares typed values, such as {{version: string}}"
+                ),
+            );
+            return Vec::new();
+        }
+        let mut out: Vec<ir::StepOutput> = Vec::new();
+        for e in self.mapping(n, &what) {
+            if let Some(problem) = output_name_problem(&e.key) {
+                self.diags.add(e.key_pos, format!("{what}: {problem}"));
+                continue;
+            }
+            let Some(ty) = self.scalar(&e.value, &format!("{what}: {}", e.key)) else {
+                continue;
+            };
+            let Some(ty) = output_type(&ty) else {
+                self.diags.add(
+                    e.value.pos,
+                    format!(
+                        "{what}: {}: unknown type {ty:?}; an output is one of {}",
+                        e.key,
+                        OUTPUT_TYPES.join(", ")
+                    ),
+                );
+                continue;
+            };
+            out.push(ir::StepOutput {
+                name: e.key,
+                r#type: ty.to_string(),
+                ..Default::default()
+            });
+        }
+        out
+    }
+
     fn step(&mut self, n: &Node, job: &str, index: usize, scope: Scope<'_>) -> ir::Step {
         let what = format!("{job}: step {index}");
         let mut s = ir::Step {
@@ -1392,15 +1488,7 @@ impl Compiler<'_> {
                     s.cache = MessageField::some(cache);
                 }
                 "files" => s.files = self.string_list(&f.value, &format!("{what}: files")),
-                "outputs" => {
-                    let msg = if matches!(f.value.kind, Kind::Seq(_)) {
-                        "file paths are listed in `files:`; `outputs:` declares typed values"
-                    } else {
-                        "typed outputs are not built yet"
-                    };
-                    self.diags
-                        .add(f.value.pos, format!("{what}: outputs: {msg}"));
-                }
+                "outputs" => s.outputs = self.step_outputs(&f.value, &what),
                 "timeout" => {
                     s.timeout_ms = self
                         .duration(&f.value, &format!("{what}: timeout"))
@@ -1816,8 +1904,16 @@ impl Compiler<'_> {
                     .map(|(n, t)| Decl::new(format!("vars.{n}"), t.clone())),
             );
         }
-        if let Scope::Job(..) = scope {
-            decls.push(Decl::new("jobs", "map(string, kiln.v1.JobResult)"));
+        // What a job reads of the jobs it needs, typed: `jobs.<need>.result`
+        // and each of their outputs. celcheck rewrites `jobs["<need>"]` into
+        // these names.
+        if let Scope::Job(needs, _) = scope {
+            for need in needs.iter() {
+                decls.push(Decl::new(format!("jobs.{need}.result"), "string"));
+                for (name, ty) in self.job_outputs.get(need).into_iter().flatten() {
+                    decls.push(Decl::new(format!("jobs.{need}.outputs.{name}"), ty.clone()));
+                }
+            }
         }
         let keys = match scope {
             Scope::Job(_, keys) | Scope::Group(keys) => keys,
@@ -2010,8 +2106,95 @@ impl Compiler<'_> {
                 Scope::Job(..) | Scope::RunsOn(_) => {}
             }
         }
+        if let Scope::Job(needs, _) = scope {
+            for (job, name) in &refs.outputs {
+                if !needs.contains(job) {
+                    continue; // reported above
+                }
+                let declared: Vec<&str> = self
+                    .job_outputs
+                    .get(job)
+                    .into_iter()
+                    .flatten()
+                    .map(|(n, _)| n.as_str())
+                    .collect();
+                if declared.contains(&name.as_str()) {
+                    continue;
+                }
+                let msg = if declared.is_empty() {
+                    format!("{what}: jobs.{job}.outputs.{name}: job {job} declares no outputs")
+                } else {
+                    let hint = closest(name, &declared)
+                        .map(|s| format!(" (did you mean \"jobs.{job}.outputs.{s}\"?)"))
+                        .unwrap_or_default();
+                    format!(
+                        "{what}: job {job} has no output \"{name}\"{hint}; it has {}",
+                        declared.join(", ")
+                    )
+                };
+                self.diags.add(site.pos, msg);
+                ok = false;
+            }
+        }
         ok
     }
+}
+
+/// The outputs a job's steps declare, read without reporting anything:
+/// the ones with a valid name and type, for the jobs that need it. The
+/// job's own compilation reports the rest.
+fn declared_outputs(job: &Node) -> Vec<(String, String)> {
+    fn field<'a>(m: &'a [(Node, Node)], key: &str) -> Option<&'a Node> {
+        m.iter()
+            .find(|(k, _)| matches!(&k.kind, Kind::Scalar(s) if s.value == key))
+            .map(|(_, v)| v)
+    }
+    let Kind::Map(fields) = &job.kind else {
+        return Vec::new();
+    };
+    let Some(Kind::Seq(steps)) = field(fields, "steps").map(|n| &n.kind) else {
+        return Vec::new();
+    };
+    let mut out: Vec<(String, String)> = Vec::new();
+    for step in steps {
+        let Kind::Map(step) = &step.kind else {
+            continue;
+        };
+        let Some(Kind::Map(decls)) = field(step, "outputs").map(|n| &n.kind) else {
+            continue;
+        };
+        for (k, v) in decls {
+            if let (Kind::Scalar(name), Kind::Scalar(ty)) = (&k.kind, &v.kind)
+                && output_name_problem(&name.value).is_none()
+                && let Some(ty) = output_type(&ty.value)
+                && !out.iter().any(|(n, _)| *n == name.value)
+            {
+                out.push((name.value.clone(), ty.to_string()));
+            }
+        }
+    }
+    out
+}
+
+/// Why `name` can't name an output, if it can't.
+fn output_name_problem(name: &str) -> Option<String> {
+    if !is_ident(name) {
+        return Some(format!(
+            "{name:?} is not a valid output name (letters, digits and _, not starting with a digit)"
+        ));
+    }
+    if CEL_RESERVED.contains(&name) {
+        return Some(format!(
+            "{name:?} is a reserved word in expressions; pick another name"
+        ));
+    }
+    None
+}
+
+/// The output type `ty` names, spaces ignored: one of [`OUTPUT_TYPES`].
+fn output_type(ty: &str) -> Option<&'static str> {
+    let ty: String = ty.chars().filter(|c| !c.is_whitespace()).collect();
+    OUTPUT_TYPES.iter().copied().find(|t| *t == ty)
 }
 
 /// A duration such as `1h30m` in milliseconds: numbers with units `d`,
