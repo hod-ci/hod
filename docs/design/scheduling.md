@@ -73,7 +73,7 @@ jobs:
 
 | `overlap` | Behaviour |
 |---|---|
-| `skip` (default) | Don't run: it ends `cancelled`, superseded, and says what held the group |
+| `skip` (default) | Don't run: the slot is skipped, with the run that holds the group (`app#12 is still running`). No run is created, so its commit statuses can't hide the running one's |
 | `buffer_one` | Run after the current one; a newer one replaces it while it waits |
 | `buffer_all` | Run each one after the one before |
 | `cancel_other` | Cancel the current one (its `post:` steps run), then run |

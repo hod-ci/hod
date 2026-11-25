@@ -6,7 +6,6 @@
 use std::time::Duration;
 
 use buffa::Message;
-use kiln_api::ReasonCode;
 use kiln_pipeline::ir;
 use kiln_server::schedules::{process_fires, tick};
 use kiln_server::testing::{GitRepo, TestServer};
@@ -206,7 +205,7 @@ async fn only_if_changed_skips_an_unmoved_branch_but_not_run_now() {
 }
 
 #[tokio::test]
-async fn skip_overlap_supersedes_while_a_run_holds_the_group() {
+async fn skip_overlap_skips_the_slot_while_a_run_holds_the_group() {
     let Some(f) = Fixture::new("sched-skip", PIPELINE).await else {
         return;
     };
@@ -217,30 +216,31 @@ async fn skip_overlap_supersedes_while_a_run_holds_the_group() {
         .await
         .unwrap();
     f.at(T + DAY).await;
-    kiln_server::groups::admit_waiting(&f.s.app.store)
-        .await
-        .unwrap();
     let fires = f.fires(id).await;
     assert_eq!(fires.len(), 2);
-    assert!(fires.iter().all(|x| x.status == FireStatus::Done));
-    let first = f.run(1).await;
-    assert!(!first.cancelled);
-    let second =
+    // No second run: its statuses would hide the first's on the commit.
+    assert_eq!(
+        (
+            fires[0].status,
+            fires[0].run.clone(),
+            fires[0].reason.as_str()
+        ),
+        (
+            FireStatus::Skipped,
+            None,
+            "app#1 is still running (overlap: skip)"
+        )
+    );
+    assert_eq!(fires[1].status, FireStatus::Done);
+    assert!(
         f.s.app
             .store
             .get_run_by_number(f.org, "app", 2)
             .await
             .unwrap()
-            .unwrap();
-    assert!(second.0.cancelled);
-    assert!(
-        second
-            .1
-            .iter()
-            .all(|j| j.reason_code == Some(ReasonCode::Superseded)),
-        "{:?}",
-        second.1
+            .is_none()
     );
+    assert!(!f.run(1).await.cancelled);
 }
 
 #[tokio::test]

@@ -268,6 +268,10 @@ fn warn(s: &Schedule) {
 
 /// When a time is, from `now`: `in 3h05m`, `2m00s ago`.
 fn when(t: OffsetDateTime, now: OffsetDateTime) -> String {
+    // The server's clock and this one's differ a little.
+    if (t - now).abs() < time::Duration::SECOND {
+        return "just now".into();
+    }
     if t >= now {
         format!("in {}", duration(t - now))
     } else {

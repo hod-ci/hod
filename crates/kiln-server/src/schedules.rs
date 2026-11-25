@@ -307,6 +307,19 @@ async fn process(app: &App, f: ClaimedFire, now: OffsetDateTime) -> Result<(), k
             .await?;
         return Ok(());
     }
+    // `skip` while the previous run still holds the group: no run at all,
+    // so no commit statuses that would hide the running one's. Admission
+    // still supersedes a run that loses a race with this check.
+    let group = group_name(&f.project, &f.schedule);
+    if f.overlap == Overlap::Skip
+        && let Some((project, number, _)) = store.group_holder(f.org, &group).await?
+    {
+        let why = format!("{project}#{number} is still running (overlap: skip)");
+        store
+            .end_fire(f.org, f.id, FireStatus::Skipped, &why)
+            .await?;
+        return Ok(());
+    }
     let unless_sha = if f.only_if_changed && !f.manual {
         store.last_scheduled_sha(f.org, f.schedule_id).await?
     } else {
@@ -314,7 +327,7 @@ async fn process(app: &App, f: ClaimedFire, now: OffsetDateTime) -> Result<(), k
     };
     let default_group = match f.overlap {
         Overlap::Allow => None,
-        o => Some((group_name(&f.project, &f.schedule), o.as_str().to_string())),
+        o => Some((group, o.as_str().to_string())),
     };
     let event = ir::Event {
         r#type: "schedule".into(),
