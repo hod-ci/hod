@@ -1,10 +1,12 @@
 # Testing
 
-How Kiln is tested, and the rules tests follow. Some of this exists today; the rest is the plan, borrowed mostly from [uv](https://github.com/astral-sh/uv) (`crates/uv-test`, `.config/nextest.toml`, `scripts/publish/test_publish.py`, `test/ecosystem/`), which tests against many package registries while depending on few of them day to day. Kiln has the same problem with forges.
+How Kiln is tested, and the rules tests follow. Borrowed mostly from [uv](https://github.com/astral-sh/uv) (`crates/uv-test`, `.config/nextest.toml`, its CI's `plan` job), which tests against many package registries, as Kiln does against forges. The research, and how cargo, nextest, Woodpecker, python-gitlab and Buildkite do it, is in [docs/research/testing.md](../research/testing.md). Parts marked *(planned)* are being built in the testing overhaul (2026-11-25).
 
 ## 1. Rules
 
-- **Tests never skip silently.** `just test` sets `KILN_REQUIRE_DOCKER` and `KILN_REQUIRE_DB`, so a test that needs Docker or Postgres fails when they are missing instead of passing as skipped.
+- **Tests never skip silently.** `just test` sets `KILN_REQUIRE_DOCKER` and `KILN_REQUIRE_DB`, so a test that needs Docker, Postgres or a forge container fails when it is missing instead of passing as skipped.
+- **No retries.** No nextest profile retries a test (uv doesn't either). A test that fails and passes on a rerun has a bug, in the test or in Kiln, and is fixed rather than retried. Flakes are hunted by a nightly stress run (section 6), not discovered in pull requests.
+- **Time is injected, not waited for** *(planned)*. The server and the store read the time from a `Clock`. Queries take it as a parameter instead of calling `now()`, and the server's loops sleep on it. Tests of leases, retries, backoff and schedules move a test clock forward instead of sleeping. Tests that span processes (a real `kiln runner` against a test server) keep real time, but wait on events (a log line, an SSE message, a status) rather than on deadlines.
 - **Contracts have their own checks.** The REST API (`api/openapi.json`: `just openapi`, a test, and `oasdiff` in `just breaking`), the protos (`buf breaking`) and the sqlx query cache (`just sqlx-check`) are what clients depend on. A snapshot never stands in for these checks.
 - **Snapshots record current behaviour, not a promise** (section 2).
 
@@ -23,24 +25,51 @@ Kiln is early, and its output will change: the pipeline format, diagnostics and 
 
 ## 3. Tiers
 
-| Tier | What | Status |
-|---|---|---|
-| Unit and crate tests | Pure Rust, no services | Today |
-| Local services | Docker (engine and executors), a throwaway Postgres container (`kiln-test-postgres`) | Today |
-| Recorded payloads and fakes | Webhook payloads a real forge sent, in `crates/kiln-forge/tests/fixtures/<forge>/`, converted in kiln-forge's `recorded` test; `just record-forgejo-fixtures` records them again. A fake forge (`wiremock`) for the status client, and `kiln_server::testing::TestForge` (Forgejo's parsing over local `file://` repositories, statuses recorded) for the server's webhook tests | Today (Forgejo) |
-| A real local forge | `kiln_server::testing::ForgejoServer`: Forgejo in a container on the host network, `kiln-test-forgejo` on port 54331, shared by tests and kept between runs (it takes 5 s or more to start). Each test gets its own users, `kiln-<id>` and `other-<id>`, deleted when it ends; `just record-forgejo-fixtures` uses a fresh container instead, so the recorded payloads keep `kiln` and `other`. The kiln crate's `forgejo` test pushes, opens pull requests, tags and forks, and checks runs and commit statuses end to end | Today |
-| Real hosted forges | GitHub, GitLab.com, Bitbucket and Codeberg (Forgejo) test accounts; needs secrets, so it runs on the default branch or nightly, never for fork pull requests | Later |
-| Ecosystem | Real repositories' CI ported to Kiln pipelines: `kiln plan` snapshotted, some run end to end | Later; doubles as a check of the pipeline format |
+Every tier runs in every `just test` and in every run of Kiln's pipeline, apart from the nightly jobs in section 6.
+
+| Tier | What |
+|---|---|
+| Unit and crate tests | Pure Rust, no services |
+| Property tests *(planned)* | `proptest` on pure code with invariants: the pipeline compiler (never panics, plans are deterministic), CEL (eval agrees with the type check), cron (fire times move forward, time zones hold across DST), globs and `changed()`, semver, log masking across chunk boundaries. Case counts are capped in `just test` and raised at night (`PROPTEST_CASES`). Failures are kept in `proptest-regressions/` and committed |
+| Local services | Docker (engine and executors), a throwaway Postgres container (`kiln-test-postgres`) |
+| Recorded payloads and fakes | Webhook payloads a real forge sent, in `crates/kiln-forge/tests/fixtures/<forge>/`, converted in kiln-forge's `recorded` test; `just record-<forge>-fixtures` records them again. GitHub's come from octokit's webhook examples. A fake forge (`wiremock`) for each status client, and `kiln_server::testing::TestForge` (a forge's parsing over local `file://` repositories, statuses recorded) for the server's webhook tests |
+| Real local forges | Forgejo and GitLab in containers on the host network, shared by tests and kept between runs: `kiln_server::testing::ForgejoServer` (`kiln-test-forgejo`, port 54331) and `GitLabServer` *(planned)* (`kiln-test-gitlab`, port 54332). Each test gets its own users and repositories, deleted when it ends. The kiln crate's `forgejo` and `gitlab` tests push, open pull and merge requests, tag and fork, and check runs and commit statuses end to end. `just record-<forge>-fixtures` uses a fresh container, so recorded payloads keep stable names |
+| Ecosystem *(planned)* | Real repositories' CI ported to Kiln pipelines (docs/research/ci-migration): `kiln plan` snapshotted. It doubles as a check of the pipeline format |
+| Real hosted forges | GitHub (checked by hand on github.com, phase 9). Test accounts on hosted forges need secrets, so they would run on the default branch only, never for fork pull requests. Later |
+
+GitLab takes minutes to start, so it must never be on the critical path. `just test` starts the test services (`dev/start-test-services.sh` *(planned)*: Postgres, Forgejo, GitLab) before cargo builds anything, so they boot while the tests compile, and the harness only waits for them. Kiln's own `test` job does the same as its first command.
 
 ## 4. Running tests
 
-`just test` runs the suite with [cargo-nextest](https://nexte.st/) (pinned, installed by `just tools`), then the doc tests, which nextest doesn't run. `.config/nextest.toml` reports tests slower than 60 s and kills any test still running after 10 minutes, so a deadlock in a long poll or a lease can't hang the suite. Tests that must run alone go in the `serial` test group, and the `ci` profile (`--profile ci`) writes JUnit to `target/nextest/ci/junit.xml`. Arguments narrow a run down: `just test -E 'test(runner)'`.
+`just test` runs the suite with [cargo-nextest](https://nexte.st/) (pinned, installed by `just tools`), then the doc tests, which nextest doesn't run. `.config/nextest.toml` reports tests slower than 60 s and kills any test still running after 10 minutes, so a deadlock in a long poll or a lease can't hang the suite. Tests that must run alone go in the `serial` test group. The `ci` profile (`--profile ci`) writes JUnit to `target/nextest/ci/junit.xml`; its per-test times are how the suite's speed is measured. Arguments narrow a run down: `just test -E 'test(runner)'`.
 
 Each crate's integration tests are one test binary, `tests/it/main.rs` with a module per area (as in uv), because every test binary links the crate's whole dependency tree. Add a module there rather than a new file in `tests/`. Debug builds keep only line tables (`[profile.dev]` in `Cargo.toml`), so binaries stay small; set `CARGO_PROFILE_DEV_DEBUG=true` for a session in a debugger.
 
 Snapshot tests use [insta](https://insta.rs) with inline snapshots. When output changes, `just snapshots` runs the tests and opens `cargo insta review` (pinned, installed by `just tools`) to accept or reject each change after reading it.
 
-## 5. Not yet
+**The test Postgres** *(planned)* runs with `fsync`, `synchronous_commit` and `full_page_writes` off, on a tmpfs data directory: a test database never needs to survive a crash. Each test's database is a copy of a template migrated once per set of migrations (`CREATE DATABASE … TEMPLATE`), not migrated again for every test.
 
-- One `TestContext` for integration tests: server, database, forge and CLI, with `with_*` builders and the snapshot filters.
-- An injectable clock, so tests of leases and schedules don't sleep.
+**`TestContext`** *(planned)*, in `kiln_server::testing`, is the one way an integration test sets up what it needs. Its `with_*` builders start a server, a database, a clock, a forge (`with_forgejo`, `with_gitlab`) or a runner, and `cli()` runs the kiln CLI in a sandbox of its own: `HOME`, XDG and config directories, a git ceiling, fixed `COLUMNS` and no colour. It carries the snapshot filters (`[TMP]`, `[ID]`, `[TIME]`, `[SHA]`, ports), and `kiln_snapshot!` applies them. Temporary directories are named after the nextest run and the test, so two runs from one tree don't collide.
+
+## 5. Speed
+
+The budget, measured from `--profile ci` JUnit: the whole suite well under 30 s of wall time on a 12-core machine, the forge containers aside, and no test over 15 s other than the GitLab and Docker-in-Docker ones. What keeps it there:
+- one test binary per crate, line-table debug info (section 4);
+- injected time instead of waits (section 1);
+- template databases and a non-durable test Postgres (section 4);
+- containers kept between runs and started before the build (section 3);
+- long tests in the `e2e` test group with a high nextest `priority`, so they start first and don't end up as the tail.
+
+On pull requests, Kiln's pipeline runs only the tests of the crates a change touches and of the crates that depend on them (a nextest `rdeps()` filterset) *(planned)*. Changes to the workspace's root files (`Cargo.toml`, `Cargo.lock`, `.cargo/`, `.config/`), protos or the pipeline itself run everything, as do pushes to main.
+
+## 6. Nightly *(planned)*
+
+A server-side schedule (ADR-0017) runs Kiln's pipeline every night. Its jobs run only on `event.type == "schedule"`:
+
+| Job | What |
+|---|---|
+| stress | `cargo nextest run --stress-count 20 -E 'group(e2e)'`: any failure is a flake to fix (section 1) |
+| fuzz | `cargo-fuzz` (`fuzz/`, nightly toolchain), 10 minutes per target: each forge's webhook parsing and signature check, pipeline compiling, log masking, the runner protos. The seed corpus comes from the recorded fixtures and docs/examples; each crash becomes an ordinary regression test |
+| mutants | `cargo-mutants` over the workspace, sharded, its report kept as job files. Pull requests get an advisory `--in-diff` run (`allow_failure`) |
+| coverage | `cargo llvm-cov nextest --branch`, lcov and HTML as job files (also on main, and `just coverage` locally). A report, not a gate |
+| cold | the full suite with an empty cache, and property tests with more cases |
