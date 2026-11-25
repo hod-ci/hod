@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE schedules\n               SET paused_at = CASE WHEN $3 THEN coalesce(paused_at, now()) END,\n                   next_fire_at = CASE WHEN $3 THEN next_fire_at ELSE $4 END,\n                   updated_at = now()\n               WHERE org_id = $1 AND id = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Bool",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6c7deea05ed444fa13376c64e9aace40d8706df7b27cb58b3c06b1988c909224"
+}

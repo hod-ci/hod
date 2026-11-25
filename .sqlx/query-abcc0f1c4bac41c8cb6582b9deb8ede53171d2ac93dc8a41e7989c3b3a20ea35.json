@@ -1,0 +1,185 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH n AS (\n                   SELECT org_id, id FROM schedule_fires\n                   WHERE status = 'pending' AND next_attempt_at <= $1\n                   ORDER BY next_attempt_at, id LIMIT 1\n                   FOR UPDATE SKIP LOCKED\n               ), f AS (\n                   UPDATE schedule_fires f\n                   SET attempts = f.attempts + 1,\n                       next_attempt_at = $1 + make_interval(secs => $2)\n                   FROM n WHERE f.org_id = n.org_id AND f.id = n.id\n                   RETURNING f.org_id, f.id, f.scheduled_for, f.manual, f.attempts, f.schedule_id\n               )\n               SELECT f.org_id, f.id, f.scheduled_for, f.manual, f.attempts, f.schedule_id,\n                      s.name AS schedule, s.branch, s.overlap, s.catch_up_secs,\n                      s.only_if_changed, p.name AS project, p.repo_url, p.default_branch\n               FROM f\n               JOIN schedules s ON s.org_id = f.org_id AND s.id = f.schedule_id\n               JOIN projects p ON p.org_id = s.org_id AND p.id = s.project_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "org_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "schedule_fires",
+            "name": "org_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "schedule_fires",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "scheduled_for",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "schedule_fires",
+            "name": "scheduled_for"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "manual",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "schedule_fires",
+            "name": "manual"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "attempts",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "schedule_fires",
+            "name": "attempts"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "schedule_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "schedule_fires",
+            "name": "schedule_id"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "schedule",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "schedules",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "branch",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "schedules",
+            "name": "branch"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "overlap",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "schedules",
+            "name": "overlap"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "catch_up_secs",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "schedules",
+            "name": "catch_up_secs"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "only_if_changed",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "schedules",
+            "name": "only_if_changed"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "project",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "repo_url",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "repo_url"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "default_branch",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "default_branch"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Timestamptz",
+        "Float8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "abcc0f1c4bac41c8cb6582b9deb8ede53171d2ac93dc8a41e7989c3b3a20ea35"
+}

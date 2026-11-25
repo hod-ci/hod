@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT r.sha FROM schedule_fires f\n               JOIN runs r ON r.org_id = f.org_id AND r.id = f.run_id\n               WHERE f.org_id = $1 AND f.schedule_id = $2 AND f.status = 'done'\n               ORDER BY f.scheduled_for DESC, f.id DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "sha",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "sha"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "a4009ac627a9cd5a4d0bab8fd61f635b6594bb8fab6c3148df916f373c9eb906"
+}

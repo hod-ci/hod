@@ -1,0 +1,306 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT s.id, s.project_id, p.name AS project, s.name, s.cron, s.timezone, s.branch,\n                      s.overlap, s.catch_up_secs, s.only_if_changed, s.paused_at, s.next_fire_at,\n                      s.created_by, s.created_at, s.updated_at,\n                      f.id AS \"fire_id?\", f.scheduled_for AS \"fire_scheduled_for?\",\n                      f.manual AS \"fire_manual?\", f.status AS \"fire_status?\",\n                      f.reason AS \"fire_reason?\", f.attempts AS \"fire_attempts?\",\n                      f.finished_at AS \"fire_finished_at?\", fp.name AS \"fire_project?\",\n                      r.number AS \"fire_number?\"\n               FROM schedules s\n               JOIN projects p ON p.org_id = s.org_id AND p.id = s.project_id\n               LEFT JOIN LATERAL (\n                   SELECT * FROM schedule_fires\n                   WHERE org_id = s.org_id AND schedule_id = s.id\n                   ORDER BY scheduled_for DESC, id DESC LIMIT 1\n               ) f ON true\n               LEFT JOIN runs r ON r.org_id = f.org_id AND r.id = f.run_id\n               LEFT JOIN projects fp ON fp.org_id = r.org_id AND fp.id = r.project_id\n               WHERE s.org_id = $1 AND ($2::text IS NULL OR p.name = $2)\n                 AND ($3::text IS NULL OR s.name = $3)\n               ORDER BY p.name, s.name",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "schedules",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "project_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "schedules",
+            "name": "project_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "project",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "schedules",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "cron",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "schedules",
+            "name": "cron"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "timezone",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "schedules",
+            "name": "timezone"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "branch",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "schedules",
+            "name": "branch"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "overlap",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "schedules",
+            "name": "overlap"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "catch_up_secs",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "schedules",
+            "name": "catch_up_secs"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "only_if_changed",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "schedules",
+            "name": "only_if_changed"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "paused_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "schedules",
+            "name": "paused_at"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "next_fire_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "schedules",
+            "name": "next_fire_at"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "created_by",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "schedules",
+            "name": "created_by"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "created_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "schedules",
+            "name": "created_at"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "updated_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "schedules",
+            "name": "updated_at"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "fire_id?",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "schedule_fires",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "fire_scheduled_for?",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "schedule_fires",
+            "name": "scheduled_for"
+          }
+        }
+      },
+      {
+        "ordinal": 17,
+        "name": "fire_manual?",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "schedule_fires",
+            "name": "manual"
+          }
+        }
+      },
+      {
+        "ordinal": 18,
+        "name": "fire_status?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "schedule_fires",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 19,
+        "name": "fire_reason?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "schedule_fires",
+            "name": "reason"
+          }
+        }
+      },
+      {
+        "ordinal": 20,
+        "name": "fire_attempts?",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "schedule_fires",
+            "name": "attempts"
+          }
+        }
+      },
+      {
+        "ordinal": 21,
+        "name": "fire_finished_at?",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "schedule_fires",
+            "name": "finished_at"
+          }
+        }
+      },
+      {
+        "ordinal": 22,
+        "name": "fire_project?",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 23,
+        "name": "fire_number?",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "number"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  "hash": "17b813cdb47dcc29d4dc0d17c8814b22e69c5a2c597cebaef16a7f1e5be3adc1"
+}

@@ -17,6 +17,7 @@ pub mod groups;
 pub mod logs;
 pub mod runners;
 pub mod runs;
+pub mod schedules;
 #[cfg(feature = "testing")]
 pub mod testing;
 

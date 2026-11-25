@@ -549,6 +549,42 @@ status_enum! {
 }
 
 status_enum! {
+    /// Where one slot of a schedule is (docs/design/scheduling.md).
+    FireStatus {
+        /// Due: waiting to start its run, or to be retried after a failed
+        /// fetch.
+        Pending = "pending",
+        /// It started a run.
+        Done = "done",
+        /// No run on purpose: slots missed while no server ran, or the
+        /// branch hadn't changed (`only_if_changed`).
+        Skipped = "skipped",
+        /// It couldn't start a run: the pipeline doesn't compile, or the
+        /// repository couldn't be fetched before the catch-up window closed.
+        Failed = "failed",
+    }
+}
+
+status_enum! {
+    /// What a schedule's run does while the schedule's previous run is still
+    /// going: the concurrency policies (pipeline-format.md, section 12),
+    /// plus `allow`.
+    Overlap {
+        /// Don't start it.
+        Skip = "skip",
+        /// Start it after the current one; a newer one replaces it while it
+        /// waits.
+        BufferOne = "buffer_one",
+        /// Start each one after the one before.
+        BufferAll = "buffer_all",
+        /// Cancel the current one, then start.
+        CancelOther = "cancel_other",
+        /// Run them side by side.
+        Allow = "allow",
+    }
+}
+
+status_enum! {
     /// Commit status states, as forges show them (docs/design/forges.md,
     /// section 6).
     StatusState {
