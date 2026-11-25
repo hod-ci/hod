@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use kiln_api::{JobStatus, ReasonCode};
 use kiln_store::logs::Event;
-use kiln_store::runners::{MAX_UNSTARTED, Output, Released};
+use kiln_store::runners::{JobFile, MAX_UNSTARTED, Released};
 use kiln_store::testing::database;
 use kiln_store::{AssertionId, Ending, NewJob, NewRun, NewRunner, OrgId, RunnerInfo, Store};
 use uuid::Uuid;
@@ -340,9 +340,9 @@ async fn renewing_starts_the_job_and_stale_leases_are_fenced() {
             .await
             .unwrap()
     );
-    tx.put_outputs(
+    tx.put_files(
         job,
-        &[Output {
+        &[JobFile {
             blob_key: "k".into(),
             size: 3,
             sha256: "abc".into(),

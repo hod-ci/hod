@@ -17,7 +17,7 @@ pub const CACHE_GC_LOCK: i64 = 0x6b69_6c6e_6361_6368; // "kilncach"
 /// What an entry is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
-    /// A step's outputs, keyed by its cache key; a hit skips the step.
+    /// A step's files, keyed by its cache key; a hit skips the step.
     Step,
     /// A job's dependency folders; a hit only makes the job faster.
     Dependency,

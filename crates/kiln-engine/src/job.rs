@@ -45,7 +45,7 @@ pub(crate) fn decide(
 }
 
 /// Evaluates everything a job needs and picks its executor. `needs` are
-/// the names of the jobs whose outputs it gets, in order.
+/// the names of the jobs whose files it gets, in order.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn prepare(
     pipeline: &Pipeline,
@@ -114,7 +114,7 @@ pub(crate) fn prepare(
             env,
             gate,
             cache_inputs: step.cache.as_option().map(|c| c.inputs.clone()),
-            outputs: step.outputs.clone(),
+            files: step.files.clone(),
             git_config: ctx
                 .opts
                 .step_git_config
@@ -442,10 +442,10 @@ fn execute(work: &JobWork, ctx: &RunCtx, log: Log<'_>) -> Result<Executed, Strin
             .unwrap_or_else(|| " failed".into());
         return Ok((Some(code), format!("{f}{detail}"), reports));
     }
-    run.store_outputs(reports)
+    run.store_files(reports)
 }
 
-/// Copies the outputs of the jobs `work` needs into its workspace. Returns
+/// Copies the files of the jobs `work` needs into its workspace. Returns
 /// their hash, for step cache keys, or how the job ended if they couldn't
 /// be fetched or conflict.
 fn receive_needs(
@@ -455,18 +455,18 @@ fn receive_needs(
 ) -> Result<Result<Vec<u8>, Executed>, String> {
     let mut received = Vec::new();
     for need in &work.needs {
-        let outputs = match ctx.storage.outputs(need) {
-            Ok(outputs) => outputs,
+        let found = match ctx.storage.files(need) {
+            Ok(found) => found,
             Err(e) => {
-                let reason = format!("fetching the outputs of {need}: {e}");
+                let reason = format!("fetching the files of {need}: {e}");
                 return Ok(Err((Some(ReasonCode::Storage), reason, Vec::new())));
             }
         };
-        if let Some(dir) = outputs.filter(|d| d.is_dir()) {
+        if let Some(dir) = found.filter(|d| d.is_dir()) {
             received.push((need.as_str(), dir));
         }
     }
-    if let Some(conflict) = output_conflict(&received)? {
+    if let Some(conflict) = file_conflict(&received)? {
         return Ok(Err((
             Some(ReasonCode::OutputConflict),
             conflict,
@@ -475,9 +475,9 @@ fn receive_needs(
     }
     let mut upstream = Sha256::new();
     for (need, dir) in &received {
-        files::copy_entry(dir, workspace).map_err(|e| format!("outputs of {need}: {e}"))?;
+        files::copy_entry(dir, workspace).map_err(|e| format!("files of {need}: {e}"))?;
         upstream.update(format!("needs {need}\n"));
-        files::hash_tree(dir, &mut upstream).map_err(|e| format!("outputs of {need}: {e}"))?;
+        files::hash_tree(dir, &mut upstream).map_err(|e| format!("files of {need}: {e}"))?;
     }
     Ok(Ok(upstream.finalize().to_vec()))
 }
@@ -488,7 +488,7 @@ struct JobRun<'a> {
     ctx: &'a RunCtx,
     workspace: PathBuf,
     logs: PathBuf,
-    /// The hash of the needed jobs' outputs, for step cache keys.
+    /// The hash of the needed jobs' files, for step cache keys.
     upstream: Vec<u8>,
     log: Log<'a>,
 }
@@ -610,27 +610,27 @@ impl JobRun<'_> {
         }
     }
 
-    /// Stores the declared outputs of the steps that ran, for the jobs that
+    /// Stores the declared files of the steps that ran, for the jobs that
     /// need this one.
-    fn store_outputs(&self, reports: Vec<StepReport>) -> Result<Executed, String> {
+    fn store_files(&self, reports: Vec<StepReport>) -> Result<Executed, String> {
         let (work, ctx) = (self.work, self.ctx);
         let ran: Vec<(usize, &StepWork)> = work
             .steps
             .iter()
             .enumerate()
-            .filter(|(_, s)| s.gate.is_ok() && !s.outputs.is_empty())
+            .filter(|(_, s)| s.gate.is_ok() && !s.files.is_empty())
             .collect();
         if ran.is_empty() {
             return Ok((None, String::new(), reports));
         }
         let path = kiln_pipeline::path_name(&work.name);
-        let staged = ctx.dir.join("stage").join(format!("{path}-outputs"));
+        let staged = ctx.dir.join("stage").join(format!("{path}-files"));
         let _ = fs::remove_dir_all(&staged);
-        fs::create_dir_all(&staged).map_err(|e| format!("outputs: {e}"))?;
+        fs::create_dir_all(&staged).map_err(|e| format!("files: {e}"))?;
         for (i, step) in ran {
-            if let Err(missing) = stage_outputs(&step.outputs, &self.workspace, &staged)? {
+            if let Err(missing) = stage_files(&step.files, &self.workspace, &staged)? {
                 let msg = format!(
-                    "step {} ({}) declares output {missing:?}, but it doesn't exist",
+                    "step {} ({}) declares the file {missing:?}, but it doesn't exist",
                     i + 1,
                     step.name
                 );
@@ -638,12 +638,12 @@ impl JobRun<'_> {
                 return Ok((Some(ReasonCode::MissingOutput), msg, reports));
             }
         }
-        let stored = ctx.storage.put_outputs(&work.name, &staged);
+        let stored = ctx.storage.put_files(&work.name, &staged);
         let _ = fs::remove_dir_all(&staged);
         match stored {
             Ok(()) => Ok((None, String::new(), reports)),
             Err(e) => {
-                let reason = format!("storing outputs: {e}");
+                let reason = format!("storing files: {e}");
                 Ok((Some(ReasonCode::Storage), reason, reports))
             }
         }
@@ -653,24 +653,24 @@ impl JobRun<'_> {
 /// The first path two needed jobs both put in the workspace with different
 /// contents, described for people, or a file one puts where another has a
 /// directory. The same file from both is fine.
-fn output_conflict(received: &[(&str, PathBuf)]) -> Result<Option<String>, String> {
-    // One job's outputs can't conflict with themselves.
+fn file_conflict(received: &[(&str, PathBuf)]) -> Result<Option<String>, String> {
+    // One job's files can't conflict with themselves.
     if received.len() < 2 {
         return Ok(None);
     }
     let mut seen: HashMap<PathBuf, (&str, Vec<u8>)> = HashMap::new();
     for (need, dir) in received {
-        let paths = files::walk(dir).map_err(|e| format!("outputs of {need}: {e}"))?;
+        let paths = files::walk(dir).map_err(|e| format!("files of {need}: {e}"))?;
         for rel in paths {
-            // Streamed: outputs can be far larger than memory.
+            // Streamed: files can be far larger than memory.
             let mut h = Sha256::new();
             files::hash_file(&dir.join(&rel), &mut h)
-                .map_err(|e| format!("outputs of {need}: {e}"))?;
+                .map_err(|e| format!("files of {need}: {e}"))?;
             let content = h.finalize().to_vec();
             if let Some((other, theirs)) = seen.get(&rel) {
                 if *theirs != content && other != need {
                     return Ok(Some(format!(
-                        "{other} and {need} both output {}, with different contents",
+                        "{other} and {need} both have the file {}, with different contents",
                         rel.display()
                     )));
                 }
@@ -684,7 +684,7 @@ fn output_conflict(received: &[(&str, PathBuf)]) -> Result<Option<String>, Strin
         for ancestor in rel.ancestors().skip(1) {
             if let Some((other, _)) = seen.get(ancestor).filter(|(o, _)| o != need) {
                 return Ok(Some(format!(
-                    "{other} outputs the file {} and {need} the directory",
+                    "{other} has the file {} where {need} has a directory",
                     ancestor.display()
                 )));
             }
@@ -693,21 +693,21 @@ fn output_conflict(received: &[(&str, PathBuf)]) -> Result<Option<String>, Strin
     Ok(None)
 }
 
-/// Copies declared outputs from the workspace into `staged`, at the same
-/// relative paths. `Ok(Err(path))` names a declared output that doesn't
+/// Copies declared files from the workspace into `staged`, at the same
+/// relative paths. `Ok(Err(path))` names a declared file that doesn't
 /// exist.
-fn stage_outputs(
-    outputs: &[String],
+fn stage_files(
+    files: &[String],
     workspace: &Path,
     staged: &Path,
 ) -> Result<Result<(), String>, String> {
-    for o in outputs {
-        let rel = files::relative(o)?;
+    for o in files {
+        let rel = crate::files::relative(o)?;
         let src = workspace.join(&rel);
         if src.symlink_metadata().is_err() {
             return Ok(Err(o.clone()));
         }
-        files::copy_entry(&src, &staged.join(&rel)).map_err(|e| format!("output {o}: {e}"))?;
+        crate::files::copy_entry(&src, &staged.join(&rel)).map_err(|e| format!("file {o}: {e}"))?;
     }
     Ok(Ok(()))
 }
@@ -747,13 +747,13 @@ fn run_step(
     };
     if let Some(k) = &key {
         match ctx.storage.cache_get(k) {
-            Ok(Some(outputs)) => {
-                if outputs.is_dir() && files::copy_entry(&outputs, workspace).is_err() {
-                    return StepOutcome::Error("restoring cached outputs failed".into());
+            Ok(Some(entry)) => {
+                if entry.is_dir() && files::copy_entry(&entry, workspace).is_err() {
+                    return StepOutcome::Error("restoring cached files failed".into());
                 }
                 log(
                     Some(index),
-                    &format!("cache hit {}: skipped, outputs restored", &k[..12]),
+                    &format!("cache hit {}: skipped, files restored", &k[..12]),
                 );
                 return StepOutcome::Cached;
             }
@@ -834,8 +834,8 @@ fn run_step(
 }
 
 /// The step cache key: what runs it (image ID or host), the script, `dir`,
-/// the user's env (not Kiln's per-run variables), declared outputs, the
-/// contents of the declared inputs, and the outputs received from needed jobs.
+/// the user's env (not Kiln's per-run variables), declared files, the
+/// contents of the declared inputs, and the files received from needed jobs.
 fn cache_key(
     identity: &str,
     step: &StepWork,
@@ -846,7 +846,7 @@ fn cache_key(
 ) -> Result<String, String> {
     let mut h = Sha256::new();
     h.update(format!(
-        "kiln step cache v1\n{identity}\n{}\n{}\n",
+        "kiln step cache v2\n{identity}\n{}\n{}\n",
         step.dir, step.script
     ));
     let mut env: Vec<&(String, String)> = env
@@ -861,7 +861,7 @@ fn cache_key(
     for (k, v) in env {
         h.update(format!("env {k}={v}\n"));
     }
-    for o in &step.outputs {
+    for o in &step.files {
         h.update(format!("output {o}\n"));
     }
     Inputs::new(inputs)?
@@ -871,7 +871,7 @@ fn cache_key(
     Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
-/// Stores a successful step's outputs under its key. Best effort: a failure
+/// Stores a successful step's files under its key. Best effort: a failure
 /// only means the next run runs the step again.
 fn store_cache(ctx: &RunCtx, key: &str, step: &StepWork, workspace: &Path) {
     let staged = ctx
@@ -880,7 +880,7 @@ fn store_cache(ctx: &RunCtx, key: &str, step: &StepWork, workspace: &Path) {
         .join(format!("{key}-{:?}", thread::current().id()));
     let _ = fs::remove_dir_all(&staged);
     if fs::create_dir_all(&staged).is_ok()
-        && matches!(stage_outputs(&step.outputs, workspace, &staged), Ok(Ok(())))
+        && matches!(stage_files(&step.files, workspace, &staged), Ok(Ok(())))
     {
         let _ = ctx.storage.cache_put(key, &staged);
     }

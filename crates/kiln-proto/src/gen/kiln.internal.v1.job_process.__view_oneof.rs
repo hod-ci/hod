@@ -74,14 +74,14 @@ pub mod storage_request {
     use super::*;
     #[derive(Clone, Debug)]
     pub enum Request<'a> {
-        GetOutputs(
+        GetFiles(
             ::buffa::alloc::boxed::Box<
-                super::super::super::super::__buffa::view::GetOutputsView<'a>,
+                super::super::super::super::__buffa::view::GetFilesView<'a>,
             >,
         ),
-        PutOutputs(
+        PutFiles(
             ::buffa::alloc::boxed::Box<
-                super::super::super::super::__buffa::view::PutOutputsView<'a>,
+                super::super::super::super::__buffa::view::PutFilesView<'a>,
             >,
         ),
         CacheGet(

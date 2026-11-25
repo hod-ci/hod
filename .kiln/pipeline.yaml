@@ -51,7 +51,7 @@ jobs:
         run: GOOS=wasip1 GOARCH=wasm go build -C celcheck -buildmode=c-shared -trimpath -ldflags="-s -w" -o ../target/celcheck.wasm .
         cache:
           inputs: [celcheck/go.mod, celcheck/go.sum, "celcheck/**/*.go"]
-        outputs: [target/celcheck.wasm]
+        files: [target/celcheck.wasm]
 
   # The rust image has no Go, so Rust jobs use the checker module built above
   # instead of building it in crates/kiln-cel/build.rs.
@@ -135,11 +135,11 @@ jobs:
           mkdir -p dist
           cp target/release/kiln target/release/kiln-server dist/
           sh .kiln/trim-target.sh target/release
-        outputs: [dist/]
+        files: [dist/]
 
   # The release archives of the kiln CLI (static Linux binaries), for tags
   # and manual runs, once lint and the tests pass. `just release` runs this
-  # job with `kiln run --outputs` and publishes what it outputs.
+  # job with `kiln run --files` and publishes its files.
   # .kiln/dist.sh pins zig and cargo-zigbuild; the tools are cached under
   # /opt/kiln-dist.
   dist:
@@ -161,4 +161,4 @@ jobs:
           sh .kiln/dist.sh "$KILN_VERSION"
           sh .kiln/trim-target.sh target/x86_64-unknown-linux-musl/release
           sh .kiln/trim-target.sh target/aarch64-unknown-linux-musl/release
-        outputs: [dist/]
+        files: [dist/]

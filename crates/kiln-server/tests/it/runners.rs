@@ -1351,8 +1351,8 @@ async fn lost_replies_and_expired_leases_requeue_jobs() {
 }
 
 #[tokio::test]
-async fn outputs_must_be_the_jobs_own_uploads() {
-    let Some(f) = Fixture::new("runners-outputs").await else {
+async fn files_must_be_the_jobs_own_uploads() {
+    let Some(f) = Fixture::new("runners-files").await else {
         return;
     };
     let run = f.trigger().await;
@@ -1363,7 +1363,7 @@ async fn outputs_must_be_the_jobs_own_uploads() {
         .job(&a)
         .prepare_upload(ir::PrepareUploadRequest {
             job_id: a.job_id.clone(),
-            kind: ir::BlobKind::BLOB_KIND_OUTPUTS.into(),
+            kind: ir::BlobKind::BLOB_KIND_FILES.into(),
             size: 5,
             ..Default::default()
         })
@@ -1376,7 +1376,7 @@ async fn outputs_must_be_the_jobs_own_uploads() {
     let complete = |key: &str| ir::CompleteJobRequest {
         job_id: a.job_id.clone(),
         outcome: ir::JobOutcome::JOB_OUTCOME_SUCCESS.into(),
-        outputs: MessageField::some(ir::JobOutputs {
+        files: MessageField::some(ir::JobFiles {
             archives: vec![ir::Blob {
                 key: key.into(),
                 size: 5,
@@ -1400,7 +1400,7 @@ async fn outputs_must_be_the_jobs_own_uploads() {
     assert_eq!(job_name(&b), "test");
     assert_eq!(b.needs.len(), 1);
     assert_eq!(b.needs[0].name, "build");
-    let blob = &b.needs[0].outputs.archives[0];
+    let blob = &b.needs[0].files.archives[0];
     assert_eq!(blob.key, up.key);
     let got = f.http.get(&blob.url).send().await.unwrap();
     assert_eq!(got.text().await.unwrap(), "hello");

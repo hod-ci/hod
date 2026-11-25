@@ -767,11 +767,11 @@ impl RunTx {
     }
 
     /// Puts an ended job back to `pending` for run attempt `run_attempt`:
-    /// its result, reason, timestamps and outputs are cleared. Its attempt
+    /// its result, reason, timestamps and files are cleared. Its attempt
     /// count, attempt rows, steps and logs stay.
     pub async fn reset_job(&mut self, job: Uuid, run_attempt: i32) -> Result<()> {
         sqlx::query!(
-            "DELETE FROM job_outputs WHERE org_id = $1 AND job_id = $2",
+            "DELETE FROM job_files WHERE org_id = $1 AND job_id = $2",
             self.org.0,
             job
         )

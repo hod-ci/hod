@@ -2109,7 +2109,7 @@ impl ::buffa::Message for StorageRequest {
         }
         if let ::core::option::Option::Some(ref v) = self.request {
             match v {
-                __buffa::oneof::storage_request::Request::GetOutputs(x) => {
+                __buffa::oneof::storage_request::Request::GetFiles(x) => {
                     let __slot = __cache.reserve();
                     let inner = x.compute_size(__cache);
                     __cache.set(__slot, inner);
@@ -2117,7 +2117,7 @@ impl ::buffa::Message for StorageRequest {
                         += 1u64 + ::buffa::encoding::varint_len(inner as u64) as u64
                             + inner as u64;
                 }
-                __buffa::oneof::storage_request::Request::PutOutputs(x) => {
+                __buffa::oneof::storage_request::Request::PutFiles(x) => {
                     let __slot = __cache.reserve();
                     let inner = x.compute_size(__cache);
                     __cache.set(__slot, inner);
@@ -2174,7 +2174,7 @@ impl ::buffa::Message for StorageRequest {
         }
         if let ::core::option::Option::Some(ref v) = self.request {
             match v {
-                __buffa::oneof::storage_request::Request::GetOutputs(x) => {
+                __buffa::oneof::storage_request::Request::GetFiles(x) => {
                     ::buffa::types::put_len_delimited_header(
                         2u32,
                         u64::from(__cache.consume_next()),
@@ -2182,7 +2182,7 @@ impl ::buffa::Message for StorageRequest {
                     );
                     x.write_to(__cache, buf);
                 }
-                __buffa::oneof::storage_request::Request::PutOutputs(x) => {
+                __buffa::oneof::storage_request::Request::PutFiles(x) => {
                     ::buffa::types::put_len_delimited_header(
                         3u32,
                         u64::from(__cache.consume_next()),
@@ -2250,9 +2250,7 @@ impl ::buffa::Message for StorageRequest {
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
                 if let ::core::option::Option::Some(
-                    __buffa::oneof::storage_request::Request::GetOutputs(
-                        ref mut existing,
-                    ),
+                    __buffa::oneof::storage_request::Request::GetFiles(ref mut existing),
                 ) = self.request
                 {
                     ::buffa::Message::merge_length_delimited(&mut **existing, buf, ctx)?;
@@ -2260,7 +2258,7 @@ impl ::buffa::Message for StorageRequest {
                     let mut val = ::core::default::Default::default();
                     ::buffa::Message::merge_length_delimited(&mut val, buf, ctx)?;
                     self.request = ::core::option::Option::Some(
-                        __buffa::oneof::storage_request::Request::GetOutputs(
+                        __buffa::oneof::storage_request::Request::GetFiles(
                             ::buffa::alloc::boxed::Box::new(val),
                         ),
                     );
@@ -2272,9 +2270,7 @@ impl ::buffa::Message for StorageRequest {
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
                 if let ::core::option::Option::Some(
-                    __buffa::oneof::storage_request::Request::PutOutputs(
-                        ref mut existing,
-                    ),
+                    __buffa::oneof::storage_request::Request::PutFiles(ref mut existing),
                 ) = self.request
                 {
                     ::buffa::Message::merge_length_delimited(&mut **existing, buf, ctx)?;
@@ -2282,7 +2278,7 @@ impl ::buffa::Message for StorageRequest {
                     let mut val = ::core::default::Default::default();
                     ::buffa::Message::merge_length_delimited(&mut val, buf, ctx)?;
                     self.request = ::core::option::Option::Some(
-                        __buffa::oneof::storage_request::Request::PutOutputs(
+                        __buffa::oneof::storage_request::Request::PutFiles(
                             ::buffa::alloc::boxed::Box::new(val),
                         ),
                     );
@@ -2429,12 +2425,12 @@ impl<'de> ::serde::Deserialize<'de> for StorageRequest {
                                 map.next_value_seed(_S)?
                             });
                         }
-                        "getOutputs" | "get_outputs" => {
-                            let v: ::core::option::Option<GetOutputs> = map
+                        "getFiles" | "get_files" => {
+                            let v: ::core::option::Option<GetFiles> = map
                                 .next_value_seed(
                                     ::buffa::json_helpers::NullableDeserializeSeed(
                                         ::buffa::json_helpers::DefaultDeserializeSeed::<
-                                            GetOutputs,
+                                            GetFiles,
                                         >::new(),
                                     ),
                                 )?;
@@ -2447,18 +2443,18 @@ impl<'de> ::serde::Deserialize<'de> for StorageRequest {
                                     );
                                 }
                                 __oneof_request = Some(
-                                    __buffa::oneof::storage_request::Request::GetOutputs(
+                                    __buffa::oneof::storage_request::Request::GetFiles(
                                         ::buffa::alloc::boxed::Box::new(v),
                                     ),
                                 );
                             }
                         }
-                        "putOutputs" | "put_outputs" => {
-                            let v: ::core::option::Option<PutOutputs> = map
+                        "putFiles" | "put_files" => {
+                            let v: ::core::option::Option<PutFiles> = map
                                 .next_value_seed(
                                     ::buffa::json_helpers::NullableDeserializeSeed(
                                         ::buffa::json_helpers::DefaultDeserializeSeed::<
-                                            PutOutputs,
+                                            PutFiles,
                                         >::new(),
                                     ),
                                 )?;
@@ -2471,7 +2467,7 @@ impl<'de> ::serde::Deserialize<'de> for StorageRequest {
                                     );
                                 }
                                 __oneof_request = Some(
-                                    __buffa::oneof::storage_request::Request::PutOutputs(
+                                    __buffa::oneof::storage_request::Request::PutFiles(
                                         ::buffa::alloc::boxed::Box::new(v),
                                     ),
                                 );
@@ -2948,11 +2944,11 @@ pub const __DEPS_PUT_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::t
     from_json: ::buffa::type_registry::any_from_json::<DepsPut>,
     is_wkt: false,
 };
-/// GetOutputs asks for a job's outputs.
+/// GetFiles asks for a job's files.
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
-pub struct GetOutputs {
+pub struct GetFiles {
     /// Job name.
     ///
     /// Field 1: `job`
@@ -2966,26 +2962,26 @@ pub struct GetOutputs {
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
 }
-impl ::core::fmt::Debug for GetOutputs {
+impl ::core::fmt::Debug for GetFiles {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        f.debug_struct("GetOutputs").field("job", &self.job).finish()
+        f.debug_struct("GetFiles").field("job", &self.job).finish()
     }
 }
-impl GetOutputs {
+impl GetFiles {
     /// Protobuf type URL for this message, for use with `Any::pack` and
     /// `Any::unpack_if`.
     ///
     /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
-    pub const TYPE_URL: &'static str = "type.googleapis.com/kiln.internal.v1.GetOutputs";
+    pub const TYPE_URL: &'static str = "type.googleapis.com/kiln.internal.v1.GetFiles";
 }
-::buffa::impl_default_instance!(GetOutputs);
-impl ::buffa::MessageName for GetOutputs {
+::buffa::impl_default_instance!(GetFiles);
+impl ::buffa::MessageName for GetFiles {
     const PACKAGE: &'static str = "kiln.internal.v1";
-    const NAME: &'static str = "GetOutputs";
-    const FULL_NAME: &'static str = "kiln.internal.v1.GetOutputs";
-    const TYPE_URL: &'static str = "type.googleapis.com/kiln.internal.v1.GetOutputs";
+    const NAME: &'static str = "GetFiles";
+    const FULL_NAME: &'static str = "kiln.internal.v1.GetFiles";
+    const TYPE_URL: &'static str = "type.googleapis.com/kiln.internal.v1.GetFiles";
 }
-impl ::buffa::Message for GetOutputs {
+impl ::buffa::Message for GetFiles {
     /// Returns the total encoded size in bytes.
     ///
     /// Accumulates in `u64` (which cannot overflow for in-memory
@@ -3046,8 +3042,8 @@ impl ::buffa::Message for GetOutputs {
         self.__buffa_unknown_fields.clear();
     }
 }
-impl ::buffa::ExtensionSet for GetOutputs {
-    const PROTO_FQN: &'static str = "kiln.internal.v1.GetOutputs";
+impl ::buffa::ExtensionSet for GetFiles {
+    const PROTO_FQN: &'static str = "kiln.internal.v1.GetFiles";
     fn unknown_fields(&self) -> &::buffa::UnknownFields {
         &self.__buffa_unknown_fields
     }
@@ -3055,7 +3051,7 @@ impl ::buffa::ExtensionSet for GetOutputs {
         &mut self.__buffa_unknown_fields
     }
 }
-impl ::buffa::json_helpers::ProtoElemJson for GetOutputs {
+impl ::buffa::json_helpers::ProtoElemJson for GetFiles {
     fn serialize_proto_json<S: ::serde::Serializer>(
         v: &Self,
         s: S,
@@ -3069,17 +3065,17 @@ impl ::buffa::json_helpers::ProtoElemJson for GetOutputs {
     }
 }
 #[doc(hidden)]
-pub const __GET_OUTPUTS_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
-    type_url: "type.googleapis.com/kiln.internal.v1.GetOutputs",
-    to_json: ::buffa::type_registry::any_to_json::<GetOutputs>,
-    from_json: ::buffa::type_registry::any_from_json::<GetOutputs>,
+pub const __GET_FILES_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/kiln.internal.v1.GetFiles",
+    to_json: ::buffa::type_registry::any_to_json::<GetFiles>,
+    from_json: ::buffa::type_registry::any_from_json::<GetFiles>,
     is_wkt: false,
 };
-/// PutOutputs stores a job's outputs.
+/// PutFiles stores a job's files.
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
-pub struct PutOutputs {
+pub struct PutFiles {
     /// Job name.
     ///
     /// Field 1: `job`
@@ -3102,29 +3098,29 @@ pub struct PutOutputs {
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
 }
-impl ::core::fmt::Debug for PutOutputs {
+impl ::core::fmt::Debug for PutFiles {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        f.debug_struct("PutOutputs")
+        f.debug_struct("PutFiles")
             .field("job", &self.job)
             .field("dir", &self.dir)
             .finish()
     }
 }
-impl PutOutputs {
+impl PutFiles {
     /// Protobuf type URL for this message, for use with `Any::pack` and
     /// `Any::unpack_if`.
     ///
     /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
-    pub const TYPE_URL: &'static str = "type.googleapis.com/kiln.internal.v1.PutOutputs";
+    pub const TYPE_URL: &'static str = "type.googleapis.com/kiln.internal.v1.PutFiles";
 }
-::buffa::impl_default_instance!(PutOutputs);
-impl ::buffa::MessageName for PutOutputs {
+::buffa::impl_default_instance!(PutFiles);
+impl ::buffa::MessageName for PutFiles {
     const PACKAGE: &'static str = "kiln.internal.v1";
-    const NAME: &'static str = "PutOutputs";
-    const FULL_NAME: &'static str = "kiln.internal.v1.PutOutputs";
-    const TYPE_URL: &'static str = "type.googleapis.com/kiln.internal.v1.PutOutputs";
+    const NAME: &'static str = "PutFiles";
+    const FULL_NAME: &'static str = "kiln.internal.v1.PutFiles";
+    const TYPE_URL: &'static str = "type.googleapis.com/kiln.internal.v1.PutFiles";
 }
-impl ::buffa::Message for PutOutputs {
+impl ::buffa::Message for PutFiles {
     /// Returns the total encoded size in bytes.
     ///
     /// Accumulates in `u64` (which cannot overflow for in-memory
@@ -3199,8 +3195,8 @@ impl ::buffa::Message for PutOutputs {
         self.__buffa_unknown_fields.clear();
     }
 }
-impl ::buffa::ExtensionSet for PutOutputs {
-    const PROTO_FQN: &'static str = "kiln.internal.v1.PutOutputs";
+impl ::buffa::ExtensionSet for PutFiles {
+    const PROTO_FQN: &'static str = "kiln.internal.v1.PutFiles";
     fn unknown_fields(&self) -> &::buffa::UnknownFields {
         &self.__buffa_unknown_fields
     }
@@ -3208,7 +3204,7 @@ impl ::buffa::ExtensionSet for PutOutputs {
         &mut self.__buffa_unknown_fields
     }
 }
-impl ::buffa::json_helpers::ProtoElemJson for PutOutputs {
+impl ::buffa::json_helpers::ProtoElemJson for PutFiles {
     fn serialize_proto_json<S: ::serde::Serializer>(
         v: &Self,
         s: S,
@@ -3222,10 +3218,10 @@ impl ::buffa::json_helpers::ProtoElemJson for PutOutputs {
     }
 }
 #[doc(hidden)]
-pub const __PUT_OUTPUTS_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
-    type_url: "type.googleapis.com/kiln.internal.v1.PutOutputs",
-    to_json: ::buffa::type_registry::any_to_json::<PutOutputs>,
-    from_json: ::buffa::type_registry::any_from_json::<PutOutputs>,
+pub const __PUT_FILES_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/kiln.internal.v1.PutFiles",
+    to_json: ::buffa::type_registry::any_to_json::<PutFiles>,
+    from_json: ::buffa::type_registry::any_from_json::<PutFiles>,
     is_wkt: false,
 };
 /// CacheGet looks up a step cache key.

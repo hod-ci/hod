@@ -2879,7 +2879,7 @@ impl<'a> ::buffa::MessageView<'a> for StorageRequestView<'a> {
                 let __sub_ctx = ctx.descend()?;
                 let sub = ::buffa::types::borrow_bytes(&mut cur)?;
                 if let Some(
-                    super::super::__buffa::view::oneof::storage_request::Request::GetOutputs(
+                    super::super::__buffa::view::oneof::storage_request::Request::GetFiles(
                         ref mut existing,
                     ),
                 ) = view.request
@@ -2891,9 +2891,9 @@ impl<'a> ::buffa::MessageView<'a> for StorageRequestView<'a> {
                     )?;
                 } else {
                     view.request = Some(
-                        super::super::__buffa::view::oneof::storage_request::Request::GetOutputs(
+                        super::super::__buffa::view::oneof::storage_request::Request::GetFiles(
                             ::buffa::alloc::boxed::Box::new(
-                                <super::super::__buffa::view::GetOutputsView as ::buffa::MessageView>::decode_view_ctx(
+                                <super::super::__buffa::view::GetFilesView as ::buffa::MessageView>::decode_view_ctx(
                                     sub,
                                     __sub_ctx,
                                 )?,
@@ -2910,7 +2910,7 @@ impl<'a> ::buffa::MessageView<'a> for StorageRequestView<'a> {
                 let __sub_ctx = ctx.descend()?;
                 let sub = ::buffa::types::borrow_bytes(&mut cur)?;
                 if let Some(
-                    super::super::__buffa::view::oneof::storage_request::Request::PutOutputs(
+                    super::super::__buffa::view::oneof::storage_request::Request::PutFiles(
                         ref mut existing,
                     ),
                 ) = view.request
@@ -2922,9 +2922,9 @@ impl<'a> ::buffa::MessageView<'a> for StorageRequestView<'a> {
                     )?;
                 } else {
                     view.request = Some(
-                        super::super::__buffa::view::oneof::storage_request::Request::PutOutputs(
+                        super::super::__buffa::view::oneof::storage_request::Request::PutFiles(
                             ::buffa::alloc::boxed::Box::new(
-                                <super::super::__buffa::view::PutOutputsView as ::buffa::MessageView>::decode_view_ctx(
+                                <super::super::__buffa::view::PutFilesView as ::buffa::MessageView>::decode_view_ctx(
                                     sub,
                                     __sub_ctx,
                                 )?,
@@ -3084,19 +3084,19 @@ impl<'a> ::buffa::MessageView<'a> for StorageRequestView<'a> {
                 ::core::option::Option::Some(v) => {
                     ::core::option::Option::Some(
                         match v {
-                            super::super::__buffa::view::oneof::storage_request::Request::GetOutputs(
+                            super::super::__buffa::view::oneof::storage_request::Request::GetFiles(
                                 v,
                             ) => {
-                                super::super::__buffa::oneof::storage_request::Request::GetOutputs(
+                                super::super::__buffa::oneof::storage_request::Request::GetFiles(
                                     ::buffa::alloc::boxed::Box::new(
                                         v.to_owned_from_source(__buffa_src)?,
                                     ),
                                 )
                             }
-                            super::super::__buffa::view::oneof::storage_request::Request::PutOutputs(
+                            super::super::__buffa::view::oneof::storage_request::Request::PutFiles(
                                 v,
                             ) => {
-                                super::super::__buffa::oneof::storage_request::Request::PutOutputs(
+                                super::super::__buffa::oneof::storage_request::Request::PutFiles(
                                     ::buffa::alloc::boxed::Box::new(
                                         v.to_owned_from_source(__buffa_src)?,
                                     ),
@@ -3159,7 +3159,7 @@ impl<'a> ::buffa::ViewEncode<'a> for StorageRequestView<'a> {
         }
         if let ::core::option::Option::Some(ref v) = self.request {
             match v {
-                super::super::__buffa::view::oneof::storage_request::Request::GetOutputs(
+                super::super::__buffa::view::oneof::storage_request::Request::GetFiles(
                     x,
                 ) => {
                     let __slot = __cache.reserve();
@@ -3169,7 +3169,7 @@ impl<'a> ::buffa::ViewEncode<'a> for StorageRequestView<'a> {
                         += 1u64 + ::buffa::encoding::varint_len(inner as u64) as u64
                             + inner as u64;
                 }
-                super::super::__buffa::view::oneof::storage_request::Request::PutOutputs(
+                super::super::__buffa::view::oneof::storage_request::Request::PutFiles(
                     x,
                 ) => {
                     let __slot = __cache.reserve();
@@ -3237,7 +3237,7 @@ impl<'a> ::buffa::ViewEncode<'a> for StorageRequestView<'a> {
         }
         if let ::core::option::Option::Some(ref v) = self.request {
             match v {
-                super::super::__buffa::view::oneof::storage_request::Request::GetOutputs(
+                super::super::__buffa::view::oneof::storage_request::Request::GetFiles(
                     x,
                 ) => {
                     ::buffa::types::put_len_delimited_header(
@@ -3247,7 +3247,7 @@ impl<'a> ::buffa::ViewEncode<'a> for StorageRequestView<'a> {
                     );
                     x.write_to(__cache, buf);
                 }
-                super::super::__buffa::view::oneof::storage_request::Request::PutOutputs(
+                super::super::__buffa::view::oneof::storage_request::Request::PutFiles(
                     x,
                 ) => {
                     ::buffa::types::put_len_delimited_header(
@@ -3325,15 +3325,15 @@ impl<'__a> ::serde::Serialize for StorageRequestView<'__a> {
         }
         if let ::core::option::Option::Some(ref __ov) = self.request {
             match __ov {
-                super::super::__buffa::view::oneof::storage_request::Request::GetOutputs(
+                super::super::__buffa::view::oneof::storage_request::Request::GetFiles(
                     v,
                 ) => {
-                    __map.serialize_entry("getOutputs", v)?;
+                    __map.serialize_entry("getFiles", v)?;
                 }
-                super::super::__buffa::view::oneof::storage_request::Request::PutOutputs(
+                super::super::__buffa::view::oneof::storage_request::Request::PutFiles(
                     v,
                 ) => {
-                    __map.serialize_entry("putOutputs", v)?;
+                    __map.serialize_entry("putFiles", v)?;
                 }
                 super::super::__buffa::view::oneof::storage_request::Request::CacheGet(
                     v,
@@ -4078,17 +4078,17 @@ impl ::serde::Serialize for DepsPutOwnedView {
         ::serde::Serialize::serialize(&self.0, __s)
     }
 }
-/// GetOutputs asks for a job's outputs.
+/// GetFiles asks for a job's files.
 #[derive(Clone, Debug, Default)]
-pub struct GetOutputsView<'a> {
+pub struct GetFilesView<'a> {
     /// Job name.
     ///
     /// Field 1: `job`
     pub job: &'a str,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
-impl<'a> ::buffa::MessageView<'a> for GetOutputsView<'a> {
-    type Owned = super::super::GetOutputs;
+impl<'a> ::buffa::MessageView<'a> for GetFilesView<'a> {
+    type Owned = super::super::GetFiles;
     fn decode_view(buf: &'a [u8]) -> ::core::result::Result<Self, ::buffa::DecodeError> {
         let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
         let __elem = ::core::cell::Cell::new(::buffa::DEFAULT_ELEMENT_MEMORY_LIMIT);
@@ -4134,25 +4134,25 @@ impl<'a> ::buffa::MessageView<'a> for GetOutputsView<'a> {
     }
     fn to_owned_message(
         &self,
-    ) -> ::core::result::Result<super::super::GetOutputs, ::buffa::DecodeError> {
+    ) -> ::core::result::Result<super::super::GetFiles, ::buffa::DecodeError> {
         self.to_owned_from_source(None)
     }
     #[allow(clippy::useless_conversion, clippy::needless_update)]
     fn to_owned_from_source(
         &self,
         __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
-    ) -> ::core::result::Result<super::super::GetOutputs, ::buffa::DecodeError> {
+    ) -> ::core::result::Result<super::super::GetFiles, ::buffa::DecodeError> {
         #[allow(unused_imports)]
         use ::buffa::alloc::string::ToString as _;
         let _ = __buffa_src;
-        ::core::result::Result::Ok(super::super::GetOutputs {
+        ::core::result::Result::Ok(super::super::GetFiles {
             job: self.job.to_string(),
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
     }
 }
-impl<'a> ::buffa::ViewEncode<'a> for GetOutputsView<'a> {
+impl<'a> ::buffa::ViewEncode<'a> for GetFilesView<'a> {
     #[allow(clippy::needless_borrow, clippy::let_and_return)]
     fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
         #[allow(unused_imports)]
@@ -4189,7 +4189,7 @@ impl<'a> ::buffa::ViewEncode<'a> for GetOutputsView<'a> {
 /// fields depends on default-omission rules; serializers that require
 /// known map lengths (e.g. `bincode`) will return a runtime error.
 /// Use the owned message type for those formats.
-impl<'__a> ::serde::Serialize for GetOutputsView<'__a> {
+impl<'__a> ::serde::Serialize for GetFilesView<'__a> {
     fn serialize<__S: ::serde::Serializer>(
         &self,
         __s: __S,
@@ -4202,22 +4202,22 @@ impl<'__a> ::serde::Serialize for GetOutputsView<'__a> {
         __map.end()
     }
 }
-impl<'a> ::buffa::MessageName for GetOutputsView<'a> {
+impl<'a> ::buffa::MessageName for GetFilesView<'a> {
     const PACKAGE: &'static str = "kiln.internal.v1";
-    const NAME: &'static str = "GetOutputs";
-    const FULL_NAME: &'static str = "kiln.internal.v1.GetOutputs";
-    const TYPE_URL: &'static str = "type.googleapis.com/kiln.internal.v1.GetOutputs";
+    const NAME: &'static str = "GetFiles";
+    const FULL_NAME: &'static str = "kiln.internal.v1.GetFiles";
+    const TYPE_URL: &'static str = "type.googleapis.com/kiln.internal.v1.GetFiles";
 }
-::buffa::impl_default_view_instance!(GetOutputsView);
-::buffa::impl_view_reborrow!(GetOutputsView);
-/** Self-contained, `'static` owned view of a `GetOutputs` message.
+::buffa::impl_default_view_instance!(GetFilesView);
+::buffa::impl_view_reborrow!(GetFilesView);
+/** Self-contained, `'static` owned view of a `GetFiles` message.
 
- Wraps [`::buffa::OwnedView`]`<`[`GetOutputsView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+ Wraps [`::buffa::OwnedView`]`<`[`GetFilesView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
 
- Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`GetOutputsView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`GetFilesView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
 #[derive(Clone, Debug)]
-pub struct GetOutputsOwnedView(::buffa::OwnedView<GetOutputsView<'static>>);
-impl GetOutputsOwnedView {
+pub struct GetFilesOwnedView(::buffa::OwnedView<GetFilesView<'static>>);
+impl GetFilesOwnedView {
     /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
     ///
     /// The view borrows directly from the buffer's data; the buffer is
@@ -4230,9 +4230,7 @@ impl GetOutputsOwnedView {
     pub fn decode(
         bytes: ::buffa::bytes::Bytes,
     ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
-        ::core::result::Result::Ok(
-            GetOutputsOwnedView(::buffa::OwnedView::decode(bytes)?),
-        )
+        ::core::result::Result::Ok(GetFilesOwnedView(::buffa::OwnedView::decode(bytes)?))
     }
     /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
     /// max message size).
@@ -4246,7 +4244,7 @@ impl GetOutputsOwnedView {
         opts: &::buffa::DecodeOptions,
     ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
         ::core::result::Result::Ok(
-            GetOutputsOwnedView(::buffa::OwnedView::decode_with_options(bytes, opts)?),
+            GetFilesOwnedView(::buffa::OwnedView::decode_with_options(bytes, opts)?),
         )
     }
     /// Build from an owned message via an encode → decode round-trip.
@@ -4258,15 +4256,15 @@ impl GetOutputsOwnedView {
     /// another [`::buffa::DecodeError`] if the re-encoded bytes are
     /// somehow invalid (should not happen for well-formed messages).
     pub fn from_owned(
-        msg: &super::super::GetOutputs,
+        msg: &super::super::GetFiles,
     ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
         ::core::result::Result::Ok(
-            GetOutputsOwnedView(::buffa::OwnedView::from_owned(msg)?),
+            GetFilesOwnedView(::buffa::OwnedView::from_owned(msg)?),
         )
     }
-    /// Borrow the full [`GetOutputsView`] with its lifetime tied to `&self`.
+    /// Borrow the full [`GetFilesView`] with its lifetime tied to `&self`.
     #[must_use]
-    pub fn view(&self) -> &GetOutputsView<'_> {
+    pub fn view(&self) -> &GetFilesView<'_> {
         self.0.reborrow()
     }
     /// Convert to the owned message type.
@@ -4277,7 +4275,7 @@ impl GetOutputsOwnedView {
     /// whose contract also governs handles converted from a raw
     /// [`::buffa::OwnedView`].
     #[must_use]
-    pub fn to_owned_message(&self) -> super::super::GetOutputs {
+    pub fn to_owned_message(&self) -> super::super::GetFiles {
         self.0.to_owned_message()
     }
     /// The underlying bytes buffer.
@@ -4298,29 +4296,29 @@ impl GetOutputsOwnedView {
         self.0.reborrow().job
     }
 }
-impl ::core::convert::From<::buffa::OwnedView<GetOutputsView<'static>>>
-for GetOutputsOwnedView {
-    fn from(inner: ::buffa::OwnedView<GetOutputsView<'static>>) -> Self {
-        GetOutputsOwnedView(inner)
+impl ::core::convert::From<::buffa::OwnedView<GetFilesView<'static>>>
+for GetFilesOwnedView {
+    fn from(inner: ::buffa::OwnedView<GetFilesView<'static>>) -> Self {
+        GetFilesOwnedView(inner)
     }
 }
-impl ::core::convert::From<GetOutputsOwnedView>
-for ::buffa::OwnedView<GetOutputsView<'static>> {
-    fn from(wrapper: GetOutputsOwnedView) -> Self {
+impl ::core::convert::From<GetFilesOwnedView>
+for ::buffa::OwnedView<GetFilesView<'static>> {
+    fn from(wrapper: GetFilesOwnedView) -> Self {
         wrapper.0
     }
 }
-impl ::core::convert::AsRef<::buffa::OwnedView<GetOutputsView<'static>>>
-for GetOutputsOwnedView {
-    fn as_ref(&self) -> &::buffa::OwnedView<GetOutputsView<'static>> {
+impl ::core::convert::AsRef<::buffa::OwnedView<GetFilesView<'static>>>
+for GetFilesOwnedView {
+    fn as_ref(&self) -> &::buffa::OwnedView<GetFilesView<'static>> {
         &self.0
     }
 }
-impl ::buffa::HasMessageView for super::super::GetOutputs {
-    type View<'a> = GetOutputsView<'a>;
-    type ViewHandle = GetOutputsOwnedView;
+impl ::buffa::HasMessageView for super::super::GetFiles {
+    type View<'a> = GetFilesView<'a>;
+    type ViewHandle = GetFilesOwnedView;
 }
-impl ::serde::Serialize for GetOutputsOwnedView {
+impl ::serde::Serialize for GetFilesOwnedView {
     fn serialize<__S: ::serde::Serializer>(
         &self,
         __s: __S,
@@ -4328,9 +4326,9 @@ impl ::serde::Serialize for GetOutputsOwnedView {
         ::serde::Serialize::serialize(&self.0, __s)
     }
 }
-/// PutOutputs stores a job's outputs.
+/// PutFiles stores a job's files.
 #[derive(Clone, Debug, Default)]
-pub struct PutOutputsView<'a> {
+pub struct PutFilesView<'a> {
     /// Job name.
     ///
     /// Field 1: `job`
@@ -4341,8 +4339,8 @@ pub struct PutOutputsView<'a> {
     pub dir: &'a str,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
-impl<'a> ::buffa::MessageView<'a> for PutOutputsView<'a> {
-    type Owned = super::super::PutOutputs;
+impl<'a> ::buffa::MessageView<'a> for PutFilesView<'a> {
+    type Owned = super::super::PutFiles;
     fn decode_view(buf: &'a [u8]) -> ::core::result::Result<Self, ::buffa::DecodeError> {
         let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
         let __elem = ::core::cell::Cell::new(::buffa::DEFAULT_ELEMENT_MEMORY_LIMIT);
@@ -4395,18 +4393,18 @@ impl<'a> ::buffa::MessageView<'a> for PutOutputsView<'a> {
     }
     fn to_owned_message(
         &self,
-    ) -> ::core::result::Result<super::super::PutOutputs, ::buffa::DecodeError> {
+    ) -> ::core::result::Result<super::super::PutFiles, ::buffa::DecodeError> {
         self.to_owned_from_source(None)
     }
     #[allow(clippy::useless_conversion, clippy::needless_update)]
     fn to_owned_from_source(
         &self,
         __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
-    ) -> ::core::result::Result<super::super::PutOutputs, ::buffa::DecodeError> {
+    ) -> ::core::result::Result<super::super::PutFiles, ::buffa::DecodeError> {
         #[allow(unused_imports)]
         use ::buffa::alloc::string::ToString as _;
         let _ = __buffa_src;
-        ::core::result::Result::Ok(super::super::PutOutputs {
+        ::core::result::Result::Ok(super::super::PutFiles {
             job: self.job.to_string(),
             dir: self.dir.to_string(),
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
@@ -4414,7 +4412,7 @@ impl<'a> ::buffa::MessageView<'a> for PutOutputsView<'a> {
         })
     }
 }
-impl<'a> ::buffa::ViewEncode<'a> for PutOutputsView<'a> {
+impl<'a> ::buffa::ViewEncode<'a> for PutFilesView<'a> {
     #[allow(clippy::needless_borrow, clippy::let_and_return)]
     fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
         #[allow(unused_imports)]
@@ -4457,7 +4455,7 @@ impl<'a> ::buffa::ViewEncode<'a> for PutOutputsView<'a> {
 /// fields depends on default-omission rules; serializers that require
 /// known map lengths (e.g. `bincode`) will return a runtime error.
 /// Use the owned message type for those formats.
-impl<'__a> ::serde::Serialize for PutOutputsView<'__a> {
+impl<'__a> ::serde::Serialize for PutFilesView<'__a> {
     fn serialize<__S: ::serde::Serializer>(
         &self,
         __s: __S,
@@ -4473,22 +4471,22 @@ impl<'__a> ::serde::Serialize for PutOutputsView<'__a> {
         __map.end()
     }
 }
-impl<'a> ::buffa::MessageName for PutOutputsView<'a> {
+impl<'a> ::buffa::MessageName for PutFilesView<'a> {
     const PACKAGE: &'static str = "kiln.internal.v1";
-    const NAME: &'static str = "PutOutputs";
-    const FULL_NAME: &'static str = "kiln.internal.v1.PutOutputs";
-    const TYPE_URL: &'static str = "type.googleapis.com/kiln.internal.v1.PutOutputs";
+    const NAME: &'static str = "PutFiles";
+    const FULL_NAME: &'static str = "kiln.internal.v1.PutFiles";
+    const TYPE_URL: &'static str = "type.googleapis.com/kiln.internal.v1.PutFiles";
 }
-::buffa::impl_default_view_instance!(PutOutputsView);
-::buffa::impl_view_reborrow!(PutOutputsView);
-/** Self-contained, `'static` owned view of a `PutOutputs` message.
+::buffa::impl_default_view_instance!(PutFilesView);
+::buffa::impl_view_reborrow!(PutFilesView);
+/** Self-contained, `'static` owned view of a `PutFiles` message.
 
- Wraps [`::buffa::OwnedView`]`<`[`PutOutputsView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+ Wraps [`::buffa::OwnedView`]`<`[`PutFilesView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
 
- Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`PutOutputsView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`PutFilesView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
 #[derive(Clone, Debug)]
-pub struct PutOutputsOwnedView(::buffa::OwnedView<PutOutputsView<'static>>);
-impl PutOutputsOwnedView {
+pub struct PutFilesOwnedView(::buffa::OwnedView<PutFilesView<'static>>);
+impl PutFilesOwnedView {
     /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
     ///
     /// The view borrows directly from the buffer's data; the buffer is
@@ -4501,9 +4499,7 @@ impl PutOutputsOwnedView {
     pub fn decode(
         bytes: ::buffa::bytes::Bytes,
     ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
-        ::core::result::Result::Ok(
-            PutOutputsOwnedView(::buffa::OwnedView::decode(bytes)?),
-        )
+        ::core::result::Result::Ok(PutFilesOwnedView(::buffa::OwnedView::decode(bytes)?))
     }
     /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
     /// max message size).
@@ -4517,7 +4513,7 @@ impl PutOutputsOwnedView {
         opts: &::buffa::DecodeOptions,
     ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
         ::core::result::Result::Ok(
-            PutOutputsOwnedView(::buffa::OwnedView::decode_with_options(bytes, opts)?),
+            PutFilesOwnedView(::buffa::OwnedView::decode_with_options(bytes, opts)?),
         )
     }
     /// Build from an owned message via an encode → decode round-trip.
@@ -4529,15 +4525,15 @@ impl PutOutputsOwnedView {
     /// another [`::buffa::DecodeError`] if the re-encoded bytes are
     /// somehow invalid (should not happen for well-formed messages).
     pub fn from_owned(
-        msg: &super::super::PutOutputs,
+        msg: &super::super::PutFiles,
     ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
         ::core::result::Result::Ok(
-            PutOutputsOwnedView(::buffa::OwnedView::from_owned(msg)?),
+            PutFilesOwnedView(::buffa::OwnedView::from_owned(msg)?),
         )
     }
-    /// Borrow the full [`PutOutputsView`] with its lifetime tied to `&self`.
+    /// Borrow the full [`PutFilesView`] with its lifetime tied to `&self`.
     #[must_use]
-    pub fn view(&self) -> &PutOutputsView<'_> {
+    pub fn view(&self) -> &PutFilesView<'_> {
         self.0.reborrow()
     }
     /// Convert to the owned message type.
@@ -4548,7 +4544,7 @@ impl PutOutputsOwnedView {
     /// whose contract also governs handles converted from a raw
     /// [`::buffa::OwnedView`].
     #[must_use]
-    pub fn to_owned_message(&self) -> super::super::PutOutputs {
+    pub fn to_owned_message(&self) -> super::super::PutFiles {
         self.0.to_owned_message()
     }
     /// The underlying bytes buffer.
@@ -4576,29 +4572,29 @@ impl PutOutputsOwnedView {
         self.0.reborrow().dir
     }
 }
-impl ::core::convert::From<::buffa::OwnedView<PutOutputsView<'static>>>
-for PutOutputsOwnedView {
-    fn from(inner: ::buffa::OwnedView<PutOutputsView<'static>>) -> Self {
-        PutOutputsOwnedView(inner)
+impl ::core::convert::From<::buffa::OwnedView<PutFilesView<'static>>>
+for PutFilesOwnedView {
+    fn from(inner: ::buffa::OwnedView<PutFilesView<'static>>) -> Self {
+        PutFilesOwnedView(inner)
     }
 }
-impl ::core::convert::From<PutOutputsOwnedView>
-for ::buffa::OwnedView<PutOutputsView<'static>> {
-    fn from(wrapper: PutOutputsOwnedView) -> Self {
+impl ::core::convert::From<PutFilesOwnedView>
+for ::buffa::OwnedView<PutFilesView<'static>> {
+    fn from(wrapper: PutFilesOwnedView) -> Self {
         wrapper.0
     }
 }
-impl ::core::convert::AsRef<::buffa::OwnedView<PutOutputsView<'static>>>
-for PutOutputsOwnedView {
-    fn as_ref(&self) -> &::buffa::OwnedView<PutOutputsView<'static>> {
+impl ::core::convert::AsRef<::buffa::OwnedView<PutFilesView<'static>>>
+for PutFilesOwnedView {
+    fn as_ref(&self) -> &::buffa::OwnedView<PutFilesView<'static>> {
         &self.0
     }
 }
-impl ::buffa::HasMessageView for super::super::PutOutputs {
-    type View<'a> = PutOutputsView<'a>;
-    type ViewHandle = PutOutputsOwnedView;
+impl ::buffa::HasMessageView for super::super::PutFiles {
+    type View<'a> = PutFilesView<'a>;
+    type ViewHandle = PutFilesOwnedView;
 }
-impl ::serde::Serialize for PutOutputsOwnedView {
+impl ::serde::Serialize for PutFilesOwnedView {
     fn serialize<__S: ::serde::Serializer>(
         &self,
         __s: __S,

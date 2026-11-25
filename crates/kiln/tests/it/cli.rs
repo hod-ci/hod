@@ -260,13 +260,13 @@ fn run_copies_outputs_out() {
     if !kiln_executor::Docker::available_for_tests() {
         return;
     }
-    let pipeline = "version: 0\non: [push]\njobs:\n  build:\n    image: alpine:3.22\n    steps:\n      - run: mkdir -p dist && cp input.txt dist/app\n        outputs: [dist/]\n  check:\n    image: alpine:3.22\n    steps: [{run: 'true'}]\n";
+    let pipeline = "version: 0\non: [push]\njobs:\n  build:\n    image: alpine:3.22\n    steps:\n      - run: mkdir -p dist && cp input.txt dist/app\n        files: [dist/]\n  check:\n    image: alpine:3.22\n    steps: [{run: 'true'}]\n";
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("run-outputs-out");
     let _ = std::fs::remove_dir_all(&dir);
-    let out = run_pipeline("outputs", pipeline, &["--outputs", "../run-outputs-out"]);
+    let out = run_pipeline("outputs", pipeline, &["--files", "../run-outputs-out"]);
     let s = text(&out.stdout);
     assert!(out.status.success(), "{s}\n{}", text(&out.stderr));
-    assert!(s.contains("outputs: ../run-outputs-out"), "{s}");
+    assert!(s.contains("files: ../run-outputs-out"), "{s}");
     assert_eq!(
         std::fs::read_to_string(dir.join("build/dist/app")).unwrap(),
         "data\n"
@@ -277,13 +277,13 @@ fn run_copies_outputs_out() {
     );
 }
 
-/// `--outputs` inside the project could replace the user's own directories
+/// `--files` inside the project could replace the user's own directories
 /// (a job named `docs`), unless git ignores it.
 #[test]
 fn run_refuses_outputs_inside_the_project() {
     let pipeline = "version: 0\non: [push]\njobs:\n  docs:\n    image: alpine:3.22\n    steps: [{run: 'true'}]\n";
     for dir in [".", "out", "sub/../out"] {
-        let out = run_pipeline("outputs-inside", pipeline, &["--outputs", dir]);
+        let out = run_pipeline("outputs-inside", pipeline, &["--files", dir]);
         assert_eq!(out.status.code(), Some(1), "{dir}");
         let err = text(&out.stderr);
         assert!(err.contains("is inside the project"), "{dir}: {err}");
@@ -303,7 +303,7 @@ fn run_refuses_outputs_inside_the_project() {
     assert!(git.success());
     let run = |dir: &str| {
         crate::kiln_cmd()
-            .args(["run", "--job", "nope", "--outputs", dir])
+            .args(["run", "--job", "nope", "--files", dir])
             .env("KILN_CACHE_DIR", root.join("cache"))
             .current_dir(&root)
             .output()

@@ -243,9 +243,9 @@ pub struct Attempt {
     pub reason: String,
 }
 
-/// An output archive of a finished job.
+/// A file archive of a finished job (`files:`).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Output {
+pub struct JobFile {
     /// Object key in blob storage.
     pub blob_key: String,
     /// Size in bytes.
@@ -261,8 +261,8 @@ pub struct Need {
     pub name: String,
     /// Its result, once ended.
     pub result: Option<JobResult>,
-    /// Its output archives.
-    pub outputs: Vec<Output>,
+    /// Its file archives.
+    pub files: Vec<JobFile>,
 }
 
 /// Everything about a job that its assignment needs.
@@ -1174,7 +1174,7 @@ impl Store {
     }
 
     /// What a job's assignment carries: its run's snapshot, where to get the
-    /// source, and the jobs it needs with their outputs.
+    /// source, and the jobs it needs with their files.
     pub async fn assignment_data(&self, org: OrgId, job: Uuid) -> Result<Option<AssignmentData>> {
         let row = sqlx::query!(
             r#"SELECT j.run_id, j.name, j.needs, r.event, r.pipeline_ir, r.sha, p.repo_url
@@ -1194,7 +1194,7 @@ impl Store {
             r#"SELECT j.name, j.result, o.blob_key AS "blob_key?", o.size AS "size?",
                       o.sha256 AS "sha256?"
                FROM jobs j
-               LEFT JOIN job_outputs o ON o.org_id = j.org_id AND o.job_id = j.id
+               LEFT JOIN job_files o ON o.org_id = j.org_id AND o.job_id = j.id
                WHERE j.org_id = $1 AND j.run_id = $2 AND j.name = ANY($3)
                ORDER BY j.name, o.blob_key"#,
             org.0,
@@ -1209,13 +1209,13 @@ impl Store {
                 needs.push(Need {
                     name: n.name.clone(),
                     result: parse_opt(n.result.as_deref())?,
-                    outputs: Vec::new(),
+                    files: Vec::new(),
                 });
             }
             if let (Some(blob_key), Some(size), Some(sha256)) = (n.blob_key, n.size, n.sha256)
                 && let Some(last) = needs.last_mut()
             {
-                last.outputs.push(Output {
+                last.files.push(JobFile {
                     blob_key,
                     size,
                     sha256,
@@ -1740,11 +1740,11 @@ impl RunTx {
         Ok(done.rows_affected() == 1)
     }
 
-    /// Records a finished job's output archives.
-    pub async fn put_outputs(&mut self, job: Uuid, outputs: &[Output]) -> Result<()> {
-        for o in outputs {
+    /// Records a finished job's file archives.
+    pub async fn put_files(&mut self, job: Uuid, files: &[JobFile]) -> Result<()> {
+        for o in files {
             sqlx::query!(
-                r#"INSERT INTO job_outputs (org_id, job_id, blob_key, size, sha256)
+                r#"INSERT INTO job_files (org_id, job_id, blob_key, size, sha256)
                    VALUES ($1, $2, $3, $4, $5)
                    ON CONFLICT (org_id, job_id, blob_key) DO NOTHING"#,
                 self.org.0,

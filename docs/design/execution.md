@@ -24,7 +24,7 @@ A job that runs and doesn't succeed ends with one of these reason codes:
 | `output_conflict` | two jobs it needs output the same path with different contents (section 5) |
 | `timeout` | the job, or one of its steps, ran out of time (`timed_out`; [pipeline-format.md](pipeline-format.md), section 13) |
 | `setup` | preparing the job failed: the image pull, the container, the workspace |
-| `storage` | fetching the outputs of a job it needs, or storing its own, failed |
+| `storage` | fetching the files of a job it needs, or storing its own, failed |
 | `cancelled` | the run was cancelled while it ran |
 
 The code is for programs, the reason text for people. On the server, `setup` and `storage` end the job as an `error` rather than a `failure`: it is Kiln's or the infrastructure's fault, not the pipeline's (server-state.md, section 3). Runners add `checkout` and `runner_error`, the server `runner_lost` and `no_runner`.
@@ -105,30 +105,30 @@ Every job gets a fresh workspace, a copy of the source:
 
 A pipeline at `<dir>/.kiln/pipeline.yaml` belongs to `<dir>`. Workspaces are deleted after the job, and the copies of the source and `.git` after the run, unless `--keep-workspaces` is set.
 
-## 5. Outputs
+## 5. Files
 
-`outputs:` on a step lists paths (files or directories) the step produces. When the job succeeds, they are copied out of its workspace, and they are copied into the workspace of every job that **directly** needs it, at the same paths. A declared output that doesn't exist fails the job. Nothing else passes between jobs.
+`files:` on a step lists paths (files or directories) the step produces. When the job succeeds, they are copied out of its workspace, and they are copied into the workspace of every job that **directly** needs it, at the same paths. A declared file that doesn't exist fails the job (`missing_output`). Nothing else passes between jobs.
 
-A job gets the outputs of all the jobs it needs, every instance of a matrix included, merged into one workspace. The same file from two of them is fine; the same path with different contents, or a file where another has a directory, fails the job before it starts, as `output_conflict` (a `failure`: the pipeline's fault), naming both jobs and the path. Before matrices, the later one silently won. So per-instance outputs go to per-instance paths, such as `dist/$TARGET/` with `TARGET: ${{ matrix.target }}`.
+A job gets the files of all the jobs it needs, every instance of a matrix included, merged into one workspace. The same file from two of them is fine; the same path with different contents, or a file where another has a directory, fails the job before it starts, as `output_conflict` (a `failure`: the pipeline's fault), naming both jobs and the path. Before matrices, the later one silently won. So per-instance files go to per-instance paths, such as `dist/$TARGET/` with `TARGET: ${{ matrix.target }}`.
 
-Locally they are kept in `<run dir>/outputs/<job>/`, laid out like the workspace (`<job>` in its `path_name` form). `kiln run --outputs <dir>` copies them into `<dir>/<job>/` when the run ends (replacing that job's directory from an earlier run), so a local build's artifacts are easy to get at. Since a job's directory is replaced, `<dir>` must be outside the project or ignored by git (`out/` in `.gitignore`): a job named `docs` must never replace the project's own `docs/`, and outputs inside the project would be copied into the next run.
+Locally they are kept in `<run dir>/files/<job>/`, laid out like the workspace (`<job>` in its `path_name` form). `kiln run --files <dir>` copies them into `<dir>/<job>/` when the run ends (replacing that job's directory from an earlier run), so a local build's artifacts are easy to get at. Since a job's directory is replaced, `<dir>` must be outside the project or ignored by git (`out/` in `.gitignore`): a job named `docs` must never replace the project's own `docs/`, and files inside the project would be copied into the next run.
 
 ## 6. Step cache
 
-A step with `cache.inputs` is skipped when a step with the same key already succeeded, and its declared outputs are restored. The key is a SHA-256 over:
+A step with `cache.inputs` is skipped when a step with the same key already succeeded, and its declared files are restored. The key is a SHA-256 over:
 
 - what runs it: the image ID (not the tag) or `host:<os>/<arch>`;
 - the script and `dir`;
 - the user's environment from `env:` (Kiln's per-run variables such as `KILN_SHA` are left out, so a new commit alone doesn't invalidate cached steps);
-- the declared outputs;
+- the declared files;
 - the paths and contents of the files matched by `cache.inputs`;
-- the paths and contents of the outputs received from the jobs this one needs, per job, every instance of a matrix in order.
+- the paths and contents of the files received from the jobs this one needs, per job, every instance of a matrix in order.
 
 `cache.inputs` patterns are relative to the workspace root: `*` and `?` stay within a path segment, `**` crosses segments, and a pattern naming a directory (`proto/`) covers every file under it.
 
 Correctness rests on the inputs being complete: a step that reads a file it doesn't declare can be wrongly skipped. Declare generously. `kiln run --no-cache` runs every step.
 
-Locally, entries are stored in `~/.cache/kiln/steps/<key>/` (`$KILN_CACHE_DIR` overrides), and an entry becomes visible atomically, by renaming it into place. On a runner, the same keys index the server's cache, in the scopes the server picks from the run ([runner-protocol.md](runner-protocol.md), section 8): a hit is downloaded, checked against its SHA-256 and unpacked; a miss runs the step and uploads its outputs. A job without cache scopes (a tag run) runs every step and stores nothing, as `--no-cache` does.
+Locally, entries are stored in `~/.cache/kiln/steps/<key>/` (`$KILN_CACHE_DIR` overrides), and an entry becomes visible atomically, by renaming it into place. On a runner, the same keys index the server's cache, in the scopes the server picks from the run ([runner-protocol.md](runner-protocol.md), section 8): a hit is downloaded, checked against its SHA-256 and unpacked; a miss runs the step and uploads its files. A job without cache scopes (a tag run) runs every step and stores nothing, as `--no-cache` does.
 
 **Dependency caches** (job-level `cache:`, [pipeline-format.md](pipeline-format.md), section 7) restore folders instead of skipping steps:
 
@@ -141,7 +141,7 @@ Locally, entries are stored in `~/.cache/kiln/steps/<key>/` (`$KILN_CACHE_DIR` o
 
 ## 7. Logs and run state
 
-Each run gets a directory, `~/.cache/kiln/runs/<id>/`, with `logs/<job>/NN.log` per step (`00-setup.log` for image pulls), `logs/<job>/service-<name>.log` per service, and `outputs/<job>/`. `kiln run` keeps the 20 newest run directories.
+Each run gets a directory, `~/.cache/kiln/runs/<id>/`, with `logs/<job>/NN.log` per step (`00-setup.log` for image pulls), `logs/<job>/service-<name>.log` per service, and `files/<job>/`. `kiln run` keeps the 20 newest run directories.
 
 Run events (job started, step started, log line, service log line, service ready or stopped, step finished, job finished) go to a `Reporter`. The CLI prints them, and the server will turn them into stored state and live log streams.
 
@@ -153,7 +153,7 @@ The first Ctrl-C (or SIGTERM) cancels: running steps receive the interrupt, no n
 
 The runner doesn't run whole pipelines: the server decides which jobs run and in what order, and each runner runs one job at a time with `kiln_engine::run_job` ([ADR-0010](../adr/0010-sync-engine-async-edges.md)). It gets the job's IR snapshot, the event and the results of the jobs it needs, and doesn't re-decide the job's `if:`.
 
-Job outputs and step-cache entries go through the engine's `Storage` trait. Every operation exchanges directories: the engine stages what it stores, and reads what it gets back from a directory the storage provides. `kiln run` uses `LocalStorage`, the layout described in sections 5 and 6.
+Job files and step-cache entries go through the engine's `Storage` trait. Every operation exchanges directories: the engine stages what it stores, and reads what it gets back from a directory the storage provides. `kiln run` uses `LocalStorage`, the layout described in sections 5 and 6.
 
 On a runner, each job runs in its own process, `kiln runner job`:
 

@@ -89,7 +89,7 @@ jobs:
       - run: cat /tmp/marker && pwd
         dir: web
       - run: mkdir -p dist && cp web/page.txt dist/ && echo "$KILN_WORKSPACE"
-        outputs: [dist/]
+        files: [dist/]
   ship:
     needs: [build]
     image: {IMAGE}

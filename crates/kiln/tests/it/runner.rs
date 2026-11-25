@@ -21,7 +21,7 @@ jobs:
     steps:
       - name: write
         run: mkdir -p out && echo "made by make" > out/a.txt && echo wrote it
-        outputs: [out/]
+        files: [out/]
   use:
     needs: [make]
     image: alpine:3.22
@@ -38,7 +38,7 @@ jobs:
     image: alpine:3.22
     steps:
       - run: mkdir -p out && echo "made on attempt $KILN_RUN_ATTEMPT" > out/a.txt
-        outputs: [out/]
+        files: [out/]
   flaky:
     needs: [make]
     image: alpine:3.22
@@ -546,7 +546,7 @@ jobs:
         run: sleep 2 && mkdir -p out && cp src.txt out/a.txt
         cache:
           inputs: [src.txt]
-        outputs: [out/]
+        files: [out/]
   use:
     needs: [make]
     image: alpine:3.22
@@ -1118,7 +1118,7 @@ jobs:
     env: {T: '${{ matrix.t }}'}
     steps:
       - run: mkdir -p dist/$T && echo built-$T > dist/$T/bin
-        outputs: [dist/]
+        files: [dist/]
   release:
     needs: [build]
     image: alpine:3.22

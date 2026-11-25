@@ -27,15 +27,15 @@ jobs:
     image: node:22
     steps:
       - run: npm ci && npm run build
-        outputs: [dist/]
+        files: [dist/]
 ```
 
 ## Highlights
 
 - **Run it locally.** `kiln run` runs your pipeline in Docker with the same engine as the server, uncommitted changes included.
 - **Checked before it runs.** Conditions are [CEL](https://cel.dev) expressions, type-checked at compile time. `kiln validate` reports a typo with its `file:line:col` before any job starts.
-- **A step cache.** A step whose inputs didn't change is skipped and its outputs are restored, on your machine and on the server.
-- **Explicit data flow.** Each job starts from a fresh copy of the repository. Only declared `outputs` pass between jobs.
+- **A step cache.** A step whose inputs didn't change is skipped and its files are restored, on your machine and on the server.
+- **Explicit data flow.** Each job starts from a fresh copy of the repository. Only declared `files` pass between jobs.
 - **Docker inside jobs.** `docker: true` gives a job its own Docker daemon.
 - **Runners run anywhere.** A runner only calls out to the server, so it needs no open port. It keeps its own identity, and forge credentials never reach it.
 - **Forges.** A GitHub App with check runs and "Re-run", and Forgejo/Gitea with webhooks and commit statuses. Private repositories are cloned through the server.
@@ -56,7 +56,7 @@ kiln plan       # what would run for a push to this branch, and why
 kiln run        # run it in Docker
 ```
 
-[Getting started](docs/getting-started.md) walks through a first pipeline, events, caches, outputs, and how GitHub Actions maps to Kiln.
+[Getting started](docs/getting-started.md) walks through a first pipeline, events, caches, files, and how GitHub Actions maps to Kiln.
 
 ## Self-hosting
 

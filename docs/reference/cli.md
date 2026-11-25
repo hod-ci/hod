@@ -202,8 +202,8 @@ Options:
       --keep-workspaces
           Keep job workspaces in the run directory, for debugging
 
-      --outputs <DIR>
-          Copy each job's `outputs:` into DIR/<job>/ when the run ends
+      --files <DIR>
+          Copy each job's `files:` into DIR/<job>/ when the run ends
 
       --default-image <IMAGE>
           Image for jobs without `image:` (that don't target macOS or Windows)

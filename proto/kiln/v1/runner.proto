@@ -223,8 +223,8 @@ message JobAssignment {
 message NeededJob {
   // The job's name: for a matrix instance, such as "test (linux, 1.22)".
   string name = 1;
-  // Its output archives, one per step with outputs.
-  JobOutputs outputs = 2;
+  // Its file archives, one per step with files.
+  JobFiles files = 2;
 }
 
 // PushGrant lets one step push, through the git proxy, to the refs its
@@ -257,9 +257,9 @@ message SourceRef {
   string proxy_url = 3;
 }
 
-// JobOutputs are the output archives of a finished job.
-message JobOutputs {
-  // One archive per step with outputs.
+// JobFiles are the file archives of a finished job (`files:`).
+message JobFiles {
+  // One archive per step with files.
   repeated Blob archives = 1;
 }
 
@@ -401,8 +401,8 @@ message CompleteJobRequest {
   JobOutcome outcome = 2;
   // Why, for people, when it didn't succeed.
   string reason = 3;
-  // Output archives, uploaded with PrepareUpload.
-  JobOutputs outputs = 4;
+  // File archives, uploaded with PrepareUpload.
+  JobFiles files = 4;
   // Sequence number of the last event sent, so the server knows the log is
   // complete.
   uint64 last_seq = 5;
@@ -420,7 +420,7 @@ enum JobOutcome {
   JOB_OUTCOME_SUCCESS = 1;
   // A step failed.
   JOB_OUTCOME_SCRIPT = 2;
-  // A step's declared output doesn't exist.
+  // A step's declared file or output doesn't exist.
   JOB_OUTCOME_MISSING_OUTPUT = 3;
   // Two jobs it needs output the same path with different contents.
   JOB_OUTCOME_OUTPUT_CONFLICT = 4;
@@ -437,7 +437,7 @@ enum JobOutcome {
   JOB_OUTCOME_TIMEOUT = 9;
   // It was cancelled.
   JOB_OUTCOME_CANCELLED = 10;
-  // Fetching the outputs of a job it needs, or storing its own, failed.
+  // Fetching the files of a job it needs, or storing its own, failed.
   JOB_OUTCOME_STORAGE = 11;
 }
 
@@ -448,7 +448,7 @@ message CompleteJobResponse {}
 enum CacheKind {
   // Treated as CACHE_KIND_STEP.
   CACHE_KIND_UNSPECIFIED = 0;
-  // A step's outputs; a hit skips the step.
+  // A step's files; a hit skips the step.
   CACHE_KIND_STEP = 1;
   // A job's dependency folders; a hit only makes the job faster.
   CACHE_KIND_DEPENDENCY = 2;
@@ -522,8 +522,8 @@ message PrepareUploadRequest {
 enum BlobKind {
   // Unknown.
   BLOB_KIND_UNSPECIFIED = 0;
-  // Outputs of a step, for jobs that need this one.
-  BLOB_KIND_OUTPUTS = 1;
+  // Files of a step, for jobs that need this one.
+  BLOB_KIND_FILES = 1;
   // A step or dependency cache entry.
   BLOB_KIND_CACHE = 2;
 }

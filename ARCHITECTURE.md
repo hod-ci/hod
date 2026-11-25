@@ -43,7 +43,7 @@ One Rust binary. Every subsystem runs in-process so a single node works with no 
 - **Engine.** Turns a trigger into a Run, plans Jobs from the pipeline IR, schedules them onto runners, and drives the state machine. All state transitions are transactional writes to the database. The database is the source of truth and there is no in-memory-only state.
 - **Log hub.** Receives log chunks from runners, fans them out to live viewers, and flushes them to object storage.
 - **Forge adapters** (`kiln-forge`, [docs/design/forges.md](docs/design/forges.md)). Forgejo first (the dev forge, testable offline: [docs/design/testing.md](docs/design/testing.md)), then GitHub as a GitHub App with check runs ([ADR-0015](docs/adr/0015-github-app.md)), then GitLab and Bitbucket, all behind one adapter interface. A server can have several at once. They handle webhooks in, and commit statuses and check runs out. Runners clone through the server's git proxy, so forge credentials stay on the server ([ADR-0014](docs/adr/0014-git-through-the-server.md)).
-- **Cache index.** Maps step cache keys to stored outputs.
+- **Cache index.** Maps step cache keys to stored files.
 - **AI layer.** Failure triage, migration and an MCP server. It is optional and has no effect on correctness when disabled.
 
 ### kiln runner (agent)
@@ -57,7 +57,7 @@ A subcommand of the `kiln` binary, not a separate program ([ADR-0007](docs/adr/0
   - `microvm`: Firecracker (later, for untrusted PR builds)
   - `vm`: macOS VMs via Tart, with VM images pulled from OCI registries (later, for macOS)
   - `host`: runs directly on the machine with a per-job sandboxed tool prefix (later; fallback for macOS and Windows machines without images)
-- Streams logs and step events back to the server. Uploads outputs and cache blobs straight to blob storage, using short-lived URLs from the server ([ADR-0009](docs/adr/0009-blob-storage.md)).
+- Streams logs and step events back to the server. Uploads job files and cache blobs straight to blob storage, using short-lived URLs from the server ([ADR-0009](docs/adr/0009-blob-storage.md)).
 - An async supervisor does all network calls; each job runs in a child process with the synchronous engine, no network access and no credentials ([ADR-0010](docs/adr/0010-sync-engine-async-edges.md)).
 - Cancels its own jobs when it can't renew their leases, so a cut-off runner and a requeued job never run at once. Ephemeral runners take one job and exit.
 - Stateless: a runner can be killed at any time. A lost runner's jobs are detected by lease expiry and requeued (except deploy and concurrency-group jobs once started, which end as an `error` unless the pipeline opts in). Details: [docs/design/runner-protocol.md](docs/design/runner-protocol.md).
@@ -116,7 +116,7 @@ Each Run stores a **snapshot of the pipeline IR** it executed, so reruns and aud
 Rules:
 - Only the engine changes state, and every transition is a single DB transaction (details: [docs/design/server-state.md](docs/design/server-state.md)).
 - Runners hold a **lease** on a job and renew it with heartbeats. An expired lease requeues the job, for free when it never started, and up to `max_attempts` started attempts otherwise; other retries come only from the pipeline's `retry:` rules ([pipeline-format.md](docs/design/pipeline-format.md), section 13). Every attempt keeps its own record.
-- A Run's status (`queued`, `running`, `canceling`, `ended`) and result are derived from its Jobs and never set directly. Rerunning a run's failed jobs starts its next attempt; jobs that succeeded keep their results and outputs.
+- A Run's status (`queued`, `running`, `canceling`, `ended`) and result are derived from its Jobs and never set directly. Rerunning a run's failed jobs starts its next attempt; jobs that succeeded keep their results and files.
 
 ## Pipeline definition and IR
 
@@ -147,13 +147,13 @@ jobs:
     image: golang:1.23
     steps:
       - run: go build -o dist/kiln ./cmd/server
-        outputs: [dist/]
+        files: [dist/]
 ```
 
 ## Caching
 
-- A step's cache key is a SHA-256 over what it runs on (image ID, or the host's OS and architecture), its script and `dir`, the user's `env:`, its declared outputs, the files its `cache.inputs` match, and the outputs it received from the jobs it needs ([docs/design/execution.md](docs/design/execution.md), section 6).
-- On a hit, the step is skipped and its declared outputs are restored from object storage. The job API shows it as `cached`.
+- A step's cache key is a SHA-256 over what it runs on (image ID, or the host's OS and architecture), its script and `dir`, the user's `env:`, its declared files, the files its `cache.inputs` match, and the files it received from the jobs it needs ([docs/design/execution.md](docs/design/execution.md), section 6).
+- On a hit, the step is skipped and its declared files are restored from object storage. The job API shows it as `cached`.
 - Entries are shared by every runner, in scopes by ref, picked by the server: pull requests never write the default branch's scope, and tag runs use no cache ([docs/design/runner-protocol.md](docs/design/runner-protocol.md), section 8).
 - Step caching is opt-in per step (`cache.inputs`). Job-level `cache:` is the dependency cache: it restores folders such as cargo's registry, and never skips work.
 - Secrets are never part of a key, and steps that read secrets are not cached by default.
@@ -235,7 +235,7 @@ crates/
   kiln/                # CLI and runner binary (`kiln runner`)
   kiln-proto/          # code generated from proto/ (buffa + connect-rust), committed
   kiln-api/            # REST API types (serde, utoipa), shared by the server and CLI
-  kiln-engine/         # runs pipelines: job DAG, workspaces, outputs, step cache, run events
+  kiln-engine/         # runs pipelines: job DAG, workspaces, files, step cache, run events
   kiln-store/          # sqlx queries, migrations
   kiln-cel/            # CEL: cel-go checker in wasmtime, cel-rust evaluation, proto → CEL values
   kiln-pipeline/       # YAML → IR compiler, expression checks, evaluation, `kiln plan`

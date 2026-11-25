@@ -220,7 +220,7 @@ release version *kiln_run_args:
     git tag -a "$tag" -m "kiln $version"
     # Build from exactly what is tagged: a worktree has no untracked files.
     git worktree add --quiet --detach "$tmp/src" "$tag"
-    if ! (cd "$tmp/src" && "$kiln" run --event tag --ref "$tag" --job dist --outputs "$tmp/out" {{kiln_run_args}}); then
+    if ! (cd "$tmp/src" && "$kiln" run --event tag --ref "$tag" --job dist --files "$tmp/out" {{kiln_run_args}}); then
         echo "the dist job failed; $tag was deleted"; exit 1
     fi
     git push --quiet github "refs/tags/$tag"

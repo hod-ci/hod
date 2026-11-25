@@ -9,7 +9,7 @@ What `kiln-server` keeps in Postgres ([ADR-0008](../adr/0008-postgres.md)), the 
 - **Timestamps** are `timestamptz`. Durations are milliseconds in `bigint`.
 - **Protobuf in the database:** a run's event and pipeline IR are stored as encoded protobuf (`bytea`), the exact bytes the runner receives. Fields we filter or sort on (`sha`, `ref`, job names) are copied into columns.
 - **Status columns are `text` with a `CHECK`**, not Postgres enums: adding a state is then a plain migration. Reason codes, which grow more often and are on two tables, are rows of `reason_codes`, which both reference: a new code is an `INSERT`.
-- **Deleting a run deletes everything under it** (`ON DELETE CASCADE`: jobs, attempts, steps, logs, outputs, tokens, statuses, its webhook delivery), so retention (section 5) deletes runs. Deleting a runner keeps its attempts, with `runner_id` set to null; a runner holding a lease can't be deleted. Every foreign key has an index that starts with its columns, so these deletes don't scan; a test checks it.
+- **Deleting a run deletes everything under it** (`ON DELETE CASCADE`: jobs, attempts, steps, logs, files, tokens, statuses, its webhook delivery), so retention (section 5) deletes runs. Deleting a runner keeps its attempts, with `runner_id` set to null; a runner holding a lease can't be deleted. Every foreign key has an index that starts with its columns, so these deletes don't scan; a test checks it.
 - **Rows written often stay narrow.** A lease renewal writes `job_leases`, not `jobs`; `runners.last_seen_at` is written at most every 30 s. Neither column is indexed, so those writes are HOT updates that touch no index. `jobs` and `job_attempts` leave room on each page (`fillfactor = 85`) and are vacuumed early.
 - **Concurrency:** changes to a run's jobs are serialized by locking the run's row (section 4), and jobs have a `lease_seq` that fences stale runners. Runs and jobs also have a `version`, a change counter that every update adds one to. Nothing compares it yet: it is there for live views such as the UI, which can ask "what changed since version N" and send only that.
 - **Secrets are stored as SHA-256 hashes** (runner credentials, registration tokens), never in plain text.
@@ -29,7 +29,7 @@ What `kiln-server` keeps in Postgres ([ADR-0008](../adr/0008-postgres.md)), the 
 | `job_services` | `(org_id, job_id, attempt, name)` | `idx` (the order they appeared), `image`, `status` (`starting`, `ready`, `exited`), `exit_code`, `ready_at`, `exited_at`, `log_received` and `log_len` (the service's log, as for the attempt's): an attempt's services ([pipeline-format.md](pipeline-format.md), section 14) |
 | `service_log_chunks` | `(org_id, job_id, attempt, service, offset)` | `data`: a running attempt's service's log, like `log_chunks` |
 | `steps` | `(org_id, job_id, attempt, idx)` | `name`, `outcome` (`success`, `failure`, `skipped`, `cached`, `cancelled`, `timed_out`), `allowed`, `exit_code`, `reason`, `started_at`, `duration_ms`, `log_offset` (where the step starts in the job's log) |
-| `job_outputs` | `(org_id, job_id, blob_key)` | `size`, `sha256` |
+| `job_files` | `(org_id, job_id, blob_key)` | `size`, `sha256` |
 | `runners` | `(org_id, id)` | `pool`, `name`, `labels[]`, `capabilities[]`, `os`, `arch`, `version`, `slots`, `ephemeral`, `status`, `public_key` (Ed25519, [ADR-0013](../adr/0013-runner-identity-and-job-tokens.md)), `last_seen_at` |
 | `registration_tokens` | `(org_id, id)` | `pool`, `token_hash` (unique), `one_time`, `expires_at`, `used_at` |
 | `cache_entries` | `(org_id, project_id, scope, key)` | `kind` (`step` or `dependency`), `family` (a dependency cache's fallback, empty for steps), `blob_key` (unique), `size`, `sha256`, `job_id` (who wrote it), `created_at`, `last_used_at`: the step and dependency caches, by ref scope ([runner-protocol.md](runner-protocol.md) section 8). The first entry for a key wins (`ON CONFLICT DO NOTHING`) |
@@ -85,7 +85,7 @@ A job's **status** says where it is; once it has ended, its **result** says how,
 | `output_conflict` | failure | engine: two needed jobs output one path with different contents |
 | `expression` | failure | `decide_job` (`if:`), engine (`image`, `env`, a step's `if:` or `env`) |
 | `setup` | error | engine: image pull, container start, workspace |
-| `storage` | error | engine: fetching a needed job's outputs or storing its own failed (on a runner, after the supervisor's retries) |
+| `storage` | error | engine: fetching a needed job's files or storing its own failed (on a runner, after the supervisor's retries) |
 | `checkout` | error | runner: cloning the source failed |
 | `runner_error` | error | runner: the job process died without a result; server: assigned 10 times without starting |
 | `runner_lost` | error | lease watcher, lost reply: the runner stopped renewing a job it had started |
@@ -112,7 +112,7 @@ A job's **status** says where it is; once it has ended, its **result** says how,
 
 **Run result**, once ended: `success` if every job succeeded or was skipped, `cancelled` if the run was cancelled, otherwise `failure` (a job ended with `failure` or `error`).
 
-**Run attempt**: `runs.attempt`, from 1. Rerunning an ended run's jobs starts its next attempt (GitHub's `run_attempt`): the jobs rerun get `run_attempt` set to it, and the engine passes it to steps as `KILN_RUN_ATTEMPT`. Jobs not rerun keep their results, outputs and `run_attempt`.
+**Run attempt**: `runs.attempt`, from 1. Rerunning an ended run's jobs starts its next attempt (GitHub's `run_attempt`): the jobs rerun get `run_attempt` set to it, and the engine passes it to steps as `KILN_RUN_ATTEMPT`. Jobs not rerun keep their results, files and `run_attempt`.
 
 **Webhook delivery**: `pending` when stored, then `done` (it started a run; `run_id` set in the run's own transaction), `ignored` (an event that doesn't start runs, stored that way at once; or `on:` doesn't fire, or no pipeline file) or `failed` (the pipeline doesn't compile, or fetching failed after its retries). Ended deliveries are deleted after 30 days.
 
@@ -143,7 +143,7 @@ Every transition is one transaction, and two servers racing on the same row can'
 
   There is no background loop: advancing runs in the same transaction as whatever changed a job (planning, cancelling, a job's completion), so no change is missed.
 - **Cancel a run**: set `cancelled_at`, `cancel_code` and `cancel_reason` (once: the first cancel's reason stays), then advance. `canceling` jobs are left to their runners, which `Sync` and `PushJobEvents` tell to stop; when one completes `cancelled`, it ends with the cancel's code and reason, not the runner's. A job that loses its runner while `canceling` ends with them too.
-- **Rerun a run** (`scheduler::rerun`): lock the run, which must have ended (otherwise 409); add one to `attempt`, clear `cancelled_at` and the cancel's reason, and join the run's group again (`group_joined_at = now()`, not admitted); reset the chosen jobs to `pending` (clearing their result, reason, timestamps, group admission and `job_outputs`, with `run_attempt` set to the new attempt); advance. With `failed`, the chosen jobs are those whose result is `failure`, `error`, `cancelled` or `timed_out`, and every job that needs them, transitively; with `all`, every job; a job's name picks it, and a matrix's job key every instance. Jobs that succeeded keep their outputs, so the jobs that need them get them as before.
+- **Rerun a run** (`scheduler::rerun`): lock the run, which must have ended (otherwise 409); add one to `attempt`, clear `cancelled_at` and the cancel's reason, and join the run's group again (`group_joined_at = now()`, not admitted); reset the chosen jobs to `pending` (clearing their result, reason, timestamps, group admission and `job_files`, with `run_attempt` set to the new attempt); advance. With `failed`, the chosen jobs are those whose result is `failure`, `error`, `cancelled` or `timed_out`, and every job that needs them, transitively; with `all`, every job; a job's name picks it, and a matrix's job key every instance. Jobs that succeeded keep their files, so the jobs that need them get them as before.
 - **Admit group members** (`kiln-server/src/groups.rs`), for each group with waiting members, in its own transaction:
   - take the group's advisory lock (`pg_advisory_xact_lock(<"kgrp">, hashtext(<org>/<group>))`, blocking, so it sees every member that left before it got the lock);
   - read the group's members that haven't ended, in the order they joined;

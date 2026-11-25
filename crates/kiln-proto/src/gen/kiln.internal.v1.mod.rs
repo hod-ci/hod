@@ -43,8 +43,8 @@ pub mod __buffa {
         reg.register_json_any(super::__STORAGE_REQUEST_JSON_ANY);
         reg.register_json_any(super::__DEPS_GET_JSON_ANY);
         reg.register_json_any(super::__DEPS_PUT_JSON_ANY);
-        reg.register_json_any(super::__GET_OUTPUTS_JSON_ANY);
-        reg.register_json_any(super::__PUT_OUTPUTS_JSON_ANY);
+        reg.register_json_any(super::__GET_FILES_JSON_ANY);
+        reg.register_json_any(super::__PUT_FILES_JSON_ANY);
         reg.register_json_any(super::__CACHE_GET_JSON_ANY);
         reg.register_json_any(super::__CACHE_PUT_JSON_ANY);
         reg.register_json_any(super::__JOB_DONE_JSON_ANY);
@@ -95,13 +95,13 @@ pub use self::__buffa::view::DepsPutView;
 #[doc(inline)]
 pub use self::__buffa::view::DepsPutOwnedView;
 #[doc(inline)]
-pub use self::__buffa::view::GetOutputsView;
+pub use self::__buffa::view::GetFilesView;
 #[doc(inline)]
-pub use self::__buffa::view::GetOutputsOwnedView;
+pub use self::__buffa::view::GetFilesOwnedView;
 #[doc(inline)]
-pub use self::__buffa::view::PutOutputsView;
+pub use self::__buffa::view::PutFilesView;
 #[doc(inline)]
-pub use self::__buffa::view::PutOutputsOwnedView;
+pub use self::__buffa::view::PutFilesOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::CacheGetView;
 #[doc(inline)]

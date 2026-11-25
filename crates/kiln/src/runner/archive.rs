@@ -1,4 +1,4 @@
-//! Job output archives: a staged outputs directory as a gzipped tar, written
+//! Job file archives: a staged files directory as a gzipped tar, written
 //! to a file while its SHA-256 is computed, and unpacked again for the jobs
 //! that need it. Blocking; the supervisor runs these in `spawn_blocking`.
 
@@ -58,7 +58,7 @@ pub(crate) fn pack(dir: &Path, to: &Path) -> io::Result<Packed> {
 }
 
 /// Unpacks a gzipped tar at `from` into `dir`. Archives come from other
-/// jobs (outputs) and other runs (cache entries), so anything that could
+/// jobs (files) and other runs (cache entries), so anything that could
 /// land outside `dir` is refused, not skipped: absolute paths, `..`, hard
 /// links leaving the archive, devices and FIFOs. `unpack_in` also refuses
 /// to write through a symlink that leads out of `dir`.

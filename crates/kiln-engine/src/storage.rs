@@ -1,4 +1,4 @@
-//! Where job outputs and step-cache entries are kept.
+//! Where job files and step-cache entries are kept.
 //!
 //! Every method exchanges directories: the engine stages what it stores in a
 //! directory of its own, and reads what it gets back from a directory that
@@ -73,22 +73,22 @@ impl From<io::Error> for StorageError {
     }
 }
 
-/// Keeps job outputs and step-cache entries. Called from several threads.
+/// Keeps job files and step-cache entries. Called from several threads.
 /// A remote storage retries what may pass (a busy server) itself; the
 /// engine doesn't.
 pub trait Storage: Send + Sync {
-    /// The outputs of a finished job of this run, or `None` if it had none.
-    fn outputs(&self, job: &str) -> Result<Option<PathBuf>, StorageError>;
+    /// The files of a finished job of this run, or `None` if it had none.
+    fn files(&self, job: &str) -> Result<Option<PathBuf>, StorageError>;
 
-    /// Stores this job's outputs from `staged`, a directory laid out like the
+    /// Stores this job's files from `staged`, a directory laid out like the
     /// workspace. The storage may move `staged` away.
-    fn put_outputs(&self, job: &str, staged: &Path) -> Result<(), StorageError>;
+    fn put_files(&self, job: &str, staged: &Path) -> Result<(), StorageError>;
 
-    /// The outputs stored under a step cache key, or `None` on a miss. The
+    /// The files stored under a step cache key, or `None` on a miss. The
     /// directory exists and is laid out like the workspace.
     fn cache_get(&self, key: &str) -> Result<Option<PathBuf>, StorageError>;
 
-    /// Stores a step's outputs from `staged` under `key`. When the key is
+    /// Stores a step's files from `staged` under `key`. When the key is
     /// already stored, the stored entry wins. The storage may move `staged`
     /// away.
     fn cache_put(&self, key: &str, staged: &Path) -> Result<(), StorageError>;
@@ -104,9 +104,9 @@ pub trait Storage: Send + Sync {
     fn deps_put(&self, family: &str, key: &str, staged: &Path) -> Result<(), StorageError>;
 }
 
-/// Storage on this machine (docs/design/execution.md): a run's outputs in
-/// `<run dir>/outputs/<job>/` (with [`kiln_pipeline::path_name`]), step-cache entries in
-/// `<state dir>/steps/<key>/outputs/`, and dependency caches in
+/// Storage on this machine (docs/design/execution.md): a run's files in
+/// `<run dir>/files/<job>/` (with [`kiln_pipeline::path_name`]), step-cache entries in
+/// `<state dir>/steps/<key>/files/`, and dependency caches in
 /// `<state dir>/deps/<family>/<key>/entry/`, only the newest of a family
 /// kept. Entries are marked complete by a `done` file.
 #[derive(Debug, Clone)]
@@ -130,18 +130,18 @@ impl LocalStorage {
 }
 
 impl Storage for LocalStorage {
-    fn outputs(&self, job: &str) -> Result<Option<PathBuf>, StorageError> {
+    fn files(&self, job: &str) -> Result<Option<PathBuf>, StorageError> {
         let dir = self
             .run_dir
-            .join("outputs")
+            .join("files")
             .join(kiln_pipeline::path_name(job));
         Ok(dir.is_dir().then_some(dir))
     }
 
-    fn put_outputs(&self, job: &str, staged: &Path) -> Result<(), StorageError> {
+    fn put_files(&self, job: &str, staged: &Path) -> Result<(), StorageError> {
         let dest = self
             .run_dir
-            .join("outputs")
+            .join("files")
             .join(kiln_pipeline::path_name(job));
         let _ = fs::remove_dir_all(&dest);
         move_dir(staged, &dest)
@@ -152,13 +152,13 @@ impl Storage for LocalStorage {
         if !entry.join("done").exists() {
             return Ok(None);
         }
-        let outputs = entry.join("outputs");
-        fs::create_dir_all(&outputs)?;
-        Ok(Some(outputs))
+        let files = entry.join("files");
+        fs::create_dir_all(&files)?;
+        Ok(Some(files))
     }
 
     fn cache_put(&self, key: &str, staged: &Path) -> Result<(), StorageError> {
-        put_entry(&self.entry(key), "outputs", staged)
+        put_entry(&self.entry(key), "files", staged)
     }
 
     fn deps_get(&self, family: &str, key: &str) -> Result<Option<(PathBuf, bool)>, StorageError> {

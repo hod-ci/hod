@@ -2,7 +2,7 @@
 //!
 //! The engine schedules a compiled pipeline's jobs as a DAG, decides with real
 //! job results whether each job runs, prepares an isolated workspace per job,
-//! passes outputs to the jobs that need them, skips steps whose cache key is
+//! passes files to the jobs that need them, skips steps whose cache key is
 //! already stored, and reports everything as [`RunEvent`]s. `kiln run` uses
 //! [`run`] locally; the runner runs one job at a time with [`run_job`]
 //! (ADR-0010). Outputs and the step cache go through [`Storage`].
@@ -44,7 +44,7 @@ use matrix::FailFast;
 pub enum StepOutcome {
     /// Exited 0.
     Success,
-    /// Its cache key was stored: it didn't run and its outputs were restored.
+    /// Its cache key was stored: it didn't run and its files were restored.
     Cached,
     /// Exited with this non-zero code.
     Failure(i32),
@@ -232,7 +232,7 @@ impl JobReport {
 pub struct RunReport {
     /// Run ID.
     pub id: String,
-    /// Run directory: `logs/<job>/<NN>.log`, `outputs/<job>/`.
+    /// Run directory: `logs/<job>/<NN>.log`, `files/<job>/`.
     pub dir: PathBuf,
     /// Every job, in the order they were decided.
     pub jobs: Vec<JobReport>,
@@ -454,7 +454,7 @@ struct StepWork {
     /// `Err` if the step's `if:` is false (skip) or failed to evaluate.
     gate: Result<(), StepOutcome>,
     cache_inputs: Option<Vec<String>>,
-    outputs: Vec<String>,
+    files: Vec<String>,
     /// Extra git config for this step alone ([`Options::step_git_config`]).
     git_config: Vec<(String, String)>,
     /// Its `timeout:`.
@@ -516,7 +516,7 @@ pub struct JobRequest<'a> {
     /// or already by job key, a matrix's instances combined.
     pub results: &'a HashMap<String, ir::JobResult>,
     /// The names of the jobs it needs, a matrix's instances one by one, in
-    /// the order their outputs are laid into the workspace
+    /// the order their files are laid into the workspace
     /// ([`Pipeline::concrete_needs`]).
     pub needs: &'a [String],
     /// The run's ID (`KILN_RUN_ID`).
@@ -533,7 +533,7 @@ pub struct JobRequest<'a> {
     pub opts: &'a Options,
 }
 
-/// Runs one job to the end, getting the outputs of the jobs it needs from
+/// Runs one job to the end, getting the files of the jobs it needs from
 /// `storage` and putting its own there.
 pub fn run_job(
     req: JobRequest<'_>,

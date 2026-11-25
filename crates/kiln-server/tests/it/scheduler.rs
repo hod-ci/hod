@@ -9,7 +9,7 @@ use buffa::Message;
 use kiln_api::ReasonCode;
 use kiln_pipeline::ir;
 use kiln_server::scheduler::{self, Completed, Error, Rerun};
-use kiln_store::runners::Output;
+use kiln_store::runners::JobFile;
 use kiln_store::{Ending, NewRun, NewRunner, OrgId, Store};
 use uuid::Uuid;
 
@@ -167,17 +167,17 @@ async fn finish(
     let lease = start(store, org, run, runner, job).await;
     let id = job_id(store, org, run, job).await;
     let end = code.map_or_else(Ending::success, |c| Ending::new(c, "it broke"));
-    let outputs = [Output {
+    let files = [JobFile {
         blob_key: format!("{job}-out"),
         size: 1,
         sha256: "x".into(),
     }];
-    let done = scheduler::complete_job(store, org, run, id, runner, lease, &end, &outputs)
+    let done = scheduler::complete_job(store, org, run, id, runner, lease, &end, &files)
         .await
         .unwrap();
     assert_eq!(done, Completed::Done);
     // A retry of the same completion is accepted; another result isn't.
-    let again = scheduler::complete_job(store, org, run, id, runner, lease, &end, &outputs)
+    let again = scheduler::complete_job(store, org, run, id, runner, lease, &end, &files)
         .await
         .unwrap();
     assert_eq!(again, Completed::Again);
@@ -411,7 +411,7 @@ async fn rerun_resets_failures_and_dependents_and_keeps_successes() {
     let test = row("test").id;
     let data = store.assignment_data(org, test).await.unwrap().unwrap();
     let build = data.needs.iter().find(|n| n.name == "build").unwrap();
-    assert_eq!(build.outputs.len(), 1);
+    assert_eq!(build.files.len(), 1);
     assert_eq!(build.result.map(|v| v.as_str()), Some("success"));
 
     // The rerun's attempt numbers keep counting.

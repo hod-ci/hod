@@ -81,7 +81,7 @@ pub mod __buffa {
         reg.register_json_any(super::__PUSH_GRANT_JSON_ANY);
         reg.register_json_any(super::__CACHE_ACCESS_JSON_ANY);
         reg.register_json_any(super::__SOURCE_REF_JSON_ANY);
-        reg.register_json_any(super::__JOB_OUTPUTS_JSON_ANY);
+        reg.register_json_any(super::__JOB_FILES_JSON_ANY);
         reg.register_json_any(super::__BLOB_JSON_ANY);
         reg.register_json_any(super::__PUSH_JOB_EVENTS_REQUEST_JSON_ANY);
         reg.register_json_any(super::__JOB_EVENT_JSON_ANY);
@@ -275,9 +275,9 @@ pub use self::__buffa::view::SourceRefView;
 #[doc(inline)]
 pub use self::__buffa::view::SourceRefOwnedView;
 #[doc(inline)]
-pub use self::__buffa::view::JobOutputsView;
+pub use self::__buffa::view::JobFilesView;
 #[doc(inline)]
-pub use self::__buffa::view::JobOutputsOwnedView;
+pub use self::__buffa::view::JobFilesOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::BlobView;
 #[doc(inline)]

@@ -182,7 +182,7 @@ GitHub's `setup-*` actions do much more than install a binary: they cache depend
 | Primitive | Pipeline syntax |
 |---|---|
 | Checkout | automatic, `checkout:` |
-| Step cache: skip a step on a content hash hit | `cache.inputs`, `outputs:` (see [ARCHITECTURE.md](../../ARCHITECTURE.md#caching)) |
+| Step cache: skip a step on a content hash hit | `cache.inputs`, `files:` (see [ARCHITECTURE.md](../../ARCHITECTURE.md#caching)) |
 | Dependency cache: restore folders so a step runs faster | `cache:` (paths and key files, or presets) |
 | Secrets and OIDC identity, granted per step | `secrets:`, `identity: true` |
 | Test results and static-analysis reports | `reports:` (JUnit, `go test -json`, SARIF) |
@@ -272,7 +272,7 @@ publish:
 
 `kiln run` (execute locally) and `kiln plan` (dry run: which jobs would run for a given event, and why) use the same parser, compiler, CEL environment and runner code as the server.
 
-**Rule:** no execution logic may exist only in the server. The shared run model (job decisions, workspaces, outputs, the step cache) is in [execution.md](execution.md).
+**Rule:** no execution logic may exist only in the server. The shared run model (job decisions, workspaces, files, the step cache) is in [execution.md](execution.md).
 
 Local-only concerns: events come from flags or local git state (`--event push --ref main`, `--event-file`), and secrets come from a file or a prompt, never from production by default.
 
@@ -399,10 +399,10 @@ test:
 - **Instances are named after their values** in their entry's key order, as GitHub does: `test (linux, 1.22)`. `KILN_JOB` is that name, and so is the status context (`kiln/test (linux, 1.22) (push)`). Directories and container names use a safe form (`test.linux-1.22.<hash>`, `kiln_pipeline::path_name`). Two combinations with the same values, or the same name, are compile errors.
 - **`matrix.<key>` is a CEL `string`** anywhere in the job: `image`, `env`, `if`, steps' `env` and `if`. A key that only some entries set can't be read (a compile error naming the entry without it), so no instance meets a missing key at run time. Vars can't read `matrix`.
 - **`runs-on` may use `${{ matrix.* }}`, and nothing else:** it is resolved when the pipeline compiles, since the server matches runners to the labels it stores when it plans the run.
-- **`needs: [test]` waits for every instance**, gets all their outputs (execution.md, section 5), and `jobs.test.result` reads the matrix as one: `failure` if any instance failed (or errored), else `cancelled` if any was cancelled, else `skipped` if all were skipped, else `success`. Instances skipped by their `if:` don't skip the jobs that need the matrix. Needing a single instance isn't supported.
+- **`needs: [test]` waits for every instance**, gets all their files (execution.md, section 5), and `jobs.test.result` reads the matrix as one: `failure` if any instance failed (or errored), else `cancelled` if any was cancelled, else `skipped` if all were skipped, else `success`. Instances skipped by their `if:` don't skip the jobs that need the matrix. Needing a single instance isn't supported.
 - **`fail_fast: true`** (default off: independent jobs keep going, section 1 of execution.md) cancels the matrix's other instances once one fails. **`max_parallel: N`** runs at most N of them at once. Both work in `kiln run` and on the server, and are compile errors without `matrix:`.
 - **Limits:** 256 instances per job (GitHub's and Tekton's), 512 jobs per pipeline after expansion.
-- **Not yet:** matrices built from a job's output (GitHub's `fromJSON(needs.x.outputs.y)`; it needs typed job outputs and pipelines that grow at run time, open question 4), and `${{ matrix.* }}` in `outputs:` paths.
+- **Not yet:** matrices built from a job's output (GitHub's `fromJSON(needs.x.outputs.y)`; it needs typed job outputs and pipelines that grow at run time, open question 4), and `${{ matrix.* }}` in `files:` paths.
 
 **Prior art:** GitHub's `strategy.matrix` (naming, `fail-fast`, `max-parallel`; its `include` merge rules are the part users get wrong most), GitLab's `parallel: matrix:` (the list of products, values as strings), Buildkite's `matrix` (adjustments add whole combinations), Tekton's `matrix` (the 256 limit).
 

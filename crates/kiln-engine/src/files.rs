@@ -1,4 +1,4 @@
-//! Workspaces and file trees: copying sources and outputs, matching input
+//! Workspaces and file trees: copying sources and job files, matching input
 //! globs, and hashing file contents.
 
 use std::fs;

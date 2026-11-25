@@ -215,7 +215,7 @@ pub enum JobOutcome {
     JOB_OUTCOME_SUCCESS = 1i32,
     /// A step failed.
     JOB_OUTCOME_SCRIPT = 2i32,
-    /// A step's declared output doesn't exist.
+    /// A step's declared file or output doesn't exist.
     JOB_OUTCOME_MISSING_OUTPUT = 3i32,
     /// Two jobs it needs output the same path with different contents.
     JOB_OUTCOME_OUTPUT_CONFLICT = 4i32,
@@ -232,7 +232,7 @@ pub enum JobOutcome {
     JOB_OUTCOME_TIMEOUT = 9i32,
     /// It was cancelled.
     JOB_OUTCOME_CANCELLED = 10i32,
-    /// Fetching the outputs of a job it needs, or storing its own, failed.
+    /// Fetching the files of a job it needs, or storing its own, failed.
     JOB_OUTCOME_STORAGE = 11i32,
 }
 impl JobOutcome {
@@ -464,7 +464,7 @@ impl ::buffa::Enumeration for JobOutcome {
 pub enum CacheKind {
     /// Treated as CACHE_KIND_STEP.
     CACHE_KIND_UNSPECIFIED = 0i32,
-    /// A step's outputs; a hit skips the step.
+    /// A step's files; a hit skips the step.
     CACHE_KIND_STEP = 1i32,
     /// A job's dependency folders; a hit only makes the job faster.
     CACHE_KIND_DEPENDENCY = 2i32,
@@ -617,8 +617,8 @@ impl ::buffa::Enumeration for CacheKind {
 pub enum BlobKind {
     /// Unknown.
     BLOB_KIND_UNSPECIFIED = 0i32,
-    /// Outputs of a step, for jobs that need this one.
-    BLOB_KIND_OUTPUTS = 1i32,
+    /// Files of a step, for jobs that need this one.
+    BLOB_KIND_FILES = 1i32,
     /// A step or dependency cache entry.
     BLOB_KIND_CACHE = 2i32,
 }
@@ -626,9 +626,9 @@ impl BlobKind {
     ///Idiomatic alias for [`Self::BLOB_KIND_UNSPECIFIED`]; `Debug` prints the variant name.
     #[allow(non_upper_case_globals)]
     pub const Unspecified: Self = Self::BLOB_KIND_UNSPECIFIED;
-    ///Idiomatic alias for [`Self::BLOB_KIND_OUTPUTS`]; `Debug` prints the variant name.
+    ///Idiomatic alias for [`Self::BLOB_KIND_FILES`]; `Debug` prints the variant name.
     #[allow(non_upper_case_globals)]
-    pub const Outputs: Self = Self::BLOB_KIND_OUTPUTS;
+    pub const Files: Self = Self::BLOB_KIND_FILES;
     ///Idiomatic alias for [`Self::BLOB_KIND_CACHE`]; `Debug` prints the variant name.
     #[allow(non_upper_case_globals)]
     pub const Cache: Self = Self::BLOB_KIND_CACHE;
@@ -728,7 +728,7 @@ impl ::buffa::Enumeration for BlobKind {
     fn from_i32(value: i32) -> ::core::option::Option<Self> {
         match value {
             0i32 => ::core::option::Option::Some(Self::BLOB_KIND_UNSPECIFIED),
-            1i32 => ::core::option::Option::Some(Self::BLOB_KIND_OUTPUTS),
+            1i32 => ::core::option::Option::Some(Self::BLOB_KIND_FILES),
             2i32 => ::core::option::Option::Some(Self::BLOB_KIND_CACHE),
             _ => ::core::option::Option::None,
         }
@@ -739,7 +739,7 @@ impl ::buffa::Enumeration for BlobKind {
     fn proto_name(&self) -> &'static str {
         match self {
             Self::BLOB_KIND_UNSPECIFIED => "BLOB_KIND_UNSPECIFIED",
-            Self::BLOB_KIND_OUTPUTS => "BLOB_KIND_OUTPUTS",
+            Self::BLOB_KIND_FILES => "BLOB_KIND_FILES",
             Self::BLOB_KIND_CACHE => "BLOB_KIND_CACHE",
         }
     }
@@ -748,13 +748,13 @@ impl ::buffa::Enumeration for BlobKind {
             "BLOB_KIND_UNSPECIFIED" => {
                 ::core::option::Option::Some(Self::BLOB_KIND_UNSPECIFIED)
             }
-            "BLOB_KIND_OUTPUTS" => ::core::option::Option::Some(Self::BLOB_KIND_OUTPUTS),
+            "BLOB_KIND_FILES" => ::core::option::Option::Some(Self::BLOB_KIND_FILES),
             "BLOB_KIND_CACHE" => ::core::option::Option::Some(Self::BLOB_KIND_CACHE),
             _ => ::core::option::Option::None,
         }
     }
     fn values() -> &'static [Self] {
-        &[Self::BLOB_KIND_UNSPECIFIED, Self::BLOB_KIND_OUTPUTS, Self::BLOB_KIND_CACHE]
+        &[Self::BLOB_KIND_UNSPECIFIED, Self::BLOB_KIND_FILES, Self::BLOB_KIND_CACHE]
     }
 }
 /// RegisterRunnerRequest registers a new runner identity.
@@ -3769,14 +3769,14 @@ pub struct NeededJob {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
     )]
     pub name: ::buffa::alloc::string::String,
-    /// Its output archives, one per step with outputs.
+    /// Its file archives, one per step with files.
     ///
-    /// Field 2: `outputs`
+    /// Field 2: `files`
     #[serde(
-        rename = "outputs",
+        rename = "files",
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
-    pub outputs: ::buffa::MessageField<JobOutputs, ::buffa::Inline<JobOutputs>>,
+    pub files: ::buffa::MessageField<JobFiles, ::buffa::Inline<JobFiles>>,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -3785,7 +3785,7 @@ impl ::core::fmt::Debug for NeededJob {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("NeededJob")
             .field("name", &self.name)
-            .field("outputs", &self.outputs)
+            .field("files", &self.files)
             .finish()
     }
 }
@@ -3819,9 +3819,9 @@ impl ::buffa::Message for NeededJob {
         if !self.name.is_empty() {
             size += 1u64 + ::buffa::types::string_encoded_len(&self.name) as u64;
         }
-        if self.outputs.is_set() {
+        if self.files.is_set() {
             let __slot = __cache.reserve();
-            let inner_size = self.outputs.compute_size(__cache);
+            let inner_size = self.files.compute_size(__cache);
             __cache.set(__slot, inner_size);
             size
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
@@ -3840,13 +3840,13 @@ impl ::buffa::Message for NeededJob {
         if !self.name.is_empty() {
             ::buffa::types::put_string_field(1u32, &self.name, buf);
         }
-        if self.outputs.is_set() {
+        if self.files.is_set() {
             ::buffa::types::put_len_delimited_header(
                 2u32,
                 u64::from(__cache.consume_next()),
                 buf,
             );
-            self.outputs.write_to(__cache, buf);
+            self.files.write_to(__cache, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -3874,7 +3874,7 @@ impl ::buffa::Message for NeededJob {
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
                 ::buffa::Message::merge_length_delimited(
-                    self.outputs.get_or_insert_default(),
+                    self.files.get_or_insert_default(),
                     buf,
                     ctx,
                 )?;
@@ -3888,7 +3888,7 @@ impl ::buffa::Message for NeededJob {
     }
     fn clear(&mut self) {
         self.name.clear();
-        self.outputs = ::buffa::MessageField::none();
+        self.files = ::buffa::MessageField::none();
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -4416,12 +4416,12 @@ pub const __SOURCE_REF_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa:
     from_json: ::buffa::type_registry::any_from_json::<SourceRef>,
     is_wkt: false,
 };
-/// JobOutputs are the output archives of a finished job.
+/// JobFiles are the file archives of a finished job (`files:`).
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
-pub struct JobOutputs {
-    /// One archive per step with outputs.
+pub struct JobFiles {
+    /// One archive per step with files.
     ///
     /// Field 1: `archives`
     #[serde(
@@ -4434,26 +4434,26 @@ pub struct JobOutputs {
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
 }
-impl ::core::fmt::Debug for JobOutputs {
+impl ::core::fmt::Debug for JobFiles {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        f.debug_struct("JobOutputs").field("archives", &self.archives).finish()
+        f.debug_struct("JobFiles").field("archives", &self.archives).finish()
     }
 }
-impl JobOutputs {
+impl JobFiles {
     /// Protobuf type URL for this message, for use with `Any::pack` and
     /// `Any::unpack_if`.
     ///
     /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
-    pub const TYPE_URL: &'static str = "type.googleapis.com/kiln.v1.JobOutputs";
+    pub const TYPE_URL: &'static str = "type.googleapis.com/kiln.v1.JobFiles";
 }
-::buffa::impl_default_instance!(JobOutputs);
-impl ::buffa::MessageName for JobOutputs {
+::buffa::impl_default_instance!(JobFiles);
+impl ::buffa::MessageName for JobFiles {
     const PACKAGE: &'static str = "kiln.v1";
-    const NAME: &'static str = "JobOutputs";
-    const FULL_NAME: &'static str = "kiln.v1.JobOutputs";
-    const TYPE_URL: &'static str = "type.googleapis.com/kiln.v1.JobOutputs";
+    const NAME: &'static str = "JobFiles";
+    const FULL_NAME: &'static str = "kiln.v1.JobFiles";
+    const TYPE_URL: &'static str = "type.googleapis.com/kiln.v1.JobFiles";
 }
-impl ::buffa::Message for JobOutputs {
+impl ::buffa::Message for JobFiles {
     /// Returns the total encoded size in bytes.
     ///
     /// Accumulates in `u64` (which cannot overflow for in-memory
@@ -4529,8 +4529,8 @@ impl ::buffa::Message for JobOutputs {
         self.__buffa_unknown_fields.clear();
     }
 }
-impl ::buffa::ExtensionSet for JobOutputs {
-    const PROTO_FQN: &'static str = "kiln.v1.JobOutputs";
+impl ::buffa::ExtensionSet for JobFiles {
+    const PROTO_FQN: &'static str = "kiln.v1.JobFiles";
     fn unknown_fields(&self) -> &::buffa::UnknownFields {
         &self.__buffa_unknown_fields
     }
@@ -4538,7 +4538,7 @@ impl ::buffa::ExtensionSet for JobOutputs {
         &mut self.__buffa_unknown_fields
     }
 }
-impl ::buffa::json_helpers::ProtoElemJson for JobOutputs {
+impl ::buffa::json_helpers::ProtoElemJson for JobFiles {
     fn serialize_proto_json<S: ::serde::Serializer>(
         v: &Self,
         s: S,
@@ -4552,10 +4552,10 @@ impl ::buffa::json_helpers::ProtoElemJson for JobOutputs {
     }
 }
 #[doc(hidden)]
-pub const __JOB_OUTPUTS_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
-    type_url: "type.googleapis.com/kiln.v1.JobOutputs",
-    to_json: ::buffa::type_registry::any_to_json::<JobOutputs>,
-    from_json: ::buffa::type_registry::any_from_json::<JobOutputs>,
+pub const __JOB_FILES_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/kiln.v1.JobFiles",
+    to_json: ::buffa::type_registry::any_to_json::<JobFiles>,
+    from_json: ::buffa::type_registry::any_from_json::<JobFiles>,
     is_wkt: false,
 };
 /// Blob is a file in object storage.
@@ -6773,14 +6773,14 @@ pub struct CompleteJobRequest {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
     )]
     pub reason: ::buffa::alloc::string::String,
-    /// Output archives, uploaded with PrepareUpload.
+    /// File archives, uploaded with PrepareUpload.
     ///
-    /// Field 4: `outputs`
+    /// Field 4: `files`
     #[serde(
-        rename = "outputs",
+        rename = "files",
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
-    pub outputs: ::buffa::MessageField<JobOutputs, ::buffa::Inline<JobOutputs>>,
+    pub files: ::buffa::MessageField<JobFiles, ::buffa::Inline<JobFiles>>,
     /// Sequence number of the last event sent, so the server knows the log is
     /// complete.
     ///
@@ -6802,7 +6802,7 @@ impl ::core::fmt::Debug for CompleteJobRequest {
             .field("job_id", &self.job_id)
             .field("outcome", &self.outcome)
             .field("reason", &self.reason)
-            .field("outputs", &self.outputs)
+            .field("files", &self.files)
             .field("last_seq", &self.last_seq)
             .finish()
     }
@@ -6846,9 +6846,9 @@ impl ::buffa::Message for CompleteJobRequest {
         if !self.reason.is_empty() {
             size += 1u64 + ::buffa::types::string_encoded_len(&self.reason) as u64;
         }
-        if self.outputs.is_set() {
+        if self.files.is_set() {
             let __slot = __cache.reserve();
-            let inner_size = self.outputs.compute_size(__cache);
+            let inner_size = self.files.compute_size(__cache);
             __cache.set(__slot, inner_size);
             size
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
@@ -6879,13 +6879,13 @@ impl ::buffa::Message for CompleteJobRequest {
         if !self.reason.is_empty() {
             ::buffa::types::put_string_field(3u32, &self.reason, buf);
         }
-        if self.outputs.is_set() {
+        if self.files.is_set() {
             ::buffa::types::put_len_delimited_header(
                 4u32,
                 u64::from(__cache.consume_next()),
                 buf,
             );
-            self.outputs.write_to(__cache, buf);
+            self.files.write_to(__cache, buf);
         }
         if self.last_seq != 0u64 {
             ::buffa::types::put_uint64_field(5u32, self.last_seq, buf);
@@ -6932,7 +6932,7 @@ impl ::buffa::Message for CompleteJobRequest {
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
                 ::buffa::Message::merge_length_delimited(
-                    self.outputs.get_or_insert_default(),
+                    self.files.get_or_insert_default(),
                     buf,
                     ctx,
                 )?;
@@ -6955,7 +6955,7 @@ impl ::buffa::Message for CompleteJobRequest {
         self.job_id.clear();
         self.outcome = ::buffa::EnumValue::from(0);
         self.reason.clear();
-        self.outputs = ::buffa::MessageField::none();
+        self.files = ::buffa::MessageField::none();
         self.last_seq = 0u64;
         self.__buffa_unknown_fields.clear();
     }

@@ -15,7 +15,7 @@ use kiln_api::{JobResult, JobStatus, ReasonCode};
 use kiln_pipeline::ir;
 use kiln_proto::connect::kiln::v1::RunnerService;
 use kiln_store::logs::Event;
-use kiln_store::runners::{Output, Released};
+use kiln_store::runners::{JobFile, Released};
 use kiln_store::{Ending, NewRunner, OrgId, Runner};
 use uuid::Uuid;
 
@@ -372,9 +372,9 @@ impl Runners {
             .ok_or_else(|| format!("the run's pipeline has no job {:?}", data.job_name))?;
 
         // The needed jobs' results, by job key as `jobs.*` reads them, and
-        // their outputs, in the order the job lays them out.
+        // their files, in the order the job lays them out.
         let mut results = HashMap::new();
-        let mut outputs = HashMap::new();
+        let mut files = HashMap::new();
         for n in data.needs {
             if let Some(result) = n.result.map(JobResult::cel) {
                 let result = ir::JobResult {
@@ -384,12 +384,12 @@ impl Runners {
                 results.insert(n.name.clone(), result);
             }
             let mut archives = Vec::new();
-            for o in n.outputs {
+            for o in n.files {
                 let url = app
                     .blobs
                     .url(Method::GET, &o.blob_key, BLOB_URL_TTL)
                     .await
-                    .map_err(|e| format!("the outputs of {}: {e}", n.name))?;
+                    .map_err(|e| format!("the files of {}: {e}", n.name))?;
                 archives.push(ir::Blob {
                     key: o.blob_key,
                     size: o.size,
@@ -398,14 +398,14 @@ impl Runners {
                     ..Default::default()
                 });
             }
-            outputs.insert(n.name, archives);
+            files.insert(n.name, archives);
         }
         let needs = pipeline
             .concrete_needs(def)
             .into_iter()
             .map(|name| ir::NeededJob {
-                outputs: MessageField::some(ir::JobOutputs {
-                    archives: outputs.remove(&name).unwrap_or_default(),
+                files: MessageField::some(ir::JobFiles {
+                    archives: files.remove(&name).unwrap_or_default(),
                     ..Default::default()
                 }),
                 name,
@@ -908,23 +908,23 @@ impl RunnerService for Runners {
         let (org, lease) = (token.org, token.lease_seq);
         let (job, state) = self.leased(&token, &req.job_id).await?;
         let app = self.app();
-        // Outputs must be this job's uploads (PrepareUpload), so a runner
+        // Files must be this job's uploads (PrepareUpload), so a runner
         // can't point another job at someone else's blobs.
-        let prefix = format!("{org}/outputs/{job}/");
-        let mut outputs = Vec::new();
+        let prefix = format!("{org}/files/{job}/");
+        let mut files = Vec::new();
         for b in req
-            .outputs
+            .files
             .as_option()
             .map(|o| o.archives.clone())
             .unwrap_or_default()
         {
             if !b.key.starts_with(&prefix) {
                 return Err(ConnectError::invalid_argument(format!(
-                    "output {:?} wasn't uploaded for this job",
+                    "file archive {:?} wasn't uploaded for this job",
                     b.key
                 )));
             }
-            outputs.push(Output {
+            files.push(JobFile {
                 blob_key: b.key,
                 size: b.size,
                 sha256: b.sha256,
@@ -947,11 +947,10 @@ impl RunnerService for Runners {
         let holder = state.runner.ok_or_else(|| {
             ConnectError::failed_precondition("the job's lease is gone: it has no runner")
         })?;
-        let done = scheduler::complete_job(
-            &app.store, org, state.run, job, holder, lease, &end, &outputs,
-        )
-        .await
-        .map_err(internal)?;
+        let done =
+            scheduler::complete_job(&app.store, org, state.run, job, holder, lease, &end, &files)
+                .await
+                .map_err(internal)?;
         if done != Completed::Stale
             && let Err(e) = logs::store_log(app, org, job, state.attempt).await
         {
@@ -1006,7 +1005,7 @@ impl RunnerService for Runners {
         let token = self.job_token(&ctx, false).await?;
         let req = request.to_owned_message();
         let dir = match req.kind {
-            EnumValue::Known(ir::BlobKind::BLOB_KIND_OUTPUTS) => "outputs",
+            EnumValue::Known(ir::BlobKind::BLOB_KIND_FILES) => "files",
             EnumValue::Known(ir::BlobKind::BLOB_KIND_CACHE) => "cache",
             _ => return Err(ConnectError::invalid_argument("unknown blob kind")),
         };

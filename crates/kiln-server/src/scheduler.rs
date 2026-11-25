@@ -10,7 +10,7 @@ use std::time::Duration;
 use buffa::Message;
 use kiln_api::{JobResult, JobStatus, ReasonCode, RunResult, RunStatus};
 use kiln_pipeline::{Decision, Pipeline, Skip, decide_job, ir};
-use kiln_store::runners::{Lease, Output, Released, RetryFacts};
+use kiln_store::runners::{JobFile, Lease, Released, RetryFacts};
 use kiln_store::{Ending, Job, LockedRun, NewRun, OrgId, RunTx, Store};
 use uuid::Uuid;
 
@@ -116,7 +116,7 @@ pub enum Rerun {
 
 /// Starts the next attempt of an ended run, in one transaction: the chosen
 /// jobs go back to `pending` and are decided again. Jobs that aren't rerun
-/// keep their results and outputs, so the jobs that need them get them as
+/// keep their results and files, so the jobs that need them get them as
 /// before. Returns the new attempt.
 pub async fn rerun(store: &Store, org: OrgId, run: Uuid, which: Rerun) -> Result<i32, Error> {
     let mut tx = store.begin(org).await?;
@@ -300,7 +300,7 @@ pub enum Completed {
 }
 
 /// Ends a job leased to `runner` with lease `lease_seq` as `end` says,
-/// records its outputs, and advances its run, in one transaction.
+/// records its files, and advances its run, in one transaction.
 /// Idempotent for the same lease and result.
 #[allow(clippy::too_many_arguments)]
 pub async fn complete_job(
@@ -311,7 +311,7 @@ pub async fn complete_job(
     runner: Uuid,
     lease_seq: i64,
     end: &Ending,
-    outputs: &[Output],
+    files: &[JobFile],
 ) -> Result<Completed, Error> {
     let mut tx = store.begin(org).await?;
     let locked = tx.lock_run(run).await?.ok_or(Error::NotFound)?;
@@ -337,7 +337,7 @@ pub async fn complete_job(
         .finish_leased_job(job, runner, lease_seq, end, allowed)
         .await?
     {
-        tx.put_outputs(job, outputs).await?;
+        tx.put_files(job, files).await?;
         advance(&mut tx, run, &locked).await?;
         tx.commit().await?;
         return Ok(Completed::Done);

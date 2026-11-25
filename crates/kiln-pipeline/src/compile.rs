@@ -54,6 +54,7 @@ const STEP_KEYS: &[&str] = &[
     "env",
     "if",
     "cache",
+    "files",
     "outputs",
     "push",
     "timeout",
@@ -1390,7 +1391,16 @@ impl Compiler<'_> {
                     }
                     s.cache = MessageField::some(cache);
                 }
-                "outputs" => s.outputs = self.string_list(&f.value, &format!("{what}: outputs")),
+                "files" => s.files = self.string_list(&f.value, &format!("{what}: files")),
+                "outputs" => {
+                    let msg = if matches!(f.value.kind, Kind::Seq(_)) {
+                        "file paths are listed in `files:`; `outputs:` declares typed values"
+                    } else {
+                        "typed outputs are not built yet"
+                    };
+                    self.diags
+                        .add(f.value.pos, format!("{what}: outputs: {msg}"));
+                }
                 "timeout" => {
                     s.timeout_ms = self
                         .duration(&f.value, &format!("{what}: timeout"))

@@ -120,11 +120,11 @@ message StorageRequest {
   uint64 id = 1;
   // The operation.
   oneof request {
-    // Outputs of a job of this run. Reply: found, or not_found if it had
+    // Files of a job of this run. Reply: found, or not_found if it had
     // none.
-    GetOutputs get_outputs = 2;
-    // Store this job's outputs. Reply: stored.
-    PutOutputs put_outputs = 3;
+    GetFiles get_files = 2;
+    // Store this job's files. Reply: stored.
+    PutFiles put_files = 3;
     // A step cache entry. Reply: found, or not_found on a miss.
     CacheGet cache_get = 4;
     // Store a step cache entry. Reply: stored.
@@ -155,14 +155,14 @@ message DepsPut {
   string dir = 3;
 }
 
-// GetOutputs asks for a job's outputs.
-message GetOutputs {
+// GetFiles asks for a job's files.
+message GetFiles {
   // Job name.
   string job = 1;
 }
 
-// PutOutputs stores a job's outputs.
-message PutOutputs {
+// PutFiles stores a job's files.
+message PutFiles {
   // Job name.
   string job = 1;
   // Directory laid out like the workspace. The supervisor may move it.

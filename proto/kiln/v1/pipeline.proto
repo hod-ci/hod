@@ -7,7 +7,7 @@ package kiln.v1;
 //
 // v0 subset: push and pull request triggers, vars, jobs with needs, runs-on,
 // image, env, if, docker and matrix, and steps with run, env, if, dir, cache inputs and
-// outputs.
+// files.
 message Pipeline {
   // Format version from the source file's top-level `version:` key.
   uint32 version = 1;
@@ -279,8 +279,8 @@ message Step {
   Expr condition = 5;
   // Content-addressed step cache. Unset means the step always runs.
   StepCache cache = 6;
-  // Paths the step produces, passed to jobs that need this one.
-  repeated string outputs = 7;
+  // Paths the step produces (`files:`), passed to jobs that need this one.
+  repeated string files = 7;
   // Where the step is defined.
   Location location = 8;
   // Refs the step may push to, as globs on full ref names such as

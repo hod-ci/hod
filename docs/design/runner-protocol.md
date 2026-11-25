@@ -1,6 +1,6 @@
 # Runner protocol
 
-How `kiln runner` and `kiln-server` talk: registration, getting work, leases, events and logs, cancellation, outputs and the step cache. The messages are in [`proto/kiln/v1/runner.proto`](../../proto/kiln/v1/runner.proto). Background: [prior art](../research/prior-art.md) (Semaphore's sync endpoint, Woodpecker's `Extend`, Buildkite's chunked logs, GitLab's long polling, GitHub's job tokens and just-in-time runners).
+How `kiln runner` and `kiln-server` talk: registration, getting work, leases, events and logs, cancellation, job files and the step cache. The messages are in [`proto/kiln/v1/runner.proto`](../../proto/kiln/v1/runner.proto). Background: [prior art](../research/prior-art.md) (Semaphore's sync endpoint, Woodpecker's `Extend`, Buildkite's chunked logs, GitLab's long polling, GitHub's job tokens and just-in-time runners).
 
 ## 1. Shape
 
@@ -14,7 +14,7 @@ How `kiln runner` and `kiln-server` talk: registration, getting work, leases, ev
 | `GetAccessToken` | about once an hour | Assertion signed with the runner's key → access token |
 | `Sync` | in a loop | Report state, renew leases, receive actions (run, cancel, stop) |
 | `PushJobEvents` | while a job runs, about every 500 ms | Step events and log chunks, in order; the reply can cancel the job |
-| `CompleteJob` | when a job ends | Final result and the outputs manifest |
+| `CompleteJob` | when a job ends | Final result and the files manifest |
 | `LookupCache` / `CommitCache` | per cached step | Check and fill the step cache |
 | `PrepareUpload` | per output or cache entry | Get a URL to upload a blob to |
 
@@ -78,7 +78,7 @@ The runner runs one job with the same engine as `kiln run` ([ADR-0010](../adr/00
 - the **job** (`kiln.v1.Job`) from the run's pipeline IR snapshot, the pipeline's vars, and the event (`kiln.v1.Event`). Other jobs aren't sent: the engine evaluates vars from the vars and the event exactly as it does locally;
 - what `jobs.<name>` reads in CEL: the results of the jobs it needs, by job key, a matrix's instances already combined;
 - where to get the source: the commit SHA, the repository's own URL and, for repositories on the configured forge, the server's **git proxy** URL to clone from, authenticated by the job token ([ADR-0014](../adr/0014-git-through-the-server.md)). The token goes in an `http.extraHeader` set through the environment, never in a URL or `.git/config`, and `origin` is the repository's own URL afterwards;
-- the jobs it needs, a matrix's instances one by one, in the order their outputs are laid into the workspace, with their outputs as download URLs;
+- the jobs it needs, a matrix's instances one by one, in the order their files are laid into the workspace, with their files as download URLs;
 - the pool's default image and the **cancel grace period** (section 7);
 - a **job token** (`kjob_…`): valid only while this job is assigned or running under this lease, so ending or requeueing the job revokes it. It authenticates the clone, the job's RPCs and, later, OIDC token requests. The supervisor keeps it; the job process never sees it;
 - a **push token** (`kpush_…`) for each step granted `push:`, never on pull request runs. The engine gives that step alone the git config that sends `git push origin` through the proxy with the token, and the proxy refuses refs the step's patterns don't match.
@@ -152,12 +152,12 @@ Blobs never go through the server's RPCs. They go to blob storage with short-liv
 The runner can't tell the difference.
 
 **Outputs.**
-- When the job succeeds, the runner packs each step's declared outputs into a tar archive.
+- When the job succeeds, the runner packs each step's declared files into a tar archive.
 - It asks `PrepareUpload` for a URL, uploads the archive, and lists the archives in `CompleteJob`.
 - Jobs that need this one receive download URLs in their assignment.
 
 **Caches**. Two kinds of entry go through the same RPCs, told apart by `kind`:
-- **Step cache:** for a step with `cache.inputs`, the runner computes the key as the engine does locally and calls `LookupCache`. On a hit, the reply's `CacheHit` has a download URL for the stored outputs, and the step is skipped; on a miss it is unset. On a miss, the runner runs the step, uploads its outputs (`PrepareUpload` with `BLOB_KIND_CACHE`) and calls `CommitCache`.
+- **Step cache:** for a step with `cache.inputs`, the runner computes the key as the engine does locally and calls `LookupCache`. On a hit, the reply's `CacheHit` has a download URL for the stored files, and the step is skipped; on a miss it is unset. On a miss, the runner runs the step, uploads its files (`PrepareUpload` with `BLOB_KIND_CACHE`) and calls `CommitCache`.
 - **Dependency cache:** for a job with `cache:` ([pipeline-format.md](pipeline-format.md), section 7), the lookup also sends the entry's `family`. Without an entry for the exact key, the server returns the newest entry of the same family, with `exact` false, and the runner saves a new entry after the job.
 - The first commit for a key wins, so runners racing on the same key are harmless; the loser's blob is deleted.
 - Before committing, the server checks that the blob is under the job's own prefix (`<org>/cache/<job>/`) and has the stated size. The runner checks every download against the entry's SHA-256, and unpacks only plain paths inside the target directory.
@@ -180,9 +180,9 @@ Scopes live inside an org and project ([ADR-0011](../adr/0011-multi-org.md)). Re
 
 ## 9. Completing a job
 
-- `CompleteJob` carries the outcome, the reason, the outputs manifest and the last event sequence number sent. The runner sends every event before completing; if the server has stored fewer, it logs a warning and completes the job anyway (its log may be missing the end, for example after a server restart).
+- `CompleteJob` carries the outcome, the reason, the files manifest and the last event sequence number sent. The runner sends every event before completing; if the server has stored fewer, it logs a warning and completes the job anyway (its log may be missing the end, for example after a server restart).
 - The **outcome** (`JobOutcome`) is `SUCCESS`, or the reason code of why not, which decides whether the job ends as a `failure` (the pipeline's fault), an `error` (Kiln's or the infrastructure's), `timed_out` or `cancelled`:
-  - from the engine: `SCRIPT`, `MISSING_OUTPUT`, `OUTPUT_CONFLICT`, `EXPRESSION` (failures), `SETUP` (an error: image pull, container start, workspace), `STORAGE` (an error: fetching a needed job's outputs or storing its own), `TIMEOUT` and `CANCELLED`;
+  - from the engine: `SCRIPT`, `MISSING_OUTPUT`, `OUTPUT_CONFLICT`, `EXPRESSION` (failures), `SETUP` (an error: image pull, container start, workspace), `STORAGE` (an error: fetching a needed job's files or storing its own), `TIMEOUT` and `CANCELLED`;
   - from the supervisor: `CHECKOUT` and `RUNNER_ERROR` (the job process died without a result), both errors;
   - `UNSPECIFIED` is refused with `INVALID_ARGUMENT`.
 
@@ -192,7 +192,7 @@ Scopes live inside an org and project ([ADR-0011](../adr/0011-multi-org.md)). Re
 ## 10. The runner process
 
 - `kiln runner` is an async supervisor. It runs the `RegisterRunner`, `GetAccessToken` and `Sync` loop, makes every network call and holds the credentials: its key, its access token and its jobs' tokens.
-- Each job runs in a child process, `kiln runner job`, using the synchronous engine ([ADR-0010](../adr/0010-sync-engine-async-edges.md)). The child has no network access and no credentials. It talks to the supervisor over a pipe with length-prefixed protobuf (`proto/kiln/internal/v1/job_process.proto`): it sends events, and asks for outputs and cache entries to be fetched or stored. Each request is answered `found` (a directory), `not_found`, `stored` or with an error, `unavailable` (the server or blob store was unreachable or busy) or `failed` (anything else). The supervisor retries what may pass, twice, after 1 s and 4 s (as GitHub's and Buildkite's artifact uploads do), so an `unavailable` answer is final; the job then ends with `storage`.
+- Each job runs in a child process, `kiln runner job`, using the synchronous engine ([ADR-0010](../adr/0010-sync-engine-async-edges.md)). The child has no network access and no credentials. It talks to the supervisor over a pipe with length-prefixed protobuf (`proto/kiln/internal/v1/job_process.proto`): it sends events, and asks for job files and cache entries to be fetched or stored. Each request is answered `found` (a directory), `not_found`, `stored` or with an error, `unavailable` (the server or blob store was unreachable or busy) or `failed` (anything else). The supervisor retries what may pass, twice, after 1 s and 4 s (as GitHub's and Buildkite's artifact uploads do), so an `unavailable` answer is final; the job then ends with `storage`.
 - A job that crashes or hangs can't take down the loop that renews other jobs' leases.
 - Each job process runs in a process group of its own. The supervisor cancels a job by sending SIGTERM to the group, and SIGKILL after the grace period. When the job process exits, the supervisor kills whatever is left in the group, such as a server a step left in the background. A terminal's Ctrl-C reaches only the supervisor, which decides what happens to its jobs.
 - Apart from its identity, the runner keeps no state between jobs: workspaces are deleted when a job ends, and a killed runner's jobs come back through lease expiry.

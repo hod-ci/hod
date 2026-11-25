@@ -199,31 +199,31 @@ pub mod storage_request {
     /// The operation.
     #[derive(Clone, PartialEq, Debug)]
     pub enum Request {
-        GetOutputs(::buffa::alloc::boxed::Box<super::super::super::GetOutputs>),
-        PutOutputs(::buffa::alloc::boxed::Box<super::super::super::PutOutputs>),
+        GetFiles(::buffa::alloc::boxed::Box<super::super::super::GetFiles>),
+        PutFiles(::buffa::alloc::boxed::Box<super::super::super::PutFiles>),
         CacheGet(::buffa::alloc::boxed::Box<super::super::super::CacheGet>),
         CachePut(::buffa::alloc::boxed::Box<super::super::super::CachePut>),
         DepsGet(::buffa::alloc::boxed::Box<super::super::super::DepsGet>),
         DepsPut(::buffa::alloc::boxed::Box<super::super::super::DepsPut>),
     }
     impl ::buffa::Oneof for Request {}
-    impl From<super::super::super::GetOutputs> for Request {
-        fn from(v: super::super::super::GetOutputs) -> Self {
-            Self::GetOutputs(::buffa::alloc::boxed::Box::new(v))
+    impl From<super::super::super::GetFiles> for Request {
+        fn from(v: super::super::super::GetFiles) -> Self {
+            Self::GetFiles(::buffa::alloc::boxed::Box::new(v))
         }
     }
-    impl From<super::super::super::GetOutputs> for ::core::option::Option<Request> {
-        fn from(v: super::super::super::GetOutputs) -> Self {
+    impl From<super::super::super::GetFiles> for ::core::option::Option<Request> {
+        fn from(v: super::super::super::GetFiles) -> Self {
             Self::Some(Request::from(v))
         }
     }
-    impl From<super::super::super::PutOutputs> for Request {
-        fn from(v: super::super::super::PutOutputs) -> Self {
-            Self::PutOutputs(::buffa::alloc::boxed::Box::new(v))
+    impl From<super::super::super::PutFiles> for Request {
+        fn from(v: super::super::super::PutFiles) -> Self {
+            Self::PutFiles(::buffa::alloc::boxed::Box::new(v))
         }
     }
-    impl From<super::super::super::PutOutputs> for ::core::option::Option<Request> {
-        fn from(v: super::super::super::PutOutputs) -> Self {
+    impl From<super::super::super::PutFiles> for ::core::option::Option<Request> {
+        fn from(v: super::super::super::PutFiles) -> Self {
             Self::Some(Request::from(v))
         }
     }
@@ -275,11 +275,11 @@ pub mod storage_request {
             use ::serde::ser::SerializeMap;
             let mut map = s.serialize_map(Some(1))?;
             match self {
-                Self::GetOutputs(v) => {
-                    map.serialize_entry("getOutputs", &**v)?;
+                Self::GetFiles(v) => {
+                    map.serialize_entry("getFiles", &**v)?;
                 }
-                Self::PutOutputs(v) => {
-                    map.serialize_entry("putOutputs", &**v)?;
+                Self::PutFiles(v) => {
+                    map.serialize_entry("putFiles", &**v)?;
                 }
                 Self::CacheGet(v) => {
                     map.serialize_entry("cacheGet", &**v)?;

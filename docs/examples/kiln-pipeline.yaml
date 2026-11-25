@@ -39,7 +39,7 @@ jobs:
       - run: go build -o dist/app ./cmd/app
         cache:
           inputs: [go.sum, "**/*.go"]
-        outputs: [dist/]                # passed to downstream jobs automatically
+        files: [dist/]                # passed to downstream jobs automatically
 
   deploy:
     needs: [build]

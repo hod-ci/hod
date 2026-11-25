@@ -25,7 +25,7 @@ jobs:
     image: alpine:3.22
     steps:
       - run: mkdir -p out && echo made > out/a.txt && echo first
-        outputs: [out/]
+        files: [out/]
       - run: echo second
   use:
     needs: [make]
@@ -35,7 +35,7 @@ jobs:
       - run: mkdir -p gen && echo g > gen/f && echo ran
         cache:
           inputs: [input.txt]
-        outputs: [gen/]
+        files: [gen/]
   slow:
     image: alpine:3.22
     steps:
@@ -284,13 +284,13 @@ impl Supervisor {
             pipe::Stored::default().into()
         };
         match r {
-            storage_request::Request::GetOutputs(g) => {
-                self.requests.push(format!("get_outputs {}", g.job));
-                found(self.storage.join("outputs").join(&g.job))
+            storage_request::Request::GetFiles(g) => {
+                self.requests.push(format!("get_files {}", g.job));
+                found(self.storage.join("files").join(&g.job))
             }
-            storage_request::Request::PutOutputs(p) => {
-                self.requests.push(format!("put_outputs {}", p.job));
-                store(&p.dir, self.storage.join("outputs").join(&p.job))
+            storage_request::Request::PutFiles(p) => {
+                self.requests.push(format!("put_files {}", p.job));
+                store(&p.dir, self.storage.join("files").join(&p.job))
             }
             storage_request::Request::CacheGet(c) => {
                 self.requests.push("cache_get".into());
@@ -389,9 +389,9 @@ fn runs_a_job_and_reports_its_events_and_outputs() {
         s.outcomes(),
         [(0, O::STEP_OUTCOME_SUCCESS), (1, O::STEP_OUTCOME_SUCCESS)]
     );
-    assert_eq!(s.requests, ["put_outputs make"]);
+    assert_eq!(s.requests, ["put_files make"]);
     assert_eq!(
-        fs::read_to_string(f.storage().join("outputs/make/out/a.txt")).unwrap(),
+        fs::read_to_string(f.storage().join("files/make/out/a.txt")).unwrap(),
         "made\n"
     );
 }
@@ -408,12 +408,7 @@ fn gets_needed_outputs_and_uses_the_step_cache() {
     assert_eq!(first.logs()[&Some(0)], ["made"], "outputs of make arrived");
     assert_eq!(
         first.requests,
-        [
-            "get_outputs make",
-            "cache_get",
-            "cache_put",
-            "put_outputs use"
-        ]
+        ["get_files make", "cache_get", "cache_put", "put_files use"]
     );
 
     let mut second = f.start("use", &["make"], 3);
@@ -425,7 +420,7 @@ fn gets_needed_outputs_and_uses_the_step_cache() {
     );
     assert_eq!(
         second.requests,
-        ["get_outputs make", "cache_get", "put_outputs use"]
+        ["get_files make", "cache_get", "put_files use"]
     );
 }
 
@@ -443,7 +438,7 @@ fn a_job_without_cache_scopes_never_asks_for_the_cache() {
             s.outcomes(),
             [(0, O::STEP_OUTCOME_SUCCESS), (1, O::STEP_OUTCOME_SUCCESS)]
         );
-        assert_eq!(s.requests, ["get_outputs make", "put_outputs use"]);
+        assert_eq!(s.requests, ["get_files make", "put_files use"]);
     }
 }
 

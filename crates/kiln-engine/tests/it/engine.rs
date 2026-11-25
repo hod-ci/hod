@@ -100,7 +100,7 @@ jobs:
   make:
     steps:
       - run: mkdir -p out && echo built-from-$(cat input.txt) > out/artifact.txt
-        outputs: [out/]
+        files: [out/]
   use:
     needs: [make]
     steps:
@@ -118,7 +118,7 @@ jobs:
         JobResult::Success,
         "jobs that don't need make don't get its outputs"
     );
-    assert!(r.dir.join("outputs/make/out/artifact.txt").is_file());
+    assert!(r.dir.join("files/make/out/artifact.txt").is_file());
     assert!(r.dir.join("logs/use/01.log").is_file());
     assert!(!r.dir.join("work/make").exists(), "workspaces are removed");
 }
@@ -261,7 +261,7 @@ jobs:
       - run: mkdir -p gen && date +%s%N > gen/stamp && echo ran
         cache:
           inputs: [input.txt]
-        outputs: [gen/]
+        files: [gen/]
       - run: test -s gen/stamp
 "#;
     let (first, logs1) = f.run(pipeline, |_| {});
@@ -271,7 +271,7 @@ jobs:
         StepOutcome::Success
     );
     assert_eq!(logs1.logs("gen"), ["ran"]);
-    let stamp = fs::read_to_string(first.dir.join("outputs/gen/gen/stamp")).unwrap();
+    let stamp = fs::read_to_string(first.dir.join("files/gen/gen/stamp")).unwrap();
 
     let (second, logs2) = f.run(pipeline, |_| {});
     assert_eq!(
@@ -283,7 +283,7 @@ jobs:
         "{:?}",
         logs2.logs("gen")
     );
-    let restored = fs::read_to_string(second.dir.join("outputs/gen/gen/stamp")).unwrap();
+    let restored = fs::read_to_string(second.dir.join("files/gen/gen/stamp")).unwrap();
     assert_eq!(restored, stamp, "outputs come from the cache");
 
     let (no_cache, _) = f.run(pipeline, |o| o.use_cache = false);
@@ -305,7 +305,7 @@ jobs:
 fn missing_output_fails_the_job() {
     let f = Fixture::new("missing");
     let (r, _) = f.run(
-        "version: 0\non: [push]\njobs:\n  a:\n    steps:\n      - run: 'true'\n        outputs: [dist/]\n",
+        "version: 0\non: [push]\njobs:\n  a:\n    steps:\n      - run: 'true'\n        files: [dist/]\n",
         |_| {},
     );
     let a = r.job("a").unwrap();
@@ -313,7 +313,7 @@ fn missing_output_fails_the_job() {
     assert_eq!(a.code, Some(ReasonCode::MissingOutput));
     assert_eq!(
         a.reason,
-        "step 1 (true) declares output \"dist/\", but it doesn't exist"
+        "step 1 (true) declares the file \"dist/\", but it doesn't exist"
     );
 }
 
@@ -451,21 +451,21 @@ impl Recorded {
 }
 
 impl Storage for Recorded {
-    fn outputs(&self, job: &str) -> Result<Option<PathBuf>, StorageError> {
-        self.call(format!("outputs {job}"));
+    fn files(&self, job: &str) -> Result<Option<PathBuf>, StorageError> {
+        self.call(format!("files {job}"));
         if let Some(e) = &self.fail {
             return Err(e.clone());
         }
-        let dir = self.root.join("outputs").join(job);
+        let dir = self.root.join("files").join(job);
         Ok(dir.is_dir().then_some(dir))
     }
 
-    fn put_outputs(&self, job: &str, staged: &Path) -> Result<(), StorageError> {
-        self.call(format!("put_outputs {job}"));
+    fn put_files(&self, job: &str, staged: &Path) -> Result<(), StorageError> {
+        self.call(format!("put_files {job}"));
         if let Some(e) = &self.fail {
             return Err(e.clone());
         }
-        Ok(copy_entry(staged, &self.root.join("outputs").join(job))?)
+        Ok(copy_entry(staged, &self.root.join("files").join(job))?)
     }
 
     fn cache_get(&self, key: &str) -> Result<Option<PathBuf>, StorageError> {
@@ -511,7 +511,7 @@ jobs:
   make:
     steps:
       - run: mkdir -p out && echo made-from-$(cat input.txt) > out/artifact.txt
-        outputs: [out/]
+        files: [out/]
   use:
     needs: [make]
     steps:
@@ -519,7 +519,7 @@ jobs:
       - run: mkdir -p gen && echo generated > gen/file && echo ran
         cache:
           inputs: [input.txt]
-        outputs: [gen/]
+        files: [gen/]
 "#,
         &mut checker,
     )
@@ -565,9 +565,9 @@ jobs:
 
     let (make, _) = job("make", &HashMap::new(), 1);
     assert_eq!(make.result, JobResult::Success, "{make:#?}");
-    assert_eq!(storage.calls(), ["put_outputs make"]);
+    assert_eq!(storage.calls(), ["put_files make"]);
     assert_eq!(
-        fs::read_to_string(f.dir.join("storage/outputs/make/out/artifact.txt")).unwrap(),
+        fs::read_to_string(f.dir.join("storage/files/make/out/artifact.txt")).unwrap(),
         "made-from-v1\n"
     );
 
@@ -583,7 +583,7 @@ jobs:
     assert_eq!(first.result, JobResult::Success, "{first:#?}");
     assert_eq!(
         storage.calls(),
-        ["outputs make", "cache_get", "cache_put", "put_outputs use"]
+        ["files make", "cache_get", "cache_put", "put_files use"]
     );
     let tagged: Vec<(Option<usize>, String)> = events
         .0
@@ -608,10 +608,10 @@ jobs:
     assert_eq!(second.steps[1].outcome, StepOutcome::Cached);
     assert_eq!(
         storage.calls(),
-        ["outputs make", "cache_get", "put_outputs use"],
+        ["files make", "cache_get", "put_files use"],
         "a hit doesn't store again"
     );
-    assert!(f.dir.join("storage/outputs/use/gen/file").is_file());
+    assert!(f.dir.join("storage/files/use/gen/file").is_file());
     assert!(
         !f.dir.join("unused-state").exists(),
         "run_job doesn't use state_dir"
@@ -631,7 +631,7 @@ jobs:
   make:
     steps:
       - run: mkdir -p out && echo made > out/a
-        outputs: [out/]
+        files: [out/]
   use:
     needs: [make]
     steps:
@@ -684,7 +684,7 @@ jobs:
     let make = job("make", &HashMap::new());
     assert_eq!(make.result, JobResult::Error, "{make:#?}");
     assert_eq!(make.code, Some(ReasonCode::Storage));
-    assert_eq!(make.reason, "storing outputs: the server is down");
+    assert_eq!(make.reason, "storing files: the server is down");
     assert_eq!(
         make.steps.len(),
         1,
@@ -692,7 +692,7 @@ jobs:
     );
     assert_eq!(
         storage.calls(),
-        ["put_outputs make"],
+        ["put_files make"],
         "the engine doesn't retry"
     );
 
@@ -700,7 +700,7 @@ jobs:
     assert_eq!(used.code, Some(ReasonCode::Storage), "{used:#?}");
     assert_eq!(
         used.reason,
-        "fetching the outputs of make: the server is down"
+        "fetching the files of make: the server is down"
     );
     assert!(used.steps.is_empty(), "no step runs without its inputs");
 }
@@ -847,7 +847,7 @@ jobs:
     env: {T: '${{ matrix.t }}'}
     steps:
       - run: mkdir -p dist/$T && echo $T > dist/$T/bin && echo same > dist/README
-        outputs: [dist/]
+        files: [dist/]
   release:
     needs: [build]
     steps:
@@ -882,15 +882,15 @@ jobs:
     env: {T: '${{ matrix.t }}'}
     steps:
       - run: mkdir -p dist && echo $T > dist/bin
-        outputs: [dist/]
+        files: [dist/]
   plain:
     steps:
       - run: echo p > shared
-        outputs: [shared]
+        files: [shared]
   other:
     steps:
       - run: mkdir shared && touch shared/f
-        outputs: [shared/]
+        files: [shared/]
   release:
     needs: [build]
     steps: [{run: 'true'}]
@@ -905,13 +905,13 @@ jobs:
     assert_eq!(release.code, Some(ReasonCode::OutputConflict));
     assert_eq!(
         release.reason,
-        "build (x) and build (y) both output dist/bin, with different contents"
+        "build (x) and build (y) both have the file dist/bin, with different contents"
     );
     let both = r.job("both").unwrap();
     assert_eq!(both.code, Some(ReasonCode::OutputConflict));
     assert_eq!(
         both.reason,
-        "plain outputs the file shared and other the directory"
+        "plain has the file shared where other has a directory"
     );
 }
 

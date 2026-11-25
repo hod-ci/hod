@@ -83,7 +83,7 @@ pub(crate) async fn run(
         dir,
         events: Vec::new(),
         event_bytes: 0,
-        outputs: Vec::new(),
+        files: Vec::new(),
         control,
         cancelled: false,
         abandoned: false,
@@ -102,8 +102,8 @@ struct Task {
     /// Events not yet accepted by the server, in order.
     events: Vec<ir::JobEvent>,
     event_bytes: usize,
-    /// Output archives uploaded, for `CompleteJob`.
-    outputs: Vec<ir::Blob>,
+    /// File archives uploaded, for `CompleteJob`.
+    files: Vec<ir::Blob>,
     control: watch::Receiver<Control>,
     /// The server asked to cancel the job.
     cancelled: bool,
@@ -313,8 +313,8 @@ impl Task {
                     }
                 },
                 Some(done) = storage.join_next() => {
-                    let (reply, output) = done.map_err(|e| format!("a storage request: {e}"))?;
-                    self.outputs.extend(output);
+                    let (reply, archive) = done.map_err(|e| format!("a storage request: {e}"))?;
+                    self.files.extend(archive);
                     write_frame(&mut stdin, &reply)
                         .await
                         .map_err(|e| format!("answering the job: {e}"))?;
@@ -412,8 +412,8 @@ impl Task {
             job_id: self.a.job_id.clone(),
             outcome: outcome.into(),
             reason: reason.into(),
-            outputs: MessageField::some(ir::JobOutputs {
-                archives: self.outputs.clone(),
+            files: MessageField::some(ir::JobFiles {
+                archives: self.files.clone(),
                 ..Default::default()
             }),
             last_seq,
@@ -473,7 +473,7 @@ struct StorageCtx {
 
 impl StorageCtx {
     /// Carries out one storage request from the job process. Returns the
-    /// reply, and an output archive uploaded for `CompleteJob`.
+    /// reply, and a file archive uploaded for `CompleteJob`.
     async fn handle(
         self: Arc<Self>,
         r: pipe::StorageRequest,
@@ -482,22 +482,22 @@ impl StorageCtx {
         let put = matches!(
             r.request,
             Some(
-                storage_request::Request::PutOutputs(_)
+                storage_request::Request::PutFiles(_)
                     | storage_request::Request::CachePut(_)
                     | storage_request::Request::DepsPut(_)
             )
         );
-        let mut output = None;
+        let mut archive = None;
         let result: Reply = match r.request {
-            Some(storage_request::Request::GetOutputs(g)) => self.get_outputs(&g.job, id).await,
-            Some(storage_request::Request::PutOutputs(p)) => {
+            Some(storage_request::Request::GetFiles(g)) => self.get_files(&g.job, id).await,
+            Some(storage_request::Request::PutFiles(p)) => {
                 let staged = Path::new(&p.dir);
                 let up = self
-                    .pack_and_upload(staged, ir::BlobKind::BLOB_KIND_OUTPUTS, id)
+                    .pack_and_upload(staged, ir::BlobKind::BLOB_KIND_FILES, id)
                     .await;
                 let _ = tokio::fs::remove_dir_all(staged).await;
                 up.map(|blob| {
-                    output = Some(blob);
+                    archive = Some(blob);
                     None
                 })
             }
@@ -538,27 +538,27 @@ impl StorageCtx {
             ))),
             ..Default::default()
         };
-        (reply, output)
+        (reply, archive)
     }
 
-    /// Downloads and unpacks the outputs of `job`, one the job needs.
-    async fn get_outputs(&self, job: &str, id: u64) -> Reply {
-        let Some(outputs) = self
+    /// Downloads and unpacks the files of `job`, one the job needs.
+    async fn get_files(&self, job: &str, id: u64) -> Reply {
+        let Some(files) = self
             .a
             .needs
             .iter()
             .find(|n| n.name == job)
-            .and_then(|n| n.outputs.as_option())
+            .and_then(|n| n.files.as_option())
             .filter(|o| !o.archives.is_empty())
         else {
             return Ok(None);
         };
         let dir = self.dir.join("inputs").join(kiln_pipeline::path_name(job));
-        for (i, blob) in outputs.archives.iter().enumerate() {
+        for (i, blob) in files.archives.iter().enumerate() {
             let file = self.dir.join(format!("input-{id}-{i}.tar.gz"));
             let got = retrying(&STORAGE_RETRIES, || self.fetch(blob, &file, &dir)).await;
             let _ = tokio::fs::remove_file(&file).await;
-            got.map_err(|e| e.context(format_args!("the outputs of {job}")))?;
+            got.map_err(|e| e.context(format_args!("the files of {job}")))?;
         }
         Ok(Some((dir, true)))
     }

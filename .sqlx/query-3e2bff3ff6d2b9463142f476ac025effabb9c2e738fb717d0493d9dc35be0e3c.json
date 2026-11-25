@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "DELETE FROM job_outputs WHERE org_id = $1 AND job_id = $2",
+  "query": "DELETE FROM job_files WHERE org_id = $1 AND job_id = $2",
   "describe": {
     "columns": [],
     "parameters": {
@@ -11,5 +11,5 @@
     },
     "nullable": []
   },
-  "hash": "6026dfc8619ea854e2a83f04b0d9a8d238411871f5c575a38fb471bb5e85793e"
+  "hash": "3e2bff3ff6d2b9463142f476ac025effabb9c2e738fb717d0493d9dc35be0e3c"
 }

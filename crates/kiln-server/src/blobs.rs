@@ -1,4 +1,4 @@
-//! Blob storage (ADR-0009): logs, job outputs and step-cache entries.
+//! Blob storage (ADR-0009): logs, job files and step-cache entries.
 //!
 //! Runners only ever `GET` or `PUT` a short-lived URL the server hands out.
 //! With `file://` storage the server signs its own URLs (HMAC-SHA256 with a
@@ -302,7 +302,7 @@ mod tests {
 
     #[test]
     fn keys_stay_inside_their_segments() {
-        assert!(valid_key("0192a/outputs/build.tar"));
+        assert!(valid_key("0192a/files/build.tar"));
         for bad in [
             "", "/a", "a/", "a//b", "a/../b", "./a", "a b", "a?b", "a%2e",
         ] {

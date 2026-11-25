@@ -90,7 +90,7 @@ jobs:
       NODE_ENV: production
     steps:
       - run: npm ci && npm run build
-        outputs: [dist/]
+        files: [dist/]
 
   package:
     needs: [build]
@@ -101,7 +101,7 @@ jobs:
         run: mkdir -p release && tar -czf "release/app-$VERSION.tar.gz" dist/
         env:
           VERSION: ${{ event.semver.version }}
-        outputs: [release/]
+        files: [release/]
 ```
 
 What each part does:
@@ -110,10 +110,10 @@ What each part does:
 - **`vars`** are named [CEL](https://cel.dev) expressions, computed once per run, that other expressions read as `vars.<name>`.
 - **`if`** on a job or a step is a CEL expression. Every expression is type-checked when the pipeline is compiled, so a typo in a field name is an error from `kiln validate`, not a job that silently never runs. Quote expressions that start with `!` or contain `: ` (YAML would read them otherwise).
 - **`needs`** orders jobs. A job runs when every job it needs succeeded, and is skipped otherwise, unless its `if` reads their results (`if: jobs.test.result == "failure"` runs a job when `test` failed). Jobs without `needs` between them run at the same time.
-- **`outputs`** on a step lists files or directories it produces. When the job succeeds, they are copied into every job that directly `needs` it, at the same paths. Nothing else passes between jobs: each job starts from a fresh copy of your project.
+- **`files`** on a step lists files or directories it produces. When the job succeeds, they are copied into every job that directly `needs` it, at the same paths. Nothing else passes between jobs: each job starts from a fresh copy of your project.
 - **`env`** sets environment variables, on a job or a step. `${{ ... }}` is a CEL expression whose value is put into the variable. Values from the event reach scripts only through variables like this, never pasted into the script, so a branch name can't inject shell code.
 - **`cache: [npm]`** on a job keeps npm's download cache between runs. Presets exist for `npm`, `pip`, `go` and `rust` (`kiln plan --expand` shows what one becomes). Your own: `cache: [{paths: [$HOME/.m2/repository], key_files: [pom.xml]}]`; paths are expanded in the job's shell, so `$HOME` is the container's.
-- **`cache.inputs`** on a step is the step cache: when nothing the step depends on changed (the files matching the inputs, its script, env, image, and the outputs it got from needed jobs), the step is skipped and its declared outputs are restored. Use it on steps whose result only depends on those inputs.
+- **`cache.inputs`** on a step is the step cache: when nothing the step depends on changed (the files matching the inputs, its script, env, image, and the files it got from needed jobs), the step is skipped and its declared files are restored. Use it on steps whose result only depends on those inputs.
 
 ### Common conditions
 
@@ -166,7 +166,7 @@ kiln run --changed docs/a.md,docs/b.md # say which files changed
 kiln run --job build                   # only build and the jobs it needs
 kiln run -j 2                          # at most two jobs at once (default: CPUs, up to 4)
 kiln run --no-cache                    # run every step: ignore the step cache
-kiln run --outputs out                 # copy each job's outputs into out/<job>/ (out/ in .gitignore)
+kiln run --files out                   # copy each job's files into out/<job>/ (out/ in .gitignore)
 kiln run --keep-workspaces             # keep the jobs' workspaces, to look around after
 ```
 
@@ -194,7 +194,7 @@ jobs:
 - **"Docker isn't available"**: start Docker, and check that `docker ps` works as your user (add yourself to the `docker` group, then log in again).
 - **Steps can't reach the internet** (`npm ci` or `apt-get` hang or can't resolve names): Docker's default bridge network doesn't work on some machines. Try `kiln run --network host`.
 - **A step can't find a tool**: the job's image doesn't have it. Pick an image that does, or install it in a step.
-- **Files are owned by root afterwards**: they aren't in your project; jobs work on a copy. Only `--outputs` copies files back, owned by you.
+- **Files are owned by root afterwards**: they aren't in your project; jobs work on a copy. Only `--files` copies files back, owned by you.
 - **`not supported in v0 yet`**: the key is part of the design but not built yet (`services`, `secrets`, `uses`, `timeout` and others). Tell us which ones you missed.
 - **A step was skipped as `(cached)`** when you didn't expect it: its inputs didn't change. `--no-cache` runs everything.
 
@@ -211,7 +211,7 @@ Kiln looks like GitHub Actions on purpose, but it isn't compatible with it, and 
 | `uses: actions/setup-go@v5` with `go-version` | `image: golang:1.23` |
 | `uses: actions/cache@v4` with `path` and `key: ...hashFiles(...)` | `cache: [go]`, or `cache: [{paths: [...], key_files: [...]}]` |
 | (nothing) | `cache.inputs` on a step: skip it when its inputs didn't change |
-| `actions/upload-artifact` and `download-artifact` | `outputs:` on a step; jobs that `needs` it get them |
+| `actions/upload-artifact` and `download-artifact` | `files:` on a step; jobs that `needs` it get them |
 | `needs: [test]` | the same |
 | `env:` | the same, on jobs and steps |
 | `working-directory: web` | `dir: web` |
@@ -264,7 +264,7 @@ jobs:
     cache: [go]
     steps:
       - run: go build -o dist/app ./cmd/app
-        outputs: [dist/]
+        files: [dist/]
 
   deploy:
     needs: [build]

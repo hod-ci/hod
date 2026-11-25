@@ -11,7 +11,7 @@ use kiln_executor::Docker;
 use crate::console::Console;
 use crate::{EventArgs, FileArg, Result, event, git, load};
 
-/// How many old run directories (logs, outputs) to keep.
+/// How many old run directories (logs, files) to keep.
 const KEEP_RUNS: usize = 20;
 
 #[derive(Args)]
@@ -32,9 +32,9 @@ pub(crate) struct RunArgs {
     /// Keep job workspaces in the run directory, for debugging
     #[arg(long)]
     keep_workspaces: bool,
-    /// Copy each job's `outputs:` into DIR/<job>/ when the run ends
+    /// Copy each job's `files:` into DIR/<job>/ when the run ends
     #[arg(long, value_name = "DIR")]
-    outputs: Option<PathBuf>,
+    files: Option<PathBuf>,
     /// Image for jobs without `image:` (that don't target macOS or Windows)
     #[arg(long, value_name = "IMAGE", default_value = "debian:12-slim")]
     default_image: String,
@@ -60,8 +60,8 @@ pub(crate) fn run(args: RunArgs) -> Result<ExitCode> {
 
     let root = project_root(&path);
     let (source, from_git) = source(&root)?;
-    if let Some(dir) = &args.outputs {
-        check_outputs_dir(&root, dir, from_git)?;
+    if let Some(dir) = &args.files {
+        check_files_dir(&root, dir, from_git)?;
     }
     let state = kiln_cel::cache_dir().ok_or("no cache directory: set KILN_CACHE_DIR")?;
     let mut opts = Options::new(source, state.clone());
@@ -104,8 +104,8 @@ pub(crate) fn run(args: RunArgs) -> Result<ExitCode> {
     let console = Arc::new(Console::new(&names).with_service_logs(args.service_logs));
     let report = kiln_engine::run(&pipeline, &event, &opts, console.clone())?;
     console.summary(&report);
-    if let Some(dir) = &args.outputs {
-        copy_outputs(&report, dir)?;
+    if let Some(dir) = &args.files {
+        copy_files(&report, dir)?;
     }
     kiln_engine::prune_runs(&state, KEEP_RUNS);
     Ok(if report.success() {
@@ -115,14 +115,14 @@ pub(crate) fn run(args: RunArgs) -> Result<ExitCode> {
     })
 }
 
-/// Copies the outputs of the run's jobs into `dir/<job>/`, replacing what an
-/// earlier run left there for the same job. Jobs that stored no outputs
+/// Copies the files of the run's jobs into `dir/<job>/`, replacing what an
+/// earlier run left there for the same job. Jobs that stored no files
 /// (they declare none, or didn't succeed) are left out.
-fn copy_outputs(report: &kiln_engine::RunReport, dir: &Path) -> Result<()> {
+fn copy_files(report: &kiln_engine::RunReport, dir: &Path) -> Result<()> {
     let mut copied = 0;
     for job in &report.jobs {
         let path = kiln_pipeline::path_name(&job.name);
-        let from = report.dir.join("outputs").join(&path);
+        let from = report.dir.join("files").join(&path);
         if !from.is_dir() {
             continue;
         }
@@ -130,17 +130,12 @@ fn copy_outputs(report: &kiln_engine::RunReport, dir: &Path) -> Result<()> {
         if to.exists() {
             std::fs::remove_dir_all(&to).map_err(|e| format!("{}: {e}", to.display()))?;
         }
-        kiln_engine::copy_entry(&from, &to).map_err(|e| {
-            format!(
-                "copying the outputs of {} to {}: {e}",
-                job.name,
-                to.display()
-            )
-        })?;
+        kiln_engine::copy_entry(&from, &to)
+            .map_err(|e| format!("copying the files of {} to {}: {e}", job.name, to.display()))?;
         copied += 1;
     }
     if copied > 0 {
-        println!("outputs: {}", dir.display());
+        println!("files: {}", dir.display());
     }
     Ok(())
 }
@@ -161,10 +156,10 @@ fn project_root(pipeline: &Path) -> PathBuf {
     git(&["-C", &dir.to_string_lossy(), "rev-parse", "--show-toplevel"]).map_or(dir, PathBuf::from)
 }
 
-/// Refuses an `--outputs` directory that the next run would copy as part of
+/// Refuses a `--files` directory that the next run would copy as part of
 /// the project, or whose `<job>` directories could be the user's own: one
 /// inside the project, unless git ignores it (`out/` in `.gitignore`).
-fn check_outputs_dir(root: &Path, dir: &Path, from_git: bool) -> Result<()> {
+fn check_files_dir(root: &Path, dir: &Path, from_git: bool) -> Result<()> {
     let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     let abs = absolute(dir)?;
     if !abs.starts_with(&root) {
@@ -189,7 +184,7 @@ fn check_outputs_dir(root: &Path, dir: &Path, from_git: bool) -> Result<()> {
         return Ok(());
     }
     Err(format!(
-        "--outputs {}: that is inside the project ({}), where a job's outputs could replace your own files. \
+        "--files {}: that is inside the project ({}), where a job's files could replace your own. \
          Pick a directory outside it, or one that .gitignore ignores (such as out/).",
         dir.display(),
         root.display()

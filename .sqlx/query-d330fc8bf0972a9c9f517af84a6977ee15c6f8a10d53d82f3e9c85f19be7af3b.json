@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO job_files (org_id, job_id, blob_key, size, sha256)\n                   VALUES ($1, $2, $3, $4, $5)\n                   ON CONFLICT (org_id, job_id, blob_key) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d330fc8bf0972a9c9f517af84a6977ee15c6f8a10d53d82f3e9c85f19be7af3b"
+}

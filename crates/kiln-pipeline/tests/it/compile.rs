@@ -72,6 +72,13 @@ const ERROR_CASES: &[(&str, &str, &[&str])] = &[
         &[r#"5:5: job a: unknown key "need" (did you mean "needs"?)"#],
     ),
     (
+        "file paths in outputs",
+        "version: 0\non: [push]\njobs:\n  a:\n    steps:\n      - run: x\n        outputs: [dist/]\n",
+        &[
+            "a: step 1: outputs: file paths are listed in `files:`; `outputs:` declares typed values",
+        ],
+    ),
+    (
         "docker not a boolean",
         "version: 0\non: [push]\njobs:\n  a:\n    docker: yes\n    steps: [{run: x}]\n",
         &["5:13: job a: docker must be true or false"],

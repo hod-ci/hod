@@ -363,7 +363,7 @@ impl ::buffa::Enumeration for ConcurrencyPolicy {
 ///
 /// v0 subset: push and pull request triggers, vars, jobs with needs, runs-on,
 /// image, env, if, docker and matrix, and steps with run, env, if, dir, cache inputs and
-/// outputs.
+/// files.
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
@@ -4511,15 +4511,15 @@ pub struct Step {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub cache: ::buffa::MessageField<StepCache, ::buffa::Inline<StepCache>>,
-    /// Paths the step produces, passed to jobs that need this one.
+    /// Paths the step produces (`files:`), passed to jobs that need this one.
     ///
-    /// Field 7: `outputs`
+    /// Field 7: `files`
     #[serde(
-        rename = "outputs",
+        rename = "files",
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
-    pub outputs: ::buffa::alloc::vec::Vec<::buffa::alloc::string::String>,
+    pub files: ::buffa::alloc::vec::Vec<::buffa::alloc::string::String>,
     /// Where the step is defined.
     ///
     /// Field 8: `location`
@@ -4576,7 +4576,7 @@ impl ::core::fmt::Debug for Step {
             .field("env", &self.env)
             .field("condition", &self.condition)
             .field("cache", &self.cache)
-            .field("outputs", &self.outputs)
+            .field("files", &self.files)
             .field("location", &self.location)
             .field("push", &self.push)
             .field("timeout_ms", &self.timeout_ms)
@@ -4642,7 +4642,7 @@ impl ::buffa::Message for Step {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
-        for v in &self.outputs {
+        for v in &self.files {
             size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
         }
         if self.location.is_set() {
@@ -4707,7 +4707,7 @@ impl ::buffa::Message for Step {
             );
             self.cache.write_to(__cache, buf);
         }
-        for v in &self.outputs {
+        for v in &self.files {
             ::buffa::types::put_string_field(7u32, v, buf);
         }
         if self.location.is_set() {
@@ -4808,7 +4808,7 @@ impl ::buffa::Message for Step {
                 ctx.register_element_memory(
                     ::buffa::__private::element_footprint(&__elem),
                 )?;
-                self.outputs.push(__elem);
+                self.files.push(__elem);
             }
             8u32 => {
                 ::buffa::encoding::check_wire_type(
@@ -4864,7 +4864,7 @@ impl ::buffa::Message for Step {
         self.env.clear();
         self.condition = ::buffa::MessageField::none();
         self.cache = ::buffa::MessageField::none();
-        self.outputs.clear();
+        self.files.clear();
         self.location = ::buffa::MessageField::none();
         self.push.clear();
         self.timeout_ms = 0u64;

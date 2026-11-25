@@ -5203,12 +5203,10 @@ pub struct NeededJobView<'a> {
     ///
     /// Field 1: `name`
     pub name: &'a str,
-    /// Its output archives, one per step with outputs.
+    /// Its file archives, one per step with files.
     ///
-    /// Field 2: `outputs`
-    pub outputs: ::buffa::MessageFieldView<
-        super::super::__buffa::view::JobOutputsView<'a>,
-    >,
+    /// Field 2: `files`
+    pub files: ::buffa::MessageFieldView<super::super::__buffa::view::JobFilesView<'a>>,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for NeededJobView<'a> {
@@ -5255,13 +5253,13 @@ impl<'a> ::buffa::MessageView<'a> for NeededJobView<'a> {
                 )?;
                 let __sub_ctx = ctx.descend()?;
                 let sub = ::buffa::types::borrow_bytes(&mut cur)?;
-                match view.outputs.as_mut() {
+                match view.files.as_mut() {
                     Some(existing) => {
                         ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
                     }
                     None => {
-                        view.outputs = ::buffa::MessageFieldView::set(
-                            <super::super::__buffa::view::JobOutputsView as ::buffa::MessageView>::decode_view_ctx(
+                        view.files = ::buffa::MessageFieldView::set(
+                            <super::super::__buffa::view::JobFilesView as ::buffa::MessageView>::decode_view_ctx(
                                 sub,
                                 __sub_ctx,
                             )?,
@@ -5292,11 +5290,11 @@ impl<'a> ::buffa::MessageView<'a> for NeededJobView<'a> {
         let _ = __buffa_src;
         ::core::result::Result::Ok(super::super::NeededJob {
             name: self.name.to_string(),
-            outputs: match self.outputs.as_option() {
+            files: match self.files.as_option() {
                 Some(v) => {
                     ::buffa::MessageField::<
-                        super::super::JobOutputs,
-                        ::buffa::Inline<super::super::JobOutputs>,
+                        super::super::JobFiles,
+                        ::buffa::Inline<super::super::JobFiles>,
                     >::some(v.to_owned_from_source(__buffa_src)?)
                 }
                 None => ::buffa::MessageField::none(),
@@ -5315,9 +5313,9 @@ impl<'a> ::buffa::ViewEncode<'a> for NeededJobView<'a> {
         if !self.name.is_empty() {
             size += 1u64 + ::buffa::types::string_encoded_len(&self.name) as u64;
         }
-        if self.outputs.is_set() {
+        if self.files.is_set() {
             let __slot = __cache.reserve();
-            let inner_size = self.outputs.compute_size(__cache);
+            let inner_size = self.files.compute_size(__cache);
             __cache.set(__slot, inner_size);
             size
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
@@ -5337,13 +5335,13 @@ impl<'a> ::buffa::ViewEncode<'a> for NeededJobView<'a> {
         if !self.name.is_empty() {
             ::buffa::types::put_string_field(1u32, &self.name, buf);
         }
-        if self.outputs.is_set() {
+        if self.files.is_set() {
             ::buffa::types::put_len_delimited_header(
                 2u32,
                 u64::from(__cache.consume_next()),
                 buf,
             );
-            self.outputs.write_to(__cache, buf);
+            self.files.write_to(__cache, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -5370,8 +5368,8 @@ impl<'__a> ::serde::Serialize for NeededJobView<'__a> {
             __map.serialize_entry("name", self.name)?;
         }
         {
-            if let ::core::option::Option::Some(__v) = self.outputs.as_option() {
-                __map.serialize_entry("outputs", __v)?;
+            if let ::core::option::Option::Some(__v) = self.files.as_option() {
+                __map.serialize_entry("files", __v)?;
             }
         }
         __map.end()
@@ -5472,14 +5470,14 @@ impl NeededJobOwnedView {
     pub fn name(&self) -> &'_ str {
         self.0.reborrow().name
     }
-    /// Its output archives, one per step with outputs.
+    /// Its file archives, one per step with files.
     ///
-    /// Field 2: `outputs`
+    /// Field 2: `files`
     #[must_use]
-    pub fn outputs(
+    pub fn files(
         &self,
-    ) -> &::buffa::MessageFieldView<super::super::__buffa::view::JobOutputsView<'_>> {
-        &self.0.reborrow().outputs
+    ) -> &::buffa::MessageFieldView<super::super::__buffa::view::JobFilesView<'_>> {
+        &self.0.reborrow().files
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<NeededJobView<'static>>>
@@ -6393,17 +6391,17 @@ impl ::serde::Serialize for SourceRefOwnedView {
         ::serde::Serialize::serialize(&self.0, __s)
     }
 }
-/// JobOutputs are the output archives of a finished job.
+/// JobFiles are the file archives of a finished job (`files:`).
 #[derive(Clone, Debug, Default)]
-pub struct JobOutputsView<'a> {
-    /// One archive per step with outputs.
+pub struct JobFilesView<'a> {
+    /// One archive per step with files.
     ///
     /// Field 1: `archives`
     pub archives: ::buffa::RepeatedView<'a, super::super::__buffa::view::BlobView<'a>>,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
-impl<'a> ::buffa::MessageView<'a> for JobOutputsView<'a> {
-    type Owned = super::super::JobOutputs;
+impl<'a> ::buffa::MessageView<'a> for JobFilesView<'a> {
+    type Owned = super::super::JobFiles;
     fn decode_view(buf: &'a [u8]) -> ::core::result::Result<Self, ::buffa::DecodeError> {
         let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
         let __elem = ::core::cell::Cell::new(::buffa::DEFAULT_ELEMENT_MEMORY_LIMIT);
@@ -6460,18 +6458,18 @@ impl<'a> ::buffa::MessageView<'a> for JobOutputsView<'a> {
     }
     fn to_owned_message(
         &self,
-    ) -> ::core::result::Result<super::super::JobOutputs, ::buffa::DecodeError> {
+    ) -> ::core::result::Result<super::super::JobFiles, ::buffa::DecodeError> {
         self.to_owned_from_source(None)
     }
     #[allow(clippy::useless_conversion, clippy::needless_update)]
     fn to_owned_from_source(
         &self,
         __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
-    ) -> ::core::result::Result<super::super::JobOutputs, ::buffa::DecodeError> {
+    ) -> ::core::result::Result<super::super::JobFiles, ::buffa::DecodeError> {
         #[allow(unused_imports)]
         use ::buffa::alloc::string::ToString as _;
         let _ = __buffa_src;
-        ::core::result::Result::Ok(super::super::JobOutputs {
+        ::core::result::Result::Ok(super::super::JobFiles {
             archives: self
                 .archives
                 .iter()
@@ -6482,7 +6480,7 @@ impl<'a> ::buffa::MessageView<'a> for JobOutputsView<'a> {
         })
     }
 }
-impl<'a> ::buffa::ViewEncode<'a> for JobOutputsView<'a> {
+impl<'a> ::buffa::ViewEncode<'a> for JobFilesView<'a> {
     #[allow(clippy::needless_borrow, clippy::let_and_return)]
     fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
         #[allow(unused_imports)]
@@ -6529,7 +6527,7 @@ impl<'a> ::buffa::ViewEncode<'a> for JobOutputsView<'a> {
 /// fields depends on default-omission rules; serializers that require
 /// known map lengths (e.g. `bincode`) will return a runtime error.
 /// Use the owned message type for those formats.
-impl<'__a> ::serde::Serialize for JobOutputsView<'__a> {
+impl<'__a> ::serde::Serialize for JobFilesView<'__a> {
     fn serialize<__S: ::serde::Serializer>(
         &self,
         __s: __S,
@@ -6542,22 +6540,22 @@ impl<'__a> ::serde::Serialize for JobOutputsView<'__a> {
         __map.end()
     }
 }
-impl<'a> ::buffa::MessageName for JobOutputsView<'a> {
+impl<'a> ::buffa::MessageName for JobFilesView<'a> {
     const PACKAGE: &'static str = "kiln.v1";
-    const NAME: &'static str = "JobOutputs";
-    const FULL_NAME: &'static str = "kiln.v1.JobOutputs";
-    const TYPE_URL: &'static str = "type.googleapis.com/kiln.v1.JobOutputs";
+    const NAME: &'static str = "JobFiles";
+    const FULL_NAME: &'static str = "kiln.v1.JobFiles";
+    const TYPE_URL: &'static str = "type.googleapis.com/kiln.v1.JobFiles";
 }
-::buffa::impl_default_view_instance!(JobOutputsView);
-::buffa::impl_view_reborrow!(JobOutputsView);
-/** Self-contained, `'static` owned view of a `JobOutputs` message.
+::buffa::impl_default_view_instance!(JobFilesView);
+::buffa::impl_view_reborrow!(JobFilesView);
+/** Self-contained, `'static` owned view of a `JobFiles` message.
 
- Wraps [`::buffa::OwnedView`]`<`[`JobOutputsView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+ Wraps [`::buffa::OwnedView`]`<`[`JobFilesView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
 
- Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`JobOutputsView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`JobFilesView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
 #[derive(Clone, Debug)]
-pub struct JobOutputsOwnedView(::buffa::OwnedView<JobOutputsView<'static>>);
-impl JobOutputsOwnedView {
+pub struct JobFilesOwnedView(::buffa::OwnedView<JobFilesView<'static>>);
+impl JobFilesOwnedView {
     /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
     ///
     /// The view borrows directly from the buffer's data; the buffer is
@@ -6570,9 +6568,7 @@ impl JobOutputsOwnedView {
     pub fn decode(
         bytes: ::buffa::bytes::Bytes,
     ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
-        ::core::result::Result::Ok(
-            JobOutputsOwnedView(::buffa::OwnedView::decode(bytes)?),
-        )
+        ::core::result::Result::Ok(JobFilesOwnedView(::buffa::OwnedView::decode(bytes)?))
     }
     /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
     /// max message size).
@@ -6586,7 +6582,7 @@ impl JobOutputsOwnedView {
         opts: &::buffa::DecodeOptions,
     ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
         ::core::result::Result::Ok(
-            JobOutputsOwnedView(::buffa::OwnedView::decode_with_options(bytes, opts)?),
+            JobFilesOwnedView(::buffa::OwnedView::decode_with_options(bytes, opts)?),
         )
     }
     /// Build from an owned message via an encode → decode round-trip.
@@ -6598,15 +6594,15 @@ impl JobOutputsOwnedView {
     /// another [`::buffa::DecodeError`] if the re-encoded bytes are
     /// somehow invalid (should not happen for well-formed messages).
     pub fn from_owned(
-        msg: &super::super::JobOutputs,
+        msg: &super::super::JobFiles,
     ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
         ::core::result::Result::Ok(
-            JobOutputsOwnedView(::buffa::OwnedView::from_owned(msg)?),
+            JobFilesOwnedView(::buffa::OwnedView::from_owned(msg)?),
         )
     }
-    /// Borrow the full [`JobOutputsView`] with its lifetime tied to `&self`.
+    /// Borrow the full [`JobFilesView`] with its lifetime tied to `&self`.
     #[must_use]
-    pub fn view(&self) -> &JobOutputsView<'_> {
+    pub fn view(&self) -> &JobFilesView<'_> {
         self.0.reborrow()
     }
     /// Convert to the owned message type.
@@ -6617,7 +6613,7 @@ impl JobOutputsOwnedView {
     /// whose contract also governs handles converted from a raw
     /// [`::buffa::OwnedView`].
     #[must_use]
-    pub fn to_owned_message(&self) -> super::super::JobOutputs {
+    pub fn to_owned_message(&self) -> super::super::JobFiles {
         self.0.to_owned_message()
     }
     /// The underlying bytes buffer.
@@ -6630,7 +6626,7 @@ impl JobOutputsOwnedView {
     pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
         self.0.into_bytes()
     }
-    /// One archive per step with outputs.
+    /// One archive per step with files.
     ///
     /// Field 1: `archives`
     #[must_use]
@@ -6640,29 +6636,29 @@ impl JobOutputsOwnedView {
         &self.0.reborrow().archives
     }
 }
-impl ::core::convert::From<::buffa::OwnedView<JobOutputsView<'static>>>
-for JobOutputsOwnedView {
-    fn from(inner: ::buffa::OwnedView<JobOutputsView<'static>>) -> Self {
-        JobOutputsOwnedView(inner)
+impl ::core::convert::From<::buffa::OwnedView<JobFilesView<'static>>>
+for JobFilesOwnedView {
+    fn from(inner: ::buffa::OwnedView<JobFilesView<'static>>) -> Self {
+        JobFilesOwnedView(inner)
     }
 }
-impl ::core::convert::From<JobOutputsOwnedView>
-for ::buffa::OwnedView<JobOutputsView<'static>> {
-    fn from(wrapper: JobOutputsOwnedView) -> Self {
+impl ::core::convert::From<JobFilesOwnedView>
+for ::buffa::OwnedView<JobFilesView<'static>> {
+    fn from(wrapper: JobFilesOwnedView) -> Self {
         wrapper.0
     }
 }
-impl ::core::convert::AsRef<::buffa::OwnedView<JobOutputsView<'static>>>
-for JobOutputsOwnedView {
-    fn as_ref(&self) -> &::buffa::OwnedView<JobOutputsView<'static>> {
+impl ::core::convert::AsRef<::buffa::OwnedView<JobFilesView<'static>>>
+for JobFilesOwnedView {
+    fn as_ref(&self) -> &::buffa::OwnedView<JobFilesView<'static>> {
         &self.0
     }
 }
-impl ::buffa::HasMessageView for super::super::JobOutputs {
-    type View<'a> = JobOutputsView<'a>;
-    type ViewHandle = JobOutputsOwnedView;
+impl ::buffa::HasMessageView for super::super::JobFiles {
+    type View<'a> = JobFilesView<'a>;
+    type ViewHandle = JobFilesOwnedView;
 }
-impl ::serde::Serialize for JobOutputsOwnedView {
+impl ::serde::Serialize for JobFilesOwnedView {
     fn serialize<__S: ::serde::Serializer>(
         &self,
         __s: __S,
@@ -9892,12 +9888,10 @@ pub struct CompleteJobRequestView<'a> {
     ///
     /// Field 3: `reason`
     pub reason: &'a str,
-    /// Output archives, uploaded with PrepareUpload.
+    /// File archives, uploaded with PrepareUpload.
     ///
-    /// Field 4: `outputs`
-    pub outputs: ::buffa::MessageFieldView<
-        super::super::__buffa::view::JobOutputsView<'a>,
-    >,
+    /// Field 4: `files`
+    pub files: ::buffa::MessageFieldView<super::super::__buffa::view::JobFilesView<'a>>,
     /// Sequence number of the last event sent, so the server knows the log is
     /// complete.
     ///
@@ -9965,13 +9959,13 @@ impl<'a> ::buffa::MessageView<'a> for CompleteJobRequestView<'a> {
                 )?;
                 let __sub_ctx = ctx.descend()?;
                 let sub = ::buffa::types::borrow_bytes(&mut cur)?;
-                match view.outputs.as_mut() {
+                match view.files.as_mut() {
                     Some(existing) => {
                         ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
                     }
                     None => {
-                        view.outputs = ::buffa::MessageFieldView::set(
-                            <super::super::__buffa::view::JobOutputsView as ::buffa::MessageView>::decode_view_ctx(
+                        view.files = ::buffa::MessageFieldView::set(
+                            <super::super::__buffa::view::JobFilesView as ::buffa::MessageView>::decode_view_ctx(
                                 sub,
                                 __sub_ctx,
                             )?,
@@ -10011,11 +10005,11 @@ impl<'a> ::buffa::MessageView<'a> for CompleteJobRequestView<'a> {
             job_id: self.job_id.to_string(),
             outcome: self.outcome,
             reason: self.reason.to_string(),
-            outputs: match self.outputs.as_option() {
+            files: match self.files.as_option() {
                 Some(v) => {
                     ::buffa::MessageField::<
-                        super::super::JobOutputs,
-                        ::buffa::Inline<super::super::JobOutputs>,
+                        super::super::JobFiles,
+                        ::buffa::Inline<super::super::JobFiles>,
                     >::some(v.to_owned_from_source(__buffa_src)?)
                 }
                 None => ::buffa::MessageField::none(),
@@ -10044,9 +10038,9 @@ impl<'a> ::buffa::ViewEncode<'a> for CompleteJobRequestView<'a> {
         if !self.reason.is_empty() {
             size += 1u64 + ::buffa::types::string_encoded_len(&self.reason) as u64;
         }
-        if self.outputs.is_set() {
+        if self.files.is_set() {
             let __slot = __cache.reserve();
-            let inner_size = self.outputs.compute_size(__cache);
+            let inner_size = self.files.compute_size(__cache);
             __cache.set(__slot, inner_size);
             size
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
@@ -10078,13 +10072,13 @@ impl<'a> ::buffa::ViewEncode<'a> for CompleteJobRequestView<'a> {
         if !self.reason.is_empty() {
             ::buffa::types::put_string_field(3u32, &self.reason, buf);
         }
-        if self.outputs.is_set() {
+        if self.files.is_set() {
             ::buffa::types::put_len_delimited_header(
                 4u32,
                 u64::from(__cache.consume_next()),
                 buf,
             );
-            self.outputs.write_to(__cache, buf);
+            self.files.write_to(__cache, buf);
         }
         if self.last_seq != 0u64 {
             ::buffa::types::put_uint64_field(5u32, self.last_seq, buf);
@@ -10120,8 +10114,8 @@ impl<'__a> ::serde::Serialize for CompleteJobRequestView<'__a> {
             __map.serialize_entry("reason", self.reason)?;
         }
         {
-            if let ::core::option::Option::Some(__v) = self.outputs.as_option() {
-                __map.serialize_entry("outputs", __v)?;
+            if let ::core::option::Option::Some(__v) = self.files.as_option() {
+                __map.serialize_entry("files", __v)?;
             }
         }
         if !::buffa::json_helpers::skip_if::is_zero_u64(&self.last_seq) {
@@ -10247,14 +10241,14 @@ impl CompleteJobRequestOwnedView {
     pub fn reason(&self) -> &'_ str {
         self.0.reborrow().reason
     }
-    /// Output archives, uploaded with PrepareUpload.
+    /// File archives, uploaded with PrepareUpload.
     ///
-    /// Field 4: `outputs`
+    /// Field 4: `files`
     #[must_use]
-    pub fn outputs(
+    pub fn files(
         &self,
-    ) -> &::buffa::MessageFieldView<super::super::__buffa::view::JobOutputsView<'_>> {
-        &self.0.reborrow().outputs
+    ) -> &::buffa::MessageFieldView<super::super::__buffa::view::JobFilesView<'_>> {
+        &self.0.reborrow().files
     }
     /// Sequence number of the last event sent, so the server knows the log is
     /// complete.

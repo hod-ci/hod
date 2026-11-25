@@ -6,7 +6,7 @@
 ///
 /// v0 subset: push and pull request triggers, vars, jobs with needs, runs-on,
 /// image, env, if, docker and matrix, and steps with run, env, if, dir, cache inputs and
-/// outputs.
+/// files.
 #[derive(Clone, Debug, Default)]
 pub struct PipelineView<'a> {
     /// Format version from the source file's top-level `version:` key.
@@ -7072,10 +7072,10 @@ pub struct StepView<'a> {
     ///
     /// Field 6: `cache`
     pub cache: ::buffa::MessageFieldView<super::super::__buffa::view::StepCacheView<'a>>,
-    /// Paths the step produces, passed to jobs that need this one.
+    /// Paths the step produces (`files:`), passed to jobs that need this one.
     ///
-    /// Field 7: `outputs`
-    pub outputs: ::buffa::RepeatedView<'a, &'a str>,
+    /// Field 7: `files`
+    pub files: ::buffa::RepeatedView<'a, &'a str>,
     /// Where the step is defined.
     ///
     /// Field 8: `location`
@@ -7253,7 +7253,7 @@ impl<'a> ::buffa::MessageView<'a> for StepView<'a> {
                 ctx.register_element_memory(
                     ::buffa::__private::element_footprint(&__elem),
                 )?;
-                view.outputs.push(__elem);
+                view.files.push(__elem);
             }
             9u32 => {
                 ::buffa::encoding::check_wire_type(
@@ -7366,7 +7366,7 @@ impl<'a> ::buffa::MessageView<'a> for StepView<'a> {
                 }
                 None => ::buffa::MessageField::none(),
             },
-            outputs: self.outputs.iter().map(|s| s.to_string()).collect(),
+            files: self.files.iter().map(|s| s.to_string()).collect(),
             location: match self.location.as_option() {
                 Some(v) => {
                     ::buffa::MessageField::<
@@ -7435,7 +7435,7 @@ impl<'a> ::buffa::ViewEncode<'a> for StepView<'a> {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
-        for v in &self.outputs {
+        for v in &self.files {
             size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
         }
         if self.location.is_set() {
@@ -7522,7 +7522,7 @@ impl<'a> ::buffa::ViewEncode<'a> for StepView<'a> {
             );
             self.cache.write_to(__cache, buf);
         }
-        for v in &self.outputs {
+        for v in &self.files {
             ::buffa::types::put_string_field(7u32, v, buf);
         }
         if self.location.is_set() {
@@ -7611,8 +7611,8 @@ impl<'__a> ::serde::Serialize for StepView<'__a> {
                 __map.serialize_entry("cache", __v)?;
             }
         }
-        if !self.outputs.is_empty() {
-            __map.serialize_entry("outputs", &*self.outputs)?;
+        if !self.files.is_empty() {
+            __map.serialize_entry("files", &*self.files)?;
         }
         {
             if let ::core::option::Option::Some(__v) = self.location.as_option() {
@@ -7769,12 +7769,12 @@ impl StepOwnedView {
     ) -> &::buffa::MessageFieldView<super::super::__buffa::view::StepCacheView<'_>> {
         &self.0.reborrow().cache
     }
-    /// Paths the step produces, passed to jobs that need this one.
+    /// Paths the step produces (`files:`), passed to jobs that need this one.
     ///
-    /// Field 7: `outputs`
+    /// Field 7: `files`
     #[must_use]
-    pub fn outputs(&self) -> &::buffa::RepeatedView<'_, &'_ str> {
-        &self.0.reborrow().outputs
+    pub fn files(&self) -> &::buffa::RepeatedView<'_, &'_ str> {
+        &self.0.reborrow().files
     }
     /// Where the step is defined.
     ///

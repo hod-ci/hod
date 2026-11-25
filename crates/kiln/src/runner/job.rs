@@ -217,9 +217,9 @@ fn push_config(proxy: &str, clone_url: &str, token: &str) -> Vec<(String, String
 struct PipeStorage(Arc<Out>);
 
 impl Storage for PipeStorage {
-    fn outputs(&self, job: &str) -> std::result::Result<Option<PathBuf>, StorageError> {
+    fn files(&self, job: &str) -> std::result::Result<Option<PathBuf>, StorageError> {
         self.0
-            .request(storage_request::Request::from(pipe::GetOutputs {
+            .request(storage_request::Request::from(pipe::GetFiles {
                 job: job.into(),
                 ..Default::default()
             }))
@@ -227,9 +227,9 @@ impl Storage for PipeStorage {
             .map(|r| r.map(|(dir, _)| dir))
     }
 
-    fn put_outputs(&self, job: &str, staged: &Path) -> std::result::Result<(), StorageError> {
+    fn put_files(&self, job: &str, staged: &Path) -> std::result::Result<(), StorageError> {
         self.0
-            .request(storage_request::Request::from(pipe::PutOutputs {
+            .request(storage_request::Request::from(pipe::PutFiles {
                 job: job.into(),
                 dir: staged.to_string_lossy().into_owned(),
                 ..Default::default()
