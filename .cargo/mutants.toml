@@ -1,0 +1,28 @@
+# cargo-mutants (docs/design/testing.md, section 6): which code is mutated,
+# and how each mutant is tested. The nightly mutants job runs it sharded;
+# pull requests run it on their diff (--in-diff), advisory.
+
+# Each mutant runs the tests of the package it is in, through nextest,
+# without the end-to-end group: those take minutes a run and test the CLI,
+# which isn't mutated.
+test_tool = "nextest"
+additional_cargo_test_args = ["--no-fail-fast", "-E", "not group(e2e)"]
+timeout_multiplier = 3.0
+# Copies of the tree leave out what git ignores (.dev/, target/). Point
+# TMPDIR at a disk for them: /tmp is RAM on some machines (just mutants does).
+gitignore = true
+
+exclude_globs = [
+    # Generated code.
+    "crates/kiln-proto/src/gen/**",
+    "crates/kiln-proto/src/connect/**",
+    # Test helpers and unit tests.
+    "**/testing.rs",
+    "**/testing/**",
+    "**/tests.rs",
+    "**/tests/**",
+    # The CLI: tested end to end.
+    "crates/kiln/src/**",
+]
+# Log and error wording, and Debug output.
+exclude_re = ["impl Debug", "impl fmt::Debug", "impl Display", "impl fmt::Display"]

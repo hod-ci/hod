@@ -193,6 +193,18 @@ record-gitlab-fixtures: tools
 fuzz seconds="60" *targets:
     sh .kiln/fuzz.sh {{seconds}} {{targets}}
 
+# Mutation testing (.cargo/mutants.toml): mutants of the code changed since
+# BASE that no test catches, or pass cargo-mutants arguments after it:
+# just mutants main, just mutants main --shard 1/8. The report is in
+# mutants.out/.
+mutants base="main" *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    set -a; eval "$(dev/start-test-services.sh)"; set +a
+    export KILN_REQUIRE_DOCKER=1 KILN_REQUIRE_DB=1
+    git diff "{{base}}...HEAD" > target/mutants.diff
+    sh .kiln/mutants.sh --in-diff target/mutants.diff {{args}}
+
 # Run the tests, then review changed snapshots one by one (cargo-insta).
 # Accept a change only when it is intended (docs/design/testing.md, section 2).
 snapshots: tools

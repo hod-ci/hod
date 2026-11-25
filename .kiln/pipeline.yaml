@@ -161,6 +161,42 @@ jobs:
       - run: sh .kiln/fuzz.sh 600
         files: [fuzz/artifacts/]
 
+  # Mutation testing (docs/design/testing.md, section 6): every night over
+  # the workspace in four shards, and on pull requests over their diff. It
+  # is advice: a mutant no test catches is a question for the review, not a
+  # failure. The reports are job files.
+  mutants:
+    needs: [celcheck]
+    if: >-
+      (event.type == "schedule" && event.name == "nightly") || has(event.pull_request)
+    matrix:
+      shard: ['1', '2', '3', '4']
+    allow_failure: true
+    image: rust:1.99
+    docker: true
+    cache:
+      - rust
+      - paths: [target/debug, tools/rust]
+        key_files: ['**/Cargo.lock', .kiln/trim-target.sh, .kiln/mutants.sh]
+    env:
+      KILN_CELCHECK_WASM: target/celcheck.wasm
+      KILN_REQUIRE_DOCKER: "1"
+      KILN_REQUIRE_DB: "1"
+      CARGO_INCREMENTAL: "0"
+      SHARD: ${{ matrix.shard }}/4
+    timeout: 4h
+    steps:
+      # Mutants are tested without the e2e group (.cargo/mutants.toml), so
+      # no GitLab or test registry: only Postgres, which the tests start.
+      - run: |
+          if [ -n "${KILN_BASE_BRANCH:-}" ]; then
+            git diff "$KILN_BASE_BRANCH...HEAD" > target/mutants.diff
+            sh .kiln/mutants.sh --in-diff target/mutants.diff --shard "$SHARD"
+          else
+            sh .kiln/mutants.sh --shard "$SHARD"
+          fi
+        files: [mutants.out/]
+
   build:
     needs: [protos, migrations, celcheck, lint, test]
     image: rust:1.99
