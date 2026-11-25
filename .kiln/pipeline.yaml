@@ -117,6 +117,29 @@ jobs:
             - buf.gen.yaml
             - target/celcheck.wasm
 
+  # The nightly flake hunt (docs/design/testing.md, section 6): no test is
+  # ever retried, so the end-to-end tests run 20 times over, and any failure
+  # is a flake to fix. Started by the server-side `nightly` schedule.
+  stress:
+    needs: [celcheck]
+    if: event.type == "schedule" && event.name == "nightly"
+    image: rust:1.99
+    docker: true
+    cache:
+      - rust
+      - paths: [target/debug]
+        key_files: ['**/Cargo.lock', .kiln/trim-target.sh]
+    env:
+      KILN_CELCHECK_WASM: target/celcheck.wasm
+      KILN_REQUIRE_DOCKER: "1"
+      KILN_REQUIRE_DB: "1"
+      CARGO_INCREMENTAL: "0"
+    timeout: 3h
+    steps:
+      - run: >-
+          sh .kiln/install-nextest.sh &&
+          cargo nextest run --workspace --profile ci --stress-count 20 -E 'group(e2e)'
+
   build:
     needs: [protos, migrations, celcheck, lint, test]
     image: rust:1.99

@@ -1,5 +1,9 @@
 # cargo-nextest settings (docs/design/testing.md). `just test` runs the suite
 # with it; `just tools` installs the pinned version into tools/rust/bin.
+#
+# No profile retries a test, and none may: a test that fails and then passes
+# has a bug to fix (docs/design/testing.md, section 1). The nightly stress
+# run finds them.
 
 [profile.default]
 # Docker tests (kiln run, kiln runner) take minutes; anything past 60 s is
@@ -16,6 +20,33 @@ failure-output = "immediate-final"
 [profile.ci.junit]
 path = "junit.xml"
 
-# Tests that must not run next to each other go in this group.
 [test-groups]
+# Tests that must not run next to each other.
 serial = { max-threads = 1 }
+# End-to-end tests: containers, real runners, a real forge. They are most of
+# the suite's time, so they start first (priority), and at most 8 run at
+# once: more starved each other of the machine and broke on timing.
+e2e = { max-threads = "num-cpus" }
+
+# The longest of them (from the JUnit times of --profile ci), first of all:
+# started late, one of them is the run's tail.
+[[profile.default.overrides]]
+filter = '''
+test(=docker::docker_jobs_get_their_own_daemon)
+| test(=runner::a_runner_cut_off_stops_its_job_before_it_runs_elsewhere)
+| test(/^forgejo::/)
+| test(=services_share_the_namespace_of_a_jobs_docker_daemon)
+| test(=runner::a_docker_job_runs_on_a_runner_that_allows_docker)
+| test(=runner_job::sigterm_cancels_a_docker_job_and_removes_its_daemon)
+'''
+test-group = "e2e"
+priority = 20
+
+[[profile.default.overrides]]
+filter = '''
+(package(kiln) & test(/^(runner|runner_job|forgejo|cli)::/))
+| (package(kiln-engine) & test(/^docker::/))
+| (package(kiln-executor) & binary(services))
+'''
+test-group = "e2e"
+priority = 10

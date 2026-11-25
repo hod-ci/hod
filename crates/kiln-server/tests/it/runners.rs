@@ -1186,9 +1186,11 @@ async fn a_log_streams_live_and_resumes_by_offset() {
 #[tokio::test]
 async fn long_polls_wake_up_when_a_job_is_queued() {
     // A long poll far longer than the test: only a wake-up or a clock
-    // advance can end it (docs/design/testing.md, section 1).
+    // advance can end it (docs/design/testing.md, section 1). Well short of
+    // runner_gone (10 minutes): advancing past that would mark the runner
+    // gone and refuse its token.
     let settings = kiln_server::runners::RunnerSettings {
-        long_poll: Duration::from_secs(600),
+        long_poll: Duration::from_secs(120),
         ..TestServer::settings()
     };
     let Some(s) = TestServer::start_with(settings).await else {
@@ -1210,7 +1212,7 @@ async fn long_polls_wake_up_when_a_job_is_queued() {
         !held.is_finished(),
         "a long poll with nothing to do returned"
     );
-    f.s.advance(Duration::from_secs(600));
+    f.s.advance(Duration::from_secs(120));
     let reply = tokio::time::timeout(Duration::from_secs(10), held)
         .await
         .expect("the long poll ends when its time is up")
@@ -1218,7 +1220,7 @@ async fn long_polls_wake_up_when_a_job_is_queued() {
     assert!(reply.actions.is_empty());
 
     // A sync waiting when a run is triggered gets its job at once: without
-    // the wake-up, it would be held for the whole 10 minutes.
+    // the wake-up, it would be held for the whole 2 minutes.
     let waiting = tokio::spawn({
         let r = r.clone();
         async move { assigned(&r.sync(&[], 1).await) }

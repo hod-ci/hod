@@ -58,18 +58,19 @@ The budget, measured from `--profile ci` JUnit: the whole suite well under 30 s 
 - injected time instead of waits (section 1);
 - template databases and a non-durable test Postgres (section 4);
 - containers kept between runs and started before the build (section 3);
-- long tests in the `e2e` test group with a high nextest `priority`, so they start first and don't end up as the tail.
+- end-to-end tests (containers, real runners, a real forge) in the `e2e` test group (`.config/nextest.toml`) with a high nextest `priority`, and the half-dozen longest higher still, so they start first and none is left as the run's tail. Capping the group's threads (8) made the run slower, not steadier;
+- long end-to-end scenarios split into tests that run in parallel, such as Forgejo's pushes and pull requests.
 
 On pull requests, Kiln's pipeline runs only the tests of the crates a change touches and of the crates that depend on them (a nextest `rdeps()` filterset) *(planned)*. Changes to the workspace's root files (`Cargo.toml`, `Cargo.lock`, `.cargo/`, `.config/`), protos or the pipeline itself run everything, as do pushes to main.
 
-## 6. Nightly *(planned)*
+## 6. Nightly
 
-A server-side schedule (ADR-0017) runs Kiln's pipeline every night. Its jobs run only on `event.type == "schedule"`:
+A server-side schedule named `nightly` (ADR-0017) runs Kiln's pipeline every night. These jobs run only then (`if: event.type == "schedule" && event.name == "nightly"`); the ones marked *(planned)* aren't in `.kiln/pipeline.yaml` yet:
 
 | Job | What |
 |---|---|
 | stress | `cargo nextest run --stress-count 20 -E 'group(e2e)'`: any failure is a flake to fix (section 1) |
-| fuzz | `cargo-fuzz` (`fuzz/`, nightly toolchain), 10 minutes per target: each forge's webhook parsing and signature check, pipeline compiling, log masking, the runner protos. The seed corpus comes from the recorded fixtures and docs/examples; each crash becomes an ordinary regression test |
-| mutants | `cargo-mutants` over the workspace, sharded, its report kept as job files. Pull requests get an advisory `--in-diff` run (`allow_failure`) |
-| coverage | `cargo llvm-cov nextest --branch`, lcov and HTML as job files (also on main, and `just coverage` locally). A report, not a gate |
-| cold | the full suite with an empty cache, and property tests with more cases |
+| fuzz *(planned)* | `cargo-fuzz` (`fuzz/`, nightly toolchain), 10 minutes per target: each forge's webhook parsing and signature check, pipeline compiling, log masking, the runner protos. The seed corpus comes from the recorded fixtures and docs/examples; each crash becomes an ordinary regression test |
+| mutants *(planned)* | `cargo-mutants` over the workspace, sharded, its report kept as job files. Pull requests get an advisory `--in-diff` run (`allow_failure`) |
+| coverage *(planned)* | `cargo llvm-cov nextest --branch`, lcov and HTML as job files (also on main, and `just coverage` locally). A report, not a gate |
+| cold *(planned)* | the full suite with an empty cache, and property tests with more cases |

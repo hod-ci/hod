@@ -30,7 +30,7 @@ fn validate_ok() {
     let out = kiln(&["validate"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     assert!(
-        text(&out.stdout).starts_with(".kiln/pipeline.yaml: ok (7 jobs"),
+        text(&out.stdout).starts_with(".kiln/pipeline.yaml: ok ("),
         "{}",
         text(&out.stdout)
     );
@@ -174,7 +174,9 @@ fn compile_prints_ir_json() {
     assert!(out.status.success(), "{}", text(&out.stderr));
     let ir: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(ir["sourcePath"], ".kiln/pipeline.yaml");
-    assert_eq!(ir["jobs"].as_array().unwrap().len(), 7);
+    // Kiln's own pipeline: its jobs come and go, `test` stays.
+    let jobs = ir["jobs"].as_array().unwrap();
+    assert!(jobs.iter().any(|j| j["name"] == "test"), "{jobs:#?}");
     assert_eq!(ir["vars"][0]["expr"]["resultType"], "bool");
 }
 

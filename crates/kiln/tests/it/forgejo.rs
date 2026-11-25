@@ -96,6 +96,7 @@ struct E2e {
     seen: usize,
     /// Recorded fixtures: name and delivery ID.
     recorded: Vec<(String, String)>,
+    _runner: Runner,
 }
 
 impl E2e {
@@ -114,6 +115,24 @@ impl E2e {
             .await
             .unwrap();
         list.deliveries
+    }
+
+    /// Waits for the next delivery, as [`E2e::next`], without recording it.
+    async fn next_unrecorded(&mut self) -> Delivery {
+        let d = self.next("").await;
+        self.recorded.pop();
+        d
+    }
+
+    /// Checks that every delivery was expected, then writes the recorded
+    /// payloads when `KILN_RECORD_FIXTURES` names a directory.
+    async fn finish(&self) {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let all = self.deliveries().await;
+        assert_eq!(all.len(), self.seen, "unexpected deliveries: {all:#?}");
+        if let Ok(dir) = std::env::var("KILN_RECORD_FIXTURES") {
+            self.record(&dir).await;
+        }
     }
 
     /// Waits for the next delivery Forgejo sends, then for Kiln to process
@@ -225,21 +244,18 @@ impl E2e {
     }
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn forgejo_pushes_and_pull_requests_run_and_report_statuses() {
-    let Some(forgejo) = ForgejoServer::start().await else {
-        return;
-    };
-    let Some(s) = TestServer::start_opts(TestOptions {
+/// A test server with a Forgejo repository `app` whose webhook reaches it,
+/// and a runner, for one end-to-end test. Tests run in parallel, each with
+/// its own Forgejo users, repository and runner `name`.
+async fn e2e(name: &str) -> Option<E2e> {
+    let forgejo = ForgejoServer::start().await?;
+    let s = TestServer::start_opts(TestOptions {
         git_protocols: "http".into(),
         forgejo: Some((forgejo.url.clone(), forgejo.token.clone(), SECRET.into())),
         runner: TestServer::e2e_settings(),
         ..Default::default()
     })
-    .await
-    else {
-        return;
-    };
+    .await?;
     let clone_url = forgejo.create_repo("app").await;
     let app = format!("{}/app", forgejo.owner);
     forgejo
@@ -249,9 +265,9 @@ async fn forgejo_pushes_and_pull_requests_run_and_report_statuses() {
             SECRET,
         )
         .await;
-    let _runner = Runner::start(&s, "forgejo-e2e");
-    let repo = GitRepo::new("forgejo-e2e", &[(".kiln/pipeline.yaml", PIPELINE)]);
-    let mut e = E2e {
+    let runner = Runner::start(&s, name);
+    let repo = GitRepo::new(name, &[(".kiln/pipeline.yaml", PIPELINE)]);
+    Some(E2e {
         s,
         forgejo,
         repo,
@@ -259,8 +275,15 @@ async fn forgejo_pushes_and_pull_requests_run_and_report_statuses() {
         http: reqwest::Client::new(),
         seen: 0,
         recorded: Vec::new(),
-    };
+        _runner: runner,
+    })
+}
 
+#[tokio::test(flavor = "multi_thread")]
+async fn forgejo_pushes_run_and_report_statuses() {
+    let Some(mut e) = e2e("forgejo-e2e-push").await else {
+        return;
+    };
     // 1. The first push of the default branch: a run, statuses per job.
     let first = e.repo.git(&["rev-parse", "HEAD"]);
     e.push("HEAD:refs/heads/trunk");
@@ -320,8 +343,37 @@ async fn forgejo_pushes_and_pull_requests_run_and_report_statuses() {
     )
     .await;
 
-    // 5. A pull request from a branch, then a new commit on it.
-    e.repo.git(&["checkout", "--quiet", "trunk"]);
+    // 4. An annotated tag: a run for the commit it points to.
+    e.repo
+        .git(&["tag", "-a", "-m", "release 1.0.0", "v1.0.0", &second]);
+    e.push("refs/tags/v1.0.0:refs/tags/v1.0.0");
+    let d = e.next("push-annotated-tag").await;
+    assert_eq!(d.status, DeliveryStatus::Done, "{d:?}");
+    let run = e.ended(d.run.as_deref().unwrap()).await;
+    assert_eq!(
+        (run.trigger.as_str(), run.sha.as_str()),
+        ("tag", second.as_str())
+    );
+
+    // 5. Deleting a branch sends a `delete` event, which the webhook isn't
+    //    for: nothing arrives (checked at the end).
+    e.push(":refs/heads/docs");
+
+    e.finish().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn forgejo_pull_requests_run_and_report_statuses() {
+    let Some(mut e) = e2e("forgejo-e2e-pr").await else {
+        return;
+    };
+    let app = format!("{}/app", e.forgejo.owner);
+    // The base branch, without the run its push starts: the push test
+    // checks those.
+    e.push("HEAD:refs/heads/trunk");
+    e.next_unrecorded().await;
+
+    // 1. A pull request from a branch, then a new commit on it.
     e.repo.git(&["checkout", "--quiet", "-b", "change"]);
     let pr_head = e.repo.commit(&[("src/b.txt", "b\n")]);
     e.push("HEAD:refs/heads/change");
@@ -367,23 +419,7 @@ async fn forgejo_pushes_and_pull_requests_run_and_report_statuses() {
     e.recorded[sync_name].0 = "pull-request-synchronized".into();
     e.recorded[push_name].0 = "push-branch-with-pr".into();
 
-    // 6. An annotated tag: a run for the commit it points to.
-    e.repo
-        .git(&["tag", "-a", "-m", "release 1.0.0", "v1.0.0", &second]);
-    e.push("refs/tags/v1.0.0:refs/tags/v1.0.0");
-    let d = e.next("push-annotated-tag").await;
-    assert_eq!(d.status, DeliveryStatus::Done, "{d:?}");
-    let run = e.ended(d.run.as_deref().unwrap()).await;
-    assert_eq!(
-        (run.trigger.as_str(), run.sha.as_str()),
-        ("tag", second.as_str())
-    );
-
-    // 7. Deleting a branch sends a `delete` event, which the webhook isn't
-    //    for: nothing arrives (checked at the end).
-    e.push(":refs/heads/docs");
-
-    // 8. A pull request from a fork: not run.
+    // 2. A pull request from a fork: not run.
     let (other_login, other) = e.forgejo.create_user("other", false);
     e.forgejo
         .api_as(
@@ -408,7 +444,7 @@ async fn forgejo_pushes_and_pull_requests_run_and_report_statuses() {
     assert_eq!(d.status, DeliveryStatus::Ignored, "{d:?}");
     assert!(d.reason.contains("forks"), "{}", d.reason);
 
-    // 9. Closing a pull request.
+    // 3. Closing a pull request.
     e.forgejo
         .api(
             Method::PATCH,
@@ -419,14 +455,7 @@ async fn forgejo_pushes_and_pull_requests_run_and_report_statuses() {
     let d = e.next("pull-request-closed").await;
     assert_eq!(d.status, DeliveryStatus::Ignored, "{d:?}");
 
-    // Every delivery was expected.
-    tokio::time::sleep(Duration::from_secs(1)).await;
-    let all = e.deliveries().await;
-    assert_eq!(all.len(), e.seen, "unexpected deliveries: {all:#?}");
-
-    if let Ok(dir) = std::env::var("KILN_RECORD_FIXTURES") {
-        e.record(&dir).await;
-    }
+    e.finish().await;
 }
 
 /// Checks the checkout came through and left no token behind, then
@@ -503,7 +532,7 @@ async fn a_private_repository_is_cloned_through_the_server() {
             SECRET,
         )
         .await;
-    let _runner = Runner::start(&s, "forgejo-private");
+    let runner = Runner::start(&s, "forgejo-private");
     let repo = GitRepo::new(
         "forgejo-private",
         &[
@@ -523,6 +552,7 @@ async fn a_private_repository_is_cloned_through_the_server() {
         http,
         seen: 0,
         recorded: Vec::new(),
+        _runner: runner,
     };
     assert!(e.s.url.starts_with("https://"), "{}", e.s.url);
     e.push("HEAD:refs/heads/trunk");
