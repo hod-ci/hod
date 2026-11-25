@@ -251,6 +251,68 @@ pub async fn start(app: &App, org: OrgId, src: Source) -> Result<Started, Error>
     }
 }
 
+/// Checks what a schedule of `repo_url` on `branch` (empty: the default
+/// branch) would run, when it is saved: the branch must exist. What would
+/// only stop its runs, such as a pipeline that doesn't compile now or a
+/// repository that can't be read now, comes back as warnings.
+pub async fn check_schedule(
+    app: &App,
+    repo_url: &str,
+    branch: &str,
+    schedule: &str,
+) -> Result<Vec<String>, Error> {
+    let on_forge = app.forges.for_url(repo_url);
+    let auth = match &on_forge {
+        Some((f, repo)) => match f.git_auth(repo).await {
+            Ok(a) => a,
+            Err(e) => return Ok(vec![format!("getting a git credential for {repo}: {e}")]),
+        },
+        None => None,
+    };
+    let fetched = app
+        .git
+        .clone()
+        .with_auth(auth)
+        .fetch(&git::Request {
+            repo_url,
+            sha: "",
+            git_ref: branch,
+            diff: &DiffBase::None,
+            peel_tag: false,
+            default_branch: "",
+            pull_request: false,
+        })
+        .await;
+    let fetched = match fetched.map_err(Error::from) {
+        Ok(f) => f,
+        Err(e @ Error::Invalid(_)) => return Err(e),
+        Err(e) => return Ok(vec![e.to_string()]),
+    };
+    let mut event = ir::Event {
+        r#type: "schedule".into(),
+        name: schedule.to_string(),
+        sha: fetched.sha.clone(),
+        r#ref: fetched.git_ref.clone(),
+        branch: fetched
+            .git_ref
+            .strip_prefix("refs/heads/")
+            .unwrap_or_default()
+            .to_string(),
+        repository: MessageField::some(ir::Repository {
+            full_name: full_name(repo_url),
+            default_branch: fetched.default_branch.clone(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    kiln_pipeline::event::derive(&mut event);
+    match compile(fetched.pipeline, event).await {
+        Ok(_) => Ok(Vec::new()),
+        Err(e @ Error::Pipeline(_)) => Ok(vec![e.to_string()]),
+        Err(e) => Err(e),
+    }
+}
+
 /// A compiled pipeline.
 enum Compiled {
     /// Its IR and the event, ready to plan.

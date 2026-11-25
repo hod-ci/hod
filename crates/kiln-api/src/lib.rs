@@ -376,6 +376,181 @@ pub struct DeliveryList {
     pub deliveries: Vec<Delivery>,
 }
 
+/// A schedule: a project's pipeline run on a cron (docs/design/scheduling.md).
+/// Schedules live on the server, not in the pipeline (ADR-0017).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Schedule {
+    /// The project it runs.
+    pub project: String,
+    /// Its name, unique in the project: `event.name` and `KILN_SCHEDULE` in
+    /// its runs.
+    pub name: String,
+    /// Five-field cron (`minute hour day-of-month month day-of-week`), or
+    /// `@hourly`, `@daily`, `@weekly`, `@monthly`, `@yearly`. `H` in a
+    /// field is a value hashed from the schedule, the same every time.
+    pub cron: String,
+    /// The IANA time zone the cron is read in.
+    pub timezone: String,
+    /// The branch it runs; empty for the repository's default branch.
+    pub branch: String,
+    /// What a run does while the schedule's previous run is still going.
+    pub overlap: Overlap,
+    /// Seconds a slot may still fire late, after the server was down.
+    pub catch_up: u64,
+    /// Skip a slot when the branch hasn't moved since the schedule's last
+    /// run.
+    pub only_if_changed: bool,
+    /// When it was paused; `null` while active.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>, format = DateTime))]
+    pub paused_at: Option<OffsetDateTime>,
+    /// Its next fire times, up to three; empty while paused.
+    #[serde(with = "rfc3339_list")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Vec<String>))]
+    pub next: Vec<OffsetDateTime>,
+    /// Its latest fire; `null` before the first.
+    pub last_fire: Option<Fire>,
+    /// Who created it.
+    pub created_by: String,
+    /// When it was created.
+    #[serde(with = "time::serde::rfc3339")]
+    #[cfg_attr(feature = "openapi", schema(value_type = String, format = DateTime))]
+    pub created_at: OffsetDateTime,
+    /// What may stop its runs, found when it was saved: the pipeline at the
+    /// branch's head doesn't compile, or the repository couldn't be read.
+    /// Only in the answer to a create or change.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
+}
+
+/// `GET /api/v1/orgs/{org}/schedules`: schedules by project and name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ScheduleList {
+    /// The schedules.
+    pub schedules: Vec<Schedule>,
+}
+
+/// `POST /api/v1/orgs/{org}/projects/{project}/schedules`: create a
+/// schedule.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct CreateSchedule {
+    /// Its name: letters, digits, `.`, `_` and `-`.
+    pub name: String,
+    /// When it fires, as in [`Schedule::cron`].
+    pub cron: String,
+    /// An IANA time zone. `UTC` if absent.
+    #[serde(default = "default_timezone")]
+    pub timezone: String,
+    /// The branch. The repository's default branch if absent.
+    #[serde(default)]
+    pub branch: String,
+    /// `skip` if absent.
+    #[serde(default = "default_overlap")]
+    pub overlap: Overlap,
+    /// Seconds a slot may fire late: at least 60, at most a week. An hour
+    /// if absent.
+    #[serde(default = "default_catch_up")]
+    pub catch_up: u64,
+    /// Skip a slot when the branch hasn't moved.
+    #[serde(default)]
+    pub only_if_changed: bool,
+}
+
+fn default_timezone() -> String {
+    "UTC".into()
+}
+
+fn default_overlap() -> Overlap {
+    Overlap::Skip
+}
+
+fn default_catch_up() -> u64 {
+    3600
+}
+
+/// `PATCH /api/v1/orgs/{org}/projects/{project}/schedules/{name}`: change
+/// a schedule. Absent fields stay as they are.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct UpdateSchedule {
+    /// When it fires.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cron: Option<String>,
+    /// An IANA time zone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timezone: Option<String>,
+    /// The branch; empty for the default branch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    /// What a run does while the previous one is still going.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overlap: Option<Overlap>,
+    /// Seconds a slot may fire late.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catch_up: Option<u64>,
+    /// Skip a slot when the branch hasn't moved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only_if_changed: Option<bool>,
+}
+
+/// One slot of a schedule, and what became of it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Fire {
+    /// Its ID (a UUID).
+    pub id: String,
+    /// The slot; for a run-now fire, when it was asked for.
+    #[serde(with = "time::serde::rfc3339")]
+    #[cfg_attr(feature = "openapi", schema(value_type = String, format = DateTime))]
+    pub scheduled_for: OffsetDateTime,
+    /// Started by hand (`run`), not by the clock.
+    pub manual: bool,
+    /// Where it is.
+    pub status: FireStatus,
+    /// Why it was skipped or failed, or why its last attempt failed.
+    pub reason: String,
+    /// The run it started, as `project#number`; `null` if none.
+    pub run: Option<String>,
+    /// Attempts to start its run.
+    pub attempts: i32,
+    /// When it ended; `null` while pending.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>, format = DateTime))]
+    pub finished_at: Option<OffsetDateTime>,
+}
+
+/// `GET …/schedules/{name}/fires`: a schedule's fires, newest first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct FireList {
+    /// The fires.
+    pub fires: Vec<Fire>,
+}
+
+/// Serde for a list of RFC 3339 timestamps.
+mod rfc3339_list {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use time::OffsetDateTime;
+    use time::format_description::well_known::Rfc3339;
+
+    pub fn serialize<S: Serializer>(v: &[OffsetDateTime], s: S) -> Result<S::Ok, S::Error> {
+        let strings: Result<Vec<String>, _> = v.iter().map(|t| t.format(&Rfc3339)).collect();
+        strings.map_err(serde::ser::Error::custom)?.serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<OffsetDateTime>, D::Error> {
+        Vec::<String>::deserialize(d)?
+            .iter()
+            .map(|t| OffsetDateTime::parse(t, &Rfc3339).map_err(serde::de::Error::custom))
+            .collect()
+    }
+}
+
 /// Create a registration token, which runners register with
 /// (runner-protocol.md, section 2).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

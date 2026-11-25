@@ -19,6 +19,7 @@ mod login;
 mod output;
 mod run;
 mod runner;
+mod schedules;
 mod tls;
 mod view;
 
@@ -101,6 +102,10 @@ enum Cmd {
     /// See the webhook deliveries a server received
     #[command(subcommand)]
     Webhooks(client::WebhooksCmd),
+    /// Run a project's pipeline on a cron: create, list, pause and run
+    /// schedules
+    #[command(subcommand)]
+    Schedules(schedules::SchedulesCmd),
     /// Print the line that turns on shell completion, with run numbers and
     /// job names from the server
     #[command(after_help = "Examples:
@@ -244,6 +249,7 @@ fn run(cmd: Cmd, server: &client::ServerArgs) -> Result<ExitCode> {
         Cmd::Runner(cmd) => runner::run(cmd, server),
         Cmd::Github(cmd) => github::run(cmd, server),
         Cmd::Webhooks(cmd) => client::webhooks(cmd, server),
+        Cmd::Schedules(cmd) => schedules::run(cmd, server),
     }
 }
 

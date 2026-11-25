@@ -33,6 +33,8 @@ use uuid::Uuid;
 use crate::auth::AuthError;
 use crate::{App, VERSION, scheduler, trigger};
 
+mod schedules;
+
 /// Runs per page when the caller doesn't say.
 const DEFAULT_LIMIT: u32 = 50;
 /// The most runs per page.
@@ -84,7 +86,18 @@ fn routes() -> OpenApiRouter<Arc<App>> {
         .routes(routes!(create_runner_token, list_runner_tokens))
         .routes(routes!(delete_runner_token))
         .routes(routes!(list_runners))
-        .routes(routes!(delete_runner));
+        .routes(routes!(delete_runner))
+        .routes(routes!(schedules::list_schedules))
+        .routes(routes!(schedules::create_schedule))
+        .routes(routes!(
+            schedules::get_schedule,
+            schedules::update_schedule,
+            schedules::delete_schedule
+        ))
+        .routes(routes!(schedules::pause_schedule))
+        .routes(routes!(schedules::resume_schedule))
+        .routes(routes!(schedules::run_schedule))
+        .routes(routes!(schedules::list_fires));
     OpenApiRouter::with_openapi(ApiDoc::openapi()).nest(kiln_api::PREFIX, v1)
 }
 
@@ -135,18 +148,18 @@ pub(crate) struct ApiError {
 }
 
 impl ApiError {
-    fn new(status: StatusCode, detail: impl Into<String>) -> Self {
+    pub(crate) fn new(status: StatusCode, detail: impl Into<String>) -> Self {
         ApiError {
             status,
             detail: detail.into(),
         }
     }
 
-    fn bad_request(detail: impl Into<String>) -> Self {
+    pub(crate) fn bad_request(detail: impl Into<String>) -> Self {
         Self::new(StatusCode::BAD_REQUEST, detail)
     }
 
-    fn not_found(detail: impl Into<String>) -> Self {
+    pub(crate) fn not_found(detail: impl Into<String>) -> Self {
         Self::new(StatusCode::NOT_FOUND, detail)
     }
 
@@ -161,7 +174,7 @@ impl ApiError {
 
     /// Logs a server-side failure and returns a generic error, so database
     /// details don't reach callers.
-    fn internal(e: impl std::fmt::Display) -> Self {
+    pub(crate) fn internal(e: impl std::fmt::Display) -> Self {
         tracing::error!(error = %e, "request failed");
         Self::new(
             StatusCode::INTERNAL_SERVER_ERROR,

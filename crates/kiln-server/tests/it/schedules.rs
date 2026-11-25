@@ -336,3 +336,246 @@ async fn fetch_failures_retry_until_the_window_closes() {
     );
     std::fs::rename(f.repo.dir.with_extension("moved"), &f.repo.dir).unwrap();
 }
+
+mod api {
+    use kiln_api::{Fire, FireList, FireStatus, Problem, Schedule, ScheduleList};
+    use kiln_server::testing::{GitRepo, TEST_TOKEN, TestServer};
+    use reqwest::{Method, StatusCode};
+    use serde_json::{Value, json};
+
+    struct Api {
+        s: TestServer,
+        c: reqwest::Client,
+    }
+
+    impl Api {
+        async fn send(&self, method: Method, path: &str, body: Option<Value>) -> reqwest::Response {
+            let mut r = self
+                .c
+                .request(method, format!("{}/api/v1/orgs/acme/{path}", self.s.url))
+                .bearer_auth(TEST_TOKEN);
+            if let Some(b) = body {
+                r = r.json(&b);
+            }
+            r.send().await.unwrap()
+        }
+
+        async fn ok<T: serde::de::DeserializeOwned>(
+            &self,
+            method: Method,
+            path: &str,
+            body: Option<Value>,
+            want: StatusCode,
+        ) -> T {
+            let r = self.send(method.clone(), path, body).await;
+            let status = r.status();
+            let text = r.text().await.unwrap();
+            assert_eq!(status, want, "{method} {path}: {text}");
+            serde_json::from_str(&text).unwrap()
+        }
+
+        async fn problem(
+            &self,
+            method: Method,
+            path: &str,
+            body: Option<Value>,
+        ) -> (StatusCode, String) {
+            let r = self.send(method, path, body).await;
+            let status = r.status();
+            (status, r.json::<Problem>().await.unwrap().detail)
+        }
+    }
+
+    #[tokio::test]
+    async fn schedules_through_the_api() {
+        let Some(s) = TestServer::start().await else {
+            return;
+        };
+        let repo = GitRepo::new("sched-api", &[(".kiln/pipeline.yaml", super::PIPELINE)]);
+        s.app
+            .store
+            .ensure_project(s.app.org, &repo.url(), "app", "trunk")
+            .await
+            .unwrap();
+        let api = Api {
+            s,
+            c: reqwest::Client::new(),
+        };
+        let base = "projects/app/schedules";
+
+        // Created with defaults, its next three fire times, no warnings.
+        let created: Schedule = api
+            .ok(
+                Method::POST,
+                base,
+                Some(json!({"name": "nightly", "cron": "H 3 * * *"})),
+                StatusCode::CREATED,
+            )
+            .await;
+        assert_eq!(
+            (created.timezone.as_str(), created.branch.as_str()),
+            ("UTC", "")
+        );
+        assert_eq!((created.catch_up, created.only_if_changed), (3600, false));
+        assert_eq!(created.overlap, kiln_api::Overlap::Skip);
+        assert_eq!(created.next.len(), 3);
+        assert!(created.warnings.is_empty(), "{:?}", created.warnings);
+        assert_eq!(created.next[1] - created.next[0], time::Duration::DAY);
+
+        // Refused: a second "nightly", bad cron, bad zone, a missing branch,
+        // a short catch-up, no such project.
+        let (code, why) = api
+            .problem(
+                Method::POST,
+                base,
+                Some(json!({"name": "nightly", "cron": "@daily"})),
+            )
+            .await;
+        assert_eq!(
+            (code, why.as_str()),
+            (
+                StatusCode::CONFLICT,
+                "app already has a schedule \"nightly\""
+            )
+        );
+        for (body, want) in [
+            (json!({"name": "a", "cron": "* * *"}), "want 5 fields"),
+            (
+                json!({"name": "a", "cron": "@daily", "timezone": "Nowhere/Town"}),
+                "unknown time zone",
+            ),
+            (
+                json!({"name": "a", "cron": "@daily", "branch": "nope"}),
+                "refs/heads/nope doesn't exist",
+            ),
+            (
+                json!({"name": "a", "cron": "@daily", "catch_up": 5}),
+                "catch_up must be",
+            ),
+            (
+                json!({"name": "a b", "cron": "@daily"}),
+                "is not a schedule name",
+            ),
+        ] {
+            let (code, why) = api.problem(Method::POST, base, Some(body)).await;
+            assert_eq!(code, StatusCode::BAD_REQUEST, "{why}");
+            assert!(why.contains(want), "{why}");
+        }
+        let (code, _) = api
+            .problem(
+                Method::POST,
+                "projects/nope/schedules",
+                Some(json!({"name": "a", "cron": "@daily"})),
+            )
+            .await;
+        assert_eq!(code, StatusCode::NOT_FOUND);
+
+        // A pipeline that doesn't compile is a warning, not a refusal.
+        repo.commit(&[(
+            ".kiln/pipeline.yaml",
+            "version: 0\njobs: {a: {steps: [{run: x}], bogus: 1}}\n",
+        )]);
+        let broken: Schedule = api
+            .ok(
+                Method::POST,
+                base,
+                Some(json!({"name": "hourly", "cron": "@hourly"})),
+                StatusCode::CREATED,
+            )
+            .await;
+        assert_eq!(broken.warnings.len(), 1, "{:?}", broken.warnings);
+        repo.commit(&[(".kiln/pipeline.yaml", super::PIPELINE)]);
+
+        // Changed: a new cron moves the next fire time; other fields stay.
+        let changed: Schedule = api
+            .ok(
+                Method::PATCH,
+                &format!("{base}/nightly"),
+                Some(json!({"cron": "0 4 * * *", "only_if_changed": true})),
+                StatusCode::OK,
+            )
+            .await;
+        assert_eq!(
+            (changed.cron.as_str(), changed.only_if_changed),
+            ("0 4 * * *", true)
+        );
+        assert_eq!(changed.next[0].hour(), 4);
+        assert_eq!(changed.timezone, "UTC");
+
+        // Paused: no next times. Resumed: back.
+        let paused: Schedule = api
+            .ok(
+                Method::POST,
+                &format!("{base}/nightly/pause"),
+                None,
+                StatusCode::OK,
+            )
+            .await;
+        assert!(paused.paused_at.is_some() && paused.next.is_empty());
+        let resumed: Schedule = api
+            .ok(
+                Method::POST,
+                &format!("{base}/nightly/resume"),
+                None,
+                StatusCode::OK,
+            )
+            .await;
+        assert!(resumed.paused_at.is_none() && resumed.next.len() == 3);
+
+        // Run now: the server's own fire loop starts the run.
+        let fire: Fire = api
+            .ok(
+                Method::POST,
+                &format!("{base}/nightly/run"),
+                None,
+                StatusCode::ACCEPTED,
+            )
+            .await;
+        assert!(fire.manual);
+        let mut fires = Vec::new();
+        for _ in 0..100 {
+            let list: FireList = api
+                .ok(
+                    Method::GET,
+                    &format!("{base}/nightly/fires"),
+                    None,
+                    StatusCode::OK,
+                )
+                .await;
+            fires = list.fires;
+            if fires
+                .first()
+                .is_some_and(|f| f.status != FireStatus::Pending)
+            {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+        assert_eq!(fires[0].status, FireStatus::Done, "{:?}", fires[0]);
+        assert_eq!(fires[0].run.as_deref(), Some("app#1"));
+
+        let list: ScheduleList = api.ok(Method::GET, "schedules", None, StatusCode::OK).await;
+        let names: Vec<&str> = list.schedules.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["hourly", "nightly"]);
+        assert_eq!(
+            list.schedules[1].last_fire.as_ref().unwrap().run.as_deref(),
+            Some("app#1")
+        );
+        let list: ScheduleList = api
+            .ok(Method::GET, "schedules?project=other", None, StatusCode::OK)
+            .await;
+        assert!(list.schedules.is_empty());
+
+        let r = api
+            .send(Method::DELETE, &format!("{base}/nightly"), None)
+            .await;
+        assert_eq!(r.status(), StatusCode::NO_CONTENT);
+        let (code, why) = api
+            .problem(Method::GET, &format!("{base}/nightly"), None)
+            .await;
+        assert_eq!(
+            (code, why.as_str()),
+            (StatusCode::NOT_FOUND, "app has no schedule \"nightly\"")
+        );
+    }
+}

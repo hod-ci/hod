@@ -810,7 +810,7 @@ enum RunnerTokensCmd {
 }
 
 /// `30s`, `30m`, `12h` or `7d`.
-fn parse_duration(s: &str) -> std::result::Result<Duration, String> {
+pub(crate) fn parse_duration(s: &str) -> std::result::Result<Duration, String> {
     let bad = || format!("{s:?}: want a number and a unit, such as 30m, 12h or 7d");
     let (n, unit) = s.split_at(s.len().saturating_sub(1));
     let n: u64 = n.parse().map_err(|_| bad())?;
@@ -1072,15 +1072,21 @@ impl Api {
             .header("accept", "text/event-stream")
     }
 
-    fn post(&self, path: &str) -> RequestBuilder {
+    pub(crate) fn post(&self, path: &str) -> RequestBuilder {
         self.http
             .post(format!("{}{path}", self.base))
             .bearer_auth(self.token.expose_secret())
     }
 
-    fn delete(&self, path: &str) -> RequestBuilder {
+    pub(crate) fn delete(&self, path: &str) -> RequestBuilder {
         self.http
             .delete(format!("{}{path}", self.base))
+            .bearer_auth(self.token.expose_secret())
+    }
+
+    pub(crate) fn patch(&self, path: &str) -> RequestBuilder {
+        self.http
+            .patch(format!("{}{path}", self.base))
             .bearer_auth(self.token.expose_secret())
     }
 

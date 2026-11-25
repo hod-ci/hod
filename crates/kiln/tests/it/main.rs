@@ -14,6 +14,7 @@ mod forgejo;
 mod login;
 mod runner;
 mod runner_job;
+mod schedules;
 mod trigger;
 /// The kiln binary, kept from the developer's own `kiln login` and from
 /// Kiln's own checkout: its config directory is an empty one, it runs

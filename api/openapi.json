@@ -910,6 +910,521 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/projects/{project}/schedules": {
+      "post": {
+        "tags": [
+          "schedules"
+        ],
+        "summary": "Create a schedule. The cron, time zone and branch are checked, and the\npipeline at the branch's head is compiled: if it doesn't compile, or the\nrepository can't be read now, the schedule is still created, with\n`warnings`.",
+        "operationId": "create_schedule",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Org name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "description": "Project name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateSchedule"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Schedule"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad name, cron, time zone, catch-up or branch",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such org or project",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The project has a schedule with that name",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/schedules/{name}": {
+      "get": {
+        "tags": [
+          "schedules"
+        ],
+        "summary": "A schedule, with its next fire times and latest fire.",
+        "operationId": "get_schedule",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Org name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "description": "Project name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Schedule name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Schedule"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such org, project or schedule",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "schedules"
+        ],
+        "summary": "Delete a schedule and its fires. Its runs stay.",
+        "operationId": "delete_schedule",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Org name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "description": "Project name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Schedule name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "404": {
+            "description": "No such org, project or schedule",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "schedules"
+        ],
+        "summary": "Change a schedule. Absent fields stay as they are. A new cron or time\nzone moves the next fire time; checks and warnings are as on create.",
+        "operationId": "update_schedule",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Org name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "description": "Project name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Schedule name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateSchedule"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Schedule"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad cron, time zone, catch-up or branch",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such org, project or schedule",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/schedules/{name}/fires": {
+      "get": {
+        "tags": [
+          "schedules"
+        ],
+        "summary": "A schedule's fires, newest first: when each slot fired and what came of\nit, skipped slots included.",
+        "operationId": "list_fires",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Org name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "description": "Project name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Schedule name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Most fires to return: 50 by default, at most 500.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FireList"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such org, project or schedule",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/schedules/{name}/pause": {
+      "post": {
+        "tags": [
+          "schedules"
+        ],
+        "summary": "Pause a schedule: no slot fires until it resumes. Idempotent.",
+        "operationId": "pause_schedule",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Org name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "description": "Project name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Schedule name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Schedule"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such org, project or schedule",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/schedules/{name}/resume": {
+      "post": {
+        "tags": [
+          "schedules"
+        ],
+        "summary": "Resume a paused schedule from its next slot after now: slots while it\nwas paused don't catch up. Idempotent.",
+        "operationId": "resume_schedule",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Org name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "description": "Project name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Schedule name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Schedule"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such org, project or schedule",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/schedules/{name}/run": {
+      "post": {
+        "tags": [
+          "schedules"
+        ],
+        "summary": "Run a schedule now, paused or not, whatever `only_if_changed` says. The\nrun starts in the background; its fire says which run it is.",
+        "operationId": "run_schedule",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Org name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "description": "Project name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "description": "Schedule name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "The fire, pending",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Fire"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such org, project or schedule",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{org}/runner-tokens": {
       "get": {
         "tags": [
@@ -1319,6 +1834,56 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/schedules": {
+      "get": {
+        "tags": [
+          "schedules"
+        ],
+        "summary": "List the org's schedules, or one project's, by project and name, with\ntheir next fire times and latest fire.",
+        "operationId": "list_schedules",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Org name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "description": "Only this project's schedules.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleList"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such org",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{org}/webhooks/deliveries": {
       "get": {
         "tags": [
@@ -1666,6 +2231,47 @@
         },
         "additionalProperties": false
       },
+      "CreateSchedule": {
+        "type": "object",
+        "description": "`POST /api/v1/orgs/{org}/projects/{project}/schedules`: create a\nschedule.",
+        "required": [
+          "name",
+          "cron"
+        ],
+        "properties": {
+          "branch": {
+            "type": "string",
+            "description": "The branch. The repository's default branch if absent."
+          },
+          "catch_up": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Seconds a slot may fire late: at least 60, at most a week. An hour\nif absent.",
+            "minimum": 0
+          },
+          "cron": {
+            "type": "string",
+            "description": "When it fires, as in [`Schedule::cron`]."
+          },
+          "name": {
+            "type": "string",
+            "description": "Its name: letters, digits, `.`, `_` and `-`."
+          },
+          "only_if_changed": {
+            "type": "boolean",
+            "description": "Skip a slot when the branch hasn't moved."
+          },
+          "overlap": {
+            "$ref": "#/components/schemas/Overlap",
+            "description": "`skip` if absent."
+          },
+          "timezone": {
+            "type": "string",
+            "description": "An IANA time zone. `UTC` if absent."
+          }
+        },
+        "additionalProperties": false
+      },
       "Delivery": {
         "type": "object",
         "description": "A webhook delivery: what a forge sent, and what Kiln did with it.",
@@ -1764,6 +2370,87 @@
           "pending",
           "done",
           "ignored",
+          "failed"
+        ]
+      },
+      "Fire": {
+        "type": "object",
+        "description": "One slot of a schedule, and what became of it.",
+        "required": [
+          "id",
+          "scheduled_for",
+          "manual",
+          "status",
+          "reason",
+          "attempts"
+        ],
+        "properties": {
+          "attempts": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Attempts to start its run."
+          },
+          "finished_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it ended; `null` while pending."
+          },
+          "id": {
+            "type": "string",
+            "description": "Its ID (a UUID)."
+          },
+          "manual": {
+            "type": "boolean",
+            "description": "Started by hand (`run`), not by the clock."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why it was skipped or failed, or why its last attempt failed."
+          },
+          "run": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The run it started, as `project#number`; `null` if none."
+          },
+          "scheduled_for": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The slot; for a run-now fire, when it was asked for."
+          },
+          "status": {
+            "$ref": "#/components/schemas/FireStatus",
+            "description": "Where it is."
+          }
+        }
+      },
+      "FireList": {
+        "type": "object",
+        "description": "`GET …/schedules/{name}/fires`: a schedule's fires, newest first.",
+        "required": [
+          "fires"
+        ],
+        "properties": {
+          "fires": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Fire"
+            },
+            "description": "The fires."
+          }
+        }
+      },
+      "FireStatus": {
+        "type": "string",
+        "description": "Where one slot of a schedule is (docs/design/scheduling.md).",
+        "enum": [
+          "pending",
+          "done",
+          "skipped",
           "failed"
         ]
       },
@@ -2046,6 +2733,17 @@
             "description": "The text, ANSI codes kept. Invalid UTF-8 becomes U+FFFD; offsets\nstill count the log's bytes."
           }
         }
+      },
+      "Overlap": {
+        "type": "string",
+        "description": "What a schedule's run does while the schedule's previous run is still\ngoing: the concurrency policies (pipeline-format.md, section 12),\nplus `allow`.",
+        "enum": [
+          "skip",
+          "buffer_one",
+          "buffer_all",
+          "cancel_other",
+          "allow"
+        ]
       },
       "Problem": {
         "type": "object",
@@ -2471,6 +3169,117 @@
           }
         }
       },
+      "Schedule": {
+        "type": "object",
+        "description": "A schedule: a project's pipeline run on a cron (docs/design/scheduling.md).\nSchedules live on the server, not in the pipeline (ADR-0017).",
+        "required": [
+          "project",
+          "name",
+          "cron",
+          "timezone",
+          "branch",
+          "overlap",
+          "catch_up",
+          "only_if_changed",
+          "next",
+          "created_by",
+          "created_at"
+        ],
+        "properties": {
+          "branch": {
+            "type": "string",
+            "description": "The branch it runs; empty for the repository's default branch."
+          },
+          "catch_up": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Seconds a slot may still fire late, after the server was down.",
+            "minimum": 0
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it was created."
+          },
+          "created_by": {
+            "type": "string",
+            "description": "Who created it."
+          },
+          "cron": {
+            "type": "string",
+            "description": "Five-field cron (`minute hour day-of-month month day-of-week`), or\n`@hourly`, `@daily`, `@weekly`, `@monthly`, `@yearly`. `H` in a\nfield is a value hashed from the schedule, the same every time."
+          },
+          "last_fire": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Fire",
+                "description": "Its latest fire; `null` before the first."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "type": "string",
+            "description": "Its name, unique in the project: `event.name` and `KILN_SCHEDULE` in\nits runs."
+          },
+          "next": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Its next fire times, up to three; empty while paused."
+          },
+          "only_if_changed": {
+            "type": "boolean",
+            "description": "Skip a slot when the branch hasn't moved since the schedule's last\nrun."
+          },
+          "overlap": {
+            "$ref": "#/components/schemas/Overlap",
+            "description": "What a run does while the schedule's previous run is still going."
+          },
+          "paused_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it was paused; `null` while active."
+          },
+          "project": {
+            "type": "string",
+            "description": "The project it runs."
+          },
+          "timezone": {
+            "type": "string",
+            "description": "The IANA time zone the cron is read in."
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What may stop its runs, found when it was saved: the pipeline at the\nbranch's head doesn't compile, or the repository couldn't be read.\nOnly in the answer to a create or change."
+          }
+        }
+      },
+      "ScheduleList": {
+        "type": "object",
+        "description": "`GET /api/v1/orgs/{org}/schedules`: schedules by project and name.",
+        "required": [
+          "schedules"
+        ],
+        "properties": {
+          "schedules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Schedule"
+            },
+            "description": "The schedules."
+          }
+        }
+      },
       "ServerInfo": {
         "type": "object",
         "description": "`GET /api/v1/server`: what the server is.",
@@ -2631,6 +3440,61 @@
           "sha": {
             "type": "string",
             "description": "Full commit SHA (40 lowercase hex characters). SHA-256 repositories\naren't supported yet."
+          }
+        },
+        "additionalProperties": false
+      },
+      "UpdateSchedule": {
+        "type": "object",
+        "description": "`PATCH /api/v1/orgs/{org}/projects/{project}/schedules/{name}`: change\na schedule. Absent fields stay as they are.",
+        "properties": {
+          "branch": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The branch; empty for the default branch."
+          },
+          "catch_up": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Seconds a slot may fire late.",
+            "minimum": 0
+          },
+          "cron": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When it fires."
+          },
+          "only_if_changed": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Skip a slot when the branch hasn't moved."
+          },
+          "overlap": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Overlap",
+                "description": "What a run does while the previous one is still going."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "timezone": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "An IANA time zone."
           }
         },
         "additionalProperties": false

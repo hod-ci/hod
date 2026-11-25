@@ -24,6 +24,7 @@ Runs on a server:
   view        Show a run's jobs and why the failed ones failed (kiln runs view)
   watch       Follow a run until it ends, then exit with its result (kiln runs watch)
   logs        Print a run's job logs; -f follows them (kiln runs logs)
+  schedules   Run a project's pipeline on a cron: create, list, pause and run schedules
 
 Server admin:
   runner      Run jobs for a server, and manage runner registration tokens
@@ -1350,6 +1351,557 @@ Options:
           How many deliveries to show, newest first
 
           [default: 20]
+
+  -o, --output <OUTPUT>
+          Output format
+
+          Possible values:
+          - table: Columns for people
+          - json:  The API's JSON
+          - yaml:  The API's fields as YAML
+
+          [default: table]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Server options:
+      --server <URL>
+          Kiln server URL
+
+          [env: KILN_SERVER]
+
+      --org <ORG>
+          Org [default: the server's org]
+
+          [env: KILN_ORG]
+
+      --ca-cert <FILE>
+          A CA certificate (PEM) to trust for the server, besides the system's
+
+          [env: KILN_CA_CERT]
+
+      --insecure-http
+          Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
+
+          [env: KILN_INSECURE_HTTP]
+```
+
+## kiln schedules
+
+```text
+Run a project's pipeline on a cron: create, list, pause and run schedules
+
+Usage: kiln schedules [OPTIONS] <COMMAND>
+
+Commands:
+  list     List schedules: when each fires next and what its last fire did
+  view     Show one schedule
+  create   Create a schedule; every pipeline runs on its project's schedules
+  edit     Change a schedule; flags not given stay as they are
+  delete   Delete a schedule; its runs stay
+  pause    Stop a schedule firing until it is resumed
+  resume   Resume a paused schedule from its next slot; missed slots don't run
+  run      Run a schedule now, paused or not
+  history  A schedule's fires, newest first: skipped and failed slots too
+  help     Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help
+
+Server options:
+      --server <URL>
+          Kiln server URL
+
+          [env: KILN_SERVER]
+
+      --org <ORG>
+          Org [default: the server's org]
+
+          [env: KILN_ORG]
+
+      --ca-cert <FILE>
+          A CA certificate (PEM) to trust for the server, besides the system's
+
+          [env: KILN_CA_CERT]
+
+      --insecure-http
+          Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
+
+          [env: KILN_INSECURE_HTTP]
+```
+
+## kiln schedules list
+
+```text
+List schedules: when each fires next and what its last fire did
+
+Usage: kiln schedules list [OPTIONS]
+
+Options:
+      --project <PROJECT>
+          Only this project's schedules [default: this checkout's project]
+
+      --all
+          The whole org's schedules, not only this checkout's project
+
+  -o, --output <OUTPUT>
+          Output format
+
+          Possible values:
+          - table: Columns for people
+          - json:  The API's JSON
+          - yaml:  The API's fields as YAML
+
+          [default: table]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Server options:
+      --server <URL>
+          Kiln server URL
+
+          [env: KILN_SERVER]
+
+      --org <ORG>
+          Org [default: the server's org]
+
+          [env: KILN_ORG]
+
+      --ca-cert <FILE>
+          A CA certificate (PEM) to trust for the server, besides the system's
+
+          [env: KILN_CA_CERT]
+
+      --insecure-http
+          Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
+
+          [env: KILN_INSECURE_HTTP]
+```
+
+## kiln schedules view
+
+```text
+Show one schedule
+
+Usage: kiln schedules view [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          The schedule's name
+
+Options:
+      --project <PROJECT>
+          The project [default: this checkout's project]
+
+  -o, --output <OUTPUT>
+          Output format
+
+          Possible values:
+          - table: Columns for people
+          - json:  The API's JSON
+          - yaml:  The API's fields as YAML
+
+          [default: table]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Server options:
+      --server <URL>
+          Kiln server URL
+
+          [env: KILN_SERVER]
+
+      --org <ORG>
+          Org [default: the server's org]
+
+          [env: KILN_ORG]
+
+      --ca-cert <FILE>
+          A CA certificate (PEM) to trust for the server, besides the system's
+
+          [env: KILN_CA_CERT]
+
+      --insecure-http
+          Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
+
+          [env: KILN_INSECURE_HTTP]
+```
+
+## kiln schedules create
+
+```text
+Create a schedule; every pipeline runs on its project's schedules
+
+Usage: kiln schedules create [OPTIONS] --cron <CRON> <NAME>
+
+Arguments:
+  <NAME>
+          Its name: event.name and KILN_SCHEDULE in its runs
+
+Options:
+      --cron <CRON>
+          When it fires: five fields (minute hour day-of-month month day-of-week), H for a hashed value, or @hourly, @daily, @weekly, @monthly, @yearly
+
+      --timezone <TIMEZONE>
+          The IANA time zone the cron is read in
+
+          [default: UTC]
+
+      --branch <BRANCH>
+          The branch it runs [default: the repository's default branch]
+
+      --overlap <OVERLAP>
+          What a run does while the previous one still runs
+
+          [default: skip]
+
+      --catch-up <CATCH_UP>
+          How late a slot may still fire after the server was down: 1m to 7d
+
+          [default: 1h]
+
+      --only-if-changed
+          Skip a slot when the branch hasn't moved since the last run
+
+      --project <PROJECT>
+          The project [default: this checkout's project]
+
+  -o, --output <OUTPUT>
+          Output format
+
+          Possible values:
+          - table: Columns for people
+          - json:  The API's JSON
+          - yaml:  The API's fields as YAML
+
+          [default: table]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Server options:
+      --server <URL>
+          Kiln server URL
+
+          [env: KILN_SERVER]
+
+      --org <ORG>
+          Org [default: the server's org]
+
+          [env: KILN_ORG]
+
+      --ca-cert <FILE>
+          A CA certificate (PEM) to trust for the server, besides the system's
+
+          [env: KILN_CA_CERT]
+
+      --insecure-http
+          Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
+
+          [env: KILN_INSECURE_HTTP]
+
+Examples:
+  kiln schedules create nightly --cron '0 3 * * *'
+  kiln schedules create nightly --cron 'H 3 * * 1-5' --timezone Europe/Berlin
+  kiln schedules create release-check --cron @daily --branch release/1.x --only-if-changed
+
+H in a field is one value hashed from the schedule, the same every time:
+'H 3 * * *' fires at one fixed minute past 3, so schedules spread out.
+```
+
+## kiln schedules edit
+
+```text
+Change a schedule; flags not given stay as they are
+
+Usage: kiln schedules edit [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          The schedule's name
+
+Options:
+      --cron <CRON>
+          When it fires
+
+      --timezone <TIMEZONE>
+          The IANA time zone
+
+      --branch <BRANCH>
+          The branch; "" for the repository's default branch
+
+      --overlap <OVERLAP>
+          What a run does while the previous one still runs
+
+      --catch-up <CATCH_UP>
+          How late a slot may still fire
+
+      --only-if-changed <BOOL>
+          Skip a slot when the branch hasn't moved
+
+          [possible values: true, false]
+
+      --project <PROJECT>
+          The project [default: this checkout's project]
+
+  -o, --output <OUTPUT>
+          Output format
+
+          Possible values:
+          - table: Columns for people
+          - json:  The API's JSON
+          - yaml:  The API's fields as YAML
+
+          [default: table]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Server options:
+      --server <URL>
+          Kiln server URL
+
+          [env: KILN_SERVER]
+
+      --org <ORG>
+          Org [default: the server's org]
+
+          [env: KILN_ORG]
+
+      --ca-cert <FILE>
+          A CA certificate (PEM) to trust for the server, besides the system's
+
+          [env: KILN_CA_CERT]
+
+      --insecure-http
+          Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
+
+          [env: KILN_INSECURE_HTTP]
+```
+
+## kiln schedules delete
+
+```text
+Delete a schedule; its runs stay
+
+Usage: kiln schedules delete [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          The schedule's name
+
+Options:
+      --project <PROJECT>
+          The project [default: this checkout's project]
+
+  -o, --output <OUTPUT>
+          Output format
+
+          Possible values:
+          - table: Columns for people
+          - json:  The API's JSON
+          - yaml:  The API's fields as YAML
+
+          [default: table]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Server options:
+      --server <URL>
+          Kiln server URL
+
+          [env: KILN_SERVER]
+
+      --org <ORG>
+          Org [default: the server's org]
+
+          [env: KILN_ORG]
+
+      --ca-cert <FILE>
+          A CA certificate (PEM) to trust for the server, besides the system's
+
+          [env: KILN_CA_CERT]
+
+      --insecure-http
+          Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
+
+          [env: KILN_INSECURE_HTTP]
+```
+
+## kiln schedules pause
+
+```text
+Stop a schedule firing until it is resumed
+
+Usage: kiln schedules pause [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          The schedule's name
+
+Options:
+      --project <PROJECT>
+          The project [default: this checkout's project]
+
+  -o, --output <OUTPUT>
+          Output format
+
+          Possible values:
+          - table: Columns for people
+          - json:  The API's JSON
+          - yaml:  The API's fields as YAML
+
+          [default: table]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Server options:
+      --server <URL>
+          Kiln server URL
+
+          [env: KILN_SERVER]
+
+      --org <ORG>
+          Org [default: the server's org]
+
+          [env: KILN_ORG]
+
+      --ca-cert <FILE>
+          A CA certificate (PEM) to trust for the server, besides the system's
+
+          [env: KILN_CA_CERT]
+
+      --insecure-http
+          Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
+
+          [env: KILN_INSECURE_HTTP]
+```
+
+## kiln schedules resume
+
+```text
+Resume a paused schedule from its next slot; missed slots don't run
+
+Usage: kiln schedules resume [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          The schedule's name
+
+Options:
+      --project <PROJECT>
+          The project [default: this checkout's project]
+
+  -o, --output <OUTPUT>
+          Output format
+
+          Possible values:
+          - table: Columns for people
+          - json:  The API's JSON
+          - yaml:  The API's fields as YAML
+
+          [default: table]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Server options:
+      --server <URL>
+          Kiln server URL
+
+          [env: KILN_SERVER]
+
+      --org <ORG>
+          Org [default: the server's org]
+
+          [env: KILN_ORG]
+
+      --ca-cert <FILE>
+          A CA certificate (PEM) to trust for the server, besides the system's
+
+          [env: KILN_CA_CERT]
+
+      --insecure-http
+          Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
+
+          [env: KILN_INSECURE_HTTP]
+```
+
+## kiln schedules run
+
+```text
+Run a schedule now, paused or not
+
+Usage: kiln schedules run [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          The schedule's name
+
+Options:
+      --project <PROJECT>
+          The project [default: this checkout's project]
+
+  -o, --output <OUTPUT>
+          Output format
+
+          Possible values:
+          - table: Columns for people
+          - json:  The API's JSON
+          - yaml:  The API's fields as YAML
+
+          [default: table]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Server options:
+      --server <URL>
+          Kiln server URL
+
+          [env: KILN_SERVER]
+
+      --org <ORG>
+          Org [default: the server's org]
+
+          [env: KILN_ORG]
+
+      --ca-cert <FILE>
+          A CA certificate (PEM) to trust for the server, besides the system's
+
+          [env: KILN_CA_CERT]
+
+      --insecure-http
+          Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
+
+          [env: KILN_INSECURE_HTTP]
+```
+
+## kiln schedules history
+
+```text
+A schedule's fires, newest first: skipped and failed slots too
+
+Usage: kiln schedules history [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          The schedule's name
+
+Options:
+      --limit <LIMIT>
+          How many fires to show, newest first
+
+          [default: 20]
+
+      --project <PROJECT>
+          The project [default: this checkout's project]
 
   -o, --output <OUTPUT>
           Output format
