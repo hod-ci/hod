@@ -31,7 +31,7 @@ use connectrpc::client::{CallOptions, ClientConfig, HttpClient};
 use kiln_executor::Host;
 use kiln_pipeline::ir;
 use kiln_proto::connect::kiln::v1::RunnerServiceClient;
-use tokio::signal::unix::{SignalKind, signal};
+use tokio::signal::unix::{Signal, SignalKind, signal};
 use tokio::sync::{mpsc, watch};
 use tokio::time::Instant;
 
@@ -379,54 +379,7 @@ async fn connect(
 }
 
 async fn supervise(args: RunnerArgs, server: String, token: Option<String>) -> Result<ExitCode> {
-    let labels = args
-        .labels
-        .clone()
-        .unwrap_or_else(|| vec![Host::os_label().to_string(), Host::arch_label().to_string()]);
-    let work_dir = args
-        .work_dir
-        .clone()
-        .unwrap_or_else(|| std::env::temp_dir().join("kiln-runner"));
-    std::fs::create_dir_all(&work_dir).map_err(|e| format!("{}: {e}", work_dir.display()))?;
-    let state_dir = match (&args.state_dir, args.ephemeral) {
-        (_, true) => None,
-        (Some(d), false) => Some(d.clone()),
-        (None, false) => Some(identity::default_state_dir()?),
-    };
-    let info = runner_info(&args, &labels);
-    let session = connect(&server, token.as_deref(), state_dir.as_deref(), &info).await?;
-    let mut runner_id = session.identity.runner_id.clone();
-    let mut refresh_at = session.refresh_at;
-    let mut identity = Some(session.identity);
-    let client = session.client;
-    eprintln!(
-        "kiln runner: connected to {server} as {runner_id} (labels {}, {} slot{}{})",
-        labels.join(","),
-        args.slots,
-        if args.slots == 1 { "" } else { "s" },
-        if args.allow_docker {
-            ", docker: true jobs allowed"
-        } else {
-            ""
-        }
-    );
-    let shared = Arc::new(Shared {
-        client: RwLock::new(Arc::new(client)),
-        server: server.clone(),
-        http: reqwest::Client::builder()
-            .use_preconfigured_tls(Arc::unwrap_or_clone(args.tls.client_config()?))
-            .connect_timeout(Duration::from_secs(10))
-            .build()?,
-        ca_cert: args.tls.ca_cert.clone(),
-        work_dir,
-        network: args.network.clone().unwrap_or_default(),
-        allow_docker: args.allow_docker,
-        dind_image: args.dind_image.clone(),
-        default_image: args.default_image.clone().unwrap_or_default(),
-        git_protocols: args.git_protocols.clone(),
-        exe: std::env::current_exe()?,
-    });
-
+    let mut sup = Supervisor::start(&args, server, token).await?;
     // What killed job processes left in Docker, at start and from time to
     // time: a job process that didn't stop within its grace gets SIGKILL
     // and can't clean up (execution.md, section 6).
@@ -445,36 +398,135 @@ async fn supervise(args: RunnerArgs, server: String, token: Option<String>) -> R
         }
     });
     let _sweeper = AbortOnDrop(sweeper);
+    while sup.sync().await? {}
+    Ok(sup.shut_down().await)
+}
 
-    let mut jobs: HashMap<String, Running> = HashMap::new();
-    // A task that ended, with its lease: a newer task for the same job may
-    // have replaced it in `jobs` meanwhile.
-    let (done_tx, mut done_rx) = mpsc::unbounded_channel::<(String, u64)>();
-    let mut sigint = signal(SignalKind::interrupt())?;
-    let mut sigterm = signal(SignalKind::terminate())?;
-    let mut stops = 0;
-    // An ephemeral runner exits once its one job is done.
-    let mut took_one = false;
-    let mut backoff = Duration::from_secs(1);
-    let mut watchdog = tokio::time::interval(Duration::from_millis(500));
+/// The runner's state between Syncs.
+struct Supervisor {
+    server: String,
+    /// The registration token, to register again if the server forgot us.
+    token: Option<String>,
+    /// Where the identity is kept; `None` for an ephemeral runner.
+    state_dir: Option<PathBuf>,
+    info: ir::RunnerInfo,
+    slots: u32,
+    ephemeral: bool,
+    shared: Arc<Shared>,
+    runner_id: String,
+    /// When to renew the access token.
+    refresh_at: Instant,
+    /// `None` only while it is being renewed.
+    identity: Option<Identity>,
+    jobs: HashMap<String, Running>,
+    /// A task that ended, with its lease: a newer task for the same job may
+    /// have replaced it in `jobs` meanwhile.
+    done_tx: mpsc::UnboundedSender<(String, u64)>,
+    done_rx: mpsc::UnboundedReceiver<(String, u64)>,
+    sigint: Signal,
+    sigterm: Signal,
+    /// Ctrl-C or SIGTERM: once takes no new jobs, twice abandons them.
+    stops: u32,
+    /// An ephemeral runner exits once its one job is done.
+    took_one: bool,
+    /// How long to wait after a failed Sync.
+    backoff: Duration,
+    /// Checks the running jobs' leases.
+    watchdog: tokio::time::Interval,
+}
 
-    loop {
-        while let Ok((job, lease)) = done_rx.try_recv() {
-            ended(&mut jobs, &job, lease);
+impl Supervisor {
+    /// Connects to `server`: with the saved identity, or by registering.
+    async fn start(args: &RunnerArgs, server: String, token: Option<String>) -> Result<Supervisor> {
+        let labels = args
+            .labels
+            .clone()
+            .unwrap_or_else(|| vec![Host::os_label().to_string(), Host::arch_label().to_string()]);
+        let work_dir = args
+            .work_dir
+            .clone()
+            .unwrap_or_else(|| std::env::temp_dir().join("kiln-runner"));
+        std::fs::create_dir_all(&work_dir).map_err(|e| format!("{}: {e}", work_dir.display()))?;
+        let state_dir = match (&args.state_dir, args.ephemeral) {
+            (_, true) => None,
+            (Some(d), false) => Some(d.clone()),
+            (None, false) => Some(identity::default_state_dir()?),
+        };
+        let info = runner_info(args, &labels);
+        let session = connect(&server, token.as_deref(), state_dir.as_deref(), &info).await?;
+        let runner_id = session.identity.runner_id.clone();
+        eprintln!(
+            "kiln runner: connected to {server} as {runner_id} (labels {}, {} slot{}{})",
+            labels.join(","),
+            args.slots,
+            if args.slots == 1 { "" } else { "s" },
+            if args.allow_docker {
+                ", docker: true jobs allowed"
+            } else {
+                ""
+            }
+        );
+        let shared = Arc::new(Shared {
+            client: RwLock::new(Arc::new(session.client)),
+            server: server.clone(),
+            http: reqwest::Client::builder()
+                .use_preconfigured_tls(Arc::unwrap_or_clone(args.tls.client_config()?))
+                .connect_timeout(Duration::from_secs(10))
+                .build()?,
+            ca_cert: args.tls.ca_cert.clone(),
+            work_dir,
+            network: args.network.clone().unwrap_or_default(),
+            allow_docker: args.allow_docker,
+            dind_image: args.dind_image.clone(),
+            default_image: args.default_image.clone().unwrap_or_default(),
+            git_protocols: args.git_protocols.clone(),
+            exe: std::env::current_exe()?,
+        });
+        let (done_tx, done_rx) = mpsc::unbounded_channel();
+        Ok(Supervisor {
+            server,
+            token,
+            state_dir,
+            info,
+            slots: args.slots,
+            ephemeral: args.ephemeral,
+            shared,
+            runner_id,
+            refresh_at: session.refresh_at,
+            identity: Some(session.identity),
+            jobs: HashMap::new(),
+            done_tx,
+            done_rx,
+            sigint: signal(SignalKind::interrupt())?,
+            sigterm: signal(SignalKind::terminate())?,
+            stops: 0,
+            took_one: false,
+            backoff: Duration::from_secs(1),
+            watchdog: tokio::time::interval(Duration::from_millis(500)),
+        })
+    }
+
+    /// One Sync with the server, then what it asks for. Returns whether to
+    /// go on.
+    async fn sync(&mut self) -> Result<bool> {
+        while let Ok((job, lease)) = self.done_rx.try_recv() {
+            ended(&mut self.jobs, &job, lease);
         }
-        if (stops > 0 || took_one) && jobs.is_empty() {
-            break;
+        let draining = self.stops > 0 || self.took_one;
+        if draining && self.jobs.is_empty() {
+            return Ok(false);
         }
-        let free = if stops > 0 || took_one {
+        let free = if draining {
             0
         } else {
-            args.slots
-                .saturating_sub(u32::try_from(jobs.len()).unwrap_or(u32::MAX))
+            self.slots
+                .saturating_sub(u32::try_from(self.jobs.len()).unwrap_or(u32::MAX))
         };
         let req = ir::SyncRequest {
-            runner_id: runner_id.clone(),
+            runner_id: self.runner_id.clone(),
             free_slots: free,
-            running: jobs
+            running: self
+                .jobs
                 .iter()
                 .map(|(id, r)| ir::RunningJob {
                     job_id: id.clone(),
@@ -484,160 +536,199 @@ async fn supervise(args: RunnerArgs, server: String, token: Option<String>) -> R
                 .collect(),
             ..Default::default()
         };
-        if Instant::now() >= refresh_at {
-            let id = identity
-                .take()
-                .expect("the identity is back after each refresh");
-            let (id, at) = renew(
-                &server,
-                id,
-                &info,
-                &shared,
-                token.as_deref(),
-                state_dir.as_deref(),
-            )
-            .await?;
-            if id.runner_id != runner_id {
-                runner_id = id.runner_id.clone();
-            }
-            identity = Some(id);
-            refresh_at = at;
+        if Instant::now() >= self.refresh_at {
+            self.renew().await?;
         }
         let sent = Instant::now();
-        let listed: Vec<String> = jobs.keys().cloned().collect();
-        let c = shared.client();
-        let call = c.sync_with_options(
+        let listed: Vec<String> = self.jobs.keys().cloned().collect();
+        let Some(reply) = self.call(req).await else {
+            return Ok(false);
+        };
+        let wait = match reply {
+            Ok(r) => {
+                self.backoff = Duration::from_secs(1);
+                self.apply(r, sent, &listed, free)
+            }
+            Err(e) if e.code == ErrorCode::Unauthenticated => {
+                eprintln!("kiln runner: the server refused the access token; getting a new one");
+                self.refresh_at = Instant::now();
+                None
+            }
+            Err(e) => {
+                eprintln!(
+                    "kiln runner: syncing with {}: {e}; retrying in {}s",
+                    self.server,
+                    self.backoff.as_secs()
+                );
+                let wait = self.backoff;
+                self.backoff = (self.backoff * 2).min(Duration::from_secs(10));
+                Some(wait)
+            }
+        };
+        if let Some(wait) = wait {
+            self.wait(wait).await;
+        }
+        Ok(self.stops <= 1)
+    }
+
+    /// Renews the access token, and the identity with it if the server
+    /// refused it.
+    async fn renew(&mut self) -> Result<()> {
+        let id = self
+            .identity
+            .take()
+            .expect("the identity is back after each refresh");
+        let (id, at) = renew(
+            &self.server,
+            id,
+            &self.info,
+            &self.shared,
+            self.token.as_deref(),
+            self.state_dir.as_deref(),
+        )
+        .await?;
+        self.runner_id.clone_from(&id.runner_id);
+        self.identity = Some(id);
+        self.refresh_at = at;
+        Ok(())
+    }
+
+    /// Sends `req`. While the call is out (a long poll can take 30 s), keeps
+    /// watching leases and signals. `None` if stopped twice meanwhile.
+    async fn call(
+        &mut self,
+        req: ir::SyncRequest,
+    ) -> Option<std::result::Result<ir::SyncResponse, connectrpc::ConnectError>> {
+        let client = self.shared.client();
+        let call = client.sync_with_options(
             req,
             CallOptions::default().with_timeout(Duration::from_secs(75)),
         );
         tokio::pin!(call);
-        // While the call is out (a long poll can take 30 s), keep watching
-        // leases and signals.
-        let reply = loop {
+        loop {
             tokio::select! {
-                r = &mut call => break Some(r),
-                _ = watchdog.tick() => fence(&mut jobs),
-                _ = sigint.recv() => stop(&mut stops, &jobs),
-                _ = sigterm.recv() => stop(&mut stops, &jobs),
+                r = &mut call => return Some(r.map(|r| r.into_owned())),
+                _ = self.watchdog.tick() => fence(&mut self.jobs),
+                _ = self.sigint.recv() => stop(&mut self.stops, &self.jobs),
+                _ = self.sigterm.recv() => stop(&mut self.stops, &self.jobs),
             }
-            if stops > 1 {
-                break None;
+            if self.stops > 1 {
+                return None;
             }
-        };
-        let Some(reply) = reply else { break };
-        let mut wait = None;
-        match reply {
-            Ok(r) => {
-                backoff = Duration::from_secs(1);
-                let r = r.into_owned();
-                let ttl = Duration::from_millis(r.lease_ttl_ms);
-                for id in &listed {
-                    if let Some(j) = jobs.get_mut(id) {
-                        j.deadline = lease_deadline(sent, ttl, j.grace);
-                    }
-                }
-                let mut cancelling = false;
-                for action in r.actions {
-                    match action.action {
-                        Some(runner_action::Action::RunJob(a)) => {
-                            let a = *a;
-                            took_one = args.ephemeral;
-                            let (control, rx) = watch::channel(Control::Run);
-                            let grace = task::grace(&a);
-                            jobs.insert(
-                                a.job_id.clone(),
-                                Running {
-                                    name: task::job_name(&a).to_string(),
-                                    lease: a.lease,
-                                    grace,
-                                    deadline: lease_deadline(sent, ttl, grace),
-                                    control,
-                                },
-                            );
-                            let (shared, done, id, lease) =
-                                (shared.clone(), done_tx.clone(), a.job_id.clone(), a.lease);
-                            tokio::spawn(async move {
-                                task::run(shared, a, rx).await;
-                                let _ = done.send((id, lease));
-                            });
-                        }
-                        Some(runner_action::Action::CancelJob(c)) => {
-                            cancelling = true;
-                            if let Some(j) = jobs.get(&c.job_id) {
-                                eprintln!("kiln runner: cancelling {}: {}", j.name, c.reason);
-                                let _ = j.control.send(Control::Cancel);
-                            }
-                        }
-                        Some(runner_action::Action::Stop(s)) => {
-                            eprintln!("kiln runner: the server asked to stop: {}", s.reason);
-                            stops = stops.max(1);
-                        }
-                        None => {}
-                    }
-                }
-                // With a free slot, the server already waited for work (or
-                // handed some out): sync again at once. Not when it answered
-                // at once to cancel a job, which it does again on every Sync
-                // until the job has stopped: then wait a moment. Otherwise
-                // come back for the heartbeat. A job ending cuts either wait
-                // short.
-                if free == 0 || stops > 0 {
-                    wait = Some(Duration::from_millis(r.next_sync_ms.max(100)));
-                } else if cancelling {
-                    wait = Some(Duration::from_secs(1));
-                }
-            }
-            Err(e) if e.code == ErrorCode::Unauthenticated => {
-                eprintln!("kiln runner: the server refused the access token; getting a new one");
-                refresh_at = Instant::now();
-            }
-            Err(e) => {
-                eprintln!(
-                    "kiln runner: syncing with {server}: {e}; retrying in {}s",
-                    backoff.as_secs()
-                );
-                wait = Some(backoff);
-                backoff = (backoff * 2).min(Duration::from_secs(10));
-            }
-        }
-        if let Some(wait) = wait {
-            let until = Instant::now() + wait;
-            loop {
-                tokio::select! {
-                    () = tokio::time::sleep_until(until) => break,
-                    Some((job, lease)) = done_rx.recv() => {
-                        ended(&mut jobs, &job, lease);
-                        break;
-                    }
-                    _ = watchdog.tick() => fence(&mut jobs),
-                    _ = sigint.recv() => stop(&mut stops, &jobs),
-                    _ = sigterm.recv() => stop(&mut stops, &jobs),
-                }
-                if stops > 1 {
-                    break;
-                }
-            }
-        }
-        if stops > 1 {
-            break;
         }
     }
 
-    if stops > 1 {
-        // Stop running jobs without completing them; wait for them to go.
-        for j in jobs.values() {
+    /// Carries out a Sync's answer to a request sent at `sent`, listing the
+    /// jobs `listed`, with `free` slots. Returns how long to wait before the
+    /// next Sync, if at all.
+    fn apply(
+        &mut self,
+        r: ir::SyncResponse,
+        sent: Instant,
+        listed: &[String],
+        free: u32,
+    ) -> Option<Duration> {
+        let ttl = Duration::from_millis(r.lease_ttl_ms);
+        for id in listed {
+            if let Some(j) = self.jobs.get_mut(id) {
+                j.deadline = lease_deadline(sent, ttl, j.grace);
+            }
+        }
+        let mut cancelling = false;
+        for action in r.actions {
+            match action.action {
+                Some(runner_action::Action::RunJob(a)) => self.start_job(*a, sent, ttl),
+                Some(runner_action::Action::CancelJob(c)) => {
+                    cancelling = true;
+                    if let Some(j) = self.jobs.get(&c.job_id) {
+                        eprintln!("kiln runner: cancelling {}: {}", j.name, c.reason);
+                        let _ = j.control.send(Control::Cancel);
+                    }
+                }
+                Some(runner_action::Action::Stop(s)) => {
+                    eprintln!("kiln runner: the server asked to stop: {}", s.reason);
+                    self.stops = self.stops.max(1);
+                }
+                None => {}
+            }
+        }
+        // With a free slot, the server already waited for work (or handed
+        // some out): sync again at once. Not when it answered at once to
+        // cancel a job, which it does again on every Sync until the job has
+        // stopped: then wait a moment. Otherwise come back for the
+        // heartbeat. A job ending cuts either wait short.
+        if free == 0 || self.stops > 0 {
+            Some(Duration::from_millis(r.next_sync_ms.max(100)))
+        } else if cancelling {
+            Some(Duration::from_secs(1))
+        } else {
+            None
+        }
+    }
+
+    /// Starts the job `a` on a task of its own, under a lease the server
+    /// granted for `ttl` from `sent`.
+    fn start_job(&mut self, a: ir::JobAssignment, sent: Instant, ttl: Duration) {
+        self.took_one = self.ephemeral;
+        let (control, rx) = watch::channel(Control::Run);
+        let grace = task::grace(&a);
+        self.jobs.insert(
+            a.job_id.clone(),
+            Running {
+                name: task::job_name(&a).to_string(),
+                lease: a.lease,
+                grace,
+                deadline: lease_deadline(sent, ttl, grace),
+                control,
+            },
+        );
+        let (shared, done) = (self.shared.clone(), self.done_tx.clone());
+        let (id, lease) = (a.job_id.clone(), a.lease);
+        tokio::spawn(async move {
+            task::run(shared, a, rx).await;
+            let _ = done.send((id, lease));
+        });
+    }
+
+    /// Waits `wait` before the next Sync, or until a job ends or the
+    /// runner is stopped twice, watching leases and signals.
+    async fn wait(&mut self, wait: Duration) {
+        let until = Instant::now() + wait;
+        loop {
+            tokio::select! {
+                () = tokio::time::sleep_until(until) => return,
+                Some((job, lease)) = self.done_rx.recv() => {
+                    ended(&mut self.jobs, &job, lease);
+                    return;
+                }
+                _ = self.watchdog.tick() => fence(&mut self.jobs),
+                _ = self.sigint.recv() => stop(&mut self.stops, &self.jobs),
+                _ = self.sigterm.recv() => stop(&mut self.stops, &self.jobs),
+            }
+            if self.stops > 1 {
+                return;
+            }
+        }
+    }
+
+    /// Exits: once every job is done, or after stopping them without
+    /// completing them when stopped twice.
+    async fn shut_down(mut self) -> ExitCode {
+        if self.stops <= 1 {
+            eprintln!("kiln runner: stopped");
+            return ExitCode::SUCCESS;
+        }
+        for j in self.jobs.values() {
             let _ = j.control.send(Control::Abandon);
         }
-        while !jobs.is_empty() {
-            match done_rx.recv().await {
-                Some((job, lease)) => ended(&mut jobs, &job, lease),
+        while !self.jobs.is_empty() {
+            match self.done_rx.recv().await {
+                Some((job, lease)) => ended(&mut self.jobs, &job, lease),
                 None => break,
             }
         }
-        return Ok(ExitCode::from(130));
+        ExitCode::from(130)
     }
-    eprintln!("kiln runner: stopped");
-    Ok(ExitCode::SUCCESS)
 }
 
 /// Gets a new access token and puts it in the shared client: with the same
