@@ -1,8 +1,11 @@
 //! `RunnerService`, the server's side of the runner protocol
 //! (docs/design/runner-protocol.md, `proto/kiln/v1/runner.proto`): runners
 //! register, sync to renew leases and get jobs, report events and logs, and
-//! complete their jobs. The decisions are the scheduler's (scheduler.rs);
+//! complete their jobs. The decisions are the scheduler's (advance.rs);
 //! this module checks credentials and leases and translates messages.
+
+mod lease_watcher;
+mod messages;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -19,10 +22,16 @@ use kiln_store::runners::{JobFile, Released};
 use kiln_store::{Ending, NewRunner, OrgId, Runner};
 use uuid::Uuid;
 
-use crate::scheduler::{self, Completed, Dispatched};
+use crate::advance::{self, Completed, Dispatched};
 use crate::{App, blobs::Blobs, cache, logs};
 
-use ir::__buffa::oneof::{job_event, log_chunk, runner_action};
+use ir::__buffa::oneof::{job_event, runner_action};
+use messages::{
+    at_ms, checked_outputs, credential, log_service, parse_lease, parse_uuid, reported_ending,
+    runner_info, step_names, step_outcome, stored_outputs, token_job,
+};
+
+pub use lease_watcher::watch_leases;
 
 /// How long signed blob URLs in assignments and uploads are valid.
 pub(crate) const BLOB_URL_TTL: Duration = Duration::from_secs(6 * 3600);
@@ -91,42 +100,8 @@ fn new_token(kind: crate::tokens::Kind) -> Result<String, ConnectError> {
 /// repositories on its forge (ADR-0014), or nowhere (`""`: directly).
 fn proxy_url(app: &App, job: Uuid, repo_url: &str) -> String {
     match app.forges.for_url(repo_url) {
-        Some((f, _)) if f.proxies_git() => crate::gitproxy::proxy_url(&app.public_url, job),
+        Some((f, _)) if f.proxies_git() => crate::git::proxy::proxy_url(&app.public_url, job),
         _ => String::new(),
-    }
-}
-
-/// What a runner says it is, checked.
-fn runner_info(info: Option<&ir::RunnerInfo>) -> Result<kiln_store::RunnerInfo, ConnectError> {
-    let info = info.ok_or_else(|| {
-        ConnectError::invalid_argument(
-            "no runner info; this runner is older than the server: upgrade it",
-        )
-    })?;
-    if info.name.is_empty() || info.name.len() > 200 {
-        return Err(ConnectError::invalid_argument(
-            "the runner's name must be 1 to 200 characters",
-        ));
-    }
-    Ok(kiln_store::RunnerInfo {
-        name: info.name.clone(),
-        labels: info.labels.clone(),
-        capabilities: info.capabilities.clone(),
-        os: info.os.clone(),
-        arch: info.arch.clone(),
-        version: info.version.clone(),
-        slots: i32::try_from(info.slots.max(1)).unwrap_or(1),
-    })
-}
-
-/// A credential message for `token`, expiring `ttl` from now.
-fn credential(token: String, ttl: Duration) -> ir::Credential {
-    let expires = time::OffsetDateTime::now_utc() + ttl;
-    ir::Credential {
-        token,
-        expires_at_ms: i64::try_from(expires.unix_timestamp_nanos() / 1_000_000)
-            .unwrap_or(i64::MAX),
-        ..Default::default()
     }
 }
 
@@ -135,164 +110,15 @@ pub(crate) fn internal(e: impl std::fmt::Display) -> ConnectError {
     ConnectError::internal("internal error; see the server log")
 }
 
-fn parse_uuid(what: &str, s: &str) -> Result<Uuid, ConnectError> {
-    s.parse()
-        .map_err(|_| ConnectError::invalid_argument(format!("{what} {s:?} is not a UUID")))
-}
-
-fn parse_lease(lease: u64) -> Result<i64, ConnectError> {
-    i64::try_from(lease)
-        .map_err(|_| ConnectError::invalid_argument(format!("lease {lease} is out of range")))
-}
-
-/// The job a job RPC names: its token's, or the call is refused.
-fn token_job(token: &kiln_store::JobToken, job_id: &str) -> Result<Uuid, ConnectError> {
-    let job = parse_uuid("job", job_id)?;
-    if job != token.job {
-        return Err(ConnectError::permission_denied(
-            "the job token is for another job",
-        ));
-    }
-    Ok(job)
-}
-
-/// How a job ended, from the outcome its runner reports. The outcome's
-/// reason code decides the result (runner-protocol.md, section 6).
-fn reported_ending(
-    outcome: EnumValue<ir::JobOutcome>,
-    reason: &str,
-) -> Result<Ending, ConnectError> {
-    use ir::JobOutcome as O;
-    let code = match outcome {
-        EnumValue::Known(O::JOB_OUTCOME_SUCCESS) => return Ok(Ending::success()),
-        EnumValue::Known(O::JOB_OUTCOME_SCRIPT) => ReasonCode::Script,
-        EnumValue::Known(O::JOB_OUTCOME_MISSING_OUTPUT) => ReasonCode::MissingOutput,
-        EnumValue::Known(O::JOB_OUTCOME_BAD_OUTPUT) => ReasonCode::BadOutput,
-        EnumValue::Known(O::JOB_OUTCOME_OUTPUT_CONFLICT) => ReasonCode::OutputConflict,
-        EnumValue::Known(O::JOB_OUTCOME_EXPRESSION) => ReasonCode::Expression,
-        EnumValue::Known(O::JOB_OUTCOME_SETUP) => ReasonCode::Setup,
-        EnumValue::Known(O::JOB_OUTCOME_STORAGE) => ReasonCode::Storage,
-        EnumValue::Known(O::JOB_OUTCOME_CHECKOUT) => ReasonCode::Checkout,
-        EnumValue::Known(O::JOB_OUTCOME_RUNNER_ERROR) => ReasonCode::RunnerError,
-        EnumValue::Known(O::JOB_OUTCOME_TIMEOUT) => ReasonCode::Timeout,
-        EnumValue::Known(O::JOB_OUTCOME_CANCELLED) => ReasonCode::Cancelled,
-        EnumValue::Known(O::JOB_OUTCOME_UNSPECIFIED) | EnumValue::Unknown(_) => {
-            return Err(ConnectError::invalid_argument(format!(
-                "outcome {outcome:?}: want a known job outcome"
-            )));
-        }
-    };
-    Ok(Ending::new(code, reason))
-}
-
-/// The service whose log a chunk is from; `None` for the job's log.
-fn log_service(c: &ir::LogChunk) -> Option<&str> {
-    match &c.stream {
-        Some(log_chunk::Stream::Service(s)) => Some(s),
-        _ => None,
-    }
-}
-
-fn step_outcome(o: &EnumValue<ir::StepOutcome>) -> &'static str {
-    use ir::StepOutcome as O;
-    match o {
-        EnumValue::Known(O::STEP_OUTCOME_SUCCESS) => "success",
-        EnumValue::Known(O::STEP_OUTCOME_SKIPPED) => "skipped",
-        EnumValue::Known(O::STEP_OUTCOME_CACHED) => "cached",
-        EnumValue::Known(O::STEP_OUTCOME_CANCELLED) => "cancelled",
-        EnumValue::Known(O::STEP_OUTCOME_TIMED_OUT) => "timed_out",
-        _ => "failure",
-    }
-}
-
-/// The display names of job `name`'s steps, by index.
-fn step_names(pipeline: &ir::Pipeline, name: &str) -> Vec<String> {
-    pipeline
-        .jobs
-        .iter()
-        .find(|j| j.name == name)
-        .map(|j| j.steps.iter().map(step_name).collect())
-        .unwrap_or_default()
-}
-
-/// A completed job's output values, as JSON for the store, once checked
-/// against what its steps declare: no other names, the declared types,
-/// sizes within the limits the runner also checks.
-fn checked_outputs<'a>(
-    def: &ir::Job,
-    outputs: impl IntoIterator<Item = (&'a String, &'a ir::OutputValue)>,
-) -> Result<Vec<(String, String)>, String> {
-    use kiln_pipeline::outputs::{self, MAX_JOB_OUTPUT_BYTES, MAX_OUTPUT_BYTES};
-    let mut checked = Vec::new();
-    let mut total = 0;
-    for (name, value) in outputs {
-        let declared = def
-            .steps
-            .iter()
-            .flat_map(|s| &s.outputs)
-            .find(|o| &o.name == name)
-            .ok_or_else(|| format!("job {} declares no output {name:?}", def.name))?;
-        let ty = outputs::type_of(value);
-        if ty != declared.r#type {
-            return Err(format!(
-                "output {name:?} is declared a {}, but the value is a {ty}",
-                declared.r#type
-            ));
-        }
-        let size = outputs::size(value);
-        if size > MAX_OUTPUT_BYTES {
-            return Err(format!(
-                "output {name:?} takes {size} bytes, over the {MAX_OUTPUT_BYTES} allowed"
-            ));
-        }
-        total += size;
-        checked.push((name.clone(), outputs::to_json(value).to_string()));
-    }
-    if total > MAX_JOB_OUTPUT_BYTES {
-        return Err(format!(
-            "the outputs take {total} bytes, over the {MAX_JOB_OUTPUT_BYTES} allowed per job"
-        ));
-    }
-    checked.sort();
-    Ok(checked)
-}
-
-/// A needed job's output values from the store's JSON. A value that
-/// doesn't read back is left out: reading it fails as for a missing one.
-fn stored_outputs(values: &[(String, String)]) -> HashMap<String, ir::OutputValue> {
-    values
-        .iter()
-        .filter_map(|(name, json)| {
-            let v = serde_json::from_str(json).ok()?;
-            Some((name.clone(), kiln_pipeline::outputs::from_json(&v)?))
-        })
-        .collect()
-}
-
-/// A step's display name: its `name:`, or the first line of its script.
-fn step_name(s: &ir::Step) -> String {
-    if !s.name.is_empty() {
-        return s.name.clone();
-    }
-    let line = s.run.lines().next().unwrap_or_default().trim();
-    line.chars().take(80).collect()
-}
-
-/// A time in Unix milliseconds, from a runner; now if it is out of range.
-fn at_ms(ms: i64) -> time::OffsetDateTime {
-    time::OffsetDateTime::from_unix_timestamp_nanos(i128::from(ms) * 1_000_000)
-        .unwrap_or_else(|_| time::OffsetDateTime::now_utc())
-}
-
-/// [`scheduler::job_started`]. A failure is only logged: the job runs
+/// [`advance::job_started`]. A failure is only logged: the job runs
 /// regardless, and its status catches up at its next change.
 async fn job_started(app: &App, org: OrgId, run: Uuid) {
-    if let Err(e) = scheduler::job_started(&app.store, org, run).await {
+    if let Err(e) = advance::job_started(&app.store, org, run).await {
         tracing::warn!(%run, error = %e, "updating the statuses of a started job");
     }
 }
 
-/// [`scheduler::release_job`], then stores the released attempt's log. A
+/// [`advance::release_job`], then stores the released attempt's log. A
 /// failure to store the log is only logged: the job has moved on.
 async fn release(
     app: &App,
@@ -302,8 +128,8 @@ async fn release(
     lease_seq: i64,
     attempt: i32,
     why: &str,
-) -> Result<Released, scheduler::Error> {
-    let released = scheduler::release_job(&app.store, org, run, job, lease_seq, why).await?;
+) -> Result<Released, advance::Error> {
+    let released = advance::release_job(&app.store, org, run, job, lease_seq, why).await?;
     if released != Released::Stale
         && let Err(e) = logs::store_log(app, org, job, attempt).await
     {
@@ -548,7 +374,7 @@ impl Runners {
         let mut n = 0;
         while n < slots {
             let Some(Dispatched { job, run, lease }) =
-                scheduler::dispatch(&app.store, org, runner, app.runner.lease_ttl)
+                advance::dispatch(&app.store, org, runner, app.runner.lease_ttl)
                     .await
                     .map_err(internal)?
             else {
@@ -576,7 +402,7 @@ impl Runners {
                         ReasonCode::Setup,
                         format!("the server couldn't prepare the job: {e}"),
                     );
-                    scheduler::complete_job(
+                    advance::complete_job(
                         &app.store,
                         org,
                         run,
@@ -1052,7 +878,7 @@ impl RunnerService for Runners {
         let holder = state.runner.ok_or_else(|| {
             ConnectError::failed_precondition("the job's lease is gone: it has no runner")
         })?;
-        let done = scheduler::complete_job(
+        let done = advance::complete_job(
             &app.store, org, state.run, job, holder, lease, &end, &files, &outputs,
         )
         .await
@@ -1182,108 +1008,4 @@ impl Wake {
             None => orgs.values().for_each(|n| n.notify_waiters()),
         }
     }
-}
-
-/// The lease watcher (runner-protocol.md, section 5): every `lease_check`,
-/// one server takes the jobs whose leases expired from their runners, marks
-/// runners not seen for `runner_gone` as gone, and ends jobs queued for
-/// longer than `queue_timeout`. Runs for as long as the server runs.
-pub async fn watch_leases(app: Arc<App>) {
-    let mut tick = tokio::time::interval(app.runner.lease_check);
-    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    loop {
-        tick.tick().await;
-        if let Err(e) = sweep(&app).await {
-            tracing::warn!(error = %e, "lease watcher");
-        }
-    }
-}
-
-/// One round of the lease watcher. A job that fails is logged and skipped,
-/// so it doesn't hold up the others; the next round tries it again.
-async fn sweep(app: &App) -> Result<(), crate::Error> {
-    let Some(lock) = app
-        .store
-        .try_advisory_lock(kiln_store::runners::LEASE_WATCHER_LOCK)
-        .await?
-    else {
-        return Ok(());
-    };
-    let why = "its runner stopped renewing the lease";
-    match app.store.expired_leases(100).await {
-        Ok(expired) => {
-            for e in expired {
-                match release(app, e.org, e.run, e.job, e.lease_seq, e.attempt, why).await {
-                    Ok(Released::Stale) => {}
-                    Ok(released) => tracing::info!(job = %e.job, ?released, "lease expired"),
-                    Err(err) => tracing::warn!(job = %e.job, error = %err, "releasing a job"),
-                }
-            }
-        }
-        Err(e) => tracing::warn!(error = %e, "looking for expired leases"),
-    }
-    if let Err(e) = app.store.delete_expired_runner_tokens().await {
-        tracing::warn!(error = %e, "deleting expired runner tokens");
-    }
-    if let Err(e) = app.store.delete_dead_job_tokens().await {
-        tracing::warn!(error = %e, "deleting the tokens of ended jobs");
-    }
-    if let Err(e) = app.store.delete_old_kiln_pushes().await {
-        tracing::warn!(error = %e, "forgetting old pushes by Kiln");
-    }
-    match app.store.retire_ephemeral_runners().await {
-        Ok(0) => {}
-        Ok(n) => tracing::info!(runners = n, "ephemeral runners whose job ended are gone"),
-        Err(e) => tracing::warn!(error = %e, "retiring ephemeral runners"),
-    }
-    match app.store.mark_gone_runners(app.runner.runner_gone).await {
-        Ok(0) => {}
-        Ok(gone) => tracing::info!(runners = gone, "runners not seen for a while marked gone"),
-        Err(e) => tracing::warn!(error = %e, "marking runners gone"),
-    }
-    let timeout = app.runner.queue_timeout;
-    match app.store.expired_queued(timeout, 100).await {
-        Ok(stuck) => {
-            for s in stuck {
-                match scheduler::expire_queued(&app.store, s.org, s.run, s.job, timeout).await {
-                    Ok(true) => tracing::info!(job = %s.job, "no runner took the job; it ended"),
-                    Ok(false) => {}
-                    Err(e) => tracing::warn!(job = %s.job, error = %e, "ending a queued job"),
-                }
-            }
-        }
-        Err(e) => tracing::warn!(error = %e, "looking for jobs queued too long"),
-    }
-    // Runners stop jobs at their time limit; this stops the ones a runner
-    // didn't, once the grace and two lease renewals have passed too.
-    let r = &app.runner;
-    let slack = r.cancel_grace + 2 * r.lease_ttl;
-    match app
-        .store
-        .overdue_jobs(r.job_timeout, r.max_job_timeout, slack, 100)
-        .await
-    {
-        Ok(overdue) => {
-            for o in overdue {
-                let limit = Duration::from_millis(u64::try_from(o.timeout_ms).unwrap_or(0));
-                let why = format!(
-                    "the job ran out of time ({})",
-                    kiln_pipeline::failure::duration_text(
-                        u64::try_from(limit.as_millis()).unwrap_or(u64::MAX)
-                    )
-                );
-                match scheduler::time_out(&app.store, o.org, o.run, o.job, &why).await {
-                    Ok(()) => {
-                        tracing::info!(job = %o.job, "the job ran past its time limit; stopping it")
-                    }
-                    Err(e) => {
-                        tracing::warn!(job = %o.job, error = %e, "stopping a job past its time limit")
-                    }
-                }
-            }
-        }
-        Err(e) => tracing::warn!(error = %e, "looking for jobs past their time limit"),
-    }
-    lock.release().await?;
-    Ok(())
 }

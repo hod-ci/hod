@@ -15,21 +15,18 @@ use secrecy::ExposeSecret;
 use tokio::net::TcpListener;
 use tower_http::trace::TraceLayer;
 
+pub mod advance;
 pub mod api;
 pub mod auth;
 pub mod blobs;
 pub mod cache;
+pub mod concurrency;
 pub mod config;
-pub mod cron;
 pub mod forges;
 pub mod git;
-pub mod gitproxy;
-mod gitpush;
-pub mod groups;
 mod log_stream;
 pub mod logs;
 pub mod runners;
-pub mod scheduler;
 pub mod schedules;
 #[cfg(feature = "testing")]
 pub mod testing;
@@ -164,7 +161,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/healthz", get(|| async { "ok" }))
         .route("/readyz", get(ready))
         .route("/blobs/{*key}", get(blobs::get).put(blobs::put))
-        .merge(gitproxy::router())
+        .merge(git::proxy::router())
         .merge(api::router())
         .with_state(app)
         .fallback_service(connect.into_axum_service())
@@ -264,7 +261,7 @@ pub async fn serve(
         tokio::spawn(forges::send_statuses(app.clone())),
         tokio::spawn(cache::collect(app.clone())),
         tokio::spawn(logs::archive(app.clone())),
-        tokio::spawn(groups::admit_loop(app.clone())),
+        tokio::spawn(concurrency::admit_loop(app.clone())),
         tokio::spawn(schedules::tick_loop(app.clone())),
         tokio::spawn(schedules::fire_loop(app.clone())),
     ];

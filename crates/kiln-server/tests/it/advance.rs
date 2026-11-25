@@ -8,7 +8,7 @@ use std::time::Duration;
 use buffa::Message;
 use kiln_api::ReasonCode;
 use kiln_pipeline::ir;
-use kiln_server::scheduler::{self, Completed, Error, Rerun};
+use kiln_server::advance::{self, Completed, Error, Rerun};
 use kiln_store::runners::JobFile;
 use kiln_store::{Ending, NewRun, NewRunner, OrgId, Store};
 use uuid::Uuid;
@@ -73,7 +73,7 @@ async fn plan_src(store: &Store, org: OrgId, branch: &str, src: &'static str) ->
         pipeline_ir: p.ir.encode_to_vec(),
         jobs: kiln_server::trigger::new_jobs(&p.ir),
     };
-    scheduler::plan_run(store, org, run).await.unwrap()
+    advance::plan_run(store, org, run).await.unwrap()
 }
 
 /// Where something is, or how it ended once it has.
@@ -144,7 +144,7 @@ async fn start(store: &Store, org: OrgId, run: Uuid, runner: Uuid, job: &str) ->
         .await
         .unwrap()
         .expect("queued");
-    scheduler::advance(&mut tx, run, &locked).await.unwrap();
+    advance::advance(&mut tx, run, &locked).await.unwrap();
     tx.commit().await.unwrap();
     store
         .renew_lease(org, Some(runner), id, lease.seq, TTL)
@@ -172,12 +172,12 @@ async fn finish(
         size: 1,
         sha256: "x".into(),
     }];
-    let done = scheduler::complete_job(store, org, run, id, runner, lease, &end, &files, &[])
+    let done = advance::complete_job(store, org, run, id, runner, lease, &end, &files, &[])
         .await
         .unwrap();
     assert_eq!(done, Completed::Done);
     // A retry of the same completion is accepted; another result isn't.
-    let again = scheduler::complete_job(store, org, run, id, runner, lease, &end, &files, &[])
+    let again = advance::complete_job(store, org, run, id, runner, lease, &end, &files, &[])
         .await
         .unwrap();
     assert_eq!(again, Completed::Again);
@@ -187,7 +187,7 @@ async fn finish(
         Ending::new(ReasonCode::Script, "x")
     };
     assert_eq!(
-        scheduler::complete_job(store, org, run, id, runner, lease, &other, &[], &[])
+        advance::complete_job(store, org, run, id, runner, lease, &other, &[], &[])
             .await
             .unwrap(),
         Completed::Stale
@@ -292,8 +292,8 @@ async fn cancelling_ends_unstarted_jobs_and_winds_down_running_ones() {
     let r = runner(&store, org).await;
     let run = plan(&store, org, "main").await;
     let lease = start(&store, org, run, r, "build").await;
-    scheduler::cancel_run(&store, org, run).await.unwrap();
-    scheduler::cancel_run(&store, org, run).await.unwrap();
+    advance::cancel_run(&store, org, run).await.unwrap();
+    advance::cancel_run(&store, org, run).await.unwrap();
     let (status, jobs) = state(&store, org, run).await;
     assert_eq!(status, "canceling");
     assert_eq!(jobs["build"], "canceling");
@@ -314,7 +314,7 @@ async fn cancelling_ends_unstarted_jobs_and_winds_down_running_ones() {
             .cancelled
     );
     let end = Ending::new(ReasonCode::Cancelled, "the run was cancelled");
-    scheduler::complete_job(&store, org, run, build, r, lease, &end, &[], &[])
+    advance::complete_job(&store, org, run, build, r, lease, &end, &[], &[])
         .await
         .unwrap();
     let (status, jobs) = state(&store, org, run).await;
@@ -324,7 +324,7 @@ async fn cancelling_ends_unstarted_jobs_and_winds_down_running_ones() {
     // Other orgs can't see or cancel it.
     let other = store.ensure_org("globex").await.unwrap();
     assert!(matches!(
-        scheduler::cancel_run(&store, other, run).await,
+        advance::cancel_run(&store, other, run).await,
         Err(Error::NotFound)
     ));
 }
@@ -347,7 +347,7 @@ async fn cancelling_an_ended_run_changes_nothing() {
         ("ended", Some("failure"))
     );
 
-    scheduler::cancel_run(&store, org, run).await.unwrap();
+    advance::cancel_run(&store, org, run).await.unwrap();
     let (after, _) = store.get_run(org, run).await.unwrap().unwrap();
     assert_eq!(
         (after.status.as_str(), after.result.map(|v| v.as_str())),
@@ -368,7 +368,7 @@ async fn rerun_resets_failures_and_dependents_and_keeps_successes() {
     finish(&store, org, run, r, "build", None).await;
     // A run that hasn't ended can't be rerun.
     assert!(matches!(
-        scheduler::rerun(&store, org, run, Rerun::Failed).await,
+        advance::rerun(&store, org, run, Rerun::Failed).await,
         Err(Error::Conflict(_))
     ));
     finish(&store, org, run, r, "lint", None).await;
@@ -378,7 +378,7 @@ async fn rerun_resets_failures_and_dependents_and_keeps_successes() {
     assert_eq!(status, "failure");
 
     assert_eq!(
-        scheduler::rerun(&store, org, run, Rerun::Failed)
+        advance::rerun(&store, org, run, Rerun::Failed)
             .await
             .unwrap(),
         2
@@ -426,7 +426,7 @@ async fn rerun_resets_failures_and_dependents_and_keeps_successes() {
             .collect::<Vec<_>>(),
         [(1, 1), (2, 2)]
     );
-    scheduler::complete_job(
+    advance::complete_job(
         &store,
         org,
         run,
@@ -448,13 +448,11 @@ async fn rerun_resets_failures_and_dependents_and_keeps_successes() {
 
     // Nothing failed now: nothing to rerun, unless every job is asked for.
     assert!(matches!(
-        scheduler::rerun(&store, org, run, Rerun::Failed).await,
+        advance::rerun(&store, org, run, Rerun::Failed).await,
         Err(Error::Nothing(_))
     ));
     assert_eq!(
-        scheduler::rerun(&store, org, run, Rerun::All)
-            .await
-            .unwrap(),
+        advance::rerun(&store, org, run, Rerun::All).await.unwrap(),
         3
     );
     let (_, jobs) = state(&store, org, run).await;
@@ -469,8 +467,8 @@ async fn a_cancelled_run_can_be_rerun() {
     };
     let org = store.ensure_org("acme").await.unwrap();
     let run = plan(&store, org, "main").await;
-    scheduler::cancel_run(&store, org, run).await.unwrap();
-    scheduler::rerun(&store, org, run, Rerun::Failed)
+    advance::cancel_run(&store, org, run).await.unwrap();
+    advance::rerun(&store, org, run, Rerun::Failed)
         .await
         .unwrap();
     let (r, _) = store.get_run(org, run).await.unwrap().unwrap();
@@ -495,7 +493,7 @@ async fn jobs_no_runner_takes_expire() {
         .unwrap();
     let day = Duration::from_secs(24 * 3600);
     assert!(
-        scheduler::expire_queued(&store, org, run, build, day)
+        advance::expire_queued(&store, org, run, build, day)
             .await
             .unwrap()
     );
@@ -560,7 +558,7 @@ async fn matrix_instances_wait_for_a_free_slot_and_their_dependents_for_all() {
     let (_, jobs) = state(&store, org, run).await;
     assert_eq!(jobs["test (b)"], "waiting");
     let id = job_id(&store, org, run, "test (a)").await;
-    scheduler::complete_job(&store, org, run, id, r, lease, &Ending::success(), &[], &[])
+    advance::complete_job(&store, org, run, id, r, lease, &Ending::success(), &[], &[])
         .await
         .unwrap();
     let (_, jobs) = state(&store, org, run).await;
@@ -581,7 +579,7 @@ async fn matrix_instances_wait_for_a_free_slot_and_their_dependents_for_all() {
     assert_eq!(status, "failure");
 
     // Rerunning the matrix by its key reruns every instance, one at a time.
-    scheduler::rerun(&store, org, run, Rerun::Job("test".into()))
+    advance::rerun(&store, org, run, Rerun::Job("test".into()))
         .await
         .unwrap();
     let (_, jobs) = state(&store, org, run).await;
@@ -627,7 +625,7 @@ async fn fail_fast_cancels_the_other_instances_of_this_attempt() {
     // The runner stops b.
     let b = job_id(&store, org, run, "test (b)").await;
     let stopped = Ending::new(ReasonCode::Cancelled, "the run was cancelled");
-    scheduler::complete_job(&store, org, run, b, r, lease, &stopped, &[], &[])
+    advance::complete_job(&store, org, run, b, r, lease, &stopped, &[], &[])
         .await
         .unwrap();
     let (status, _) = state(&store, org, run).await;
@@ -643,7 +641,7 @@ async fn fail_fast_cancels_the_other_instances_of_this_attempt() {
     );
 
     // Rerunning c alone: a's failure was in the first attempt, so c runs.
-    scheduler::rerun(&store, org, run, Rerun::Job("test (c)".into()))
+    advance::rerun(&store, org, run, Rerun::Job("test (c)".into()))
         .await
         .unwrap();
     let (_, jobs) = state(&store, org, run).await;
@@ -685,7 +683,7 @@ async fn plan_in(
         pipeline_ir: p.ir.encode_to_vec(),
         jobs,
     };
-    scheduler::plan_run(store, org, run).await.unwrap()
+    advance::plan_run(store, org, run).await.unwrap()
 }
 
 fn pull_request(number: i64, sha: char) -> ir::Event {
@@ -732,7 +730,9 @@ async fn a_new_pull_request_run_supersedes_the_older_ones() {
     let (status, jobs) = state(&store, org, first).await;
     assert_eq!(status, "waiting");
     assert_eq!(jobs, expect(&[("a", "pending"), ("b", "pending")]));
-    kiln_server::groups::admit_waiting(&store).await.unwrap();
+    kiln_server::concurrency::admit_waiting(&store)
+        .await
+        .unwrap();
     let (status, jobs) = state(&store, org, first).await;
     assert_eq!(status, "queued");
     assert_eq!(jobs, expect(&[("a", "queued"), ("b", "queued")]));
@@ -741,7 +741,9 @@ async fn a_new_pull_request_run_supersedes_the_older_ones() {
     // Another pull request's run isn't in the group.
     let other = plan_in(&store, org, "web", TWO_JOBS, pull_request(8, 'c')).await;
     let second = plan_in(&store, org, "web", TWO_JOBS, pull_request(7, 'b')).await;
-    kiln_server::groups::admit_waiting(&store).await.unwrap();
+    kiln_server::concurrency::admit_waiting(&store)
+        .await
+        .unwrap();
     assert_eq!(state(&store, org, other).await.0, "queued");
     let (status, jobs) = state(&store, org, first).await;
     assert_eq!(status, "canceling");
@@ -756,7 +758,7 @@ async fn a_new_pull_request_run_supersedes_the_older_ones() {
     // The runner stops a: it ends superseded, not with the runner's words.
     let a = job_id(&store, org, first, "a").await;
     let end = Ending::new(ReasonCode::Cancelled, "the job was cancelled");
-    scheduler::complete_job(&store, org, first, a, r, lease, &end, &[], &[])
+    advance::complete_job(&store, org, first, a, r, lease, &end, &[], &[])
         .await
         .unwrap();
     assert_eq!(
@@ -764,7 +766,9 @@ async fn a_new_pull_request_run_supersedes_the_older_ones() {
         (Some("superseded".into()), "superseded by run #3".into())
     );
     assert_eq!(state(&store, org, first).await.0, "cancelled");
-    kiln_server::groups::admit_waiting(&store).await.unwrap();
+    kiln_server::concurrency::admit_waiting(&store)
+        .await
+        .unwrap();
     let (status, jobs) = state(&store, org, second).await;
     assert_eq!(status, "queued");
     assert_eq!(jobs, expect(&[("a", "queued"), ("b", "queued")]));
@@ -782,12 +786,16 @@ async fn a_group_is_shared_across_projects_and_queues_its_runs() {
     let r = runner(&store, org).await;
     let web = plan_in(&store, org, "web", DEPLOY_GROUP, push("main")).await;
     let api = plan_in(&store, org, "api", DEPLOY_GROUP, push("main")).await;
-    kiln_server::groups::admit_waiting(&store).await.unwrap();
+    kiln_server::concurrency::admit_waiting(&store)
+        .await
+        .unwrap();
     assert_eq!(state(&store, org, web).await.0, "queued");
     assert_eq!(state(&store, org, api).await.0, "waiting");
     finish(&store, org, web, r, "a", None).await;
     assert_eq!(state(&store, org, web).await.0, "success");
-    kiln_server::groups::admit_waiting(&store).await.unwrap();
+    kiln_server::concurrency::admit_waiting(&store)
+        .await
+        .unwrap();
     assert_eq!(state(&store, org, api).await.1["a"], "queued");
 }
 
@@ -801,24 +809,32 @@ async fn rerunning_an_older_run_supersedes_the_newer_one() {
     let org = store.ensure_org("acme").await.unwrap();
     let r = runner(&store, org).await;
     let first = plan_in(&store, org, "web", CANCEL_OTHER, push("main")).await;
-    kiln_server::groups::admit_waiting(&store).await.unwrap();
+    kiln_server::concurrency::admit_waiting(&store)
+        .await
+        .unwrap();
     finish(&store, org, first, r, "a", Some(ReasonCode::Script)).await;
     let second = plan_in(&store, org, "web", CANCEL_OTHER, push("main")).await;
-    kiln_server::groups::admit_waiting(&store).await.unwrap();
+    kiln_server::concurrency::admit_waiting(&store)
+        .await
+        .unwrap();
     assert_eq!(state(&store, org, second).await.1["a"], "queued");
 
     // The last started wins, as on GitHub.
-    scheduler::rerun(&store, org, first, Rerun::Failed)
+    advance::rerun(&store, org, first, Rerun::Failed)
         .await
         .unwrap();
     assert_eq!(state(&store, org, first).await.0, "waiting");
-    kiln_server::groups::admit_waiting(&store).await.unwrap();
+    kiln_server::concurrency::admit_waiting(&store)
+        .await
+        .unwrap();
     assert_eq!(state(&store, org, second).await.0, "cancelled");
     assert_eq!(
         reason(&store, org, second, "a").await,
         (Some("superseded".into()), "superseded by run #1".into())
     );
-    kiln_server::groups::admit_waiting(&store).await.unwrap();
+    kiln_server::concurrency::admit_waiting(&store)
+        .await
+        .unwrap();
     assert_eq!(state(&store, org, first).await.1["a"], "queued");
 }
 
@@ -839,13 +855,19 @@ async fn a_job_group_runs_one_job_at_a_time_across_runs() {
     finish(&store, org, second, r, "build", None).await;
     // Ready, so both joined the group; admission takes the first.
     assert_eq!(state(&store, org, first).await.1["deploy"], "waiting");
-    kiln_server::groups::admit_waiting(&store).await.unwrap();
+    kiln_server::concurrency::admit_waiting(&store)
+        .await
+        .unwrap();
     assert_eq!(state(&store, org, first).await.1["deploy"], "queued");
     assert_eq!(state(&store, org, second).await.1["deploy"], "waiting");
-    kiln_server::groups::admit_waiting(&store).await.unwrap();
+    kiln_server::concurrency::admit_waiting(&store)
+        .await
+        .unwrap();
     assert_eq!(state(&store, org, second).await.1["deploy"], "waiting");
     finish(&store, org, first, r, "deploy", None).await;
-    kiln_server::groups::admit_waiting(&store).await.unwrap();
+    kiln_server::concurrency::admit_waiting(&store)
+        .await
+        .unwrap();
     assert_eq!(state(&store, org, second).await.1["deploy"], "queued");
 }
 
@@ -949,12 +971,12 @@ async fn a_job_its_runner_lets_run_too_long_is_stopped() {
     let a = job_id(&store, org, run, "a").await;
     assert_eq!(overdue.len(), 1, "b has the default limit: {overdue:?}");
     assert_eq!((overdue[0].job, overdue[0].timeout_ms), (a, 1000));
-    scheduler::time_out(&store, org, run, a, "the job ran out of time (1s)")
+    advance::time_out(&store, org, run, a, "the job ran out of time (1s)")
         .await
         .unwrap();
     assert_eq!(state(&store, org, run).await.1["a"], "canceling");
     let end = Ending::new(ReasonCode::Cancelled, "the job was cancelled");
-    scheduler::complete_job(&store, org, run, a, r, lease, &end, &[], &[])
+    advance::complete_job(&store, org, run, a, r, lease, &end, &[], &[])
         .await
         .unwrap();
     let (code, why) = reason(&store, org, run, "a").await;

@@ -22,7 +22,7 @@ hooks = [
   { id = "check-json" },
   # The GitHub App test key is a throwaway made for the tests; the two source
   # files only have PEM headers in their tests.
-  { id = "detect-private-key", exclude = '^(crates/kiln-forge/tests/fixtures/|crates/kiln-server/src/config\.rs$|crates/kiln/src/github\.rs$)' },
+  { id = "detect-private-key", exclude = '^(crates/kiln-forge/tests/fixtures/|crates/kiln-server/src/config/tests\.rs$|crates/kiln/src/github\.rs$)' },
   { id = "check-executables-have-shebangs" },
   { id = "check-shebang-scripts-are-executable" },
 ]

@@ -11,7 +11,7 @@ use kiln_store::{NewJob, NewRun, OrgId};
 use uuid::Uuid;
 
 use crate::git::{self, PIPELINE_FILE};
-use crate::{App, scheduler};
+use crate::{App, advance};
 
 /// Why a run couldn't start.
 #[derive(Debug)]
@@ -57,8 +57,8 @@ impl From<git::Error> for Error {
     }
 }
 
-impl From<scheduler::Error> for Error {
-    fn from(e: scheduler::Error) -> Self {
+impl From<advance::Error> for Error {
+    fn from(e: advance::Error) -> Self {
         Error::Internal(e.to_string())
     }
 }
@@ -247,7 +247,7 @@ pub async fn start(app: &App, org: OrgId, src: Source) -> Result<Started, Error>
         forge,
         group,
     };
-    match scheduler::plan_run_for(&app.store, org, run, src.origin).await? {
+    match advance::plan_run_for(&app.store, org, run, src.origin).await? {
         Some(id) => Ok(Started::Run(id)),
         None => Err(Error::AlreadyDone),
     }

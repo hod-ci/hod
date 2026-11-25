@@ -9,12 +9,12 @@
     clippy::cast_sign_loss
 )]
 
+mod advance;
 mod cache;
 mod git;
 mod openapi;
 mod runners;
 mod runs;
-mod scheduler;
 mod schedules;
 mod server;
 mod webhooks;

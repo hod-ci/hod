@@ -400,7 +400,7 @@ async fn service_post(app: &App, job: &str, request: Request, service: Service) 
     let body = match (service, up.push_refs) {
         (Service::ReceivePack, Some(patterns)) => {
             let (body, pushed) =
-                match crate::gitpush::check_commands(body, &parts.headers, &patterns).await {
+                match super::push::check_commands(body, &parts.headers, &patterns).await {
                     Ok(b) => b,
                     Err(r) => return *r,
                 };

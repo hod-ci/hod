@@ -212,7 +212,7 @@ async fn skip_overlap_skips_the_slot_while_a_run_holds_the_group() {
     let id = f.schedule("nightly", spec()).await;
     // No runner: the first run stays in the group.
     f.at(T).await;
-    kiln_server::groups::admit_waiting(&f.s.app.store)
+    kiln_server::concurrency::admit_waiting(&f.s.app.store)
         .await
         .unwrap();
     f.at(T + DAY).await;
