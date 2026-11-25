@@ -49,10 +49,10 @@ const JOB_KEYS: &[&str] = &[
     "retry",
     "allow_failure",
     "services",
+    "secrets",
 ];
 const JOB_FUTURE: &[&str] = &[
     "environment",
-    "secrets",
     "identity",
     "resources",
     "checkout",
@@ -72,10 +72,11 @@ const STEP_KEYS: &[&str] = &[
     "push",
     "timeout",
     "allow_failure",
+    "secrets",
 ];
 const CONCURRENCY_KEYS: &[&str] = &["group", "policy"];
 const STEP_FUTURE: &[&str] = &[
-    "uses", "with", "id", "secrets", "identity", "reports", "annotate", "image",
+    "uses", "with", "id", "identity", "reports", "annotate", "image",
 ];
 const RETRY_KEYS: &[&str] = &["when", "exit_codes", "max"];
 

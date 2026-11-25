@@ -153,7 +153,7 @@ In expressions (`if:`, `vars`, `${{ }}`) the event is `event`, and in every step
 | `event.actor` | `login` | |
 | `event.pull_request` | set for pull requests: `number`, `title`, `base_branch`, `head_branch`, `from_fork`, `draft`, `labels` | `KILN_BASE_BRANCH` (`base_branch`) |
 
-Steps also get `CI=true`, `KILN=true`, `KILN_JOB`, `KILN_RUN_ID`, `KILN_RUN_ATTEMPT`, `KILN_WORKSPACE` and `KILN_OUTPUTS` (the directory a step writes its `outputs` to). Kiln's own variables (`KILN` and the `KILN_*` names in this section) can't be set in `env:`; other names, such as `KILN_SERVER` for a job that calls `kiln`, can.
+Steps also get `CI=true`, `KILN=true`, `KILN_JOB`, `KILN_RUN_ID`, `KILN_RUN_ATTEMPT`, `KILN_WORKSPACE`, `KILN_OUTPUTS` (the directory a step writes its `outputs` to) and `KILN_SECRETS` (the directory holding the step's granted secrets, one file each). Kiln's own variables (`KILN` and the `KILN_*` names in this section) can't be set in `env:`; other names, such as `KILN_SERVER` for a job that calls `kiln`, can.
 
 ## Running it
 

@@ -5,6 +5,7 @@ use kiln_proto::kiln::v1 as ir;
 
 use super::names::{closest, first_line, is_ident};
 use super::{CEL_RESERVED, Compiler, OUTPUT_TYPES, STEP_FUTURE, STEP_KEYS, Scope, Want, loc};
+use crate::diag::Pos;
 use crate::presets;
 use crate::yaml::{Kind, Node};
 
@@ -197,6 +198,150 @@ impl Compiler<'_> {
         out
     }
 
+    /// Adds the job's `secrets:` to every step (a step's own grant of the
+    /// same name wins), then checks each step's grants as a whole.
+    pub(super) fn grant_secrets(
+        &mut self,
+        j: &mut ir::Job,
+        job_secrets: &[ir::StepSecret],
+        what: &str,
+        job_pos: Pos,
+    ) {
+        for (i, step) in j.steps.iter_mut().enumerate() {
+            let own = std::mem::take(&mut step.secrets);
+            let mut all: Vec<ir::StepSecret> = job_secrets
+                .iter()
+                .filter(|g| !own.iter().any(|o| o.name == g.name))
+                .cloned()
+                .collect();
+            all.extend(own);
+            step.secrets = all;
+            if step.secrets.is_empty() {
+                continue;
+            }
+            let what = format!("{what}: step {}", i + 1);
+            let pos = step.location.as_option().map_or(job_pos, |l| Pos {
+                line: l.line,
+                column: l.column,
+            });
+            if step.cache.is_set() {
+                self.diags.add(
+                    pos,
+                    format!(
+                        "{what}: a step that has secrets is never cached, so it can't have cache:"
+                    ),
+                );
+            }
+            let mut seen: Vec<(&str, &str)> = Vec::new();
+            for g in step.secrets.iter().filter(|g| !g.env.is_empty()) {
+                if let Some((_, other)) = seen.iter().find(|(env, _)| *env == g.env) {
+                    self.diags.add(
+                        pos,
+                        format!(
+                            "{what}: secrets {other} and {} both set {}; a variable comes from one secret",
+                            g.name, g.env
+                        ),
+                    );
+                } else if step.env.contains_key(&g.env) || j.env.contains_key(&g.env) {
+                    self.diags.add(
+                        pos,
+                        format!(
+                            "{what}: {} is set by env: and by secret {}; use one",
+                            g.env, g.name
+                        ),
+                    );
+                }
+                seen.push((&g.env, &g.name));
+            }
+        }
+    }
+
+    /// `secrets:` grants, on a job or a step: names, or `{ name, env }` to
+    /// also put the value in a variable.
+    pub(super) fn secrets(&mut self, n: &Node, what: &str) -> Vec<ir::StepSecret> {
+        let items = match &n.kind {
+            Kind::Seq(items) if !items.is_empty() => items,
+            Kind::Alias => {
+                self.diags
+                    .add(n.pos, format!("{what}: YAML aliases are not supported"));
+                return Vec::new();
+            }
+            _ => {
+                self.diags.add(
+                    n.pos,
+                    format!("{what} must be a non-empty list of secret names, such as [NPM_TOKEN]"),
+                );
+                return Vec::new();
+            }
+        };
+        let mut out: Vec<ir::StepSecret> = Vec::new();
+        for item in items {
+            let (name, env) = if matches!(item.kind, Kind::Map(_)) {
+                let entries = self.mapping(item, what);
+                self.check_keys(&entries, &["name", "env"], &[], what);
+                let (mut name, mut env) = (None, String::new());
+                for e in &entries {
+                    match e.key.as_str() {
+                        "name" => name = self.scalar(&e.value, &format!("{what}: name")),
+                        "env" => {
+                            env = self
+                                .scalar(&e.value, &format!("{what}: env"))
+                                .unwrap_or_default()
+                        }
+                        _ => {}
+                    }
+                }
+                let Some(name) = name else {
+                    if !entries.iter().any(|e| e.key == "name") {
+                        self.diags
+                            .add(item.pos, format!("{what}: missing required key \"name\""));
+                    }
+                    continue;
+                };
+                (name, env)
+            } else {
+                match self.scalar(item, &format!("{what} item")) {
+                    Some(name) => (name, String::new()),
+                    None => continue,
+                }
+            };
+            if !is_ident(&name) {
+                self.diags.add(
+                    item.pos,
+                    format!("{what}: {name:?} is not a valid secret name, such as NPM_TOKEN"),
+                );
+                continue;
+            }
+            if out.iter().any(|s| s.name == name) {
+                self.diags
+                    .add(item.pos, format!("{what}: {name} is granted twice"));
+                continue;
+            }
+            if !env.is_empty() {
+                if !is_ident(&env) {
+                    self.diags.add(
+                        item.pos,
+                        format!("{what}: env {env:?} is not a valid variable name"),
+                    );
+                    continue;
+                }
+                if crate::BUILTIN_ENV.contains(&env.as_str()) {
+                    self.diags.add(
+                        item.pos,
+                        format!("{what}: {env} is set by Kiln and can't be changed"),
+                    );
+                    continue;
+                }
+            }
+            out.push(ir::StepSecret {
+                name,
+                env,
+                ..Default::default()
+            });
+        }
+        out
+    }
+
     pub(super) fn step(&mut self, n: &Node, job: &str, index: usize, scope: Scope<'_>) -> ir::Step {
         let what = format!("{job}: step {index}");
         let mut s = ir::Step {
@@ -267,6 +412,7 @@ impl Compiler<'_> {
                         s.allow_failure = MessageField::some(a);
                     }
                 }
+                "secrets" => s.secrets = self.secrets(&f.value, &format!("{what}: secrets")),
                 "push" => {
                     s.push = self.string_list(&f.value, &format!("{what}: push"));
                     if s.push.is_empty() {

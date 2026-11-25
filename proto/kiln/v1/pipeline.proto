@@ -296,6 +296,18 @@ message Step {
   // Typed values the step writes to `$KILN_OUTPUTS/<name>` (`outputs:`),
   // read by the jobs that need this one as `jobs.<job>.outputs.<name>`.
   repeated StepOutput outputs = 12;
+  // Secrets granted to the step (`secrets:`), the job's included: names
+  // only, never values. Each is a file in $KILN_SECRETS while the step
+  // runs. A step that has secrets is never cached.
+  repeated StepSecret secrets = 13;
+}
+
+// One secret granted to a step.
+message StepSecret {
+  // The secret's name, matched exactly.
+  string name = 1;
+  // An environment variable the value is also put in. Empty: file only.
+  string env = 2;
 }
 
 // StepOutput is a typed value a step declares in `outputs:`.

@@ -241,6 +241,69 @@ const ERROR_CASES: &[(&str, &str, &[&str])] = &[
         &["push needs at least one ref pattern"],
     ),
     (
+        "secrets need a name",
+        "version: 0\non: [push]\njobs:\n  a:\n    steps:\n      - run: x\n        secrets: []\n",
+        &["step 1: secrets must be a non-empty list of secret names"],
+    ),
+    (
+        "job secrets need a name",
+        "version: 0\non: [push]\njobs:\n  a:\n    secrets:\n    steps: [{run: x}]\n",
+        &["job a: secrets must be a non-empty list"],
+    ),
+    (
+        "secret names are identifiers",
+        "version: 0\non: [push]\njobs:\n  a:\n    steps:\n      - run: x\n        secrets: [npm-token, '1X']\n",
+        &[
+            r#""npm-token" is not a valid secret name"#,
+            r#""1X" is not a valid secret name"#,
+        ],
+    ),
+    (
+        "secret granted twice",
+        "version: 0\non: [push]\njobs:\n  a:\n    steps:\n      - run: x\n        secrets: [A_KEY, {name: A_KEY, env: A}]\n",
+        &["step 1: secrets: A_KEY is granted twice"],
+    ),
+    (
+        "secret env is an identifier",
+        "version: 0\non: [push]\njobs:\n  a:\n    steps:\n      - run: x\n        secrets: [{name: A_KEY, env: a-b}]\n",
+        &[r#"env "a-b" is not a valid variable name"#],
+    ),
+    (
+        "secret env can't be a builtin",
+        "version: 0\non: [push]\njobs:\n  a:\n    steps:\n      - run: x\n        secrets: [{name: A_KEY, env: KILN_SECRETS}]\n",
+        &["KILN_SECRETS is set by Kiln and can't be changed"],
+    ),
+    (
+        "secret grant needs a name",
+        "version: 0\non: [push]\njobs:\n  a:\n    steps:\n      - run: x\n        secrets: [{env: A}]\n",
+        &[r#"secrets: missing required key "name""#],
+    ),
+    (
+        "secret grant keys",
+        "version: 0\non: [push]\njobs:\n  a:\n    steps:\n      - run: x\n        secrets: [{name: A_KEY, file: x}]\n",
+        &[r#"unknown key "file""#],
+    ),
+    (
+        "two secrets set one variable",
+        "version: 0\non: [push]\njobs:\n  a:\n    secrets: [{name: A_KEY, env: TOKEN}]\n    steps:\n      - run: x\n        secrets: [{name: B_KEY, env: TOKEN}]\n",
+        &["step 1: secrets A_KEY and B_KEY both set TOKEN"],
+    ),
+    (
+        "secret env and env: clash",
+        "version: 0\non: [push]\njobs:\n  a:\n    env: {TOKEN: x}\n    steps:\n      - run: x\n        secrets: [{name: A_KEY, env: TOKEN}]\n",
+        &["step 1: TOKEN is set by env: and by secret A_KEY"],
+    ),
+    (
+        "secrets and cache don't mix",
+        "version: 0\non: [push]\njobs:\n  a:\n    steps:\n      - run: x\n        secrets: [A_KEY]\n        cache: {inputs: [a]}\n",
+        &["step 1: a step that has secrets is never cached, so it can't have cache:"],
+    ),
+    (
+        "job secrets and step cache don't mix",
+        "version: 0\non: [push]\njobs:\n  a:\n    secrets: [A_KEY]\n    steps:\n      - run: x\n      - run: y\n        cache: {inputs: [a]}\n",
+        &["step 2: a step that has secrets is never cached"],
+    ),
+    (
         "duplicate key",
         "version: 0\non: [push]\njobs:\n  a:\n    steps: [{run: x}]\n  a:\n    steps: [{run: y}]\n",
         &[r#"6:3: jobs: duplicate key "a" (first defined at 4:3)"#],
@@ -611,6 +674,35 @@ fn push_grants_compile_to_ref_patterns() {
     let steps = &p.ir.jobs[0].steps;
     assert_eq!(steps[0].push, ["refs/tags/v*", "refs/heads/main"]);
     assert!(steps[1].push.is_empty());
+}
+
+#[test]
+fn secret_grants_expand_from_the_job_into_every_step() {
+    let src = "version: 0\non: [push]\njobs:\n  a:\n    matrix: {os: [x, y]}\n    secrets: [NPM_TOKEN, {name: SLACK, env: SLACK_TOKEN}]\n    steps:\n      - run: x\n      - run: y\n        secrets: [DEPLOY_KEY, {name: NPM_TOKEN, env: NODE_AUTH_TOKEN}]\n  b:\n    steps: [{run: z}]\n";
+    let p = compile_src(src).unwrap_or_else(|d| panic!("{d}"));
+    let grants = |job: usize, step: usize| -> Vec<(String, String)> {
+        p.ir.jobs[job].steps[step]
+            .secrets
+            .iter()
+            .map(|g| (g.name.clone(), g.env.clone()))
+            .collect()
+    };
+    let pair = |n: &str, e: &str| (n.to_string(), e.to_string());
+    for job in [0, 1] {
+        assert_eq!(
+            grants(job, 0),
+            [pair("NPM_TOKEN", ""), pair("SLACK", "SLACK_TOKEN")]
+        );
+        assert_eq!(
+            grants(job, 1),
+            [
+                pair("SLACK", "SLACK_TOKEN"),
+                pair("DEPLOY_KEY", ""),
+                pair("NPM_TOKEN", "NODE_AUTH_TOKEN")
+            ]
+        );
+    }
+    assert!(grants(2, 0).is_empty());
 }
 
 #[test]

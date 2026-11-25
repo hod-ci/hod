@@ -187,6 +187,7 @@ impl Compiler<'_> {
         let mut have_steps = false;
         let mut runs_on = Vec::new();
         let (mut fail_fast, mut max_parallel) = (false, 0);
+        let mut job_secrets = Vec::new();
         for f in &entries {
             match f.key.as_str() {
                 "runs-on" => runs_on = self.runs_on(&f.value, &what, keys),
@@ -240,6 +241,7 @@ impl Compiler<'_> {
                 }
                 "cache" => j.dependency_caches = self.dependency_caches(&f.value, &what),
                 "services" => j.services = self.services(&f.value, &what, scope),
+                "secrets" => job_secrets = self.secrets(&f.value, &format!("{what}: secrets")),
                 "steps" => {
                     have_steps = true;
                     match &f.value.kind {
@@ -262,6 +264,7 @@ impl Compiler<'_> {
             self.diags
                 .add(e.key_pos, format!("{what}: missing required key \"steps\""));
         }
+        self.grant_secrets(&mut j, &job_secrets, &what, e.key_pos);
         // Other jobs read outputs by name, so a name is declared once.
         let mut seen: HashMap<&str, usize> = HashMap::new();
         for (i, step) in j.steps.iter().enumerate() {
