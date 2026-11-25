@@ -20,6 +20,7 @@ pub mod auth;
 pub mod blobs;
 pub mod cache;
 pub mod config;
+pub mod cron;
 pub mod forges;
 pub mod git;
 pub mod gitproxy;
@@ -29,6 +30,7 @@ mod log_stream;
 pub mod logs;
 pub mod runners;
 pub mod scheduler;
+pub mod schedules;
 #[cfg(feature = "testing")]
 pub mod testing;
 pub mod tls;
@@ -67,6 +69,8 @@ pub struct App {
     pub forge_wake: forges::ForgeWake,
     /// Concurrency group admission, waiting for members to join or leave.
     pub groups_wake: tokio::sync::Notify,
+    /// The schedule loops, waiting for changed schedules and new fires.
+    pub schedules_wake: schedules::ScheduleWake,
     /// The forges that send webhooks and get commit statuses or check
     /// runs, at most one of each kind.
     pub forges: kiln_forge::Forges,
@@ -137,6 +141,7 @@ impl App {
             wake: runners::Wake::default(),
             forge_wake: forges::ForgeWake::default(),
             groups_wake: tokio::sync::Notify::new(),
+            schedules_wake: schedules::ScheduleWake::default(),
             forges,
             forge_settings: forges::ForgeSettings::default(),
             public_url: config.public_url.clone(),
@@ -178,11 +183,14 @@ async fn listen(app: Arc<App>) {
     use kiln_store::forges::{STATUSES_CHANNEL, WEBHOOKS_CHANNEL};
     use kiln_store::groups::GROUPS_CHANNEL;
     use kiln_store::runners::JOBS_CHANNEL;
+    use kiln_store::schedules::SCHEDULES_CHANNEL;
     let wake_all = || {
         app.wake.wake(None);
         app.forge_wake.deliveries.notify_one();
         app.forge_wake.statuses.notify_one();
         app.groups_wake.notify_one();
+        app.schedules_wake.tick.notify_one();
+        app.schedules_wake.fires.notify_one();
     };
     loop {
         let channels = [
@@ -190,6 +198,7 @@ async fn listen(app: Arc<App>) {
             WEBHOOKS_CHANNEL,
             STATUSES_CHANNEL,
             GROUPS_CHANNEL,
+            SCHEDULES_CHANNEL,
         ];
         let mut listener = match app.store.listener(&channels).await {
             Ok(l) => l,
@@ -205,6 +214,10 @@ async fn listen(app: Arc<App>) {
                     JOBS_CHANNEL => app.wake.wake(n.payload.parse().ok()),
                     WEBHOOKS_CHANNEL => app.forge_wake.deliveries.notify_one(),
                     GROUPS_CHANNEL => app.groups_wake.notify_one(),
+                    SCHEDULES_CHANNEL => {
+                        app.schedules_wake.tick.notify_one();
+                        app.schedules_wake.fires.notify_one();
+                    }
                     _ => app.forge_wake.statuses.notify_one(),
                 },
                 Err(e) => {
@@ -252,6 +265,8 @@ pub async fn serve(
         tokio::spawn(cache::collect(app.clone())),
         tokio::spawn(logs::archive(app.clone())),
         tokio::spawn(groups::admit_loop(app.clone())),
+        tokio::spawn(schedules::tick_loop(app.clone())),
+        tokio::spawn(schedules::fire_loop(app.clone())),
     ];
     let _stop = AbortOnDrop(background);
     let Some(files) = app.tls.clone() else {

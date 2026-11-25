@@ -67,7 +67,9 @@ impl Fixture {
             event,
             diff: DiffBase::None,
             peel_tag: false,
-            delivery: None,
+            origin: kiln_server::trigger::Origin::Api,
+            unless_sha: None,
+            default_group: None,
         };
         let started = trigger::start(&self.s.app, self.s.app.org, src)
             .await

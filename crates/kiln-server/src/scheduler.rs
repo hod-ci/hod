@@ -49,25 +49,29 @@ impl From<kiln_store::Error> for Error {
 /// transaction. Returns the run's ID. For tests: triggers use
 /// [`plan_run_for`].
 pub async fn plan_run(store: &Store, org: OrgId, run: NewRun) -> Result<Uuid, Error> {
-    plan_run_for(store, org, run, None)
+    plan_run_for(store, org, run, crate::trigger::Origin::Api)
         .await?
         .ok_or(Error::NotFound)
 }
 
-/// [`plan_run`] for a webhook delivery, which is marked done in the same
-/// transaction. `None` (and no run) if the delivery isn't pending any more:
-/// one delivery never starts two runs.
+/// [`plan_run`] for what asked for it: a webhook delivery or a schedule's
+/// fire is marked done in the same transaction. `None` (and no run) if it
+/// isn't pending any more: one delivery or fire never starts two runs.
 pub async fn plan_run_for(
     store: &Store,
     org: OrgId,
     run: NewRun,
-    delivery: Option<Uuid>,
+    origin: crate::trigger::Origin,
 ) -> Result<Option<Uuid>, Error> {
+    use crate::trigger::Origin;
     let mut tx = store.begin(org).await?;
     let (id, _) = tx.create_run(run).await?;
-    if let Some(d) = delivery
-        && !tx.delivery_done(d, id).await?
-    {
+    let pending = match origin {
+        Origin::Api => true,
+        Origin::Delivery(d) => tx.delivery_done(d, id).await?,
+        Origin::Fire(f) => tx.fire_done(f, id).await?,
+    };
+    if !pending {
         return Ok(None);
     }
     let locked = tx.lock_run(id).await?.ok_or(Error::NotFound)?;

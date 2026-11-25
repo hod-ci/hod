@@ -457,8 +457,13 @@ mod tests {
             Access::Off(_)
         ));
         assert!(matches!(
-            access("schedule", "refs/heads/main", &e, "main"),
+            access("api", "refs/heads/main", &e, "main"),
             Access::Off(_)
+        ));
+        // Scheduled runs use their branch's scope, like pushes.
+        assert!(matches!(
+            access("schedule", "refs/heads/main", &e, "main"),
+            Access::On { .. }
         ));
         assert!(matches!(access("push", "", &e, "main"), Access::Off(_)));
         let no_number = pr(0, "x", false);

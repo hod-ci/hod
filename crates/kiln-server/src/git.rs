@@ -80,6 +80,7 @@ pub struct Request<'a> {
     /// The repository.
     pub repo_url: &'a str,
     /// The commit, or an annotated tag object when `peel_tag` is set.
+    /// Empty: the commit `git_ref` points to now (scheduled runs).
     pub sha: &'a str,
     /// A branch name, a full ref, or empty for the default branch.
     pub git_ref: &'a str,
@@ -148,7 +149,9 @@ impl Git {
             ..
         } = *req;
         self.check_url(repo_url)?;
-        check_sha(sha)?;
+        if !sha.is_empty() {
+            check_sha(sha)?;
+        }
         let deadline = Instant::now() + DEADLINE;
         let dir = TempRepo::new()?;
         let repo = dir.0.as_path();
@@ -189,6 +192,24 @@ impl Git {
                     "the repository has no default branch; pass a ref".into(),
                 ));
             }
+        };
+        let head;
+        let sha = if sha.is_empty() {
+            let out = self
+                .run(repo, deadline, &["ls-remote", "origin", &git_ref])
+                .await?;
+            head = String::from_utf8_lossy(&out)
+                .lines()
+                .find_map(|l| l.strip_suffix(&format!("\t{git_ref}")))
+                .unwrap_or_default()
+                .to_string();
+            if head.is_empty() {
+                return Err(Error::Invalid(format!("{git_ref} doesn't exist")));
+            }
+            check_sha(&head)?;
+            head.as_str()
+        } else {
+            sha
         };
         self.run(
             repo,

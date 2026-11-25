@@ -663,7 +663,7 @@ async fn plan_in(
         .await
         .unwrap();
     let mut jobs = kiln_server::trigger::new_jobs(&p.ir);
-    let group = kiln_server::trigger::with_groups(&p.ir, &event, &project.name, &mut jobs);
+    let group = kiln_server::trigger::with_groups(&p.ir, &event, &project.name, None, &mut jobs);
     let run = NewRun {
         project_id: project.id,
         forge: None,

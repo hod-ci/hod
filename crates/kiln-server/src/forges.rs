@@ -190,14 +190,16 @@ async fn process(app: &App, d: ClaimedDelivery) -> Result<(), kiln_store::Error>
         event: hook.event,
         diff: hook.diff,
         peel_tag: hook.peel_tag,
-        delivery: Some(d.id),
+        origin: trigger::Origin::Delivery(d.id),
+        unless_sha: None,
+        default_group: None,
     };
     let span = tracing::info_span!("delivery", id = %d.id, event = %d.event, sha = %sha);
     match trigger::start(app, d.org, src).instrument(span).await {
         Ok(Started::Run(run)) => {
             tracing::info!(run = %run, delivery = %d.id, "webhook started a run");
         }
-        Ok(Started::NotTriggered(why)) => {
+        Ok(Started::NotTriggered(why) | Started::Unchanged(why)) => {
             store
                 .end_delivery(d.org, d.id, DeliveryStatus::Ignored, &why)
                 .await?;

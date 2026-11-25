@@ -76,8 +76,26 @@ pub struct Source {
     pub diff: DiffBase,
     /// `event.sha` may be a tag object.
     pub peel_tag: bool,
-    /// The webhook delivery it comes from, marked done with the run.
-    pub delivery: Option<Uuid>,
+    /// What asked for the run: a webhook delivery or a schedule's fire is
+    /// marked done with it.
+    pub origin: Origin,
+    /// Don't start a run if the commit is this one: the run's commit
+    /// hasn't changed (a schedule's `only_if_changed`).
+    pub unless_sha: Option<String>,
+    /// The run's concurrency group and policy if the pipeline names none
+    /// (a schedule's `overlap`).
+    pub default_group: Option<(String, String)>,
+}
+
+/// What asked for a run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Origin {
+    /// An API call.
+    Api,
+    /// A webhook delivery.
+    Delivery(Uuid),
+    /// A schedule's fire.
+    Fire(Uuid),
 }
 
 /// What [`start`] did.
@@ -87,6 +105,8 @@ pub enum Started {
     Run(Uuid),
     /// The pipeline's `on:` doesn't fire for the event, for this reason.
     NotTriggered(String),
+    /// The commit is [`Source::unless_sha`]; the reason says so.
+    Unchanged(String),
 }
 
 /// Triggers a manual run of `repo_url` at `sha` in `org`. Returns the run's
@@ -98,6 +118,11 @@ pub async fn trigger(
     sha: &str,
     git_ref: &str,
 ) -> Result<Uuid, Error> {
+    if sha.is_empty() {
+        return Err(Error::Invalid(
+            "commit \"\": want a full SHA (40 lowercase hex characters)".into(),
+        ));
+    }
     let event = ir::Event {
         r#type: "manual".into(),
         sha: sha.to_string(),
@@ -117,12 +142,14 @@ pub async fn trigger(
         event,
         diff: DiffBase::None,
         peel_tag: false,
-        delivery: None,
+        origin: Origin::Api,
+        unless_sha: None,
+        default_group: None,
     };
     match start(app, org, source).await? {
         Started::Run(id) => Ok(id),
-        // Manual runs always fire.
-        Started::NotTriggered(why) => Err(Error::Internal(why)),
+        // Manual runs always fire, whatever the commit.
+        Started::NotTriggered(why) | Started::Unchanged(why) => Err(Error::Internal(why)),
     }
 }
 
@@ -154,13 +181,20 @@ pub async fn start(app: &App, org: OrgId, src: Source) -> Result<Started, Error>
             pull_request: src.event.r#type == "pull_request",
         })
         .await?;
+    if src.unless_sha.as_deref() == Some(fetched.sha.as_str()) {
+        let short: String = fetched.sha.chars().take(7).collect();
+        return Ok(Started::Unchanged(format!(
+            "{} is still at {short}, as for the last run",
+            fetched.git_ref
+        )));
+    }
     if let Some(note) = &fetched.changed_note {
         tracing::info!(repo = %src.repo_url, sha = %fetched.sha, "{note}");
     }
     let mut event = src.event;
     event.sha = fetched.sha.clone();
     event.r#ref = fetched.git_ref.clone();
-    if event.r#type == "manual" {
+    if matches!(event.r#type.as_str(), "manual" | "schedule") {
         event.branch = fetched
             .git_ref
             .strip_prefix("refs/heads/")
@@ -193,7 +227,13 @@ pub async fn start(app: &App, org: OrgId, src: Source) -> Result<Started, Error>
         .map_err(|e| Error::Internal(e.to_string()))?;
     let forge = on_forge.map(|(f, repo)| (f.kind().to_string(), repo.to_string()));
     let mut jobs = new_jobs(&pipeline_ir);
-    let group = with_groups(&pipeline_ir, &event, &project.name, &mut jobs);
+    let group = with_groups(
+        &pipeline_ir,
+        &event,
+        &project.name,
+        src.default_group,
+        &mut jobs,
+    );
     let run = NewRun {
         project_id: project.id,
         trigger: event.r#type.clone(),
@@ -205,7 +245,7 @@ pub async fn start(app: &App, org: OrgId, src: Source) -> Result<Started, Error>
         forge,
         group,
     };
-    match scheduler::plan_run_for(&app.store, org, run, src.delivery).await? {
+    match scheduler::plan_run_for(&app.store, org, run, src.origin).await? {
         Some(id) => Ok(Started::Run(id)),
         None => Err(Error::AlreadyDone),
     }
@@ -256,7 +296,7 @@ async fn compile(src: String, event: ir::Event) -> Result<Compiled, Error> {
 }
 
 /// "owner/name" from a repository URL's path, without `.git`.
-fn full_name(repo_url: &str) -> String {
+pub(crate) fn full_name(repo_url: &str) -> String {
     let path = url::Url::parse(repo_url)
         .map(|u| u.path().to_string())
         .unwrap_or_default();
@@ -332,13 +372,15 @@ pub fn new_jobs(ir: &ir::Pipeline) -> Vec<NewJob> {
 const MAX_TIMEOUT_MS: u64 = 100 * 365 * 86_400_000;
 
 /// Evaluates a run's concurrency groups (pipeline-format.md, section 12):
-/// sets each job's, and returns the run's: its pipeline's, or the built-in
-/// group of a pull request in `project`. A group that doesn't evaluate
-/// fails its job, or every job for the run's group, with `expression`.
+/// sets each job's, and returns the run's: its pipeline's, the built-in
+/// group of a pull request in `project`, or else `default`. A group that
+/// doesn't evaluate fails its job, or every job for the run's group, with
+/// `expression`.
 pub fn with_groups(
     ir: &ir::Pipeline,
     event: &ir::Event,
     project: &str,
+    default: Option<(String, String)>,
     jobs: &mut [NewJob],
 ) -> Option<(String, String)> {
     let pipeline = kiln_pipeline::Pipeline::from_ir(ir.clone());
@@ -364,7 +406,9 @@ pub fn with_groups(
         }
     }
     match pipeline.run_group(event, &vars, project) {
-        Ok(g) => g.map(|g| (g.name, g.policy.as_str().to_string())),
+        Ok(g) => g
+            .map(|g| (g.name, g.policy.as_str().to_string()))
+            .or(default),
         Err(e) => {
             fail_all(jobs, format!("concurrency: group: {e}"));
             None
