@@ -4,3 +4,8 @@ tools/rust/
 bin/
 .git/
 .env
+# Not sources, and gigabytes: other sessions' worktrees, the fuzzers' target
+# dir, and the dev setup's state (runner workspaces, and secrets in .dev/env).
+.claude/
+fuzz/target/
+.dev/

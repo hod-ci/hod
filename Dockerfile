@@ -11,6 +11,21 @@ RUN go mod download
 COPY celcheck/ ./
 RUN GOOS=wasip1 GOARCH=wasm go build -buildmode=c-shared -trimpath -ldflags="-s -w" -o /celcheck.wasm .
 
+# kiln-runner for both Linux architectures, static (musl), for the server to
+# hand out (KILN_RUNNER_DOWNLOADS) and for the image's own runner. Built on
+# its own, without the CEL checker.
+FROM rust:1.99 AS runners
+WORKDIR /src
+COPY . .
+ARG KILN_VERSION
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/src/target \
+    --mount=type=cache,target=/opt/kiln-dist \
+    KILN_DIST_PACKAGES=kiln-runner sh .kiln/dist.sh "${KILN_VERSION:-0.0.0}" \
+ && for t in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do \
+        mkdir -p "/runners/$t" && cp "target/$t/release/kiln-runner" "/runners/$t/"; \
+    done
+
 FROM rust:1.99 AS build
 WORKDIR /src
 COPY . .
@@ -22,15 +37,19 @@ ARG KILN_VERSION
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
     cargo build --release --locked -p kiln-server -p kiln \
- && cargo build --release --locked -p kiln-runner \
- && cp target/release/kiln-server target/release/kiln target/release/kiln-runner /usr/local/bin/
+ && cp target/release/kiln-server target/release/kiln /usr/local/bin/
 
 FROM debian:13-slim
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates git \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --system --uid 10001 --create-home --home-dir /var/lib/kiln kiln
-COPY --from=build /usr/local/bin/kiln-server /usr/local/bin/kiln /usr/local/bin/kiln-runner /usr/local/bin/
+COPY --from=build /usr/local/bin/kiln-server /usr/local/bin/kiln /usr/local/bin/
+# The server hands these out (docs/self-hosting.md); the image's own runner
+# is the one for its architecture.
+COPY --from=runners /runners /usr/share/kiln/runners
+RUN ln -s "/usr/share/kiln/runners/$(uname -m)-unknown-linux-musl/kiln-runner" /usr/local/bin/kiln-runner \
+ && test -x /usr/local/bin/kiln-runner
 # The runner starts job containers with the docker CLI, on the host's Docker
 # through its socket (compose.yaml).
 COPY --from=docker:29.9.2-cli /usr/local/bin/docker /usr/local/bin/docker

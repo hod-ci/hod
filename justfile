@@ -292,5 +292,5 @@ release version *kiln_run_args:
     prerelease=()
     [[ $version == *-* ]] && prerelease=(--prerelease)
     gh release create "$tag" -R itayporezky/kiln --verify-tag "${prerelease[@]}" --title "kiln $version" \
-        --notes "Static Linux binaries of the kiln CLI (x86_64 and aarch64). Install with: \`gh release download $tag -R itayporezky/kiln -p install.sh -O - | KILN_VERSION=$version sh\`. See docs/getting-started.md." \
+        --notes "Static Linux binaries of the kiln CLI and kiln-runner (x86_64 and aarch64). Install with: \`gh release download $tag -R itayporezky/kiln -p install.sh -O - | KILN_VERSION=$version sh\`. See docs/getting-started.md." \
         "$tmp"/out/dist/dist/*.tar.gz "$tmp/out/dist/dist/SHA256SUMS" install.sh

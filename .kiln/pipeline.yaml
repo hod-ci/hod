@@ -284,15 +284,18 @@ jobs:
       CARGO_INCREMENTAL: "0"
     steps:
       # Copies the binaries out first: trimming removes them.
+      # kiln-runner on its own: built with the others, it would get the CEL
+      # checker it leaves out (cargo unifies features).
       - run: |
-          cargo build --release --workspace
+          cargo build --release -p kiln-server -p kiln
+          cargo build --release -p kiln-runner
           mkdir -p dist
-          cp target/release/kiln target/release/kiln-server dist/
+          cp target/release/kiln target/release/kiln-server target/release/kiln-runner dist/
           sh .kiln/trim-target.sh target/release
         files: [dist/]
 
-  # The release archives of the kiln CLI (static Linux binaries), for tags
-  # and manual runs, once lint and the tests pass. `just release` runs this
+  # The release archives of the kiln CLI and kiln-runner (static Linux
+  # binaries), for tags and manual runs, once lint and the tests pass. `just release` runs this
   # job with `kiln run --files` and publishes its files.
   # .kiln/dist.sh pins zig and cargo-zigbuild; the tools are cached under
   # /opt/kiln-dist.

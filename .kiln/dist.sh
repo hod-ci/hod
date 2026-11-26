@@ -1,8 +1,9 @@
 #!/bin/sh
-# Builds the release archives of the kiln CLI into dist/: static Linux
-# binaries for x86_64 and aarch64 (musl, so they run on any distribution),
-# each in kiln-<version>-<target>.tar.gz with the license texts, and
-# dist/SHA256SUMS. cargo-zigbuild links with zig, so one Linux machine
+# Builds the release archives of the kiln CLI and kiln-runner into dist/:
+# static Linux binaries for x86_64 and aarch64 (musl, so they run on any
+# distribution), each in <binary>-<version>-<target>.tar.gz with the license
+# texts, and dist/SHA256SUMS. KILN_DIST_PACKAGES narrows the binaries (the
+# image builds only kiln-runner). cargo-zigbuild links with zig, so one Linux machine
 # builds both. Kiln's `dist` job runs this in the rust image; the job's
 # dependency cache keeps the tools in $tools, keyed on this file.
 set -eu
@@ -35,14 +36,19 @@ export PATH="$tools/zig:$tools/bin:$PATH"
 rustup target add $targets
 rm -rf dist
 mkdir -p dist
+packages=${KILN_DIST_PACKAGES:-kiln kiln-runner}
 for target in $targets; do
-    cargo zigbuild --release --locked -p kiln --target "$target"
-    name=kiln-$version-$target
-    mkdir -p "dist/$name"
-    cp "target/$target/release/kiln" LICENSE "dist/$name/"
-    cp -R LICENSES "dist/$name/"
-    tar -czf "dist/$name.tar.gz" -C dist "$name"
-    rm -rf "dist/${name:?}"
+    for package in $packages; do
+        # One package per build: built with the CLI, kiln-runner would get
+        # the CEL checker it leaves out (cargo unifies features).
+        cargo zigbuild --release --locked -p "$package" --target "$target"
+        name=$package-$version-$target
+        mkdir -p "dist/$name"
+        cp "target/$target/release/$package" LICENSE "dist/$name/"
+        cp -R LICENSES "dist/$name/"
+        tar -czf "dist/$name.tar.gz" -C dist "$name"
+        rm -rf "dist/${name:?}"
+    done
 done
 (cd dist && sha256sum ./*.tar.gz | sed 's| \./| |' > SHA256SUMS)
 cat dist/SHA256SUMS
