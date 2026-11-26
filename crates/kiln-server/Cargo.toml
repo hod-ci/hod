@@ -30,7 +30,8 @@ kiln-cel.workspace = true
 # unmaskable(): which values can be secrets.
 kiln-executor.workspace = true
 kiln-pipeline.workspace = true
-kiln-proto = { workspace = true, features = ["connect", "identity"] }
+kiln-proto.workspace = true
+kiln-runner-proto = { workspace = true, features = ["connect", "identity"] }
 kiln-forge.workspace = true
 kiln-store.workspace = true
 libc.workspace = true
@@ -66,7 +67,7 @@ testing = ["dep:rcgen", "dep:regex", "kiln-store/testing"]
 proptest.workspace = true
 kiln-server = { workspace = true, features = ["testing"] }
 connectrpc = { workspace = true, features = ["client"] }
-kiln-proto = { workspace = true, features = ["client"] }
+kiln-runner-proto = { workspace = true, features = ["client"] }
 sqlx.workspace = true
 
 [lints]

@@ -9,12 +9,13 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
-const SUCCESS: ir::JobOutcome = ir::JobOutcome::JOB_OUTCOME_SUCCESS;
+const SUCCESS: rp::JobOutcome = rp::JobOutcome::JOB_OUTCOME_SUCCESS;
 
 use buffa::{Message, MessageField};
 use kiln_executor::Docker;
 use kiln_pipeline::ir;
-use kiln_proto::kiln::internal::v1 as pipe;
+use kiln_runner_proto::kiln::runner::internal::v1 as pipe;
+use kiln_runner_proto::kiln::runner::v1 as rp;
 use pipe::__buffa::oneof::{job_message, storage_reply, storage_request};
 
 const PIPELINE: &str = r#"
@@ -130,7 +131,7 @@ impl Fixture {
             .unwrap();
         let mut stdin = child.stdin.take().unwrap();
         let stdout = child.stdout.take().unwrap();
-        let assignment = ir::JobAssignment {
+        let assignment = rp::JobAssignment {
             job_id: format!("{job}-{n}"),
             run_id: self.run_id.clone(),
             job: MessageField::some(
@@ -161,13 +162,13 @@ impl Fixture {
                 .collect(),
             needs: needs
                 .iter()
-                .map(|n| ir::NeededJob {
+                .map(|n| rp::NeededJob {
                     name: n.to_string(),
                     ..Default::default()
                 })
                 .collect(),
             cache: if cache {
-                MessageField::some(ir::CacheAccess {
+                MessageField::some(rp::CacheAccess {
                     write_scope: "refs/heads/main".into(),
                     read_scopes: vec!["refs/heads/main".into()],
                     ..Default::default()
@@ -219,7 +220,7 @@ struct Supervisor {
     stdout: ChildStdout,
     storage: PathBuf,
     requests: Vec<String>,
-    events: Vec<ir::JobEvent>,
+    events: Vec<rp::JobEvent>,
 }
 
 impl Supervisor {
@@ -227,7 +228,7 @@ impl Supervisor {
     /// ends. Returns `JobDone` if it ended.
     fn serve_until(
         &mut self,
-        mut stop: impl FnMut(&ir::JobEvent) -> bool,
+        mut stop: impl FnMut(&rp::JobEvent) -> bool,
     ) -> Option<pipe::JobDone> {
         loop {
             match read_frame(&mut self.stdout).message {
@@ -330,8 +331,8 @@ impl Supervisor {
         let mut logs: HashMap<Option<u32>, Vec<String>> = HashMap::new();
         let mut offset = 0;
         for e in &self.events {
-            if let Some(ir::__buffa::oneof::job_event::Event::Log(c)) = &e.event {
-                use ir::__buffa::oneof::log_chunk::Stream;
+            if let Some(rp::__buffa::oneof::job_event::Event::Log(c)) = &e.event {
+                use rp::__buffa::oneof::log_chunk::Stream;
                 let key = match &c.stream {
                     Some(Stream::Step(step)) => Some(*step),
                     Some(Stream::Setup(_)) => None,
@@ -351,7 +352,7 @@ impl Supervisor {
         self.events
             .iter()
             .filter_map(|e| match &e.event {
-                Some(ir::__buffa::oneof::job_event::Event::StepFinished(f)) => match f.outcome {
+                Some(rp::__buffa::oneof::job_event::Event::StepFinished(f)) => match f.outcome {
                     buffa::EnumValue::Known(o) => Some((f.step, o)),
                     buffa::EnumValue::Unknown(n) => panic!("unknown outcome {n}"),
                 },
@@ -463,7 +464,7 @@ fn docker_jobs_fail_on_runners_that_dont_allow_them() {
     // The job process reports the code; the server derives `error` from it.
     assert_eq!(
         done.outcome,
-        ir::JobOutcome::JOB_OUTCOME_SETUP,
+        rp::JobOutcome::JOB_OUTCOME_SETUP,
         "{}",
         done.reason
     );
@@ -476,7 +477,7 @@ fn cancel_removes_everything(name: &str, job: &str) {
     };
     let mut s = f.start(job, &[], 1);
     let started = s.serve_until(|e| {
-        matches!(&e.event, Some(ir::__buffa::oneof::job_event::Event::Log(c))
+        matches!(&e.event, Some(rp::__buffa::oneof::job_event::Event::Log(c))
             if String::from_utf8_lossy(&c.data).contains("started"))
     });
     assert!(
@@ -495,7 +496,7 @@ fn cancel_removes_everything(name: &str, job: &str) {
     let done = s.finish();
     assert_eq!(
         done.outcome,
-        ir::JobOutcome::JOB_OUTCOME_CANCELLED,
+        rp::JobOutcome::JOB_OUTCOME_CANCELLED,
         "{}",
         done.reason
     );

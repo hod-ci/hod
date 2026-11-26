@@ -10,12 +10,13 @@ use connectrpc::client::{ClientConfig, HttpClient};
 use connectrpc::{ConnectError, ErrorCode};
 use kiln_api::{Job, JobResult, JobStatus, ReasonCode, Run, RunResult, RunStatus};
 use kiln_pipeline::ir;
-use kiln_proto::connect::kiln::v1::RunnerServiceClient;
+use kiln_runner_proto::connect::kiln::runner::v1::RunnerServiceClient;
+use kiln_runner_proto::kiln::runner::v1 as rp;
 use kiln_server::testing::{GitRepo, TEST_RUNNER_TOKEN, TEST_TOKEN, TestServer};
 use serde_json::json;
 use uuid::Uuid;
 
-use ir::__buffa::oneof::{job_event, runner_action};
+use rp::__buffa::oneof::{job_event, runner_action};
 
 const PIPELINE: &str = r#"version: 0
 on: [push]
@@ -49,12 +50,12 @@ pub(crate) struct Runner {
     pub(crate) c: Client,
     url: String,
     id: String,
-    key: kiln_proto::identity::SigningKey,
+    key: kiln_runner_proto::identity::SigningKey,
     audience: String,
 }
 
-fn info(labels: &[&str], capabilities: &[&str]) -> ir::RunnerInfo {
-    ir::RunnerInfo {
+fn info(labels: &[&str], capabilities: &[&str]) -> rp::RunnerInfo {
+    rp::RunnerInfo {
         name: "fake".into(),
         labels: labels.iter().map(|l| l.to_string()).collect(),
         capabilities: capabilities.iter().map(|c| c.to_string()).collect(),
@@ -73,9 +74,9 @@ impl Runner {
     }
 
     async fn register_with(s: &TestServer, labels: &[&str], capabilities: &[&str]) -> Runner {
-        let key = kiln_proto::identity::generate().unwrap();
+        let key = kiln_runner_proto::identity::generate().unwrap();
         let r = client(s, None)
-            .register_runner(ir::RegisterRunnerRequest {
+            .register_runner(rp::RegisterRunnerRequest {
                 registration_token: TEST_RUNNER_TOKEN.into(),
                 public_key: key.verifying_key().to_bytes().to_vec(),
                 info: MessageField::some(info(labels, capabilities)),
@@ -94,7 +95,7 @@ impl Runner {
     }
 
     /// A client for `a`'s own RPCs, with its job token.
-    pub(crate) fn job(&self, a: &ir::JobAssignment) -> Client {
+    pub(crate) fn job(&self, a: &rp::JobAssignment) -> Client {
         let config = ClientConfig::new(self.url.parse().unwrap())
             .with_default_header("authorization", format!("Bearer {}", a.job_token));
         RunnerServiceClient::new(HttpClient::plaintext(), config)
@@ -102,7 +103,7 @@ impl Runner {
 
     /// An assertion with this `jti`, signed with the runner's key.
     fn assertion(&self, jti: &str) -> String {
-        kiln_proto::identity::sign(&self.key, &self.id, &self.audience, now_secs(), 60, jti)
+        kiln_runner_proto::identity::sign(&self.key, &self.id, &self.audience, now_secs(), 60, jti)
     }
 
     /// Gets an access token with `assertion`, as `labels`.
@@ -113,7 +114,7 @@ impl Runner {
         labels: &[&str],
     ) -> Result<String, ConnectError> {
         let r = client(s, None)
-            .get_access_token(ir::GetAccessTokenRequest {
+            .get_access_token(rp::GetAccessTokenRequest {
                 assertion,
                 info: MessageField::some(info(labels, &["docker"])),
                 ..Default::default()
@@ -124,14 +125,14 @@ impl Runner {
     }
 
     /// Syncs reporting `running` (job ID, lease) and `free` slots.
-    async fn sync(&self, running: &[(&str, u64)], free: u32) -> ir::SyncResponse {
+    async fn sync(&self, running: &[(&str, u64)], free: u32) -> rp::SyncResponse {
         self.c
-            .sync(ir::SyncRequest {
+            .sync(rp::SyncRequest {
                 runner_id: self.id.clone(),
                 free_slots: free,
                 running: running
                     .iter()
-                    .map(|&(j, lease)| ir::RunningJob {
+                    .map(|&(j, lease)| rp::RunningJob {
                         job_id: j.to_string(),
                         lease,
                         ..Default::default()
@@ -145,18 +146,18 @@ impl Runner {
     }
 
     /// Syncs with one free slot until it gets a job.
-    pub(crate) async fn take(&self) -> ir::JobAssignment {
+    pub(crate) async fn take(&self) -> rp::JobAssignment {
         let r = self.sync(&[], 1).await;
         assigned(&r).into_iter().next().expect("a job")
     }
 
     pub(crate) async fn push(
         &self,
-        a: &ir::JobAssignment,
-        events: Vec<ir::JobEvent>,
-    ) -> Result<ir::PushJobEventsResponse, ConnectError> {
+        a: &rp::JobAssignment,
+        events: Vec<rp::JobEvent>,
+    ) -> Result<rp::PushJobEventsResponse, ConnectError> {
         self.job(a)
-            .push_job_events(ir::PushJobEventsRequest {
+            .push_job_events(rp::PushJobEventsRequest {
                 job_id: a.job_id.clone(),
                 events,
                 ..Default::default()
@@ -169,10 +170,10 @@ impl Runner {
     /// failure) or a reason code's name, such as `checkout`.
     pub(crate) async fn complete(
         &self,
-        a: &ir::JobAssignment,
+        a: &rp::JobAssignment,
         outcome: &str,
     ) -> Result<(), ConnectError> {
-        use ir::JobOutcome as O;
+        use rp::JobOutcome as O;
         let outcome = match outcome {
             "success" => O::JOB_OUTCOME_SUCCESS,
             "failure" => O::JOB_OUTCOME_SCRIPT,
@@ -183,7 +184,7 @@ impl Runner {
             other => panic!("no outcome {other:?} in the tests"),
         };
         self.job(a)
-            .complete_job(ir::CompleteJobRequest {
+            .complete_job(rp::CompleteJobRequest {
                 job_id: a.job_id.clone(),
                 outcome: outcome.into(),
                 reason: "it broke".into(),
@@ -195,11 +196,11 @@ impl Runner {
 }
 
 /// The assigned job's name.
-pub(crate) fn job_name(a: &ir::JobAssignment) -> &str {
+pub(crate) fn job_name(a: &rp::JobAssignment) -> &str {
     a.job.name.as_str()
 }
 
-fn assigned(r: &ir::SyncResponse) -> Vec<ir::JobAssignment> {
+fn assigned(r: &rp::SyncResponse) -> Vec<rp::JobAssignment> {
     r.actions
         .iter()
         .filter_map(|a| match &a.action {
@@ -209,7 +210,7 @@ fn assigned(r: &ir::SyncResponse) -> Vec<ir::JobAssignment> {
         .collect()
 }
 
-fn cancels(r: &ir::SyncResponse) -> Vec<String> {
+fn cancels(r: &rp::SyncResponse) -> Vec<String> {
     r.actions
         .iter()
         .filter_map(|a| match &a.action {
@@ -219,8 +220,8 @@ fn cancels(r: &ir::SyncResponse) -> Vec<String> {
         .collect()
 }
 
-fn event(seq: u64, e: job_event::Event) -> ir::JobEvent {
-    ir::JobEvent {
+fn event(seq: u64, e: job_event::Event) -> rp::JobEvent {
+    rp::JobEvent {
         seq,
         time_ms: 1,
         event: Some(e),
@@ -228,11 +229,11 @@ fn event(seq: u64, e: job_event::Event) -> ir::JobEvent {
     }
 }
 
-fn log(seq: u64, step: u32, offset: u64, data: &str) -> ir::JobEvent {
+fn log(seq: u64, step: u32, offset: u64, data: &str) -> rp::JobEvent {
     event(
         seq,
-        ir::LogChunk {
-            stream: Some(ir::__buffa::oneof::log_chunk::Stream::Step(step)),
+        rp::LogChunk {
+            stream: Some(rp::__buffa::oneof::log_chunk::Stream::Step(step)),
             offset,
             data: data.as_bytes().to_vec(),
             ..Default::default()
@@ -369,7 +370,7 @@ async fn registration_and_credentials() {
     );
 
     let err = client(&f.s, Some("not-a-credential"))
-        .sync(ir::SyncRequest::default())
+        .sync(rp::SyncRequest::default())
         .await
         .unwrap_err();
     assert_eq!(err.code, ErrorCode::Unauthenticated);
@@ -377,7 +378,7 @@ async fn registration_and_credentials() {
     let r = Runner::register(&f.s, &["linux"]).await;
     // A runner can't sync as another one.
     let err =
-        r.c.sync(ir::SyncRequest {
+        r.c.sync(rp::SyncRequest {
             runner_id: uuid::Uuid::now_v7().to_string(),
             ..Default::default()
         })
@@ -388,9 +389,9 @@ async fn registration_and_credentials() {
 
 /// Registers a fake runner with `token`; the error code if refused.
 async fn register_code(s: &TestServer, token: &str) -> Option<ErrorCode> {
-    let key = kiln_proto::identity::generate().unwrap();
+    let key = kiln_runner_proto::identity::generate().unwrap();
     client(s, None)
-        .register_runner(ir::RegisterRunnerRequest {
+        .register_runner(rp::RegisterRunnerRequest {
             registration_token: token.into(),
             public_key: key.verifying_key().to_bytes().to_vec(),
             info: MessageField::some(info(&[], &[])),
@@ -500,7 +501,7 @@ async fn access_tokens_need_the_runners_key() {
         (vec![], Some(info(&[], &[]))),
     ] {
         let err = client(&f.s, None)
-            .register_runner(ir::RegisterRunnerRequest {
+            .register_runner(rp::RegisterRunnerRequest {
                 registration_token: TEST_RUNNER_TOKEN.into(),
                 public_key: key,
                 info: info.map(MessageField::some).unwrap_or_default(),
@@ -521,7 +522,7 @@ async fn access_tokens_need_the_runners_key() {
     // The new token works, and the runner's labels were updated with it.
     let fresh = client(&f.s, Some(&tok));
     fresh
-        .sync(ir::SyncRequest {
+        .sync(rp::SyncRequest {
             runner_id: r.id.clone(),
             ..Default::default()
         })
@@ -542,12 +543,15 @@ async fn access_tokens_need_the_runners_key() {
         assert_eq!(r.unwrap_err().code, ErrorCode::Unauthenticated);
     };
     unauthenticated(r.token(&f.s, r.assertion("j1"), &[]).await);
-    let other = kiln_proto::identity::generate().unwrap();
-    let forged = kiln_proto::identity::sign(&other, &r.id, &r.audience, now_secs(), 60, "j2");
+    let other = kiln_runner_proto::identity::generate().unwrap();
+    let forged =
+        kiln_runner_proto::identity::sign(&other, &r.id, &r.audience, now_secs(), 60, "j2");
     unauthenticated(r.token(&f.s, forged, &[]).await);
-    let elsewhere = kiln_proto::identity::sign(&r.key, &r.id, "http://other", now_secs(), 60, "j3");
+    let elsewhere =
+        kiln_runner_proto::identity::sign(&r.key, &r.id, "http://other", now_secs(), 60, "j3");
     unauthenticated(r.token(&f.s, elsewhere, &[]).await);
-    let old = kiln_proto::identity::sign(&r.key, &r.id, &r.audience, now_secs() - 600, 60, "j4");
+    let old =
+        kiln_runner_proto::identity::sign(&r.key, &r.id, &r.audience, now_secs() - 600, 60, "j4");
     unauthenticated(r.token(&f.s, old, &[]).await);
     unauthenticated(r.token(&f.s, "garbage".into(), &[]).await);
 
@@ -561,7 +565,7 @@ async fn access_tokens_need_the_runners_key() {
     assert_eq!(del(r.id.clone()).await.unwrap().status(), 204);
     assert_eq!(del(r.id.clone()).await.unwrap().status(), 404);
     let err = fresh
-        .sync(ir::SyncRequest {
+        .sync(rp::SyncRequest {
             runner_id: r.id.clone(),
             ..Default::default()
         })
@@ -593,7 +597,7 @@ async fn job_tokens_speak_for_their_job_until_it_ends() {
     // job only; a runner's access token speaks for no job.
     let err = r
         .job(&a)
-        .sync(ir::SyncRequest {
+        .sync(rp::SyncRequest {
             runner_id: r.id.clone(),
             ..Default::default()
         })
@@ -607,7 +611,7 @@ async fn job_tokens_speak_for_their_job_until_it_ends() {
         ErrorCode::PermissionDenied
     );
     let err =
-        r.c.push_job_events(ir::PushJobEventsRequest {
+        r.c.push_job_events(rp::PushJobEventsRequest {
             job_id: a.job_id.clone(),
             ..Default::default()
         })
@@ -626,7 +630,7 @@ async fn job_tokens_speak_for_their_job_until_it_ends() {
         .unwrap();
     assert_eq!(del.status(), 204);
     let err =
-        r.c.sync(ir::SyncRequest {
+        r.c.sync(rp::SyncRequest {
             runner_id: r.id.clone(),
             ..Default::default()
         })
@@ -657,11 +661,11 @@ async fn an_ephemeral_runner_takes_one_job_and_is_gone() {
     let Some(f) = Fixture::new("runners-ephemeral").await else {
         return;
     };
-    let key = kiln_proto::identity::generate().unwrap();
+    let key = kiln_runner_proto::identity::generate().unwrap();
     let mut wants = info(&["gpu"], &["docker"]);
     wants.slots = 2;
     let reg = client(&f.s, None)
-        .register_runner(ir::RegisterRunnerRequest {
+        .register_runner(rp::RegisterRunnerRequest {
             registration_token: TEST_RUNNER_TOKEN.into(),
             public_key: key.verifying_key().to_bytes().to_vec(),
             info: MessageField::some(wants),
@@ -694,7 +698,7 @@ async fn an_ephemeral_runner_takes_one_job_and_is_gone() {
     r.complete(a, "success").await.unwrap();
     // Gone: its access token and its key are refused.
     let err =
-        r.c.sync(ir::SyncRequest {
+        r.c.sync(rp::SyncRequest {
             runner_id: r.id.clone(),
             ..Default::default()
         })
@@ -1087,10 +1091,10 @@ impl LogStream {
     }
 }
 
-fn bytes(seq: u64, offset: u64, data: &[u8]) -> ir::JobEvent {
+fn bytes(seq: u64, offset: u64, data: &[u8]) -> rp::JobEvent {
     event(
         seq,
-        ir::LogChunk {
+        rp::LogChunk {
             offset,
             data: data.to_vec(),
             ..Default::default()
@@ -1384,9 +1388,9 @@ async fn files_must_be_the_jobs_own_uploads() {
 
     let up = r
         .job(&a)
-        .prepare_upload(ir::PrepareUploadRequest {
+        .prepare_upload(rp::PrepareUploadRequest {
             job_id: a.job_id.clone(),
-            kind: ir::BlobKind::BLOB_KIND_FILES.into(),
+            kind: rp::BlobKind::BLOB_KIND_FILES.into(),
             size: 5,
             ..Default::default()
         })
@@ -1396,11 +1400,11 @@ async fn files_must_be_the_jobs_own_uploads() {
     let put = f.http.put(&up.url).body("hello").send().await.unwrap();
     assert_eq!(put.status(), 201);
 
-    let complete = |key: &str| ir::CompleteJobRequest {
+    let complete = |key: &str| rp::CompleteJobRequest {
         job_id: a.job_id.clone(),
-        outcome: ir::JobOutcome::JOB_OUTCOME_SUCCESS.into(),
-        files: MessageField::some(ir::JobFiles {
-            archives: vec![ir::Blob {
+        outcome: rp::JobOutcome::JOB_OUTCOME_SUCCESS.into(),
+        files: MessageField::some(rp::JobFiles {
+            archives: vec![rp::Blob {
                 key: key.into(),
                 size: 5,
                 sha256: "x".into(),
@@ -1680,9 +1684,9 @@ async fn outputs_flow_from_a_job_to_the_jobs_that_need_it() {
     let r = Runner::register(&f.s, &["linux"]).await;
     let a = r.take().await;
     assert_eq!(job_name(&a), "plan");
-    let complete = |outputs: Vec<(&str, ir::OutputValue)>| ir::CompleteJobRequest {
+    let complete = |outputs: Vec<(&str, ir::OutputValue)>| rp::CompleteJobRequest {
         job_id: a.job_id.clone(),
-        outcome: ir::JobOutcome::JOB_OUTCOME_SUCCESS.into(),
+        outcome: rp::JobOutcome::JOB_OUTCOME_SUCCESS.into(),
         outputs: outputs
             .into_iter()
             .map(|(k, v)| (k.to_string(), v))
@@ -1746,9 +1750,9 @@ async fn outputs_flow_from_a_job_to_the_jobs_that_need_it() {
     let a = r.take().await;
     assert_eq!(job_name(&a), "plan");
     r.job(&a)
-        .complete_job(ir::CompleteJobRequest {
+        .complete_job(rp::CompleteJobRequest {
             job_id: a.job_id.clone(),
-            outcome: ir::JobOutcome::JOB_OUTCOME_SUCCESS.into(),
+            outcome: rp::JobOutcome::JOB_OUTCOME_SUCCESS.into(),
             outputs: [
                 ("version".to_string(), value(Kind::String("1.2.1".into()))),
                 ("publish".to_string(), value(Kind::Bool(false))),
@@ -1796,9 +1800,9 @@ async fn outputs_the_server_refuses_end_the_job_as_bad_output() {
         let a = r.take().await;
         assert_eq!(job_name(&a), "plan");
         r.job(&a)
-            .complete_job(ir::CompleteJobRequest {
+            .complete_job(rp::CompleteJobRequest {
                 job_id: a.job_id.clone(),
-                outcome: ir::JobOutcome::JOB_OUTCOME_SUCCESS.into(),
+                outcome: rp::JobOutcome::JOB_OUTCOME_SUCCESS.into(),
                 outputs: [(bad.0.to_string(), bad.1)].into_iter().collect(),
                 ..Default::default()
             })

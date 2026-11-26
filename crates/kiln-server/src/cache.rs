@@ -10,6 +10,7 @@ use axum::http::Method;
 use buffa::{EnumValue, Message};
 use connectrpc::ConnectError;
 use kiln_pipeline::ir;
+use kiln_runner_proto::kiln::runner::v1 as rp;
 use kiln_store::cache::{CACHE_GC_LOCK, Kind};
 use kiln_store::{NewCacheEntry, OrgId};
 use uuid::Uuid;
@@ -121,10 +122,10 @@ pub(crate) async fn job_access(
 }
 
 /// What goes in a job's assignment: its scopes, or `None` for no cache.
-pub(crate) fn assignment(a: &Access) -> Option<ir::CacheAccess> {
+pub(crate) fn assignment(a: &Access) -> Option<rp::CacheAccess> {
     match a {
         Access::Off(_) => None,
-        Access::On { write, read } => Some(ir::CacheAccess {
+        Access::On { write, read } => Some(rp::CacheAccess {
             write_scope: write.clone(),
             read_scopes: read.clone(),
             ..Default::default()
@@ -132,9 +133,9 @@ pub(crate) fn assignment(a: &Access) -> Option<ir::CacheAccess> {
     }
 }
 
-fn kind(k: EnumValue<ir::CacheKind>, family: &str) -> Result<Kind, ConnectError> {
+fn kind(k: EnumValue<rp::CacheKind>, family: &str) -> Result<Kind, ConnectError> {
     let kind = match k {
-        EnumValue::Known(ir::CacheKind::CACHE_KIND_DEPENDENCY) => Kind::Dependency,
+        EnumValue::Known(rp::CacheKind::CACHE_KIND_DEPENDENCY) => Kind::Dependency,
         EnumValue::Known(_) => Kind::Step,
         EnumValue::Unknown(n) => {
             return Err(ConnectError::invalid_argument(format!(
@@ -172,8 +173,8 @@ pub(crate) async fn lookup(
     app: &App,
     org: OrgId,
     job: Uuid,
-    req: &ir::LookupCacheRequest,
-) -> Result<ir::LookupCacheResponse, ConnectError> {
+    req: &rp::LookupCacheRequest,
+) -> Result<rp::LookupCacheResponse, ConnectError> {
     let kind = kind(req.kind, &req.family)?;
     if !hex64(&req.key) {
         return Err(ConnectError::invalid_argument(
@@ -189,16 +190,16 @@ pub(crate) async fn lookup(
         .await
         .map_err(internal)?;
     let Some((e, exact)) = found else {
-        return Ok(ir::LookupCacheResponse::default());
+        return Ok(rp::LookupCacheResponse::default());
     };
     let url = app
         .blobs
         .url(Method::GET, &e.blob_key, BLOB_URL_TTL)
         .await
         .map_err(internal)?;
-    Ok(ir::LookupCacheResponse {
-        hit: buffa::MessageField::some(ir::CacheHit {
-            blob: buffa::MessageField::some(ir::Blob {
+    Ok(rp::LookupCacheResponse {
+        hit: buffa::MessageField::some(rp::CacheHit {
+            blob: buffa::MessageField::some(rp::Blob {
                 key: e.blob_key,
                 size: e.size,
                 sha256: e.sha256,
@@ -218,8 +219,8 @@ pub(crate) async fn commit(
     app: &App,
     org: OrgId,
     job: Uuid,
-    req: &ir::CommitCacheRequest,
-) -> Result<ir::CommitCacheResponse, ConnectError> {
+    req: &rp::CommitCacheRequest,
+) -> Result<rp::CommitCacheResponse, ConnectError> {
     let kind = kind(req.kind, &req.family)?;
     if !hex64(&req.key) {
         return Err(ConnectError::invalid_argument(
@@ -292,7 +293,7 @@ pub(crate) async fn commit(
         // The garbage collector gets it later.
         tracing::warn!(%job, key = %blob.key, error = %e, "deleting a cache blob that lost");
     }
-    Ok(ir::CommitCacheResponse {
+    Ok(rp::CommitCacheResponse {
         stored,
         ..Default::default()
     })

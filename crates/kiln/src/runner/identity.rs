@@ -11,7 +11,7 @@ use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
-use kiln_proto::identity::{self, SigningKey};
+use kiln_runner_proto::identity::{self, SigningKey};
 use serde::{Deserialize, Serialize};
 
 use crate::Result;

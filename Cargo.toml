@@ -9,6 +9,7 @@ publish = false
 
 [workspace.dependencies]
 kiln-proto = { path = "crates/kiln-proto" }
+kiln-runner-proto = { path = "crates/kiln-runner-proto" }
 kiln-cel = { path = "crates/kiln-cel" }
 kiln-pipeline = { path = "crates/kiln-pipeline" }
 kiln = { path = "crates/kiln" }

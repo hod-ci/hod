@@ -125,7 +125,7 @@ When the server assigns a job, for each step that is granted secrets:
 
 ### Phase S4: Releasing secrets to jobs
 - [ ] The release steps in section 5, when the server builds a job assignment (`crates/kiln-server/src/runners.rs`).
-- [ ] Protocol: `JobAssignment` field 19, `repeated StepSecret { step, name, value [debug_redact], env }` (`proto/kiln/v1/runner.proto`, shaped like `PushGrant`). The runner maps it into `Options::step_secrets` (`crates/kiln/src/runner/job_process.rs`) and passes it to the job process in `JobStart`.
+- [ ] Protocol: `JobAssignment` field 19, `repeated StepSecret { step, name, value [debug_redact], env }` (`proto/kiln/runner/v1/runner.proto`, shaped like `PushGrant`). The runner maps it into `Options::step_secrets` (`crates/kiln/src/runner/job_process.rs`) and passes it to the job process in `JobStart`.
 - [ ] A reason code for secrets (`secret`: a failure, where a missing secret is `setup`'s error today), for a missing or denied secret; a migration adds it to the reason codes table.
 - [ ] `secret_releases` rows. `PR_SET_DUMPABLE` in the supervisor. Values in `SecretBox` on the runner.
 

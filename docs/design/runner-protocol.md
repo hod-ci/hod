@@ -1,6 +1,6 @@
 # Runner protocol
 
-How `kiln runner` and `kiln-server` talk: registration, getting work, leases, events and logs, cancellation, job files and the step cache. The messages are in [`proto/kiln/v1/runner.proto`](../../proto/kiln/v1/runner.proto). Background: [prior art](../research/prior-art.md) (Semaphore's sync endpoint, Woodpecker's `Extend`, Buildkite's chunked logs, GitLab's long polling, GitHub's job tokens and just-in-time runners).
+How `kiln runner` and `kiln-server` talk: registration, getting work, leases, events and logs, cancellation, job files and the step cache. The messages are in [`proto/kiln/runner/v1/runner.proto`](../../proto/kiln/v1/runner.proto). Background: [prior art](../research/prior-art.md) (Semaphore's sync endpoint, Woodpecker's `Extend`, Buildkite's chunked logs, GitLab's long polling, GitHub's job tokens and just-in-time runners).
 
 ## 1. Shape
 
@@ -194,7 +194,7 @@ Scopes live inside an org and project ([ADR-0011](../adr/0011-multi-org.md)). Re
 ## 10. The runner process
 
 - `kiln runner` is an async supervisor. It runs the `RegisterRunner`, `GetAccessToken` and `Sync` loop, makes every network call and holds the credentials: its key, its access token and its jobs' tokens.
-- Each job runs in a child process, `kiln runner job`, using the synchronous engine ([ADR-0010](../adr/0010-sync-engine-async-edges.md)). The child has no network access and no credentials. It talks to the supervisor over a pipe with length-prefixed protobuf (`proto/kiln/internal/v1/job_process.proto`): it sends events, and asks for job files and cache entries to be fetched or stored. Each request is answered `found` (a directory), `not_found`, `stored` or with an error, `unavailable` (the server or blob store was unreachable or busy) or `failed` (anything else). The supervisor retries what may pass, twice, after 1 s and 4 s (as GitHub's and Buildkite's artifact uploads do), so an `unavailable` answer is final; the job then ends with `storage`.
+- Each job runs in a child process, `kiln runner job`, using the synchronous engine ([ADR-0010](../adr/0010-sync-engine-async-edges.md)). The child has no network access and no credentials. It talks to the supervisor over a pipe with length-prefixed protobuf (`proto/kiln/runner/internal/v1/job_process.proto`): it sends events, and asks for job files and cache entries to be fetched or stored. Each request is answered `found` (a directory), `not_found`, `stored` or with an error, `unavailable` (the server or blob store was unreachable or busy) or `failed` (anything else). The supervisor retries what may pass, twice, after 1 s and 4 s (as GitHub's and Buildkite's artifact uploads do), so an `unavailable` answer is final; the job then ends with `storage`.
 - A job that crashes or hangs can't take down the loop that renews other jobs' leases.
 - Each job process runs in a process group of its own. The supervisor cancels a job by sending SIGTERM to the group, and SIGKILL after the grace period. When the job process exits, the supervisor kills whatever is left in the group, such as a server a step left in the background. A terminal's Ctrl-C reaches only the supervisor, which decides what happens to its jobs.
 - Apart from its identity, the runner keeps no state between jobs: workspaces are deleted when a job ends, and a killed runner's jobs come back through lease expiry.

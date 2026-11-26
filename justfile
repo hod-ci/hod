@@ -35,15 +35,17 @@ tools:
     cargo install --quiet --locked --root tools/rust --target-dir target/tools cargo-llvm-cov@{{llvm_cov_version}}
     rustup component add llvm-tools-preview
 
-# Generate Rust code and the descriptor image from proto/ into crates/kiln-proto
+# Generate Rust code from proto/: the IR and its descriptor image into
+# crates/kiln-proto, the runner protocol into crates/kiln-runner-proto
 gen: tools
-    rm -rf crates/kiln-proto/src/gen crates/kiln-proto/src/connect
+    rm -rf crates/kiln-proto/src/gen crates/kiln-runner-proto/src/gen crates/kiln-runner-proto/src/connect
     {{buf}} generate
-    {{buf}} build --exclude-source-info -o crates/kiln-proto/descriptors.binpb
+    {{buf}} generate --template buf.gen.runner.yaml
+    {{buf}} build --exclude-source-info --path proto/kiln/v1 -o crates/kiln-proto/descriptors.binpb
 
 # Fail if generated code is out of date with proto/
 gen-check: gen
-    git diff --exit-code --stat -- crates/kiln-proto/src/gen crates/kiln-proto/src/connect crates/kiln-proto/descriptors.binpb || { echo "generated code is out of date: run just gen"; exit 1; }
+    git diff --exit-code --stat -- crates/kiln-proto/src/gen crates/kiln-proto/descriptors.binpb crates/kiln-runner-proto/src/gen crates/kiln-runner-proto/src/connect || { echo "generated code is out of date: run just gen"; exit 1; }
 
 # Write the REST API's OpenAPI document (api/openapi.json) from the code
 openapi:

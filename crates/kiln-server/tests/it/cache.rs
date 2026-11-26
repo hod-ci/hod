@@ -10,6 +10,7 @@ use buffa::MessageField;
 use connectrpc::ErrorCode;
 use kiln_forge::DiffBase;
 use kiln_pipeline::ir;
+use kiln_runner_proto::kiln::runner::v1 as rp;
 use kiln_server::cache::CacheSettings;
 use kiln_server::testing::{GitRepo, TestOptions, TestServer};
 use kiln_server::trigger::{self, Source, Started};
@@ -82,12 +83,12 @@ impl Fixture {
     }
 
     /// Uploads `body` as a cache blob for `a`.
-    async fn upload(&self, r: &Runner, a: &ir::JobAssignment, body: &str) -> ir::Blob {
+    async fn upload(&self, r: &Runner, a: &rp::JobAssignment, body: &str) -> rp::Blob {
         let up = r
             .job(a)
-            .prepare_upload(ir::PrepareUploadRequest {
+            .prepare_upload(rp::PrepareUploadRequest {
                 job_id: a.job_id.clone(),
-                kind: ir::BlobKind::BLOB_KIND_CACHE.into(),
+                kind: rp::BlobKind::BLOB_KIND_CACHE.into(),
                 size: body.len() as i64,
                 ..Default::default()
             })
@@ -102,7 +103,7 @@ impl Fixture {
             .await
             .unwrap();
         assert_eq!(put.status(), 201);
-        ir::Blob {
+        rp::Blob {
             key: up.key,
             size: body.len() as i64,
             sha256: hex::encode(Sha256::digest(body)),
@@ -125,23 +126,23 @@ fn family(n: u8) -> String {
 
 async fn commit(
     r: &Runner,
-    a: &ir::JobAssignment,
+    a: &rp::JobAssignment,
     key: &str,
-    blob: &ir::Blob,
+    blob: &rp::Blob,
 ) -> Result<bool, connectrpc::ConnectError> {
-    commit_kind(r, a, key, blob, ir::CacheKind::CACHE_KIND_STEP, "").await
+    commit_kind(r, a, key, blob, rp::CacheKind::CACHE_KIND_STEP, "").await
 }
 
 async fn commit_kind(
     r: &Runner,
-    a: &ir::JobAssignment,
+    a: &rp::JobAssignment,
     key: &str,
-    blob: &ir::Blob,
-    kind: ir::CacheKind,
+    blob: &rp::Blob,
+    kind: rp::CacheKind,
     family: &str,
 ) -> Result<bool, connectrpc::ConnectError> {
     r.job(a)
-        .commit_cache(ir::CommitCacheRequest {
+        .commit_cache(rp::CommitCacheRequest {
             job_id: a.job_id.clone(),
             key: key.into(),
             blob: MessageField::some(blob.clone()),
@@ -155,21 +156,21 @@ async fn commit_kind(
 
 async fn lookup(
     r: &Runner,
-    a: &ir::JobAssignment,
+    a: &rp::JobAssignment,
     key: &str,
-) -> Result<Option<ir::CacheHit>, connectrpc::ConnectError> {
-    lookup_kind(r, a, key, ir::CacheKind::CACHE_KIND_STEP, "").await
+) -> Result<Option<rp::CacheHit>, connectrpc::ConnectError> {
+    lookup_kind(r, a, key, rp::CacheKind::CACHE_KIND_STEP, "").await
 }
 
 async fn lookup_kind(
     r: &Runner,
-    a: &ir::JobAssignment,
+    a: &rp::JobAssignment,
     key: &str,
-    kind: ir::CacheKind,
+    kind: rp::CacheKind,
     family: &str,
-) -> Result<Option<ir::CacheHit>, connectrpc::ConnectError> {
+) -> Result<Option<rp::CacheHit>, connectrpc::ConnectError> {
     r.job(a)
-        .lookup_cache(ir::LookupCacheRequest {
+        .lookup_cache(rp::LookupCacheRequest {
             job_id: a.job_id.clone(),
             key: key.into(),
             kind: kind.into(),
@@ -180,7 +181,7 @@ async fn lookup_kind(
         .map(|r| r.into_owned().hit.into_option())
 }
 
-fn scopes(a: &ir::JobAssignment) -> (String, Vec<String>) {
+fn scopes(a: &rp::JobAssignment) -> (String, Vec<String>) {
     let c = a.cache.as_option().expect("cache access");
     (c.write_scope.clone(), c.read_scopes.clone())
 }
@@ -214,7 +215,7 @@ async fn an_entry_a_run_stores_is_restored_by_the_next() {
 
     // A dependency cache falls back on its family; a step entry never does.
     let dep = f.upload(&r, &b, "deps").await;
-    let kind = ir::CacheKind::CACHE_KIND_DEPENDENCY;
+    let kind = rp::CacheKind::CACHE_KIND_DEPENDENCY;
     assert!(
         commit_kind(&r, &b, &key(2), &dep, kind, &family(1))
             .await
@@ -328,9 +329,9 @@ async fn tag_runs_get_no_cache() {
     assert_eq!(err.code, ErrorCode::FailedPrecondition);
     let err = r
         .job(&a)
-        .prepare_upload(ir::PrepareUploadRequest {
+        .prepare_upload(rp::PrepareUploadRequest {
             job_id: a.job_id.clone(),
-            kind: ir::BlobKind::BLOB_KIND_CACHE.into(),
+            kind: rp::BlobKind::BLOB_KIND_CACHE.into(),
             size: 1,
             ..Default::default()
         })
@@ -363,16 +364,16 @@ async fn commits_must_be_the_jobs_own_complete_uploads() {
     // A blob that was never uploaded.
     let up = r
         .job(&a)
-        .prepare_upload(ir::PrepareUploadRequest {
+        .prepare_upload(rp::PrepareUploadRequest {
             job_id: a.job_id.clone(),
-            kind: ir::BlobKind::BLOB_KIND_CACHE.into(),
+            kind: rp::BlobKind::BLOB_KIND_CACHE.into(),
             size: 3,
             ..Default::default()
         })
         .await
         .unwrap()
         .into_owned();
-    let missing = ir::Blob {
+    let missing = rp::Blob {
         key: up.key,
         size: 3,
         sha256: "0".repeat(64),
@@ -395,8 +396,8 @@ async fn commits_must_be_the_jobs_own_complete_uploads() {
         code(commit(&r, &a, "short", &mine).await.unwrap_err()),
         ErrorCode::InvalidArgument
     );
-    let step = ir::CacheKind::CACHE_KIND_STEP;
-    let dep = ir::CacheKind::CACHE_KIND_DEPENDENCY;
+    let step = rp::CacheKind::CACHE_KIND_STEP;
+    let dep = rp::CacheKind::CACHE_KIND_DEPENDENCY;
     assert_eq!(
         code(
             commit_kind(&r, &a, &key(1), &mine, step, &family(1))
@@ -414,7 +415,7 @@ async fn commits_must_be_the_jobs_own_complete_uploads() {
         ErrorCode::InvalidArgument
     );
     // Another job, with this job's token.
-    let theirs_job = ir::JobAssignment {
+    let theirs_job = rp::JobAssignment {
         job_id: b.job_id.clone(),
         ..a.clone()
     };

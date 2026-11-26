@@ -2252,6 +2252,7 @@ dependencies = [
  "kiln-executor",
  "kiln-pipeline",
  "kiln-proto",
+ "kiln-runner-proto",
  "kiln-server",
  "libc",
  "reqwest 0.12.28",
@@ -2367,11 +2368,20 @@ dependencies = [
 name = "kiln-proto"
 version = "0.0.0"
 dependencies = [
+ "buffa",
+ "serde",
+]
+
+[[package]]
+name = "kiln-runner-proto"
+version = "0.0.0"
+dependencies = [
  "base64 0.23.1",
  "buffa",
  "connectrpc",
  "ed25519-dalek",
  "getrandom 0.3.4",
+ "kiln-proto",
  "serde",
  "serde_json",
 ]
@@ -2400,6 +2410,7 @@ dependencies = [
  "kiln-forge",
  "kiln-pipeline",
  "kiln-proto",
+ "kiln-runner-proto",
  "kiln-server",
  "kiln-store",
  "libc",

@@ -167,7 +167,7 @@ jobs:
 
 ## Runner protocol
 
-Full design: [docs/design/runner-protocol.md](docs/design/runner-protocol.md); messages in `proto/kiln/v1/runner.proto`.
+Full design: [docs/design/runner-protocol.md](docs/design/runner-protocol.md); messages in `proto/kiln/runner/v1/runner.proto`.
 
 - ConnectRPC, initiated by the runner, unary calls only (they work through any proxy and are safe to retry).
 - `RegisterRunner` → a `Sync` loop: the runner reports its state and the server returns actions (run a job, cancel a job, stop). `Sync` long-polls for work and renews job leases. `PushJobEvents` sends step events and log chunks with sequence numbers, and its reply can cancel the job. `CompleteJob` ends it.
@@ -233,7 +233,8 @@ Cargo.toml             # workspace
 crates/
   kiln-server/         # binary
   kiln/                # CLI and runner binary (`kiln runner`)
-  kiln-proto/          # code generated from proto/ (buffa + connect-rust), committed
+  kiln-proto/          # the IR's code, generated from proto/kiln/v1 (buffa), committed
+  kiln-runner-proto/   # the runner protocol's code, from proto/kiln/runner (buffa + connect-rust), committed
   kiln-api/            # REST API types (serde, utoipa), shared by the server and CLI
   kiln-engine/         # runs pipelines: job DAG, workspaces, files, step cache, run events
   kiln-store/          # sqlx queries, migrations
@@ -242,7 +243,7 @@ crates/
   kiln-executor/       # where steps run: docker, host (k8s, microvm later)
   kiln-forge/          # forges: Forgejo, GitHub, GitLab (Bitbucket later)
 celcheck/              # Go: cel-go's checker, compiled to celcheck.wasm (ADR-0002)
-proto/                 # kiln/v1 IR, event and runner protocol (buf.yaml, buf.gen.yaml at repo root)
+proto/                 # kiln/v1 IR, event and step events; kiln/runner the runner protocol (buf.yaml, buf.gen*.yaml at repo root)
 api/openapi.json       # the REST API's contract, generated (`just openapi`)
 .sqlx/                 # sqlx's offline query cache, committed (`just sqlx-prepare`)
 .kiln/pipeline.yaml    # Kiln's own pipeline

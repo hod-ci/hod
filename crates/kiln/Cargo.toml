@@ -27,7 +27,8 @@ kiln-cel.workspace = true
 kiln-engine.workspace = true
 kiln-executor.workspace = true
 kiln-pipeline.workspace = true
-kiln-proto = { workspace = true, features = ["client", "identity"] }
+kiln-proto.workspace = true
+kiln-runner-proto = { workspace = true, features = ["client", "identity"] }
 libc.workspace = true
 reqwest = { workspace = true, features = ["blocking", "json"] }
 rustls.workspace = true

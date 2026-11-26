@@ -731,7 +731,7 @@ async fn push_grants_go_to_pushes_never_to_pull_requests() {
     // A push token is no job token.
     let as_job = crate::runners::client(&f.s, Some(&a.push_grants[0].token));
     let err = as_job
-        .push_job_events(kiln_pipeline::ir::PushJobEventsRequest {
+        .push_job_events(kiln_runner_proto::kiln::runner::v1::PushJobEventsRequest {
             job_id: a.job_id.clone(),
             ..Default::default()
         })

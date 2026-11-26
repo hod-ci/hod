@@ -1,5 +1,5 @@
 //! `RunnerService`, the server's side of the runner protocol
-//! (docs/design/runner-protocol.md, `proto/kiln/v1/runner.proto`): runners
+//! (docs/design/runner-protocol.md, `proto/kiln/runner/v1/runner.proto`): runners
 //! register, sync to renew leases and get jobs, report events and logs, and
 //! complete their jobs. The decisions are the scheduler's (advance.rs);
 //! this module checks credentials and leases and translates messages.
@@ -16,7 +16,8 @@ use buffa::{EnumValue, Message, MessageField};
 use connectrpc::{ConnectError, RequestContext, Response, ServiceRequest, ServiceResult};
 use kiln_api::{JobResult, JobStatus, ReasonCode};
 use kiln_pipeline::ir;
-use kiln_proto::connect::kiln::v1::RunnerService;
+use kiln_runner_proto::connect::kiln::runner::v1::RunnerService;
+use kiln_runner_proto::kiln::runner::v1 as rp;
 use kiln_store::logs::Event;
 use kiln_store::runners::{JobFile, Released};
 use kiln_store::{Ending, NewRunner, OrgId, Runner};
@@ -25,11 +26,11 @@ use uuid::Uuid;
 use crate::advance::{self, Completed, Dispatched};
 use crate::{App, blobs::Blobs, cache, logs};
 
-use ir::__buffa::oneof::{job_event, runner_action};
 use messages::{
     at_ms, checked_outputs, credential, log_service, parse_lease, parse_uuid, reported_ending,
     runner_info, step_names, step_outcome, stored_outputs, token_job,
 };
+use rp::__buffa::oneof::{job_event, runner_action};
 
 pub use lease_watcher::watch_leases;
 
@@ -229,7 +230,7 @@ impl Runners {
         org: OrgId,
         job: Uuid,
         lease: kiln_store::runners::Lease,
-    ) -> Result<ir::JobAssignment, crate::Error> {
+    ) -> Result<rp::JobAssignment, crate::Error> {
         let app = self.app();
         let data = app
             .store
@@ -284,7 +285,7 @@ impl Runners {
                     .url(Method::GET, &o.blob_key, BLOB_URL_TTL)
                     .await
                     .map_err(|e| format!("the files of {}: {e}", n.name))?;
-                archives.push(ir::Blob {
+                archives.push(rp::Blob {
                     key: o.blob_key,
                     size: o.size,
                     sha256: o.sha256,
@@ -297,8 +298,8 @@ impl Runners {
         let needs = pipeline
             .concrete_needs(def)
             .into_iter()
-            .map(|name| ir::NeededJob {
-                files: MessageField::some(ir::JobFiles {
+            .map(|name| rp::NeededJob {
+                files: MessageField::some(rp::JobFiles {
                     archives: files.remove(&name).unwrap_or_default(),
                     ..Default::default()
                 }),
@@ -326,14 +327,14 @@ impl Runners {
                 app.store
                     .put_job_token(org, job, lease.seq, &hash(&token), Some((idx, &step.push)))
                     .await?;
-                push_grants.push(ir::PushGrant {
+                push_grants.push(rp::PushGrant {
                     step: u32::try_from(i).unwrap_or_default(),
                     token,
                     ..Default::default()
                 });
             }
         }
-        Ok(ir::JobAssignment {
+        Ok(rp::JobAssignment {
             job_token,
             push_grants,
             job_id: job.to_string(),
@@ -344,7 +345,7 @@ impl Runners {
             vars: pipeline.ir.vars.clone(),
             job_results: pipeline.aggregate(&results).into_iter().collect(),
             needs,
-            source: MessageField::some(ir::SourceRef {
+            source: MessageField::some(rp::SourceRef {
                 proxy_url: proxy,
                 clone_url: data.repo_url,
                 sha: data.sha,
@@ -368,7 +369,7 @@ impl Runners {
         org: OrgId,
         runner: &Runner,
         slots: u32,
-    ) -> Result<Vec<ir::RunnerAction>, ConnectError> {
+    ) -> Result<Vec<rp::RunnerAction>, ConnectError> {
         let app = self.app();
         let mut actions = Vec::new();
         let mut n = 0;
@@ -425,15 +426,15 @@ impl Runners {
     }
 }
 
-fn action(a: runner_action::Action) -> ir::RunnerAction {
-    ir::RunnerAction {
+fn action(a: runner_action::Action) -> rp::RunnerAction {
+    rp::RunnerAction {
         action: Some(a),
         ..Default::default()
     }
 }
 
-fn cancel(job: Uuid, reason: &str) -> ir::RunnerAction {
-    action(runner_action::Action::CancelJob(Box::new(ir::CancelJob {
+fn cancel(job: Uuid, reason: &str) -> rp::RunnerAction {
+    action(runner_action::Action::CancelJob(Box::new(rp::CancelJob {
         job_id: job.to_string(),
         reason: reason.into(),
         ..Default::default()
@@ -451,8 +452,8 @@ impl RunnerService for Runners {
     async fn register_runner(
         &self,
         _ctx: RequestContext,
-        request: ServiceRequest<'_, ir::RegisterRunnerRequest>,
-    ) -> ServiceResult<ir::RegisterRunnerResponse> {
+        request: ServiceRequest<'_, rp::RegisterRunnerRequest>,
+    ) -> ServiceResult<rp::RegisterRunnerResponse> {
         let req = request.to_owned_message();
         if req.registration_token.is_empty() {
             return Err(ConnectError::unauthenticated("no registration token"));
@@ -462,7 +463,7 @@ impl RunnerService for Runners {
                 "public_key must be an Ed25519 public key (32 bytes); upgrade the runner",
             )
         })?;
-        kiln_proto::identity::VerifyingKey::from_bytes(&key)
+        kiln_runner_proto::identity::VerifyingKey::from_bytes(&key)
             .map_err(|_| ConnectError::invalid_argument("public_key isn't a valid Ed25519 key"))?;
         let info = runner_info(req.info.as_option())?;
         let token = new_token(crate::tokens::Kind::Access)?;
@@ -489,7 +490,7 @@ impl RunnerService for Runners {
             ));
         };
         tracing::info!(%org, runner = %id, %name, ephemeral = req.ephemeral, "runner registered");
-        Response::ok(ir::RegisterRunnerResponse {
+        Response::ok(rp::RegisterRunnerResponse {
             runner_id: id.to_string(),
             credential: MessageField::some(credential(token, ttl)),
             audience: self.app().public_url.clone(),
@@ -500,9 +501,9 @@ impl RunnerService for Runners {
     async fn get_access_token(
         &self,
         _ctx: RequestContext,
-        request: ServiceRequest<'_, ir::GetAccessTokenRequest>,
-    ) -> ServiceResult<ir::GetAccessTokenResponse> {
-        use kiln_proto::identity;
+        request: ServiceRequest<'_, rp::GetAccessTokenRequest>,
+    ) -> ServiceResult<rp::GetAccessTokenResponse> {
+        use kiln_runner_proto::identity;
         let req = request.to_owned_message();
         // The same answer for every refusal, so a caller learns nothing
         // about which runners exist; the server log says why.
@@ -565,7 +566,7 @@ impl RunnerService for Runners {
                 claims.id
             )));
         }
-        Response::ok(ir::GetAccessTokenResponse {
+        Response::ok(rp::GetAccessTokenResponse {
             credential: MessageField::some(credential(token, ttl)),
             ..Default::default()
         })
@@ -574,8 +575,8 @@ impl RunnerService for Runners {
     async fn sync(
         &self,
         ctx: RequestContext,
-        request: ServiceRequest<'_, ir::SyncRequest>,
-    ) -> ServiceResult<ir::SyncResponse> {
+        request: ServiceRequest<'_, rp::SyncRequest>,
+    ) -> ServiceResult<rp::SyncResponse> {
         let (org, runner) = self.runner(&ctx).await?;
         let req = request.to_owned_message();
         if req.runner_id != runner.id.to_string() {
@@ -673,7 +674,7 @@ impl RunnerService for Runners {
             }
         }
 
-        Response::ok(ir::SyncResponse {
+        Response::ok(rp::SyncResponse {
             actions,
             next_sync_ms: millis(settings.heartbeat),
             lease_ttl_ms: millis(settings.lease_ttl),
@@ -684,8 +685,8 @@ impl RunnerService for Runners {
     async fn push_job_events(
         &self,
         ctx: RequestContext,
-        request: ServiceRequest<'_, ir::PushJobEventsRequest>,
-    ) -> ServiceResult<ir::PushJobEventsResponse> {
+        request: ServiceRequest<'_, rp::PushJobEventsRequest>,
+    ) -> ServiceResult<rp::PushJobEventsResponse> {
         let token = self.job_token(&ctx, false).await?;
         let req = request.to_owned_message();
         let (org, lease) = (token.org, token.lease_seq);
@@ -791,7 +792,7 @@ impl RunnerService for Runners {
         for (service, chunk) in stored.services_appended {
             app.logs.publish(job, attempt, Some(&service), chunk);
         }
-        Response::ok(ir::PushJobEventsResponse {
+        Response::ok(rp::PushJobEventsResponse {
             stored_seq: stored.events_seq,
             cancel: renewed.cancelled,
             ..Default::default()
@@ -801,8 +802,8 @@ impl RunnerService for Runners {
     async fn complete_job(
         &self,
         ctx: RequestContext,
-        request: ServiceRequest<'_, ir::CompleteJobRequest>,
-    ) -> ServiceResult<ir::CompleteJobResponse> {
+        request: ServiceRequest<'_, rp::CompleteJobRequest>,
+    ) -> ServiceResult<rp::CompleteJobResponse> {
         let token = self.job_token(&ctx, true).await?;
         let req = request.to_owned_message();
         let mut end = reported_ending(req.outcome, &req.reason)?;
@@ -904,9 +905,9 @@ impl RunnerService for Runners {
                 if let Err(e) = app.store.retire_ephemeral_runners().await {
                     tracing::warn!(error = %e, "retiring ephemeral runners");
                 }
-                Response::ok(ir::CompleteJobResponse::default())
+                Response::ok(rp::CompleteJobResponse::default())
             }
-            Completed::Again => Response::ok(ir::CompleteJobResponse::default()),
+            Completed::Again => Response::ok(rp::CompleteJobResponse::default()),
             Completed::Stale => Err(ConnectError::failed_precondition(
                 "the job's lease is gone, or it already ended differently",
             )),
@@ -916,8 +917,8 @@ impl RunnerService for Runners {
     async fn lookup_cache(
         &self,
         ctx: RequestContext,
-        request: ServiceRequest<'_, ir::LookupCacheRequest>,
-    ) -> ServiceResult<ir::LookupCacheResponse> {
+        request: ServiceRequest<'_, rp::LookupCacheRequest>,
+    ) -> ServiceResult<rp::LookupCacheResponse> {
         let token = self.job_token(&ctx, false).await?;
         let req = request.to_owned_message();
         let (job, _) = self.leased(&token, &req.job_id).await?;
@@ -927,8 +928,8 @@ impl RunnerService for Runners {
     async fn commit_cache(
         &self,
         ctx: RequestContext,
-        request: ServiceRequest<'_, ir::CommitCacheRequest>,
-    ) -> ServiceResult<ir::CommitCacheResponse> {
+        request: ServiceRequest<'_, rp::CommitCacheRequest>,
+    ) -> ServiceResult<rp::CommitCacheResponse> {
         let token = self.job_token(&ctx, false).await?;
         let req = request.to_owned_message();
         let (job, _) = self.leased(&token, &req.job_id).await?;
@@ -938,13 +939,13 @@ impl RunnerService for Runners {
     async fn prepare_upload(
         &self,
         ctx: RequestContext,
-        request: ServiceRequest<'_, ir::PrepareUploadRequest>,
-    ) -> ServiceResult<ir::PrepareUploadResponse> {
+        request: ServiceRequest<'_, rp::PrepareUploadRequest>,
+    ) -> ServiceResult<rp::PrepareUploadResponse> {
         let token = self.job_token(&ctx, false).await?;
         let req = request.to_owned_message();
         let dir = match req.kind {
-            EnumValue::Known(ir::BlobKind::BLOB_KIND_FILES) => "files",
-            EnumValue::Known(ir::BlobKind::BLOB_KIND_CACHE) => "cache",
+            EnumValue::Known(rp::BlobKind::BLOB_KIND_FILES) => "files",
+            EnumValue::Known(rp::BlobKind::BLOB_KIND_CACHE) => "cache",
             _ => return Err(ConnectError::invalid_argument("unknown blob kind")),
         };
         let org = token.org;
@@ -976,7 +977,7 @@ impl RunnerService for Runners {
             .url(Method::PUT, &key, BLOB_URL_TTL)
             .await
             .map_err(internal)?;
-        Response::ok(ir::PrepareUploadResponse {
+        Response::ok(rp::PrepareUploadResponse {
             key,
             url,
             ..Default::default()

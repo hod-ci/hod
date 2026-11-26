@@ -1,0 +1,64 @@
+syntax = "proto3";
+
+package kiln.v1;
+
+// What happens to a job's steps and services, as the engine reports it:
+// shared by `kiln run`, the runner protocol (`kiln.runner.v1.JobEvent`) and
+// the REST API's step outcomes.
+
+// ServiceReady says a job's service started and is ready; the steps run
+// next.
+message ServiceReady {
+  // The service's name.
+  string service = 1;
+  // Its image.
+  string image = 2;
+}
+
+// ServiceExited says a job's service stopped while the job ran.
+message ServiceExited {
+  // The service's name.
+  string service = 1;
+  // Its exit code.
+  int32 exit_code = 2;
+}
+
+// StepStarted marks the start of a step.
+message StepStarted {
+  // Step index in the job.
+  uint32 step = 1;
+}
+
+// StepFinished reports how a step ended.
+message StepFinished {
+  // Step index in the job.
+  uint32 step = 1;
+  // How it ended.
+  StepOutcome outcome = 2;
+  // Exit code; unset when the step didn't run.
+  optional int32 exit_code = 3;
+  // How long it took, in milliseconds.
+  uint64 duration_ms = 4;
+  // Why it was skipped or couldn't run. Empty otherwise.
+  string reason = 5;
+  // Its failure is allowed (`allow_failure:`): the job went on.
+  bool allowed = 6;
+}
+
+// StepOutcome is how a step ended.
+enum StepOutcome {
+  // Unknown.
+  STEP_OUTCOME_UNSPECIFIED = 0;
+  // Exited with 0.
+  STEP_OUTCOME_SUCCESS = 1;
+  // Exited non-zero or couldn't start.
+  STEP_OUTCOME_FAILURE = 2;
+  // Skipped by its `if:` or an earlier failure.
+  STEP_OUTCOME_SKIPPED = 3;
+  // Skipped because the step cache had its key.
+  STEP_OUTCOME_CACHED = 4;
+  // Stopped by cancellation.
+  STEP_OUTCOME_CANCELLED = 5;
+  // Ran out of time (its `timeout:`) and was stopped.
+  STEP_OUTCOME_TIMED_OUT = 6;
+}

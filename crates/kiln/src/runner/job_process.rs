@@ -4,6 +4,7 @@
 //! come back on stdin. The process holds no credentials and makes no network
 //! calls: the supervisor checks out the source and moves blobs.
 
+use kiln_runner_proto::kiln::runner::v1 as rp;
 use std::collections::HashMap;
 use std::io::{self, Stdout};
 use std::path::{Path, PathBuf};
@@ -12,14 +13,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use ir::__buffa::oneof::log_chunk;
 use kiln_engine::{
     JobRequest, Options, ReasonCode, Reporter, RunEvent, Source, StepOutcome, Storage, StorageError,
 };
 use kiln_executor::Docker;
 use kiln_pipeline::{Pipeline, ir};
-use kiln_proto::kiln::internal::v1 as pipe;
+use kiln_runner_proto::kiln::runner::internal::v1 as pipe;
 use pipe::__buffa::oneof::{storage_request, supervisor_message};
+use rp::__buffa::oneof::log_chunk;
 
 use super::pipe::{Pipe, Reply, read_frame};
 use crate::Result;
@@ -29,8 +30,8 @@ type Out = Pipe<Stdout>;
 /// The outcome a runner reports for a job that ended with `code`: `None`
 /// is a success. Codes only the server decides (a skip, a lost runner)
 /// never come from a job, and count as the runner's error if they did.
-pub(crate) fn outcome(code: Option<ReasonCode>) -> ir::JobOutcome {
-    use ir::JobOutcome as O;
+pub(crate) fn outcome(code: Option<ReasonCode>) -> rp::JobOutcome {
+    use rp::JobOutcome as O;
     match code {
         None => O::JOB_OUTCOME_SUCCESS,
         Some(ReasonCode::Script) => O::JOB_OUTCOME_SCRIPT,
@@ -303,7 +304,7 @@ impl Storage for PipeStorage {
     }
 }
 
-/// Turns engine events into `kiln.v1.JobEvent`s with sequence numbers, and
+/// Turns engine events into `kiln.runner.v1.JobEvent`s with sequence numbers, and
 /// log lines into chunks with their byte offsets in the job's log.
 struct Events {
     out: Arc<Out>,
@@ -335,7 +336,7 @@ impl Events {
         let step = step.map(step_index);
         let data = format!("{line}\n").into_bytes();
         self.emit(|state| {
-            let chunk = ir::LogChunk {
+            let chunk = rp::LogChunk {
                 stream: Some(match step {
                     Some(step) => log_chunk::Stream::Step(step),
                     None => log_chunk::Stream::Setup(true),
@@ -356,7 +357,7 @@ impl Events {
                 .service_offsets
                 .entry(service.to_string())
                 .or_default();
-            let chunk = ir::LogChunk {
+            let chunk = rp::LogChunk {
                 stream: Some(log_chunk::Stream::Service(service.to_string())),
                 offset: *offset,
                 data: data.clone(),
@@ -369,10 +370,10 @@ impl Events {
 
     /// Sends one event; `make` builds it under the lock, so sequence numbers
     /// and offsets go out in order.
-    fn emit(&self, make: impl FnOnce(&mut EventState) -> ir::__buffa::oneof::job_event::Event) {
+    fn emit(&self, make: impl FnOnce(&mut EventState) -> rp::__buffa::oneof::job_event::Event) {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         state.seq += 1;
-        let event = ir::JobEvent {
+        let event = rp::JobEvent {
             seq: state.seq,
             time_ms: now_ms(),
             event: Some(make(&mut state)),

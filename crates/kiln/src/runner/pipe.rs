@@ -1,5 +1,5 @@
 //! The pipe between the runner supervisor and a job's process
-//! (`kiln.internal.v1`, ADR-0010): each message is a 4-byte big-endian length
+//! (`kiln.runner.internal.v1`, ADR-0010): each message is a 4-byte big-endian length
 //! followed by the encoded protobuf message.
 
 use std::collections::HashMap;
@@ -10,7 +10,7 @@ use std::sync::{Mutex, mpsc};
 
 use buffa::Message;
 use kiln_engine::{StorageError, StorageErrorKind};
-use kiln_proto::kiln::internal::v1 as pipe;
+use kiln_runner_proto::kiln::runner::internal::v1 as pipe;
 use pipe::__buffa::oneof::{job_message, storage_reply, supervisor_message};
 
 /// Messages larger than this are refused, so a corrupt length can't make us
@@ -218,7 +218,7 @@ mod tests {
     #[test]
     fn frames_round_trip_and_end_cleanly() {
         let msg = pipe::JobDone {
-            outcome: kiln_pipeline::ir::JobOutcome::JOB_OUTCOME_SUCCESS.into(),
+            outcome: kiln_runner_proto::kiln::runner::v1::JobOutcome::JOB_OUTCOME_SUCCESS.into(),
             last_seq: 7,
             ..Default::default()
         };

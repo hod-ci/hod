@@ -29,8 +29,8 @@ use clap::Args;
 use connectrpc::ErrorCode;
 use connectrpc::client::{CallOptions, ClientConfig, HttpClient};
 use kiln_executor::Host;
-use kiln_pipeline::ir;
-use kiln_proto::connect::kiln::v1::RunnerServiceClient;
+use kiln_runner_proto::connect::kiln::runner::v1::RunnerServiceClient;
+use kiln_runner_proto::kiln::runner::v1 as rp;
 use tokio::signal::unix::{Signal, SignalKind, signal};
 use tokio::sync::{mpsc, watch};
 use tokio::time::Instant;
@@ -39,7 +39,7 @@ use super::assignment::{self, Control};
 use super::identity::{self, Identity};
 use crate::Result;
 
-use ir::__buffa::oneof::runner_action;
+use rp::__buffa::oneof::runner_action;
 
 pub(crate) type Client = RunnerServiceClient<HttpClient>;
 
@@ -223,8 +223,8 @@ fn host_name() -> String {
 }
 
 /// What this runner is, for the server.
-fn runner_info(args: &RunnerArgs, labels: &[String]) -> ir::RunnerInfo {
-    ir::RunnerInfo {
+fn runner_info(args: &RunnerArgs, labels: &[String]) -> rp::RunnerInfo {
+    rp::RunnerInfo {
         name: args.name.clone().unwrap_or_else(host_name),
         labels: labels.to_vec(),
         os: std::env::consts::OS.into(),
@@ -237,7 +237,7 @@ fn runner_info(args: &RunnerArgs, labels: &[String]) -> ir::RunnerInfo {
 }
 
 /// How long until `c` expires.
-fn lifetime(c: Option<&ir::Credential>) -> Duration {
+fn lifetime(c: Option<&rp::Credential>) -> Duration {
     let now_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis());
@@ -254,7 +254,7 @@ struct Session {
 }
 
 impl Session {
-    fn new(identity: Identity, server: &str, c: Option<&ir::Credential>) -> Result<Session> {
+    fn new(identity: Identity, server: &str, c: Option<&rp::Credential>) -> Result<Session> {
         let token = c.map(|c| c.token.as_str()).unwrap_or_default();
         Ok(Session {
             identity,
@@ -274,8 +274,8 @@ enum Refreshed {
 }
 
 /// Gets an access token for `identity`.
-async fn refresh(server: &str, identity: Identity, info: &ir::RunnerInfo) -> Result<Refreshed> {
-    let req = ir::GetAccessTokenRequest {
+async fn refresh(server: &str, identity: Identity, info: &rp::RunnerInfo) -> Result<Refreshed> {
+    let req = rp::GetAccessTokenRequest {
         assertion: identity.assertion()?,
         info: buffa::MessageField::some(info.clone()),
         ..Default::default()
@@ -301,7 +301,7 @@ async fn register(
     server: &str,
     token: Option<&str>,
     state_dir: Option<&std::path::Path>,
-    info: &ir::RunnerInfo,
+    info: &rp::RunnerInfo,
 ) -> Result<Session> {
     let token = token.ok_or_else(|| match state_dir {
         Some(dir) => format!(
@@ -311,7 +311,7 @@ async fn register(
         None => "an ephemeral runner registers every time: set KILN_RUNNER_TOKEN".to_string(),
     })?;
     let key = Identity::new_key()?;
-    let req = ir::RegisterRunnerRequest {
+    let req = rp::RegisterRunnerRequest {
         registration_token: token.into(),
         public_key: key.verifying_key().to_bytes().to_vec(),
         info: buffa::MessageField::some(info.clone()),
@@ -348,7 +348,7 @@ async fn connect(
     server: &str,
     token: Option<&str>,
     state_dir: Option<&std::path::Path>,
-    info: &ir::RunnerInfo,
+    info: &rp::RunnerInfo,
 ) -> Result<Session> {
     let Some(dir) = state_dir else {
         return register(server, token, None, info).await;
@@ -409,7 +409,7 @@ struct Supervisor {
     token: Option<String>,
     /// Where the identity is kept; `None` for an ephemeral runner.
     state_dir: Option<PathBuf>,
-    info: ir::RunnerInfo,
+    info: rp::RunnerInfo,
     slots: u32,
     ephemeral: bool,
     shared: Arc<Shared>,
@@ -535,13 +535,13 @@ impl Supervisor {
             self.slots
                 .saturating_sub(u32::try_from(self.jobs.len()).unwrap_or(u32::MAX))
         };
-        let req = ir::SyncRequest {
+        let req = rp::SyncRequest {
             runner_id: self.runner_id.clone(),
             free_slots: free,
             running: self
                 .jobs
                 .iter()
-                .map(|(id, r)| ir::RunningJob {
+                .map(|(id, r)| rp::RunningJob {
                     job_id: id.clone(),
                     lease: r.lease,
                     ..Default::default()
@@ -631,8 +631,8 @@ impl Supervisor {
     /// watching leases and signals. `None` if stopped twice meanwhile.
     async fn call(
         &mut self,
-        req: ir::SyncRequest,
-    ) -> Option<std::result::Result<ir::SyncResponse, connectrpc::ConnectError>> {
+        req: rp::SyncRequest,
+    ) -> Option<std::result::Result<rp::SyncResponse, connectrpc::ConnectError>> {
         let client = self.shared.client();
         let call = client.sync_with_options(
             req,
@@ -657,7 +657,7 @@ impl Supervisor {
     /// next Sync, if at all.
     fn apply(
         &mut self,
-        r: ir::SyncResponse,
+        r: rp::SyncResponse,
         sent: Instant,
         listed: &[String],
         free: u32,
@@ -702,7 +702,7 @@ impl Supervisor {
 
     /// Starts the job `a` on a task of its own, under a lease the server
     /// granted for `ttl` from `sent`.
-    fn start_job(&mut self, a: ir::JobAssignment, sent: Instant, ttl: Duration) {
+    fn start_job(&mut self, a: rp::JobAssignment, sent: Instant, ttl: Duration) {
         self.took_one = self.ephemeral;
         let (control, rx) = watch::channel(Control::Run);
         let grace = assignment::grace(&a);
@@ -778,7 +778,7 @@ enum Renewed {
 async fn renew(
     server: &str,
     identity: Identity,
-    info: &ir::RunnerInfo,
+    info: &rp::RunnerInfo,
     shared: &Shared,
     token: Option<&str>,
     state_dir: Option<&std::path::Path>,

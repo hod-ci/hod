@@ -188,7 +188,7 @@ pub type Error = Box<dyn std::error::Error + Send + Sync>;
 /// (api.rs), then Connect services (the runner protocol, runners.rs) for
 /// everything else.
 pub fn router(app: Arc<App>) -> Router {
-    use kiln_proto::connect::kiln::v1::RunnerServiceExt;
+    use kiln_runner_proto::connect::kiln::runner::v1::RunnerServiceExt;
     let connect = Arc::new(runners::Runners(app.clone())).register(connectrpc::Router::new());
     Router::new()
         .route("/healthz", get(|| async { "ok" }))

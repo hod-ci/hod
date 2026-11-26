@@ -2,7 +2,7 @@
 
 include!("kiln.v1.event.rs");
 include!("kiln.v1.pipeline.rs");
-include!("kiln.v1.runner.rs");
+include!("kiln.v1.step.rs");
 #[allow(
     non_camel_case_types,
     dead_code,
@@ -22,19 +22,17 @@ pub mod __buffa {
         use super::*;
         include!("kiln.v1.event.__view.rs");
         include!("kiln.v1.pipeline.__view.rs");
-        include!("kiln.v1.runner.__view.rs");
+        include!("kiln.v1.step.__view.rs");
         pub mod oneof {
             #[allow(unused_imports)]
             use super::*;
             include!("kiln.v1.pipeline.__view_oneof.rs");
-            include!("kiln.v1.runner.__view_oneof.rs");
         }
     }
     pub mod oneof {
         #[allow(unused_imports)]
         use super::*;
         include!("kiln.v1.pipeline.__oneof.rs");
-        include!("kiln.v1.runner.__oneof.rs");
     }
     /// Register this package's `Any` type entries and extension entries.
     pub fn register_types(reg: &mut ::buffa::type_registry::TypeRegistry) {
@@ -68,42 +66,10 @@ pub mod __buffa {
         reg.register_json_any(super::__OUTPUT_VALUE_JSON_ANY);
         reg.register_json_any(super::__STRING_LIST_JSON_ANY);
         reg.register_json_any(super::__LOCATION_JSON_ANY);
-        reg.register_json_any(super::__REGISTER_RUNNER_REQUEST_JSON_ANY);
-        reg.register_json_any(super::__RUNNER_INFO_JSON_ANY);
-        reg.register_json_any(super::__REGISTER_RUNNER_RESPONSE_JSON_ANY);
-        reg.register_json_any(super::__GET_ACCESS_TOKEN_REQUEST_JSON_ANY);
-        reg.register_json_any(super::__GET_ACCESS_TOKEN_RESPONSE_JSON_ANY);
-        reg.register_json_any(super::__CREDENTIAL_JSON_ANY);
-        reg.register_json_any(super::__SYNC_REQUEST_JSON_ANY);
-        reg.register_json_any(super::__RUNNING_JOB_JSON_ANY);
-        reg.register_json_any(super::__SYNC_RESPONSE_JSON_ANY);
-        reg.register_json_any(super::__RUNNER_ACTION_JSON_ANY);
-        reg.register_json_any(super::__CANCEL_JOB_JSON_ANY);
-        reg.register_json_any(super::__STOP_RUNNER_JSON_ANY);
-        reg.register_json_any(super::__JOB_ASSIGNMENT_JSON_ANY);
-        reg.register_json_any(super::__NEEDED_JOB_JSON_ANY);
-        reg.register_json_any(super::__PUSH_GRANT_JSON_ANY);
-        reg.register_json_any(super::__CACHE_ACCESS_JSON_ANY);
-        reg.register_json_any(super::__SOURCE_REF_JSON_ANY);
-        reg.register_json_any(super::__JOB_FILES_JSON_ANY);
-        reg.register_json_any(super::__BLOB_JSON_ANY);
-        reg.register_json_any(super::__PUSH_JOB_EVENTS_REQUEST_JSON_ANY);
-        reg.register_json_any(super::__JOB_EVENT_JSON_ANY);
         reg.register_json_any(super::__SERVICE_READY_JSON_ANY);
         reg.register_json_any(super::__SERVICE_EXITED_JSON_ANY);
         reg.register_json_any(super::__STEP_STARTED_JSON_ANY);
         reg.register_json_any(super::__STEP_FINISHED_JSON_ANY);
-        reg.register_json_any(super::__LOG_CHUNK_JSON_ANY);
-        reg.register_json_any(super::__PUSH_JOB_EVENTS_RESPONSE_JSON_ANY);
-        reg.register_json_any(super::__COMPLETE_JOB_REQUEST_JSON_ANY);
-        reg.register_json_any(super::__COMPLETE_JOB_RESPONSE_JSON_ANY);
-        reg.register_json_any(super::__LOOKUP_CACHE_REQUEST_JSON_ANY);
-        reg.register_json_any(super::__LOOKUP_CACHE_RESPONSE_JSON_ANY);
-        reg.register_json_any(super::__CACHE_HIT_JSON_ANY);
-        reg.register_json_any(super::__COMMIT_CACHE_REQUEST_JSON_ANY);
-        reg.register_json_any(super::__COMMIT_CACHE_RESPONSE_JSON_ANY);
-        reg.register_json_any(super::__PREPARE_UPLOAD_REQUEST_JSON_ANY);
-        reg.register_json_any(super::__PREPARE_UPLOAD_RESPONSE_JSON_ANY);
     }
 }
 #[doc(inline)]
@@ -227,90 +193,6 @@ pub use self::__buffa::view::LocationView;
 #[doc(inline)]
 pub use self::__buffa::view::LocationOwnedView;
 #[doc(inline)]
-pub use self::__buffa::view::RegisterRunnerRequestView;
-#[doc(inline)]
-pub use self::__buffa::view::RegisterRunnerRequestOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::RunnerInfoView;
-#[doc(inline)]
-pub use self::__buffa::view::RunnerInfoOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::RegisterRunnerResponseView;
-#[doc(inline)]
-pub use self::__buffa::view::RegisterRunnerResponseOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::GetAccessTokenRequestView;
-#[doc(inline)]
-pub use self::__buffa::view::GetAccessTokenRequestOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::GetAccessTokenResponseView;
-#[doc(inline)]
-pub use self::__buffa::view::GetAccessTokenResponseOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CredentialView;
-#[doc(inline)]
-pub use self::__buffa::view::CredentialOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::SyncRequestView;
-#[doc(inline)]
-pub use self::__buffa::view::SyncRequestOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::RunningJobView;
-#[doc(inline)]
-pub use self::__buffa::view::RunningJobOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::SyncResponseView;
-#[doc(inline)]
-pub use self::__buffa::view::SyncResponseOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::RunnerActionView;
-#[doc(inline)]
-pub use self::__buffa::view::RunnerActionOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CancelJobView;
-#[doc(inline)]
-pub use self::__buffa::view::CancelJobOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::StopRunnerView;
-#[doc(inline)]
-pub use self::__buffa::view::StopRunnerOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::JobAssignmentView;
-#[doc(inline)]
-pub use self::__buffa::view::JobAssignmentOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::NeededJobView;
-#[doc(inline)]
-pub use self::__buffa::view::NeededJobOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::PushGrantView;
-#[doc(inline)]
-pub use self::__buffa::view::PushGrantOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CacheAccessView;
-#[doc(inline)]
-pub use self::__buffa::view::CacheAccessOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::SourceRefView;
-#[doc(inline)]
-pub use self::__buffa::view::SourceRefOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::JobFilesView;
-#[doc(inline)]
-pub use self::__buffa::view::JobFilesOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::BlobView;
-#[doc(inline)]
-pub use self::__buffa::view::BlobOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::PushJobEventsRequestView;
-#[doc(inline)]
-pub use self::__buffa::view::PushJobEventsRequestOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::JobEventView;
-#[doc(inline)]
-pub use self::__buffa::view::JobEventOwnedView;
-#[doc(inline)]
 pub use self::__buffa::view::ServiceReadyView;
 #[doc(inline)]
 pub use self::__buffa::view::ServiceReadyOwnedView;
@@ -326,49 +208,5 @@ pub use self::__buffa::view::StepStartedOwnedView;
 pub use self::__buffa::view::StepFinishedView;
 #[doc(inline)]
 pub use self::__buffa::view::StepFinishedOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::LogChunkView;
-#[doc(inline)]
-pub use self::__buffa::view::LogChunkOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::PushJobEventsResponseView;
-#[doc(inline)]
-pub use self::__buffa::view::PushJobEventsResponseOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CompleteJobRequestView;
-#[doc(inline)]
-pub use self::__buffa::view::CompleteJobRequestOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CompleteJobResponseView;
-#[doc(inline)]
-pub use self::__buffa::view::CompleteJobResponseOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::LookupCacheRequestView;
-#[doc(inline)]
-pub use self::__buffa::view::LookupCacheRequestOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::LookupCacheResponseView;
-#[doc(inline)]
-pub use self::__buffa::view::LookupCacheResponseOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CacheHitView;
-#[doc(inline)]
-pub use self::__buffa::view::CacheHitOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CommitCacheRequestView;
-#[doc(inline)]
-pub use self::__buffa::view::CommitCacheRequestOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::CommitCacheResponseView;
-#[doc(inline)]
-pub use self::__buffa::view::CommitCacheResponseOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::PrepareUploadRequestView;
-#[doc(inline)]
-pub use self::__buffa::view::PrepareUploadRequestOwnedView;
-#[doc(inline)]
-pub use self::__buffa::view::PrepareUploadResponseView;
-#[doc(inline)]
-pub use self::__buffa::view::PrepareUploadResponseOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

@@ -1,69 +1,73 @@
 ///Shorthand for `OwnedView<RegisterRunnerRequestView<'static>>`.
 pub type OwnedRegisterRunnerRequestView = ::buffa::view::OwnedView<
-    crate::generated::kiln::v1::__buffa::view::RegisterRunnerRequestView<'static>,
+    crate::generated::kiln::runner::v1::__buffa::view::RegisterRunnerRequestView<'static>,
 >;
 ///Shorthand for `OwnedView<RegisterRunnerResponseView<'static>>`.
 pub type OwnedRegisterRunnerResponseView = ::buffa::view::OwnedView<
-    crate::generated::kiln::v1::__buffa::view::RegisterRunnerResponseView<'static>,
+    crate::generated::kiln::runner::v1::__buffa::view::RegisterRunnerResponseView<
+        'static,
+    >,
 >;
 ///Shorthand for `OwnedView<GetAccessTokenRequestView<'static>>`.
 pub type OwnedGetAccessTokenRequestView = ::buffa::view::OwnedView<
-    crate::generated::kiln::v1::__buffa::view::GetAccessTokenRequestView<'static>,
+    crate::generated::kiln::runner::v1::__buffa::view::GetAccessTokenRequestView<'static>,
 >;
 ///Shorthand for `OwnedView<GetAccessTokenResponseView<'static>>`.
 pub type OwnedGetAccessTokenResponseView = ::buffa::view::OwnedView<
-    crate::generated::kiln::v1::__buffa::view::GetAccessTokenResponseView<'static>,
+    crate::generated::kiln::runner::v1::__buffa::view::GetAccessTokenResponseView<
+        'static,
+    >,
 >;
 ///Shorthand for `OwnedView<SyncRequestView<'static>>`.
 pub type OwnedSyncRequestView = ::buffa::view::OwnedView<
-    crate::generated::kiln::v1::__buffa::view::SyncRequestView<'static>,
+    crate::generated::kiln::runner::v1::__buffa::view::SyncRequestView<'static>,
 >;
 ///Shorthand for `OwnedView<SyncResponseView<'static>>`.
 pub type OwnedSyncResponseView = ::buffa::view::OwnedView<
-    crate::generated::kiln::v1::__buffa::view::SyncResponseView<'static>,
+    crate::generated::kiln::runner::v1::__buffa::view::SyncResponseView<'static>,
 >;
 ///Shorthand for `OwnedView<PushJobEventsRequestView<'static>>`.
 pub type OwnedPushJobEventsRequestView = ::buffa::view::OwnedView<
-    crate::generated::kiln::v1::__buffa::view::PushJobEventsRequestView<'static>,
+    crate::generated::kiln::runner::v1::__buffa::view::PushJobEventsRequestView<'static>,
 >;
 ///Shorthand for `OwnedView<PushJobEventsResponseView<'static>>`.
 pub type OwnedPushJobEventsResponseView = ::buffa::view::OwnedView<
-    crate::generated::kiln::v1::__buffa::view::PushJobEventsResponseView<'static>,
+    crate::generated::kiln::runner::v1::__buffa::view::PushJobEventsResponseView<'static>,
 >;
 ///Shorthand for `OwnedView<CompleteJobRequestView<'static>>`.
 pub type OwnedCompleteJobRequestView = ::buffa::view::OwnedView<
-    crate::generated::kiln::v1::__buffa::view::CompleteJobRequestView<'static>,
+    crate::generated::kiln::runner::v1::__buffa::view::CompleteJobRequestView<'static>,
 >;
 ///Shorthand for `OwnedView<CompleteJobResponseView<'static>>`.
 pub type OwnedCompleteJobResponseView = ::buffa::view::OwnedView<
-    crate::generated::kiln::v1::__buffa::view::CompleteJobResponseView<'static>,
+    crate::generated::kiln::runner::v1::__buffa::view::CompleteJobResponseView<'static>,
 >;
 ///Shorthand for `OwnedView<LookupCacheRequestView<'static>>`.
 pub type OwnedLookupCacheRequestView = ::buffa::view::OwnedView<
-    crate::generated::kiln::v1::__buffa::view::LookupCacheRequestView<'static>,
+    crate::generated::kiln::runner::v1::__buffa::view::LookupCacheRequestView<'static>,
 >;
 ///Shorthand for `OwnedView<LookupCacheResponseView<'static>>`.
 pub type OwnedLookupCacheResponseView = ::buffa::view::OwnedView<
-    crate::generated::kiln::v1::__buffa::view::LookupCacheResponseView<'static>,
+    crate::generated::kiln::runner::v1::__buffa::view::LookupCacheResponseView<'static>,
 >;
 ///Shorthand for `OwnedView<CommitCacheRequestView<'static>>`.
 pub type OwnedCommitCacheRequestView = ::buffa::view::OwnedView<
-    crate::generated::kiln::v1::__buffa::view::CommitCacheRequestView<'static>,
+    crate::generated::kiln::runner::v1::__buffa::view::CommitCacheRequestView<'static>,
 >;
 ///Shorthand for `OwnedView<CommitCacheResponseView<'static>>`.
 pub type OwnedCommitCacheResponseView = ::buffa::view::OwnedView<
-    crate::generated::kiln::v1::__buffa::view::CommitCacheResponseView<'static>,
+    crate::generated::kiln::runner::v1::__buffa::view::CommitCacheResponseView<'static>,
 >;
 ///Shorthand for `OwnedView<PrepareUploadRequestView<'static>>`.
 pub type OwnedPrepareUploadRequestView = ::buffa::view::OwnedView<
-    crate::generated::kiln::v1::__buffa::view::PrepareUploadRequestView<'static>,
+    crate::generated::kiln::runner::v1::__buffa::view::PrepareUploadRequestView<'static>,
 >;
 ///Shorthand for `OwnedView<PrepareUploadResponseView<'static>>`.
 pub type OwnedPrepareUploadResponseView = ::buffa::view::OwnedView<
-    crate::generated::kiln::v1::__buffa::view::PrepareUploadResponseView<'static>,
+    crate::generated::kiln::runner::v1::__buffa::view::PrepareUploadResponseView<'static>,
 >;
-impl ::connectrpc::Encodable<crate::generated::kiln::v1::RegisterRunnerResponse>
-for crate::generated::kiln::v1::__buffa::view::RegisterRunnerResponseView<'_> {
+impl ::connectrpc::Encodable<crate::generated::kiln::runner::v1::RegisterRunnerResponse>
+for crate::generated::kiln::runner::v1::__buffa::view::RegisterRunnerResponseView<'_> {
     fn encode(
         &self,
         codec: ::connectrpc::CodecFormat,
@@ -71,9 +75,11 @@ for crate::generated::kiln::v1::__buffa::view::RegisterRunnerResponseView<'_> {
         ::connectrpc::__codegen::encode_view_body(self, codec)
     }
 }
-impl ::connectrpc::Encodable<crate::generated::kiln::v1::RegisterRunnerResponse>
+impl ::connectrpc::Encodable<crate::generated::kiln::runner::v1::RegisterRunnerResponse>
 for ::buffa::view::OwnedView<
-    crate::generated::kiln::v1::__buffa::view::RegisterRunnerResponseView<'static>,
+    crate::generated::kiln::runner::v1::__buffa::view::RegisterRunnerResponseView<
+        'static,
+    >,
 > {
     fn encode(
         &self,
@@ -96,8 +102,8 @@ for ::buffa::view::OwnedView<
         )
     }
 }
-impl ::connectrpc::Encodable<crate::generated::kiln::v1::GetAccessTokenResponse>
-for crate::generated::kiln::v1::__buffa::view::GetAccessTokenResponseView<'_> {
+impl ::connectrpc::Encodable<crate::generated::kiln::runner::v1::GetAccessTokenResponse>
+for crate::generated::kiln::runner::v1::__buffa::view::GetAccessTokenResponseView<'_> {
     fn encode(
         &self,
         codec: ::connectrpc::CodecFormat,
@@ -105,9 +111,11 @@ for crate::generated::kiln::v1::__buffa::view::GetAccessTokenResponseView<'_> {
         ::connectrpc::__codegen::encode_view_body(self, codec)
     }
 }
-impl ::connectrpc::Encodable<crate::generated::kiln::v1::GetAccessTokenResponse>
+impl ::connectrpc::Encodable<crate::generated::kiln::runner::v1::GetAccessTokenResponse>
 for ::buffa::view::OwnedView<
-    crate::generated::kiln::v1::__buffa::view::GetAccessTokenResponseView<'static>,
+    crate::generated::kiln::runner::v1::__buffa::view::GetAccessTokenResponseView<
+        'static,
+    >,
 > {
     fn encode(
         &self,
@@ -130,8 +138,8 @@ for ::buffa::view::OwnedView<
         )
     }
 }
-impl ::connectrpc::Encodable<crate::generated::kiln::v1::SyncResponse>
-for crate::generated::kiln::v1::__buffa::view::SyncResponseView<'_> {
+impl ::connectrpc::Encodable<crate::generated::kiln::runner::v1::SyncResponse>
+for crate::generated::kiln::runner::v1::__buffa::view::SyncResponseView<'_> {
     fn encode(
         &self,
         codec: ::connectrpc::CodecFormat,
@@ -139,9 +147,9 @@ for crate::generated::kiln::v1::__buffa::view::SyncResponseView<'_> {
         ::connectrpc::__codegen::encode_view_body(self, codec)
     }
 }
-impl ::connectrpc::Encodable<crate::generated::kiln::v1::SyncResponse>
+impl ::connectrpc::Encodable<crate::generated::kiln::runner::v1::SyncResponse>
 for ::buffa::view::OwnedView<
-    crate::generated::kiln::v1::__buffa::view::SyncResponseView<'static>,
+    crate::generated::kiln::runner::v1::__buffa::view::SyncResponseView<'static>,
 > {
     fn encode(
         &self,
@@ -164,8 +172,8 @@ for ::buffa::view::OwnedView<
         )
     }
 }
-impl ::connectrpc::Encodable<crate::generated::kiln::v1::PushJobEventsResponse>
-for crate::generated::kiln::v1::__buffa::view::PushJobEventsResponseView<'_> {
+impl ::connectrpc::Encodable<crate::generated::kiln::runner::v1::PushJobEventsResponse>
+for crate::generated::kiln::runner::v1::__buffa::view::PushJobEventsResponseView<'_> {
     fn encode(
         &self,
         codec: ::connectrpc::CodecFormat,
@@ -173,9 +181,9 @@ for crate::generated::kiln::v1::__buffa::view::PushJobEventsResponseView<'_> {
         ::connectrpc::__codegen::encode_view_body(self, codec)
     }
 }
-impl ::connectrpc::Encodable<crate::generated::kiln::v1::PushJobEventsResponse>
+impl ::connectrpc::Encodable<crate::generated::kiln::runner::v1::PushJobEventsResponse>
 for ::buffa::view::OwnedView<
-    crate::generated::kiln::v1::__buffa::view::PushJobEventsResponseView<'static>,
+    crate::generated::kiln::runner::v1::__buffa::view::PushJobEventsResponseView<'static>,
 > {
     fn encode(
         &self,
@@ -198,8 +206,8 @@ for ::buffa::view::OwnedView<
         )
     }
 }
-impl ::connectrpc::Encodable<crate::generated::kiln::v1::CompleteJobResponse>
-for crate::generated::kiln::v1::__buffa::view::CompleteJobResponseView<'_> {
+impl ::connectrpc::Encodable<crate::generated::kiln::runner::v1::CompleteJobResponse>
+for crate::generated::kiln::runner::v1::__buffa::view::CompleteJobResponseView<'_> {
     fn encode(
         &self,
         codec: ::connectrpc::CodecFormat,
@@ -207,9 +215,9 @@ for crate::generated::kiln::v1::__buffa::view::CompleteJobResponseView<'_> {
         ::connectrpc::__codegen::encode_view_body(self, codec)
     }
 }
-impl ::connectrpc::Encodable<crate::generated::kiln::v1::CompleteJobResponse>
+impl ::connectrpc::Encodable<crate::generated::kiln::runner::v1::CompleteJobResponse>
 for ::buffa::view::OwnedView<
-    crate::generated::kiln::v1::__buffa::view::CompleteJobResponseView<'static>,
+    crate::generated::kiln::runner::v1::__buffa::view::CompleteJobResponseView<'static>,
 > {
     fn encode(
         &self,
@@ -232,8 +240,8 @@ for ::buffa::view::OwnedView<
         )
     }
 }
-impl ::connectrpc::Encodable<crate::generated::kiln::v1::LookupCacheResponse>
-for crate::generated::kiln::v1::__buffa::view::LookupCacheResponseView<'_> {
+impl ::connectrpc::Encodable<crate::generated::kiln::runner::v1::LookupCacheResponse>
+for crate::generated::kiln::runner::v1::__buffa::view::LookupCacheResponseView<'_> {
     fn encode(
         &self,
         codec: ::connectrpc::CodecFormat,
@@ -241,9 +249,9 @@ for crate::generated::kiln::v1::__buffa::view::LookupCacheResponseView<'_> {
         ::connectrpc::__codegen::encode_view_body(self, codec)
     }
 }
-impl ::connectrpc::Encodable<crate::generated::kiln::v1::LookupCacheResponse>
+impl ::connectrpc::Encodable<crate::generated::kiln::runner::v1::LookupCacheResponse>
 for ::buffa::view::OwnedView<
-    crate::generated::kiln::v1::__buffa::view::LookupCacheResponseView<'static>,
+    crate::generated::kiln::runner::v1::__buffa::view::LookupCacheResponseView<'static>,
 > {
     fn encode(
         &self,
@@ -266,8 +274,8 @@ for ::buffa::view::OwnedView<
         )
     }
 }
-impl ::connectrpc::Encodable<crate::generated::kiln::v1::CommitCacheResponse>
-for crate::generated::kiln::v1::__buffa::view::CommitCacheResponseView<'_> {
+impl ::connectrpc::Encodable<crate::generated::kiln::runner::v1::CommitCacheResponse>
+for crate::generated::kiln::runner::v1::__buffa::view::CommitCacheResponseView<'_> {
     fn encode(
         &self,
         codec: ::connectrpc::CodecFormat,
@@ -275,9 +283,9 @@ for crate::generated::kiln::v1::__buffa::view::CommitCacheResponseView<'_> {
         ::connectrpc::__codegen::encode_view_body(self, codec)
     }
 }
-impl ::connectrpc::Encodable<crate::generated::kiln::v1::CommitCacheResponse>
+impl ::connectrpc::Encodable<crate::generated::kiln::runner::v1::CommitCacheResponse>
 for ::buffa::view::OwnedView<
-    crate::generated::kiln::v1::__buffa::view::CommitCacheResponseView<'static>,
+    crate::generated::kiln::runner::v1::__buffa::view::CommitCacheResponseView<'static>,
 > {
     fn encode(
         &self,
@@ -300,8 +308,8 @@ for ::buffa::view::OwnedView<
         )
     }
 }
-impl ::connectrpc::Encodable<crate::generated::kiln::v1::PrepareUploadResponse>
-for crate::generated::kiln::v1::__buffa::view::PrepareUploadResponseView<'_> {
+impl ::connectrpc::Encodable<crate::generated::kiln::runner::v1::PrepareUploadResponse>
+for crate::generated::kiln::runner::v1::__buffa::view::PrepareUploadResponseView<'_> {
     fn encode(
         &self,
         codec: ::connectrpc::CodecFormat,
@@ -309,9 +317,9 @@ for crate::generated::kiln::v1::__buffa::view::PrepareUploadResponseView<'_> {
         ::connectrpc::__codegen::encode_view_body(self, codec)
     }
 }
-impl ::connectrpc::Encodable<crate::generated::kiln::v1::PrepareUploadResponse>
+impl ::connectrpc::Encodable<crate::generated::kiln::runner::v1::PrepareUploadResponse>
 for ::buffa::view::OwnedView<
-    crate::generated::kiln::v1::__buffa::view::PrepareUploadResponseView<'static>,
+    crate::generated::kiln::runner::v1::__buffa::view::PrepareUploadResponseView<'static>,
 > {
     fn encode(
         &self,
@@ -335,52 +343,52 @@ for ::buffa::view::OwnedView<
     }
 }
 /// Full service name for this service.
-pub const RUNNER_SERVICE_SERVICE_NAME: &str = "kiln.v1.RunnerService";
+pub const RUNNER_SERVICE_SERVICE_NAME: &str = "kiln.runner.v1.RunnerService";
 /// Static [`Spec`](::connectrpc::Spec) for the `RegisterRunner` RPC, as seen by the server; the generated client passes it with [`origin`](::connectrpc::Spec::origin) `Client` (compare across sides with [`Spec::same_method`](::connectrpc::Spec::same_method)).
 pub const RUNNER_SERVICE_REGISTER_RUNNER_SPEC: ::connectrpc::Spec = ::connectrpc::Spec::server(
-        "/kiln.v1.RunnerService/RegisterRunner",
+        "/kiln.runner.v1.RunnerService/RegisterRunner",
         ::connectrpc::StreamType::Unary,
     )
     .with_idempotency_level(::connectrpc::IdempotencyLevel::Unknown);
 /// Static [`Spec`](::connectrpc::Spec) for the `GetAccessToken` RPC, as seen by the server; the generated client passes it with [`origin`](::connectrpc::Spec::origin) `Client` (compare across sides with [`Spec::same_method`](::connectrpc::Spec::same_method)).
 pub const RUNNER_SERVICE_GET_ACCESS_TOKEN_SPEC: ::connectrpc::Spec = ::connectrpc::Spec::server(
-        "/kiln.v1.RunnerService/GetAccessToken",
+        "/kiln.runner.v1.RunnerService/GetAccessToken",
         ::connectrpc::StreamType::Unary,
     )
     .with_idempotency_level(::connectrpc::IdempotencyLevel::Unknown);
 /// Static [`Spec`](::connectrpc::Spec) for the `Sync` RPC, as seen by the server; the generated client passes it with [`origin`](::connectrpc::Spec::origin) `Client` (compare across sides with [`Spec::same_method`](::connectrpc::Spec::same_method)).
 pub const RUNNER_SERVICE_SYNC_SPEC: ::connectrpc::Spec = ::connectrpc::Spec::server(
-        "/kiln.v1.RunnerService/Sync",
+        "/kiln.runner.v1.RunnerService/Sync",
         ::connectrpc::StreamType::Unary,
     )
     .with_idempotency_level(::connectrpc::IdempotencyLevel::Unknown);
 /// Static [`Spec`](::connectrpc::Spec) for the `PushJobEvents` RPC, as seen by the server; the generated client passes it with [`origin`](::connectrpc::Spec::origin) `Client` (compare across sides with [`Spec::same_method`](::connectrpc::Spec::same_method)).
 pub const RUNNER_SERVICE_PUSH_JOB_EVENTS_SPEC: ::connectrpc::Spec = ::connectrpc::Spec::server(
-        "/kiln.v1.RunnerService/PushJobEvents",
+        "/kiln.runner.v1.RunnerService/PushJobEvents",
         ::connectrpc::StreamType::Unary,
     )
     .with_idempotency_level(::connectrpc::IdempotencyLevel::Unknown);
 /// Static [`Spec`](::connectrpc::Spec) for the `CompleteJob` RPC, as seen by the server; the generated client passes it with [`origin`](::connectrpc::Spec::origin) `Client` (compare across sides with [`Spec::same_method`](::connectrpc::Spec::same_method)).
 pub const RUNNER_SERVICE_COMPLETE_JOB_SPEC: ::connectrpc::Spec = ::connectrpc::Spec::server(
-        "/kiln.v1.RunnerService/CompleteJob",
+        "/kiln.runner.v1.RunnerService/CompleteJob",
         ::connectrpc::StreamType::Unary,
     )
     .with_idempotency_level(::connectrpc::IdempotencyLevel::Unknown);
 /// Static [`Spec`](::connectrpc::Spec) for the `LookupCache` RPC, as seen by the server; the generated client passes it with [`origin`](::connectrpc::Spec::origin) `Client` (compare across sides with [`Spec::same_method`](::connectrpc::Spec::same_method)).
 pub const RUNNER_SERVICE_LOOKUP_CACHE_SPEC: ::connectrpc::Spec = ::connectrpc::Spec::server(
-        "/kiln.v1.RunnerService/LookupCache",
+        "/kiln.runner.v1.RunnerService/LookupCache",
         ::connectrpc::StreamType::Unary,
     )
     .with_idempotency_level(::connectrpc::IdempotencyLevel::Unknown);
 /// Static [`Spec`](::connectrpc::Spec) for the `CommitCache` RPC, as seen by the server; the generated client passes it with [`origin`](::connectrpc::Spec::origin) `Client` (compare across sides with [`Spec::same_method`](::connectrpc::Spec::same_method)).
 pub const RUNNER_SERVICE_COMMIT_CACHE_SPEC: ::connectrpc::Spec = ::connectrpc::Spec::server(
-        "/kiln.v1.RunnerService/CommitCache",
+        "/kiln.runner.v1.RunnerService/CommitCache",
         ::connectrpc::StreamType::Unary,
     )
     .with_idempotency_level(::connectrpc::IdempotencyLevel::Unknown);
 /// Static [`Spec`](::connectrpc::Spec) for the `PrepareUpload` RPC, as seen by the server; the generated client passes it with [`origin`](::connectrpc::Spec::origin) `Client` (compare across sides with [`Spec::same_method`](::connectrpc::Spec::same_method)).
 pub const RUNNER_SERVICE_PREPARE_UPLOAD_SPEC: ::connectrpc::Spec = ::connectrpc::Spec::server(
-        "/kiln.v1.RunnerService/PrepareUpload",
+        "/kiln.runner.v1.RunnerService/PrepareUpload",
         ::connectrpc::StreamType::Unary,
     )
     .with_idempotency_level(::connectrpc::IdempotencyLevel::Unknown);
@@ -459,12 +467,12 @@ pub trait RunnerService: Send + Sync + 'static {
         ctx: ::connectrpc::RequestContext,
         request: ::connectrpc::ServiceRequest<
             '_,
-            crate::generated::kiln::v1::RegisterRunnerRequest,
+            crate::generated::kiln::runner::v1::RegisterRunnerRequest,
         >,
     ) -> impl ::std::future::Future<
         Output = ::connectrpc::ServiceResult<
             impl ::connectrpc::Encodable<
-                crate::generated::kiln::v1::RegisterRunnerResponse,
+                crate::generated::kiln::runner::v1::RegisterRunnerResponse,
             > + Send + use<'a, Self>,
         >,
     > + Send;
@@ -484,12 +492,12 @@ pub trait RunnerService: Send + Sync + 'static {
         ctx: ::connectrpc::RequestContext,
         request: ::connectrpc::ServiceRequest<
             '_,
-            crate::generated::kiln::v1::GetAccessTokenRequest,
+            crate::generated::kiln::runner::v1::GetAccessTokenRequest,
         >,
     ) -> impl ::std::future::Future<
         Output = ::connectrpc::ServiceResult<
             impl ::connectrpc::Encodable<
-                crate::generated::kiln::v1::GetAccessTokenResponse,
+                crate::generated::kiln::runner::v1::GetAccessTokenResponse,
             > + Send + use<'a, Self>,
         >,
     > + Send;
@@ -508,12 +516,12 @@ pub trait RunnerService: Send + Sync + 'static {
         ctx: ::connectrpc::RequestContext,
         request: ::connectrpc::ServiceRequest<
             '_,
-            crate::generated::kiln::v1::SyncRequest,
+            crate::generated::kiln::runner::v1::SyncRequest,
         >,
     ) -> impl ::std::future::Future<
         Output = ::connectrpc::ServiceResult<
             impl ::connectrpc::Encodable<
-                crate::generated::kiln::v1::SyncResponse,
+                crate::generated::kiln::runner::v1::SyncResponse,
             > + Send + use<'a, Self>,
         >,
     > + Send;
@@ -531,12 +539,12 @@ pub trait RunnerService: Send + Sync + 'static {
         ctx: ::connectrpc::RequestContext,
         request: ::connectrpc::ServiceRequest<
             '_,
-            crate::generated::kiln::v1::PushJobEventsRequest,
+            crate::generated::kiln::runner::v1::PushJobEventsRequest,
         >,
     ) -> impl ::std::future::Future<
         Output = ::connectrpc::ServiceResult<
             impl ::connectrpc::Encodable<
-                crate::generated::kiln::v1::PushJobEventsResponse,
+                crate::generated::kiln::runner::v1::PushJobEventsResponse,
             > + Send + use<'a, Self>,
         >,
     > + Send;
@@ -555,12 +563,12 @@ pub trait RunnerService: Send + Sync + 'static {
         ctx: ::connectrpc::RequestContext,
         request: ::connectrpc::ServiceRequest<
             '_,
-            crate::generated::kiln::v1::CompleteJobRequest,
+            crate::generated::kiln::runner::v1::CompleteJobRequest,
         >,
     ) -> impl ::std::future::Future<
         Output = ::connectrpc::ServiceResult<
             impl ::connectrpc::Encodable<
-                crate::generated::kiln::v1::CompleteJobResponse,
+                crate::generated::kiln::runner::v1::CompleteJobResponse,
             > + Send + use<'a, Self>,
         >,
     > + Send;
@@ -578,12 +586,12 @@ pub trait RunnerService: Send + Sync + 'static {
         ctx: ::connectrpc::RequestContext,
         request: ::connectrpc::ServiceRequest<
             '_,
-            crate::generated::kiln::v1::LookupCacheRequest,
+            crate::generated::kiln::runner::v1::LookupCacheRequest,
         >,
     ) -> impl ::std::future::Future<
         Output = ::connectrpc::ServiceResult<
             impl ::connectrpc::Encodable<
-                crate::generated::kiln::v1::LookupCacheResponse,
+                crate::generated::kiln::runner::v1::LookupCacheResponse,
             > + Send + use<'a, Self>,
         >,
     > + Send;
@@ -602,12 +610,12 @@ pub trait RunnerService: Send + Sync + 'static {
         ctx: ::connectrpc::RequestContext,
         request: ::connectrpc::ServiceRequest<
             '_,
-            crate::generated::kiln::v1::CommitCacheRequest,
+            crate::generated::kiln::runner::v1::CommitCacheRequest,
         >,
     ) -> impl ::std::future::Future<
         Output = ::connectrpc::ServiceResult<
             impl ::connectrpc::Encodable<
-                crate::generated::kiln::v1::CommitCacheResponse,
+                crate::generated::kiln::runner::v1::CommitCacheResponse,
             > + Send + use<'a, Self>,
         >,
     > + Send;
@@ -626,12 +634,12 @@ pub trait RunnerService: Send + Sync + 'static {
         ctx: ::connectrpc::RequestContext,
         request: ::connectrpc::ServiceRequest<
             '_,
-            crate::generated::kiln::v1::PrepareUploadRequest,
+            crate::generated::kiln::runner::v1::PrepareUploadRequest,
         >,
     ) -> impl ::std::future::Future<
         Output = ::connectrpc::ServiceResult<
             impl ::connectrpc::Encodable<
-                crate::generated::kiln::v1::PrepareUploadResponse,
+                crate::generated::kiln::runner::v1::PrepareUploadResponse,
             > + Send + use<'a, Self>,
         >,
     > + Send;
@@ -675,7 +683,7 @@ impl<S: RunnerService> RunnerServiceExt for S {
                     ::connectrpc::view_handler_fn(move |
                         ctx,
                         req: ::buffa::view::OwnedView<
-                            crate::generated::kiln::v1::__buffa::view::RegisterRunnerRequestView<
+                            crate::generated::kiln::runner::v1::__buffa::view::RegisterRunnerRequestView<
                                 'static,
                             >,
                         >,
@@ -684,12 +692,12 @@ impl<S: RunnerService> RunnerServiceExt for S {
                         let svc = ::std::sync::Arc::clone(&svc);
                         async move {
                             let sreq = ::connectrpc::ServiceRequest::<
-                                crate::generated::kiln::v1::RegisterRunnerRequest,
+                                crate::generated::kiln::runner::v1::RegisterRunnerRequest,
                             >::from_parts(req.reborrow(), req.bytes());
                             svc.register_runner(ctx, sreq)
                                 .await?
                                 .encode::<
-                                    crate::generated::kiln::v1::RegisterRunnerResponse,
+                                    crate::generated::kiln::runner::v1::RegisterRunnerResponse,
                                 >(format)
                         }
                     })
@@ -704,7 +712,7 @@ impl<S: RunnerService> RunnerServiceExt for S {
                     ::connectrpc::view_handler_fn(move |
                         ctx,
                         req: ::buffa::view::OwnedView<
-                            crate::generated::kiln::v1::__buffa::view::GetAccessTokenRequestView<
+                            crate::generated::kiln::runner::v1::__buffa::view::GetAccessTokenRequestView<
                                 'static,
                             >,
                         >,
@@ -713,12 +721,12 @@ impl<S: RunnerService> RunnerServiceExt for S {
                         let svc = ::std::sync::Arc::clone(&svc);
                         async move {
                             let sreq = ::connectrpc::ServiceRequest::<
-                                crate::generated::kiln::v1::GetAccessTokenRequest,
+                                crate::generated::kiln::runner::v1::GetAccessTokenRequest,
                             >::from_parts(req.reborrow(), req.bytes());
                             svc.get_access_token(ctx, sreq)
                                 .await?
                                 .encode::<
-                                    crate::generated::kiln::v1::GetAccessTokenResponse,
+                                    crate::generated::kiln::runner::v1::GetAccessTokenResponse,
                                 >(format)
                         }
                     })
@@ -733,7 +741,7 @@ impl<S: RunnerService> RunnerServiceExt for S {
                     ::connectrpc::view_handler_fn(move |
                         ctx,
                         req: ::buffa::view::OwnedView<
-                            crate::generated::kiln::v1::__buffa::view::SyncRequestView<
+                            crate::generated::kiln::runner::v1::__buffa::view::SyncRequestView<
                                 'static,
                             >,
                         >,
@@ -742,11 +750,13 @@ impl<S: RunnerService> RunnerServiceExt for S {
                         let svc = ::std::sync::Arc::clone(&svc);
                         async move {
                             let sreq = ::connectrpc::ServiceRequest::<
-                                crate::generated::kiln::v1::SyncRequest,
+                                crate::generated::kiln::runner::v1::SyncRequest,
                             >::from_parts(req.reborrow(), req.bytes());
                             svc.sync(ctx, sreq)
                                 .await?
-                                .encode::<crate::generated::kiln::v1::SyncResponse>(format)
+                                .encode::<
+                                    crate::generated::kiln::runner::v1::SyncResponse,
+                                >(format)
                         }
                     })
                 },
@@ -760,7 +770,7 @@ impl<S: RunnerService> RunnerServiceExt for S {
                     ::connectrpc::view_handler_fn(move |
                         ctx,
                         req: ::buffa::view::OwnedView<
-                            crate::generated::kiln::v1::__buffa::view::PushJobEventsRequestView<
+                            crate::generated::kiln::runner::v1::__buffa::view::PushJobEventsRequestView<
                                 'static,
                             >,
                         >,
@@ -769,12 +779,12 @@ impl<S: RunnerService> RunnerServiceExt for S {
                         let svc = ::std::sync::Arc::clone(&svc);
                         async move {
                             let sreq = ::connectrpc::ServiceRequest::<
-                                crate::generated::kiln::v1::PushJobEventsRequest,
+                                crate::generated::kiln::runner::v1::PushJobEventsRequest,
                             >::from_parts(req.reborrow(), req.bytes());
                             svc.push_job_events(ctx, sreq)
                                 .await?
                                 .encode::<
-                                    crate::generated::kiln::v1::PushJobEventsResponse,
+                                    crate::generated::kiln::runner::v1::PushJobEventsResponse,
                                 >(format)
                         }
                     })
@@ -789,7 +799,7 @@ impl<S: RunnerService> RunnerServiceExt for S {
                     ::connectrpc::view_handler_fn(move |
                         ctx,
                         req: ::buffa::view::OwnedView<
-                            crate::generated::kiln::v1::__buffa::view::CompleteJobRequestView<
+                            crate::generated::kiln::runner::v1::__buffa::view::CompleteJobRequestView<
                                 'static,
                             >,
                         >,
@@ -798,12 +808,12 @@ impl<S: RunnerService> RunnerServiceExt for S {
                         let svc = ::std::sync::Arc::clone(&svc);
                         async move {
                             let sreq = ::connectrpc::ServiceRequest::<
-                                crate::generated::kiln::v1::CompleteJobRequest,
+                                crate::generated::kiln::runner::v1::CompleteJobRequest,
                             >::from_parts(req.reborrow(), req.bytes());
                             svc.complete_job(ctx, sreq)
                                 .await?
                                 .encode::<
-                                    crate::generated::kiln::v1::CompleteJobResponse,
+                                    crate::generated::kiln::runner::v1::CompleteJobResponse,
                                 >(format)
                         }
                     })
@@ -818,7 +828,7 @@ impl<S: RunnerService> RunnerServiceExt for S {
                     ::connectrpc::view_handler_fn(move |
                         ctx,
                         req: ::buffa::view::OwnedView<
-                            crate::generated::kiln::v1::__buffa::view::LookupCacheRequestView<
+                            crate::generated::kiln::runner::v1::__buffa::view::LookupCacheRequestView<
                                 'static,
                             >,
                         >,
@@ -827,12 +837,12 @@ impl<S: RunnerService> RunnerServiceExt for S {
                         let svc = ::std::sync::Arc::clone(&svc);
                         async move {
                             let sreq = ::connectrpc::ServiceRequest::<
-                                crate::generated::kiln::v1::LookupCacheRequest,
+                                crate::generated::kiln::runner::v1::LookupCacheRequest,
                             >::from_parts(req.reborrow(), req.bytes());
                             svc.lookup_cache(ctx, sreq)
                                 .await?
                                 .encode::<
-                                    crate::generated::kiln::v1::LookupCacheResponse,
+                                    crate::generated::kiln::runner::v1::LookupCacheResponse,
                                 >(format)
                         }
                     })
@@ -847,7 +857,7 @@ impl<S: RunnerService> RunnerServiceExt for S {
                     ::connectrpc::view_handler_fn(move |
                         ctx,
                         req: ::buffa::view::OwnedView<
-                            crate::generated::kiln::v1::__buffa::view::CommitCacheRequestView<
+                            crate::generated::kiln::runner::v1::__buffa::view::CommitCacheRequestView<
                                 'static,
                             >,
                         >,
@@ -856,12 +866,12 @@ impl<S: RunnerService> RunnerServiceExt for S {
                         let svc = ::std::sync::Arc::clone(&svc);
                         async move {
                             let sreq = ::connectrpc::ServiceRequest::<
-                                crate::generated::kiln::v1::CommitCacheRequest,
+                                crate::generated::kiln::runner::v1::CommitCacheRequest,
                             >::from_parts(req.reborrow(), req.bytes());
                             svc.commit_cache(ctx, sreq)
                                 .await?
                                 .encode::<
-                                    crate::generated::kiln::v1::CommitCacheResponse,
+                                    crate::generated::kiln::runner::v1::CommitCacheResponse,
                                 >(format)
                         }
                     })
@@ -876,7 +886,7 @@ impl<S: RunnerService> RunnerServiceExt for S {
                     ::connectrpc::view_handler_fn(move |
                         ctx,
                         req: ::buffa::view::OwnedView<
-                            crate::generated::kiln::v1::__buffa::view::PrepareUploadRequestView<
+                            crate::generated::kiln::runner::v1::__buffa::view::PrepareUploadRequestView<
                                 'static,
                             >,
                         >,
@@ -885,12 +895,12 @@ impl<S: RunnerService> RunnerServiceExt for S {
                         let svc = ::std::sync::Arc::clone(&svc);
                         async move {
                             let sreq = ::connectrpc::ServiceRequest::<
-                                crate::generated::kiln::v1::PrepareUploadRequest,
+                                crate::generated::kiln::runner::v1::PrepareUploadRequest,
                             >::from_parts(req.reborrow(), req.bytes());
                             svc.prepare_upload(ctx, sreq)
                                 .await?
                                 .encode::<
-                                    crate::generated::kiln::v1::PrepareUploadResponse,
+                                    crate::generated::kiln::runner::v1::PrepareUploadResponse,
                                 >(format)
                         }
                     })
@@ -949,7 +959,7 @@ impl<T: RunnerService> ::connectrpc::Dispatcher for RunnerServiceServer<T> {
         &self,
         path: &str,
     ) -> Option<::connectrpc::dispatcher::codegen::MethodDescriptor> {
-        let method = path.strip_prefix("kiln.v1.RunnerService/")?;
+        let method = path.strip_prefix("kiln.runner.v1.RunnerService/")?;
         match method {
             "RegisterRunner" => {
                 Some(
@@ -1009,7 +1019,7 @@ impl<T: RunnerService> ::connectrpc::Dispatcher for RunnerServiceServer<T> {
         request: ::connectrpc::Payload,
         format: ::connectrpc::CodecFormat,
     ) -> ::connectrpc::dispatcher::codegen::UnaryResult {
-        let Some(method) = path.strip_prefix("kiln.v1.RunnerService/") else {
+        let Some(method) = path.strip_prefix("kiln.runner.v1.RunnerService/") else {
             return ::connectrpc::dispatcher::codegen::unimplemented_unary(path);
         };
         let _ = (&ctx, &request, &format);
@@ -1018,21 +1028,21 @@ impl<T: RunnerService> ::connectrpc::Dispatcher for RunnerServiceServer<T> {
                 let svc = ::std::sync::Arc::clone(&self.inner);
                 Box::pin(async move {
                     let body = ::connectrpc::dispatcher::codegen::request_proto_bytes::<
-                        crate::generated::kiln::v1::RegisterRunnerRequest,
+                        crate::generated::kiln::runner::v1::RegisterRunnerRequest,
                     >(request.encoded()?, format)?;
-                    let req: crate::generated::kiln::v1::__buffa::view::RegisterRunnerRequestView<
+                    let req: crate::generated::kiln::runner::v1::__buffa::view::RegisterRunnerRequestView<
                         '_,
                     > = ::connectrpc::dispatcher::codegen::decode_borrowed_request_view(
                         &body,
                         ctx.decode_options(),
                     )?;
                     let req = ::connectrpc::ServiceRequest::<
-                        crate::generated::kiln::v1::RegisterRunnerRequest,
+                        crate::generated::kiln::runner::v1::RegisterRunnerRequest,
                     >::from_parts(&req, &body);
                     svc.register_runner(ctx, req)
                         .await?
                         .encode::<
-                            crate::generated::kiln::v1::RegisterRunnerResponse,
+                            crate::generated::kiln::runner::v1::RegisterRunnerResponse,
                         >(format)
                 })
             }
@@ -1040,21 +1050,21 @@ impl<T: RunnerService> ::connectrpc::Dispatcher for RunnerServiceServer<T> {
                 let svc = ::std::sync::Arc::clone(&self.inner);
                 Box::pin(async move {
                     let body = ::connectrpc::dispatcher::codegen::request_proto_bytes::<
-                        crate::generated::kiln::v1::GetAccessTokenRequest,
+                        crate::generated::kiln::runner::v1::GetAccessTokenRequest,
                     >(request.encoded()?, format)?;
-                    let req: crate::generated::kiln::v1::__buffa::view::GetAccessTokenRequestView<
+                    let req: crate::generated::kiln::runner::v1::__buffa::view::GetAccessTokenRequestView<
                         '_,
                     > = ::connectrpc::dispatcher::codegen::decode_borrowed_request_view(
                         &body,
                         ctx.decode_options(),
                     )?;
                     let req = ::connectrpc::ServiceRequest::<
-                        crate::generated::kiln::v1::GetAccessTokenRequest,
+                        crate::generated::kiln::runner::v1::GetAccessTokenRequest,
                     >::from_parts(&req, &body);
                     svc.get_access_token(ctx, req)
                         .await?
                         .encode::<
-                            crate::generated::kiln::v1::GetAccessTokenResponse,
+                            crate::generated::kiln::runner::v1::GetAccessTokenResponse,
                         >(format)
                 })
             }
@@ -1062,41 +1072,43 @@ impl<T: RunnerService> ::connectrpc::Dispatcher for RunnerServiceServer<T> {
                 let svc = ::std::sync::Arc::clone(&self.inner);
                 Box::pin(async move {
                     let body = ::connectrpc::dispatcher::codegen::request_proto_bytes::<
-                        crate::generated::kiln::v1::SyncRequest,
+                        crate::generated::kiln::runner::v1::SyncRequest,
                     >(request.encoded()?, format)?;
-                    let req: crate::generated::kiln::v1::__buffa::view::SyncRequestView<
+                    let req: crate::generated::kiln::runner::v1::__buffa::view::SyncRequestView<
                         '_,
                     > = ::connectrpc::dispatcher::codegen::decode_borrowed_request_view(
                         &body,
                         ctx.decode_options(),
                     )?;
                     let req = ::connectrpc::ServiceRequest::<
-                        crate::generated::kiln::v1::SyncRequest,
+                        crate::generated::kiln::runner::v1::SyncRequest,
                     >::from_parts(&req, &body);
                     svc.sync(ctx, req)
                         .await?
-                        .encode::<crate::generated::kiln::v1::SyncResponse>(format)
+                        .encode::<
+                            crate::generated::kiln::runner::v1::SyncResponse,
+                        >(format)
                 })
             }
             "PushJobEvents" => {
                 let svc = ::std::sync::Arc::clone(&self.inner);
                 Box::pin(async move {
                     let body = ::connectrpc::dispatcher::codegen::request_proto_bytes::<
-                        crate::generated::kiln::v1::PushJobEventsRequest,
+                        crate::generated::kiln::runner::v1::PushJobEventsRequest,
                     >(request.encoded()?, format)?;
-                    let req: crate::generated::kiln::v1::__buffa::view::PushJobEventsRequestView<
+                    let req: crate::generated::kiln::runner::v1::__buffa::view::PushJobEventsRequestView<
                         '_,
                     > = ::connectrpc::dispatcher::codegen::decode_borrowed_request_view(
                         &body,
                         ctx.decode_options(),
                     )?;
                     let req = ::connectrpc::ServiceRequest::<
-                        crate::generated::kiln::v1::PushJobEventsRequest,
+                        crate::generated::kiln::runner::v1::PushJobEventsRequest,
                     >::from_parts(&req, &body);
                     svc.push_job_events(ctx, req)
                         .await?
                         .encode::<
-                            crate::generated::kiln::v1::PushJobEventsResponse,
+                            crate::generated::kiln::runner::v1::PushJobEventsResponse,
                         >(format)
                 })
             }
@@ -1104,21 +1116,21 @@ impl<T: RunnerService> ::connectrpc::Dispatcher for RunnerServiceServer<T> {
                 let svc = ::std::sync::Arc::clone(&self.inner);
                 Box::pin(async move {
                     let body = ::connectrpc::dispatcher::codegen::request_proto_bytes::<
-                        crate::generated::kiln::v1::CompleteJobRequest,
+                        crate::generated::kiln::runner::v1::CompleteJobRequest,
                     >(request.encoded()?, format)?;
-                    let req: crate::generated::kiln::v1::__buffa::view::CompleteJobRequestView<
+                    let req: crate::generated::kiln::runner::v1::__buffa::view::CompleteJobRequestView<
                         '_,
                     > = ::connectrpc::dispatcher::codegen::decode_borrowed_request_view(
                         &body,
                         ctx.decode_options(),
                     )?;
                     let req = ::connectrpc::ServiceRequest::<
-                        crate::generated::kiln::v1::CompleteJobRequest,
+                        crate::generated::kiln::runner::v1::CompleteJobRequest,
                     >::from_parts(&req, &body);
                     svc.complete_job(ctx, req)
                         .await?
                         .encode::<
-                            crate::generated::kiln::v1::CompleteJobResponse,
+                            crate::generated::kiln::runner::v1::CompleteJobResponse,
                         >(format)
                 })
             }
@@ -1126,21 +1138,21 @@ impl<T: RunnerService> ::connectrpc::Dispatcher for RunnerServiceServer<T> {
                 let svc = ::std::sync::Arc::clone(&self.inner);
                 Box::pin(async move {
                     let body = ::connectrpc::dispatcher::codegen::request_proto_bytes::<
-                        crate::generated::kiln::v1::LookupCacheRequest,
+                        crate::generated::kiln::runner::v1::LookupCacheRequest,
                     >(request.encoded()?, format)?;
-                    let req: crate::generated::kiln::v1::__buffa::view::LookupCacheRequestView<
+                    let req: crate::generated::kiln::runner::v1::__buffa::view::LookupCacheRequestView<
                         '_,
                     > = ::connectrpc::dispatcher::codegen::decode_borrowed_request_view(
                         &body,
                         ctx.decode_options(),
                     )?;
                     let req = ::connectrpc::ServiceRequest::<
-                        crate::generated::kiln::v1::LookupCacheRequest,
+                        crate::generated::kiln::runner::v1::LookupCacheRequest,
                     >::from_parts(&req, &body);
                     svc.lookup_cache(ctx, req)
                         .await?
                         .encode::<
-                            crate::generated::kiln::v1::LookupCacheResponse,
+                            crate::generated::kiln::runner::v1::LookupCacheResponse,
                         >(format)
                 })
             }
@@ -1148,21 +1160,21 @@ impl<T: RunnerService> ::connectrpc::Dispatcher for RunnerServiceServer<T> {
                 let svc = ::std::sync::Arc::clone(&self.inner);
                 Box::pin(async move {
                     let body = ::connectrpc::dispatcher::codegen::request_proto_bytes::<
-                        crate::generated::kiln::v1::CommitCacheRequest,
+                        crate::generated::kiln::runner::v1::CommitCacheRequest,
                     >(request.encoded()?, format)?;
-                    let req: crate::generated::kiln::v1::__buffa::view::CommitCacheRequestView<
+                    let req: crate::generated::kiln::runner::v1::__buffa::view::CommitCacheRequestView<
                         '_,
                     > = ::connectrpc::dispatcher::codegen::decode_borrowed_request_view(
                         &body,
                         ctx.decode_options(),
                     )?;
                     let req = ::connectrpc::ServiceRequest::<
-                        crate::generated::kiln::v1::CommitCacheRequest,
+                        crate::generated::kiln::runner::v1::CommitCacheRequest,
                     >::from_parts(&req, &body);
                     svc.commit_cache(ctx, req)
                         .await?
                         .encode::<
-                            crate::generated::kiln::v1::CommitCacheResponse,
+                            crate::generated::kiln::runner::v1::CommitCacheResponse,
                         >(format)
                 })
             }
@@ -1170,21 +1182,21 @@ impl<T: RunnerService> ::connectrpc::Dispatcher for RunnerServiceServer<T> {
                 let svc = ::std::sync::Arc::clone(&self.inner);
                 Box::pin(async move {
                     let body = ::connectrpc::dispatcher::codegen::request_proto_bytes::<
-                        crate::generated::kiln::v1::PrepareUploadRequest,
+                        crate::generated::kiln::runner::v1::PrepareUploadRequest,
                     >(request.encoded()?, format)?;
-                    let req: crate::generated::kiln::v1::__buffa::view::PrepareUploadRequestView<
+                    let req: crate::generated::kiln::runner::v1::__buffa::view::PrepareUploadRequestView<
                         '_,
                     > = ::connectrpc::dispatcher::codegen::decode_borrowed_request_view(
                         &body,
                         ctx.decode_options(),
                     )?;
                     let req = ::connectrpc::ServiceRequest::<
-                        crate::generated::kiln::v1::PrepareUploadRequest,
+                        crate::generated::kiln::runner::v1::PrepareUploadRequest,
                     >::from_parts(&req, &body);
                     svc.prepare_upload(ctx, req)
                         .await?
                         .encode::<
-                            crate::generated::kiln::v1::PrepareUploadResponse,
+                            crate::generated::kiln::runner::v1::PrepareUploadResponse,
                         >(format)
                 })
             }
@@ -1198,7 +1210,7 @@ impl<T: RunnerService> ::connectrpc::Dispatcher for RunnerServiceServer<T> {
         request: ::buffa::bytes::Bytes,
         format: ::connectrpc::CodecFormat,
     ) -> ::connectrpc::dispatcher::codegen::StreamingResult {
-        let Some(method) = path.strip_prefix("kiln.v1.RunnerService/") else {
+        let Some(method) = path.strip_prefix("kiln.runner.v1.RunnerService/") else {
             return ::connectrpc::dispatcher::codegen::unimplemented_streaming(path);
         };
         let _ = (&ctx, &request, &format);
@@ -1213,7 +1225,7 @@ impl<T: RunnerService> ::connectrpc::Dispatcher for RunnerServiceServer<T> {
         requests: ::connectrpc::dispatcher::codegen::RequestStream,
         format: ::connectrpc::CodecFormat,
     ) -> ::connectrpc::dispatcher::codegen::UnaryResult {
-        let Some(method) = path.strip_prefix("kiln.v1.RunnerService/") else {
+        let Some(method) = path.strip_prefix("kiln.runner.v1.RunnerService/") else {
             return ::connectrpc::dispatcher::codegen::unimplemented_unary(path);
         };
         let _ = (&ctx, &requests, &format);
@@ -1228,7 +1240,7 @@ impl<T: RunnerService> ::connectrpc::Dispatcher for RunnerServiceServer<T> {
         requests: ::connectrpc::dispatcher::codegen::RequestStream,
         format: ::connectrpc::CodecFormat,
     ) -> ::connectrpc::dispatcher::codegen::StreamingResult {
-        let Some(method) = path.strip_prefix("kiln.v1.RunnerService/") else {
+        let Some(method) = path.strip_prefix("kiln.runner.v1.RunnerService/") else {
             return ::connectrpc::dispatcher::codegen::unimplemented_streaming(path);
         };
         let _ = (&ctx, &requests, &format);
@@ -1318,14 +1330,14 @@ where
     pub fn config_mut(&mut self) -> &mut ::connectrpc::client::ClientConfig {
         &mut self.config
     }
-    /// Call the RegisterRunner RPC. Sends a request to /kiln.v1.RunnerService/RegisterRunner.
+    /// Call the RegisterRunner RPC. Sends a request to /kiln.runner.v1.RunnerService/RegisterRunner.
     pub async fn register_runner(
         &self,
-        request: crate::generated::kiln::v1::RegisterRunnerRequest,
+        request: crate::generated::kiln::runner::v1::RegisterRunnerRequest,
     ) -> Result<
         ::connectrpc::client::UnaryResponse<
             ::buffa::view::OwnedView<
-                crate::generated::kiln::v1::__buffa::view::RegisterRunnerResponseView<
+                crate::generated::kiln::runner::v1::__buffa::view::RegisterRunnerResponseView<
                     'static,
                 >,
             >,
@@ -1341,12 +1353,12 @@ where
     /// Call the RegisterRunner RPC with explicit per-call options. Options override [`ClientConfig`](::connectrpc::client::ClientConfig) defaults.
     pub async fn register_runner_with_options(
         &self,
-        request: crate::generated::kiln::v1::RegisterRunnerRequest,
+        request: crate::generated::kiln::runner::v1::RegisterRunnerRequest,
         options: ::connectrpc::client::CallOptions,
     ) -> Result<
         ::connectrpc::client::UnaryResponse<
             ::buffa::view::OwnedView<
-                crate::generated::kiln::v1::__buffa::view::RegisterRunnerResponseView<
+                crate::generated::kiln::runner::v1::__buffa::view::RegisterRunnerResponseView<
                     'static,
                 >,
             >,
@@ -1363,14 +1375,14 @@ where
             )
             .await
     }
-    /// Call the GetAccessToken RPC. Sends a request to /kiln.v1.RunnerService/GetAccessToken.
+    /// Call the GetAccessToken RPC. Sends a request to /kiln.runner.v1.RunnerService/GetAccessToken.
     pub async fn get_access_token(
         &self,
-        request: crate::generated::kiln::v1::GetAccessTokenRequest,
+        request: crate::generated::kiln::runner::v1::GetAccessTokenRequest,
     ) -> Result<
         ::connectrpc::client::UnaryResponse<
             ::buffa::view::OwnedView<
-                crate::generated::kiln::v1::__buffa::view::GetAccessTokenResponseView<
+                crate::generated::kiln::runner::v1::__buffa::view::GetAccessTokenResponseView<
                     'static,
                 >,
             >,
@@ -1386,12 +1398,12 @@ where
     /// Call the GetAccessToken RPC with explicit per-call options. Options override [`ClientConfig`](::connectrpc::client::ClientConfig) defaults.
     pub async fn get_access_token_with_options(
         &self,
-        request: crate::generated::kiln::v1::GetAccessTokenRequest,
+        request: crate::generated::kiln::runner::v1::GetAccessTokenRequest,
         options: ::connectrpc::client::CallOptions,
     ) -> Result<
         ::connectrpc::client::UnaryResponse<
             ::buffa::view::OwnedView<
-                crate::generated::kiln::v1::__buffa::view::GetAccessTokenResponseView<
+                crate::generated::kiln::runner::v1::__buffa::view::GetAccessTokenResponseView<
                     'static,
                 >,
             >,
@@ -1408,14 +1420,16 @@ where
             )
             .await
     }
-    /// Call the Sync RPC. Sends a request to /kiln.v1.RunnerService/Sync.
+    /// Call the Sync RPC. Sends a request to /kiln.runner.v1.RunnerService/Sync.
     pub async fn sync(
         &self,
-        request: crate::generated::kiln::v1::SyncRequest,
+        request: crate::generated::kiln::runner::v1::SyncRequest,
     ) -> Result<
         ::connectrpc::client::UnaryResponse<
             ::buffa::view::OwnedView<
-                crate::generated::kiln::v1::__buffa::view::SyncResponseView<'static>,
+                crate::generated::kiln::runner::v1::__buffa::view::SyncResponseView<
+                    'static,
+                >,
             >,
         >,
         ::connectrpc::ConnectError,
@@ -1426,12 +1440,14 @@ where
     /// Call the Sync RPC with explicit per-call options. Options override [`ClientConfig`](::connectrpc::client::ClientConfig) defaults.
     pub async fn sync_with_options(
         &self,
-        request: crate::generated::kiln::v1::SyncRequest,
+        request: crate::generated::kiln::runner::v1::SyncRequest,
         options: ::connectrpc::client::CallOptions,
     ) -> Result<
         ::connectrpc::client::UnaryResponse<
             ::buffa::view::OwnedView<
-                crate::generated::kiln::v1::__buffa::view::SyncResponseView<'static>,
+                crate::generated::kiln::runner::v1::__buffa::view::SyncResponseView<
+                    'static,
+                >,
             >,
         >,
         ::connectrpc::ConnectError,
@@ -1445,14 +1461,14 @@ where
             )
             .await
     }
-    /// Call the PushJobEvents RPC. Sends a request to /kiln.v1.RunnerService/PushJobEvents.
+    /// Call the PushJobEvents RPC. Sends a request to /kiln.runner.v1.RunnerService/PushJobEvents.
     pub async fn push_job_events(
         &self,
-        request: crate::generated::kiln::v1::PushJobEventsRequest,
+        request: crate::generated::kiln::runner::v1::PushJobEventsRequest,
     ) -> Result<
         ::connectrpc::client::UnaryResponse<
             ::buffa::view::OwnedView<
-                crate::generated::kiln::v1::__buffa::view::PushJobEventsResponseView<
+                crate::generated::kiln::runner::v1::__buffa::view::PushJobEventsResponseView<
                     'static,
                 >,
             >,
@@ -1468,12 +1484,12 @@ where
     /// Call the PushJobEvents RPC with explicit per-call options. Options override [`ClientConfig`](::connectrpc::client::ClientConfig) defaults.
     pub async fn push_job_events_with_options(
         &self,
-        request: crate::generated::kiln::v1::PushJobEventsRequest,
+        request: crate::generated::kiln::runner::v1::PushJobEventsRequest,
         options: ::connectrpc::client::CallOptions,
     ) -> Result<
         ::connectrpc::client::UnaryResponse<
             ::buffa::view::OwnedView<
-                crate::generated::kiln::v1::__buffa::view::PushJobEventsResponseView<
+                crate::generated::kiln::runner::v1::__buffa::view::PushJobEventsResponseView<
                     'static,
                 >,
             >,
@@ -1490,14 +1506,14 @@ where
             )
             .await
     }
-    /// Call the CompleteJob RPC. Sends a request to /kiln.v1.RunnerService/CompleteJob.
+    /// Call the CompleteJob RPC. Sends a request to /kiln.runner.v1.RunnerService/CompleteJob.
     pub async fn complete_job(
         &self,
-        request: crate::generated::kiln::v1::CompleteJobRequest,
+        request: crate::generated::kiln::runner::v1::CompleteJobRequest,
     ) -> Result<
         ::connectrpc::client::UnaryResponse<
             ::buffa::view::OwnedView<
-                crate::generated::kiln::v1::__buffa::view::CompleteJobResponseView<
+                crate::generated::kiln::runner::v1::__buffa::view::CompleteJobResponseView<
                     'static,
                 >,
             >,
@@ -1513,12 +1529,12 @@ where
     /// Call the CompleteJob RPC with explicit per-call options. Options override [`ClientConfig`](::connectrpc::client::ClientConfig) defaults.
     pub async fn complete_job_with_options(
         &self,
-        request: crate::generated::kiln::v1::CompleteJobRequest,
+        request: crate::generated::kiln::runner::v1::CompleteJobRequest,
         options: ::connectrpc::client::CallOptions,
     ) -> Result<
         ::connectrpc::client::UnaryResponse<
             ::buffa::view::OwnedView<
-                crate::generated::kiln::v1::__buffa::view::CompleteJobResponseView<
+                crate::generated::kiln::runner::v1::__buffa::view::CompleteJobResponseView<
                     'static,
                 >,
             >,
@@ -1535,14 +1551,14 @@ where
             )
             .await
     }
-    /// Call the LookupCache RPC. Sends a request to /kiln.v1.RunnerService/LookupCache.
+    /// Call the LookupCache RPC. Sends a request to /kiln.runner.v1.RunnerService/LookupCache.
     pub async fn lookup_cache(
         &self,
-        request: crate::generated::kiln::v1::LookupCacheRequest,
+        request: crate::generated::kiln::runner::v1::LookupCacheRequest,
     ) -> Result<
         ::connectrpc::client::UnaryResponse<
             ::buffa::view::OwnedView<
-                crate::generated::kiln::v1::__buffa::view::LookupCacheResponseView<
+                crate::generated::kiln::runner::v1::__buffa::view::LookupCacheResponseView<
                     'static,
                 >,
             >,
@@ -1558,12 +1574,12 @@ where
     /// Call the LookupCache RPC with explicit per-call options. Options override [`ClientConfig`](::connectrpc::client::ClientConfig) defaults.
     pub async fn lookup_cache_with_options(
         &self,
-        request: crate::generated::kiln::v1::LookupCacheRequest,
+        request: crate::generated::kiln::runner::v1::LookupCacheRequest,
         options: ::connectrpc::client::CallOptions,
     ) -> Result<
         ::connectrpc::client::UnaryResponse<
             ::buffa::view::OwnedView<
-                crate::generated::kiln::v1::__buffa::view::LookupCacheResponseView<
+                crate::generated::kiln::runner::v1::__buffa::view::LookupCacheResponseView<
                     'static,
                 >,
             >,
@@ -1580,14 +1596,14 @@ where
             )
             .await
     }
-    /// Call the CommitCache RPC. Sends a request to /kiln.v1.RunnerService/CommitCache.
+    /// Call the CommitCache RPC. Sends a request to /kiln.runner.v1.RunnerService/CommitCache.
     pub async fn commit_cache(
         &self,
-        request: crate::generated::kiln::v1::CommitCacheRequest,
+        request: crate::generated::kiln::runner::v1::CommitCacheRequest,
     ) -> Result<
         ::connectrpc::client::UnaryResponse<
             ::buffa::view::OwnedView<
-                crate::generated::kiln::v1::__buffa::view::CommitCacheResponseView<
+                crate::generated::kiln::runner::v1::__buffa::view::CommitCacheResponseView<
                     'static,
                 >,
             >,
@@ -1603,12 +1619,12 @@ where
     /// Call the CommitCache RPC with explicit per-call options. Options override [`ClientConfig`](::connectrpc::client::ClientConfig) defaults.
     pub async fn commit_cache_with_options(
         &self,
-        request: crate::generated::kiln::v1::CommitCacheRequest,
+        request: crate::generated::kiln::runner::v1::CommitCacheRequest,
         options: ::connectrpc::client::CallOptions,
     ) -> Result<
         ::connectrpc::client::UnaryResponse<
             ::buffa::view::OwnedView<
-                crate::generated::kiln::v1::__buffa::view::CommitCacheResponseView<
+                crate::generated::kiln::runner::v1::__buffa::view::CommitCacheResponseView<
                     'static,
                 >,
             >,
@@ -1625,14 +1641,14 @@ where
             )
             .await
     }
-    /// Call the PrepareUpload RPC. Sends a request to /kiln.v1.RunnerService/PrepareUpload.
+    /// Call the PrepareUpload RPC. Sends a request to /kiln.runner.v1.RunnerService/PrepareUpload.
     pub async fn prepare_upload(
         &self,
-        request: crate::generated::kiln::v1::PrepareUploadRequest,
+        request: crate::generated::kiln::runner::v1::PrepareUploadRequest,
     ) -> Result<
         ::connectrpc::client::UnaryResponse<
             ::buffa::view::OwnedView<
-                crate::generated::kiln::v1::__buffa::view::PrepareUploadResponseView<
+                crate::generated::kiln::runner::v1::__buffa::view::PrepareUploadResponseView<
                     'static,
                 >,
             >,
@@ -1648,12 +1664,12 @@ where
     /// Call the PrepareUpload RPC with explicit per-call options. Options override [`ClientConfig`](::connectrpc::client::ClientConfig) defaults.
     pub async fn prepare_upload_with_options(
         &self,
-        request: crate::generated::kiln::v1::PrepareUploadRequest,
+        request: crate::generated::kiln::runner::v1::PrepareUploadRequest,
         options: ::connectrpc::client::CallOptions,
     ) -> Result<
         ::connectrpc::client::UnaryResponse<
             ::buffa::view::OwnedView<
-                crate::generated::kiln::v1::__buffa::view::PrepareUploadResponseView<
+                crate::generated::kiln::runner::v1::__buffa::view::PrepareUploadResponseView<
                     'static,
                 >,
             >,

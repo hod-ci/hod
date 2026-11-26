@@ -21,7 +21,8 @@ use connectrpc::client::CallOptions;
 use kiln_api::ReasonCode;
 use kiln_engine::{StorageError, StorageErrorKind};
 use kiln_pipeline::ir;
-use kiln_proto::kiln::internal::v1 as pipe;
+use kiln_runner_proto::kiln::runner::internal::v1 as pipe;
+use kiln_runner_proto::kiln::runner::v1 as rp;
 use pipe::__buffa::oneof::{job_message, storage_reply, storage_request, supervisor_message};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::{ChildStdin, ChildStdout, Command};
@@ -53,7 +54,7 @@ pub(crate) enum Control {
 
 /// How long a job gets to stop after SIGTERM before SIGKILL: the server's
 /// cancel grace, at least 1 s.
-pub(crate) fn grace(a: &ir::JobAssignment) -> Duration {
+pub(crate) fn grace(a: &rp::JobAssignment) -> Duration {
     Duration::from_millis(a.cancel_grace_ms.max(1000))
 }
 
@@ -61,7 +62,7 @@ pub(crate) fn grace(a: &ir::JobAssignment) -> Duration {
 /// failed, or abandon it when its lease is gone.
 pub(crate) async fn run(
     shared: Arc<Shared>,
-    a: ir::JobAssignment,
+    a: rp::JobAssignment,
     control: watch::Receiver<Control>,
 ) {
     let job = a.job_id.clone();
@@ -97,13 +98,13 @@ struct Task {
     /// The server client for this job's RPCs, with its job token, so they
     /// keep working when the runner's access token lapses (ADR-0013).
     client: Arc<Client>,
-    a: ir::JobAssignment,
+    a: rp::JobAssignment,
     dir: PathBuf,
     /// Events not yet accepted by the server, in order.
-    events: Vec<ir::JobEvent>,
+    events: Vec<rp::JobEvent>,
     event_bytes: usize,
     /// File archives uploaded, for `CompleteJob`.
-    files: Vec<ir::Blob>,
+    files: Vec<rp::Blob>,
     control: watch::Receiver<Control>,
     /// The server asked to cancel the job.
     cancelled: bool,
@@ -117,7 +118,7 @@ struct Task {
 type Reply = Result<Option<(PathBuf, bool)>, StorageError>;
 
 /// The assigned job's name.
-pub(crate) fn job_name(a: &ir::JobAssignment) -> &str {
+pub(crate) fn job_name(a: &rp::JobAssignment) -> &str {
     a.job.as_option().map_or("", |j| j.name.as_str())
 }
 
@@ -150,12 +151,12 @@ impl Task {
         {
             // Nothing ran: the setup log says why.
             let msg = format!("kiln: checking out {}: {e}\n", source.clone_url);
-            self.events.push(ir::JobEvent {
+            self.events.push(rp::JobEvent {
                 seq: 1,
                 time_ms: now_ms(),
                 event: Some(
-                    ir::LogChunk {
-                        stream: Some(ir::__buffa::oneof::log_chunk::Stream::Setup(true)),
+                    rp::LogChunk {
+                        stream: Some(rp::__buffa::oneof::log_chunk::Stream::Setup(true)),
                         data: msg.into_bytes(),
                         ..Default::default()
                     }
@@ -352,7 +353,7 @@ impl Task {
             return;
         }
         let client = self.client.clone();
-        let req = ir::PushJobEventsRequest {
+        let req = rp::PushJobEventsRequest {
             job_id: self.a.job_id.clone(),
             events: self.events.clone(),
             ..Default::default()
@@ -407,16 +408,16 @@ impl Task {
     /// Completes the job.
     async fn complete(
         &mut self,
-        outcome: impl Into<EnumValue<ir::JobOutcome>>,
+        outcome: impl Into<EnumValue<rp::JobOutcome>>,
         reason: &str,
         last_seq: u64,
         outputs: impl IntoIterator<Item = (String, ir::OutputValue)>,
     ) {
-        let req = ir::CompleteJobRequest {
+        let req = rp::CompleteJobRequest {
             job_id: self.a.job_id.clone(),
             outcome: outcome.into(),
             reason: reason.into(),
-            files: MessageField::some(ir::JobFiles {
+            files: MessageField::some(rp::JobFiles {
                 archives: self.files.clone(),
                 ..Default::default()
             }),
@@ -472,7 +473,7 @@ struct StorageCtx {
     shared: Arc<Shared>,
     /// The job's own server client (see [`Task`]).
     client: Arc<Client>,
-    a: ir::JobAssignment,
+    a: rp::JobAssignment,
     dir: PathBuf,
 }
 
@@ -482,7 +483,7 @@ impl StorageCtx {
     async fn handle(
         self: Arc<Self>,
         r: pipe::StorageRequest,
-    ) -> (pipe::SupervisorMessage, Option<ir::Blob>) {
+    ) -> (pipe::SupervisorMessage, Option<rp::Blob>) {
         let id = r.id;
         let put = matches!(
             r.request,
@@ -498,7 +499,7 @@ impl StorageCtx {
             Some(storage_request::Request::PutFiles(p)) => {
                 let staged = Path::new(&p.dir);
                 let up = self
-                    .pack_and_upload(staged, ir::BlobKind::BLOB_KIND_FILES, id)
+                    .pack_and_upload(staged, rp::BlobKind::BLOB_KIND_FILES, id)
                     .await;
                 let _ = tokio::fs::remove_dir_all(staged).await;
                 up.map(|blob| {
@@ -574,7 +575,7 @@ impl StorageCtx {
         if self.a.cache.is_unset() {
             return Ok(None);
         }
-        let req = ir::LookupCacheRequest {
+        let req = rp::LookupCacheRequest {
             job_id: self.a.job_id.clone(),
             key: key.into(),
             kind: kind(family).into(),
@@ -616,9 +617,9 @@ impl StorageCtx {
             return Ok(());
         }
         let blob = self
-            .pack_and_upload(staged, ir::BlobKind::BLOB_KIND_CACHE, id)
+            .pack_and_upload(staged, rp::BlobKind::BLOB_KIND_CACHE, id)
             .await?;
-        let req = ir::CommitCacheRequest {
+        let req = rp::CommitCacheRequest {
             job_id: self.a.job_id.clone(),
             key: key.into(),
             blob: MessageField::some(blob),
@@ -637,7 +638,7 @@ impl StorageCtx {
     }
 
     /// Downloads `blob` to `file`, checks it, and unpacks it into `dir`.
-    async fn fetch(&self, blob: &ir::Blob, file: &Path, dir: &Path) -> Result<(), StorageError> {
+    async fn fetch(&self, blob: &rp::Blob, file: &Path, dir: &Path) -> Result<(), StorageError> {
         let sha256 = download(&self.shared.http, &blob.url, file).await?;
         if !blob.sha256.is_empty() && sha256 != blob.sha256 {
             return Err(StorageError::failed(format!(
@@ -656,9 +657,9 @@ impl StorageCtx {
     async fn pack_and_upload(
         &self,
         staged: &Path,
-        kind: ir::BlobKind,
+        kind: rp::BlobKind,
         id: u64,
-    ) -> Result<ir::Blob, StorageError> {
+    ) -> Result<rp::Blob, StorageError> {
         let file = self.dir.join(format!("upload-{id}.tar.gz"));
         let (s, f) = (staged.to_path_buf(), file.clone());
         let packed = tokio::task::spawn_blocking(move || archive::pack(&s, &f))
@@ -666,7 +667,7 @@ impl StorageCtx {
             .map_err(|e| StorageError::failed(e.to_string()))?
             .map_err(|e| StorageError::failed(format!("packing: {e}")))?;
         let size = i64::try_from(packed.size).unwrap_or(i64::MAX);
-        let req = ir::PrepareUploadRequest {
+        let req = rp::PrepareUploadRequest {
             job_id: self.a.job_id.clone(),
             kind: kind.into(),
             size,
@@ -686,7 +687,7 @@ impl StorageCtx {
         })
         .await;
         let _ = tokio::fs::remove_file(&file).await;
-        Ok(ir::Blob {
+        Ok(rp::Blob {
             key: up?,
             size,
             sha256: packed.sha256,
@@ -716,11 +717,11 @@ impl Group {
 }
 
 /// A step cache entry has no family; a dependency cache entry has one.
-fn kind(family: &str) -> ir::CacheKind {
+fn kind(family: &str) -> rp::CacheKind {
     if family.is_empty() {
-        ir::CacheKind::CACHE_KIND_STEP
+        rp::CacheKind::CACHE_KIND_STEP
     } else {
-        ir::CacheKind::CACHE_KIND_DEPENDENCY
+        rp::CacheKind::CACHE_KIND_DEPENDENCY
     }
 }
 

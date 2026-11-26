@@ -6,15 +6,16 @@ use std::time::Duration;
 
 use buffa::EnumValue;
 use connectrpc::ConnectError;
-use ir::__buffa::oneof::log_chunk;
 use kiln_api::ReasonCode;
 use kiln_pipeline::ir;
+use kiln_runner_proto::kiln::runner::v1 as rp;
 use kiln_store::Ending;
+use rp::__buffa::oneof::log_chunk;
 use uuid::Uuid;
 
 /// What a runner says it is, checked.
 pub(super) fn runner_info(
-    info: Option<&ir::RunnerInfo>,
+    info: Option<&rp::RunnerInfo>,
 ) -> Result<kiln_store::RunnerInfo, ConnectError> {
     let info = info.ok_or_else(|| {
         ConnectError::invalid_argument(
@@ -38,9 +39,9 @@ pub(super) fn runner_info(
 }
 
 /// A credential message for `token`, expiring `ttl` from now.
-pub(super) fn credential(token: String, ttl: Duration) -> ir::Credential {
+pub(super) fn credential(token: String, ttl: Duration) -> rp::Credential {
     let expires = time::OffsetDateTime::now_utc() + ttl;
-    ir::Credential {
+    rp::Credential {
         token,
         expires_at_ms: i64::try_from(expires.unix_timestamp_nanos() / 1_000_000)
             .unwrap_or(i64::MAX),
@@ -72,10 +73,10 @@ pub(super) fn token_job(token: &kiln_store::JobToken, job_id: &str) -> Result<Uu
 /// How a job ended, from the outcome its runner reports. The outcome's
 /// reason code decides the result (runner-protocol.md, section 6).
 pub(super) fn reported_ending(
-    outcome: EnumValue<ir::JobOutcome>,
+    outcome: EnumValue<rp::JobOutcome>,
     reason: &str,
 ) -> Result<Ending, ConnectError> {
-    use ir::JobOutcome as O;
+    use rp::JobOutcome as O;
     let code = match outcome {
         EnumValue::Known(O::JOB_OUTCOME_SUCCESS) => return Ok(Ending::success()),
         EnumValue::Known(O::JOB_OUTCOME_SCRIPT) => ReasonCode::Script,
@@ -99,7 +100,7 @@ pub(super) fn reported_ending(
 }
 
 /// The service whose log a chunk is from; `None` for the job's log.
-pub(super) fn log_service(c: &ir::LogChunk) -> Option<&str> {
+pub(super) fn log_service(c: &rp::LogChunk) -> Option<&str> {
     match &c.stream {
         Some(log_chunk::Stream::Service(s)) => Some(s),
         _ => None,

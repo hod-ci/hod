@@ -1,9 +1,9 @@
 syntax = "proto3";
 
-package kiln.internal.v1;
+package kiln.runner.internal.v1;
 
+import "kiln/runner/v1/runner.proto";
 import "kiln/v1/pipeline.proto";
-import "kiln/v1/runner.proto";
 
 // The pipe between `kiln runner` (the supervisor) and `kiln runner job` (one
 // job's process), ADR-0010 and docs/design/runner-protocol.md, section 10.
@@ -25,7 +25,7 @@ message SupervisorMessage {
 // JobStart tells the job process what to run.
 message JobStart {
   // The job, as the server assigned it.
-  kiln.v1.JobAssignment assignment = 1;
+  kiln.runner.v1.JobAssignment assignment = 1;
   // The checked-out source at the assignment's commit, prepared by the
   // supervisor (which holds the job token).
   string source_dir = 2;
@@ -106,7 +106,7 @@ message JobMessage {
   // The message.
   oneof message {
     // Something that happened in the job, for PushJobEvents.
-    kiln.v1.JobEvent event = 1;
+    kiln.runner.v1.JobEvent event = 1;
     // A storage operation for the supervisor to carry out.
     StorageRequest request = 2;
     // The job ended. Always the last message.
@@ -187,7 +187,7 @@ message CachePut {
 // JobDone reports how the job ended.
 message JobDone {
   // How it ended.
-  kiln.v1.JobOutcome outcome = 1;
+  kiln.runner.v1.JobOutcome outcome = 1;
   // Why, for people, when it didn't succeed.
   string reason = 2;
   // Sequence number of the last event sent.
