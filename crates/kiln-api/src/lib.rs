@@ -985,6 +985,112 @@ pub fn path_segment(s: &str) -> String {
     out
 }
 
+/// A stored secret (docs/design/secrets.md, section 4): org-wide, or one
+/// project's. Never its value: values are write-only.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Secret {
+    /// Its name, as pipelines grant it (`secrets: [NAME]`).
+    pub name: String,
+    /// Its project; absent for an org-wide secret, which every project of
+    /// the org sees unless the project has one of the same name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    /// A CEL rule over the run's `event` that must hold for the secret to
+    /// be released, such as `event.is_default_branch`; empty for none.
+    pub rule: String,
+    /// Counts up with every new value.
+    pub version: i32,
+    /// Who created it.
+    pub created_by: String,
+    /// Who set its value or rule last.
+    pub updated_by: String,
+    /// When it was created.
+    #[serde(with = "time::serde::rfc3339")]
+    #[cfg_attr(feature = "openapi", schema(value_type = String, format = DateTime))]
+    pub created_at: OffsetDateTime,
+    /// When its value or rule last changed.
+    #[serde(with = "time::serde::rfc3339")]
+    #[cfg_attr(feature = "openapi", schema(value_type = String, format = DateTime))]
+    pub updated_at: OffsetDateTime,
+}
+
+/// `GET /api/v1/orgs/{org}/secrets`: secrets, org-wide first, then by
+/// project and name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SecretList {
+    /// The secrets.
+    pub secrets: Vec<Secret>,
+}
+
+/// `PUT /api/v1/orgs/{org}/secrets/{name}` or
+/// `PUT /api/v1/orgs/{org}/projects/{project}/secrets/{name}`: create a
+/// secret or replace its value.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct SetSecret {
+    /// The value: at least 8 bytes, whitespace around it not counted, and at
+    /// most 48 KiB. A multi-line value needs a line of 4 bytes or more.
+    #[cfg_attr(feature = "openapi", schema(value_type = String))]
+    pub value: SecretValue,
+    /// A new rule, as in [`Secret::rule`]; empty for none. Absent: the
+    /// current rule stays (none, for a new secret).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rule: Option<String>,
+}
+
+/// `PATCH /api/v1/orgs/{org}/secrets/{name}` or
+/// `PATCH /api/v1/orgs/{org}/projects/{project}/secrets/{name}`: change a
+/// secret's rule, keeping its value.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct UpdateSecret {
+    /// The rule, as in [`Secret::rule`]; empty for none.
+    pub rule: String,
+}
+
+/// A secret's value on its way to the server: printed as `[REDACTED]`,
+/// wiped from memory when dropped.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct SecretValue(String);
+
+impl SecretValue {
+    /// A value.
+    pub fn new(value: String) -> SecretValue {
+        SecretValue(value)
+    }
+
+    /// The value itself.
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for SecretValue {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("[REDACTED]")
+    }
+}
+
+impl Drop for SecretValue {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.0);
+    }
+}
+
+/// Whether `s` can be a secret's name: as in pipelines, a letter or `_`,
+/// then letters, digits and `_`, such as `NPM_TOKEN`. At most 100 bytes.
+pub fn is_valid_secret_name(s: &str) -> bool {
+    let mut b = s.bytes();
+    s.len() <= 100
+        && matches!(b.next(), Some(c) if c.is_ascii_alphabetic() || c == b'_')
+        && b.all(|c| c.is_ascii_alphanumeric() || c == b'_')
+}
+
 /// The path of a run, relative to the server's URL.
 pub fn run_path(org: &str, project: &str, number: i64) -> String {
     format!("{PREFIX}/orgs/{org}/projects/{project}/runs/{number}")

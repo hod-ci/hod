@@ -329,6 +329,26 @@ enum Compiled {
 /// (ADR-0010). Triggers come before vars: vars may read fields the events
 /// they don't fire for lack.
 async fn compile(src: String, event: ir::Event) -> Result<Compiled, Error> {
+    with_checker(move |checker| {
+        let pipeline = kiln_pipeline::compile(PIPELINE_FILE, &src, checker)
+            .map_err(|d| Error::Pipeline(d.to_string()))?;
+        let (fires, why) = kiln_pipeline::plan::triggered(&pipeline.ir, &event);
+        if !fires {
+            return Ok(Compiled::NotTriggered(why));
+        }
+        pipeline
+            .eval_vars(&event)
+            .map_err(|e| Error::Pipeline(format!("{PIPELINE_FILE}: vars: {e}")))?;
+        Ok(Compiled::Ready(Box::new((pipeline.ir, event))))
+    })
+    .await?
+}
+
+/// Runs `f` with a CEL checker on a blocking thread: the checker runs wasm
+/// that can't run on a tokio thread at all (ADR-0010).
+pub(crate) async fn with_checker<R: Send + 'static>(
+    f: impl FnOnce(&mut kiln_cel::Checker) -> R + Send + 'static,
+) -> Result<R, Error> {
     thread_local! {
         // Loading the checker's wasm module is the slow part; keep one per
         // blocking thread (it isn't thread-safe).
@@ -342,21 +362,11 @@ async fn compile(src: String, event: ir::Event) -> Result<Compiled, Error> {
                         .map_err(|e| Error::Internal(format!("CEL checker: {e}")))?,
                 );
             }
-            let checker = slot.as_mut().expect("just set");
-            let pipeline = kiln_pipeline::compile(PIPELINE_FILE, &src, checker)
-                .map_err(|d| Error::Pipeline(d.to_string()))?;
-            let (fires, why) = kiln_pipeline::plan::triggered(&pipeline.ir, &event);
-            if !fires {
-                return Ok(Compiled::NotTriggered(why));
-            }
-            pipeline
-                .eval_vars(&event)
-                .map_err(|e| Error::Pipeline(format!("{PIPELINE_FILE}: vars: {e}")))?;
-            Ok(Compiled::Ready(Box::new((pipeline.ir, event))))
+            Ok(f(slot.as_mut().expect("just set")))
         })
     })
     .await
-    .map_err(|e| Error::Internal(format!("compiling: {e}")))?
+    .map_err(|e| Error::Internal(format!("CEL checker: {e}")))?
 }
 
 /// "owner/name" from a repository URL's path, without `.git`.

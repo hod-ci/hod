@@ -264,3 +264,283 @@ async fn a_value_moved_to_another_secret_does_not_open() {
         report.failed
     );
 }
+
+/// Calls the API; returns the status and the body as text.
+async fn call(
+    s: &kiln_server::testing::TestServer,
+    method: reqwest::Method,
+    path: &str,
+    body: Option<serde_json::Value>,
+) -> (u16, String) {
+    let mut r = reqwest::Client::new()
+        .request(method, format!("{}/api/v1{path}", s.url))
+        .bearer_auth(kiln_server::testing::TEST_TOKEN);
+    if let Some(b) = body {
+        r = r.json(&b);
+    }
+    let r = r.send().await.unwrap();
+    (r.status().as_u16(), r.text().await.unwrap())
+}
+
+/// The value and the forms of it a careless response might hold.
+fn forms(value: &str) -> Vec<String> {
+    use base64::Engine;
+    vec![
+        value.to_string(),
+        base64::engine::general_purpose::STANDARD.encode(value),
+        hex::encode(value),
+        value.chars().rev().collect(),
+    ]
+}
+
+#[tokio::test]
+async fn secrets_are_set_listed_changed_and_deleted_without_values() {
+    use reqwest::Method;
+    let Some(s) = kiln_server::testing::TestServer::start().await else {
+        return;
+    };
+    s.app
+        .store
+        .ensure_project(s.app.org, "https://git.test/acme/app", "app", "main")
+        .await
+        .unwrap();
+    let value = "npm_s3cr3t-value-0123456789";
+    let bodies = std::cell::RefCell::new(Vec::new());
+    let expect = async |method: Method, path: &str, body, status: u16| {
+        let (got, text) = call(&s, method.clone(), path, body).await;
+        assert_eq!(got, status, "{method} {path}: {text}");
+        bodies.borrow_mut().push(text.clone());
+        text
+    };
+    let project = "/orgs/acme/projects/app/secrets/NPM_TOKEN";
+    let org = "/orgs/acme/secrets/NPM_TOKEN";
+    let set = |rule: Option<&str>| {
+        let mut b = serde_json::json!({ "value": value });
+        if let Some(r) = rule {
+            b["rule"] = r.into();
+        }
+        Some(b)
+    };
+    let created = expect(Method::PUT, project, set(None), 201).await;
+    let created: kiln_api::Secret = serde_json::from_str(&created).unwrap();
+    assert_eq!(created.project.as_deref(), Some("app"));
+    assert_eq!((created.version, created.rule.as_str()), (1, ""));
+    let replaced = expect(
+        Method::PUT,
+        project,
+        set(Some(" event.is_default_branch ")),
+        200,
+    )
+    .await;
+    let replaced: kiln_api::Secret = serde_json::from_str(&replaced).unwrap();
+    assert_eq!(
+        (replaced.version, replaced.rule.as_str()),
+        (2, "event.is_default_branch")
+    );
+    // A new value without a rule keeps the rule.
+    let kept = expect(Method::PUT, project, set(None), 200).await;
+    let kept: kiln_api::Secret = serde_json::from_str(&kept).unwrap();
+    assert_eq!(
+        (kept.version, kept.rule.as_str()),
+        (3, "event.is_default_branch")
+    );
+    expect(Method::PUT, org, set(None), 201).await;
+    expect(
+        Method::PUT,
+        "/orgs/acme/secrets/SLACK_TOKEN",
+        set(Some("event.type == \"tag\"")),
+        201,
+    )
+    .await;
+
+    let list = |text: String| -> Vec<String> {
+        let l: kiln_api::SecretList = serde_json::from_str(&text).unwrap();
+        l.secrets
+            .into_iter()
+            .map(|s| format!("{}/{}", s.project.unwrap_or_default(), s.name))
+            .collect()
+    };
+    assert_eq!(
+        list(expect(Method::GET, "/orgs/acme/secrets", None, 200).await),
+        ["/NPM_TOKEN", "/SLACK_TOKEN", "app/NPM_TOKEN"]
+    );
+    assert_eq!(
+        list(expect(Method::GET, "/orgs/acme/secrets?project=app", None, 200).await).len(),
+        3
+    );
+    expect(Method::GET, project, None, 200).await;
+    expect(Method::GET, org, None, 200).await;
+
+    // The rule changes alone; the value and version stay.
+    let patched = expect(
+        Method::PATCH,
+        project,
+        Some(serde_json::json!({ "rule": "" })),
+        200,
+    )
+    .await;
+    let patched: kiln_api::Secret = serde_json::from_str(&patched).unwrap();
+    assert_eq!((patched.version, patched.rule.as_str()), (3, ""));
+    let row = s
+        .app
+        .store
+        .sealed_secret(s.app.org, Some(created_id(&s).await), "NPM_TOKEN")
+        .await
+        .unwrap()
+        .unwrap();
+    let ctx = SecretContext {
+        org: s.app.org,
+        project: row.project_id,
+        name: "NPM_TOKEN",
+        version: 3,
+    };
+    let plain = s.app.secrets.as_ref().unwrap().open(ctx, &row.sealed).await;
+    assert_eq!(plain.unwrap().expose_secret(), value.as_bytes());
+
+    // Refusals, none quoting the value.
+    for (body, path, want, status) in [
+        (
+            set(None),
+            "/orgs/acme/secrets/bad-name",
+            "not a secret name",
+            400,
+        ),
+        (
+            Some(serde_json::json!({ "value": "short" })),
+            org,
+            "values under 8 can't be masked",
+            400,
+        ),
+        (
+            Some(serde_json::json!({ "value": "{\n}\n[\n]\n{\n}\n" })),
+            org,
+            "none of its lines",
+            400,
+        ),
+        (
+            Some(serde_json::json!({ "value": "x".repeat(48 * 1024 + 1) })),
+            org,
+            "the limit is 49152",
+            400,
+        ),
+        (set(Some("event.nope")), org, "undefined field 'nope'", 400),
+        (set(Some("event.branch")), org, "not a bool", 400),
+        (set(Some("event.is_default_branch &&")), org, "rule", 400),
+        (
+            set(None),
+            "/orgs/acme/projects/nope/secrets/X_Y",
+            "no project",
+            404,
+        ),
+        (
+            Some(serde_json::json!({ "value": value, "extra": 1 })),
+            org,
+            "unknown field",
+            400,
+        ),
+    ] {
+        let text = expect(Method::PUT, path, body, status).await;
+        assert!(text.contains(want), "{path}: {text}");
+    }
+    let text = expect(
+        Method::PATCH,
+        "/orgs/acme/secrets/MISSING",
+        Some(serde_json::json!({ "rule": "true" })),
+        404,
+    )
+    .await;
+    assert!(text.contains("no secret MISSING"), "{text}");
+
+    expect(Method::DELETE, org, None, 204).await;
+    expect(Method::DELETE, org, None, 404).await;
+    expect(Method::GET, org, None, 404).await;
+    assert_eq!(
+        list(expect(Method::GET, "/orgs/acme/secrets", None, 200).await),
+        ["/SLACK_TOKEN", "app/NPM_TOKEN"]
+    );
+
+    for text in bodies.borrow().iter() {
+        for f in forms(value) {
+            assert!(!text.contains(&f), "a response holds the value: {text}");
+        }
+    }
+    assert_no_plaintext(&s.app.store, &[value]).await;
+}
+
+async fn created_id(s: &kiln_server::testing::TestServer) -> Uuid {
+    s.app
+        .store
+        .list_projects(s.app.org)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|p| p.name == "app")
+        .unwrap()
+        .id
+}
+
+/// A `pg_dump` of the store's database holds none of `values`, in any of
+/// their forms. Needs the test Postgres container; skipped without it,
+/// unless KILN_REQUIRE_DOCKER is set.
+async fn assert_no_plaintext(store: &Store, values: &[&str]) {
+    let db: String = sqlx::query_scalar("SELECT current_database()")
+        .fetch_one(store.pool())
+        .await
+        .unwrap();
+    let out = std::process::Command::new("docker")
+        .args([
+            "exec",
+            "kiln-test-postgres",
+            "pg_dump",
+            "-U",
+            "postgres",
+            &db,
+        ])
+        .output();
+    let dump = match out {
+        Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).into_owned(),
+        other => {
+            assert!(
+                std::env::var_os("KILN_REQUIRE_DOCKER").is_none(),
+                "pg_dump in kiln-test-postgres failed: {other:?}"
+            );
+            eprintln!("skipping the pg_dump check: {other:?}");
+            return;
+        }
+    };
+    assert!(
+        dump.contains("COPY public.secrets"),
+        "no secrets table in the dump"
+    );
+    for v in values {
+        for f in forms(v) {
+            assert!(!dump.contains(&f), "the dump holds a secret ({f:?})");
+        }
+    }
+}
+
+#[tokio::test]
+async fn without_a_key_the_server_stores_no_secrets() {
+    let Some(store) = kiln_store::testing::database().await else {
+        return;
+    };
+    let k = Keys::new();
+    let app = start(&store, &k.config(&[])).await.unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let task = tokio::spawn(kiln_server::serve(
+        std::sync::Arc::new(app),
+        listener,
+        std::future::pending(),
+    ));
+    let r = reqwest::Client::new()
+        .put(format!("{url}/api/v1/orgs/acme/secrets/NPM_TOKEN"))
+        .bearer_auth(kiln_server::testing::TEST_TOKEN)
+        .json(&serde_json::json!({ "value": "npm_0123456789" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 503);
+    assert!(r.text().await.unwrap().contains("kiln-server generate-key"));
+    task.abort();
+}

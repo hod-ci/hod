@@ -27,6 +27,8 @@ hmac.workspace = true
 jiff.workspace = true
 kiln-api = { workspace = true, features = ["openapi"] }
 kiln-cel.workspace = true
+# unmaskable(): which values can be secrets.
+kiln-executor.workspace = true
 kiln-pipeline.workspace = true
 kiln-proto = { workspace = true, features = ["connect", "identity"] }
 kiln-forge.workspace = true

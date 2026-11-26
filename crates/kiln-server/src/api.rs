@@ -9,6 +9,7 @@ mod logs;
 mod runners;
 mod runs;
 mod schedules;
+mod secrets;
 mod webhooks;
 
 use std::sync::{Arc, OnceLock};
@@ -98,7 +99,20 @@ fn routes() -> OpenApiRouter<Arc<App>> {
         .routes(routes!(schedules::pause_schedule))
         .routes(routes!(schedules::resume_schedule))
         .routes(routes!(schedules::run_schedule))
-        .routes(routes!(schedules::list_fires));
+        .routes(routes!(schedules::list_fires))
+        .routes(routes!(secrets::list_secrets))
+        .routes(routes!(
+            secrets::get_org_secret,
+            secrets::set_org_secret,
+            secrets::update_org_secret,
+            secrets::delete_org_secret
+        ))
+        .routes(routes!(
+            secrets::get_project_secret,
+            secrets::set_project_secret,
+            secrets::update_project_secret,
+            secrets::delete_project_secret
+        ));
     OpenApiRouter::with_openapi(ApiDoc::openapi()).nest(kiln_api::PREFIX, v1)
 }
 

@@ -2279,6 +2279,7 @@ dependencies = [
  "serde_json",
  "time",
  "utoipa",
+ "zeroize",
 ]
 
 [[package]]
@@ -2395,6 +2396,7 @@ dependencies = [
  "jiff",
  "kiln-api",
  "kiln-cel",
+ "kiln-executor",
  "kiln-forge",
  "kiln-pipeline",
  "kiln-proto",
