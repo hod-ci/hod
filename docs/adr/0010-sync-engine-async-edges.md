@@ -9,8 +9,8 @@
 - `kiln-engine` and `kiln-executor` stay synchronous, using threads, channels and the cancel flag they use today. `kiln run` uses them unchanged.
 - The **server** is async (tokio). It never runs the engine. Compiling and planning a pipeline is short, CPU-bound work and runs in `spawn_blocking`.
 - The **runner** draws the async boundary at the process boundary:
-  - `kiln runner`, the supervisor, is async. It does all network calls and holds the credentials.
-  - Each job runs in a child process, `kiln runner job`, that uses the synchronous engine. It has no network access and no credentials.
+  - `kiln-runner start`, the supervisor, is async. It does all network calls and holds the credentials.
+  - Each job runs in a child process, `kiln-runner job`, that uses the synchronous engine. It has no network access and no credentials.
   - The two talk over a pipe with length-prefixed protobuf messages. The job sends run events, and asks for step-cache lookups and blob uploads and downloads. The supervisor answers those requests.
   - Cancellation is SIGTERM to the job process, which takes the engine's existing Ctrl-C path.
 - The engine gets one new trait for step-cache and output storage. The local implementation is today's disk store. In the runner, the implementation asks the supervisor over the pipe.

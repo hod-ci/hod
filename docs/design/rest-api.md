@@ -15,7 +15,7 @@ The public API of `kiln-server`: what the `kiln` CLI, the web UI, scripts and in
   - **Until Kiln 0.1, v1 may break.** Nothing outside this repository calls the API yet, so a breaking change changes v1 in place, and `just breaking` is expected to flag it once.
   - From 0.1, a breaking change means `/api/v2`, served alongside v1 for a while.
 - **Resources are named by people's names, not IDs:** `/orgs/{org}/projects/{project}/runs/{number}`, as Buildkite does. Runs still have UUIDs (`id`), but URLs use the project's run number. Org and project names are `[A-Za-z0-9._-]`, so they appear in paths unescaped.
-- **Auth:** `Authorization: Bearer <token>`. For now the only token is the admin token. Per-user and per-org tokens come later, without changing paths. `/healthz`, `/readyz`, `/api/v1/openapi.json` and signed blob URLs need no token. Forge webhooks (`POST /orgs/{org}/webhooks/forgejo`) carry no token either: the forge signs their body with the webhook secret instead ([forges.md](forges.md)).
+- **Auth:** `Authorization: Bearer <token>`. For now the only token is the admin token. Per-user and per-org tokens come later, without changing paths. `/healthz`, `/readyz`, `/api/v1/openapi.json`, the runner downloads and signed blob URLs need no token. Forge webhooks (`POST /orgs/{org}/webhooks/forgejo`) carry no token either: the forge signs their body with the webhook secret instead ([forges.md](forges.md)).
 - **JSON:** snake_case field names; timestamps are RFC 3339 strings in UTC, `null` when unset; statuses are lowercase strings from a fixed set. Request bodies reject unknown fields, so typos fail loudly.
 - **Actions** that aren't plain create, read, update or delete are `POST` to a verb under the resource: `POST …/runs/{number}/cancel`, `POST …/runs/{number}/rerun`.
 - **Status and result:** a run's and a job's `status` says where it is (`queued`, `waiting`, `running`, `canceling`, `ended`, ...); once `ended`, `result` says how it ended (`null` until then), and a job's `reason_code` why it didn't succeed ([server-state.md](server-state.md), section 3). `reason` is the same for people. Clients check `status == "ended"`, not a list of final statuses.
@@ -54,6 +54,8 @@ Lists are paginated from the start, because adding pagination later breaks clien
 | Method and path | Does |
 |---|---|
 | `GET /server` | `{version, org}`: the server's version and default org |
+| `GET /runner-downloads` | No token. `{version, downloads: [{target, sha256, size}]}`: the kiln-runner builds the server hands out (`KILN_RUNNER_DOWNLOADS`), for `kiln runner start` to install ([ADR-0007](../adr/0007-rust.md)) |
+| `GET /runner-downloads/{target}` | No token. One build, `application/octet-stream`; 404 for a target it has none for |
 | `POST /orgs/{org}/runs` | Trigger a manual run: `{repo_url, sha, ref?}` → 201 with the run and its jobs. The project is created on the first trigger for a repository URL |
 | `GET /orgs/{org}/projects?repo=` | The org's projects, by name. `repo` finds the project for a repository whatever URL names it (`git@github.com:acme/app.git` matches `https://github.com/acme/app`): host and path are compared without case, scheme, user, port or `.git` (`kiln_api::repo_key`). This is how the CLI finds the project of a checkout |
 | `GET /orgs/{org}/runs?project=&ref=&sha=&limit=&cursor=` | The org's runs, newest first, without jobs. `ref` is a branch name or a full ref; `sha` a full commit SHA |

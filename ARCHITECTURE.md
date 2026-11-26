@@ -28,7 +28,7 @@ This covers the decisions that are hard to reverse. Detailed API specs live in `
                          ▲ pull jobs        │ upload / download
                          │ (outbound only)  │ (signed URLs)
                   ┌──────┴──────────────────┴──┐
-                  │ kiln runner (N instances)  │
+                  │ kiln-runner (N instances)  │
                   │  executor: container       │
                   │  (later: microVM, k8s pod) │
                   └────────────────────────────┘
@@ -46,8 +46,8 @@ One Rust binary. Every subsystem runs in-process so a single node works with no 
 - **Cache index.** Maps step cache keys to stored files.
 - **AI layer.** Failure triage, migration and an MCP server. It is optional and has no effect on correctness when disabled.
 
-### kiln runner (agent)
-A subcommand of the `kiln` binary, not a separate program ([ADR-0007](docs/adr/0007-rust.md)); it runs jobs with the same engine and executors as `kiln run`.
+### kiln-runner (agent)
+A binary of its own, which people start with `kiln runner start` ([ADR-0007](docs/adr/0007-rust.md)); it runs jobs with the same engine and executors as `kiln run`. Each server hands out the runner builds of its version, so `kiln runner start` installs the matching one.
 
 - Connects **outbound** to the server. It needs no inbound ports, so it works behind NAT and firewalls.
 - Registers with labels (`linux`, `amd64`, `gpu`, `large`, …) and pulls jobs that match. Runners belong to **pools** declared in the org config repo; each pool declares its executor, so pipelines choose runners by `runs-on` labels and never name an executor.
@@ -201,7 +201,7 @@ Full design: [docs/design/runner-protocol.md](docs/design/runner-protocol.md); m
 
 | Mode | Components | Use |
 |---|---|---|
-| **Single node** | `compose.yaml`: `kiln-server` + Postgres + local disk + a `kiln runner` | Evaluation, small teams. `docker compose up` and go. |
+| **Single node** | `compose.yaml`: `kiln-server` + Postgres + local disk + a `kiln-runner` | Evaluation, small teams. `docker compose up` and go. |
 | **Production** | 2+ servers behind a load balancer, Postgres, S3-compatible store, runner fleet | Most teams. |
 | **Kubernetes** | Helm chart, kubernetes executor with autoscaled runners | Larger fleets. |
 
@@ -232,7 +232,8 @@ To run multiple servers, scheduling uses DB-level locking (`SELECT … FOR UPDAT
 Cargo.toml             # workspace
 crates/
   kiln-server/         # binary
-  kiln/                # CLI and runner binary (`kiln runner`)
+  kiln/                # CLI binary; `kiln runner start` hands over to kiln-runner
+  kiln-runner/         # runner binary: supervisor and job process
   kiln-proto/          # the IR's code, generated from proto/kiln/v1 (buffa), committed
   kiln-runner-proto/   # the runner protocol's code, from proto/kiln/runner (buffa + connect-rust), committed
   kiln-api/            # REST API types (serde, utoipa), shared by the server and CLI

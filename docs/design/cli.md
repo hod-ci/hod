@@ -73,7 +73,8 @@ The conventions in section 2, without any full-screen UI. No server changes exce
   │   └── dash                          (phase C)
   ├── Admin
   │   ├── runner
-  │   │   ├── start                     ← kiln runner
+  │   │   ├── start                     ← kiln runner (runs kiln-runner start)
+  │   │   ├── install                   (installs the server's kiln-runner)
   │   │   └── tokens create|list|revoke ← kiln runner-tokens
   │   ├── github setup
   │   └── webhooks deliveries           ← kiln deliveries
@@ -81,7 +82,7 @@ The conventions in section 2, without any full-screen UI. No server changes exce
   └── version
   ```
 
-  Only `logs`, `watch` and `view` get top-level aliases, since they're typed many times a day; `rerun` and `cancel` live under `runs`. `kiln runner` becomes `kiln runner start`, so the Compose file, the docs and deploy scripts change with it. Nothing is released yet, so the old names go without deprecation aliases.
+  Only `logs`, `watch` and `view` get top-level aliases, since they're typed many times a day; `rerun` and `cancel` live under `runs`. `kiln runner` becomes `kiln runner start`, so the Compose file, the docs and deploy scripts change with it. Nothing is released yet, so the old names go without deprecation aliases. Since 2026-11-26 the runner is a binary of its own, `kiln-runner` ([ADR-0007](../adr/0007-rust.md)): `kiln runner start` hands over to it with the server and TLS settings resolved here, installing the server's build first when there's none on `PATH` (asking on a terminal, else `kiln runner install` or `KILN_RUNNER_INSTALL=yes`).
 - [x] **Global server flags.** `--server`, `--org`, `--ca-cert` and `--insecure-http` become global (`global = true`) instead of copied onto each command. "(needs KILN_TOKEN)" drops out of each command's help.
 - [x] **`kiln login` / `kiln logout`.** `login <url>` checks the token against the server and saves the server and token in `~/.config/kiln/hosts.yaml` (mode 0600, one entry per server, as gh's `hosts.yml`; decided 2026-11-23, no OS keyring). The flags and `KILN_SERVER` / `KILN_TOKEN` still win, so CI doesn't change. A browser login waits for the server to support OAuth; until then you paste a token.
 - [x] **Git as context.** Inside a checkout, the `origin` remote picks the project, and the branch and HEAD fill the rest. `trigger` needs no flags; `runs` shows this project's runs (`--all` for the whole org); `logs`, `view`, `rerun` and `cancel` with no run use the newest run on this branch. The server matches the remote's URL to a project, whatever its form (`GET /orgs/{org}/projects?repo=`, decided 2026-11-23), and filters runs by `ref` and `sha`.

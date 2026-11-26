@@ -6,7 +6,7 @@ A Kiln install has three parts:
 
 - **`kiln-server`**: plans runs, schedules jobs, keeps logs and caches, and talks to forges.
 - **Postgres**: all of the server's state ([ADR-0008](adr/0008-postgres.md)).
-- **Runners** (`kiln runner`): run the jobs, on any machine that can reach the server.
+- **Runners** (`kiln-runner`, started with `kiln runner start`): run the jobs, on any machine that can reach the server.
 
 ## Quick start
 
@@ -93,13 +93,15 @@ Kiln needs Postgres 18 or newer, and refuses to start on an older one. Every ser
 
 ## Runners
 
-The Compose runner starts job containers on the host's Docker through its socket, and keeps workspaces in `/var/lib/kiln-runner`. More runners can run on any machine that reaches the server:
+The runner is its own binary, `kiln-runner` ([ADR-0007](adr/0007-rust.md)). The Compose runner is the image's (`kiln-runner start`): it starts job containers on the host's Docker through its socket, and keeps workspaces in `/var/lib/kiln-runner`. More runners can run on any Linux machine that reaches the server:
 
 ```sh
 KILN_RUNNER_TOKEN=<token> kiln runner start --server https://ci.example.com
 ```
 
-See `kiln runner start --help` for `--labels`, `--slots` and `--network host`.
+`kiln runner start` runs `kiln-runner start` with the rest of its arguments, and the server and TLS settings `kiln login` saved. See `kiln runner start --help` (or [docs/reference/runner.md](reference/runner.md)) for `--labels`, `--slots` and `--network host`.
+
+- **Getting kiln-runner.** `kiln runner start` uses a `kiln-runner` on `PATH`. Without one, it installs the server's own build into `~/.local/share/kiln/runners`, after asking on a terminal; in scripts and services, run `kiln runner install` first or set `KILN_RUNNER_INSTALL=yes`. Each server hands out the builds of its own version, for x86_64 and aarch64 Linux, at `GET /api/v1/runner-downloads` (no token needed). The image has them in `/usr/share/kiln/runners/<target>/kiln-runner`; point `KILN_RUNNER_DOWNLOADS` at another directory laid out the same way. The release archives (`kiln-runner-<version>-<target>.tar.gz`) and the image's `/usr/local/bin/kiln-runner` work too, with `kiln-runner start --server URL` directly. An installed runner doesn't update itself: after upgrading the server, restart it with `kiln runner start` to install and run the new build.
 
 - **Registration tokens.** `kiln runner tokens create [--pool P] [--one-time] [--expires-in 7d]`.
 - **Identity.** A runner registers once and keeps its identity, an Ed25519 key, in `--state-dir` (`~/.local/state/kiln/runner`), so it needs the registration token only the first time ([ADR-0013](adr/0013-runner-identity-and-job-tokens.md)). An admin removes a runner with `DELETE /api/v1/orgs/{org}/runners/{id}`.
@@ -141,7 +143,7 @@ The server migrates its database when it starts. Before the first release, an up
 
 ## TLS
 
-`kiln` and `kiln runner` refuse plain `http://` to another machine, so tokens never cross a network in the clear. Use https, or `--insecure-http` (`KILN_INSECURE_HTTP`) on a network you trust, as the Compose file does on its own network.
+`kiln` and `kiln-runner` refuse plain `http://` to another machine, so tokens never cross a network in the clear. Use https, or `--insecure-http` (`KILN_INSECURE_HTTP`) on a network you trust, as the Compose file does on its own network.
 
 - **On the server:** `KILN_TLS_CERT` and `KILN_TLS_KEY`, so no reverse proxy is needed. Without them it serves plain http, for a proxy in front.
 - **On clients:** `--ca-cert FILE` (`KILN_CA_CERT`) trusts a CA besides the system's, for a server with an internal certificate. The runner passes it on to git, and to steps that push.

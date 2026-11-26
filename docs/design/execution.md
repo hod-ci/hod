@@ -167,7 +167,7 @@ The runner doesn't run whole pipelines: the server decides which jobs run and in
 
 Job files and step-cache entries go through the engine's `Storage` trait. Every operation exchanges directories: the engine stages what it stores, and reads what it gets back from a directory the storage provides. `kiln run` uses `LocalStorage`, the layout described in sections 5 and 6.
 
-On a runner, each job runs in its own process, `kiln runner job`:
+On a runner, each job runs in its own process, `kiln-runner job`:
 
 - The supervisor writes a `JobStart` (the assignment, a checked-out source directory, a work directory) to its stdin, framed as in `proto/kiln/runner/internal/v1/job_process.proto`.
 - The job writes `kiln.runner.v1.JobEvent`s to stdout: steps started and finished, services ready and stopped, and log chunks with byte offsets in the job's log or a service's.
