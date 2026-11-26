@@ -228,7 +228,8 @@ impl Session {
                 reject_shallow_remote: false,
             },
         );
-        if interrupt.timed_out() {
+        // A fetch that finished just after the deadline still counts.
+        if res.is_err() && interrupt.timed_out() {
             return Err("timed out".into());
         }
         res.map_err(|e| remote_says(describe(&e)))?;

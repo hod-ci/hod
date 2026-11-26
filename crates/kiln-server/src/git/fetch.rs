@@ -257,7 +257,9 @@ impl Git {
             let Some(head) = tip else {
                 return Err(Error::Invalid(format!("{git_ref} doesn't exist")));
             };
-            let head = head.id.to_string();
+            // An annotated tag's commit, not the tag: the run starts from a
+            // commit, and the fetch below wants one.
+            let head = head.peeled.unwrap_or(head.id).to_string();
             check_sha(&head)?;
             head
         } else {
@@ -358,6 +360,11 @@ impl Git {
         let Ok(url) = url::Url::parse(repo_url) else {
             return bad("not a URL");
         };
+        // The URL parser lowercases the scheme, gix doesn't: `HTTPS://`
+        // would pass here and then fail to connect.
+        if !repo_url.starts_with(&format!("{}:", url.scheme())) {
+            return bad("write the scheme in lowercase");
+        }
         if !self.protocols.iter().any(|p| p == url.scheme()) {
             return bad(&format!(
                 "scheme {:?} is not allowed (allowed: {})",

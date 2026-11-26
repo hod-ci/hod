@@ -233,3 +233,31 @@ fn snapshots_of_reftable_repositories() {
         let _ = fs::remove_dir_all(p);
     }
 }
+
+/// Only a git directory's own `objects` is hard-linked: a branch named
+/// `objects/x` (its ref and reflog) is copied, so the job's git can't
+/// change the original's.
+#[test]
+fn branches_named_like_git_directories_are_copied() {
+    use std::os::unix::fs::MetadataExt;
+    let d = tmp("names");
+    repo(&d, &[]);
+    git_in(&d, &["branch", "objects/x"]);
+    git_in(&d, &["branch", "worktrees/y"]);
+    let src = Source::from_git(&d).unwrap();
+    let dir = tmp("names-copy");
+    let (copy, warning) = src.snapshot(&dir).unwrap();
+    assert_eq!(warning, None);
+    let rel = "logs/refs/heads/objects/x";
+    let (a, b) = (
+        fs::metadata(d.join(".git").join(rel)).unwrap(),
+        fs::metadata(dir.join("git").join(rel)).unwrap(),
+    );
+    assert_ne!(a.ino(), b.ino(), "the reflog is a copy");
+    assert_eq!(
+        in_copy(&copy, &["branch", "--format=%(refname:short)"]),
+        git_in(&d, &["branch", "--format=%(refname:short)"])
+    );
+    let _ = fs::remove_dir_all(&d);
+    let _ = fs::remove_dir_all(&dir);
+}

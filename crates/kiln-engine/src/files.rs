@@ -190,7 +190,7 @@ fn snapshot_git(git_dir: &Path, dest: &Path) -> Result<(), String> {
         // Its HEAD is in reftable tables shared with the main worktree's.
         return Err("a reftable worktree's refs can't be copied apart".into());
     }
-    copy_git_tree(&common, dest, false).map_err(|e| format!("{}: {e}", common.display()))?;
+    copy_git_tree(&common, dest, Part::GitDir).map_err(|e| format!("{}: {e}", common.display()))?;
     if worktree {
         let mut names = vec!["HEAD".to_string(), "index".to_string()];
         // A split index keeps most entries in sharedindex.<hash>.
@@ -215,9 +215,25 @@ fn snapshot_git(git_dir: &Path, dest: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// What a directory [`copy_git_tree`] copies is, so that `objects` and
+/// `worktrees` are only special as a git directory's own (not as a branch
+/// named `objects/x` under `refs`, or its reflog under `logs`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Part {
+    /// A git directory: the common directory, or a submodule's.
+    GitDir,
+    /// Under a git directory's `objects`: hard-linked.
+    Objects,
+    /// Under a git directory's `modules`: submodules' git directories, at
+    /// their paths.
+    Modules,
+    /// Anything else in a git directory: copied.
+    Other,
+}
+
 /// Copies the git directory tree `src` to `dst`. Other worktrees' state and
 /// lock files are left out; files under `objects` are hard links.
-fn copy_git_tree(src: &Path, dst: &Path, objects: bool) -> io::Result<()> {
+fn copy_git_tree(src: &Path, dst: &Path, part: Part) -> io::Result<()> {
     fs::create_dir_all(dst)?;
     for entry in fs::read_dir(src)? {
         let entry = entry?;
@@ -225,24 +241,56 @@ fn copy_git_tree(src: &Path, dst: &Path, objects: bool) -> io::Result<()> {
         let (from, to) = (entry.path(), dst.join(&name));
         let kind = entry.file_type()?;
         if kind.is_dir() {
-            if !objects && name == "worktrees" {
-                continue;
-            }
-            let objects = objects || name == "objects";
-            copy_git_tree(&from, &to, objects)?;
+            let sub = match part {
+                Part::GitDir if name == "worktrees" => continue,
+                Part::GitDir if name == "objects" => Part::Objects,
+                Part::GitDir if name == "modules" => Part::Modules,
+                Part::Modules if from.join("HEAD").is_file() => Part::GitDir,
+                Part::Modules => Part::Modules,
+                Part::Objects => Part::Objects,
+                Part::GitDir | Part::Other => Part::Other,
+            };
+            copy_git_tree(&from, &to, sub)?;
         } else if kind.is_symlink() {
             copy_entry(&from, &to)?;
         } else if kind.is_file() {
             if name.to_string_lossy().ends_with(".lock") {
                 continue;
             }
-            if !(objects && fs::hard_link(&from, &to).is_ok()) {
+            if !(part == Part::Objects && fs::hard_link(&from, &to).is_ok()) {
                 copy_entry(&from, &to)?;
             }
         }
         // Sockets and the like (fsmonitor's) aren't repository state.
     }
+    if part == Part::GitDir {
+        absolute_alternates(&src.join("objects"), &dst.join("objects"))?;
+    }
     Ok(())
+}
+
+/// Rewrites the copy's `objects/info/alternates` so that relative paths,
+/// which are relative to the original's `objects`, still lead there, as
+/// `git clone --local` does.
+fn absolute_alternates(src_objects: &Path, dst_objects: &Path) -> io::Result<()> {
+    let file = dst_objects.join("info").join("alternates");
+    let Ok(text) = fs::read_to_string(&file) else {
+        return Ok(());
+    };
+    let fixed: Vec<String> = text
+        .lines()
+        .map(|l| {
+            let path = Path::new(l.trim());
+            if l.trim().is_empty() || l.starts_with('#') || path.is_absolute() {
+                l.to_string()
+            } else {
+                src_objects.join(path).to_string_lossy().into_owned()
+            }
+        })
+        .collect();
+    // A fresh file, not the hard link's inode: the original stays as it is.
+    let _ = fs::remove_file(&file);
+    fs::write(&file, fixed.join("\n") + "\n")
 }
 
 /// Every file (and symlink) under `root`, relative and sorted, skipping `.git`.

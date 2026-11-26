@@ -72,6 +72,14 @@ pub(crate) async fn checkout(
                 e
             }
         };
+        // gix makes repositories in empty directories only: clear what a
+        // runner that stopped mid-checkout left.
+        match std::fs::remove_dir_all(&dir) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(format!("{}: {e}", dir.display()));
+            }
+            _ => {}
+        }
         let repo = kiln_git::init(&dir)?;
         Session::connect(&url, &http, &interrupt)
             .and_then(|s| {

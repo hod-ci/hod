@@ -59,6 +59,22 @@ async fn fetches_without_blobs_from_remotes_that_filter() {
     assert_eq!(f.changed_note, None);
 }
 
+/// A tag ref with no SHA (a manual run of `refs/tags/v1`) runs the commit an
+/// annotated tag points to, not the tag object.
+#[tokio::test]
+async fn an_annotated_tag_ref_runs_its_commit() {
+    let repo = Fixture::new("annotated", &[(".kiln/pipeline.yaml", PIPELINE)]);
+    let commit = repo.git(&["rev-parse", "HEAD"]);
+    repo.git(&["tag", "-a", "v9", "-m", "release"]);
+    let git = Git::new(&["file".into()]);
+    let f = git
+        .fetch_pipeline(&repo.url(), "", "refs/tags/v9")
+        .await
+        .unwrap();
+    assert_eq!(f.sha, commit);
+    assert_eq!(f.pipeline, PIPELINE);
+}
+
 #[tokio::test]
 async fn reports_what_is_missing() {
     let repo = Fixture::new("missing", &[("README", "no pipeline here")]);

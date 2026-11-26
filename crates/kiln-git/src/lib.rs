@@ -5,7 +5,8 @@
 //! job's commit. Both talk to repositories whose URLs come from users, so git
 //! is fenced in here as the git CLI was by environment variables:
 //! - repositories are opened isolated: no system, user or environment config,
-//!   no hooks, no templates ([`init`], [`init_bare`]);
+//!   no hooks that run and no user templates: gix writes only its inert
+//!   `*.sample` hooks ([`init`], [`init_bare`]);
 //! - callers check the URL scheme before connecting; `ext::` isn't
 //!   implemented by gix at all;
 //! - a header with credentials goes only to the URL it is for, never to a
