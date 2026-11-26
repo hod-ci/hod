@@ -25,9 +25,9 @@ cargo-about generate --locked --fail -c "$dir/about.toml" "$@" -o "$rust" "$dir/
 Third-party notices for Kiln
 ============================
 
-Kiln is licensed as LICENSE describes: the kiln command line under the
-Apache License 2.0, the server under the GNU AGPL, version 3 only. Its
-source is at https://github.com/itayporezky/kiln.
+Kiln is licensed as LICENSE describes: the kiln command line and
+kiln-runner under the Apache License 2.0, the server under the GNU AGPL,
+version 3 only. Its source is at https://github.com/itayporezky/kiln.
 
 Kiln's binaries include the third-party code listed below, under the
 licences given with it.

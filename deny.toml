@@ -12,7 +12,7 @@ exclude-dev = true
 # Permissive licences only, for the CLI (Apache-2.0) and the server
 # (AGPL-3.0-only) alike. A copyleft dependency of the server alone (MPL-2.0,
 # say) gets an entry in `exceptions` for that crate, never a place in
-# `allow`: the CLI must stay free of copyleft code. GPL-2.0-only can't be
+# `allow`: the CLI and kiln-runner must stay free of copyleft code. GPL-2.0-only can't be
 # combined with Apache-2.0 code at all. about.toml accepts the same list.
 allow = [
     "0BSD",
@@ -41,9 +41,9 @@ ignore = true
 [bans]
 multiple-versions = "allow"
 wildcards = "allow"
-# The CLI is Apache-2.0 and must never link the AGPL server crates
-# (LICENSE): only kiln-server may depend on kiln-store and kiln-forge, and
-# nothing depends on kiln-server. Its own name as its only wrapper means no
+# The CLI and kiln-runner are Apache-2.0 and must never link the AGPL server
+# crates (LICENSE): only kiln-server may depend on kiln-store and kiln-forge,
+# and nothing depends on kiln-server. Its own name as its only wrapper means no
 # crate may depend on it, while the workspace root itself passes; cargo-deny
 # warns that the wrapper never matches, which is the point.
 deny = [
