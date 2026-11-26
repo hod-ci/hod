@@ -176,7 +176,7 @@ kiln run --keep-workspaces             # keep the jobs' workspaces, to look arou
 
 **What a job sees.** When the run starts, Kiln copies your project once: tracked files and untracked files that aren't ignored by `.gitignore`, as they are on disk, so uncommitted changes are tested. Ignored files (`node_modules/`, `target/`) are left out. Every job starts from that copy, so editing files while a run goes on doesn't affect it. The repository's `.git` is copied too and mounted read-only, so `git describe` and `git log` work in steps.
 
-**Docker in a job.** `docker: true` on a job gives it its own Docker daemon, in a privileged container next to the job's. Steps can `docker build` and `docker run` without touching your machine's Docker:
+**Docker in a job.** `docker: true` on a job gives it its own Docker daemon, in a privileged container next to the job's. Steps can `docker build`, `docker run` and `docker compose up` without touching your machine's Docker:
 
 ```yaml
 version: 0

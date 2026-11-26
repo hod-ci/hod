@@ -34,6 +34,10 @@ const STEP_PIDS: &str = "/tmp/.kiln-steps";
 /// ([`Docker::new`], and the CLI's `--dind-image`).
 pub const DIND_IMAGE: &str = "docker:29.9.2-dind";
 
+/// Where the docker CLI looks for its plugins, in the dind image and in
+/// `docker: true` job containers.
+const CLI_PLUGINS: &str = "/usr/local/libexec/docker/cli-plugins";
+
 /// Where a `docker: true` job reaches its daemon: the loopback of the network
 /// namespace it shares with the sidecar, so nothing outside the job can.
 pub const DOCKER_HOST: &str = "tcp://127.0.0.1:2375";
@@ -345,15 +349,17 @@ impl Docker {
         self.output(&["image", "inspect", "--format", "{{.Id}}", image])
     }
 
-    /// A volume holding the dind image's `docker` CLI, made once per image
-    /// and kept between jobs. Job containers mount the binary from it, so
-    /// their images don't need Docker installed.
+    /// A volume holding the dind image's `docker` CLI and its CLI plugins
+    /// (Compose, Buildx), made once per image and kept between jobs. Job
+    /// containers mount them from it, so their images don't need Docker
+    /// installed.
     ///
-    /// One container fills it if the binary isn't there yet: it copies to a
-    /// temporary name and renames it into place, which is atomic. So jobs
-    /// filling it at the same time (parallel jobs, a runner's other slots)
-    /// can't see a half-copied binary or break each other, and a binary
-    /// that a running job uses is never written to.
+    /// One container fills it with each binary that isn't there yet: it
+    /// copies to a temporary name and renames it into place, which is
+    /// atomic. So jobs filling it at the same time (parallel jobs, a
+    /// runner's other slots) can't see a half-copied binary or break each
+    /// other, and a binary that a running job uses is never written to.
+    /// A volume made before Kiln copied plugins gets them the same way.
     fn cli_volume(&self, dind_id: &str) -> Result<String, Error> {
         let short = dind_id.trim_start_matches("sha256:");
         let volume = format!("kiln-docker-cli-{}", &short[..short.len().min(12)]);
@@ -374,10 +380,15 @@ impl Docker {
             &format!("{volume}:/out"),
             &self.dind_image,
             "-c",
-            // A unique temporary name: `$$` is 1 in every container.
+            // A unique temporary name: `$$` is 1 in every container. The
+            // docker CLI ignores files not named `docker-*` in its plugin
+            // directory, so `docker` and the temporary names can share it.
             concat!(
-                "test -x /out/docker || { t=$(mktemp /out/.docker.XXXXXX) && ",
-                "cp /usr/local/bin/docker \"$t\" && chmod 755 \"$t\" && mv -f \"$t\" /out/docker; }"
+                "set -e; for src in /usr/local/bin/docker ",
+                "/usr/local/libexec/docker/cli-plugins/docker-*; do ",
+                "[ -f \"$src\" ] || continue; n=${src##*/}; ",
+                "test -x \"/out/$n\" || { t=$(mktemp \"/out/.$n.XXXXXX\") && ",
+                "cp \"$src\" \"$t\" && chmod 755 \"$t\" && mv -f \"$t\" \"/out/$n\"; }; done"
             ),
         ])
         .map_err(|e| {
@@ -599,6 +610,10 @@ impl Executor for Docker {
                 format!(
                     "type=volume,src={cli},dst=/usr/local/bin/docker,volume-subpath=docker,readonly"
                 ),
+                // Where the docker CLI looks for plugins: `docker compose`
+                // and `docker buildx`.
+                "--mount".into(),
+                format!("type=volume,src={cli},dst={CLI_PLUGINS},readonly"),
             ]);
             // The daemon's image is part of what the steps run on.
             id = format!("{id}+{dind_id}");

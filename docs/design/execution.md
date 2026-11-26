@@ -78,7 +78,7 @@ The **Docker executor** starts one container per job (`docker run`, kept alive w
 - the job container shares the sidecar's network namespace and reaches the daemon at `DOCKER_HOST=tcp://127.0.0.1:2375`. Ports published on `127.0.0.1` by the job's containers are reachable from its steps, and nothing outside the job can reach the daemon;
 - `/workspace` and `/tmp` are the same in the job container and the sidecar (one volume for `/tmp`), so `docker run -v "$PWD:/src"` and bind mounts of temp directories work;
 - the sidecar is never on the host's network: with `--network host` or no network, the job gets a Docker network of its own;
-- the CLI is copied out of the dind image once into a volume (`kiln-docker-cli-<image ID>`) and mounted at `/usr/local/bin/docker`. It is copied to a temporary name and renamed into place, so jobs that start at once never see half a binary. Docker Compose isn't included;
+- the CLI and its plugins (Docker Compose and Buildx, from `/usr/local/libexec/docker/cli-plugins`) are copied out of the dind image once into a volume (`kiln-docker-cli-<image ID>`). The CLI is mounted at `/usr/local/bin/docker`, and the volume at the plugin directory, so `docker compose up` works. Each binary is copied to a temporary name and renamed into place, so jobs that start at once never see half a binary;
 - the daemon starts empty, so every image a job uses is pulled on each run;
 - when the job ends, or is cancelled, the sidecar, its storage, the `/tmp` volume and the job's network are removed with the container. All of them carry the job labels.
 

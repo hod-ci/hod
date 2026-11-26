@@ -220,6 +220,10 @@ jobs:
           port=$(docker port web 80 | head -1 | cut -d: -f2)
           for i in $(seq 50); do wget -qO- "http://127.0.0.1:$port/page.txt" && exit 0; sleep 0.2; done
           exit 1
+      # The dind image's CLI plugins come with the docker CLI.
+      - run: |
+          printf 'services:\n  hi:\n    image: {IMAGE}\n    command: echo composed\n' > compose.yaml
+          docker compose run --rm hi
   plain:
     image: {IMAGE}
     steps:
@@ -231,7 +235,13 @@ jobs:
     };
     assert!(r.success(), "{r:#?}\n{logs:#?}");
     let a = lines(&logs, "a");
-    for want in ["tcp://127.0.0.1:2375", "inner", "from-tmp", "hello"] {
+    for want in [
+        "tcp://127.0.0.1:2375",
+        "inner",
+        "from-tmp",
+        "hello",
+        "composed",
+    ] {
         assert!(a.iter().any(|l| l == want), "{want:?} missing in {a:#?}");
     }
     // The default daemon image, or the one KILN_DIND_IMAGE names (Kiln's
