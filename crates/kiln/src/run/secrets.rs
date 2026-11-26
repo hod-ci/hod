@@ -108,17 +108,8 @@ pub(crate) fn resolve(
                 continue;
             }
         };
-        let len = value.expose_secret().trim().len();
-        if len == 0 {
-            return Err(format!("kiln run: secret {name} is empty").into());
-        }
-        if len < kiln_engine::MIN_VALUE {
-            return Err(format!(
-                "kiln run: secret {name} is {len} bytes; values under {} can't be masked \
-                 without hiding ordinary output",
-                kiln_engine::MIN_VALUE
-            )
-            .into());
+        if let Some(why) = kiln_engine::unmaskable(value.expose_secret()) {
+            return Err(format!("kiln run: secret {name} can't be used: {why}").into());
         }
         out.insert(name.clone(), value);
     }
@@ -257,11 +248,22 @@ mod tests {
         let err = resolve(&[parse("A=cmd:echo ' hunter2 '").unwrap()], &granted, false)
             .unwrap_err()
             .to_string();
-        assert!(err.contains("secret A is 7 bytes; values under 8"), "{err}");
+        assert!(
+            err.contains("secret A can't be used: it is 7 bytes; values under 8"),
+            "{err}"
+        );
         let err = resolve(&[parse("A=cmd:echo ' '").unwrap()], &granted, false)
             .unwrap_err()
             .to_string();
-        assert!(err.contains("secret A is empty"), "{err}");
+        assert!(err.contains("secret A can't be used: it is empty"), "{err}");
+        let err = resolve(
+            &[parse("A=cmd:printf 'abc\\ndef\\nghi'").unwrap()],
+            &granted,
+            false,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("none of its lines is 4 bytes"), "{err}");
         assert!(resolve(&[parse("A=cmd:echo hunter22").unwrap()], &granted, false).is_ok());
     }
 }

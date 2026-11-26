@@ -27,6 +27,32 @@ pub const MASK: &str = "***";
 /// ordinary output. GitLab refuses shorter values too.
 pub const MIN_VALUE: usize = 8;
 
+/// Why `value` can't be a secret, if it can't: it would show in the logs.
+/// Under [`MIN_VALUE`] bytes, whitespace around it not counted, or a
+/// multi-line value none of whose lines is masked on its own.
+pub fn unmaskable(value: &str) -> Option<String> {
+    let len = value.trim().len();
+    if len == 0 {
+        return Some("it is empty".into());
+    }
+    if len < MIN_VALUE {
+        return Some(format!(
+            "it is {len} bytes; values under {MIN_VALUE} can't be masked without hiding ordinary output"
+        ));
+    }
+    let lines: Vec<&str> = value
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    if lines.len() > 1 && lines.iter().all(|l| l.len() < MIN_LINE) {
+        return Some(format!(
+            "none of its lines is {MIN_LINE} bytes or more, so none of them would be masked"
+        ));
+    }
+    None
+}
+
 /// The shortest line of a multi-line value that is masked on its own.
 const MIN_LINE: usize = 4;
 
@@ -457,6 +483,23 @@ mod tests {
         // Go's encoding/json, PHP's json_encode.
         assert_eq!(m.mask(r"a/b\u0026c\u003cd\u003e(e)!é"), "***");
         assert_eq!(m.mask(r"a\/b&c<d>(e)!\u00e9"), "***");
+    }
+
+    #[test]
+    fn values_that_would_show_are_unmaskable() {
+        assert_eq!(unmaskable(" \n").as_deref(), Some("it is empty"));
+        assert!(
+            unmaskable(" hunter2 ")
+                .unwrap()
+                .starts_with("it is 7 bytes")
+        );
+        assert!(
+            unmaskable("abc\ndef\nghi")
+                .unwrap()
+                .contains("none of its lines")
+        );
+        assert_eq!(unmaskable("hunter22"), None);
+        assert_eq!(unmaskable("{\n  \"k\": \"v\"\n}\n"), None);
     }
 
     #[test]

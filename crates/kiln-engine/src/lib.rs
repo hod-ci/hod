@@ -33,7 +33,7 @@ pub use files::{Inputs, Source, copy_entry, walk};
 /// and that `kiln run` and the runner protocol use.
 pub use kiln_api::JobResult;
 pub use kiln_api::ReasonCode;
-pub use kiln_executor::{MASK, MIN_VALUE, MaskStream, Masker};
+pub use kiln_executor::{MASK, MIN_VALUE, MaskStream, Masker, unmaskable};
 pub use kiln_pipeline::failure::Cause;
 pub use storage::{LocalStorage, Storage, StorageError, StorageErrorKind};
 
