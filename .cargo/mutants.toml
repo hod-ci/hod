@@ -16,6 +16,8 @@ exclude_globs = [
     # Generated code.
     "crates/kiln-proto/src/gen/**",
     "crates/kiln-proto/src/connect/**",
+    "crates/kiln-runner-proto/src/gen/**",
+    "crates/kiln-runner-proto/src/connect/**",
     # Test helpers and unit tests.
     "**/testing.rs",
     "**/testing/**",

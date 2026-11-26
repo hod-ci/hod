@@ -154,7 +154,10 @@ fn download(server: &Server, build: &RunnerDownload, path: &Path) -> Result<()> 
         .send()
         .and_then(reqwest::blocking::Response::error_for_status)
         .map_err(|e| format!("downloading {url}: {e}"))?;
-    let partial = dir.join(format!(".{RUNNER}.partial"));
+    // Its own name per process: two installs at once (runners started
+    // together) never write the same file, and the last rename wins with the
+    // same bytes.
+    let partial = dir.join(format!(".{RUNNER}.{}.partial", std::process::id()));
     let result = (|| -> Result<()> {
         let mut out =
             std::fs::File::create(&partial).map_err(|e| format!("{}: {e}", partial.display()))?;
@@ -219,7 +222,15 @@ fn runners_dir() -> Result<PathBuf> {
 
 /// Where `build` of `version` goes.
 fn install_path(version: &str, build: &RunnerDownload) -> Result<PathBuf> {
-    let sha = build.sha256.get(..12).unwrap_or(&build.sha256);
+    // The checksum comes from the server too, and names the directory.
+    if build.sha256.len() != 64 || !build.sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(format!(
+            "the server listed {RUNNER} with SHA-256 {:?}, which isn't one",
+            build.sha256
+        )
+        .into());
+    }
+    let sha = &build.sha256[..12];
     // The version comes from the server: keep it to a plain directory name.
     let version: String = version
         .chars()
@@ -272,5 +283,10 @@ mod tests {
         let dir = p.parent().unwrap().file_name().unwrap().to_str().unwrap();
         assert_eq!(dir, "1.2.0-rc.1_.._x-0123456789ab");
         assert_eq!(p.file_name().unwrap(), RUNNER);
+        let bad = RunnerDownload {
+            sha256: "../../../..".into(),
+            ..build
+        };
+        assert!(install_path("1.0.0", &bad).is_err());
     }
 }

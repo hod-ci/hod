@@ -64,10 +64,10 @@ pub(crate) async fn get_runner_download(
             "this server has no kiln-runner for {target}"
         )));
     };
-    let file = tokio::fs::File::open(&build.path).await.map_err(|e| {
-        tracing::error!(path = %build.path.display(), "opening a runner build: {e}");
-        ApiError::not_found(format!("this server has no kiln-runner for {target}"))
-    })?;
+    // Listed but unreadable: the server's fault, not a missing build.
+    let file = tokio::fs::File::open(&build.path)
+        .await
+        .map_err(|e| ApiError::internal(format!("{}: {e}", build.path.display())))?;
     let body = Body::from_stream(tokio_util::io::ReaderStream::new(file));
     let mut resp = body.into_response();
     let headers = resp.headers_mut();
