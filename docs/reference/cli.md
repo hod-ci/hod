@@ -938,9 +938,10 @@ Run jobs for a server, and manage runner registration tokens
 Usage: kiln runner [OPTIONS] <COMMAND>
 
 Commands:
-  start   Run jobs for a Kiln server with kiln-runner (needs KILN_RUNNER_TOKEN to register)
-  tokens  Create, list and revoke runner registration tokens
-  help    Print this message or the help of the given subcommand(s)
+  start    Run jobs for a Kiln server with kiln-runner (needs KILN_RUNNER_TOKEN to register)
+  install  Install the server's own kiln-runner for this machine, for `kiln runner start`
+  tokens   Create, list and revoke runner registration tokens
+  help     Print this message or the help of the given subcommand(s)
 
 Options:
   -h, --help
@@ -1000,12 +1001,45 @@ Server options:
 
           [env: KILN_INSECURE_HTTP]
 
-Arguments after `start` go to `kiln-runner start`; `kiln runner start --help` lists them.
+Arguments after `start` go to `kiln-runner start`; `kiln runner start --help` lists them. Without kiln-runner on PATH, this installs the server's own build first: it asks on a terminal, and elsewhere needs `kiln runner install` or KILN_RUNNER_INSTALL=yes.
 
 Examples:
   KILN_RUNNER_TOKEN=kreg_… kiln runner start --server https://ci.example.com
   kiln runner start --labels linux,amd64,gpu --slots 2
   kiln runner start --ephemeral          take one job, then exit
+```
+
+## kiln runner install
+
+```text
+Install the server's own kiln-runner for this machine, for `kiln runner start`
+
+Usage: kiln runner install [OPTIONS]
+
+Options:
+  -h, --help
+          Print help
+
+Server options:
+      --server <URL>
+          Kiln server URL
+
+          [env: KILN_SERVER]
+
+      --org <ORG>
+          Org [default: the server's org]
+
+          [env: KILN_ORG]
+
+      --ca-cert <FILE>
+          A CA certificate (PEM) to trust for the server, besides the system's
+
+          [env: KILN_CA_CERT]
+
+      --insecure-http
+          Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
+
+          [env: KILN_INSECURE_HTTP]
 ```
 
 ## kiln runner tokens

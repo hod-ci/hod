@@ -133,6 +133,23 @@ pub(crate) struct Api {
     from: &'static str,
 }
 
+impl Server {
+    /// An HTTP client for this server's public routes, which need no token,
+    /// with its TLS settings and `timeout` for a whole request.
+    pub(crate) fn public_client(&self, timeout: Duration) -> Result<Client> {
+        self.tls
+            .check_url(&self.url)
+            .map_err(|e| format!("{e} (the server came from {})", self.from))?;
+        let tls = Arc::unwrap_or_clone(self.tls.client_config()?);
+        Ok(Client::builder()
+            .use_preconfigured_tls(tls)
+            .user_agent(concat!("kiln/", env!("CARGO_PKG_VERSION")))
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(timeout)
+            .build()?)
+    }
+}
+
 impl Api {
     /// A client for the server the flags, the environment or `kiln login`
     /// name, with its token.

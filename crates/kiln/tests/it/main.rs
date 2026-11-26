@@ -14,6 +14,7 @@ mod forgejo;
 mod gitlab;
 mod login;
 mod runner;
+mod runner_install;
 mod schedules;
 mod secrets;
 mod trigger;
