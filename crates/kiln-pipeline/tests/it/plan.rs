@@ -154,7 +154,7 @@ fn release_tag_renders_vars() {
     assert!(
         words
             .iter()
-            .any(|l| l.starts_with("✓ dist needs celcheck, lint, test; image rust:1.99")),
+            .any(|l| l.starts_with("✓ dist needs celcheck, licenses, lint, test; image rust:1.99")),
         "{out}"
     );
 }
