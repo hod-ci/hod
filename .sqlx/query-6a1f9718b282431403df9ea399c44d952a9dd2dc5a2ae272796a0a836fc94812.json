@@ -1,0 +1,37 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO secrets (org_id, project_id, name, rule, version, format, kek_id,\n                                        wrapped_key, ciphertext, created_by, updated_by)\n                   VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)\n                   ON CONFLICT (org_id, project_id, name) DO NOTHING\n                   RETURNING id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "secrets",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Int4",
+        "Int2",
+        "Text",
+        "Bytea",
+        "Bytea",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "6a1f9718b282431403df9ea399c44d952a9dd2dc5a2ae272796a0a836fc94812"
+}

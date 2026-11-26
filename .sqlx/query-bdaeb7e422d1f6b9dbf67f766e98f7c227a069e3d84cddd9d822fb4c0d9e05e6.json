@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM secrets\n             WHERE org_id = $1 AND project_id IS NOT DISTINCT FROM $2 AND name = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "bdaeb7e422d1f6b9dbf67f766e98f7c227a069e3d84cddd9d822fb4c0d9e05e6"
+}

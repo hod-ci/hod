@@ -13,4 +13,5 @@ mod cache;
 mod forges;
 mod runners;
 mod schedules;
+mod secrets;
 mod store;
