@@ -9,14 +9,18 @@ license = "Apache-2.0"
 [dependencies]
 buffa.workspace = true
 kiln-api.workspace = true
-kiln-cel.workspace = true
+# Evaluation only: the engine runs compiled pipelines (no CEL checker).
+kiln-cel = { workspace = true, default-features = false }
 kiln-executor.workspace = true
-kiln-pipeline.workspace = true
+kiln-pipeline = { workspace = true, default-features = false }
 secrecy.workspace = true
 sha2.workspace = true
 
 [dev-dependencies]
 base64.workspace = true
+# Tests compile their pipelines.
+kiln-cel.workspace = true
+kiln-pipeline.workspace = true
 proptest.workspace = true
 kiln-proto.workspace = true
 secrecy.workspace = true

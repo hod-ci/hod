@@ -10,6 +10,10 @@ use std::process::Command;
 use std::{env, fs};
 
 fn main() {
+    // Without the `check` feature there is no checker to embed.
+    if env::var_os("CARGO_FEATURE_CHECK").is_none() {
+        return;
+    }
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     println!("cargo:rerun-if-env-changed=KILN_CELCHECK_WASM");
     let wasm = match env::var_os("KILN_CELCHECK_WASM") {

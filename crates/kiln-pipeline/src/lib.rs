@@ -12,6 +12,7 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
+#[cfg(feature = "compile")]
 mod compile;
 pub mod concurrency;
 mod decide;
@@ -23,8 +24,10 @@ pub mod outputs;
 pub mod plan;
 pub mod presets;
 pub mod push;
+#[cfg(feature = "compile")]
 mod yaml;
 
+#[cfg(feature = "compile")]
 pub use compile::{MAX_JOBS, MAX_MATRIX_JOBS, MAX_RETRIES, is_service_name, parse_duration};
 pub use decide::{Decision, Skip, decide_job};
 pub use diag::{Diagnostic, Diagnostics, Pos};
@@ -93,6 +96,7 @@ pub fn path_name(name: &str) -> String {
     format!("{key}.{safe}.{hash:08x}")
 }
 
+#[cfg(feature = "compile")]
 /// Compiles and type-checks a pipeline file. `path` is used in messages and
 /// stored in the IR. On failure, returns every problem found.
 pub fn compile(

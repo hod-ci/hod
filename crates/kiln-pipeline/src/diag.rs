@@ -24,6 +24,7 @@ pub struct Diagnostics {
 }
 
 impl Diagnostics {
+    #[cfg(feature = "compile")]
     pub(crate) fn new(path: &str) -> Self {
         Diagnostics {
             path: path.to_string(),
@@ -31,6 +32,7 @@ impl Diagnostics {
         }
     }
 
+    #[cfg(feature = "compile")]
     pub(crate) fn add(&mut self, pos: Pos, message: impl Into<String>) {
         self.items.push(Diagnostic {
             line: pos.line,

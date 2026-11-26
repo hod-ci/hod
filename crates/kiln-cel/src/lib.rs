@@ -2,11 +2,12 @@
 //!
 //! - [`Checker`] type-checks expressions with cel-go's checker, compiled to
 //!   WebAssembly and run in wasmtime. It returns result types, errors and a
-//!   cost estimate.
+//!   cost estimate. Behind the `check` feature (on by default).
 //! - [`Evaluator`] evaluates checked expressions with cel-rust.
 //! - [`Reflector`] turns protobuf messages into CEL values, using Kiln's
 //!   descriptors so field names match what the checker saw.
 
+#[cfg(feature = "check")]
 mod check;
 mod eval;
 mod refs;
@@ -14,6 +15,7 @@ mod value;
 
 pub mod paths;
 
+#[cfg(feature = "check")]
 pub use check::{Checked, Checker, Cost, Decl, Issue, cache_dir};
 pub use eval::{Activation, EvalError, Evaluator, Outcome};
 pub use refs::{References, references};
