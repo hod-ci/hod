@@ -195,15 +195,16 @@ jobs:
 
   # Mutation testing (docs/design/testing.md, section 6): every night over
   # the workspace in four shards, and on pull requests over their diff. It
-  # is advice: a mutant no test catches is a question for the review, not a
-  # failure. The reports are job files.
+  # is advice: a mutant no test catches (exit 2) or one that times out (3)
+  # is a question for the review, not a failure. A tree that doesn't build
+  # unmutated (4) tests nothing, so that fails. The reports are job files.
   mutants:
     needs: [celcheck]
     if: >-
       (event.type == "schedule" && event.name == "nightly") || has(event.pull_request)
     matrix:
-      shard: ['1', '2', '3', '4']
-    allow_failure: true
+      # cargo-mutants counts shards from 0.
+      shard: ['0', '1', '2', '3']
     image: rust:1.99
     docker: true
     cache:
@@ -233,6 +234,7 @@ jobs:
           else
             sh .kiln/mutants.sh --shard "$SHARD"
           fi
+        allow_failure: {exit_codes: [2, 3]}
         files: [mutants.out/]
 
   # Coverage of the test suite (docs/design/testing.md, section 6), on main

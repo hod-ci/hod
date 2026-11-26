@@ -23,7 +23,7 @@ path = "junit.xml"
 # A GitLab that has just started takes minutes to get ready: up to 20
 # minutes before the GitLab tests are killed.
 [[profile.default.overrides]]
-filter = 'test(/^gitlab::/)'
+filter = 'package(kiln) & binary(it) & test(/^gitlab::/)'
 slow-timeout = { period = "60s", terminate-after = 20 }
 
 [test-groups]
@@ -36,23 +36,25 @@ serial = { max-threads = 1 }
 e2e = { max-threads = "num-cpus" }
 
 # The longest of them (from the JUnit times of --profile ci), first of all:
-# started late, one of them is the run's tail.
+# started late, one of them is the run's tail. Scoped to their packages:
+# kiln-forge's own `gitlab::tests` are unit tests, not e2e.
 [[profile.default.overrides]]
 filter = '''
-test(=docker::docker_jobs_get_their_own_daemon)
-| test(=runner::a_runner_cut_off_stops_its_job_before_it_runs_elsewhere)
-| test(/^forgejo::/)
-| test(/^gitlab::/)
-| test(=services_share_the_namespace_of_a_jobs_docker_daemon)
-| test(=runner::a_docker_job_runs_on_a_runner_that_allows_docker)
-| test(=runner_job::sigterm_cancels_a_docker_job_and_removes_its_daemon)
+(package(kiln-engine) & test(=docker::docker_jobs_get_their_own_daemon))
+| (package(kiln) & binary(it) & (
+    test(=runner::a_runner_cut_off_stops_its_job_before_it_runs_elsewhere)
+    | test(/^forgejo::/)
+    | test(/^gitlab::/)
+    | test(=runner::a_docker_job_runs_on_a_runner_that_allows_docker)
+    | test(=runner_job::sigterm_cancels_a_docker_job_and_removes_its_daemon)))
+| (package(kiln-executor) & test(=services_share_the_namespace_of_a_jobs_docker_daemon))
 '''
 test-group = "e2e"
 priority = 20
 
 [[profile.default.overrides]]
 filter = '''
-(package(kiln) & test(/^(runner|runner_job|forgejo|gitlab|cli)::/))
+(package(kiln) & binary(it) & test(/^(runner|runner_job|forgejo|gitlab|cli)::/))
 | (package(kiln-engine) & test(/^docker::/))
 | (package(kiln-executor) & binary(services))
 '''

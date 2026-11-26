@@ -198,7 +198,7 @@ fuzz seconds="60" *targets:
 
 # Mutation testing (.cargo/mutants.toml): mutants of the code changed since
 # BASE that no test catches, or pass cargo-mutants arguments after it:
-# just mutants main, just mutants main --shard 1/8. The report is in
+# just mutants main, just mutants main --shard 0/8 (shards count from 0). The report is in
 # mutants.out/.
 mutants base="main" *args:
     #!/usr/bin/env bash
