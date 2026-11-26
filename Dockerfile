@@ -1,4 +1,4 @@
-# kiln-server, the kiln CLI and the runner (ADR-0007, ADR-0008).
+# kiln-server, the kiln CLI and kiln-runner (ADR-0007, ADR-0008).
 # Build: docker build -t kiln .
 # The quick start (compose.yaml) runs it as the server and as a runner, next
 # to Postgres.
@@ -22,14 +22,15 @@ ARG KILN_VERSION
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
     cargo build --release --locked -p kiln-server -p kiln \
- && cp target/release/kiln-server target/release/kiln /usr/local/bin/
+ && cargo build --release --locked -p kiln-runner \
+ && cp target/release/kiln-server target/release/kiln target/release/kiln-runner /usr/local/bin/
 
 FROM debian:13-slim
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates git \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --system --uid 10001 --create-home --home-dir /var/lib/kiln kiln
-COPY --from=build /usr/local/bin/kiln-server /usr/local/bin/kiln /usr/local/bin/
+COPY --from=build /usr/local/bin/kiln-server /usr/local/bin/kiln /usr/local/bin/kiln-runner /usr/local/bin/
 # The runner starts job containers with the docker CLI, on the host's Docker
 # through its socket (compose.yaml).
 COPY --from=docker:29.9.2-cli /usr/local/bin/docker /usr/local/bin/docker

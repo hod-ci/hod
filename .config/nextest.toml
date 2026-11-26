@@ -45,8 +45,8 @@ filter = '''
     test(=runner::a_runner_cut_off_stops_its_job_before_it_runs_elsewhere)
     | test(/^forgejo::/)
     | test(/^gitlab::/)
-    | test(=runner::a_docker_job_runs_on_a_runner_that_allows_docker)
-    | test(=runner_job::sigterm_cancels_a_docker_job_and_removes_its_daemon)))
+    | test(=runner::a_docker_job_runs_on_a_runner_that_allows_docker)))
+| (package(kiln-runner) & binary(it) & test(=job::sigterm_cancels_a_docker_job_and_removes_its_daemon))
 | (package(kiln-executor) & test(=services_share_the_namespace_of_a_jobs_docker_daemon))
 '''
 test-group = "e2e"
@@ -54,7 +54,8 @@ priority = 20
 
 [[profile.default.overrides]]
 filter = '''
-(package(kiln) & binary(it) & test(/^(runner|runner_job|forgejo|gitlab|cli)::/))
+(package(kiln) & binary(it) & test(/^(runner|forgejo|gitlab|cli)::/))
+| (package(kiln-runner) & binary(it) & test(/^job::/))
 | (package(kiln-engine) & test(/^docker::/))
 | (package(kiln-executor) & binary(services))
 '''

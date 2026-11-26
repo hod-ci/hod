@@ -51,10 +51,11 @@ gen-check: gen
 openapi:
     cargo run --quiet -p kiln-server -- openapi > api/openapi.json
 
-# Write the CLI's Markdown reference (docs/reference/cli.md) and man pages
-# (target/man) from its command tree
+# Write the CLI's and the runner's Markdown references (docs/reference/cli.md,
+# runner.md) and the CLI's man pages (target/man) from their command trees
 cli-docs:
     cargo run --quiet -p kiln -- __docs --markdown docs/reference/cli.md --man target/man
+    cargo run --quiet -p kiln-runner -- __docs --markdown docs/reference/runner.md
 
 # Build cel-go's checker as a WebAssembly module (ADR-0002). Cargo builds it
 # by itself (crates/kiln-cel/build.rs); this is for CI jobs without Go, which
@@ -107,7 +108,7 @@ dev-github-setup relay *args:
 # Run a runner for the dev server, allowed to give jobs a Docker daemon
 # (Kiln's own tests need one), on the host network (dev-machine-friendly)
 dev-runner *args:
-    . .dev/env && cargo run -p kiln -- runner start --server "$KILN_SERVER" --allow-docker --network host --work-dir "$PWD/.dev/runner" --state-dir "$PWD/.dev/runner-state" {{args}}
+    . .dev/env && cargo run -p kiln-runner -- start --server "$KILN_SERVER" --allow-docker --network host --work-dir "$PWD/.dev/runner" --state-dir "$PWD/.dev/runner-state" {{args}}
 
 # Push HEAD to the dev Forgejo: its webhook starts a run on the dev server
 dev-push:
@@ -136,11 +137,17 @@ fmt:
     cargo fmt --all
 
 # Lint protos and Rust code
-lint:
+lint: runner-deps
     {{buf}} lint
     {{buf}} format --diff --exit-code
     cargo fmt --all --check
     cargo clippy --workspace --all-targets -- -D warnings
+
+# Fail if kiln-runner links the CEL checker (wasmtime): jobs arrive compiled,
+# so the runner only evaluates. Build it on its own (-p kiln-runner) to get
+# that: a workspace build unifies features and turns the checker back on.
+runner-deps:
+    sh .kiln/runner-deps.sh
 
 # Lint the Postgres migrations with squawk (.squawk.toml; CONTRIBUTING.md,
 # Migrations): locks that would block traffic on a big table
@@ -178,7 +185,7 @@ test *args: tools
 record-forgejo-fixtures: tools
     rm -rf crates/kiln-forge/tests/fixtures/forgejo
     KILN_RECORD_FIXTURES="$PWD/crates/kiln-forge/tests/fixtures/forgejo" KILN_REQUIRE_DOCKER=1 KILN_REQUIRE_DB=1 \
-        PATH="$PWD/tools/rust/bin:$PATH" cargo nextest run -p kiln -E 'test(forgejo::)'
+        PATH="$PWD/tools/rust/bin:$PATH" cargo nextest run -p kiln -p kiln-runner -E 'test(forgejo::)'
 
 # Record the webhook payloads a real GitLab sends (pushes, an annotated
 # tag, a deleted branch, merge requests, one from a fork) into kiln-forge's
@@ -191,7 +198,7 @@ record-gitlab-fixtures: tools
     services=$(dev/start-test-services.sh); set -a; eval "$services"; set +a
     rm -rf crates/kiln-forge/tests/fixtures/gitlab
     KILN_RECORD_FIXTURES="$PWD/crates/kiln-forge/tests/fixtures/gitlab" KILN_REQUIRE_DOCKER=1 KILN_REQUIRE_DB=1 \
-        PATH="$PWD/tools/rust/bin:$PATH" cargo nextest run -p kiln -E 'test(gitlab::)'
+        PATH="$PWD/tools/rust/bin:$PATH" cargo nextest run -p kiln -p kiln-runner -E 'test(gitlab::)'
 
 # Fuzz the targets in fuzz/ (cargo-fuzz, a pinned nightly toolchain) for
 # SECONDS each, or only the targets named: just fuzz 60 webhook_parse

@@ -1,5 +1,5 @@
 //! One job on the runner (runner-protocol.md, sections 4–9): check out its
-//! source, start `kiln runner job` in its own process, pass its events to
+//! source, start `kiln-runner job` in its own process, pass its events to
 //! the server in batches, carry out its storage requests, then complete it.
 //!
 //! The supervisor can tell a task to stop its job in two ways:
@@ -73,7 +73,7 @@ pub(crate) async fn run(
     let client = match shared.job_client(&a.job_token) {
         Ok(c) => Arc::new(c),
         Err(e) => {
-            eprintln!("kiln runner: a client for job {job}: {e}");
+            eprintln!("kiln-runner: a client for job {job}: {e}");
             return;
         }
     };
@@ -133,7 +133,7 @@ impl Task {
             ),
             None => "no cache".into(),
         };
-        eprintln!("kiln runner: running {name}; {cache}");
+        eprintln!("kiln-runner: running {name}; {cache}");
         let src = self.dir.join("src");
         let source = self.a.source.as_option().cloned().unwrap_or_default();
         if let Err(e) = source::checkout(
@@ -193,12 +193,12 @@ impl Task {
         };
         self.flush_all().await;
         if self.abandoned {
-            eprintln!("kiln runner: stopped {name} without completing it");
+            eprintln!("kiln-runner: stopped {name} without completing it");
             return;
         }
         self.complete(outcome, &reason, last_seq, outputs).await;
         eprintln!(
-            "kiln runner: {name} ended: {}",
+            "kiln-runner: {name} ended: {}",
             match outcome {
                 EnumValue::Known(o) => format!("{o:?}"),
                 EnumValue::Unknown(n) => format!("unknown outcome {n}"),
@@ -220,7 +220,7 @@ impl Task {
         // its steps' processes too (host steps, the docker CLI), and a
         // terminal's Ctrl-C reaches only the supervisor.
         let mut child = Command::new(&self.shared.exe)
-            .args(["runner", "job"])
+            .arg("job")
             // Only the supervisor registers, and nothing in a job talks to
             // the server as admin: the job process gets neither token.
             .env_remove("KILN_RUNNER_TOKEN")
@@ -370,7 +370,7 @@ impl Task {
                 self.events.retain(|e| e.seq > r.stored_seq);
                 self.event_bytes = self.events.iter().map(|e| e.encoded_len() as usize).sum();
                 if r.cancel && !self.cancelled {
-                    eprintln!("kiln runner: {} was cancelled", job_name(&self.a));
+                    eprintln!("kiln-runner: {} was cancelled", job_name(&self.a));
                     self.cancelled = true;
                 }
             }
@@ -383,13 +383,13 @@ impl Task {
                 ) =>
             {
                 eprintln!(
-                    "kiln runner: {}: {}; stopping it",
+                    "kiln-runner: {}: {}; stopping it",
                     job_name(&self.a),
                     e.message.as_deref().unwrap_or("the lease is gone")
                 );
                 self.abandoned = true;
             }
-            Err(e) => eprintln!("kiln runner: sending events: {e}; will retry"),
+            Err(e) => eprintln!("kiln-runner: sending events: {e}; will retry"),
         }
     }
 
@@ -445,12 +445,12 @@ impl Task {
                             | ErrorCode::Unauthenticated
                     ) =>
                 {
-                    eprintln!("kiln runner: completing {}: {e}", job_name(&self.a));
+                    eprintln!("kiln-runner: completing {}: {e}", job_name(&self.a));
                     return;
                 }
                 Err(e) if tokio::time::Instant::now() < deadline => {
                     eprintln!(
-                        "kiln runner: completing {}: {e}; will retry",
+                        "kiln-runner: completing {}: {e}; will retry",
                         job_name(&self.a)
                     );
                     tokio::time::sleep(wait).await;
@@ -458,7 +458,7 @@ impl Task {
                 }
                 Err(e) => {
                     eprintln!(
-                        "kiln runner: giving up completing {}: {e}",
+                        "kiln-runner: giving up completing {}: {e}",
                         job_name(&self.a)
                     );
                     return;
@@ -786,7 +786,7 @@ where
         match op().await {
             Err(e) if e.kind == StorageErrorKind::Unavailable => match waits.next() {
                 Some(wait) => {
-                    eprintln!("kiln runner: {e}; will retry in {}s", wait.as_secs());
+                    eprintln!("kiln-runner: {e}; will retry in {}s", wait.as_secs());
                     tokio::time::sleep(*wait).await;
                 }
                 None => return Err(e),

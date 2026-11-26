@@ -46,7 +46,7 @@ services:
     image: kiln:dev
     depends_on:
       - kiln-server
-    entrypoint: ["kiln", "runner", "start"]
+    entrypoint: ["kiln-runner", "start"]
     # --allow-docker: jobs with `docker: true` get a Docker daemon of their
     # own, in a privileged container (ADR-0012). Remove it if this runner
     # runs pipelines you don't trust.

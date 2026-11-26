@@ -1,4 +1,4 @@
-//! `kiln runner job` driven by a fake supervisor over its pipe (ADR-0010):
+//! `kiln-runner job` driven by a fake supervisor over its pipe (ADR-0010):
 //! the test sends the job, serves storage requests from a directory, and
 //! checks the events. Skipped when Docker isn't available, unless
 //! `KILN_REQUIRE_DOCKER` is set.
@@ -107,7 +107,7 @@ impl Fixture {
         self.dir.join("storage")
     }
 
-    /// Starts `kiln runner job` for `job`, whose needs all succeeded, on a
+    /// Starts `kiln-runner job` for `job`, whose needs all succeeded, on a
     /// runner that allows `docker: true`.
     fn start(&self, job: &str, needs: &[&str], n: usize) -> Supervisor {
         self.start_with(job, needs, n, true, true)
@@ -123,8 +123,8 @@ impl Fixture {
         allow_docker: bool,
         cache: bool,
     ) -> Supervisor {
-        let mut child = crate::kiln_cmd()
-            .args(["runner", "job"])
+        let mut child = crate::runner_cmd()
+            .arg("job")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()

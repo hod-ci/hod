@@ -1,6 +1,6 @@
 [package]
 name = "kiln"
-description = "The kiln binary: the Kiln CLI (validate, plan and run pipelines locally, talk to a server) and the runner (kiln runner)"
+description = "The kiln CLI: validate, plan and run pipelines locally, talk to a server, and start runners (kiln runner start hands over to kiln-runner)"
 edition.workspace = true
 version.workspace = true
 publish.workspace = true
@@ -16,11 +16,8 @@ clap = { workspace = true, features = ["env"] }
 clap_complete.workspace = true
 clap_mangen.workspace = true
 console.workspace = true
-connectrpc = { workspace = true, features = ["client", "client-tls"] }
-ctrlc.workspace = true
 dialoguer.workspace = true
 getrandom.workspace = true
-flate2.workspace = true
 hex.workspace = true
 kiln-api = { workspace = true, features = ["client"] }
 kiln-cel.workspace = true
@@ -28,19 +25,11 @@ kiln-engine.workspace = true
 kiln-executor.workspace = true
 kiln-pipeline.workspace = true
 kiln-proto.workspace = true
-kiln-runner-proto = { workspace = true, features = ["client", "identity"] }
-libc.workspace = true
 reqwest = { workspace = true, features = ["blocking", "json"] }
-rustls.workspace = true
-rustls-native-certs.workspace = true
 secrecy.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-sha2.workspace = true
-tar.workspace = true
-tokio = { workspace = true, features = ["process", "sync"] }
 time.workspace = true
-tokio-util.workspace = true
 url.workspace = true
 yaml-rust2.workspace = true
 
@@ -51,6 +40,7 @@ kiln-server = { workspace = true, features = ["testing"] }
 reqwest = { workspace = true, features = ["json"] }
 serde_json.workspace = true
 sqlx.workspace = true
+tokio.workspace = true
 wiremock.workspace = true
 
 [lints]

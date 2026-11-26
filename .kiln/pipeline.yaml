@@ -75,6 +75,8 @@ jobs:
     steps:
       - run: rustup component add rustfmt clippy
       - run: cargo fmt --check
+      - name: the runner links no CEL checker
+        run: sh .kiln/runner-deps.sh
       - run: cargo clippy --workspace --all-targets -- -D warnings && sh .kiln/trim-target.sh target/debug
 
   # Docker and Postgres tests start containers: the job gets its own Docker

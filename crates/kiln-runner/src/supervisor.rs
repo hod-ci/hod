@@ -1,4 +1,4 @@
-//! `kiln runner`: the supervisor (runner-protocol.md, sections 2, 3, 5, 10).
+//! `kiln-runner start`: the supervisor (runner-protocol.md, sections 2, 3, 5, 10).
 //! It registers with the server once, keeping its identity in its state
 //! directory (identity.rs), then syncs in a loop: each `Sync` reports the
 //! jobs it runs, renewing their leases, and brings back jobs to start and
@@ -43,14 +43,13 @@ use rp::__buffa::oneof::runner_action;
 
 pub(crate) type Client = RunnerServiceClient<HttpClient>;
 
-/// `kiln runner`.
+/// `kiln-runner start`.
 #[derive(Args)]
 pub(crate) struct RunnerArgs {
-    /// The server's URL: the global `--server`.
-    #[arg(skip)]
+    /// Kiln server URL
+    #[arg(long, env = "KILN_SERVER", value_name = "URL")]
     pub(crate) server: String,
-    /// The global TLS flags.
-    #[arg(skip)]
+    #[command(flatten)]
     pub(crate) tls: kiln_api::TlsArgs,
     /// Name shown for this runner [default: the host name]
     #[arg(long)]
@@ -113,7 +112,7 @@ pub(crate) struct Shared {
     /// The CA the server's certificate is checked with, if not a system one:
     /// for git too.
     pub(crate) ca_cert: Option<PathBuf>,
-    /// This binary, to start `kiln runner job`.
+    /// This binary, to start `kiln-runner job`.
     pub(crate) exe: PathBuf,
 }
 
@@ -334,7 +333,7 @@ async fn register(
                 return Err(format!("registering with {server}: {e}").into());
             }
             Err(e) => {
-                eprintln!("kiln runner: registering with {server}: {e}; retrying");
+                eprintln!("kiln-runner: registering with {server}: {e}; retrying");
                 tokio::time::sleep(wait).await;
                 wait = (wait * 2).min(Duration::from_secs(30));
             }
@@ -362,14 +361,14 @@ async fn connect(
             Refreshed::Ok(s) => return Ok(*s),
             Refreshed::Refused(id) => {
                 eprintln!(
-                    "kiln runner: {server} refused runner {}'s key (deregistered, or gone for too long); registering again",
+                    "kiln-runner: {server} refused runner {}'s key (deregistered, or gone for too long); registering again",
                     id.runner_id
                 );
                 Identity::forget(dir);
                 return register(server, token, state_dir, info).await;
             }
             Refreshed::Failed(id, e) => {
-                eprintln!("kiln runner: getting an access token from {server}: {e}; retrying");
+                eprintln!("kiln-runner: getting an access token from {server}: {e}; retrying");
                 identity = id;
                 tokio::time::sleep(wait).await;
                 wait = (wait * 2).min(Duration::from_secs(30));
@@ -392,7 +391,7 @@ async fn supervise(args: RunnerArgs, server: String, token: Option<String>) -> R
                 .unwrap_or(0);
             if n > 0 {
                 eprintln!(
-                    "kiln runner: removed {n} containers, networks or volumes that killed jobs left"
+                    "kiln-runner: removed {n} containers, networks or volumes that killed jobs left"
                 );
             }
         }
@@ -462,7 +461,7 @@ impl Supervisor {
         let session = connect(&server, token.as_deref(), state_dir.as_deref(), &info).await?;
         let runner_id = session.identity.runner_id.clone();
         eprintln!(
-            "kiln runner: connected to {server} as {runner_id} (labels {}, {} slot{}{})",
+            "kiln-runner: connected to {server} as {runner_id} (labels {}, {} slot{}{})",
             labels.join(","),
             args.slots,
             if args.slots == 1 { "" } else { "s" },
@@ -563,13 +562,13 @@ impl Supervisor {
                 self.apply(r, sent, &listed, free)
             }
             Err(e) if e.code == ErrorCode::Unauthenticated => {
-                eprintln!("kiln runner: the server refused the access token; getting a new one");
+                eprintln!("kiln-runner: the server refused the access token; getting a new one");
                 self.refresh_at = Instant::now();
                 None
             }
             Err(e) => {
                 eprintln!(
-                    "kiln runner: syncing with {}: {e}; retrying in {}s",
+                    "kiln-runner: syncing with {}: {e}; retrying in {}s",
                     self.server,
                     self.backoff.as_secs()
                 );
@@ -621,7 +620,7 @@ impl Supervisor {
     fn retire(&mut self) {
         if !self.retired {
             eprintln!(
-                "kiln runner: the server retired this ephemeral runner after its job; exiting once the job has ended"
+                "kiln-runner: the server retired this ephemeral runner after its job; exiting once the job has ended"
             );
         }
         self.retired = true;
@@ -675,12 +674,12 @@ impl Supervisor {
                 Some(runner_action::Action::CancelJob(c)) => {
                     cancelling = true;
                     if let Some(j) = self.jobs.get(&c.job_id) {
-                        eprintln!("kiln runner: cancelling {}: {}", j.name, c.reason);
+                        eprintln!("kiln-runner: cancelling {}: {}", j.name, c.reason);
                         let _ = j.control.send(Control::Cancel);
                     }
                 }
                 Some(runner_action::Action::Stop(s)) => {
-                    eprintln!("kiln runner: the server asked to stop: {}", s.reason);
+                    eprintln!("kiln-runner: the server asked to stop: {}", s.reason);
                     self.stops = self.stops.max(1);
                 }
                 None => {}
@@ -749,7 +748,7 @@ impl Supervisor {
     /// completing them when stopped twice.
     async fn shut_down(mut self) -> ExitCode {
         if self.stops <= 1 {
-            eprintln!("kiln runner: stopped");
+            eprintln!("kiln-runner: stopped");
             return ExitCode::SUCCESS;
         }
         for j in self.jobs.values() {
@@ -789,7 +788,7 @@ async fn renew(
         Refreshed::Refused(id) if !register_again => return Ok(Renewed::Retired(id)),
         Refreshed::Refused(id) => {
             eprintln!(
-                "kiln runner: {server} refused runner {}'s key; registering again (the server gives the jobs it was running to another runner)",
+                "kiln-runner: {server} refused runner {}'s key; registering again (the server gives the jobs it was running to another runner)",
                 id.runner_id
             );
             if let Some(dir) = state_dir {
@@ -799,7 +798,7 @@ async fn renew(
         }
         Refreshed::Failed(id, e) => {
             // The current token may still be good: carry on, retry soon.
-            eprintln!("kiln runner: getting an access token from {server}: {e}; retrying in 10s");
+            eprintln!("kiln-runner: getting an access token from {server}: {e}; retrying in 10s");
             return Ok(Renewed::Ok(id, Instant::now() + Duration::from_secs(10)));
         }
     };
@@ -813,7 +812,7 @@ fn fence(jobs: &mut HashMap<String, Running>) {
     for j in jobs.values() {
         if now >= j.deadline && *j.control.borrow() == Control::Run {
             eprintln!(
-                "kiln runner: lost contact with the server; stopping {} so it can't run twice",
+                "kiln-runner: lost contact with the server; stopping {} so it can't run twice",
                 j.name
             );
             let _ = j.control.send(Control::Abandon);
@@ -825,11 +824,11 @@ fn stop(stops: &mut u32, jobs: &HashMap<String, Running>) {
     *stops += 1;
     if *stops == 1 && !jobs.is_empty() {
         eprintln!(
-            "kiln runner: taking no new jobs; waiting for {} running (Ctrl-C again to stop them)",
+            "kiln-runner: taking no new jobs; waiting for {} running (Ctrl-C again to stop them)",
             jobs.len()
         );
     } else if *stops == 1 {
-        eprintln!("kiln runner: stopping");
+        eprintln!("kiln-runner: stopping");
     }
 }
 

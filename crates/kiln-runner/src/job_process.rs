@@ -1,4 +1,4 @@
-//! `kiln runner job`: runs one job in its own process, for the runner
+//! `kiln-runner job`: runs one job in its own process, for the runner
 //! supervisor (ADR-0010, docs/design/runner-protocol.md section 10). The job
 //! is read from stdin, events and storage requests go to stdout, and replies
 //! come back on stdin. The process holds no credentials and makes no network

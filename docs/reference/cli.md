@@ -938,7 +938,7 @@ Run jobs for a server, and manage runner registration tokens
 Usage: kiln runner [OPTIONS] <COMMAND>
 
 Commands:
-  start   Run jobs for a Kiln server (needs KILN_RUNNER_TOKEN to register)
+  start   Run jobs for a Kiln server with kiln-runner (needs KILN_RUNNER_TOKEN to register)
   tokens  Create, list and revoke runner registration tokens
   help    Print this message or the help of the given subcommand(s)
 
@@ -971,60 +971,13 @@ Server options:
 ## kiln runner start
 
 ```text
-Run jobs for a Kiln server (needs KILN_RUNNER_TOKEN to register)
+Run jobs for a Kiln server with kiln-runner (needs KILN_RUNNER_TOKEN to register)
 
-Usage: kiln runner start [OPTIONS]
+Usage: kiln runner start [OPTIONS] [ARGS]...
 
-Options:
-      --name <NAME>
-          Name shown for this runner [default: the host name]
-
-      --labels <LABELS>
-          Comma-separated labels this runner offers; jobs' runs-on must be a subset [default: the OS and architecture, such as linux,amd64]
-
-      --slots <SLOTS>
-          Jobs to run at once
-
-          [default: 1]
-
-      --ephemeral
-          Take one job, then exit: the server deregisters the runner when the job ends. Its key stays in memory, and it registers every time, as an autoscaler's runners do with one-time registration tokens
-
-      --work-dir <DIR>
-          Where jobs' checkouts and workspaces go [default: a kiln-runner directory in the system's temporary directory]
-
-      --network <NETWORK>
-          Docker network for job containers, such as host
-
-          [env: KILN_DOCKER_NETWORK]
-
-      --allow-docker
-          Run jobs with `docker: true`: each gets a Docker daemon of its own in a privileged container. Only for runners that run trusted pipelines
-
-          [env: KILN_RUNNER_ALLOW_DOCKER]
-
-      --dind-image <IMAGE>
-          Image of the Docker daemon `docker: true` jobs get
-
-          [env: KILN_DIND_IMAGE]
-          [default: docker:29.9.2-dind]
-
-      --default-image <IMAGE>
-          Image for jobs without image: [default: the engine's, debian:12-slim]
-
-      --state-dir <DIR>
-          Where the runner keeps its identity (its ID and key) [default: $XDG_STATE_HOME/kiln/runner]
-
-          [env: KILN_RUNNER_STATE_DIR]
-
-      --git-protocols <GIT_PROTOCOLS>
-          Comma-separated URL schemes jobs' repositories may be cloned with
-
-          [env: KILN_GIT_PROTOCOLS]
-          [default: https]
-
-  -h, --help
-          Print help
+Arguments:
+  [ARGS]...
+          Arguments for `kiln-runner start`, such as --labels, --slots and --ephemeral
 
 Server options:
       --server <URL>
@@ -1046,6 +999,8 @@ Server options:
           Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
 
           [env: KILN_INSECURE_HTTP]
+
+Arguments after `start` go to `kiln-runner start`; `kiln runner start --help` lists them.
 
 Examples:
   KILN_RUNNER_TOKEN=kreg_… kiln runner start --server https://ci.example.com

@@ -1,0 +1,47 @@
+[package]
+name = "kiln-runner"
+description = "The Kiln runner: runs jobs for a Kiln server (kiln-runner start, or kiln runner start through the CLI)"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+license = "Apache-2.0"
+
+[[bin]]
+name = "kiln-runner"
+path = "src/main.rs"
+
+[dependencies]
+buffa.workspace = true
+clap = { workspace = true, features = ["env"] }
+connectrpc = { workspace = true, features = ["client", "client-tls"] }
+getrandom.workspace = true
+flate2.workspace = true
+hex.workspace = true
+kiln-api = { workspace = true, features = ["client"] }
+kiln-engine.workspace = true
+kiln-executor.workspace = true
+# Evaluation only: jobs arrive compiled, so no compiler and no CEL checker
+# (no wasmtime). `just runner-deps` checks it stays that way.
+kiln-pipeline = { workspace = true, default-features = false }
+kiln-runner-proto = { workspace = true, features = ["client", "identity"] }
+libc.workspace = true
+reqwest = { workspace = true, features = ["json"] }
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tar.workspace = true
+tokio = { workspace = true, features = ["process", "sync"] }
+tokio-util.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+# Tests compile their pipelines.
+kiln-cel.workspace = true
+kiln-pipeline.workspace = true
+kiln-proto.workspace = true
+kiln-server = { workspace = true, features = ["testing"] }
+wiremock.workspace = true
+
+[lints]
+workspace = true
