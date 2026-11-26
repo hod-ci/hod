@@ -28,6 +28,7 @@ mod log_stream;
 pub mod logs;
 pub mod runners;
 pub mod schedules;
+pub mod secrets;
 #[cfg(feature = "testing")]
 pub mod testing;
 pub mod tls;
@@ -82,6 +83,9 @@ pub struct App {
     pub cache: cache::CacheSettings,
     /// The certificate and key to serve https with; plain http without.
     pub tls: Option<tls::TlsFiles>,
+    /// The keys stored secrets are sealed with (ADR-0018); `None` when no
+    /// key file is configured, and then no secret can be stored.
+    pub secrets: Option<secrets::Keyring>,
 }
 
 impl App {
@@ -141,7 +145,16 @@ impl App {
             tracing::info!(url = %g.url, app = %g.app_id, "GitHub App webhooks, check runs and clones on");
             forges.set(Arc::new(github));
         }
+        let keys = secrets::load(config)?;
+        match &keys {
+            Some(k) => tracing::info!(key = k.primary_id(), "stored secrets on"),
+            None => tracing::info!("no KILN_SECRETS_KEY_FILE: secrets can't be stored"),
+        }
+        for warning in secrets::rotate::check_keys(&store, keys.as_ref()).await? {
+            tracing::warn!("{warning}");
+        }
         Ok(App {
+            secrets: keys,
             clock: store.clock().clone(),
             store,
             org,

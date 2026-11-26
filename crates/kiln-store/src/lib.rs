@@ -40,6 +40,13 @@ pub static MIGRATOR: Migrator = sqlx::migrate!();
 pub struct OrgId(Uuid);
 
 impl OrgId {
+    /// An org ID no store has seen, for tests that need one without a
+    /// database.
+    #[cfg(feature = "testing")]
+    pub fn for_tests(id: Uuid) -> OrgId {
+        OrgId(id)
+    }
+
     /// The org's ID.
     pub fn as_uuid(self) -> Uuid {
         self.0

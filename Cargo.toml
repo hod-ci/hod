@@ -20,6 +20,9 @@ kiln-server = { path = "crates/kiln-server" }
 kiln-forge = { path = "crates/kiln-forge" }
 # Secret masking: every needle in one pass (kiln-executor's mask.rs).
 aho-corasick = "1.1.5"
+# Stored secrets' envelope encryption (kiln-server, ADR-0018); already built
+# for rustls and object_store, with these features.
+aws-lc-rs = { version = "1.19.0", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
 axum = "0.8.9"
 base64 = "0.23.1"
 bytes = "1.12"
@@ -96,6 +99,8 @@ url = "2"
 utoipa = { version = "6.0.0", features = ["time", "uuid"] }
 utoipa-axum = "0.3.0"
 uuid = { version = "1", features = ["v7"] }
+# Wiping keys and plaintext from memory (kiln-server's secrets).
+zeroize = "1.9.2"
 # A fake forge for kiln-forge's and kiln-server's tests (docs/design/testing.md).
 wiremock = "0.6"
 wasmtime = { version = "50.0.2", default-features = false, features = ["cranelift", "runtime", "std", "parallel-compilation"] }

@@ -11,6 +11,7 @@ name = "kiln-server"
 path = "src/main.rs"
 
 [dependencies]
+aws-lc-rs.workspace = true
 axum.workspace = true
 axum-server.workspace = true
 buffa.workspace = true
@@ -30,6 +31,7 @@ kiln-pipeline.workspace = true
 kiln-proto = { workspace = true, features = ["connect", "identity"] }
 kiln-forge.workspace = true
 kiln-store.workspace = true
+libc.workspace = true
 object_store.workspace = true
 # For the test helpers in testing.rs (deliver).
 reqwest = { workspace = true, features = ["json"] }
@@ -51,6 +53,7 @@ url.workspace = true
 utoipa.workspace = true
 utoipa-axum.workspace = true
 uuid.workspace = true
+zeroize.workspace = true
 
 [features]
 # The test helpers in testing.rs, for this crate's and the kiln CLI's tests.

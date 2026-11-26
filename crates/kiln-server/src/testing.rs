@@ -185,6 +185,9 @@ impl TestServer {
         std::fs::create_dir_all(&blobs).unwrap();
         let storage = format!("file://{}", blobs.display());
         let certs = opts.tls.then(|| test_certificates(&blobs.join("tls")));
+        // Every test server can store secrets.
+        let secrets_key = blobs.join("secrets.key");
+        crate::secrets::keyfile::generate(&secrets_key).unwrap();
         let scheme = if opts.tls { "https" } else { "http" };
         let config = crate::Config::load(None, |k| match k {
             "KILN_STORAGE" => Some(storage.clone()),
@@ -203,6 +206,7 @@ impl TestServer {
             "KILN_RUNNER_TOKEN" => Some(TEST_RUNNER_TOKEN.into()),
             "KILN_TLS_CERT" => certs.as_ref().map(|c| c.1.display().to_string()),
             "KILN_TLS_KEY" => certs.as_ref().map(|c| c.2.display().to_string()),
+            "KILN_SECRETS_KEY_FILE" => Some(secrets_key.display().to_string()),
             _ => None,
         })
         .unwrap();

@@ -17,5 +17,6 @@ mod openapi;
 mod runners;
 mod runs;
 mod schedules;
+mod secrets;
 mod server;
 mod webhooks;

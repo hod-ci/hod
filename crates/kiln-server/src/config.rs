@@ -55,6 +55,12 @@ pub struct Config {
     pub max_job_timeout: Option<std::time::Duration>,
     /// The certificate and key to serve https with; plain http without.
     pub tls: Option<crate::tls::TlsFiles>,
+    /// The key file stored secrets are sealed with (ADR-0018); without one,
+    /// the server stores no secrets.
+    pub secrets_key_file: Option<std::path::PathBuf>,
+    /// Old key files, which only open secrets until `kiln-server
+    /// rotate-key` has rewrapped them with the primary key.
+    pub secrets_old_key_files: Vec<std::path::PathBuf>,
 }
 
 /// A Forgejo (or Gitea) instance.
@@ -114,6 +120,14 @@ struct GitHubFile {
     url: Option<String>,
 }
 
+/// The file's `[secrets]` table.
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SecretsFile {
+    key_file: Option<std::path::PathBuf>,
+    old_key_files: Option<Vec<std::path::PathBuf>>,
+}
+
 /// The file's shape. Every field is optional; defaults and the environment
 /// fill the rest. No `Debug`: it holds secrets as plain strings.
 #[derive(Default, Deserialize)]
@@ -139,6 +153,7 @@ struct File {
     max_job_timeout: Option<String>,
     tls_cert: Option<std::path::PathBuf>,
     tls_key: Option<std::path::PathBuf>,
+    secrets: Option<SecretsFile>,
 }
 
 impl Config {
@@ -155,7 +170,9 @@ impl Config {
     /// `KILN_CACHE_SCOPE_LIMIT` (bytes, or with a `K`, `M`, `G` or `T`
     /// suffix, in powers of 1024), `KILN_CACHE_KEEP_DAYS`, `KILN_JOB_TIMEOUT`
     /// and `KILN_MAX_JOB_TIMEOUT` (durations such as `6h` or `1d12h`), and
-    /// `KILN_TLS_CERT` and `KILN_TLS_KEY` (PEM files, both or neither).
+    /// `KILN_TLS_CERT` and `KILN_TLS_KEY` (PEM files, both or neither), and
+    /// `KILN_SECRETS_KEY_FILE` and `KILN_SECRETS_OLD_KEY_FILES`
+    /// (comma-separated paths).
     pub fn load(
         file: Option<&Path>,
         env: impl Fn(&str) -> Option<String>,
@@ -343,6 +360,25 @@ impl Config {
         if let Some(v) = env("KILN_DATABASE_LOCK_TIMEOUT").or(f.database_lock_timeout) {
             database.lock_timeout = db_timeout("KILN_DATABASE_LOCK_TIMEOUT", v)?;
         }
+        let sf = f.secrets.unwrap_or_default();
+        let secrets_key_file = env("KILN_SECRETS_KEY_FILE").map(Into::into).or(sf.key_file);
+        let secrets_old_key_files: Vec<std::path::PathBuf> = match env("KILN_SECRETS_OLD_KEY_FILES")
+        {
+            Some(v) => v
+                .split(',')
+                .map(str::trim)
+                .filter(|p| !p.is_empty())
+                .map(Into::into)
+                .collect(),
+            None => sf.old_key_files.unwrap_or_default(),
+        };
+        if secrets_key_file.is_none() && !secrets_old_key_files.is_empty() {
+            return Err(
+                "old secrets key files need a current one: set KILN_SECRETS_KEY_FILE \
+                 (or secrets.key_file) to the new key"
+                    .into(),
+            );
+        }
         Ok(Config {
             listen,
             public_url,
@@ -361,6 +397,8 @@ impl Config {
             job_timeout,
             max_job_timeout,
             tls,
+            secrets_key_file,
+            secrets_old_key_files,
         })
     }
 }

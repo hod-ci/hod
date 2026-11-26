@@ -2379,6 +2379,7 @@ dependencies = [
 name = "kiln-server"
 version = "0.0.0"
 dependencies = [
+ "aws-lc-rs",
  "axum",
  "axum-server",
  "base64 0.23.1",
@@ -2399,6 +2400,7 @@ dependencies = [
  "kiln-proto",
  "kiln-server",
  "kiln-store",
+ "libc",
  "object_store",
  "proptest",
  "rcgen",
@@ -2421,6 +2423,7 @@ dependencies = [
  "utoipa",
  "utoipa-axum",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]

@@ -351,3 +351,45 @@ fn gitlab() {
         assert!(e.contains(want), "{vars:?}: {e}");
     }
 }
+
+#[test]
+fn secrets_key_files_come_from_the_file_or_the_environment() {
+    let base = [("DATABASE_URL", "x"), ("KILN_ADMIN_TOKEN", TOKEN)];
+    let c = Config::load(None, env(&base)).unwrap();
+    assert_eq!(c.secrets_key_file, None);
+    assert!(c.secrets_old_key_files.is_empty());
+    let with = |extra: &[(&'static str, &'static str)]| {
+        let mut vars = base.to_vec();
+        vars.extend_from_slice(extra);
+        Config::load(None, env(&vars))
+    };
+    let c = with(&[
+        ("KILN_SECRETS_KEY_FILE", "/run/credentials/kiln/new.key"),
+        ("KILN_SECRETS_OLD_KEY_FILES", "/k/a.key, /k/b.key,"),
+    ])
+    .unwrap();
+    assert_eq!(
+        c.secrets_key_file.as_deref(),
+        Some(Path::new("/run/credentials/kiln/new.key"))
+    );
+    assert_eq!(
+        c.secrets_old_key_files,
+        [Path::new("/k/a.key"), Path::new("/k/b.key")]
+    );
+    // Old keys only open; something has to seal.
+    let err = with(&[("KILN_SECRETS_OLD_KEY_FILES", "/k/a.key")]).unwrap_err();
+    assert!(err.contains("KILN_SECRETS_KEY_FILE"), "{err}");
+
+    let dir = std::env::temp_dir().join(format!("kiln-config-secrets-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("kiln-server.toml");
+    std::fs::write(
+        &file,
+        "[secrets]\nkey_file = \"/k/new.key\"\nold_key_files = [\"/k/old.key\"]\n",
+    )
+    .unwrap();
+    let c = Config::load(Some(&file), env(&base)).unwrap();
+    assert_eq!(c.secrets_key_file.as_deref(), Some(Path::new("/k/new.key")));
+    assert_eq!(c.secrets_old_key_files, [Path::new("/k/old.key")]);
+    let _ = std::fs::remove_dir_all(dir);
+}
