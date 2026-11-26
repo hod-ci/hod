@@ -155,6 +155,12 @@ lint-migrations:
     sh .kiln/install-squawk.sh tools/rust/bin >/dev/null
     tools/rust/bin/squawk crates/kiln-store/migrations/*.sql
 
+# Check the licence rules (deny.toml, LICENSE): permissive dependencies
+# only, and the CLI never links the AGPL server crates
+deny:
+    sh .kiln/install-cargo-deny.sh tools/rust/bin >/dev/null
+    tools/rust/bin/cargo-deny check licenses bans sources
+
 # Check protos and the REST API (api/openapi.json) for breaking changes
 # against a git branch
 breaking against="main":
@@ -248,7 +254,7 @@ install:
     cargo install --locked --path crates/kiln
 
 # Full check; run before committing
-check: gen-check sqlx-check lint lint-migrations test build
+check: gen-check sqlx-check lint lint-migrations deny test build
 
 # Tags v<version> on main, builds the release archives with Kiln's own
 # `dist` job (kiln run, from a clean worktree of the tag), pushes the tag to

@@ -43,6 +43,19 @@ jobs:
           sh .kiln/install-squawk.sh /usr/local/bin
           squawk crates/kiln-store/migrations/*.sql
 
+  # The licence rules of LICENSE (deny.toml): permissive dependencies only,
+  # and the Apache-2.0 CLI never links the AGPL server crates.
+  licenses:
+    image: rust:1.99
+    cache:
+      - rust
+      - paths: [tools/rust]
+        key_files: [.kiln/install-cargo-deny.sh]
+    steps:
+      - run: |
+          sh .kiln/install-cargo-deny.sh tools/rust/bin
+          tools/rust/bin/cargo-deny check licenses bans sources
+
   celcheck:
     image: golang:1.27
     cache: [go]
@@ -272,7 +285,7 @@ jobs:
         files: [target/coverage/]
 
   build:
-    needs: [protos, migrations, celcheck, lint, test]
+    needs: [protos, migrations, licenses, celcheck, lint, test]
     image: rust:1.99
     cache:
       - rust
@@ -300,7 +313,7 @@ jobs:
   # .kiln/dist.sh pins zig and cargo-zigbuild; the tools are cached under
   # /opt/kiln-dist.
   dist:
-    needs: [celcheck, lint, test]
+    needs: [celcheck, licenses, lint, test]
     if: vars.is_release || event.type == "manual"
     image: rust:1.99
     cache:
