@@ -108,7 +108,14 @@ A pipeline at `<dir>/.kiln/pipeline.yaml` belongs to `<dir>`. Workspaces are del
 
 ## 5. Files
 
-`files:` on a step lists paths (files or directories) the step produces. When the job succeeds, they are copied out of its workspace, and they are copied into the workspace of every job that **directly** needs it, at the same paths. A declared file that doesn't exist fails the job (`missing_output`). Nothing else passes between jobs.
+`files:` on a step lists paths (files or directories) the step produces. When the job ends, they are copied out of its workspace, and they are copied into the workspace of every job that **directly** needs it, at the same paths. Nothing else passes between jobs.
+
+- **A job that succeeded** must have them all: a declared file that doesn't exist fails the job (`missing_output`), since the jobs that need it rely on it.
+- **A job that failed, timed out or was cancelled** keeps the ones that exist, from every step whose `if:` let it run: a fuzzer's crash input, a test report, the log of a build that broke. A missing one is noted in the job's setup log and changes nothing, and neither does a storage error: the job ends as it did. Jobs that need a failed job are skipped, so these are for people to look at, unless the job is allowed to fail (`allow_failure:`, which reads as a success) or a dependent's `if:` reads its result: then they get them too.
+- **A retried attempt's files are dropped**, and the attempt that isn't retried keeps its own. Files belong to the job, not to each attempt.
+- **Not kept:** a job that never reached its steps (a setup error, a failed checkout), and one whose runner was stopped twice and abandoned it.
+
+**Prior art:** Buildkite uploads a step's `artifact_paths` whatever its exit status, and a pattern that matches nothing is a warning; Kiln does the same. GitHub's `upload-artifact` runs only on success unless it says `if: always()`, and GitLab's `artifacts:when` is `on_success` unless set to `on_failure` or `always`. Both make the crash that matters the one that is lost by default.
 
 A job gets the files of all the jobs it needs, every instance of a matrix included, merged into one workspace. The same file from two of them is fine; the same path with different contents, or a file where another has a directory, fails the job before it starts, as `output_conflict` (a `failure`: the pipeline's fault), naming both jobs and the path. Before matrices, the later one silently won. So per-instance files go to per-instance paths, such as `dist/$TARGET/` with `TARGET: ${{ matrix.target }}`.
 

@@ -577,6 +577,49 @@ async fn cached(s: &TestServer, run: &Run, name: &str) -> bool {
     !o.is_empty() && o.iter().all(|o| *o == kiln_api::StepOutcome::Cached)
 }
 
+/// Failed jobs keep the files they wrote (Buildkite's artifact_paths).
+const FAILED_FILES: &str = r#"version: 0
+on: [push]
+jobs:
+  crash:
+    image: alpine:3.22
+    steps:
+      - run: mkdir -p out && echo boom > out/crash && exit 3
+        files: [out/]
+  soft:
+    allow_failure: true
+    image: alpine:3.22
+    steps:
+      - run: echo partial > soft.txt && exit 1
+        files: [soft.txt]
+  after:
+    needs: [soft]
+    image: alpine:3.22
+    steps:
+      - run: test "$(cat soft.txt)" = partial
+"#;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_jobs_files_are_kept_on_the_server() {
+    let Some((s, repo)) = setup("e2e-failed-files", FAILED_FILES).await else {
+        return;
+    };
+    let _r = Runner::start(&s, "failed-files");
+    let run = trigger(&s, &repo).await;
+    let run = wait_for(&s, &run, Duration::from_secs(120), ended).await;
+    assert_eq!(run.result, Some(RunResult::Failure));
+    let crash = get_job(&s, &run, "crash").await;
+    let kept: i64 = sqlx::query_scalar("SELECT count(*) FROM job_files WHERE job_id::text = $1")
+        .bind(&crash.id)
+        .fetch_one(s.app.store.pool())
+        .await
+        .unwrap();
+    assert_eq!(kept, 1, "the failed job's files");
+    // An allowed failure reads as a success: what needs it gets its files.
+    let after = get_job(&s, &run, "after").await;
+    assert_eq!(after.result, Some(JobResult::Success), "{after:?}");
+}
+
 async fn cache_entries(s: &TestServer) -> i64 {
     sqlx::query_scalar("SELECT count(*) FROM cache_entries")
         .fetch_one(s.app.store.pool())

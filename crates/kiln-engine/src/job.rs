@@ -504,6 +504,7 @@ fn execute(
         let why = work
             .cancelled(ctx)
             .unwrap_or_else(|| "the run was cancelled".into());
+        run.keep_files();
         return Ok((Some(ReasonCode::Cancelled), why, reports));
     }
     if let Some((f, code)) = failed {
@@ -517,9 +518,13 @@ fn execute(
                 _ => None,
             })
             .unwrap_or_else(|| " failed".into());
+        run.keep_files();
         return Ok((Some(code), format!("{f}{detail}"), reports));
     }
-    run.store_files(reports)
+    match run.store_files(true)? {
+        Some((code, why)) => Ok((Some(code), why, reports)),
+        None => Ok((None, String::new(), reports)),
+    }
 }
 
 /// Copies the files of the jobs `work` needs into its workspace. Returns
@@ -744,8 +749,10 @@ impl JobRun<'_> {
     }
 
     /// Stores the declared files of the steps that ran, for the jobs that
-    /// need this one.
-    fn store_files(&self, reports: Vec<StepReport>) -> Result<Executed, String> {
+    /// need this one. `strict` (the job succeeded): a declared file that
+    /// doesn't exist fails the job (`missing_output`), as does a storage
+    /// error; returns how. Otherwise it stores what exists.
+    fn store_files(&self, strict: bool) -> Result<Option<(ReasonCode, String)>, String> {
         let (work, ctx) = (self.work, self.ctx);
         let ran: Vec<(usize, &StepWork)> = work
             .steps
@@ -754,31 +761,42 @@ impl JobRun<'_> {
             .filter(|(_, s)| s.gate.is_ok() && !s.files.is_empty())
             .collect();
         if ran.is_empty() {
-            return Ok((None, String::new(), reports));
+            return Ok(None);
         }
         let path = kiln_pipeline::path_name(&work.name);
         let staged = ctx.dir.join("stage").join(format!("{path}-files"));
         let _ = fs::remove_dir_all(&staged);
         fs::create_dir_all(&staged).map_err(|e| format!("files: {e}"))?;
         for (i, step) in ran {
-            if let Err(missing) = stage_files(&step.files, &self.workspace, &staged)? {
+            for missing in stage_files(&step.files, &self.workspace, &staged, strict)? {
                 let msg = format!(
                     "step {} ({}) declares the file {missing:?}, but it doesn't exist",
                     i + 1,
                     step.name
                 );
-                let _ = fs::remove_dir_all(&staged);
-                return Ok((Some(ReasonCode::MissingOutput), msg, reports));
+                if strict {
+                    let _ = fs::remove_dir_all(&staged);
+                    return Ok(Some((ReasonCode::MissingOutput, msg)));
+                }
+                (self.log)(None, &format!("kiln: {msg}: not kept"));
             }
         }
         let stored = ctx.storage.put_files(&work.name, &staged);
         let _ = fs::remove_dir_all(&staged);
-        match stored {
-            Ok(()) => Ok((None, String::new(), reports)),
-            Err(e) => {
-                let reason = format!("storing files: {e}");
-                Ok((Some(ReasonCode::Storage), reason, reports))
-            }
+        Ok(stored
+            .err()
+            .map(|e| (ReasonCode::Storage, format!("storing files: {e}"))))
+    }
+
+    /// Keeps the declared files that exist of a job that didn't succeed,
+    /// for people to look at (Buildkite's `artifact_paths`): a fuzzer's
+    /// crash, a test report. Nothing here changes how the job ended.
+    fn keep_files(&self) {
+        let kept = self
+            .store_files(false)
+            .map(|failed| failed.map(|(_, why)| why));
+        if let Ok(Some(why)) | Err(why) = kept {
+            (self.log)(None, &format!("kiln: keeping the job's files: {why}"));
         }
     }
 }
@@ -876,22 +894,28 @@ fn kib(bytes: usize) -> String {
 }
 
 /// Copies declared files from the workspace into `staged`, at the same
-/// relative paths. `Ok(Err(path))` names a declared file that doesn't
-/// exist.
+/// relative paths. Returns the declared files that don't exist: the first
+/// one only, if `stop_at_missing`.
 fn stage_files(
     files: &[String],
     workspace: &Path,
     staged: &Path,
-) -> Result<Result<(), String>, String> {
+    stop_at_missing: bool,
+) -> Result<Vec<String>, String> {
+    let mut missing = Vec::new();
     for o in files {
         let rel = crate::files::relative(o)?;
         let src = workspace.join(&rel);
         if src.symlink_metadata().is_err() {
-            return Ok(Err(o.clone()));
+            missing.push(o.clone());
+            if stop_at_missing {
+                break;
+            }
+            continue;
         }
         crate::files::copy_entry(&src, &staged.join(&rel)).map_err(|e| format!("file {o}: {e}"))?;
     }
-    Ok(Ok(()))
+    Ok(missing)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1108,10 +1132,8 @@ fn store_cache(ctx: &RunCtx, key: &str, step: &StepWork, workspace: &Path, outpu
     let outputs = staged.join("outputs");
     let ok = fs::create_dir_all(&outputs).is_ok()
         && fs::create_dir_all(staged.join("files")).is_ok()
-        && matches!(
-            stage_files(&step.files, workspace, &staged.join("files")),
-            Ok(Ok(()))
-        )
+        && stage_files(&step.files, workspace, &staged.join("files"), true)
+            .is_ok_and(|missing| missing.is_empty())
         && step.outputs.iter().all(|(name, ty)| {
             read_output(outputs_dir, name, ty).is_ok()
                 && fs::copy(outputs_dir.join(name), outputs.join(name)).is_ok()

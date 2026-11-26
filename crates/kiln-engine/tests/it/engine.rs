@@ -318,6 +318,54 @@ fn missing_output_fails_the_job() {
 }
 
 #[test]
+fn a_failed_job_keeps_the_files_it_wrote() {
+    // Buildkite's artifact_paths: a crash input, a test report.
+    let f = Fixture::new("failed-files");
+    let (r, logs) = f.run(
+        r#"
+version: 0
+on: [push]
+jobs:
+  crash:
+    steps:
+      - run: mkdir -p out && echo boom > out/crash && exit 3
+        files: [out/, report.xml]
+      - run: 'true'
+        files: [never/]
+  soft:
+    allow_failure: true
+    steps:
+      - run: echo partial > soft.txt && exit 1
+        files: [soft.txt]
+  after:
+    needs: [soft]
+    steps: [{run: cat soft.txt}]
+"#,
+        |_| {},
+    );
+    let crash = r.job("crash").unwrap();
+    // How it ended, not a missing file.
+    assert_eq!(crash.code, Some(ReasonCode::Script), "{}", crash.reason);
+    let kept = r.dir.join("files").join("crash");
+    assert_eq!(
+        fs::read_to_string(kept.join("out/crash")).unwrap(),
+        "boom\n"
+    );
+    assert!(!kept.join("never").exists());
+    assert!(
+        logs.logs("crash")
+            .iter()
+            .any(|l| l.contains("\"report.xml\", but it doesn't exist: not kept")),
+        "{:?}",
+        logs.logs("crash")
+    );
+    // An allowed failure reads as a success: the job that needs it runs
+    // with its files.
+    assert_eq!(result(&r, "after"), JobResult::Success);
+    assert_eq!(logs.logs("after"), ["partial"]);
+}
+
+#[test]
 fn workspaces_are_isolated() {
     let f = Fixture::new("isolated");
     let (r, logs) = f.run(

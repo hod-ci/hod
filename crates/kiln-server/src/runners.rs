@@ -872,7 +872,7 @@ impl RunnerService for Runners {
                         ReasonCode::BadOutput,
                         format!("the server refused the job's outputs: {why}"),
                     );
-                    files.clear();
+                    // Its files are kept, as any failed job's are.
                     Vec::new()
                 }
             }
