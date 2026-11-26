@@ -685,7 +685,8 @@ impl RunTx {
     /// - goes back to the queue if it started, has started fewer than
     ///   `max_attempts` times in this run attempt and may be retried while
     ///   running (`retry_running`); otherwise it ends with the attempt's
-    ///   error.
+    ///   error. Attempts that a `retry:` rule ran again don't count: they
+    ///   ended, and the rule's own limit already applied to them.
     ///
     /// Lock its run first.
     pub async fn release_job(&mut self, job: Uuid, lease_seq: i64, why: &str) -> Result<Released> {
@@ -695,7 +696,8 @@ impl RunTx {
                       a.started_at AS "started_at?",
                       (SELECT count(*) FROM job_attempts s
                        WHERE s.org_id = j.org_id AND s.job_id = j.id
-                         AND s.run_attempt = j.run_attempt AND s.started_at IS NOT NULL)
+                         AND s.run_attempt = j.run_attempt AND s.started_at IS NOT NULL
+                         AND s.retry_rule IS NULL)
                           AS "started!",
                       (SELECT count(*) FROM job_attempts s
                        WHERE s.org_id = j.org_id AND s.job_id = j.id

@@ -444,6 +444,50 @@ async fn started_attempts_count_against_the_retry_limit() {
 }
 
 #[tokio::test]
+async fn attempts_a_retry_rule_ran_again_dont_count_against_lost_runners() {
+    let Some(store) = database().await else {
+        return;
+    };
+    let (org, run, _) = setup(&store, &[("a", &[])]).await;
+    let (_, r) = store
+        .register_runner(b"token", runner("r", &[], b"c1"))
+        .await
+        .unwrap()
+        .unwrap();
+    // `retry: 2` uses two started attempts.
+    for _ in 0..2 {
+        let (job, _, lease) = dispatch(&store, org, r, &[]).await.unwrap();
+        store
+            .renew_lease(org, Some(r), job, lease, TTL)
+            .await
+            .unwrap()
+            .unwrap();
+        let mut tx = store.begin(org).await.unwrap();
+        tx.lock_run(run).await.unwrap();
+        let failed = Ending::new(ReasonCode::Script, "make failed");
+        assert!(
+            tx.retry_leased_job(job, r, lease, &failed, 0)
+                .await
+                .unwrap()
+        );
+        tx.commit().await.unwrap();
+    }
+    // Then the runner is lost, three times: max_attempts (3) counts only
+    // those.
+    for n in 1..=3 {
+        let (_, released) = lose(&store, org, run, r, true).await;
+        if n < 3 {
+            assert_eq!(released, Released::Requeued, "lost {n}");
+        } else {
+            assert_eq!(
+                released,
+                Released::Ended(Ending::new(ReasonCode::RunnerLost, "gone, 3 times"))
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn assignments_that_never_start_are_capped() {
     let Some(store) = database().await else {
         return;
