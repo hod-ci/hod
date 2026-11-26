@@ -4,9 +4,9 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use kiln_cel::paths::Pattern;
+use kiln_git::gix;
 use sha2::{Digest, Sha256};
 
 /// The files a run starts from: a directory and the paths in it to copy into
@@ -25,42 +25,70 @@ impl Source {
     /// The working tree of the git repository at `root`: tracked files plus
     /// untracked files that aren't ignored, as they are on disk now, so a
     /// local run tests uncommitted changes too. Deleted files are left out.
+    /// As `git ls-files --cached --others --exclude-standard`, through
+    /// gitoxide: the runner has no git binary (KIL-89).
     pub fn from_git(root: &Path) -> io::Result<Source> {
-        let out = Command::new("git")
-            .arg("-C")
-            .arg(root)
-            .args([
-                "ls-files",
-                "-z",
-                "--cached",
-                "--others",
-                "--exclude-standard",
-            ])
-            .output()?;
-        if !out.status.success() {
-            return Err(io::Error::other(format!(
-                "git ls-files in {}: {}",
+        let fail = |what: &str, e: &(dyn std::error::Error + 'static)| {
+            io::Error::other(format!(
+                "{what} in {}: {}",
                 root.display(),
-                String::from_utf8_lossy(&out.stderr).trim()
+                kiln_git::describe(e)
+            ))
+        };
+        let repo = gix::discover(root).map_err(|e| fail("opening the git repository", &e))?;
+        let Some(workdir) = repo.workdir() else {
+            return Err(io::Error::other(format!(
+                "{} is a bare git repository",
+                root.display()
             )));
-        }
-        let mut files: Vec<PathBuf> = out
-            .stdout
-            .split(|b| *b == 0)
-            .filter(|p| !p.is_empty())
-            .map(|p| PathBuf::from(String::from_utf8_lossy(p).into_owned()))
-            .filter(|p| root.join(p).symlink_metadata().is_ok())
+        };
+        // Paths come relative to `root`, which may be below the top.
+        let prefix = root
+            .canonicalize()?
+            .strip_prefix(workdir.canonicalize()?)
+            .map(Path::to_path_buf)
+            .unwrap_or_default();
+        let index = repo
+            .index_or_empty()
+            .map_err(|e| fail("reading the index", &e))?;
+        let mut all: Vec<PathBuf> = index
+            .entries()
+            .iter()
+            .filter_map(|e| path(e.path(&index)))
+            .collect();
+        let options = repo
+            .dirwalk_options()
+            .map_err(|e| fail("listing files", &e))?
+            .emit_untracked(gix::dir::walk::EmissionMode::Matching)
+            .emit_ignored(None)
+            .emit_tracked(false)
+            .emit_pruned(false)
+            .emit_empty_directories(false)
+            .recurse_repositories(false);
+        let mut untracked = gix::dir::walk::delegate::Collect::default();
+        repo.dirwalk(
+            &index,
+            None::<&str>,
+            &std::sync::atomic::AtomicBool::new(false),
+            options,
+            &mut untracked,
+        )
+        .map_err(|e| fail("listing files", &e))?;
+        all.extend(
+            untracked
+                .unorded_entries
+                .iter()
+                .filter(|(e, _)| e.status == gix::dir::entry::Status::Untracked)
+                .filter_map(|(e, _)| path(e.rela_path.as_ref())),
+        );
+        let mut files: Vec<PathBuf> = all
+            .into_iter()
+            .filter_map(|p| p.strip_prefix(&prefix).ok().map(Path::to_path_buf))
+            .filter(|p| !p.as_os_str().is_empty() && root.join(p).symlink_metadata().is_ok())
             .collect();
         files.sort();
         files.dedup();
-        let git_dir = Command::new("git")
-            .arg("-C")
-            .arg(root)
-            .args(["rev-parse", "--absolute-git-dir"])
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .map(|o| PathBuf::from(String::from_utf8_lossy(&o.stdout).trim()));
+        let git_dir = repo.git_dir().canonicalize().ok();
         Ok(Source {
             root: root.to_path_buf(),
             files,
@@ -92,9 +120,9 @@ impl Source {
     /// run starts from the copy, so edits made while it runs don't reach
     /// later jobs. A file deleted since the source was listed is left out.
     ///
-    /// Copying the git directory can fail (no `git`, a broken repository);
-    /// the copy then keeps the original git directory, and the second value
-    /// says why.
+    /// Copying the git directory can fail (a reftable worktree, a full
+    /// disk); the copy then keeps the original git directory, and the second
+    /// value says why.
     pub fn snapshot(&self, dir: &Path) -> io::Result<(Source, Option<String>)> {
         let root = dir.join("source");
         fs::create_dir_all(&root)?;
@@ -135,87 +163,85 @@ impl Source {
     }
 }
 
-/// Copies the repository whose git directory is `git_dir` to `dest`: a local
-/// mirror clone (objects are hard links on the same file system), with the
-/// original's config, `HEAD`, index and submodules' git directories, so
-/// remotes, the current branch, `git status` and submodules look as they
-/// did. A worktree's own `HEAD` and index are used.
+/// A repository path as a file system path. They always convert on Unix,
+/// where any bytes make a path.
+fn path(p: &gix::bstr::BStr) -> Option<PathBuf> {
+    gix::path::from_bstr(p)
+        .ok()
+        .map(std::borrow::Cow::into_owned)
+}
+
+/// Copies the repository whose git directory is `git_dir` to `dest`: its
+/// common directory as it is, with objects hard-linked (they never change;
+/// copied when links fail, as across file systems), so refs, config, `HEAD`,
+/// the index and submodules' git directories look as they did, whatever the
+/// ref storage. A linked worktree's own `HEAD` and index replace the main
+/// worktree's.
 fn snapshot_git(git_dir: &Path, dest: &Path) -> Result<(), String> {
-    let git = |args: &[&std::ffi::OsStr]| -> Result<String, String> {
-        let out = Command::new("git")
-            .args(args)
-            .env_remove("GIT_DIR")
-            .env_remove("GIT_WORK_TREE")
-            .env_remove("GIT_INDEX_FILE")
-            .env_remove("GIT_COMMON_DIR")
-            .output()
-            .map_err(|e| format!("git: {e}"))?;
-        if !out.status.success() {
-            return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
-        }
-        Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    let common = match fs::read_to_string(git_dir.join("commondir")) {
+        Ok(rel) => git_dir
+            .join(rel.trim())
+            .canonicalize()
+            .map_err(|e| format!("{}: {e}", git_dir.join("commondir").display()))?,
+        Err(_) => git_dir.to_path_buf(),
     };
-    let in_dir = |dir: &Path, args: &[&str]| {
-        let mut all: Vec<&std::ffi::OsStr> = vec!["--git-dir".as_ref(), dir.as_os_str()];
-        all.extend(args.iter().map(|a| std::ffi::OsStr::new(*a)));
-        git(&all)
-    };
-    let common = PathBuf::from(in_dir(
-        git_dir,
-        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-    )?);
-    // The copied config names the original's ref storage, so the clone must
-    // use the same one.
-    let reftable = in_dir(&common, &["config", "--get", "extensions.refstorage"])
-        .is_ok_and(|f| f.eq_ignore_ascii_case("reftable"));
-    let clone = |how: &str| {
-        let mut args: Vec<&std::ffi::OsStr> =
-            vec!["clone".as_ref(), "--mirror".as_ref(), how.as_ref()];
-        if reftable {
-            args.push("--ref-format=reftable".as_ref());
-        }
-        args.extend(["--quiet".as_ref(), common.as_os_str(), dest.as_os_str()]);
-        git(&args)
-    };
-    // Hard links fail across file systems, and git doesn't fall back to
-    // copying by itself.
-    if clone("--local").is_err() {
-        let _ = fs::remove_dir_all(dest);
-        clone("--no-hardlinks")?;
+    let worktree = common != git_dir;
+    if worktree && git_dir.join("reftable").exists() {
+        // Its HEAD is in reftable tables shared with the main worktree's.
+        return Err("a reftable worktree's refs can't be copied apart".into());
     }
-    // HEAD through git, not as a file: with reftable the file is a stub.
-    match in_dir(git_dir, &["symbolic-ref", "-q", "HEAD"]) {
-        Ok(name) => in_dir(dest, &["symbolic-ref", "HEAD", &name])?,
-        Err(_) => {
-            let sha = in_dir(git_dir, &["rev-parse", "--verify", "-q", "HEAD"])?;
-            in_dir(dest, &["update-ref", "--no-deref", "HEAD", &sha])?
+    copy_git_tree(&common, dest, false).map_err(|e| format!("{}: {e}", common.display()))?;
+    if worktree {
+        let mut names = vec!["HEAD".to_string(), "index".to_string()];
+        // A split index keeps most entries in sharedindex.<hash>.
+        if let Ok(entries) = fs::read_dir(git_dir) {
+            for e in entries.flatten() {
+                let name = e.file_name().to_string_lossy().into_owned();
+                if name.starts_with("sharedindex.") {
+                    names.push(name);
+                }
+            }
         }
-    };
-    let copy = |from: &Path, name: &str| -> Result<(), String> {
-        let src = from.join(name);
-        if src.exists() {
-            copy_entry(&src, &dest.join(name)).map_err(|e| format!("{}: {e}", src.display()))?;
-        }
-        Ok(())
-    };
-    copy(&common, "config")?;
-    copy(git_dir, "index")?;
-    // A split index keeps most entries in sharedindex.<hash>.
-    if let Ok(entries) = fs::read_dir(git_dir) {
-        for e in entries.flatten() {
-            let name = e.file_name().to_string_lossy().into_owned();
-            if name.starts_with("sharedindex.") {
-                copy(git_dir, &name)?;
+        let _ = fs::remove_file(dest.join("index"));
+        for name in names.iter().chain([&"modules".to_string()]) {
+            let src = git_dir.join(name);
+            if src.exists() {
+                let _ = fs::remove_dir_all(dest.join(name));
+                copy_entry(&src, &dest.join(name))
+                    .map_err(|e| format!("{}: {e}", src.display()))?;
             }
         }
     }
-    // Submodules' `.git` files point into the git directory's `modules`.
-    let modules = if git_dir.join("modules").is_dir() {
-        git_dir
-    } else {
-        &common
-    };
-    copy(modules, "modules")?;
+    Ok(())
+}
+
+/// Copies the git directory tree `src` to `dst`. Other worktrees' state and
+/// lock files are left out; files under `objects` are hard links.
+fn copy_git_tree(src: &Path, dst: &Path, objects: bool) -> io::Result<()> {
+    fs::create_dir_all(dst)?;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let (from, to) = (entry.path(), dst.join(&name));
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            if !objects && name == "worktrees" {
+                continue;
+            }
+            let objects = objects || name == "objects";
+            copy_git_tree(&from, &to, objects)?;
+        } else if kind.is_symlink() {
+            copy_entry(&from, &to)?;
+        } else if kind.is_file() {
+            if name.to_string_lossy().ends_with(".lock") {
+                continue;
+            }
+            if !(objects && fs::hard_link(&from, &to).is_ok()) {
+                copy_entry(&from, &to)?;
+            }
+        }
+        // Sockets and the like (fsmonitor's) aren't repository state.
+    }
     Ok(())
 }
 

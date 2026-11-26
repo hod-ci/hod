@@ -3379,6 +3379,7 @@ dependencies = [
  "kiln-api",
  "kiln-cel",
  "kiln-executor",
+ "kiln-git",
  "kiln-pipeline",
  "kiln-proto",
  "proptest",

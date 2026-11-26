@@ -11,4 +11,5 @@
 
 mod docker;
 mod engine;
+mod git;
 mod props;

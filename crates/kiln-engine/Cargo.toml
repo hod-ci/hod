@@ -12,6 +12,7 @@ kiln-api.workspace = true
 # Evaluation only: the engine runs compiled pipelines (no CEL checker).
 kiln-cel = { workspace = true, default-features = false }
 kiln-executor.workspace = true
+kiln-git.workspace = true
 kiln-pipeline = { workspace = true, default-features = false }
 secrecy.workspace = true
 sha2.workspace = true
