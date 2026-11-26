@@ -167,12 +167,16 @@ impl GitLab {
         let Ok(secs) = ts.parse::<u64>() else {
             return sig("malformed webhook-timestamp");
         };
-        let sent = SystemTime::UNIX_EPOCH + Duration::from_secs(secs);
-        let skew = SystemTime::now()
-            .duration_since(sent)
-            .or_else(|e| Ok::<_, ()>(e.duration()))
-            .unwrap_or_default();
-        if skew > SIGNATURE_TOLERANCE {
+        // A time too far ahead for SystemTime is off by more than the
+        // tolerance too; the header is checked before the signature, so
+        // anyone can send one.
+        let skew = SystemTime::UNIX_EPOCH
+            .checked_add(Duration::from_secs(secs))
+            .map(|sent| match SystemTime::now().duration_since(sent) {
+                Ok(d) => d,
+                Err(e) => e.duration(),
+            });
+        if skew.is_none_or(|s| s > SIGNATURE_TOLERANCE) {
             return sig(
                 "webhook-timestamp is more than 5 minutes off: a replay, or a clock that is wrong",
             );
@@ -676,6 +680,18 @@ mod tests {
         let mut h = HeaderMap::new();
         h.insert("x-gitlab-token", "token".parse().unwrap());
         assert!(g.verify(&h, body).is_err());
+    }
+
+    #[test]
+    fn a_timestamp_far_in_the_future_is_refused_without_a_panic() {
+        let g = gitlab();
+        let body = br#"{"object_kind":"push"}"#;
+        for ts in [u64::MAX, u64::MAX / 2, now() + 10 * 60] {
+            let err = g
+                .verify(&signed("msg_1", ts, body, "token"), body)
+                .unwrap_err();
+            assert!(err.to_string().contains("5 minutes"), "{ts}: {err}");
+        }
     }
 
     #[test]

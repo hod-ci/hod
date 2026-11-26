@@ -1,0 +1,7 @@
+webhook-id: msg_1
+webhook-timestamp: 18446744073709551615
+webhook-signature: v1,AAAA v1,bm90
+x-gitlab-token: a-secret-token-of-32-characters!!
+x-gitlab-event: Push Hook
+
+{"object_kind":"push"}
