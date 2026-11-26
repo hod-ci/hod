@@ -82,9 +82,24 @@ impl Masker {
                     }
                 }
             }
-            for encoded in encodings(value) {
-                if encoded.len() >= MIN_ENCODED && encoded != value {
-                    add(encoded);
+            // A value read from a file often ends in a newline that a tool
+            // printing it drops, or has whitespace around it: its encoded
+            // forms are searched for without it too.
+            let trimmed = value.trim();
+            if trimmed != value && trimmed.len() >= MIN_VALUE && !trimmed.contains('\n') {
+                add(trimmed.to_string());
+            }
+            let mut forms = vec![value];
+            for form in [value.trim_end_matches(['\n', '\r']), trimmed] {
+                if !forms.contains(&form) {
+                    forms.push(form);
+                }
+            }
+            for form in forms {
+                for encoded in encodings(form) {
+                    if encoded.len() >= MIN_ENCODED && encoded != form {
+                        add(encoded);
+                    }
                 }
             }
         }
@@ -239,44 +254,83 @@ fn encodings(value: &str) -> Vec<String> {
             }
         }
     }
-    out.push(url_encode(value, false));
-    out.push(url_encode(value, true));
-    out.push(json_escape(value, false));
-    out.push(json_escape(value, true));
+    // encodeURIComponent and most libraries; forms; Python's `quote`, which
+    // keeps `/`; JavaScript's encodeURIComponent, which keeps `!'()*`; and
+    // lower-case hex, as some encoders write it.
+    for (form, safe, lower) in [
+        (false, &b""[..], false),
+        (true, b"", false),
+        (false, b"/", false),
+        (false, b"!'()*", false),
+        (false, b"", true),
+        (true, b"", true),
+    ] {
+        out.push(url_encode(value, form, safe, lower));
+    }
+    // Plain JSON; non-ASCII as `\uXXXX` (Python); `<>&` and U+2028/9 as
+    // `\uXXXX` (Go's encoding/json); `/` as `\/` with non-ASCII escaped
+    // (PHP's json_encode).
+    for (ascii, html, slash) in [
+        (false, false, false),
+        (true, false, false),
+        (false, true, false),
+        (true, false, true),
+    ] {
+        out.push(json_escape(value, Json { ascii, html, slash }));
+    }
     out
 }
 
 /// `value` percent-encoded as URI components are (RFC 3986's unreserved
-/// characters kept), with spaces as `+` for forms.
-fn url_encode(value: &str, form: bool) -> String {
+/// characters and `safe` kept), with spaces as `+` for forms, and hex
+/// digits in lower case if `lower`.
+fn url_encode(value: &str, form: bool, safe: &[u8], lower: bool) -> String {
     let mut out = String::with_capacity(value.len());
     for b in value.bytes() {
         match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
                 out.push(char::from(b))
             }
+            b if safe.contains(&b) => out.push(char::from(b)),
             b' ' if form => out.push('+'),
+            _ if lower => out.push_str(&format!("%{b:02x}")),
             _ => out.push_str(&format!("%{b:02X}")),
         }
     }
     out
 }
 
-/// `value` as a JSON string's contents, without the quotes; `ascii` also
-/// escapes characters beyond ASCII, as Python's `json.dumps` does.
-fn json_escape(value: &str, ascii: bool) -> String {
+/// How a JSON encoder escapes a string ([`json_escape`]).
+#[derive(Clone, Copy)]
+struct Json {
+    /// Characters beyond ASCII as `\uXXXX`, as Python's `json.dumps` does.
+    ascii: bool,
+    /// `<`, `>`, `&`, U+2028 and U+2029 as `\uXXXX`, as Go's
+    /// `encoding/json` does.
+    html: bool,
+    /// `/` as `\/`, as PHP's `json_encode` does.
+    slash: bool,
+}
+
+/// `value` as a JSON string's contents, without the quotes, escaped as
+/// `how` says.
+fn json_escape(value: &str, how: Json) -> String {
     let mut out = String::with_capacity(value.len());
     for c in value.chars() {
         match c {
             '"' => out.push_str("\\\""),
             '\\' => out.push_str("\\\\"),
+            '/' if how.slash => out.push_str("\\/"),
+            '<' | '>' | '&' | '\u{2028}' | '\u{2029}' if how.html => {
+                out.push_str(&format!("\\u{:04x}", u32::from(c)))
+            }
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
             '\u{8}' => out.push_str("\\b"),
             '\u{c}' => out.push_str("\\f"),
             c if c < ' ' => out.push_str(&format!("\\u{:04x}", u32::from(c))),
-            c if ascii && !c.is_ascii() => {
+            c if how.ascii && !c.is_ascii() => {
                 let mut units = [0u16; 2];
                 for u in c.encode_utf16(&mut units) {
                     out.push_str(&format!("\\u{u:04x}"));
@@ -380,6 +434,29 @@ mod tests {
         );
         let m = Masker::new(["pässwörd-1"]);
         assert_eq!(m.mask(r#"{"pw":"pässwörd-1"}"#), r#"{"pw":"***"}"#);
+    }
+
+    #[test]
+    fn encoded_forms_drop_a_trailing_newline_and_whitespace() {
+        // As `file:` reads it, and as `printf %s "$v" | base64` prints it.
+        let m = Masker::new(["p@ss/word-1234\n"]);
+        let b64 = base64::engine::general_purpose::STANDARD.encode("p@ss/word-1234");
+        assert!(!m.mask(&b64).contains(&b64[..12]), "{b64}");
+        assert_eq!(m.mask("p%40ss%2Fword-1234"), "***");
+        let m = Masker::new(["  spaced-value  "]);
+        assert_eq!(m.mask("x spaced-value y"), "x *** y");
+    }
+
+    #[test]
+    fn other_encoders_forms_are_masked() {
+        let m = Masker::new(["a/b&c<d>(e)!é"]);
+        // Python's quote, JavaScript's encodeURIComponent, lower-case hex.
+        assert_eq!(m.mask("a/b%26c%3Cd%3E%28e%29%21%C3%A9"), "***");
+        assert_eq!(m.mask("a%2Fb%26c%3Cd%3E(e)!%C3%A9"), "***");
+        assert_eq!(m.mask("a%2fb%26c%3cd%3e%28e%29%21%c3%a9"), "***");
+        // Go's encoding/json, PHP's json_encode.
+        assert_eq!(m.mask(r"a/b\u0026c\u003cd\u003e(e)!é"), "***");
+        assert_eq!(m.mask(r"a\/b&c<d>(e)!\u00e9"), "***");
     }
 
     #[test]

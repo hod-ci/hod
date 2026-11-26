@@ -283,7 +283,11 @@ fn processes() -> Vec<Proc> {
             Some(Proc {
                 pid: f.next()?.parse().ok()?,
                 pgrp: f.next()?.parse().ok()?,
-                comm: f.collect::<Vec<_>>().join(" "),
+                // macOS prints the executable's path; /proc has its name.
+                comm: {
+                    let comm = f.collect::<Vec<_>>().join(" ");
+                    comm.rsplit('/').next().unwrap_or_default().to_string()
+                },
             })
         })
         .collect()
