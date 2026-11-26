@@ -2,10 +2,13 @@
 # Builds the release archives of the kiln CLI and kiln-runner into dist/:
 # static Linux binaries for x86_64 and aarch64 (musl, so they run on any
 # distribution), each in <binary>-<version>-<target>.tar.gz with the license
-# texts, and dist/SHA256SUMS. KILN_DIST_PACKAGES narrows the binaries (the
-# image builds only kiln-runner). cargo-zigbuild links with zig, so one Linux machine
-# builds both. Kiln's `dist` job runs this in the rust image; the job's
-# dependency cache keeps the tools in $tools, keyed on this file.
+# texts and the third-party notices (.kiln/notices/), and dist/SHA256SUMS.
+# KILN_DIST_PACKAGES narrows the binaries (the image builds only
+# kiln-runner). cargo-zigbuild links with zig, so one Linux machine builds
+# both. Kiln's `dist` job runs this in the rust image; the job's dependency
+# cache keeps the tools in $tools. The Go part of the CLI's notices is
+# target/celcheck-notices.txt, from the celcheck job; kiln-runner has no Go
+# code (it leaves the CEL checker out).
 set -eu
 version=${1:?usage: dist.sh <version>}
 
@@ -30,6 +33,7 @@ fi
 if [ ! -x "$tools/bin/cargo-zigbuild" ]; then
     cargo install --quiet --locked --root "$tools" "cargo-zigbuild@$zigbuild_version"
 fi
+sh .kiln/notices/install-cargo-about.sh "$tools/bin" >/dev/null
 export PATH="$tools/zig:$tools/bin:$PATH"
 
 # shellcheck disable=SC2086 # $targets is a list
@@ -37,18 +41,29 @@ rustup target add $targets
 rm -rf dist
 mkdir -p dist
 packages=${KILN_DIST_PACKAGES:-kiln kiln-runner}
-for target in $targets; do
-    for package in $packages; do
+target_args=
+for target in $targets; do target_args="$target_args --target $target"; done
+for package in $packages; do
+    # One notices file per package, for all targets: its crates on any of them.
+    case $package in
+        kiln) go_notices=target/celcheck-notices.txt ;;
+        *) go_notices=- ;;
+    esac
+    # shellcheck disable=SC2086 # $target_args is a list
+    sh .kiln/notices/notices.sh dist/THIRD-PARTY-NOTICES.txt "$go_notices" \
+        -m "crates/$package/Cargo.toml" $target_args
+    for target in $targets; do
         # One package per build: built with the CLI, kiln-runner would get
         # the CEL checker it leaves out (cargo unifies features).
         cargo zigbuild --release --locked -p "$package" --target "$target"
         name=$package-$version-$target
         mkdir -p "dist/$name"
-        cp "target/$target/release/$package" LICENSE "dist/$name/"
+        cp "target/$target/release/$package" LICENSE dist/THIRD-PARTY-NOTICES.txt "dist/$name/"
         cp -R LICENSES "dist/$name/"
         tar -czf "dist/$name.tar.gz" -C dist "$name"
         rm -rf "dist/${name:?}"
     done
+    rm dist/THIRD-PARTY-NOTICES.txt
 done
 (cd dist && sha256sum ./*.tar.gz | sed 's| \./| |' > SHA256SUMS)
 cat dist/SHA256SUMS

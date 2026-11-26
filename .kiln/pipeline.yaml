@@ -65,6 +65,13 @@ jobs:
         cache:
           inputs: [celcheck/go.mod, celcheck/go.sum, "celcheck/**/*.go"]
         files: [target/celcheck.wasm]
+      # The Go part of the third-party notices the release archives and the
+      # image ship (.kiln/notices/), for the dist job.
+      - name: licence notices of the Go modules
+        run: sh .kiln/notices/go.sh target/celcheck-notices.txt
+        cache:
+          inputs: [celcheck/go.mod, celcheck/go.sum, .kiln/notices/go.sh]
+        files: [target/celcheck-notices.txt]
 
   # The rust image has no Go, so Rust jobs use the checker module built above
   # instead of building it in crates/kiln-cel/build.rs.
@@ -310,8 +317,8 @@ jobs:
   # The release archives of the kiln CLI and kiln-runner (static Linux
   # binaries), for tags and manual runs, once lint and the tests pass. `just release` runs this
   # job with `kiln run --files` and publishes its files.
-  # .kiln/dist.sh pins zig and cargo-zigbuild; the tools are cached under
-  # /opt/kiln-dist.
+  # .kiln/dist.sh pins zig and cargo-zigbuild, and the notices scripts pin
+  # cargo-about; the tools are cached under /opt/kiln-dist.
   dist:
     needs: [celcheck, licenses, lint, test]
     if: vars.is_release || event.type == "manual"
@@ -319,7 +326,7 @@ jobs:
     cache:
       - rust
       - paths: [/opt/kiln-dist]
-        key_files: [.kiln/dist.sh]
+        key_files: [.kiln/dist.sh, .kiln/notices/install-cargo-about.sh]
       - paths: [target/x86_64-unknown-linux-musl/release, target/aarch64-unknown-linux-musl/release]
         key_files: ['**/Cargo.lock', .kiln/trim-target.sh]
     env:

@@ -10,6 +10,9 @@ COPY celcheck/go.mod celcheck/go.sum ./
 RUN go mod download
 COPY celcheck/ ./
 RUN GOOS=wasip1 GOARCH=wasm go build -buildmode=c-shared -trimpath -ldflags="-s -w" -o /celcheck.wasm .
+# The Go part of the third-party notices (.kiln/notices/).
+COPY .kiln/notices/go.sh /src/.kiln/notices/go.sh
+RUN cd /src && sh .kiln/notices/go.sh /celcheck-notices.txt
 
 # kiln-runner for both Linux architectures, static (musl), for the server to
 # hand out (KILN_RUNNER_DOWNLOADS) and for the image's own runner. Built on
@@ -29,7 +32,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 FROM rust:1.99 AS build
 WORKDIR /src
 COPY . .
-COPY --from=celcheck /celcheck.wasm /celcheck.wasm
+COPY --from=celcheck /celcheck.wasm /celcheck-notices.txt /
 # sqlx queries are checked against the committed .sqlx/ cache: no database
 # at build time.
 ENV KILN_CELCHECK_WASM=/celcheck.wasm SQLX_OFFLINE=true
@@ -37,12 +40,15 @@ ARG KILN_VERSION
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
     cargo build --release --locked -p kiln-server -p kiln \
- && cp target/release/kiln-server target/release/kiln /usr/local/bin/
+ && cp target/release/kiln-server target/release/kiln /usr/local/bin/ \
+ && sh .kiln/notices/install-cargo-about.sh /usr/local/cargo/bin \
+ && sh .kiln/notices/notices.sh /THIRD-PARTY-NOTICES.txt /celcheck-notices.txt --workspace
 
 FROM debian:13-slim
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates git \
  && rm -rf /var/lib/apt/lists/* \
+ && install -d -m 755 /usr/share/doc/kiln /usr/share/doc/docker-cli \
  && useradd --system --uid 10001 --create-home --home-dir /var/lib/kiln kiln
 COPY --from=build /usr/local/bin/kiln-server /usr/local/bin/kiln /usr/local/bin/
 # The server hands these out (docs/self-hosting.md); the image's own runner
@@ -50,9 +56,19 @@ COPY --from=build /usr/local/bin/kiln-server /usr/local/bin/kiln /usr/local/bin/
 COPY --from=runners /runners /usr/share/kiln/runners
 RUN ln -s "/usr/share/kiln/runners/$(uname -m)-unknown-linux-musl/kiln-runner" /usr/local/bin/kiln-runner \
  && test -x /usr/local/bin/kiln-runner
+# Licences: Kiln's own and those of the code compiled into it. The Debian
+# packages carry theirs in /usr/share/doc/<package>/copyright
+# (docs/self-hosting.md, Licences).
+COPY LICENSE /usr/share/doc/kiln/
+COPY LICENSES /usr/share/doc/kiln/LICENSES
+COPY --from=build /THIRD-PARTY-NOTICES.txt /usr/share/doc/kiln/
 # The runner starts job containers with the docker CLI, on the host's Docker
 # through its socket (compose.yaml).
 COPY --from=docker:29.9.2-cli /usr/local/bin/docker /usr/local/bin/docker
+ADD --chmod=644 --checksum=sha256:2d81ea060825006fc8f3fe28aa5dc0ffeb80faf325b612c955229157b8c10dc0 \
+    https://raw.githubusercontent.com/docker/cli/v29.9.2/LICENSE /usr/share/doc/docker-cli/LICENSE
+ADD --chmod=644 --checksum=sha256:a8c869fbda819afb8d80e0ac19bac52e766bc6c19cb38cf94f52d64c4be2aab6 \
+    https://raw.githubusercontent.com/docker/cli/v29.9.2/NOTICE /usr/share/doc/docker-cli/NOTICE
 # Never root: blobs and state live in /var/lib/kiln, owned by kiln.
 USER kiln
 WORKDIR /var/lib/kiln
