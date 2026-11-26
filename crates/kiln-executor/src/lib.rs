@@ -22,6 +22,7 @@ use std::time::{Duration, Instant};
 mod docker;
 mod host;
 mod mask;
+pub mod signals;
 
 pub use docker::{DIND_IMAGE, DOCKER_HOST, Docker};
 pub use host::Host;

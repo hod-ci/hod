@@ -22,7 +22,7 @@ dialoguer.workspace = true
 getrandom.workspace = true
 flate2.workspace = true
 hex.workspace = true
-kiln-api.workspace = true
+kiln-api = { workspace = true, features = ["client"] }
 kiln-cel.workspace = true
 kiln-engine.workspace = true
 kiln-executor.workspace = true

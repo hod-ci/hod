@@ -72,7 +72,7 @@ pub(crate) fn run() -> Result<ExitCode> {
         .with_network(Some(start.network.clone()))
         .with_dind_allowed(start.allow_docker)
         .with_dind_image(Some(start.dind_image.clone()));
-    crate::signals::on_interrupt(cancel.clone(), docker.clone(), false)?;
+    kiln_executor::signals::on_interrupt(cancel.clone(), docker.clone(), false)?;
     {
         // Replies arrive on stdin. When the supervisor goes away, the job
         // stops: nobody would receive its results.

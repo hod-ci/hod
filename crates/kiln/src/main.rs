@@ -24,8 +24,6 @@ mod runner_tokens;
 mod runs;
 mod schedules;
 mod secrets;
-mod signals;
-mod tls;
 mod view;
 
 /// Version, from KILN_VERSION at build time (set by Kiln's own pipeline).

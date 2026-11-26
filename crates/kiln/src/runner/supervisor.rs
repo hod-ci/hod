@@ -51,7 +51,7 @@ pub(crate) struct RunnerArgs {
     pub(crate) server: String,
     /// The global TLS flags.
     #[arg(skip)]
-    pub(crate) tls: crate::tls::TlsArgs,
+    pub(crate) tls: kiln_api::TlsArgs,
     /// Name shown for this runner [default: the host name]
     #[arg(long)]
     name: Option<String>,

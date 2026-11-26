@@ -30,7 +30,7 @@ pub(crate) struct ServerArgs {
     #[arg(long, env = "KILN_ORG", global = true, help_heading = "Server options")]
     pub(crate) org: Option<String>,
     #[command(flatten)]
-    pub(crate) tls: crate::tls::TlsArgs,
+    pub(crate) tls: kiln_api::TlsArgs,
 }
 
 impl ServerArgs {
@@ -87,7 +87,7 @@ impl ServerArgs {
             env_token.or_else(|| Some(host.token).filter(|t| !t.expose_secret().is_empty()));
         Ok(Server {
             org: self.org.clone().filter(|o| !o.is_empty()).or(host.org),
-            tls: crate::tls::TlsArgs {
+            tls: kiln_api::TlsArgs {
                 ca_cert: self.tls.ca_cert.clone().or(host.ca_cert),
                 insecure_http: self.tls.insecure_http || host.insecure_http,
             },
@@ -115,7 +115,7 @@ pub(crate) struct Server {
     pub(crate) token: Option<SecretString>,
     /// The org: `--org`, else the one `kiln login` saved.
     pub(crate) org: Option<String>,
-    pub(crate) tls: crate::tls::TlsArgs,
+    pub(crate) tls: kiln_api::TlsArgs,
     /// Where the URL came from, for errors.
     from: &'static str,
 }

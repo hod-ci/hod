@@ -5,6 +5,11 @@
 //! The OpenAPI document is generated from these types (the `openapi`
 //! feature) and committed as `api/openapi.json`.
 
+#[cfg(feature = "client")]
+mod tls;
+#[cfg(feature = "client")]
+pub use tls::TlsArgs;
+
 use std::collections::BTreeMap;
 use std::fmt;
 use std::str::FromStr;

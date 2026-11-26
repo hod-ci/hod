@@ -1,6 +1,6 @@
 [package]
 name = "kiln-api"
-description = "The public REST API's types (docs/design/rest-api.md), shared by kiln-server and the kiln CLI"
+description = "The public REST API's types (docs/design/rest-api.md), shared by kiln-server and the kiln CLI, and how clients reach a server (TLS)"
 edition.workspace = true
 version.workspace = true
 publish.workspace = true
@@ -9,11 +9,18 @@ license = "Apache-2.0"
 [features]
 # utoipa schemas, for the server's OpenAPI document.
 openapi = ["dep:utoipa"]
+# How clients reach a server: the TLS flags and rustls config `kiln` and
+# `kiln-runner` share (`TlsArgs`).
+client = ["dep:clap", "dep:rustls", "dep:rustls-native-certs", "dep:url"]
 
 [dependencies]
+clap = { workspace = true, features = ["env"], optional = true }
+rustls = { workspace = true, optional = true }
+rustls-native-certs = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 time.workspace = true
+url = { workspace = true, optional = true }
 utoipa = { workspace = true, optional = true }
 zeroize.workspace = true
 

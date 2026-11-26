@@ -1,10 +1,10 @@
 //! Cancelling on Ctrl-C, SIGTERM and SIGHUP, for `kiln run` and
-//! `kiln runner job`.
+//! `kiln-runner job`.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use kiln_executor::{Docker, Host};
+use crate::{Docker, Host};
 
 /// On the first signal, sets `cancel`, passes the signal on to host steps
 /// (each runs in a process group of its own, which a terminal's Ctrl-C
@@ -13,7 +13,7 @@ use kiln_executor::{Docker, Host};
 /// reach the docker CLI. A second signal kills host steps and exits at once
 /// with 130.
 /// `interactive` prints a hint for a person at a terminal.
-pub(crate) fn on_interrupt(
+pub fn on_interrupt(
     cancel: Arc<AtomicBool>,
     docker: Docker,
     interactive: bool,

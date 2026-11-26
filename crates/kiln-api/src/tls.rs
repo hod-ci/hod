@@ -1,4 +1,4 @@
-//! How `kiln` and `kiln runner` reach a Kiln server (phase 7): over https,
+//! How `kiln` and `kiln-runner` reach a Kiln server (phase 7): over https,
 //! trusting the system's roots and, with `--ca-cert`, a CA of the user's;
 //! over plain http only to this machine, unless `--insecure-http` says
 //! otherwise, so tokens never cross a network in the clear.
@@ -10,11 +10,12 @@ use std::sync::Arc;
 use rustls::pki_types::CertificateDer;
 use rustls::pki_types::pem::PemObject;
 
-use crate::Result;
+/// A TLS setup error, as a message.
+type Result<T> = std::result::Result<T, String>;
 
-/// The TLS flags `kiln` and `kiln runner` share.
+/// The TLS flags `kiln` and `kiln-runner` share.
 #[derive(clap::Args, Clone, Debug, Default)]
-pub(crate) struct TlsArgs {
+pub struct TlsArgs {
     /// A CA certificate (PEM) to trust for the server, besides the system's
     #[arg(
         long,
@@ -23,7 +24,7 @@ pub(crate) struct TlsArgs {
         global = true,
         help_heading = "Server options"
     )]
-    pub(crate) ca_cert: Option<PathBuf>,
+    pub ca_cert: Option<PathBuf>,
     /// Allow plain http to a server on another machine. Tokens then cross
     /// the network in the clear: only for networks you trust
     #[arg(
@@ -34,27 +35,28 @@ pub(crate) struct TlsArgs {
         global = true,
         help_heading = "Server options"
     )]
-    pub(crate) insecure_http: bool,
+    pub insecure_http: bool,
 }
 
 impl TlsArgs {
     /// Checks that `url` may be used: https, or http to this machine or with
     /// `--insecure-http`.
-    pub(crate) fn check_url(&self, url: &str) -> Result<()> {
+    pub fn check_url(&self, url: &str) -> Result<()> {
         let parsed = url::Url::parse(url).map_err(|e| format!("{url}: {e}"))?;
         match parsed.scheme() {
             "https" => Ok(()),
             "http" if self.insecure_http || is_local(&parsed) => Ok(()),
             "http" => Err(format!(
                 "{url}: plain http to another machine would send tokens in the clear; use https, or pass --insecure-http on a network you trust"
-            )
-            .into()),
-            s => Err(format!("{url}: want an http:// or https:// URL, not {s}://").into()),
+            )),
+            s => Err(format!(
+                "{url}: want an http:// or https:// URL, not {s}://"
+            )),
         }
     }
 
     /// The rustls config for the server: the system's roots plus the CA.
-    pub(crate) fn client_config(&self) -> Result<Arc<rustls::ClientConfig>> {
+    pub fn client_config(&self) -> Result<Arc<rustls::ClientConfig>> {
         let mut roots = rustls::RootCertStore::empty();
         let native = rustls_native_certs::load_native_certs();
         for c in native.certs {
@@ -82,7 +84,7 @@ fn read_certs(path: &Path) -> Result<Vec<CertificateDer<'static>>> {
         .collect::<std::result::Result<_, _>>()
         .map_err(|e| format!("{}: {e}", path.display()))?;
     if certs.is_empty() {
-        return Err(format!("{}: no PEM certificates in it", path.display()).into());
+        return Err(format!("{}: no PEM certificates in it", path.display()));
     }
     Ok(certs)
 }

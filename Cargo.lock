@@ -2276,9 +2276,13 @@ dependencies = [
 name = "kiln-api"
 version = "0.0.0"
 dependencies = [
+ "clap",
+ "rustls",
+ "rustls-native-certs",
  "serde",
  "serde_json",
  "time",
+ "url",
  "utoipa",
  "zeroize",
 ]
@@ -2321,6 +2325,7 @@ version = "0.0.0"
 dependencies = [
  "aho-corasick",
  "base64 0.23.1",
+ "ctrlc",
  "libc",
  "secrecy",
 ]
