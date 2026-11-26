@@ -22,7 +22,6 @@ use kiln_pipeline::{Pipeline, ir};
 mod dep_caches;
 mod files;
 mod job;
-mod mask;
 mod matrix;
 mod order;
 mod services;
@@ -34,8 +33,8 @@ pub use files::{Inputs, Source, copy_entry, walk};
 /// and that `kiln run` and the runner protocol use.
 pub use kiln_api::JobResult;
 pub use kiln_api::ReasonCode;
+pub use kiln_executor::{MASK, MaskStream, Masker};
 pub use kiln_pipeline::failure::Cause;
-pub use mask::{MASK, Masker};
 pub use storage::{LocalStorage, Storage, StorageError, StorageErrorKind};
 
 use job::{prepare, run_work};

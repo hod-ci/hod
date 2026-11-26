@@ -18,6 +18,8 @@ kiln-api = { path = "crates/kiln-api" }
 kiln-store = { path = "crates/kiln-store" }
 kiln-server = { path = "crates/kiln-server" }
 kiln-forge = { path = "crates/kiln-forge" }
+# Secret masking: every needle in one pass (kiln-executor's mask.rs).
+aho-corasick = "1.1.5"
 axum = "0.8.9"
 base64 = "0.23.1"
 bytes = "1.12"

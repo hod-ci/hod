@@ -1,0 +1,414 @@
+//! Masking secret values in a job's output (docs/design/secrets.md,
+//! section 3).
+//!
+//! A [`Masker`] searches for each value and the forms it's often printed
+//! in: base64 (also inside a longer base64 string, such as Docker's
+//! `auth`), URL-encoded and JSON-escaped. Each line of a multi-line value
+//! is searched for on its own too, trimmed; short ones such as `{` are left
+//! out, as they would hide ordinary output.
+//!
+//! Executors mask a process's output as bytes, before it is split into
+//! lines ([`MaskStream`]); the engine masks every line it reports once more
+//! ([`Masker::mask`]), for Kiln's own messages. Masking twice changes
+//! nothing: the mask contains no value.
+
+use std::borrow::Cow;
+use std::sync::Arc;
+
+use aho_corasick::AhoCorasick;
+use base64::Engine;
+use base64::engine::general_purpose::{STANDARD_NO_PAD, URL_SAFE_NO_PAD};
+
+/// What a value is replaced with.
+pub const MASK: &str = "***";
+
+/// The shortest line of a multi-line value that is masked on its own.
+const MIN_LINE: usize = 4;
+
+/// The shortest encoded form of a value that is masked: a shorter one
+/// would hide ordinary output.
+const MIN_ENCODED: usize = 8;
+
+/// Replaces secret values in a job's output. Cloning it is cheap, and its
+/// `Debug` shows no value.
+#[derive(Clone, Default)]
+pub struct Masker(Option<Arc<Needles>>);
+
+struct Needles {
+    count: usize,
+    /// The longest needle's length in bytes.
+    longest: usize,
+    search: AhoCorasick,
+}
+
+impl std::fmt::Debug for Masker {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Masker")
+            .field("needles", &self.0.as_ref().map_or(0, |n| n.count))
+            .finish()
+    }
+}
+
+impl Masker {
+    /// A masker for `values`.
+    pub fn new<'a>(values: impl IntoIterator<Item = &'a str>) -> Masker {
+        let mut needles: Vec<String> = Vec::new();
+        let mut add = |n: String| {
+            if !n.is_empty() && !needles.contains(&n) {
+                needles.push(n);
+            }
+        };
+        for value in values {
+            if value.trim().is_empty() {
+                continue;
+            }
+            let lines: Vec<&str> = value
+                .split('\n')
+                .map(|l| l.strip_suffix('\r').unwrap_or(l))
+                .filter(|l| !l.trim().is_empty())
+                .collect();
+            if let [line] = lines.as_slice() {
+                add(line.to_string());
+            } else {
+                for line in lines {
+                    let line = line.trim();
+                    if line.len() >= MIN_LINE {
+                        add(line.to_string());
+                    }
+                }
+            }
+            for encoded in encodings(value) {
+                if encoded.len() >= MIN_ENCODED && encoded != value {
+                    add(encoded);
+                }
+            }
+        }
+        if needles.is_empty() {
+            return Masker(None);
+        }
+        let longest = needles.iter().map(String::len).max().unwrap_or(0);
+        // Standard semantics: the only kind that reports overlapping
+        // matches, which `spans` merges.
+        let search = AhoCorasick::new(&needles).expect("needles are short strings");
+        Masker(Some(Arc::new(Needles {
+            count: needles.len(),
+            longest,
+            search,
+        })))
+    }
+
+    /// Whether it masks nothing.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_none()
+    }
+
+    /// Whether `text` contains any of the values, a line of one, or an
+    /// encoded form.
+    pub fn contains(&self, text: &str) -> bool {
+        self.0.as_ref().is_some_and(|n| n.search.is_match(text))
+    }
+
+    /// `text` with every value in it, overlapping ones too, replaced by
+    /// [`MASK`].
+    pub fn mask<'a>(&self, text: &'a str) -> Cow<'a, str> {
+        let Some(n) = &self.0 else {
+            return Cow::Borrowed(text);
+        };
+        let spans = n.spans(text.as_bytes());
+        if spans.is_empty() {
+            return Cow::Borrowed(text);
+        }
+        let mut out = Vec::with_capacity(text.len());
+        replace(text.as_bytes(), &spans, &mut out);
+        // Needles are whole UTF-8 strings, so matches start and end on
+        // character boundaries and the result is UTF-8 too.
+        Cow::Owned(
+            String::from_utf8(out)
+                .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()),
+        )
+    }
+
+    /// A stream masker, for one stream of a process's output.
+    pub fn stream(&self) -> MaskStream {
+        MaskStream {
+            needles: self.0.clone(),
+            held: Vec::new(),
+        }
+    }
+}
+
+impl Needles {
+    /// Where the needles are in `text`, overlapping and touching matches
+    /// merged, in order.
+    fn spans(&self, text: &[u8]) -> Vec<(usize, usize)> {
+        let mut spans: Vec<(usize, usize)> = self
+            .search
+            .find_overlapping_iter(text)
+            .map(|m| (m.start(), m.end()))
+            .collect();
+        spans.sort_unstable();
+        let mut merged: Vec<(usize, usize)> = Vec::new();
+        for (start, end) in spans {
+            match merged.last_mut() {
+                Some(last) if start <= last.1 => last.1 = last.1.max(end),
+                _ => merged.push((start, end)),
+            }
+        }
+        merged
+    }
+}
+
+/// Appends `text` to `out` with each span replaced by [`MASK`].
+fn replace(text: &[u8], spans: &[(usize, usize)], out: &mut Vec<u8>) {
+    let mut done = 0;
+    for &(start, end) in spans {
+        out.extend_from_slice(&text[done..start]);
+        out.extend_from_slice(MASK.as_bytes());
+        done = end;
+    }
+    out.extend_from_slice(&text[done..]);
+}
+
+/// Masks one stream of output as it arrives in pieces of any size. It holds
+/// back only bytes that could still be the start of a value, and never a
+/// complete line: no value's needle contains a newline. Whatever the pieces,
+/// the output is what [`Masker::mask`] makes of the whole stream.
+#[derive(Default)]
+pub struct MaskStream {
+    needles: Option<Arc<Needles>>,
+    held: Vec<u8>,
+}
+
+impl MaskStream {
+    /// Masks `bytes` after what was held back, appending to `out` what can't
+    /// change any more.
+    pub fn push(&mut self, bytes: &[u8], out: &mut Vec<u8>) {
+        let Some(n) = &self.needles else {
+            out.extend_from_slice(bytes);
+            return;
+        };
+        self.held.extend_from_slice(bytes);
+        let text = &self.held;
+        let spans = n.spans(text);
+        // A match that ends later starts no earlier than this, and none
+        // crosses a newline.
+        let mut cut = text.len().saturating_sub(n.longest - 1);
+        if let Some(nl) = text.iter().rposition(|&b| b == b'\n') {
+            cut = cut.max(nl + 1);
+        }
+        // A match reaching the cut could still merge with a later one.
+        if let Some(&(start, _)) = spans.iter().find(|&&(_, end)| end >= cut) {
+            cut = cut.min(start);
+        }
+        let done: Vec<(usize, usize)> = spans.into_iter().filter(|&(_, end)| end < cut).collect();
+        replace(&text[..cut], &done, out);
+        self.held.drain(..cut);
+    }
+
+    /// Masks and appends what is still held back: the stream has ended.
+    pub fn finish(&mut self, out: &mut Vec<u8>) {
+        let held = std::mem::take(&mut self.held);
+        match &self.needles {
+            Some(n) => replace(&held, &n.spans(&held), out),
+            None => out.extend_from_slice(&held),
+        }
+    }
+}
+
+/// The forms `value` is often printed in.
+fn encodings(value: &str) -> Vec<String> {
+    let bytes = value.as_bytes();
+    let mut out = Vec::new();
+    // base64, also from inside a longer string: the value can start at any
+    // of the three byte offsets of a group. Only the characters made of the
+    // value's bits alone are kept, so neighbouring bytes don't matter.
+    for shift in 0..3 {
+        let mut shifted = vec![0u8; shift];
+        shifted.extend_from_slice(bytes);
+        let first = (8 * shift).div_ceil(6);
+        let last = 8 * (shift + bytes.len()) / 6;
+        for engine in [&STANDARD_NO_PAD, &URL_SAFE_NO_PAD] {
+            let encoded = engine.encode(&shifted);
+            if let Some(core) = encoded.get(first..last) {
+                out.push(core.to_string());
+            }
+        }
+    }
+    out.push(url_encode(value, false));
+    out.push(url_encode(value, true));
+    out.push(json_escape(value, false));
+    out.push(json_escape(value, true));
+    out
+}
+
+/// `value` percent-encoded as URI components are (RFC 3986's unreserved
+/// characters kept), with spaces as `+` for forms.
+fn url_encode(value: &str, form: bool) -> String {
+    let mut out = String::with_capacity(value.len());
+    for b in value.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                out.push(char::from(b))
+            }
+            b' ' if form => out.push('+'),
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+/// `value` as a JSON string's contents, without the quotes; `ascii` also
+/// escapes characters beyond ASCII, as Python's `json.dumps` does.
+fn json_escape(value: &str, ascii: bool) -> String {
+    let mut out = String::with_capacity(value.len());
+    for c in value.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\u{8}' => out.push_str("\\b"),
+            '\u{c}' => out.push_str("\\f"),
+            c if c < ' ' => out.push_str(&format!("\\u{:04x}", u32::from(c))),
+            c if ascii && !c.is_ascii() => {
+                let mut units = [0u16; 2];
+                for u in c.encode_utf16(&mut units) {
+                    out.push_str(&format!("\\u{u:04x}"));
+                }
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stream_all(m: &Masker, pieces: &[&[u8]]) -> Vec<u8> {
+        let mut s = m.stream();
+        let mut out = Vec::new();
+        for p in pieces {
+            s.push(p, &mut out);
+        }
+        s.finish(&mut out);
+        out
+    }
+
+    #[test]
+    fn masks_every_occurrence() {
+        let m = Masker::new(["s3cret-token"]);
+        assert_eq!(m.mask("a s3cret-token b s3cret-token"), "a *** b ***");
+        assert_eq!(m.mask("s3cret-token"), "***");
+        assert!(matches!(m.mask("nothing here"), Cow::Borrowed(_)));
+    }
+
+    #[test]
+    fn masks_each_line_of_a_multi_line_value() {
+        let m = Masker::new(["-----BEGIN KEY-----\nAAAABBBB\r\n\n-----END KEY-----\n"]);
+        assert_eq!(m.mask("key: AAAABBBB"), "key: ***");
+        assert_eq!(m.mask("-----END KEY-----"), "***");
+        // Blank lines of a value are never masked.
+        assert_eq!(m.mask(""), "");
+        assert!(m.contains("x AAAABBBB y"));
+        assert!(!m.contains("AAAA"));
+    }
+
+    #[test]
+    fn short_lines_of_a_multi_line_value_are_left_out() {
+        let m = Masker::new(["{\n  \"key\": \"s3cret-token\"\n}\n"]);
+        assert_eq!(m.mask("{ ok }"), "{ ok }");
+        assert!(!m.contains("}"));
+        assert_eq!(m.mask("    \"key\": \"s3cret-token\""), "    ***");
+        assert!(!format!("{m:?}").contains("s3cret"));
+    }
+
+    #[test]
+    fn overlapping_values_are_masked_together() {
+        let m = Masker::new(["abcdefgh", "efghijkl"]);
+        assert_eq!(m.mask("xabcdefghijklx"), "x***x");
+        let m = Masker::new(["aaaaaaaa"]);
+        assert_eq!(m.mask("aaaaaaaaab"), "***b");
+    }
+
+    #[test]
+    fn nothing_to_mask() {
+        let m = Masker::new([" ", ""]);
+        assert!(m.is_empty());
+        assert_eq!(m.mask("  "), "  ");
+        assert_eq!(stream_all(&m, &[b"a", b"b\n"]), b"ab\n");
+    }
+
+    #[test]
+    fn base64_is_masked_alone_and_inside_longer_strings() {
+        let secret = "hunter2-hunter2";
+        let m = Masker::new([secret]);
+        for prefix in ["", "u:", "us:", "use:"] {
+            let whole = format!("{prefix}{secret}@host");
+            for engine in [&base64::engine::general_purpose::STANDARD, &URL_SAFE_NO_PAD] {
+                let encoded = engine.encode(&whole);
+                let masked = m.mask(&encoded);
+                assert!(masked.contains(MASK), "{prefix:?}: {encoded} → {masked}");
+                // What's left can't be decoded back to the value.
+                assert!(masked.len() < encoded.len(), "{masked}");
+            }
+        }
+        // Docker's config.json: auth is base64 of user:password.
+        let auth = base64::engine::general_purpose::STANDARD.encode(format!("kiln-bot:{secret}"));
+        assert!(m.contains(&format!(
+            "{{\"auths\":{{\"r.io\":{{\"auth\":\"{auth}\"}}}}}}"
+        )));
+    }
+
+    #[test]
+    fn url_encoded_and_json_escaped_forms_are_masked() {
+        let m = Masker::new(["p@ss w/rd&\"x\""]);
+        assert_eq!(m.mask("?pw=p%40ss%20w%2Frd%26%22x%22&a=1"), "?pw=***&a=1");
+        assert_eq!(m.mask("pw=p%40ss+w%2Frd%26%22x%22"), "pw=***");
+        assert_eq!(m.mask(r#"{"pw":"p@ss w/rd&\"x\""}"#), r#"{"pw":"***"}"#);
+        let m = Masker::new(["line-one-xx\nline-two-yy\n"]);
+        assert_eq!(
+            m.mask(r#"{"key":"line-one-xx\nline-two-yy\n"}"#),
+            r#"{"key":"***"}"#
+        );
+        let m = Masker::new(["pässwörd-1"]);
+        assert_eq!(m.mask(r#"{"pw":"pässwörd-1"}"#), r#"{"pw":"***"}"#);
+    }
+
+    #[test]
+    fn a_value_split_over_pieces_is_masked() {
+        let m = Masker::new(["s3cret-token"]);
+        let out = stream_all(
+            &m,
+            &[b"token=s3c", b"ret-to", b"ken done\n", b"next s3cret-token"],
+        );
+        assert_eq!(out, b"token=*** done\nnext ***");
+    }
+
+    #[test]
+    fn complete_lines_are_never_held() {
+        let m = Masker::new(["s3cret-token"]);
+        let mut s = m.stream();
+        let mut out = Vec::new();
+        s.push(b"one\ntwo s3cret-token\nthr", &mut out);
+        assert_eq!(out, b"one\ntwo ***\n");
+        s.push(b"ee\n", &mut out);
+        assert_eq!(out, b"one\ntwo ***\nthree\n");
+    }
+
+    #[test]
+    fn streaming_makes_what_masking_the_whole_does() {
+        let m = Masker::new(["abcdefgh", "efghijkl", "s3cret-token"]);
+        let text = b"xxabcdefghijklyy s3cret-tokens3cret-token\nabcdefgh";
+        let whole = m
+            .mask(std::str::from_utf8(text).unwrap())
+            .into_owned()
+            .into_bytes();
+        for size in 1..text.len() {
+            let pieces: Vec<&[u8]> = text.chunks(size).collect();
+            assert_eq!(stream_all(&m, &pieces), whole, "pieces of {size}");
+        }
+    }
+}

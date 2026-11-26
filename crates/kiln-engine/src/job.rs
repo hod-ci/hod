@@ -16,8 +16,8 @@ use kiln_pipeline::{Context, Decision, Pipeline, Skip, Tri, VarValues, ir};
 use secrecy::ExposeSecret;
 use sha2::{Digest, Sha256};
 
+use crate::Masker;
 use crate::files::Inputs;
-use crate::mask::Masker;
 use crate::matrix::FailFast;
 use crate::services::{render_services, service_log};
 use crate::{
