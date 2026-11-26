@@ -15,8 +15,8 @@ use std::time::{Duration, Instant};
 use secrecy::ExposeSecret;
 
 use crate::{
-    Error, Executor, Exit, JobEnv, JobSpec, Masker, OUTPUTS, SECRETS, SecretFile, ServiceExit,
-    StepSpec, Stop, WORKSPACE, WRAPPER, join_dir, nothing, stream,
+    Error, Executor, Exit, JobEnv, JobSpec, Leftover, Masker, OUTPUTS, SECRETS, SecretFile,
+    ServiceExit, StepSpec, Stop, WORKSPACE, WRAPPER, join_dir, nothing, parse_stat, stream,
 };
 
 mod services;
@@ -24,6 +24,10 @@ mod services;
 /// Where a step's shell records its process ID in the container, so a
 /// timeout can stop it.
 const STEP_PID: &str = "/tmp/.kiln-step.pid";
+
+/// Where each step's shell appends `<index> <pid>`: its process group, for
+/// [`JobEnv::leftovers`].
+const STEP_PIDS: &str = "/tmp/.kiln-steps";
 
 /// The default image of a job's Docker daemon: the same Docker version as
 /// the CLI in Kiln's own image. `KILN_DIND_IMAGE` replaces it
@@ -799,6 +803,39 @@ impl JobEnv for Container {
         self.docker.service_exits(&mut self.resources.services)
     }
 
+    fn leftovers(&mut self) -> Vec<Leftover> {
+        // Our own shell's ID, the steps' process groups, then every
+        // process. PID 1's group is the container's own loop.
+        let script = format!(
+            "echo $$; cat {STEP_PIDS} 2>/dev/null; echo --; cat /proc/[0-9]*/stat 2>/dev/null"
+        );
+        let Ok(out) = self
+            .docker
+            .output(&["exec", "--user", "0", &self.name, "sh", "-c", &script])
+        else {
+            return Vec::new();
+        };
+        let mut lines = out.lines();
+        let own: Option<u32> = lines.next().and_then(|l| l.trim().parse().ok());
+        let mut steps = std::collections::HashMap::new();
+        for line in lines.by_ref().take_while(|l| *l != "--") {
+            if let Some((index, pid)) = line.split_once(' ')
+                && let (Ok(index), Ok(pid)) = (index.parse::<usize>(), pid.trim().parse::<u32>())
+            {
+                steps.insert(pid, index);
+            }
+        }
+        lines
+            .filter_map(parse_stat)
+            .filter(|p| p.pgrp != 1 && p.pid != 1 && Some(p.pgrp) != own)
+            .map(|p| Leftover {
+                pid: p.pid,
+                step: steps.get(&p.pgrp).copied(),
+                command: p.comm,
+            })
+            .collect()
+    }
+
     fn run(&mut self, step: &StepSpec, log: &mut dyn FnMut(&str)) -> Result<Exit, Error> {
         let dir = join_dir(std::path::Path::new(WORKSPACE), &step.dir)?;
         let mut cmd = self.docker.cli();
@@ -817,7 +854,8 @@ impl JobEnv for Container {
         // reach it.
         let secrets = self.put_secrets(&step.secrets)?;
         let wrapper = format!(
-            "echo $$ 2>/dev/null >{STEP_PID}; {}{WRAPPER}",
+            "echo $$ 2>/dev/null >{STEP_PID}; echo \"{} $$\" 2>/dev/null >>{STEP_PIDS}; {}{WRAPPER}",
+            step.index,
             secret_env_prelude(&step.secrets)
         );
         cmd.args([&self.name, "sh", "-c", &wrapper, "kiln-step", &step.script]);

@@ -7,8 +7,8 @@ use std::sync::Mutex;
 use secrecy::ExposeSecret;
 
 use crate::{
-    Error, Executor, Exit, JobEnv, JobSpec, Masker, SecretFile, StepSpec, Stop, WRAPPER, join_dir,
-    stream,
+    Error, Executor, Exit, JobEnv, JobSpec, Leftover, Masker, Proc, SecretFile, StepSpec, Stop,
+    WRAPPER, join_dir, parse_stat, stream,
 };
 
 /// The process groups of running host steps, with their job's name. Each
@@ -129,9 +129,10 @@ impl Executor for Host {
 
 struct HostEnv {
     name: String,
-    /// The process groups of the steps it ran: what they left running in
-    /// the background is stopped when the job ends ([`JobEnv::finish`]).
-    groups: Vec<u32>,
+    /// The process groups of the steps it ran, with each step's index: what
+    /// they left running in the background is stopped when the job ends
+    /// ([`JobEnv::finish`]).
+    groups: Vec<(usize, u32)>,
     workspace: PathBuf,
     /// Where steps' secrets are written ([`JobSpec::secrets`]).
     secrets: Option<PathBuf>,
@@ -225,17 +226,67 @@ impl JobEnv for HostEnv {
             Box::new(Registered(pid))
         };
         let exit = stream(cmd, &self.masker, log, &stop, &register);
-        self.groups.extend(spawned.get());
+        self.groups.extend(spawned.get().map(|g| (step.index, g)));
         exit
+    }
+
+    fn leftovers(&mut self) -> Vec<Leftover> {
+        let groups: std::collections::HashMap<u32, usize> =
+            self.groups.iter().map(|&(i, g)| (g, i)).collect();
+        processes()
+            .into_iter()
+            .filter_map(|p| {
+                let step = *groups.get(&p.pgrp)?;
+                Some(Leftover {
+                    pid: p.pid,
+                    command: p.comm,
+                    step: Some(step),
+                })
+            })
+            .collect()
     }
 
     /// Each step runs in a process group of its own, which a signal to the
     /// job's process group doesn't reach: end what the steps left running.
     fn finish(&mut self) {
-        for g in self.groups.drain(..) {
+        for (_, g) in self.groups.drain(..) {
             signal_group(g, true);
         }
     }
+}
+
+/// This machine's processes: from `/proc` on Linux, else from `ps`.
+fn processes() -> Vec<Proc> {
+    if let Ok(dir) = std::fs::read_dir("/proc") {
+        return dir
+            .flatten()
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .bytes()
+                    .all(|b| b.is_ascii_digit())
+            })
+            .filter_map(|e| std::fs::read_to_string(e.path().join("stat")).ok())
+            .filter_map(|l| parse_stat(&l))
+            .collect();
+    }
+    let Ok(out) = Command::new("ps")
+        .args(["-A", "-o", "pid=,pgid=,comm="])
+        .output()
+    else {
+        return Vec::new();
+    };
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| {
+            let mut f = l.split_whitespace();
+            Some(Proc {
+                pid: f.next()?.parse().ok()?,
+                pgrp: f.next()?.parse().ok()?,
+                comm: f.collect::<Vec<_>>().join(" "),
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]

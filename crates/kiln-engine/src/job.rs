@@ -1012,7 +1012,16 @@ fn run_step(
         secret_env = git;
         add_git_config(&mut secret_env, &git_config);
     }
+    if !step.secrets.is_empty() {
+        warn_of_leftovers(work, step, env, &mut |line| {
+            if let Some(f) = file.as_mut() {
+                let _ = writeln!(f, "{}", work.masker.mask(line));
+            }
+            log(Some(index), line);
+        });
+    }
     let spec = StepSpec {
+        index,
         script: step.script.clone(),
         dir: step.dir.clone(),
         env: user_env,
@@ -1143,6 +1152,44 @@ fn store_cache(ctx: &RunCtx, key: &str, step: &StepWork, workspace: &Path, outpu
         let _ = ctx.storage.cache_put(key, &staged);
     }
     let _ = fs::remove_dir_all(&staged);
+}
+
+/// Before `step`, which has secrets: warns of processes that earlier
+/// steps left running, which can read them (docs/design/secrets.md, section
+/// 3). Steps share the job's environment: the job is the boundary.
+fn warn_of_leftovers(
+    work: &JobWork,
+    step: &StepWork,
+    env: &mut dyn kiln_executor::JobEnv,
+    log: &mut dyn FnMut(&str),
+) {
+    let left = env.leftovers();
+    if left.is_empty() {
+        return;
+    }
+    let mut by_step: BTreeMap<Option<usize>, Vec<String>> = BTreeMap::new();
+    for l in left {
+        by_step.entry(l.step).or_default().push(l.command);
+    }
+    let from: Vec<String> = by_step
+        .into_iter()
+        .map(|(step, commands)| {
+            // Steps are numbered from 1.
+            let earlier = step.and_then(|n| work.steps.get(n.checked_sub(1)?));
+            let whose = match earlier {
+                Some(s) => format!("step {:?}", s.name),
+                None => "an earlier step".to_string(),
+            };
+            format!("{whose}: {}", commands.join(", "))
+        })
+        .collect();
+    let names: Vec<&str> = step.secrets.iter().map(|s| s.name.as_str()).collect();
+    log(&format!(
+        "kiln: warning: processes earlier steps left running can read this step's secrets ({}): {}. \
+         To keep a secret from them, give the step that needs it a job of its own",
+        names.join(", "),
+        from.join("; ")
+    ));
 }
 
 #[cfg(test)]

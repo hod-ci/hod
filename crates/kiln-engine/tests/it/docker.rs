@@ -639,3 +639,74 @@ jobs:
         ]
     );
 }
+
+#[test]
+fn a_secret_never_shows_however_the_job_prints_it() {
+    // The value needs escaping in JSON and URLs: `s3cret "val"/1234`.
+    let pipeline = format!(
+        r#"
+version: 0
+on: [push]
+jobs:
+  leak:
+    image: {IMAGE}
+    services:
+      chatty:
+        image: {IMAGE}
+        command: [sh, -c, 'echo "service s3cret \"val\"/1234"; sleep 600']
+    steps:
+      - name: start server
+        run: sleep 600 >/dev/null 2>&1 &
+      - name: deploy
+        run: |
+          v=$(cat "$KILN_SECRETS/KILN_T_KEY")
+          echo "plain $v"
+          V="$v" sh -c 'sleep 0.2; echo "background $V"' &
+          wait $!
+          printf 'auth %s\n' "$(printf 'bot:%s' "$v" | base64)"
+          echo 'url s3cret%20%22val%22%2F1234'
+          echo 'json {{"pw":"s3cret \"val\"/1234"}}'
+          printf 'split s3cr'; sleep 0.3; printf 'et "val"/1234 end\n'
+          sleep 1
+        secrets: [KILN_T_KEY]
+"#
+    );
+    let Some((r, logs)) = run_in_docker_with("mask-forms", &pipeline, false, |o| {
+        o.secrets.insert(
+            "KILN_T_KEY".into(),
+            secrecy::SecretString::from("s3cret \"val\"/1234".to_string()),
+        );
+    }) else {
+        return;
+    };
+    let lines = lines(&logs, "leak");
+    assert!(r.success(), "{r:#?} {lines:#?}");
+    for prefix in [
+        "plain",
+        "background",
+        "auth",
+        "url",
+        "json",
+        "split",
+        "service chatty| service",
+    ] {
+        let line = lines
+            .iter()
+            .find(|l| l.starts_with(prefix))
+            .unwrap_or_else(|| panic!("no {prefix} line: {lines:#?}"));
+        assert!(line.contains("***"), "{line}");
+    }
+    let all = lines.join("\n");
+    for form in ["s3cret", "1234", "czNjcmV0"] {
+        assert!(!all.contains(form), "{form} shows: {all}");
+    }
+    // The step that left a process running is named before the granted step.
+    let warning = lines
+        .iter()
+        .find(|l| l.starts_with("kiln: warning: processes earlier steps left running"))
+        .unwrap_or_else(|| panic!("no warning: {lines:#?}"));
+    assert!(
+        warning.contains("(KILN_T_KEY): step \"start server\": sleep"),
+        "{warning}"
+    );
+}

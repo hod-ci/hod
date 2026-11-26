@@ -151,6 +151,8 @@ pub struct ServiceExit {
 /// One step to run. Its `Debug` shows `secret_env`'s names, never values.
 #[derive(Clone, Default)]
 pub struct StepSpec {
+    /// The step's number in its job, from 1, for [`Leftover::step`].
+    pub index: usize,
     /// The shell script. Runs with `bash -eo pipefail` if the environment has
     /// bash, else `sh -e`.
     pub script: String,
@@ -274,6 +276,13 @@ pub trait JobEnv: Send {
         Vec::new()
     }
 
+    /// Processes that steps left running, such as `server &`: before a
+    /// step with secrets, since they can read them. Best effort: a process
+    /// that left its step's process group is found only in a container.
+    fn leftovers(&mut self) -> Vec<Leftover> {
+        Vec::new()
+    }
+
     /// Tears the environment down. Called once, also after failures.
     fn finish(&mut self);
 
@@ -308,6 +317,40 @@ const WRAPPER: &str = "exec 2>&1; if command -v bash >/dev/null 2>&1; then exec 
 /// A process it left in the background (`server &`) can hold the pipes open
 /// for as long as it runs; the step doesn't wait for it.
 const DRAIN: Duration = Duration::from_secs(1);
+
+/// A process an earlier step left running ([`JobEnv::leftovers`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Leftover {
+    /// Its process ID, in the job's environment.
+    pub pid: u32,
+    /// Its command's name, such as `node`.
+    pub command: String,
+    /// The [`StepSpec::index`] of the step that started it, if known.
+    pub step: Option<usize>,
+}
+
+/// A process, from a line of `/proc/<pid>/stat`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Proc {
+    pub pid: u32,
+    pub pgrp: u32,
+    pub comm: String,
+}
+
+/// Parses a line of `/proc/<pid>/stat`: `pid (comm) state ppid pgrp …`.
+/// The command's name can hold spaces and parentheses, so it ends at the
+/// last `)`.
+pub(crate) fn parse_stat(line: &str) -> Option<Proc> {
+    let (pid, rest) = line.trim_start().split_once(" (")?;
+    let (comm, fields) = rest.rsplit_once(") ")?;
+    let mut fields = fields.split_whitespace();
+    let pgrp = fields.nth(2)?.parse().ok()?;
+    Some(Proc {
+        pid: pid.parse().ok()?,
+        pgrp,
+        comm: comm.to_string(),
+    })
+}
 
 /// What the threads reading a step's process report.
 enum Out {
@@ -691,6 +734,14 @@ mod tests {
             "{lines:?}"
         );
         assert!(t.elapsed() < Duration::from_secs(10), "{:?}", t.elapsed());
+    }
+
+    #[test]
+    fn parses_proc_stat_lines() {
+        let p = parse_stat("42 (my (odd) cmd) S 1 40 40 0 -1").unwrap();
+        assert_eq!((p.pid, p.pgrp, p.comm.as_str()), (42, 40, "my (odd) cmd"));
+        assert_eq!(parse_stat("garbage"), None);
+        assert_eq!(parse_stat(""), None);
     }
 
     #[test]

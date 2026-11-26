@@ -1574,6 +1574,43 @@ jobs:
 }
 
 #[test]
+fn a_granted_step_is_warned_of_processes_earlier_steps_left() {
+    let f = Fixture::new("leftovers");
+    let pipeline = r#"
+version: 0
+on: [push]
+jobs:
+  a:
+    steps:
+      - name: first
+        run: echo first
+        secrets: [KILN_T_KEY]
+      - name: server
+        run: sleep 30 >/dev/null 2>&1 &
+      - name: plain
+        run: echo plain
+      - name: deploy
+        run: echo deploy
+        secrets: [KILN_T_KEY]
+"#;
+    let (r, logs) = f.run(pipeline, |o| secret(o, "KILN_T_KEY", "warned-value"));
+    assert!(r.success(), "{r:#?}");
+    let lines = logs.logs("a");
+    let warnings: Vec<&String> = lines
+        .iter()
+        .filter(|l| l.starts_with("kiln: warning"))
+        .collect();
+    assert_eq!(warnings.len(), 1, "only before deploy: {lines:#?}");
+    assert!(
+        warnings[0].contains("(KILN_T_KEY): step \"server\": sleep"),
+        "{}",
+        warnings[0]
+    );
+    let deploy = lines.iter().position(|l| l == "deploy").unwrap();
+    assert!(lines[deploy - 1].starts_with("kiln: warning"), "{lines:#?}");
+}
+
+#[test]
 fn host_steps_dont_inherit_hidden_variables() {
     // Set by cargo and nextest for every test process.
     if std::env::var_os("CARGO_MANIFEST_DIR").is_none() {
