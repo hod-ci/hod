@@ -19,6 +19,7 @@ kiln-api = { path = "crates/kiln-api" }
 kiln-store = { path = "crates/kiln-store" }
 kiln-server = { path = "crates/kiln-server" }
 kiln-forge = { path = "crates/kiln-forge" }
+kiln-git = { path = "crates/kiln-git" }
 # Secret masking: every needle in one pass (kiln-executor's mask.rs).
 aho-corasick = "1.1.5"
 # Stored secrets' envelope encryption (kiln-server, ADR-0018); already built
@@ -49,6 +50,11 @@ ctrlc = { version = "=3.5.2", features = ["termination"] }
 ed25519-dalek = "2.1.1"
 futures-util = "0.3.34"
 getrandom = "0.3"
+# Git without the git binary (KIL-89): fetches, checkouts and file lists in
+# kiln-git. HTTP through reqwest with no TLS provider of gix's choosing: ring,
+# through `reqwest-gix` below. Upgrade on purpose: kiln-git's fetch uses the
+# lower-level gix-protocol API, which changes between releases.
+gix = { version = "0.91.0", default-features = false, features = ["blocking-http-transport-reqwest", "blob-diff", "dirwalk", "excludes", "index", "revision", "sha1", "worktree-mutation"] }
 globset = "0.4.21"
 hex = "0.4.3"
 hmac = "0.13.0"
@@ -64,6 +70,9 @@ regex = "1.13.2"
 object_store = { version = "0.14.2", features = ["aws"] }
 prost-reflect = "0.16.5"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
+# The reqwest gix's HTTP transport uses, with rustls but no crypto provider:
+# kiln-git hands it a ring config. Goes once Kiln is on 0.13 too.
+reqwest-gix = { package = "reqwest", version = "0.13.5", default-features = false, features = ["blocking", "rustls-no-provider"] }
 # TLS (phase 7): ring, the provider reqwest and sqlx already use; set
 # explicitly, since aws-lc-rs is in the tree too.
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12", "logging"] }

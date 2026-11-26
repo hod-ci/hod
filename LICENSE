@@ -5,9 +5,10 @@ the kiln-runner binary, and everything they are built from are licensed
 under the Apache License 2.0 (LICENSES/Apache-2.0.txt):
 
   crates/kiln, crates/kiln-api, crates/kiln-cel, crates/kiln-engine,
-  crates/kiln-executor, crates/kiln-pipeline, crates/kiln-proto,
-  crates/kiln-runner, crates/kiln-runner-proto, celcheck/, proto/, and
-  everything else in this repository not listed below.
+  crates/kiln-executor, crates/kiln-git, crates/kiln-pipeline,
+  crates/kiln-proto, crates/kiln-runner, crates/kiln-runner-proto,
+  celcheck/, proto/, and everything else in this repository not listed
+  below.
 
 The server is licensed under the GNU Affero General Public License, version 3
 only (LICENSES/AGPL-3.0-only.txt):
