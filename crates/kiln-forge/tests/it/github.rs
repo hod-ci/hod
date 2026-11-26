@@ -226,42 +226,19 @@ async fn git_authenticates_as_the_installation_for_that_account_only() {
     assert_eq!(STANDARD.decode(basic).unwrap(), b"x-access-token:ghs_test");
 }
 
-/// What git itself makes of the credential's config for `url`: the header
-/// it would send, if any. The live check found a scope that never matched.
-fn header_git_sends(auth: &kiln_forge::GitAuth, url: &str) -> Option<String> {
-    let out = std::process::Command::new("git")
-        .args(["config", "--get-urlmatch", "http.extraheader", url])
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .env("HOME", "/nonexistent")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_CONFIG_COUNT", "1")
-        .env("GIT_CONFIG_KEY_0", auth.git_config_key())
-        .env("GIT_CONFIG_VALUE_0", auth.git_config_value())
-        .output()
-        .expect("running git");
-    // 1 is "no value for this URL"; anything else is git rejecting the config.
-    match out.status.code() {
-        Some(0) => Some(String::from_utf8(out.stdout).unwrap().trim().to_string()),
-        Some(1) => None,
-        _ => panic!("git: {}", String::from_utf8_lossy(&out.stderr)),
-    }
-}
-
 #[tokio::test]
-async fn git_sends_the_credential_to_the_accounts_clone_urls_only() {
+async fn the_credential_goes_to_the_accounts_clone_urls_only() {
     let server = github(time::Duration::hours(1), 1).await;
     let f = test_github(&server.uri());
     let auth = f.git_auth(&repo()).await.unwrap().unwrap();
-    let want = Some(auth.git_config_value());
+    let want = Some(format!("Authorization: {}", auth.authorization));
     // The forms clone URLs come in: from payloads (`.git`), and typed.
     for url in [
         "https://github.com/acme/app.git",
         "https://github.com/acme/app",
         "https://github.com/acme/app.git/info/refs?service=git-upload-pack",
     ] {
-        assert_eq!(header_git_sends(&auth, url), want, "{url}");
+        assert_eq!(auth.header_for(url), want, "{url}");
     }
     for url in [
         "https://github.com/acme-evil/app.git",
@@ -269,7 +246,7 @@ async fn git_sends_the_credential_to_the_accounts_clone_urls_only() {
         "https://gist.github.com/acme/app.git",
         "http://github.com/acme/app.git",
     ] {
-        assert_eq!(header_git_sends(&auth, url), None, "{url}");
+        assert_eq!(auth.header_for(url), None, "{url}");
     }
 }
 

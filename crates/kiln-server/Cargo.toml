@@ -33,6 +33,7 @@ kiln-pipeline.workspace = true
 kiln-proto.workspace = true
 kiln-runner-proto = { workspace = true, features = ["connect", "identity"] }
 kiln-forge.workspace = true
+kiln-git.workspace = true
 kiln-store.workspace = true
 libc.workspace = true
 object_store.workspace = true

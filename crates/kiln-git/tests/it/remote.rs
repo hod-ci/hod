@@ -97,6 +97,12 @@ fn lists_head_and_branches() {
         refs.iter()
             .all(|r| r.name == "HEAD" || r.name.starts_with("refs/heads/"))
     );
+
+    // A full ref name is a prefix too, of itself.
+    let mut s = Session::connect(&url(&src.0), &http(), &i).unwrap();
+    let refs = s.ls_refs(&["HEAD", "refs/heads/trunk"]).unwrap();
+    let names: Vec<&str> = refs.iter().map(|r| r.name.as_str()).collect();
+    assert_eq!(names, ["HEAD", "refs/heads/trunk"]);
 }
 
 #[test]

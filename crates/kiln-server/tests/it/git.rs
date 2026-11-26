@@ -30,6 +30,35 @@ async fn fetches_the_pipeline_at_a_commit() {
     assert_eq!(f.git_ref, "refs/heads/feature/x");
 }
 
+/// Remotes that can filter send commits and trees only: the pipeline file
+/// comes in a fetch of its own, and changed files come from trees alone.
+#[tokio::test]
+async fn fetches_without_blobs_from_remotes_that_filter() {
+    let repo = Fixture::new(
+        "filter",
+        &[(".kiln/pipeline.yaml", PIPELINE), ("src/a.rs", "a")],
+    );
+    repo.git(&["config", "uploadpack.allowFilter", "true"]);
+    let before = repo.git(&["rev-parse", "HEAD"]);
+    let after = repo.commit(&[("src/b.rs", "b"), ("docs/c.md", "c")]);
+    let git = Git::new(&["file".into()]);
+    let f = git
+        .fetch(&kiln_server::git::Request {
+            repo_url: &repo.url(),
+            sha: &after,
+            git_ref: "trunk",
+            diff: &kiln_forge::DiffBase::Before(before),
+            peel_tag: false,
+            default_branch: "",
+            pull_request: false,
+        })
+        .await
+        .unwrap();
+    assert_eq!(f.pipeline, PIPELINE);
+    assert_eq!(f.changed_files, ["docs/c.md", "src/b.rs"]);
+    assert_eq!(f.changed_note, None);
+}
+
 #[tokio::test]
 async fn reports_what_is_missing() {
     let repo = Fixture::new("missing", &[("README", "no pipeline here")]);

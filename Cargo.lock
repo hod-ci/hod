@@ -3522,6 +3522,7 @@ dependencies = [
  "kiln-cel",
  "kiln-executor",
  "kiln-forge",
+ "kiln-git",
  "kiln-pipeline",
  "kiln-proto",
  "kiln-runner-proto",

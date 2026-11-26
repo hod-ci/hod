@@ -1,26 +1,31 @@
-//! Fetches a pipeline file from a repository at a commit, with the `git`
-//! binary (walking-skeleton.md, phase 3).
+//! Fetches a pipeline file from a repository at a commit
+//! (walking-skeleton.md, phase 3), through gitoxide (kiln-git): the server
+//! runs no git binary (KIL-89).
 //!
-//! Repository URLs come from API callers, so git is fenced in:
-//! - only the configured URL schemes (`GIT_ALLOW_PROTOCOL`; never `ext::`,
-//!   which runs commands);
-//! - no system or user config, no hooks or templates, no terminal prompts;
+//! Repository URLs come from API callers, so fetches are fenced in:
+//! - only the configured URL schemes (never `ext::`, which gix doesn't
+//!   implement anyway);
+//! - no system or user config, no hooks or templates, no prompts;
 //! - a fresh bare repository per fetch, deleted afterwards;
-//! - a deadline, after which git is killed;
+//! - a deadline, after which the fetch stops;
 //! - URLs with credentials in them are refused, so none end up in the
 //!   database.
+//!
+//! Only commits and trees are fetched (`filter blob:none`, where the remote
+//! can filter), then the pipeline file's blob alone.
 //!
 //! For forge events it also lists the files the commit changes
 //! (`event.changed_files`, docs/design/forges.md): forges cap or omit file
 //! lists in their payloads, so the server diffs trees itself.
 
-use std::path::{Path, PathBuf};
-use std::process::Stdio;
-use std::time::Duration;
+use std::num::NonZeroU32;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use kiln_forge::DiffBase;
-use tokio::process::Command;
-use tokio::time::Instant;
+use kiln_git::gix::{self, ObjectId};
+use kiln_git::{Fetch, Http, Interrupt, RemoteRef, Session};
 use uuid::Uuid;
 
 /// The pipeline file, relative to the repository root.
@@ -96,11 +101,34 @@ pub struct Request<'a> {
 }
 
 /// Fetches repositories.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Git {
     protocols: Vec<String>,
     auth: Option<kiln_forge::GitAuth>,
+    tls: Arc<rustls::ClientConfig>,
 }
+
+impl std::fmt::Debug for Git {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Git")
+            .field("protocols", &self.protocols)
+            .field("auth", &self.auth)
+            .finish_non_exhaustive()
+    }
+}
+
+/// [`Request`], owned, for the blocking fetch.
+struct Owned {
+    repo_url: String,
+    sha: String,
+    git_ref: String,
+    diff: DiffBase,
+    peel_tag: bool,
+    default_branch: String,
+}
+
+/// One commit, with nothing before it.
+const DEPTH_1: Option<NonZeroU32> = NonZeroU32::new(1);
 
 impl Git {
     /// Fetches only over these URL schemes.
@@ -108,6 +136,8 @@ impl Git {
         Git {
             protocols: protocols.to_vec(),
             auth: None,
+            tls: kiln_git::tls_config(None)
+                .expect("the system's roots and ring's default TLS versions always make a config"),
         }
     }
 
@@ -142,263 +172,181 @@ impl Git {
 
     /// Fetches [`PIPELINE_FILE`] at a commit, and the files it changes.
     pub async fn fetch(&self, req: &Request<'_>) -> Result<Fetched, Error> {
-        let Request {
-            repo_url,
-            sha,
-            git_ref,
-            ..
-        } = *req;
-        self.check_url(repo_url)?;
-        if !sha.is_empty() {
-            check_sha(sha)?;
+        self.check_url(req.repo_url)?;
+        if !req.sha.is_empty() {
+            check_sha(req.sha)?;
         }
-        let deadline = Instant::now() + DEADLINE;
-        let dir = TempRepo::new()?;
-        let repo = dir.0.as_path();
-
-        let requested = if git_ref.is_empty() {
-            None
-        } else if req.pull_request && is_pull_ref(git_ref) {
-            Some(git_ref.to_string())
+        let requested = if req.git_ref.is_empty() {
+            String::new()
+        } else if req.pull_request && is_pull_ref(req.git_ref) {
+            req.git_ref.to_string()
         } else {
-            Some(full_ref(git_ref)?)
+            full_ref(req.git_ref)?
         };
-        if let Some(r) = &requested {
-            self.run(repo, deadline, &["check-ref-format", r])
-                .await
-                .map_err(|_| Error::Invalid(format!("invalid ref {git_ref:?}")))?;
+        if !requested.is_empty()
+            && gix::validate::reference::name(requested.as_str().into()).is_err()
+        {
+            return Err(Error::Invalid(format!("invalid ref {:?}", req.git_ref)));
         }
-        self.run(
-            repo,
-            deadline,
-            &["init", "--quiet", "--bare", "--template="],
-        )
-        .await?;
-        self.run(repo, deadline, &["remote", "add", "origin", "--", repo_url])
-            .await?;
-        let heads = self
-            .run(repo, deadline, &["ls-remote", "--symref", "origin", "HEAD"])
-            .await?;
-        let default_branch = String::from_utf8_lossy(&heads)
-            .lines()
-            .find_map(|l| l.strip_prefix("ref: refs/heads/")?.strip_suffix("\tHEAD"))
+        let owned = Owned {
+            repo_url: req.repo_url.to_string(),
+            sha: req.sha.to_string(),
+            git_ref: requested,
+            diff: req.diff.clone(),
+            peel_tag: req.peel_tag,
+            default_branch: req.default_branch.to_string(),
+        };
+        let git = self.clone();
+        tokio::task::spawn_blocking(move || git.fetch_blocking(&owned))
+            .await
+            .map_err(|e| Error::Fetch(format!("fetching: {e}")))?
+    }
+
+    fn http(&self, url: &str) -> Http {
+        Http {
+            header: self.auth.as_ref().and_then(|a| a.header_for(url)),
+            tls: self.tls.clone(),
+        }
+    }
+
+    fn connect(&self, url: &str, interrupt: &Interrupt) -> Result<Session, Error> {
+        Session::connect(url, &self.http(url), interrupt).map_err(|e| timed_out(interrupt, e))
+    }
+
+    fn fetch_blocking(&self, req: &Owned) -> Result<Fetched, Error> {
+        let interrupt = Interrupt::at(Instant::now() + DEADLINE);
+        let dir = TempRepo::new()?;
+        let repo = kiln_git::init_bare(&dir.0).map_err(Error::Fetch)?;
+        let url = req.repo_url.as_str();
+
+        // One listing for every ref this fetch may need.
+        let mut wanted = vec!["HEAD".to_string()];
+        if !req.git_ref.is_empty() {
+            wanted.push(req.git_ref.clone());
+        }
+        match &req.diff {
+            DiffBase::Branch(b) => wanted.push(format!("refs/heads/{b}")),
+            DiffBase::NewBranch if !req.default_branch.is_empty() => {
+                wanted.push(format!("refs/heads/{}", req.default_branch));
+            }
+            _ => {}
+        }
+        let mut session = self.connect(url, &interrupt)?;
+        let prefixes: Vec<&str> = wanted.iter().map(String::as_str).collect();
+        let refs = session
+            .ls_refs(&prefixes)
+            .map_err(|e| timed_out(&interrupt, e))?;
+        let find = |name: &str| refs.iter().find(|r| r.name == name);
+        let default_branch = find("HEAD")
+            .and_then(|h| h.target.as_deref()?.strip_prefix("refs/heads/"))
             .unwrap_or_default()
             .to_string();
-        let git_ref = match requested {
-            Some(r) => r,
-            None if !default_branch.is_empty() => format!("refs/heads/{default_branch}"),
-            None => {
-                return Err(Error::Invalid(
-                    "the repository has no default branch; pass a ref".into(),
-                ));
-            }
+        let git_ref = if !req.git_ref.is_empty() {
+            req.git_ref.clone()
+        } else if !default_branch.is_empty() {
+            format!("refs/heads/{default_branch}")
+        } else {
+            return Err(Error::Invalid(
+                "the repository has no default branch; pass a ref".into(),
+            ));
         };
-        let head;
-        let sha = if sha.is_empty() {
-            let out = self
-                .run(repo, deadline, &["ls-remote", "origin", &git_ref])
-                .await?;
-            head = String::from_utf8_lossy(&out)
-                .lines()
-                .find_map(|l| l.strip_suffix(&format!("\t{git_ref}")))
-                .unwrap_or_default()
-                .to_string();
-            if head.is_empty() {
+        let sha = if req.sha.is_empty() {
+            // The default branch's tip is HEAD's, which the listing has.
+            let tip = find(&git_ref)
+                .or_else(|| find("HEAD").filter(|h| h.target.as_deref() == Some(git_ref.as_str())));
+            let Some(head) = tip else {
                 return Err(Error::Invalid(format!("{git_ref} doesn't exist")));
-            }
+            };
+            let head = head.id.to_string();
             check_sha(&head)?;
-            head.as_str()
+            head
         } else {
-            sha
+            req.sha.clone()
         };
-        self.run(
-            repo,
-            deadline,
-            &[
-                "fetch",
-                "--quiet",
-                "--no-tags",
-                "--no-write-fetch-head",
-                "--depth=1",
-                "--filter=blob:none",
-                "origin",
-                sha,
-            ],
-        )
-        .await
-        .map_err(|e| Error::Fetch(format!("fetching commit {sha}: {e}")))?;
-        let sha = if req.peel_tag {
-            let peeled = self
-                .run(
-                    repo,
-                    deadline,
-                    &[
-                        "rev-parse",
-                        "--verify",
-                        "--end-of-options",
-                        &format!("{sha}^{{commit}}"),
-                    ],
-                )
-                .await
-                .map_err(|_| Error::Invalid(format!("{sha} is not a commit or a tag of one")))?;
-            String::from_utf8_lossy(&peeled).trim().to_string()
+        let id = object_id(&sha)?;
+        session
+            .fetch(
+                &repo,
+                &[id],
+                Fetch {
+                    depth: DEPTH_1,
+                    no_blobs: true,
+                },
+                &interrupt,
+            )
+            .map_err(|e| {
+                Error::Fetch(format!("fetching commit {sha}: {}", plain(&interrupt, e)))
+            })?;
+        let commit = if req.peel_tag {
+            repo.find_object(id)
+                .ok()
+                .and_then(|o| o.peel_to_commit().ok())
+                .ok_or_else(|| Error::Invalid(format!("{sha} is not a commit or a tag of one")))?
         } else {
-            sha.to_string()
+            repo.find_commit(id)
+                .map_err(|e| Error::Fetch(format!("{sha}: {}", kiln_git::describe(&e))))?
         };
-        let sha = sha.as_str();
+        let sha = commit.id.to_string();
+        let tree = commit
+            .tree()
+            .map_err(|e| Error::Fetch(format!("{sha}: {}", kiln_git::describe(&e))))?;
         // Whether the file exists comes from the commit's tree, which the
-        // fetch brought. Its blob is fetched on demand by `cat-file`, so a
-        // failure there is a fetch failure, retried, not a missing file.
-        let entry = self
-            .run(repo, deadline, &["ls-tree", sha, "--", PIPELINE_FILE])
-            .await?;
-        // `<mode> <type> <object>\t<path>`
-        if String::from_utf8_lossy(&entry).split_whitespace().nth(1) != Some("blob") {
-            return Err(Error::NoPipeline(format!(
-                "no {PIPELINE_FILE} at commit {sha}"
-            )));
+        // fetch brought. Its blob is fetched next, so a failure there is a
+        // fetch failure, retried, not a missing file.
+        let entry = tree
+            .lookup_entry_by_path(PIPELINE_FILE)
+            .map_err(|e| Error::Fetch(format!("{sha}: {}", kiln_git::describe(&e))))?
+            .filter(|e| e.mode().is_blob_or_symlink())
+            .ok_or_else(|| Error::NoPipeline(format!("no {PIPELINE_FILE} at commit {sha}")))?;
+        let blob = entry.object_id();
+        // Remotes that can't filter sent every blob already.
+        if !repo.has_object(blob) {
+            self.connect(url, &interrupt)?
+                .fetch(&repo, &[blob], Fetch::default(), &interrupt)
+                .map_err(|e| {
+                    Error::Fetch(format!(
+                        "fetching {PIPELINE_FILE}: {}",
+                        plain(&interrupt, e)
+                    ))
+                })?;
         }
-        let object = format!("{sha}:{PIPELINE_FILE}");
-        let size = self
-            .run(repo, deadline, &["cat-file", "-s", &object])
-            .await?;
-        let size: u64 = String::from_utf8_lossy(&size)
-            .trim()
-            .parse()
-            .unwrap_or(u64::MAX);
+        let size = repo
+            .find_header(blob)
+            .map_err(|e| Error::Fetch(format!("{PIPELINE_FILE}: {}", kiln_git::describe(&e))))?
+            .size();
         if size > MAX_PIPELINE_BYTES {
             return Err(Error::Pipeline(format!(
                 "{PIPELINE_FILE} is larger than {MAX_PIPELINE_BYTES} bytes"
             )));
         }
-        let data = self
-            .run(repo, deadline, &["cat-file", "blob", &object])
-            .await?;
+        let data = repo
+            .find_blob(blob)
+            .map_err(|e| Error::Fetch(format!("{PIPELINE_FILE}: {}", kiln_git::describe(&e))))?
+            .take_data();
         let pipeline = String::from_utf8(data)
             .map_err(|_| Error::Pipeline(format!("{PIPELINE_FILE} is not UTF-8")))?;
         let base_branch = if req.default_branch.is_empty() {
             default_branch.as_str()
         } else {
-            req.default_branch
+            req.default_branch.as_str()
         };
-        let (changed_files, changed_note) = self
-            .changed_files(repo, deadline, sha, &git_ref, base_branch, req.diff)
-            .await;
+        let changed = Changed {
+            git: self,
+            repo: &repo,
+            url,
+            interrupt: &interrupt,
+            refs: &refs,
+            tree: &tree,
+        };
+        let (changed_files, changed_note) = changed.files(&git_ref, base_branch, &req.diff);
         Ok(Fetched {
             pipeline,
             git_ref,
             default_branch,
-            sha: sha.to_string(),
+            sha,
             changed_files,
             changed_note,
         })
-    }
-
-    /// The files `sha` changes compared with `diff`'s base. Only trees are
-    /// compared, so no file contents are fetched. When there is nothing to
-    /// compare with (the base can't be fetched, as after a force push, or a
-    /// new branch is the default branch), every file counts as changed: for
-    /// "run if these files changed", running too much is the safe mistake.
-    async fn changed_files(
-        &self,
-        repo: &Path,
-        deadline: Instant,
-        sha: &str,
-        git_ref: &str,
-        default_branch: &str,
-        diff: &DiffBase,
-    ) -> (Vec<String>, Option<String>) {
-        let base = match diff {
-            DiffBase::None => return (Vec::new(), None),
-            DiffBase::Before(b) | DiffBase::MergeBase(b) => {
-                if check_sha(b).is_err() {
-                    return self
-                        .all_files(repo, deadline, sha, format!("{b:?} is not a commit SHA"))
-                        .await;
-                }
-                b.clone()
-            }
-            DiffBase::Branch(branch) => format!("refs/heads/{branch}"),
-            DiffBase::NewBranch => {
-                let default = format!("refs/heads/{default_branch}");
-                if default_branch.is_empty() || git_ref == default {
-                    return self
-                        .all_files(repo, deadline, sha, "a new default branch".into())
-                        .await;
-                }
-                default
-            }
-        };
-        // Into a local ref, so a branch name resolves like a SHA.
-        let refspec = format!("+{base}:refs/kiln/base");
-        if let Err(e) = self
-            .run(
-                repo,
-                deadline,
-                &[
-                    "fetch",
-                    "--quiet",
-                    "--no-tags",
-                    "--no-write-fetch-head",
-                    "--depth=1",
-                    "--filter=blob:none",
-                    "origin",
-                    &refspec,
-                ],
-            )
-            .await
-        {
-            return self
-                .all_files(repo, deadline, sha, format!("can't fetch {base}: {e}"))
-                .await;
-        }
-        let base_sha = "refs/kiln/base";
-        match self
-            .run(
-                repo,
-                deadline,
-                &[
-                    "diff-tree",
-                    "-r",
-                    "-z",
-                    "--name-only",
-                    "--no-renames",
-                    "--no-commit-id",
-                    base_sha,
-                    sha,
-                ],
-            )
-            .await
-        {
-            Ok(out) => (split_z(&out), None),
-            Err(e) => {
-                self.all_files(repo, deadline, sha, format!("can't diff with {base}: {e}"))
-                    .await
-            }
-        }
-    }
-
-    /// Every file at `sha`, because of `why`.
-    async fn all_files(
-        &self,
-        repo: &Path,
-        deadline: Instant,
-        sha: &str,
-        why: String,
-    ) -> (Vec<String>, Option<String>) {
-        match self
-            .run(repo, deadline, &["ls-tree", "-r", "-z", "--name-only", sha])
-            .await
-        {
-            Ok(out) => (
-                split_z(&out),
-                Some(format!("every file counts as changed: {why}")),
-            ),
-            Err(e) => (
-                Vec::new(),
-                Some(format!("no changed files: {why}; listing files: {e}")),
-            ),
-        }
     }
 
     fn check_url(&self, repo_url: &str) -> Result<(), Error> {
@@ -425,76 +373,156 @@ impl Git {
         }
         Ok(())
     }
+}
 
-    /// Runs git in `dir`, returning stdout, or the end of stderr on failure.
-    async fn run(&self, dir: &Path, deadline: Instant, args: &[&str]) -> Result<Vec<u8>, Error> {
-        let mut cmd = Command::new("git");
-        cmd.args(args)
-            .current_dir(dir)
-            .env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-            .env("HOME", dir)
-            .env("GIT_DIR", dir)
-            .env("GIT_ALLOW_PROTOCOL", self.protocols.join(":"))
-            .env("GIT_PROTOCOL_FROM_USER", "0")
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .env("GIT_TERMINAL_PROMPT", "0")
-            .env("GIT_ASKPASS", "/bin/false")
-            .env("SSH_ASKPASS", "/bin/false")
-            .env("LC_ALL", "C")
-            .stdin(Stdio::null())
-            .kill_on_drop(true);
-        // In the environment, not on the command line, where `ps` shows it;
-        // scoped to the forge's URLs, so it never goes anywhere else.
-        if let Some(a) = &self.auth {
-            cmd.env("GIT_CONFIG_COUNT", "1")
-                .env("GIT_CONFIG_KEY_0", a.git_config_key())
-                .env("GIT_CONFIG_VALUE_0", a.git_config_value());
-        }
-        // Proxies and CA bundles still apply, as for any outgoing request.
-        for k in [
-            "HTTPS_PROXY",
-            "https_proxy",
-            "HTTP_PROXY",
-            "http_proxy",
-            "NO_PROXY",
-            "no_proxy",
-            "SSL_CERT_FILE",
-            "SSL_CERT_DIR",
-        ] {
-            if let Some(v) = std::env::var_os(k) {
-                cmd.env(k, v);
+/// Working out the files a commit changes.
+struct Changed<'a> {
+    git: &'a Git,
+    repo: &'a gix::Repository,
+    url: &'a str,
+    interrupt: &'a Interrupt,
+    refs: &'a [RemoteRef],
+    tree: &'a gix::Tree<'a>,
+}
+
+impl Changed<'_> {
+    /// The files the commit changes compared with `diff`'s base. Only trees
+    /// are compared, so no file contents are fetched. When there is nothing
+    /// to compare with (the base can't be fetched, as after a force push, or
+    /// a new branch is the default branch), every file counts as changed:
+    /// for "run if these files changed", running too much is the safe
+    /// mistake.
+    fn files(
+        &self,
+        git_ref: &str,
+        default_branch: &str,
+        diff: &DiffBase,
+    ) -> (Vec<String>, Option<String>) {
+        let branch_tip = |name: String| match self.refs.iter().find(|r| r.name == name) {
+            Some(r) => Ok((name, r.id)),
+            None => Err(format!("can't fetch {name}: it isn't on the remote")),
+        };
+        let base = match diff {
+            DiffBase::None => return (Vec::new(), None),
+            DiffBase::Before(b) | DiffBase::MergeBase(b) => match object_id(b) {
+                Ok(id) => Ok((b.clone(), id)),
+                Err(_) => Err(format!("{b:?} is not a commit SHA")),
+            },
+            DiffBase::Branch(branch) => branch_tip(format!("refs/heads/{branch}")),
+            DiffBase::NewBranch => {
+                let default = format!("refs/heads/{default_branch}");
+                if default_branch.is_empty() || git_ref == default {
+                    Err("a new default branch".into())
+                } else {
+                    // The default branch as HEAD names it, if the forge
+                    // didn't say.
+                    branch_tip(default.clone()).or_else(|e| {
+                        self.refs
+                            .iter()
+                            .find(|r| r.name == "HEAD" && r.target.as_deref() == Some(&default))
+                            .map(|r| (default.clone(), r.id))
+                            .ok_or(e)
+                    })
+                }
             }
+        };
+        let (name, id) = match base {
+            Ok(b) => b,
+            Err(why) => return self.all_files(why),
+        };
+        let fetched = self.git.connect(self.url, self.interrupt).and_then(|s| {
+            s.fetch(
+                self.repo,
+                &[id],
+                Fetch {
+                    depth: DEPTH_1,
+                    no_blobs: true,
+                },
+                self.interrupt,
+            )
+            .map_err(|e| Error::Fetch(plain(self.interrupt, e)))
+        });
+        if let Err(e) = fetched {
+            return self.all_files(format!("can't fetch {name}: {e}"));
         }
-        let out = tokio::time::timeout_at(deadline, cmd.output())
-            .await
-            .map_err(|_| Error::Fetch(format!("git timed out after {}s", DEADLINE.as_secs())))?
-            .map_err(|e| Error::Fetch(format!("running git: {e}")))?;
-        if out.status.success() {
-            return Ok(out.stdout);
+        match self.diff(id) {
+            Ok(files) => (files, None),
+            Err(e) => self.all_files(format!("can't diff with {name}: {e}")),
         }
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        let lines: Vec<&str> = stderr.lines().filter(|l| !l.trim().is_empty()).collect();
-        let tail = lines[lines.len().saturating_sub(3)..].join("; ");
-        Err(Error::Fetch(if tail.is_empty() {
-            format!("git {} failed", args[0])
-        } else {
-            tail
-        }))
+    }
+
+    fn diff(&self, base: ObjectId) -> Result<Vec<String>, String> {
+        let d = kiln_git::describe;
+        let base = self
+            .repo
+            .find_object(base)
+            .map_err(|e| d(&e))?
+            .peel_to_commit()
+            .map_err(|e| d(&e))?
+            .tree()
+            .map_err(|e| d(&e))?;
+        let changes = self
+            .repo
+            .diff_tree_to_tree(&base, self.tree, gix::diff::Options::default())
+            .map_err(|e| d(&e))?;
+        // As `git diff-tree -r --no-renames`: files, not directories.
+        Ok(sorted(
+            changes
+                .iter()
+                .filter(|c| !c.entry_mode().is_tree())
+                .map(|c| c.location().to_string()),
+        ))
+    }
+
+    /// Every file at the commit, because of `why`.
+    fn all_files(&self, why: String) -> (Vec<String>, Option<String>) {
+        let mut rec = gix::traverse::tree::Recorder::default();
+        match self.tree.traverse().breadthfirst(&mut rec) {
+            Ok(()) => (
+                sorted(
+                    rec.records
+                        .iter()
+                        .filter(|e| !e.mode.is_tree())
+                        .map(|e| e.filepath.to_string()),
+                ),
+                Some(format!("every file counts as changed: {why}")),
+            ),
+            Err(e) => (
+                Vec::new(),
+                Some(format!(
+                    "no changed files: {why}; listing files: {}",
+                    kiln_git::describe(&e)
+                )),
+            ),
+        }
     }
 }
 
-/// NUL-separated paths, sorted.
-fn split_z(out: &[u8]) -> Vec<String> {
-    let mut files: Vec<String> = out
-        .split(|b| *b == 0)
-        .filter(|p| !p.is_empty())
-        .map(|p| String::from_utf8_lossy(p).into_owned())
-        .collect();
+/// The error for a failed remote operation: a timeout says so.
+fn timed_out(interrupt: &Interrupt, e: String) -> Error {
+    Error::Fetch(plain(interrupt, e))
+}
+
+fn plain(interrupt: &Interrupt, e: String) -> String {
+    if interrupt.timed_out() {
+        format!("timed out after {}s", DEADLINE.as_secs())
+    } else {
+        e
+    }
+}
+
+/// Paths, sorted, without duplicates.
+fn sorted(paths: impl Iterator<Item = String>) -> Vec<String> {
+    let mut files: Vec<String> = paths.collect();
     files.sort();
     files.dedup();
     files
+}
+
+/// A checked SHA as an object id.
+fn object_id(sha: &str) -> Result<ObjectId, Error> {
+    check_sha(sha)?;
+    ObjectId::from_hex(sha.as_bytes()).map_err(|e| Error::Invalid(format!("commit {sha:?}: {e}")))
 }
 
 /// A pull request's head ref: `refs/pull/<number>/head` (Forgejo, GitHub)

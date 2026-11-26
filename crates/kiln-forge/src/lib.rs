@@ -146,17 +146,26 @@ pub struct GitAuth {
 }
 
 impl GitAuth {
-    /// The git config key that sends the header only to URLs under
-    /// [`GitAuth::url`]: `http.<url>/.extraHeader`. Git matches its URL
-    /// path segment by segment, so `<url>` must end at a `/` boundary of
-    /// the repositories' clone URLs (which end in `.git`).
-    pub fn git_config_key(&self) -> String {
-        format!("http.{}/.extraHeader", self.url.trim_end_matches('/'))
-    }
-
-    /// The git config value: the `Authorization` header.
-    pub fn git_config_value(&self) -> String {
-        format!("Authorization: {}", self.authorization)
+    /// The header line to send with requests to `url`, if `url` is under
+    /// [`GitAuth::url`]: the same scheme, host and port, and its path
+    /// segments first, as git matches `http.<url>.extraHeader`. So
+    /// `https://github.com/acme` covers `https://github.com/acme/app.git`
+    /// but not `https://github.com/acme-evil/app.git`.
+    pub fn header_for(&self, url: &str) -> Option<String> {
+        let (Ok(base), Ok(url)) = (url::Url::parse(&self.url), url::Url::parse(url)) else {
+            return None;
+        };
+        let same_origin = base.scheme() == url.scheme()
+            && base.host_str() == url.host_str()
+            && base.port_or_known_default() == url.port_or_known_default();
+        let segments = |u: &url::Url| -> Vec<String> {
+            u.path_segments()
+                .map(|s| s.filter(|s| !s.is_empty()).map(String::from).collect())
+                .unwrap_or_default()
+        };
+        let (base, url) = (segments(&base), segments(&url));
+        (same_origin && url.starts_with(&base))
+            .then(|| format!("Authorization: {}", self.authorization))
     }
 }
 
