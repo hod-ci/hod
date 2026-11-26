@@ -65,6 +65,8 @@ The server reads environment variables, or a TOML file with `kiln-server --confi
 | `KILN_JOB_TIMEOUT` | `6h` | How long a job without `timeout:` may run (a duration: `90m`, `1d12h`) |
 | `KILN_MAX_JOB_TIMEOUT` | | The longest any job may run, whatever its `timeout:`; no cap by default |
 | `KILN_TLS_CERT`, `KILN_TLS_KEY` | | PEM files to serve https; reloaded on SIGHUP ([TLS](#tls)) |
+| `KILN_SECRETS_KEY_FILE` | | The key stored secrets are encrypted with; without it, none can be stored ([Secrets](#secrets)) |
+| `KILN_SECRETS_OLD_KEY_FILES` | | Old keys, comma-separated, until `kiln-server rotate-key` has moved off them |
 | `KILN_FORGEJO_*` | | [Forgejo](#forgejo-and-gitea) |
 | `KILN_GITLAB_*` | | [GitLab](#gitlab) |
 | `KILN_GITHUB_*` | | [GitHub](#github) |
@@ -143,6 +145,27 @@ The server migrates its database when it starts. Before the first release, an up
 
 - **On the server:** `KILN_TLS_CERT` and `KILN_TLS_KEY`, so no reverse proxy is needed. Without them it serves plain http, for a proxy in front.
 - **On clients:** `--ca-cert FILE` (`KILN_CA_CERT`) trusts a CA besides the system's, for a server with an internal certificate. The runner passes it on to git, and to steps that push.
+
+## Secrets
+
+The server stores secrets for pipelines (`kiln secrets set`, [design/secrets.md](design/secrets.md)) encrypted with a key that never goes into the database ([ADR-0018](adr/0018-secrets-storage.md)). Postgres, its logs, replicas and backups only ever hold ciphertext.
+
+```sh
+kiln-server generate-key /etc/kiln/secrets.key     # mode 0600; never replaces a file
+KILN_SECRETS_KEY_FILE=/etc/kiln/secrets.key kiln-server
+```
+
+- **Back the key up apart from the database.** Without it, stored secrets can't be read; with it and a backup, they all can.
+- **Give the file to the server's user only.** The server refuses a key file its group or others can read. With systemd, `LoadCredential=secrets.key:/etc/kiln/secrets.key` and `KILN_SECRETS_KEY_FILE=%d/secrets.key`; on Kubernetes, mount a Secret with `defaultMode: 0400`. The key is never given as a value in the environment.
+- **The server won't start** if secrets are stored and no key, or the wrong key, is configured.
+- **Rotating the key:**
+  1. `kiln-server generate-key new.key`;
+  2. set `KILN_SECRETS_KEY_FILE` to the new key and add the old one to `KILN_SECRETS_OLD_KEY_FILES` (or `secrets.key_file` and `secrets.old_key_files` in the config file);
+  3. restart every server;
+  4. run `kiln-server rotate-key` with the same configuration. It rewraps each secret's data key with the new key (values aren't re-encrypted) and says when no secret needs the old key;
+  5. remove the old key. Until then the server warns at startup.
+
+  Rotation doesn't undo a leak: an old key still opens old backups. If a key may have leaked, rotate it and also change the secrets themselves.
 
 ## REST API
 

@@ -1,6 +1,6 @@
 # Secrets (milestone 3): design and phases
 
-Tracks the secrets work for milestone 3 (ARCHITECTURE.md, Milestones): pipelines get credentials for private registries, publishing, deploys and notifications, in `kiln run` and on the server, plus short-lived OIDC identity for clouds and Vault. Planned 2026-11-25, from the research in [docs/research/secrets.md](../research/secrets.md): a dozen CI systems, eight incidents, and Postgres and Rust specifics. Phase S1 (grants and local secrets in `kiln run`) was built on 2026-11-25, and S2 (masking hardening and leftover processes) on 2026-11-26; the rest is not built yet.
+Tracks the secrets work for milestone 3 (ARCHITECTURE.md, Milestones): pipelines get credentials for private registries, publishing, deploys and notifications, in `kiln run` and on the server, plus short-lived OIDC identity for clouds and Vault. Planned 2026-11-25, from the research in [docs/research/secrets.md](../research/secrets.md): a dozen CI systems, eight incidents, and Postgres and Rust specifics. Phase S1 (grants and local secrets in `kiln run`) was built on 2026-11-25, S2 (masking hardening and leftover processes) and S3 (storage, API and CLI on the server) on 2026-11-26; the rest is not built yet.
 
 Decided with the user on 2026-11-25:
 - **Kinds:** local secrets (`kiln run`), then static secrets stored on the server, then OIDC identity as the last phase. OIDC moves into milestone 3 from milestone 4.
@@ -68,15 +68,15 @@ jobs:
 
 Full reasoning: [ADR-0018](../adr/0018-secrets-storage.md) and the research doc's "Storing secrets on the server".
 
-- **Tables** (`kiln-store`, org-scoped like every table):
-  - `secrets`: org, project (NULL for an org-wide secret), name, CEL rule, current version, created by, created and updated times. Unique on org, project and name.
-  - `secret_versions`: ciphertext, wrapped data key, `kek_id`, created by and when.
-  - `secret_releases`: one row per secret per job it was released to: the version, the job, and when.
-- **Envelope encryption in the server process.** Each version gets a fresh random 256-bit data key, which encrypts the value once with AES-256-GCM. The data key is wrapped by the key-encryption key (KEK). Postgres receives only ciphertext, so logs, WAL, replicas and dumps hold nothing readable.
-- **Associated data** binds each ciphertext to org, project, name and version, built from what the server asked for, not from the row. The wrap is bound to the same context plus `kek_id`. A row copied into another project fails to decrypt.
-- **The KEK** comes from a key file in v1 (32 random bytes, mode 0600, set by `KILN_SECRETS_KEY_FILE` or `secrets.key_file`), behind a `KeyWrap` trait so KMS backends can come later. The server refuses to start if secrets exist and the key is missing. Rotating the KEK rewraps the data keys only.
-- **Crates:** `aws-lc-rs` (`RandomizedNonceKey` with `AES_256_GCM`), already built into `kiln-server`; `secrecy` and `zeroize` for plaintext in memory. No `pgcrypto`.
-- **Values are write-only.** The API and the CLI never return one after it is saved.
+- **Tables** (`crates/kiln-store/migrations/20261126000001_secrets.sql`, org-scoped like every table):
+  - `secrets`: org, project (NULL for an org-wide secret), name, CEL rule, version, and the current value sealed: `format`, `kek_id`, wrapped data key, ciphertext. Created and updated by and when. Unique on org, project and name (NULLs not distinct). Only the current value is kept; a new one counts the version up, and is written only if the version is still the one it was sealed for.
+  - `secret_releases`: one row per secret per job it was released to: the job, the step, the secret's scope, name and version, and when. It names the secret rather than referencing it, so the audit trail outlives a deleted secret; it goes with the job's run. S4 writes it.
+- **Envelope encryption in the server process** (`crates/kiln-server/src/secrets.rs`). Each value gets a fresh random 256-bit data key, which encrypts it once with AES-256-GCM. The KEK wraps the data key, also with AES-256-GCM. Postgres receives only ciphertext, so logs, WAL, replicas and dumps hold nothing readable.
+- **Associated data** binds each ciphertext to org, project, name and version, built from what the server asked for, not from the row. The wrap is bound to the same context plus `kek_id`. A row copied into another secret fails to decrypt.
+- **The KEK** comes from a key file in v1, behind an async `KeyWrap` trait so KMS backends can come later: one line of base64 holding 32 bytes, refused if its group or others can read it. `KILN_SECRETS_KEY_FILE` or `secrets.key_file` names it; `kiln-server generate-key FILE` writes one with mode 0600 and never replaces a file. Its `kek_id` is a hash of it.
+- **Rotation** (`secrets/rotate.rs`): `secrets.old_key_files` (`KILN_SECRETS_OLD_KEY_FILES`) only open; `kiln-server rotate-key` rewraps every data key with the primary and reports rows it can't. The server refuses to start if secrets are stored and no key is configured, or a row's key isn't configured, and warns while old keys still wrap data keys. Operator steps: self-hosting.md, Secrets.
+- **Crates:** `aws-lc-rs` (`RandomizedNonceKey` with `AES_256_GCM`), already built into `kiln-server`; `secrecy` and `zeroize` for plaintext and keys in memory. No `pgcrypto`.
+- **Values are write-only.** The API (`PUT`, `PATCH`, `DELETE` and `GET` under `/orgs/{org}/secrets/{name}` and `/orgs/{org}/projects/{project}/secrets/{name}`, list at `/orgs/{org}/secrets`) and the CLI (`kiln secrets set|list|edit|delete`) never return one after it is saved, and no error quotes one. Values up to 48 KiB; `unmaskable` values are refused; rules must type-check as bool CEL over `event`. A project's secret wins over an org-wide one of the same name.
 - **No core dumps.** `prctl(PR_SET_DUMPABLE, 0)` at startup in the server and the runner's supervisor. It also stops processes of the same user from attaching with `ptrace` or reading `/proc/<pid>/mem`.
 
 ## 5. Releasing secrets to a job
@@ -109,12 +109,12 @@ When the server assigns a job, for each step that is granted secrets:
 
 **Done when:** tests print a secret from a background process, base64-encoded, URL-encoded, JSON-escaped, split over two chunks, and from a service, and every one is masked. The warning appears when `server &` is still running.
 
-### Phase S3: Storage, API and CLI on the server
-- [ ] Migration with the three tables (`crates/kiln-store/migrations/`, after `…_job_output_values.sql`) and `crates/kiln-store/src/secrets.rs`, in the pattern of `schedules.rs`.
-- [ ] Crypto in `crates/kiln-server/src/secrets/`: envelope encryption, associated data, the `KeyWrap` trait and the key-file implementation.
-- [ ] Config: `secrets.key_file` and `KILN_SECRETS_KEY_FILE` (`crates/kiln-server/src/config.rs`, like the GitHub App's key). The refusal to start. A `kiln-server` command that writes a new key file with mode 0600. `PR_SET_DUMPABLE` at startup.
-- [ ] API: create, update, delete and list (metadata only) for org and project secrets, in the pattern of `api/schedules.rs` with wire types in `kiln-api`. The rule is type-checked as CEL when saved. Values `unmaskable` refuses are refused when saved.
-- [ ] CLI: `kiln secrets set|list|delete`, in the pattern of `crates/kiln/src/schedules.rs`. A value comes from stdin, a file or a prompt, never from an argument.
+### Phase S3: Storage, API and CLI on the server (done 2026-11-26)
+- [x] Migration with the two tables (`crates/kiln-store/migrations/20261126000001_secrets.sql`; no `secret_versions`, only the current value is kept) and `crates/kiln-store/src/secrets.rs`.
+- [x] Crypto in `crates/kiln-server/src/secrets.rs` and `secrets/`: envelope encryption, associated data, the `KeyWrap` trait, the key-file implementation (`keyfile.rs`), the key ring and rotation (`rotate.rs`).
+- [x] Config: `secrets.key_file`, `secrets.old_key_files`, `KILN_SECRETS_KEY_FILE` and `KILN_SECRETS_OLD_KEY_FILES`. The refusals to start and the warnings. `kiln-server generate-key FILE` and `kiln-server rotate-key`. `PR_SET_DUMPABLE` at startup.
+- [x] API (`crates/kiln-server/src/api/secrets.rs`, wire types in `kiln-api`): set (create or replace), change the rule, delete and list, for org and project secrets. Rules are type-checked as bool CEL; values `unmaskable` refuses, or over 48 KiB, are refused; 503 without a key.
+- [x] CLI: `kiln secrets set|list|edit|delete` (`crates/kiln/src/secrets.rs`). A value comes from `--file`, stdin or a prompt, never from an argument; `--org-wide` for an org-wide secret.
 
 **Done when:**
 - the encryption round trip works;
@@ -184,6 +184,5 @@ jobs:
 
 ## 9. Left for the team to settle while building
 
-- The name of the key-file command.
 - The minimum length (8 bytes, `MIN_VALUE`) once real tokens have been tried against the masker.
 - Deeper study of other CI systems' maskers, to copy their cases and ideas: KIL-87.
