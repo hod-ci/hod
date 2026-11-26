@@ -446,7 +446,7 @@ async fn gitlab_merge_requests_run_and_report_statuses() {
 
     // 2. A merge request from a fork: not run. Forking is done in the
     //    background, so the fork is pushed to once its import is done.
-    let (other_login, other) = e.gitlab.create_user("other").await;
+    let (_, other) = e.gitlab.create_user("other").await;
     let fork = e
         .gitlab
         .api_as(
@@ -469,9 +469,21 @@ async fn gitlab_merge_requests_run_and_report_statuses() {
         assert!(Instant::now() < deadline, "the fork never finished: {p}");
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
-    let fork_url = format!("{}/{other_login}/app.git", e.gitlab.url);
+    // The branch is made inside GitLab: a git push to a fresh fork was
+    // sometimes refused with `bad pack` under load.
     e.gitlab
-        .push(&e.repo, &fork_url, &other, "HEAD:refs/heads/from-fork");
+        .api_as(
+            &other,
+            Method::POST,
+            &format!("/projects/{fork_id}/repository/commits"),
+            Some(json!({
+                "branch": "from-fork",
+                "start_branch": "trunk",
+                "commit_message": "From a fork",
+                "actions": [{"action": "create", "file_path": "from-fork.txt", "content": "fork\n"}],
+            })),
+        )
+        .await;
     let target = e
         .gitlab
         .api(Method::GET, &format!("/projects/{id}"), None)

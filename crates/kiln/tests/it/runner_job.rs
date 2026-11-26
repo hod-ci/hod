@@ -481,7 +481,7 @@ fn cancel_removes_everything(name: &str, job: &str) {
     });
     assert!(
         started.is_none(),
-        "the job ended before it started sleeping"
+        "the job ended before it started sleeping: {started:?}"
     );
     let pid = s.child.id().to_string();
     assert!(

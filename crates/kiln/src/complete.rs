@@ -25,6 +25,15 @@ use crate::output::{duration, run_state};
 /// How long completion waits for the server.
 const TIMEOUT: Duration = Duration::from_secs(1);
 
+/// [`TIMEOUT`], or `KILN_COMPLETE_TIMEOUT_MS`: only tests set it, since a
+/// loaded test machine can take longer than a second.
+fn timeout() -> Duration {
+    std::env::var("KILN_COMPLETE_TIMEOUT_MS")
+        .ok()
+        .and_then(|ms| ms.parse().ok())
+        .map_or(TIMEOUT, Duration::from_millis)
+}
+
 /// `kiln completion`.
 #[derive(Args)]
 pub(crate) struct CompletionArgs {
@@ -175,7 +184,7 @@ fn api() -> Result<(Api, String)> {
     Ok((api, org))
 }
 
-/// `f`'s candidates, or none if it fails or takes longer than [`TIMEOUT`].
+/// `f`'s candidates, or none if it fails or takes longer than [`timeout`].
 fn within(
     f: impl FnOnce() -> Result<Vec<CompletionCandidate>> + Send + 'static,
 ) -> Vec<CompletionCandidate> {
@@ -183,5 +192,5 @@ fn within(
     std::thread::spawn(move || {
         let _ = tx.send(f().unwrap_or_default());
     });
-    rx.recv_timeout(TIMEOUT).unwrap_or_default()
+    rx.recv_timeout(timeout()).unwrap_or_default()
 }

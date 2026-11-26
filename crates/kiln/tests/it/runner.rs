@@ -1049,6 +1049,8 @@ async fn commands_in_a_checkout_work_out_the_run() {
             .args(args)
             .current_dir(&clone)
             .env("COMPLETE", "fish")
+            // Not the shell's second: the machine may be busy.
+            .env("KILN_COMPLETE_TIMEOUT_MS", "30000")
             .env("KILN_SERVER", &s.url)
             .env("KILN_TOKEN", TEST_TOKEN)
             .output()
