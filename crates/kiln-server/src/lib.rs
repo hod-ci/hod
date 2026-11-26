@@ -26,6 +26,7 @@ pub mod forges;
 pub mod git;
 mod log_stream;
 pub mod logs;
+pub mod runner_downloads;
 pub mod runners;
 pub mod schedules;
 pub mod secrets;
@@ -86,6 +87,8 @@ pub struct App {
     /// The keys stored secrets are sealed with (ADR-0018); `None` when no
     /// key file is configured, and then no secret can be stored.
     pub secrets: Option<secrets::Keyring>,
+    /// The kiln-runner builds the server hands out.
+    pub runner_downloads: runner_downloads::RunnerDownloads,
 }
 
 impl App {
@@ -153,6 +156,20 @@ impl App {
         for warning in secrets::rotate::check_keys(&store, keys.as_ref()).await? {
             tracing::warn!("{warning}");
         }
+        let dir = config.runner_downloads.clone();
+        let runner_downloads =
+            tokio::task::spawn_blocking(move || runner_downloads::RunnerDownloads::scan(&dir))
+                .await??;
+        match runner_downloads.builds() {
+            [] => tracing::info!(
+                dir = %config.runner_downloads.display(),
+                "no kiln-runner builds to hand out"
+            ),
+            builds => tracing::info!(
+                targets = %builds.iter().map(|b| b.target.as_str()).collect::<Vec<_>>().join(","),
+                "kiln-runner downloads on"
+            ),
+        }
         Ok(App {
             secrets: keys,
             clock: store.clock().clone(),
@@ -177,6 +194,7 @@ impl App {
             public_url: config.public_url.clone(),
             cache: cache::CacheSettings::from_config(config),
             tls: config.tls.clone(),
+            runner_downloads,
         })
     }
 }

@@ -61,7 +61,14 @@ pub struct Config {
     /// Old key files, which only open secrets until `kiln-server
     /// rotate-key` has rewrapped them with the primary key.
     pub secrets_old_key_files: Vec<std::path::PathBuf>,
+    /// Where the kiln-runner builds the server hands out are:
+    /// `<target>/kiln-runner` (runner_downloads.rs). `/usr/share/kiln/runners`
+    /// by default, where the image puts them.
+    pub runner_downloads: std::path::PathBuf,
 }
+
+/// Where the image puts the kiln-runner builds.
+pub const DEFAULT_RUNNER_DOWNLOADS: &str = "/usr/share/kiln/runners";
 
 /// A Forgejo (or Gitea) instance.
 #[derive(Debug, Clone)]
@@ -154,6 +161,7 @@ struct File {
     tls_cert: Option<std::path::PathBuf>,
     tls_key: Option<std::path::PathBuf>,
     secrets: Option<SecretsFile>,
+    runner_downloads: Option<std::path::PathBuf>,
 }
 
 impl Config {
@@ -172,7 +180,7 @@ impl Config {
     /// and `KILN_MAX_JOB_TIMEOUT` (durations such as `6h` or `1d12h`), and
     /// `KILN_TLS_CERT` and `KILN_TLS_KEY` (PEM files, both or neither), and
     /// `KILN_SECRETS_KEY_FILE` and `KILN_SECRETS_OLD_KEY_FILES`
-    /// (comma-separated paths).
+    /// (comma-separated paths), and `KILN_RUNNER_DOWNLOADS` (a directory).
     pub fn load(
         file: Option<&Path>,
         env: impl Fn(&str) -> Option<String>,
@@ -379,6 +387,10 @@ impl Config {
                     .into(),
             );
         }
+        let runner_downloads = env("KILN_RUNNER_DOWNLOADS")
+            .map(Into::into)
+            .or(f.runner_downloads)
+            .unwrap_or_else(|| DEFAULT_RUNNER_DOWNLOADS.into());
         Ok(Config {
             listen,
             public_url,
@@ -399,6 +411,7 @@ impl Config {
             tls,
             secrets_key_file,
             secrets_old_key_files,
+            runner_downloads,
         })
     }
 }

@@ -74,6 +74,30 @@ pub struct ServerInfo {
     pub org: String,
 }
 
+/// `GET /api/v1/runner-downloads`: the kiln-runner builds this server
+/// hands out, for `kiln runner start` to install the server's own version.
+/// Needs no token.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct RunnerDownloads {
+    /// Kiln version of the server, and so of these builds.
+    pub version: String,
+    /// One build per target; empty when the server has none.
+    pub downloads: Vec<RunnerDownload>,
+}
+
+/// One kiln-runner build: `GET /api/v1/runner-downloads/{target}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct RunnerDownload {
+    /// Rust target triple, such as `x86_64-unknown-linux-musl`.
+    pub target: String,
+    /// SHA-256 of the binary, in hex.
+    pub sha256: String,
+    /// Its size in bytes.
+    pub size: u64,
+}
+
 /// `POST /api/v1/orgs/{org}/runs`: start a manual run of a repository at a
 /// commit. The project is created on the first trigger for a repository URL.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

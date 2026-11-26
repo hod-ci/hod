@@ -160,3 +160,73 @@ async fn raw(base: &str, request: &str) -> String {
     conn.read_to_string(&mut out).await.unwrap();
     out
 }
+
+#[tokio::test]
+async fn runner_downloads_are_public_and_match_their_checksums() {
+    use sha2::{Digest, Sha256};
+    let dir = std::env::temp_dir().join(format!("kiln-test-runners-{}", uuid::Uuid::now_v7()));
+    let target = "x86_64-unknown-linux-musl";
+    std::fs::create_dir_all(dir.join(target)).unwrap();
+    let binary: Vec<u8> = (0..300_000u32).map(|i| (i % 251) as u8).collect();
+    std::fs::write(dir.join(target).join("kiln-runner"), &binary).unwrap();
+    let Some(s) = TestServer::start_opts(TestOptions {
+        runner_downloads: Some(dir.clone()),
+        ..Default::default()
+    })
+    .await
+    else {
+        return;
+    };
+    let c = reqwest::Client::new();
+    // No token.
+    let list: kiln_api::RunnerDownloads = c
+        .get(format!("{}/api/v1/runner-downloads", s.url))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(!list.version.is_empty());
+    assert_eq!(list.downloads.len(), 1);
+    let d = &list.downloads[0];
+    assert_eq!(d.target, target);
+    assert_eq!(d.size, binary.len() as u64);
+    let r = c
+        .get(format!("{}/api/v1/runner-downloads/{target}", s.url))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    assert_eq!(r.headers()["content-type"], "application/octet-stream");
+    let body = r.bytes().await.unwrap();
+    assert_eq!(hex::encode(Sha256::digest(&body)), d.sha256);
+    for missing in [
+        "aarch64-unknown-linux-musl",
+        "..",
+        "x86_64-unknown-linux-musl%2F..%2F..",
+    ] {
+        let r = c
+            .get(format!("{}/api/v1/runner-downloads/{missing}", s.url))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 404, "{missing}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[tokio::test]
+async fn a_server_without_runner_builds_lists_none() {
+    let Some(s) = start().await else { return };
+    let list: kiln_api::RunnerDownloads =
+        reqwest::get(format!("{}/api/v1/runner-downloads", s.url))
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+    assert!(list.downloads.is_empty());
+}

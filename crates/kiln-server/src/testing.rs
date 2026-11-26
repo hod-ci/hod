@@ -207,6 +207,15 @@ impl TestServer {
             "KILN_TLS_CERT" => certs.as_ref().map(|c| c.1.display().to_string()),
             "KILN_TLS_KEY" => certs.as_ref().map(|c| c.2.display().to_string()),
             "KILN_SECRETS_KEY_FILE" => Some(secrets_key.display().to_string()),
+            // Never the host's: a directory of the test's own, empty unless
+            // the test gives one.
+            "KILN_RUNNER_DOWNLOADS" => Some(
+                opts.runner_downloads
+                    .clone()
+                    .unwrap_or_else(|| blobs.join("runner-downloads"))
+                    .display()
+                    .to_string(),
+            ),
             _ => None,
         })
         .unwrap();
@@ -364,6 +373,9 @@ pub struct TestOptions {
     /// Serve https with a certificate from a throwaway CA
     /// ([`TestServer::ca_cert`]).
     pub tls: bool,
+    /// `KILN_RUNNER_DOWNLOADS`: kiln-runner builds to hand out, as
+    /// `<target>/kiln-runner`. None by default.
+    pub runner_downloads: Option<PathBuf>,
 }
 
 impl Default for TestOptions {
@@ -385,6 +397,7 @@ impl Default for TestOptions {
             },
             cache: crate::cache::CacheSettings::default(),
             tls: false,
+            runner_downloads: None,
         }
     }
 }

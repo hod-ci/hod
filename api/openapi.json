@@ -2909,6 +2909,70 @@
         ]
       }
     },
+    "/api/v1/runner-downloads": {
+      "get": {
+        "tags": [
+          "runners"
+        ],
+        "summary": "The kiln-runner builds this server hands out: its version, and each\nbuild's target, SHA-256 and size. Needs no token.",
+        "operationId": "list_runner_downloads",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunnerDownloads"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ]
+      }
+    },
+    "/api/v1/runner-downloads/{target}": {
+      "get": {
+        "tags": [
+          "runners"
+        ],
+        "summary": "One kiln-runner build, for a target from the list. Needs no token.",
+        "operationId": "get_runner_download",
+        "parameters": [
+          {
+            "name": "target",
+            "in": "path",
+            "description": "Rust target triple, such as `x86_64-unknown-linux-musl`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The kiln-runner binary",
+            "content": {
+              "application/octet-stream": {}
+            }
+          },
+          "404": {
+            "description": "No build for this target",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ]
+      }
+    },
     "/api/v1/server": {
       "get": {
         "tags": [
@@ -3761,6 +3825,52 @@
           "canceling",
           "ended"
         ]
+      },
+      "RunnerDownload": {
+        "type": "object",
+        "description": "One kiln-runner build: `GET /api/v1/runner-downloads/{target}`.",
+        "required": [
+          "target",
+          "sha256",
+          "size"
+        ],
+        "properties": {
+          "sha256": {
+            "type": "string",
+            "description": "SHA-256 of the binary, in hex."
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Its size in bytes.",
+            "minimum": 0
+          },
+          "target": {
+            "type": "string",
+            "description": "Rust target triple, such as `x86_64-unknown-linux-musl`."
+          }
+        }
+      },
+      "RunnerDownloads": {
+        "type": "object",
+        "description": "`GET /api/v1/runner-downloads`: the kiln-runner builds this server\nhands out, for `kiln runner start` to install the server's own version.\nNeeds no token.",
+        "required": [
+          "version",
+          "downloads"
+        ],
+        "properties": {
+          "downloads": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RunnerDownload"
+            },
+            "description": "One build per target; empty when the server has none."
+          },
+          "version": {
+            "type": "string",
+            "description": "Kiln version of the server, and so of these builds."
+          }
+        }
       },
       "RunnerList": {
         "type": "object",

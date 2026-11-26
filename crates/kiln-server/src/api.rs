@@ -3,9 +3,10 @@
 //! `#[utoipa::path]` annotations and committed as `api/openapi.json`.
 //!
 //! Every route needs the admin token, except forge webhooks, which are
-//! signed instead. Errors are RFC 9457 problem details.
+//! signed instead, and the runner downloads, which are public. Errors are RFC 9457 problem details.
 
 mod logs;
+mod runner_downloads;
 mod runners;
 mod runs;
 mod schedules;
@@ -89,6 +90,8 @@ fn routes() -> OpenApiRouter<Arc<App>> {
         .routes(routes!(runners::delete_runner_token))
         .routes(routes!(runners::list_runners))
         .routes(routes!(runners::delete_runner))
+        .routes(routes!(runner_downloads::list_runner_downloads))
+        .routes(routes!(runner_downloads::get_runner_download))
         .routes(routes!(schedules::list_schedules))
         .routes(routes!(schedules::create_schedule))
         .routes(routes!(

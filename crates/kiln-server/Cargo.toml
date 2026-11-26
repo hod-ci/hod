@@ -48,6 +48,7 @@ sha2.workspace = true
 subtle.workspace = true
 time = { workspace = true, features = ["macros"] }
 tokio = { workspace = true, features = ["process"] }
+tokio-util.workspace = true
 toml.workspace = true
 tower-http.workspace = true
 tracing.workspace = true
