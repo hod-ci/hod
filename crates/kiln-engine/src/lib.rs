@@ -754,21 +754,33 @@ fn container_name(ctx: &RunCtx, job: &str, attempt: u32) -> String {
 }
 
 /// Deletes all but the newest `keep` run directories in `state_dir/runs`.
+/// Of those kept, the host secrets of runs whose process is gone go too: a
+/// `kiln run` killed during a step that had secrets leaves their files
+/// behind.
 pub fn prune_runs(state_dir: &Path, keep: usize) {
     let Ok(entries) = fs::read_dir(state_dir.join("runs")) else {
         return;
     };
-    let mut runs: Vec<(u64, PathBuf)> = entries
+    // By run ID: `<unix seconds>-<pid>-<counter>` ([`run_id`]).
+    let mut runs: Vec<(u64, i32, PathBuf)> = entries
         .flatten()
         .filter_map(|e| {
-            let secs = e.file_name().to_str()?.split('-').next()?.parse().ok()?;
-            Some((secs, e.path()))
+            let name = e.file_name();
+            let mut parts = name.to_str()?.split('-');
+            let secs = parts.next()?.parse().ok()?;
+            let pid = parts.next()?.parse().ok()?;
+            Some((secs, pid, e.path()))
         })
         .collect();
     runs.sort();
     let excess = runs.len().saturating_sub(keep);
-    for (_, dir) in runs.into_iter().take(excess) {
-        let _ = fs::remove_dir_all(dir);
+    let own = i32::try_from(std::process::id()).unwrap_or(0);
+    for (i, (_, pid, dir)) in runs.into_iter().enumerate() {
+        if i < excess {
+            let _ = fs::remove_dir_all(dir);
+        } else if pid != own && !kiln_executor::process_alive(pid) {
+            let _ = fs::remove_dir_all(dir.join("secrets"));
+        }
     }
 }
 
@@ -789,6 +801,42 @@ fn run_id() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn pruning_removes_secrets_only_of_runs_whose_process_is_gone() {
+        let state = std::env::temp_dir().join(format!("kiln-prune-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&state);
+        // A process that has ended, and been reaped: its pid is free.
+        let mut child = std::process::Command::new("true").spawn().unwrap();
+        child.wait().unwrap();
+        let dead = child.id();
+        let own = std::process::id();
+        let alive = 1; // init
+        let runs = [
+            format!("100-{dead}-0"),
+            format!("101-{own}-0"),
+            format!("102-{alive}-0"),
+        ];
+        for run in &runs {
+            fs::create_dir_all(state.join("runs").join(run).join("secrets/job")).unwrap();
+        }
+        prune_runs(&state, 10);
+        let has_secrets = |run: &str| state.join("runs").join(run).join("secrets").exists();
+        assert!(!has_secrets(&runs[0]), "a dead run's secrets go");
+        assert!(
+            state.join("runs").join(&runs[0]).exists(),
+            "the run itself stays"
+        );
+        assert!(has_secrets(&runs[1]), "this process's own run");
+        assert!(has_secrets(&runs[2]), "a live process's run");
+        // Past `keep`, the oldest runs go entirely.
+        prune_runs(&state, 1);
+        assert!(!state.join("runs").join(&runs[0]).exists());
+        assert!(!state.join("runs").join(&runs[1]).exists());
+        assert!(has_secrets(&runs[2]));
+        let _ = fs::remove_dir_all(&state);
+    }
 
     #[test]
     fn placement_rules() {

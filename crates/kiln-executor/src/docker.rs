@@ -78,25 +78,6 @@ fn host_label() -> String {
     format!("dev.kiln.host={host}")
 }
 
-/// Whether a process with this ID exists (on this host). Elsewhere than
-/// Unix, every process counts as alive, so nothing is swept.
-fn process_alive(pid: i32) -> bool {
-    #[cfg(unix)]
-    {
-        if pid <= 0 {
-            return false;
-        }
-        // SAFETY: signal 0 only checks that the process exists.
-        let r = unsafe { libc::kill(pid, 0) };
-        r == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = pid;
-        true
-    }
-}
-
 /// Runs each job in a container from its image: one container per job, kept
 /// alive while its steps run with `docker exec`, then removed.
 #[derive(Debug, Clone)]
@@ -208,7 +189,7 @@ impl Docker {
             let dead: Vec<&str> = out
                 .lines()
                 .filter_map(|l| l.split_once(' '))
-                .filter(|(_, pid)| pid.parse().is_ok_and(|p| !process_alive(p)))
+                .filter(|(_, pid)| pid.parse().is_ok_and(|p| !crate::process_alive(p)))
                 .map(|(id, _)| id)
                 .collect();
             for id in dead {

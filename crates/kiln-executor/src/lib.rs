@@ -31,6 +31,25 @@ pub use mask::{MASK, MIN_VALUE, MaskStream, Masker, unmaskable};
 /// Where the workspace is mounted inside containers.
 pub const WORKSPACE: &str = "/workspace";
 
+/// Whether a process with this ID exists (on this host). Elsewhere than
+/// Unix, every process counts as alive, so nothing is swept.
+pub fn process_alive(pid: i32) -> bool {
+    #[cfg(unix)]
+    {
+        if pid <= 0 {
+            return false;
+        }
+        // SAFETY: signal 0 only checks that the process exists.
+        let r = unsafe { libc::kill(pid, 0) };
+        r == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
+        true
+    }
+}
+
 /// Where the job's outputs directory ([`JobSpec::outputs`]) is mounted
 /// inside containers: `$KILN_OUTPUTS`.
 pub const OUTPUTS: &str = "/kiln/outputs";
