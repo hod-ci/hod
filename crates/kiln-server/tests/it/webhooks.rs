@@ -1045,3 +1045,69 @@ async fn a_forge_that_doesnt_answer_holds_up_only_its_own_statuses() {
         .await;
     assert!(forgejo.posted().is_empty());
 }
+
+#[tokio::test]
+async fn a_status_links_to_its_own_org() {
+    let Some(f) = Fixture::new().await else {
+        return;
+    };
+    // A status of an org other than the one the server started with.
+    let store = &f.s.app.store;
+    let globex = store.ensure_org("globex").await.unwrap();
+    let (d, _) = store
+        .insert_delivery(
+            globex,
+            kiln_store::NewDelivery {
+                forge: "forgejo".into(),
+                delivery_id: "g1".into(),
+                event: "push".into(),
+                git_ref: String::new(),
+                sha: String::new(),
+                body: Vec::new(),
+                status: DeliveryStatus::Ignored,
+                reason: "a test".into(),
+            },
+        )
+        .await
+        .unwrap();
+    store
+        .set_delivery_status(
+            globex,
+            d.id,
+            &kiln_store::NewStatus {
+                context: "kiln (push)".into(),
+                forge: "forgejo".into(),
+                forge_repo: "globex/app".into(),
+                sha: "b".repeat(40),
+                state: StatusState::Failure,
+                description: "the pipeline doesn't compile".into(),
+                target_url: "projects/app/runs/1".into(),
+                job: String::new(),
+                attempt: 1,
+                started_at: None,
+                completed_at: None,
+            },
+        )
+        .await
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let posted = loop {
+        if let Some((_, _, s)) = f
+            .forge
+            .posted()
+            .into_iter()
+            .find(|(repo, _, _)| repo == "globex/app")
+        {
+            break s;
+        }
+        assert!(Instant::now() < deadline, "globex's status wasn't posted");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    assert_eq!(
+        posted.target_url,
+        format!(
+            "{}/api/v1/orgs/globex/projects/app/runs/1",
+            f.s.app.public_url
+        )
+    );
+}

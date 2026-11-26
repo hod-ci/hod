@@ -125,6 +125,8 @@ pub struct NewStatus {
 pub struct StoredStatus {
     /// Its org.
     pub org: OrgId,
+    /// Its org's name, for links.
+    pub org_name: String,
     /// Kiln's ID for it.
     pub id: Uuid,
     /// The run it is about, if any.
@@ -516,9 +518,9 @@ impl Store {
                      WHERE version > sent_version AND next_attempt_at <= kiln_now()
                        AND claimed_until <= kiln_now() AND forge = ANY($3)
                      ORDER BY updated_at LIMIT $1
-                     FOR UPDATE SKIP LOCKED) n
-               WHERE c.org_id = n.org_id AND c.id = n.id
-               RETURNING c.org_id, c.id, c.context, c.forge, c.forge_repo, c.sha, c.state,
+                     FOR UPDATE SKIP LOCKED) n, orgs o
+               WHERE c.org_id = n.org_id AND c.id = n.id AND o.id = c.org_id
+               RETURNING c.org_id, o.name AS org_name, c.id, c.context, c.forge, c.forge_repo, c.sha, c.state,
                          c.description, c.target_url, c.run_id, c.job, c.attempt, c.started_at, c.completed_at,
                          c.version, c.sent_version, c.attempts, c.last_error, c.updated_at,
                          c.external_id, c.external_attempt"#,
@@ -532,6 +534,7 @@ impl Store {
             .map(|r| {
                 Ok(StoredStatus {
                     org: OrgId(r.org_id),
+                    org_name: r.org_name,
                     id: r.id,
                     run: r.run_id,
                     status: NewStatus {
@@ -616,10 +619,12 @@ impl Store {
     /// A run's statuses, by context. For tests.
     pub async fn run_statuses(&self, org: OrgId, run: Uuid) -> Result<Vec<StoredStatus>> {
         let rows = sqlx::query!(
-            r#"SELECT org_id, id, context, forge, forge_repo, sha, state, description, target_url,
-                      run_id, job, attempt, started_at, completed_at, version, sent_version, attempts,
-                      last_error, updated_at, external_id, external_attempt
-               FROM commit_statuses WHERE org_id = $1 AND run_id = $2 ORDER BY context"#,
+            r#"SELECT c.org_id, o.name AS org_name, c.id, c.context, c.forge, c.forge_repo, c.sha,
+                      c.state, c.description, c.target_url, c.run_id, c.job, c.attempt,
+                      c.started_at, c.completed_at, c.version, c.sent_version, c.attempts,
+                      c.last_error, c.updated_at, c.external_id, c.external_attempt
+               FROM commit_statuses c JOIN orgs o ON o.id = c.org_id
+               WHERE c.org_id = $1 AND c.run_id = $2 ORDER BY c.context"#,
             org.0,
             run
         )
@@ -629,6 +634,7 @@ impl Store {
             .map(|r| {
                 Ok(StoredStatus {
                     org: OrgId(r.org_id),
+                    org_name: r.org_name,
                     id: r.id,
                     run: r.run_id,
                     status: NewStatus {

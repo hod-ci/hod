@@ -682,14 +682,14 @@ pub async fn send_due(app: &App) -> Result<bool, kiln_store::Error> {
             app.store.status_sent(org, id, version, why, None).await?;
             continue;
         };
-        let target_url = if row.status.target_url.is_empty() || org != app.org {
+        let target_url = if row.status.target_url.is_empty() {
             String::new()
         } else {
             format!(
                 "{}{}/orgs/{}/{}",
                 app.public_url,
                 kiln_api::PREFIX,
-                app.org_name,
+                row.org_name,
                 row.status.target_url
             )
         };
