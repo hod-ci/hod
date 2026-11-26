@@ -22,12 +22,17 @@ use base64::engine::general_purpose::{STANDARD_NO_PAD, URL_SAFE_NO_PAD};
 /// What a value is replaced with.
 pub const MASK: &str = "***";
 
+/// The shortest secret value Kiln accepts, in bytes, not counting
+/// whitespace around it: a shorter one can't be masked without hiding
+/// ordinary output. GitLab refuses shorter values too.
+pub const MIN_VALUE: usize = 8;
+
 /// The shortest line of a multi-line value that is masked on its own.
 const MIN_LINE: usize = 4;
 
 /// The shortest encoded form of a value that is masked: a shorter one
 /// would hide ordinary output.
-const MIN_ENCODED: usize = 8;
+const MIN_ENCODED: usize = MIN_VALUE;
 
 /// Replaces secret values in a job's output. Cloning it is cheap, and its
 /// `Debug` shows no value.

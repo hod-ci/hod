@@ -108,8 +108,17 @@ pub(crate) fn resolve(
                 continue;
             }
         };
-        if value.expose_secret().is_empty() {
+        let len = value.expose_secret().trim().len();
+        if len == 0 {
             return Err(format!("kiln run: secret {name} is empty").into());
+        }
+        if len < kiln_engine::MIN_VALUE {
+            return Err(format!(
+                "kiln run: secret {name} is {len} bytes; values under {} can't be masked \
+                 without hiding ordinary output",
+                kiln_engine::MIN_VALUE
+            )
+            .into());
         }
         out.insert(name.clone(), value);
     }
@@ -240,5 +249,19 @@ mod tests {
         let granted: BTreeSet<String> = ["USED".into(), "B_KEY".into(), "A_KEY".into()].into();
         let err = resolve(&args, &granted, false).unwrap_err().to_string();
         assert!(err.contains("no value for A_KEY, B_KEY"), "{err}");
+    }
+
+    #[test]
+    fn short_values_are_refused() {
+        let granted: BTreeSet<String> = ["A".to_string()].into();
+        let err = resolve(&[parse("A=cmd:echo ' hunter2 '").unwrap()], &granted, false)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("secret A is 7 bytes; values under 8"), "{err}");
+        let err = resolve(&[parse("A=cmd:echo ' '").unwrap()], &granted, false)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("secret A is empty"), "{err}");
+        assert!(resolve(&[parse("A=cmd:echo hunter22").unwrap()], &granted, false).is_ok());
     }
 }

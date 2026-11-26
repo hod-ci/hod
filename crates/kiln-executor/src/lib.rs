@@ -25,7 +25,7 @@ mod mask;
 
 pub use docker::{DIND_IMAGE, DOCKER_HOST, Docker};
 pub use host::Host;
-pub use mask::{MASK, MaskStream, Masker};
+pub use mask::{MASK, MIN_VALUE, MaskStream, Masker};
 
 /// Where the workspace is mounted inside containers.
 pub const WORKSPACE: &str = "/workspace";

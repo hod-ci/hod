@@ -349,6 +349,9 @@ fn run_passes_secrets_from_env_file_and_cmd_and_masks_them() {
         return;
     }
     let pipeline = "version: 0\non: [push]\njobs:\n  a:\n    image: alpine:3.22\n    secrets: [FROM_ENV, FROM_FILE, FROM_CMD]\n    steps:\n      - run: cd \"$KILN_SECRETS\" && for f in FROM_ENV FROM_FILE FROM_CMD; do echo \"$f=$(cat $f)\"; done\n";
+    let file = crate::tmp("run-secrets-file");
+    std::fs::write(&file, "file-value-1234\n").unwrap();
+    let from_file = format!("FROM_FILE=file:{}", file.display());
     let out = run_pipeline_with_env(
         "secrets",
         pipeline,
@@ -356,7 +359,7 @@ fn run_passes_secrets_from_env_file_and_cmd_and_masks_them() {
             "--secret",
             "FROM_ENV=env:KILN_T_SECRET",
             "--secret",
-            "FROM_FILE=file:input.txt",
+            &from_file,
             "--secret",
             "FROM_CMD=cmd:echo cmd-value-1234",
             "--secret",
@@ -369,7 +372,7 @@ fn run_passes_secrets_from_env_file_and_cmd_and_masks_them() {
     for name in ["FROM_ENV", "FROM_FILE", "FROM_CMD"] {
         assert!(s.contains(&format!("a │ {name}=***")), "{s}");
     }
-    assert!(!s.contains("value-1234") && !s.contains("data"), "{s}");
+    assert!(!s.contains("value-1234"), "{s}");
     assert!(
         err.contains("--secret NOT_GRANTED isn't granted to any step that runs; ignored"),
         "{err}"
