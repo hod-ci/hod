@@ -15,8 +15,8 @@ use std::time::{Duration, Instant};
 use secrecy::ExposeSecret;
 
 use crate::{
-    Error, Executor, Exit, JobEnv, JobSpec, OUTPUTS, SECRETS, SecretFile, ServiceExit, StepSpec,
-    Stop, WORKSPACE, WRAPPER, join_dir, nothing, stream,
+    Error, Executor, Exit, JobEnv, JobSpec, Masker, OUTPUTS, SECRETS, SecretFile, ServiceExit,
+    StepSpec, Stop, WORKSPACE, WRAPPER, join_dir, nothing, stream,
 };
 
 mod services;
@@ -343,8 +343,10 @@ impl Docker {
         let mut cmd = Command::new(&self.program);
         cmd.args(["pull", "--quiet", image]);
         let mut pull_log = Vec::new();
+        // Pull output holds no secret: the engine masks the error anyway.
         let exit = stream(
             cmd,
+            &Masker::default(),
             &mut |l| pull_log.push(l.to_string()),
             &Stop::never(),
             &nothing,
@@ -678,6 +680,7 @@ impl Executor for Docker {
             services_identity: Docker::services_identity(job, &service_ids),
             resources: res,
             secrets: job.secrets.is_some(),
+            masker: job.masker.clone(),
             user: None,
             finished: false,
         };
@@ -700,6 +703,8 @@ struct Container {
     resources: Resources,
     /// It has a tmpfs at [`SECRETS`].
     secrets: bool,
+    /// Masks the job's secrets in its steps' output ([`JobSpec::masker`]).
+    masker: Masker,
     /// `uid:gid` of the user steps run as, once looked up.
     user: Option<String>,
     finished: bool,
@@ -828,7 +833,7 @@ impl JobEnv for Container {
             grace: step.grace,
             signal: &signal,
         };
-        let exit = stream(cmd, log, &stop, &nothing);
+        let exit = stream(cmd, &self.masker, log, &stop, &nothing);
         self.remove_secrets(&secrets);
         exit
     }

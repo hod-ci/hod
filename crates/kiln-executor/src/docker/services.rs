@@ -180,9 +180,11 @@ impl Docker {
         let mut cmd = self.cli();
         cmd.args(["logs", "--follow", container]);
         let (sink, service) = (job.service_log.clone(), service.to_string());
+        let masker = job.masker.clone();
         thread::spawn(move || {
             let _ = stream(
                 cmd,
+                &masker,
                 &mut |line| sink.line(&service, line),
                 &Stop::never(),
                 &nothing,

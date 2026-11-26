@@ -191,7 +191,7 @@ pub(crate) fn prepare(
         retry: job.retry.clone(),
         retry_used: Vec::new(),
         allow: job.allow_failure.as_option().cloned(),
-        masker: Arc::new(masker),
+        masker,
     })
 }
 
@@ -444,6 +444,7 @@ fn execute(
         docker: work.docker,
         services: work.services.clone(),
         service_log: service_log(ctx, job, &logs, work.masker.clone()),
+        masker: work.masker.clone(),
     };
     let mut setup_log = fs::File::create(logs.join("00-setup.log")).ok();
     let mut setup = |line: &str| {

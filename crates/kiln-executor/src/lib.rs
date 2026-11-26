@@ -12,7 +12,7 @@
 //!   directory. For jobs that target the local OS without an image.
 
 use std::fmt;
-use std::io::{BufRead, BufReader, Read};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, mpsc};
@@ -67,6 +67,9 @@ pub struct JobSpec {
     pub services: Vec<ServiceSpec>,
     /// Receives the services' output, line by line, while the job runs.
     pub service_log: ServiceLog,
+    /// Masks the job's secrets in its steps' and services' output, before
+    /// it is split into lines.
+    pub masker: Masker,
 }
 
 /// One service of a job, with its templates rendered.
@@ -334,13 +337,17 @@ impl Stop<'_> {
     }
 }
 
-/// Runs `cmd` with stdout and stderr streamed line by line to `log`, and
-/// returns how it exited once it has and its output is read (or [`DRAIN`]
+/// The longest line of output: a longer one is cut into lines this long.
+pub const MAX_LINE: usize = 64 * 1024;
+
+/// Runs `cmd` with stdout and stderr streamed line by line to `log`, masked
+/// by `masker` first, and returns how it exited once it has and its output is read (or [`DRAIN`]
 /// has passed since it exited). `stop` stops it if it runs too long;
 /// `spawned` gets its process ID, and what it returns is dropped once the
 /// process has exited.
 pub(crate) fn stream(
     mut cmd: Command,
+    masker: &Masker,
     log: &mut dyn FnMut(&str),
     stop: &Stop<'_>,
     spawned: &dyn Fn(u32) -> Box<dyn std::any::Any>,
@@ -368,17 +375,9 @@ pub(crate) fn stream(
     ];
     for r in readers.into_iter().flatten() {
         let tx = tx.clone();
+        let mask = masker.stream();
         thread::spawn(move || {
-            let mut reader = BufReader::new(r);
-            let mut buf = Vec::new();
-            while reader.read_until(b'\n', &mut buf).is_ok_and(|n| n > 0) {
-                let line = String::from_utf8_lossy(&buf);
-                let line = line.trim_end_matches(['\n', '\r']).to_string();
-                if tx.send(Out::Line(line)).is_err() {
-                    return;
-                }
-                buf.clear();
-            }
+            read_lines(r, mask, &mut |line| tx.send(Out::Line(line)).is_ok());
         });
     }
     thread::spawn(move || {
@@ -436,6 +435,58 @@ pub(crate) fn stream(
         code: exit_code(status),
         timed_out,
     })
+}
+
+/// Reads `r` to its end, masking it with `mask` and then sending it to
+/// `send` line by line, until `send` returns false. Lines lose their `\n`
+/// and any `\r` before it, and are cut at [`MAX_LINE`] bytes, on a
+/// character boundary.
+fn read_lines(mut r: impl Read, mut mask: MaskStream, send: &mut dyn FnMut(String) -> bool) {
+    let mut chunk = vec![0u8; 8192];
+    let (mut masked, mut line) = (Vec::new(), Vec::new());
+    let mut ended = false;
+    while !ended {
+        match r.read(&mut chunk) {
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Ok(0) | Err(_) => {
+                mask.finish(&mut masked);
+                ended = true;
+            }
+            Ok(n) => mask.push(&chunk[..n], &mut masked),
+        }
+        for &b in &masked {
+            if b == b'\n' {
+                if !send(line_text(&line)) {
+                    return;
+                }
+                line.clear();
+                continue;
+            }
+            line.push(b);
+            if line.len() > MAX_LINE {
+                // Cut before the character that crosses the limit.
+                let mut at = MAX_LINE;
+                while at > MAX_LINE - 3 && line[at] & 0xC0 == 0x80 {
+                    at -= 1;
+                }
+                let rest = line.split_off(at);
+                if !send(line_text(&line)) {
+                    return;
+                }
+                line = rest;
+            }
+        }
+        masked.clear();
+    }
+    if !line.is_empty() {
+        send(line_text(&line));
+    }
+}
+
+/// A line's bytes as text, without the `\r`s at its end.
+fn line_text(line: &[u8]) -> String {
+    let end = line.iter().rposition(|&b| b != b'\r').map_or(0, |i| i + 1);
+    String::from_utf8_lossy(&line[..end]).into_owned()
 }
 
 /// `d` for people, in whole seconds: `1h30m`, `90s` reads `1m30s`.
@@ -511,6 +562,7 @@ mod tests {
         let mut lines = Vec::new();
         let exit = stream(
             cmd,
+            &Masker::default(),
             &mut |l| lines.push(l.to_string()),
             &Stop::never(),
             &nothing,
@@ -521,6 +573,67 @@ mod tests {
         assert_eq!(lines, ["err", "no newline", "out"]);
     }
 
+    fn lines_of(script: &str, masker: &Masker) -> Vec<String> {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", script]);
+        let mut lines = Vec::new();
+        stream(
+            cmd,
+            masker,
+            &mut |l| lines.push(l.to_string()),
+            &Stop::never(),
+            &nothing,
+        )
+        .unwrap();
+        lines
+    }
+
+    #[test]
+    fn a_secret_is_masked_however_the_process_writes_it() {
+        let m = Masker::new(["s3cret-token"]);
+        // Split over two writes, with a pause between; on stderr; CRLF.
+        let lines = lines_of(
+            "printf 'a s3cr'; sleep 0.2; printf 'et-token b\n'; echo 's3cret-token' >&2; printf 'x s3cret-token\r\n'",
+            &m,
+        );
+        let mut sorted = lines.clone();
+        sorted.sort();
+        assert_eq!(sorted, ["***", "a *** b", "x ***"], "{lines:?}");
+    }
+
+    #[test]
+    fn a_long_line_is_cut_after_it_is_masked() {
+        let m = Masker::new(["s3cret-token"]);
+        // The secret straddles the cut: masking comes first.
+        let pad = MAX_LINE - 8;
+        let lines = lines_of(
+            &format!("head -c {pad} /dev/zero | tr '\\0' a; echo s3cret-token-end"),
+            &m,
+        );
+        assert_eq!(lines.len(), 1, "masked first, so it fits again");
+        assert!(lines[0].ends_with("a***-end"), "{}", &lines[0][pad - 5..]);
+        let lines = lines_of(
+            &format!("head -c {} /dev/zero | tr '\\0' a; echo", 2 * MAX_LINE + 10),
+            &Masker::default(),
+        );
+        let lens: Vec<usize> = lines.iter().map(String::len).collect();
+        assert_eq!(lens, [MAX_LINE, MAX_LINE, 10]);
+        // A character is never cut in two.
+        let lines = lines_of(
+            &format!(
+                "head -c {} /dev/zero | tr '\\0' a; printf 'ééé\n'",
+                MAX_LINE - 1
+            ),
+            &Masker::default(),
+        );
+        assert!(
+            lines.iter().all(|l| !l.contains('\u{fffd}')),
+            "{:?}",
+            lines.iter().map(String::len).collect::<Vec<_>>()
+        );
+        assert_eq!(lines.concat().chars().filter(|&c| c == 'é').count(), 3);
+    }
+
     #[test]
     fn a_step_does_not_wait_for_what_it_left_running() {
         let mut cmd = Command::new("sh");
@@ -529,6 +642,7 @@ mod tests {
         let t = Instant::now();
         let exit = stream(
             cmd,
+            &Masker::default(),
             &mut |l| lines.push(l.to_string()),
             &Stop::never(),
             &nothing,
@@ -560,7 +674,14 @@ mod tests {
         };
         let mut lines = Vec::new();
         let t = Instant::now();
-        let exit = stream(cmd, &mut |l| lines.push(l.to_string()), &stop, &nothing).unwrap();
+        let exit = stream(
+            cmd,
+            &Masker::default(),
+            &mut |l| lines.push(l.to_string()),
+            &stop,
+            &nothing,
+        )
+        .unwrap();
         assert!(exit.timed_out, "{exit:?}");
         assert_eq!(exit.code, 128 + libc::SIGKILL);
         assert_eq!(*sent.lock().unwrap(), [false, true]);

@@ -7,7 +7,8 @@ use std::sync::Mutex;
 use secrecy::ExposeSecret;
 
 use crate::{
-    Error, Executor, Exit, JobEnv, JobSpec, SecretFile, StepSpec, Stop, WRAPPER, join_dir, stream,
+    Error, Executor, Exit, JobEnv, JobSpec, Masker, SecretFile, StepSpec, Stop, WRAPPER, join_dir,
+    stream,
 };
 
 /// The process groups of running host steps, with their job's name. Each
@@ -106,6 +107,7 @@ impl Executor for Host {
             workspace: job.workspace.clone(),
             secrets: job.secrets.clone(),
             hide_env: job.hide_env.clone(),
+            masker: job.masker.clone(),
             identity: format!("host:{}/{}", Host::os_label(), Host::arch_label()),
         }))
     }
@@ -135,6 +137,8 @@ struct HostEnv {
     secrets: Option<PathBuf>,
     /// Variables steps don't inherit ([`JobSpec::hide_env`]).
     hide_env: Vec<String>,
+    /// Masks the job's secrets in its steps' output ([`JobSpec::masker`]).
+    masker: Masker,
     identity: String,
 }
 
@@ -220,7 +224,7 @@ impl JobEnv for HostEnv {
                 .push((name.clone(), pid));
             Box::new(Registered(pid))
         };
-        let exit = stream(cmd, log, &stop, &register);
+        let exit = stream(cmd, &self.masker, log, &stop, &register);
         self.groups.extend(spawned.get());
         exit
     }

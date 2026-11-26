@@ -432,7 +432,7 @@ struct JobWork {
     /// Its `allow_failure:`.
     allow: Option<ir::AllowFailure>,
     /// Masks the values of every secret its steps are granted.
-    masker: Arc<Masker>,
+    masker: Masker,
 }
 
 impl JobWork {

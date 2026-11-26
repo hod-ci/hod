@@ -62,7 +62,7 @@ pub(crate) fn render_services(
 
 /// Where a job's services' output goes: `service-<name>.log` in its logs
 /// directory, and [`RunEvent::ServiceLog`], with secrets masked.
-pub(crate) fn service_log(ctx: &RunCtx, job: &str, logs: &Path, masker: Arc<Masker>) -> ServiceLog {
+pub(crate) fn service_log(ctx: &RunCtx, job: &str, logs: &Path, masker: Masker) -> ServiceLog {
     let files: Mutex<HashMap<String, Option<fs::File>>> = Mutex::default();
     let (reporter, job, logs) = (ctx.reporter.clone(), job.to_string(), logs.to_path_buf());
     ServiceLog(Arc::new(move |service, line| {
