@@ -104,8 +104,8 @@ uuid = { version = "1", features = ["v7"] }
 zeroize = "1.9.2"
 # A fake forge for kiln-forge's and kiln-server's tests (docs/design/testing.md).
 wiremock = "0.6"
-wasmtime = { version = "50.0.2", default-features = false, features = ["cranelift", "runtime", "std", "parallel-compilation"] }
-wasmtime-wasi = "50.0.2"
+wasmtime = { version = "50.0.3", default-features = false, features = ["cranelift", "runtime", "std", "parallel-compilation"] }
+wasmtime-wasi = "50.0.3"
 yaml-rust2 = "0.13.0"
 
 [workspace.lints.rust]
