@@ -297,7 +297,7 @@ impl<S: Send + Sync, T: DeserializeOwned> FromRequestParts<S> for ApiQuery<T> {
 
 // ---- Handlers -----------------------------------------------------------
 
-/// The server's version and default org.
+/// The server's version, where its source is, and its default org.
 #[utoipa::path(
     get,
     path = "/server",
@@ -311,6 +311,7 @@ impl<S: Send + Sync, T: DeserializeOwned> FromRequestParts<S> for ApiQuery<T> {
 async fn server_info(State(app): State<Arc<App>>, _: Admin) -> Json<ServerInfo> {
     Json(ServerInfo {
         version: VERSION.to_string(),
+        source: crate::source_url(),
         org: app.org_name.clone(),
     })
 }

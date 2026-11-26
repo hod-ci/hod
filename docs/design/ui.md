@@ -8,6 +8,7 @@ Nothing here is built yet. Background: [VISION.md](../../VISION.md) ("Look and f
 - The UI uses only the public API ([rest-api.md](rest-api.md)). There are no private endpoints, so the CLI, scripts and the MCP server can do whatever the UI does.
 - Dense, fast, calm and keyboard-first, with a command palette (⌘K) everywhere. Color only carries state.
 - Real-time everywhere: no refresh button, no spinners on pages already visited, nothing stale.
+- The footer shows the server's version, its licence (AGPL-3.0-only) and a "Source" link to `ServerInfo.source` (`GET /api/v1/server`). Whoever runs a modified server must offer its users the source (AGPL-3.0, section 13); the link keeps that a one-line change (`SOURCE_REPOSITORY` in kiln-server).
 
 ## 2. Live updates
 

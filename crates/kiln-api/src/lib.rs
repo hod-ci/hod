@@ -70,6 +70,9 @@ pub const CAPABILITY_DIND: &str = "dind";
 pub struct ServerInfo {
     /// Kiln version of the server.
     pub version: String,
+    /// Where the source of this version is. The server is AGPL-3.0-only, so
+    /// whoever runs a modified one offers its source here.
+    pub source: String,
     /// The server's org, used when a client doesn't name one.
     pub org: String,
 }

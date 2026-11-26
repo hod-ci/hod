@@ -81,8 +81,9 @@ pub(crate) fn login(args: LoginArgs, server: &ServerArgs) -> Result<ExitCode> {
     hosts.current = Some(url.clone());
     let path = hosts.save()?;
     eprintln!(
-        "logged in to {url} (kiln {}, org {}); saved in {}",
+        "logged in to {url} (kiln {}, source {}, org {}); saved in {}",
         info.version,
+        info.source,
         target.org.unwrap_or_default(),
         path.display()
     );

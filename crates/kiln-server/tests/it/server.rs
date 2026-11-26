@@ -78,6 +78,11 @@ async fn server_info_needs_the_admin_token() {
     let info: kiln_api::ServerInfo = ok.json().await.unwrap();
     assert_eq!(info.org, "acme");
     assert!(!info.version.is_empty());
+    assert!(
+        info.source.starts_with(kiln_server::SOURCE_REPOSITORY),
+        "{}",
+        info.source
+    );
 }
 
 #[tokio::test]

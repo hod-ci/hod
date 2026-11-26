@@ -44,6 +44,30 @@ pub const VERSION: &str = match option_env!("KILN_VERSION") {
     None => env!("CARGO_PKG_VERSION"),
 };
 
+/// Kiln's source repository. The server is AGPL-3.0-only: if you modify it
+/// and let people use it over a network, point this at the source of your
+/// version, so `GET /api/v1/server` offers it to them (AGPL-3.0, section 13).
+pub const SOURCE_REPOSITORY: &str = "https://github.com/itayporezky/kiln";
+
+/// Where the source of this server's version is: the release tag, the
+/// commit of a `0.0.0-<commit>` build (.kiln/pipeline.yaml), or `main`.
+pub fn source_url() -> String {
+    source_url_for(SOURCE_REPOSITORY, VERSION)
+}
+
+fn source_url_for(repository: &str, version: &str) -> String {
+    match version.strip_prefix("0.0.0") {
+        Some("") => format!("{repository}/tree/main"),
+        Some(rest) => match rest.strip_prefix('-') {
+            Some(commit) if !commit.is_empty() && commit.bytes().all(|b| b.is_ascii_hexdigit()) => {
+                format!("{repository}/tree/{commit}")
+            }
+            _ => format!("{repository}/tree/main"),
+        },
+        None => format!("{repository}/tree/v{version}"),
+    }
+}
+
 /// What every request handler shares.
 pub struct App {
     /// The database.
@@ -335,4 +359,34 @@ pub async fn serve(
         .handle(handle)
         .serve(router(app).into_make_service())
         .await
+}
+
+#[cfg(test)]
+mod source_tests {
+    use super::source_url_for;
+
+    #[test]
+    fn source_url_follows_the_version() {
+        let repo = "https://example.com/kiln";
+        assert_eq!(
+            source_url_for(repo, "0.1.0"),
+            "https://example.com/kiln/tree/v0.1.0"
+        );
+        assert_eq!(
+            source_url_for(repo, "0.0.1-alpha.1"),
+            "https://example.com/kiln/tree/v0.0.1-alpha.1"
+        );
+        assert_eq!(
+            source_url_for(repo, "0.0.0-9f097c0"),
+            "https://example.com/kiln/tree/9f097c0"
+        );
+        assert_eq!(
+            source_url_for(repo, "0.0.0"),
+            "https://example.com/kiln/tree/main"
+        );
+        assert_eq!(
+            source_url_for(repo, "0.0.0-dirty"),
+            "https://example.com/kiln/tree/main"
+        );
+    }
 }

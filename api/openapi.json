@@ -2981,7 +2981,7 @@
         "tags": [
           "server"
         ],
-        "summary": "The server's version and default org.",
+        "summary": "The server's version, where its source is, and its default org.",
         "operationId": "server_info",
         "responses": {
           "200": {
@@ -4221,12 +4221,17 @@
         "description": "`GET /api/v1/server`: what the server is.",
         "required": [
           "version",
+          "source",
           "org"
         ],
         "properties": {
           "org": {
             "type": "string",
             "description": "The server's org, used when a client doesn't name one."
+          },
+          "source": {
+            "type": "string",
+            "description": "Where the source of this version is. The server is AGPL-3.0-only, so\nwhoever runs a modified one offers its source here."
           },
           "version": {
             "type": "string",

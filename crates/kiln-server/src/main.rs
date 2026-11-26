@@ -90,6 +90,12 @@ fn main() -> ExitCode {
 }
 
 async fn run(config: Config) -> Result<(), kiln_server::Error> {
+    tracing::info!(
+        version = VERSION,
+        license = "AGPL-3.0-only",
+        source = %kiln_server::source_url(),
+        "starting kiln-server"
+    );
     let app = Arc::new(App::start(&config).await?);
     let listener = tokio::net::TcpListener::bind(config.listen).await?;
     kiln_server::serve(app, listener, shutdown_signal()).await?;

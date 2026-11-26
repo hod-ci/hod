@@ -178,3 +178,13 @@ curl -H "Authorization: Bearer $KILN_TOKEN" localhost:8080/api/v1/orgs/default/r
 curl -H "Authorization: Bearer $KILN_TOKEN" localhost:8080/api/v1/orgs/default/projects/app/runs/1
 curl -X POST -H "Authorization: Bearer $KILN_TOKEN" localhost:8080/api/v1/orgs/default/projects/app/runs/1/cancel
 ```
+
+## Licences
+
+The server is under the GNU AGPL, version 3 only, and the `kiln` command line under the Apache License 2.0 ([LICENSE](../LICENSE)). Running Kiln, modified or not, puts nothing under the AGPL but Kiln itself: your pipelines and the code they build are yours. If you modify the server and let people use it over a network, offer them your modified source (AGPL-3.0, section 13): point `SOURCE_REPOSITORY` in `crates/kiln-server/src/lib.rs` at it, and `GET /api/v1/server` and the server's startup log show it.
+
+What the image ships, and where its licences are:
+
+- **Kiln** (`kiln-server`, `kiln`): `/usr/share/doc/kiln/` holds LICENSE, the licence texts, and `THIRD-PARTY-NOTICES.txt` with the licences of the Rust crates and Go modules compiled in. The release archives of the CLI carry the same files.
+- **The docker CLI** (Apache-2.0, from [docker/cli](https://github.com/docker/cli) at the tag in the Dockerfile): `/usr/share/doc/docker-cli/`.
+- **Debian 13 packages** (git, ca-certificates and the base system; some under the GPL): each one's licence is in `/usr/share/doc/<package>/copyright`. Their sources, at the exact versions installed (`dpkg -l`), are on [sources.debian.org](https://sources.debian.org) and [snapshot.debian.org](https://snapshot.debian.org).
