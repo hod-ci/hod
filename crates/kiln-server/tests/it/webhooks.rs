@@ -1111,3 +1111,29 @@ async fn a_status_links_to_its_own_org() {
         )
     );
 }
+
+#[tokio::test]
+async fn kiln_s_own_check_run_events_are_not_stored() {
+    let Some(f) = Fixture::github().await else {
+        return;
+    };
+    for (event, key) in [("check_run", "check_run"), ("check_suite", "check_suite")] {
+        let payload = json!({
+            "action": "completed",
+            key: {"name": "build (push)", "external_id": "", "head_sha": "a".repeat(40)},
+            "repository": f.repository(),
+        });
+        let r = deliver_github(&f.s, event, &Uuid::now_v7().to_string(), &payload).await;
+        assert_eq!(r.status(), 204, "{event}");
+    }
+    assert!(f.deliveries().await.is_empty());
+    // A rerequest is still stored, though it names no job of Kiln's.
+    let rerequest = json!({
+        "action": "rerequested",
+        "check_run": {"name": "lint", "external_id": "not-kiln"},
+        "repository": f.repository(),
+    });
+    let d = f.run_for("check_run", &rerequest).await;
+    assert_eq!(d.status, DeliveryStatus::Ignored, "{d:?}");
+    assert_eq!(f.deliveries().await.len(), 1);
+}

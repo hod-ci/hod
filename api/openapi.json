@@ -2660,7 +2660,7 @@
           "webhooks"
         ],
         "summary": "Receive a GitHub App's webhook (docs/design/forges.md, section 8).",
-        "description": "Signed with the App's webhook secret. Answered at once: pushes and pull\nrequests are stored and become runs in the background; \"Re-run\" on a\ncheck run or suite reruns jobs. A repeat of a delivery that failed (GitHub's\n\"Redeliver\" keeps the ID) is processed again.",
+        "description": "Signed with the App's webhook secret. Answered at once: pushes and pull\nrequests are stored and become runs in the background; \"Re-run\" on a\ncheck run or suite reruns jobs. A repeat of a delivery that failed (GitHub's\n\"Redeliver\" keeps the ID) is processed again. The check run and suite\nevents that Kiln's own check runs cause are answered without being\nstored.",
         "operationId": "github_webhook",
         "parameters": [
           {
@@ -2731,6 +2731,9 @@
                 }
               }
             }
+          },
+          "204": {
+            "description": "Nothing to do, and not stored: a check run or suite event that Kiln's own check runs caused"
           },
           "400": {
             "description": "Not a webhook GitHub sends, or a repository elsewhere",

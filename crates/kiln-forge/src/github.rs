@@ -837,8 +837,9 @@ fn convert_pull_request(p: PullRequestPayload) -> Result<Hook, WebhookError> {
 }
 
 fn convert_check_run(p: CheckRunPayload) -> Result<Hook, WebhookError> {
+    // Kiln's own check runs echo back on every change: not worth storing.
     if p.action != "rerequested" {
-        return Ok(Hook::Ignore(format!(
+        return Ok(Hook::Discard(format!(
             "check run action {:?} needs nothing from Kiln",
             p.action
         )));
@@ -863,8 +864,9 @@ fn convert_check_run(p: CheckRunPayload) -> Result<Hook, WebhookError> {
 }
 
 fn convert_check_suite(p: CheckSuitePayload) -> Result<Hook, WebhookError> {
+    // Kiln's own check runs echo back on every change: not worth storing.
     if p.action != "rerequested" {
-        return Ok(Hook::Ignore(format!(
+        return Ok(Hook::Discard(format!(
             "check suite action {:?} needs nothing from Kiln",
             p.action
         )));

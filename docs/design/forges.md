@@ -165,7 +165,8 @@ KILN_GITHUB_URL=https://github.com              # optional; GitHub Enterprise Se
 | a pull request from a fork, or whose head repository is gone | Ignored, as on Forgejo |
 | `check_run` `rerequested` | A rerun of that job and the jobs that need it, in the run the check run belongs to |
 | `check_suite` `rerequested` | A rerun of the failed jobs of every ended run of that commit |
-| `ping`, `installation`, `check_suite` `requested`, anything else | Ignored, with the reason |
+| `check_run` and `check_suite`, any other action (`created`, `completed`, `requested`, …) | Not stored: answered `204`. Kiln's own check runs cause these, about seven per push, and would bury the deliveries that matter |
+| `ping`, `installation`, anything else | Ignored, with the reason |
 
 A delivery that reran something is `done`, with the (first) run it reran; one that found nothing to rerun, such as a run that hasn't ended or a check run that isn't Kiln's, is `ignored` with the reason. A pull request's payload doesn't carry the merge base, so `base.sha` stands in: when the base branch has moved on, files changed there count as changed too, which runs more, the safe mistake.
 

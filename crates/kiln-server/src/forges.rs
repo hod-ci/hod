@@ -156,7 +156,9 @@ async fn process(app: &App, d: ClaimedDelivery) -> Result<(), kiln_store::Error>
             };
             return Ok(());
         }
-        Ok(Hook::Ignore(why)) => {
+        // A discarded hook is never stored; one stored before Kiln
+        // discarded its kind is ignored.
+        Ok(Hook::Ignore(why) | Hook::Discard(why)) => {
             store
                 .end_delivery(d.org, d.id, DeliveryStatus::Ignored, &why)
                 .await?;

@@ -124,7 +124,9 @@ pub(super) async fn gitlab_webhook(
 /// Signed with the App's webhook secret. Answered at once: pushes and pull
 /// requests are stored and become runs in the background; "Re-run" on a
 /// check run or suite reruns jobs. A repeat of a delivery that failed (GitHub's
-/// "Redeliver" keeps the ID) is processed again.
+/// "Redeliver" keeps the ID) is processed again. The check run and suite
+/// events that Kiln's own check runs cause are answered without being
+/// stored.
 #[utoipa::path(
     post,
     path = "/orgs/{org}/webhooks/github",
@@ -140,6 +142,7 @@ pub(super) async fn gitlab_webhook(
     responses(
         (status = ACCEPTED, body = Delivery, description = "Stored: pending, or ignored with the reason; or a failed delivery, to process again"),
         (status = OK, body = Delivery, description = "A delivery already received"),
+        (status = NO_CONTENT, description = "Nothing to do, and not stored: a check run or suite event that Kiln's own check runs caused"),
         (status = BAD_REQUEST, body = Problem, content_type = "application/problem+json",
          description = "Not a webhook GitHub sends, or a repository elsewhere"),
         (status = UNAUTHORIZED, body = Problem, content_type = "application/problem+json",
@@ -201,6 +204,10 @@ pub(super) async fn receive_webhook(
         reason: String::new(),
     };
     match forge.parse(&event, body).map_err(reject)? {
+        Hook::Discard(why) => {
+            tracing::debug!(delivery = %new.delivery_id, %event, reason = %why, "webhook discarded");
+            return Ok(StatusCode::NO_CONTENT.into_response());
+        }
         Hook::Ignore(why) => {
             new.status = DeliveryStatus::Ignored;
             new.reason = why;

@@ -178,6 +178,10 @@ pub enum Hook {
     Rerun(Rerun),
     /// Nothing to do, and why.
     Ignore(String),
+    /// Nothing to do, and not worth keeping a record of: the forge telling
+    /// Kiln about what Kiln itself just did, such as each check run it
+    /// creates on GitHub. The server answers without storing a delivery.
+    Discard(String),
 }
 
 /// A request from the forge to run jobs again.

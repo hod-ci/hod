@@ -43,6 +43,7 @@ fn short(sha: &str) -> &str {
 fn summary(name: &str, hook: &Hook) -> String {
     match hook {
         Hook::Ignore(why) => format!("{name}: ignored: {why}"),
+        Hook::Discard(why) => format!("{name}: discarded: {why}"),
         Hook::Rerun(r) => match &r.target {
             RerunTarget::Job { run, job } => {
                 format!("{name}: rerun {} job {job} of run {run}", r.repo)
@@ -175,9 +176,9 @@ fn github_example_payloads() {
     }
     assert_eq!(lines.len(), 14, "every example payload: {lines:#?}");
     insta::assert_snapshot!(lines.join("\n"), @r#"
-    check-run-completed: ignored: check run action "completed" needs nothing from Kiln
+    check-run-completed: discarded: check run action "completed" needs nothing from Kiln
     check-run-rerequested: ignored: check run "randscape" isn't one of Kiln's jobs
-    check-suite-requested: ignored: check suite action "requested" needs nothing from Kiln
+    check-suite-requested: discarded: check suite action "requested" needs nothing from Kiln
     check-suite-rerequested: rerun Codertocat/Hello-World failed jobs @ec26c3e
     installation-created: ignored: installation events need nothing from Kiln: it finds installations when it needs them
     ping: ignored: ping: the webhook reaches Kiln
