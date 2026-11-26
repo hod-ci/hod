@@ -29,10 +29,11 @@ pub(crate) fn tmp(name: &str) -> std::path::PathBuf {
 }
 
 /// This build's kiln-runner, next to the kiln binary: a test binary can only
-/// name its own crate's binaries, so the workspace build (`just test`) has to
-/// have built it too. Not checked here, so the tests that start no runner
-/// pass without it; `kiln runner start` then fails naming the missing path
-/// (build it with cargo build -p kiln-runner, or test with --workspace).
+/// name its own crate's binaries. nextest builds it before these tests (a
+/// setup script in .config/nextest.toml); plain `cargo test -p kiln` needs
+/// `cargo build -p kiln-runner` first. Not checked here, so the tests that
+/// start no runner pass without it; `kiln runner start` then fails naming
+/// the missing path.
 pub(crate) fn runner_bin() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln-runner")
 }

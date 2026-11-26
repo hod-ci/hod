@@ -25,6 +25,13 @@ exclude_globs = [
     "**/tests/**",
     # The CLI: tested end to end.
     "crates/kiln/src/**",
+    # The runner's loops: tested end to end, from the kiln crate. Its
+    # archive, pipe framing and identity stay in: they have unit tests.
+    "crates/kiln-runner/src/main.rs",
+    "crates/kiln-runner/src/supervisor.rs",
+    "crates/kiln-runner/src/assignment.rs",
+    "crates/kiln-runner/src/job_process.rs",
+    "crates/kiln-runner/src/source.rs",
 ]
 # Log and error wording, and Debug output.
 exclude_re = ["impl Debug", "impl fmt::Debug", "impl Display", "impl fmt::Display"]

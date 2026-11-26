@@ -5,6 +5,26 @@
 # has a bug to fix (docs/design/testing.md, section 1). The nightly stress
 # run finds them.
 
+# Setup scripts (below) are experimental in nextest; the version is pinned.
+experimental = ["setup-scripts"]
+
+# The kiln crate's end-to-end tests start runners through `kiln runner
+# start`, which runs the kiln-runner next to the kiln binary (KILN_RUNNER_BIN,
+# crates/kiln/tests/it/main.rs). A test binary can only name its own crate's
+# binaries, so `nextest run -p kiln` alone would leave an old kiln-runner
+# there: build it first. On its own (-p kiln-runner) it is built as it
+# ships, without the CEL checker.
+[scripts.setup.kiln-runner]
+command = 'cargo build --quiet -p kiln-runner'
+# A cold build takes minutes.
+slow-timeout = { period = "120s", terminate-after = 10 }
+capture-stdout = true
+capture-stderr = true
+
+[[profile.default.scripts]]
+filter = 'package(kiln)'
+setup = 'kiln-runner'
+
 [profile.default]
 # Docker tests (kiln run, kiln runner) take minutes; anything past 60 s is
 # reported as slow, and a test still running after 10 minutes is killed, so
