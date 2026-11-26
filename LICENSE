@@ -14,3 +14,6 @@ only (LICENSES/AGPL-3.0-only.txt):
   crates/kiln-server, crates/kiln-store, crates/kiln-forge.
 
 Each crate's Cargo.toml states its license. Copyright (c) 2026 Itay Porezky.
+
+Contributions are accepted under the contributor license agreement in CLA.md
+(CLA-entity.md for companies).

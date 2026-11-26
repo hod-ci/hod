@@ -2,6 +2,15 @@
 
 Kiln is written in Rust ([ADR-0007](docs/adr/0007-rust.md)). Read [ARCHITECTURE.md](ARCHITECTURE.md) first, then the [design docs](docs/design/) for the area you're changing.
 
+## Contributor License Agreement
+
+Contributions to Kiln are under a contributor license agreement ([CLA.md](CLA.md), based on the Harmony agreements). You keep the copyright in your work. The agreement lets the project also offer Kiln under other terms, such as a hosted service built on the AGPL server ([ADR-0011](docs/adr/0011-multi-org.md#self-hosted-and-saas)), and promises that your contribution stays available under the licence it was submitted under (Apache-2.0 or AGPL-3.0-only, see [LICENSE](LICENSE)). It covers the whole repository.
+
+- **Individuals:** on your first pull request, the CLA Assistant bot asks you to sign with one click. The signature covers all your later pull requests, and the bot's check must pass before a pull request is merged.
+- **Companies:** if you contribute as part of your job, your employer signs the [entity agreement](CLA-entity.md) as well. Open an issue to ask the maintainer where to send it.
+- **Code you didn't write:** say where it comes from and under which licence in the pull request ([CLA.md](CLA.md), section 7).
+- Dependency bots (dependabot, renovate) are exempt.
+
 ## Setup
 
 You need:
