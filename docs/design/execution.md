@@ -52,7 +52,7 @@ Jobs that are ready run in parallel, up to `-j` (the number of CPUs, at most 4, 
 
 Steps run in order in the job's environment. A step with a false `if:` is skipped. When a step fails (non-zero exit), the rest of the job's steps are skipped and the job fails.
 
-Each step's script runs with `bash -eo pipefail` if the environment has bash, else `sh -e`. stderr is merged into stdout so lines keep their order. A step ends when its script exits: a process it left in the background (`server &`) keeps running, and its output is logged for up to 1 s more. `dir:` is a path inside the workspace; `..` and absolute paths are rejected.
+Each step's script runs with `bash -eo pipefail` if the environment has bash, else `sh -e`. stderr is merged into stdout so lines keep their order. Output is masked (secrets.md, section 3) and then split into lines, which are cut at 64 KiB. A step ends when its script exits: a process it left in the background (`server &`) keeps running, and its output is logged for up to 1 s more. `dir:` is a path inside the workspace; `..` and absolute paths are rejected.
 
 Environment, in increasing precedence:
 

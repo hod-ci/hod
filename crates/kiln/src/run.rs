@@ -50,7 +50,8 @@ pub(crate) struct RunArgs {
     dind_image: String,
     /// Where a secret the pipeline grants comes from: NAME=env:VAR,
     /// NAME=file:PATH or NAME=cmd:COMMAND; repeat for several. A granted
-    /// secret without one is asked for on a terminal
+    /// secret without one is asked for on a terminal. Values must be 8
+    /// bytes or more, to be masked in the logs
     #[arg(long = "secret", value_name = "NAME=SOURCE", value_parser = secrets::parse)]
     secrets: Vec<secrets::SecretArg>,
     /// Print services' output as it comes. Without it, a service's last

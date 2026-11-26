@@ -1,6 +1,6 @@
 # Secrets (milestone 3): design and phases
 
-Tracks the secrets work for milestone 3 (ARCHITECTURE.md, Milestones): pipelines get credentials for private registries, publishing, deploys and notifications, in `kiln run` and on the server, plus short-lived OIDC identity for clouds and Vault. Planned 2026-11-25, from the research in [docs/research/secrets.md](../research/secrets.md): a dozen CI systems, eight incidents, and Postgres and Rust specifics. Phase S1 (grants and local secrets in `kiln run`) was built on 2026-11-25; the rest is not built yet.
+Tracks the secrets work for milestone 3 (ARCHITECTURE.md, Milestones): pipelines get credentials for private registries, publishing, deploys and notifications, in `kiln run` and on the server, plus short-lived OIDC identity for clouds and Vault. Planned 2026-11-25, from the research in [docs/research/secrets.md](../research/secrets.md): a dozen CI systems, eight incidents, and Postgres and Rust specifics. Phase S1 (grants and local secrets in `kiln run`) was built on 2026-11-25, and S2 (masking hardening and leftover processes) on 2026-11-26; the rest is not built yet.
 
 Decided with the user on 2026-11-25:
 - **Kinds:** local secrets (`kiln run`), then static secrets stored on the server, then OIDC identity as the last phase. OIDC moves into milestone 3 from milestone 4.
@@ -55,11 +55,13 @@ jobs:
 - **Outputs.** A step fails (`bad_output`) if one of its `outputs:` contains a granted value: outputs are printed in the summary and passed to other jobs in the clear.
 - **Masking covers the job's whole output,** from the moment a secret is released until the job ends: every step, setup, background processes and service logs, not only the granted step. Matching is on:
   - the exact value, and each line of a multi-line value, trimmed (lines under 4 bytes, such as `{`, are left out);
-  - base64 (standard and URL-safe, with and without padding), URL-encoded and JSON-escaped forms;
-  - values split across log chunks, which the masker handles by keeping a tail of each stream.
+  - base64, standard and URL-safe, from any of the three byte offsets: only the characters made of the value's bits alone are matched, so a value inside a longer base64 string, such as Docker's `auth` (`user:password`), is masked too;
+  - URL-encoded (spaces as `%20` or `+`) and JSON-escaped forms, the latter also with non-ASCII as `\uXXXX`, as Python writes it;
+  - encoded forms shorter than 8 bytes are left out. Values are replaced by `***`.
+- **Masked as bytes, before lines.** Executors mask each stream of a process's output (a step's, a service's) as it arrives, in pieces of any size, before splitting it into lines (`MaskStream`, in `crates/kiln-executor/src/mask.rs`, on aho-corasick). The masker holds back only bytes that could still be the start of a value. No needle contains a raw newline, so it never holds a complete line: lines show up when they end, as before, and no idle timer is needed. Lines are cut at 64 KiB after masking, so a cut never splits a value. The engine masks every line it reports once more, which covers Kiln's own messages too, such as errors that quote a command's output; masking twice changes nothing. Whatever the pieces, the result is what masking the whole output at once gives: a property test and the `mask` fuzz target check that.
 - **Values shorter than 8 bytes are refused,** when stored and when `kiln run` reads them, because they can't be masked without hiding ordinary output (GitLab refuses too; Buildkite warns on every run).
-- **Masking happens before logs leave the machine:** in the engine's log files for `kiln run`, and in the runner before it builds a `LogChunk`. The log hub never stores a value.
-- **Leftover processes.** Before a step that has secrets, the runner lists the container's processes. If any are left from earlier steps, it logs which steps left them and which secrets are now present.
+- **Masking happens before logs leave the machine:** in the executors and the engine, for `kiln run`'s log files and events alike. The runner runs the engine in its job process, so the lines it turns into `LogChunk`s are already masked; it has no masker of its own. The log hub never stores a value.
+- **Leftover processes.** Before a step that has secrets, the engine asks the executor for processes earlier steps left running. If there are any, it logs a warning in that step's log naming the steps that left them and the secrets now present, and runs the step: it only warns. Docker records each step's process group in the container and lists `/proc` there; the host checks the process groups of the steps it ran, so a host process that left its group isn't found.
 
 ## 4. Storage on the server
 
@@ -98,11 +100,11 @@ When the server assigns a job, for each step that is granted secrets:
 
 **Done when:** in `kiln run`, a granted step reads `/run/kiln/secrets/X` and, when mapped, `$X`; the step before and the step after can't; the value is masked in the logs; the step isn't cached; and the compile errors have tests.
 
-### Phase S2: Masking hardening and leftover processes
-- [ ] `Masker`: the encodings in section 3; values split across chunks; the whole job stream, including setup and services.
-- [ ] The runner masks in `Events::log` and `Events::service_log` before it computes offsets (`crates/kiln/src/runner/job_process.rs`), and in setup chunks (`crates/kiln/src/runner/assignment.rs`). This makes `LogChunk`'s comment "secrets already masked" true.
-- [ ] Values under 8 bytes are refused.
-- [ ] The leftover-process warning before a granted step.
+### Phase S2: Masking hardening and leftover processes (done 2026-11-26)
+- [x] `Masker`: the encodings in section 3; values split across chunks (masked as bytes, before lines are split and cut at 64 KiB); the whole job stream, including setup and services. Moved to `crates/kiln-executor/src/mask.rs`.
+- [x] No masker in the runner: the engine masks in the job process before `Events::log` and `Events::service_log` see a line, so `LogChunk`'s "secrets already masked" holds. The runner's own setup chunks (`crates/kiln/src/runner/assignment.rs`) are checkout errors, which hold no secret. S4's end-to-end test of the stored log checks it on a real runner.
+- [x] Values under 8 bytes are refused by `kiln run` (`kiln_executor::MIN_VALUE`); whitespace around a value doesn't count.
+- [x] The leftover-process warning before a granted step: a warning only.
 
 **Done when:** tests print a secret from a background process, base64-encoded, URL-encoded, JSON-escaped, split over two chunks, and from a service, and every one is masked. The warning appears when `server &` is still running.
 
@@ -110,7 +112,7 @@ When the server assigns a job, for each step that is granted secrets:
 - [ ] Migration with the three tables (`crates/kiln-store/migrations/`, after `…_job_output_values.sql`) and `crates/kiln-store/src/secrets.rs`, in the pattern of `schedules.rs`.
 - [ ] Crypto in `crates/kiln-server/src/secrets/`: envelope encryption, associated data, the `KeyWrap` trait and the key-file implementation.
 - [ ] Config: `secrets.key_file` and `KILN_SECRETS_KEY_FILE` (`crates/kiln-server/src/config.rs`, like the GitHub App's key). The refusal to start. A `kiln-server` command that writes a new key file with mode 0600. `PR_SET_DUMPABLE` at startup.
-- [ ] API: create, update, delete and list (metadata only) for org and project secrets, in the pattern of `api/schedules.rs` with wire types in `kiln-api`. The rule is type-checked as CEL when saved.
+- [ ] API: create, update, delete and list (metadata only) for org and project secrets, in the pattern of `api/schedules.rs` with wire types in `kiln-api`. The rule is type-checked as CEL when saved. Values under `MIN_VALUE` are refused when saved.
 - [ ] CLI: `kiln secrets set|list|delete`, in the pattern of `crates/kiln/src/schedules.rs`. A value comes from stdin, a file or a prompt, never from an argument.
 
 **Done when:**
@@ -181,6 +183,6 @@ jobs:
 
 ## 9. Left for the team to settle while building
 
-- Whether the leftover-process warning gets an opt-in to stop those processes first.
 - The name of the key-file command.
-- The minimum length (8 bytes proposed) once real tokens have been tried against the masker.
+- The minimum length (8 bytes, `MIN_VALUE`) once real tokens have been tried against the masker.
+- Deeper study of other CI systems' maskers, to copy their cases and ideas: KIL-87.
