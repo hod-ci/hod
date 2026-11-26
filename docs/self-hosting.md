@@ -59,7 +59,7 @@ The server reads environment variables, or a TOML file with `kiln-server --confi
 | `KILN_PUBLIC_URL` | | The URL forges and runners reach the server at |
 | `KILN_STORAGE` | `file:///var/lib/kiln/blobs` | Or `s3://bucket/prefix` |
 | `KILN_ORG` | `default` | |
-| `KILN_GIT_PROTOCOLS` | `https` | URL schemes the server may fetch repositories with; `http` and `file` only for trusted setups and tests |
+| `KILN_GIT_PROTOCOLS` | `https` | URL schemes the server may fetch repositories with; `http` and `file` only for trusted setups and tests. Kiln speaks git itself (gitoxide) over `http` and `https`; `file` runs `git-upload-pack` and `ssh` runs `ssh`, which the image doesn't have |
 | `KILN_CACHE_SCOPE_LIMIT` | `10G` | Size cap per cache scope |
 | `KILN_CACHE_KEEP_DAYS` | `7` | Cache entries unused for this long are deleted |
 | `KILN_JOB_TIMEOUT` | `6h` | How long a job without `timeout:` may run (a duration: `90m`, `1d12h`) |
@@ -102,6 +102,7 @@ KILN_RUNNER_TOKEN=<token> kiln runner start --server https://ci.example.com
 `kiln runner start` runs `kiln-runner start` with the rest of its arguments, and the server and TLS settings `kiln login` saved. See `kiln runner start --help` (or [docs/reference/runner.md](reference/runner.md)) for `--labels`, `--slots` and `--network host`.
 
 - **Getting kiln-runner.** `kiln runner start` uses a `kiln-runner` on `PATH`. Without one, it installs the server's own build into `~/.local/share/kiln/runners`, after asking on a terminal; in scripts and services, run `kiln runner install` first or set `KILN_RUNNER_INSTALL=yes`. Each server hands out the builds of its own version, for x86_64 and aarch64 Linux, at `GET /api/v1/runner-downloads` (no token needed). The image has them in `/usr/share/kiln/runners/<target>/kiln-runner`; point `KILN_RUNNER_DOWNLOADS` at another directory laid out the same way. The release archives (`kiln-runner-<version>-<target>.tar.gz`) and the image's `/usr/local/bin/kiln-runner` work too, with `kiln-runner start --server URL` directly. An installed runner doesn't update itself: after upgrading the server, restart it with `kiln runner start` to install and run the new build.
+- **What runner machines need.** Docker, for job containers. Not git: the runner checks out jobs' commits itself. Jobs on the host executor that call git need it there, like any other tool they use.
 
 - **Registration tokens.** `kiln runner tokens create [--pool P] [--one-time] [--expires-in 7d]`.
 - **Identity.** A runner registers once and keeps its identity, an Ed25519 key, in `--state-dir` (`~/.local/state/kiln/runner`), so it needs the registration token only the first time ([ADR-0013](adr/0013-runner-identity-and-job-tokens.md)). An admin removes a runner with `DELETE /api/v1/orgs/{org}/runners/{id}`.
@@ -146,7 +147,7 @@ The server migrates its database when it starts. Before the first release, an up
 `kiln` and `kiln-runner` refuse plain `http://` to another machine, so tokens never cross a network in the clear. Use https, or `--insecure-http` (`KILN_INSECURE_HTTP`) on a network you trust, as the Compose file does on its own network.
 
 - **On the server:** `KILN_TLS_CERT` and `KILN_TLS_KEY`, so no reverse proxy is needed. Without them it serves plain http, for a proxy in front.
-- **On clients:** `--ca-cert FILE` (`KILN_CA_CERT`) trusts a CA besides the system's, for a server with an internal certificate. The runner passes it on to git, and to steps that push.
+- **On clients:** `--ca-cert FILE` (`KILN_CA_CERT`) trusts a CA besides the system's, for a server with an internal certificate. The runner checks out through the server with it, and passes it on to steps that push.
 
 ## Secrets
 
@@ -187,4 +188,4 @@ What the image ships, and where its licences are:
 
 - **Kiln** (`kiln-server`, `kiln`): `/usr/share/doc/kiln/` holds LICENSE, the licence texts, and `THIRD-PARTY-NOTICES.txt` with the licences of the Rust crates and Go modules compiled in. The release archives of the CLI carry the same files.
 - **The docker CLI** (Apache-2.0, from [docker/cli](https://github.com/docker/cli) at the tag in the Dockerfile): `/usr/share/doc/docker-cli/`.
-- **Debian 13 packages** (git, ca-certificates and the base system; some under the GPL): each one's licence is in `/usr/share/doc/<package>/copyright`. Their sources, at the exact versions installed (`dpkg -l`), are on [sources.debian.org](https://sources.debian.org) and [snapshot.debian.org](https://snapshot.debian.org).
+- **Debian 13 packages** of the base image, [`gcr.io/distroless/cc-debian13`](https://github.com/GoogleContainerTools/distroless) (glibc, libgcc, ca-certificates, tzdata and the like; some under the GPL or LGPL): each one's licence is in `/usr/share/doc/<package>/copyright`, and its version in `/var/lib/dpkg/status.d/`. Their sources, at those versions, are on [sources.debian.org](https://sources.debian.org) and [snapshot.debian.org](https://snapshot.debian.org). There is no shell, package manager or git in the image.

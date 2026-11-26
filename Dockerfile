@@ -44,20 +44,26 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
  && sh .kiln/notices/install-cargo-about.sh /usr/local/cargo/bin \
  && sh .kiln/notices/notices.sh /THIRD-PARTY-NOTICES.txt /celcheck-notices.txt --workspace
 
-FROM debian:13-slim
-RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates git \
- && rm -rf /var/lib/apt/lists/* \
- && install -d -m 755 /usr/share/doc/kiln /usr/share/doc/docker-cli \
- && useradd --system --uid 10001 --create-home --home-dir /var/lib/kiln kiln
-COPY --from=build /usr/local/bin/kiln-server /usr/local/bin/kiln /usr/local/bin/
+# What the runtime image needs a shell to make, which it has none of: the
+# directory for blobs and state, owned by kiln (uid 10001), and the runners.
 # The server hands these out (docs/self-hosting.md); the image's own runner
 # is the one for its architecture.
-COPY --from=runners /runners /usr/share/kiln/runners
-RUN ln -s "/usr/share/kiln/runners/$(uname -m)-unknown-linux-musl/kiln-runner" /usr/local/bin/kiln-runner \
- && test -x /usr/local/bin/kiln-runner
+FROM debian:13-slim AS rootfs
+COPY --from=runners /runners /rootfs/usr/share/kiln/runners
+RUN install -d -o 10001 -g 10001 /rootfs/var/lib/kiln \
+ && install -d /rootfs/usr/local/bin /rootfs/usr/share/doc/kiln /rootfs/usr/share/doc/docker-cli \
+ && ln -s "/usr/share/kiln/runners/$(uname -m)-unknown-linux-musl/kiln-runner" /rootfs/usr/local/bin/kiln-runner \
+ && test -x "/rootfs/usr/share/kiln/runners/$(uname -m)-unknown-linux-musl/kiln-runner"
+
+# Distroless (KIL-89): glibc, ca-certificates and Kiln's binaries, no shell,
+# no package manager and no git. Kiln fetches and checks out through
+# gitoxide; jobs bring their own git in their images.
+FROM gcr.io/distroless/cc-debian13
+COPY --from=rootfs /rootfs/usr /usr
+COPY --from=rootfs --chown=10001:10001 /rootfs/var/lib/kiln /var/lib/kiln
+COPY --from=build /usr/local/bin/kiln-server /usr/local/bin/kiln /usr/local/bin/
 # Licences: Kiln's own and those of the code compiled into it. The Debian
-# packages carry theirs in /usr/share/doc/<package>/copyright
+# packages of the base image carry theirs in /usr/share/doc/<package>/
 # (docs/self-hosting.md, Licences).
 COPY LICENSE /usr/share/doc/kiln/
 COPY LICENSES /usr/share/doc/kiln/LICENSES
@@ -69,8 +75,11 @@ ADD --chmod=644 --checksum=sha256:2d81ea060825006fc8f3fe28aa5dc0ffeb80faf325b612
     https://raw.githubusercontent.com/docker/cli/v29.9.2/LICENSE /usr/share/doc/docker-cli/LICENSE
 ADD --chmod=644 --checksum=sha256:a8c869fbda819afb8d80e0ac19bac52e766bc6c19cb38cf94f52d64c4be2aab6 \
     https://raw.githubusercontent.com/docker/cli/v29.9.2/NOTICE /usr/share/doc/docker-cli/NOTICE
-# Never root: blobs and state live in /var/lib/kiln, owned by kiln.
-USER kiln
+# Never root: blobs and state live in /var/lib/kiln, owned by kiln (10001,
+# as before, so existing volumes keep working). The base image has no
+# passwd entry for it, hence the numbers and HOME.
+USER 10001:10001
+ENV HOME=/var/lib/kiln
 WORKDIR /var/lib/kiln
 VOLUME /var/lib/kiln
 EXPOSE 8080

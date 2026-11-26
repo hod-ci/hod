@@ -231,11 +231,25 @@ impl Session {
         if interrupt.timed_out() {
             return Err("timed out".into());
         }
-        res.map_err(|e| describe(&e))?;
+        res.map_err(|e| remote_says(describe(&e)))?;
         if self.handshake.server_protocol_version == Protocol::V2 {
             let _ = gix::protocol::indicate_end_of_interaction(&mut self.transport, false);
         }
         Ok(())
+    }
+}
+
+/// The remote's own message when it refused (`upload-pack: not our ref
+/// …`), which gix reports inside an error about decoding its reply: as an
+/// unknown `"ERR …"` header over HTTP, as a failed read over `file://`.
+fn remote_says(e: String) -> String {
+    match e.find("upload-pack: ") {
+        Some(i) => {
+            let msg = &e[i..];
+            let msg = msg.split_once('"').map_or(msg, |(m, _)| m);
+            format!("the remote says: {msg}")
+        }
+        None => e,
     }
 }
 
