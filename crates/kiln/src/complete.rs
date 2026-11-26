@@ -172,6 +172,21 @@ pub(crate) fn schedules() -> Vec<CompletionCandidate> {
     })
 }
 
+/// The secrets this checkout's project sees, or the org's.
+pub(crate) fn secrets() -> Vec<CompletionCandidate> {
+    within(|| {
+        let (api, org) = api()?;
+        let mut req = api.get(&format!("/orgs/{org}/secrets"));
+        if let Some(p) = context::project(&api, &org, None)? {
+            req = req.query(&[("project", p)]);
+        }
+        let list: kiln_api::SecretList = api.send(req)?;
+        let mut names: Vec<String> = list.secrets.into_iter().map(|s| s.name).collect();
+        names.dedup();
+        Ok(names.into_iter().map(CompletionCandidate::new).collect())
+    })
+}
+
 /// The server from the environment or `kiln login`, and its org. The line
 /// being completed isn't parsed, so clap reads the server flags from their
 /// variables alone, as it would for a real command.

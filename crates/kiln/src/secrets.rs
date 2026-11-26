@@ -1,0 +1,273 @@
+//! `kiln secrets`: a server's stored secrets (docs/design/secrets.md,
+//! section 4). Values are write-only: `set` sends one, and nothing ever
+//! shows one. A value comes from a file, stdin or a prompt, never from an
+//! argument, which shell history and `ps` would keep.
+
+use std::io::{IsTerminal, Read};
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use clap::{Args, Subcommand};
+use clap_complete::engine::ArgValueCandidates;
+use kiln_api::{Secret, SecretList, SecretValue, SetSecret, UpdateSecret};
+use time::OffsetDateTime;
+
+use crate::Result;
+use crate::api::{Api, ServerArgs};
+use crate::context;
+use crate::output::{OutputArg, duration, table};
+
+/// `kiln secrets`.
+#[derive(Subcommand)]
+pub(crate) enum SecretsCmd {
+    /// List secrets, without values: what this checkout's project sees,
+    /// or the whole org's
+    List(ListArgs),
+    /// Store a secret, or replace its value
+    #[command(
+        after_help = "The value is read from --file, else from stdin, else asked for:
+  kiln secrets set NPM_TOKEN < token.txt
+  gh auth token | kiln secrets set GH_TOKEN --org-wide
+  kiln secrets set DEPLOY_KEY --file deploy_key --rule 'event.is_default_branch'
+
+From stdin, one trailing newline is dropped; a --file is taken as it is.
+A rule is CEL over the run's event; the secret is released only to runs it
+holds for."
+    )]
+    Set(SetArgs),
+    /// Change a secret's rule, keeping its value
+    Edit(EditArgs),
+    /// Delete a secret
+    Delete(NameArgs),
+}
+
+/// Where a secret lives: a project, or the org.
+#[derive(Args)]
+pub(crate) struct ScopeArgs {
+    /// The project [default: this checkout's project]
+    #[arg(
+        long,
+        conflicts_with = "org_wide",
+        add = ArgValueCandidates::new(crate::complete::projects)
+    )]
+    project: Option<String>,
+    /// An org-wide secret, for every project that has none of the same name
+    #[arg(long)]
+    org_wide: bool,
+}
+
+/// A secret by name.
+#[derive(Args)]
+pub(crate) struct NameArgs {
+    /// The secret's name, such as NPM_TOKEN
+    #[arg(add = ArgValueCandidates::new(crate::complete::secrets))]
+    name: String,
+    #[command(flatten)]
+    scope: ScopeArgs,
+    #[command(flatten)]
+    output: OutputArg,
+}
+
+/// `kiln secrets list`.
+#[derive(Args)]
+pub(crate) struct ListArgs {
+    /// What this project's runs see: its secrets and the org's [default:
+    /// this checkout's project]
+    #[arg(long, conflicts_with = "all", add = ArgValueCandidates::new(crate::complete::projects))]
+    project: Option<String>,
+    /// The whole org's secrets
+    #[arg(long)]
+    all: bool,
+    #[command(flatten)]
+    output: OutputArg,
+}
+
+/// `kiln secrets set`.
+#[derive(Args)]
+pub(crate) struct SetArgs {
+    /// The secret's name, as pipelines grant it: secrets: [NAME]
+    name: String,
+    /// Read the value from this file, as it is
+    #[arg(long, value_name = "PATH")]
+    file: Option<PathBuf>,
+    /// Release it only to runs this CEL rule holds for, such as
+    /// 'event.is_default_branch'; "" for none [default: the current rule]
+    #[arg(long, value_name = "CEL")]
+    rule: Option<String>,
+    #[command(flatten)]
+    scope: ScopeArgs,
+    #[command(flatten)]
+    output: OutputArg,
+}
+
+/// `kiln secrets edit`.
+#[derive(Args)]
+#[command(group = clap::ArgGroup::new("change").required(true).args(["rule", "no_rule"]))]
+pub(crate) struct EditArgs {
+    /// The secret's name
+    #[arg(add = ArgValueCandidates::new(crate::complete::secrets))]
+    name: String,
+    /// The new rule: CEL over the run's event
+    #[arg(long, value_name = "CEL")]
+    rule: Option<String>,
+    /// Remove the rule: release it to every run of its projects
+    #[arg(long)]
+    no_rule: bool,
+    #[command(flatten)]
+    scope: ScopeArgs,
+    #[command(flatten)]
+    output: OutputArg,
+}
+
+/// Runs `kiln secrets`.
+pub(crate) fn run(cmd: SecretsCmd, server: &ServerArgs) -> Result<ExitCode> {
+    let api = Api::new(server)?;
+    let org = api.org()?;
+    let now = OffsetDateTime::now_utc();
+    match cmd {
+        SecretsCmd::List(a) => {
+            let project = if a.all {
+                None
+            } else {
+                context::project(&api, &org, a.project.as_deref())?
+            };
+            let mut req = api.get(&format!("/orgs/{org}/secrets"));
+            if let Some(p) = &project {
+                req = req.query(&[("project", p)]);
+            }
+            let list: SecretList = api.send(req)?;
+            a.output
+                .print(&list, || show_list(&list.secrets, project.as_deref(), now))?;
+        }
+        SecretsCmd::Set(a) => {
+            // Read the value before anything else can fail on the server.
+            let value = read_value(&a.name, a.file.as_deref())?;
+            let path = path(&api, &org, &a.scope, &a.name)?;
+            let resp = api.request(api.put(&path).json(&SetSecret {
+                value,
+                rule: a.rule,
+            }))?;
+            let created = resp.status() == reqwest::StatusCode::CREATED;
+            let s: Secret = resp.json()?;
+            a.output.print(&s, || {
+                format!(
+                    "{} secret {} (version {})\n",
+                    if created { "stored" } else { "replaced" },
+                    label(&s),
+                    s.version
+                )
+            })?;
+        }
+        SecretsCmd::Edit(a) => {
+            let path = path(&api, &org, &a.scope, &a.name)?;
+            let rule = if a.no_rule {
+                String::new()
+            } else {
+                a.rule.unwrap_or_default()
+            };
+            let s: Secret = api.send(api.patch(&path).json(&UpdateSecret { rule }))?;
+            a.output.print(&s, || {
+                if s.rule.is_empty() {
+                    format!("secret {} has no rule now\n", label(&s))
+                } else {
+                    format!("secret {} rule: {}\n", label(&s), s.rule)
+                }
+            })?;
+        }
+        SecretsCmd::Delete(a) => {
+            let path = path(&api, &org, &a.scope, &a.name)?;
+            api.request(api.delete(&path))?;
+            eprintln!("deleted secret {}", a.name);
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// The value: from the file as it is, else stdin without one trailing
+/// newline, else a prompt (twice, to catch typos).
+fn read_value(name: &str, file: Option<&std::path::Path>) -> Result<SecretValue> {
+    if let Some(path) = file {
+        let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let text =
+            String::from_utf8(bytes).map_err(|_| format!("{} isn't UTF-8 text", path.display()))?;
+        return Ok(SecretValue::new(text));
+    }
+    let stdin = std::io::stdin();
+    if !stdin.is_terminal() {
+        let mut text = String::new();
+        stdin
+            .lock()
+            .read_to_string(&mut text)
+            .map_err(|e| format!("reading the value from stdin: {e}"))?;
+        if text.ends_with('\n') {
+            text.pop();
+            if text.ends_with('\r') {
+                text.pop();
+            }
+        }
+        return Ok(SecretValue::new(text));
+    }
+    if !std::io::stderr().is_terminal() {
+        return Err(format!("no value for {name}: pass --file, or pipe it to stdin").into());
+    }
+    let value = dialoguer::Password::new()
+        .with_prompt(format!("Value of {name}"))
+        .with_confirmation("Again", "the two didn't match")
+        .interact()?;
+    Ok(SecretValue::new(value))
+}
+
+/// The API path of one secret.
+fn path(api: &Api, org: &str, scope: &ScopeArgs, name: &str) -> Result<String> {
+    if scope.org_wide {
+        return Ok(format!("/orgs/{org}/secrets/{name}"));
+    }
+    let project = context::project(api, org, scope.project.as_deref())?
+        .ok_or("not in a git checkout: pass --project, or --org-wide")?;
+    Ok(format!("/orgs/{org}/projects/{project}/secrets/{name}"))
+}
+
+/// `app/NAME`, or `NAME (org-wide)`.
+fn label(s: &Secret) -> String {
+    match &s.project {
+        Some(p) => format!("{p}/{}", s.name),
+        None => format!("{} (org-wide)", s.name),
+    }
+}
+
+fn show_list(secrets: &[Secret], project: Option<&str>, now: OffsetDateTime) -> String {
+    if secrets.is_empty() {
+        return "no secrets\n".into();
+    }
+    let rows: Vec<[String; 5]> = secrets
+        .iter()
+        .map(|s| {
+            // An org-wide secret a project has its own of isn't what its
+            // runs get.
+            let shadowed = project.is_some()
+                && s.project.is_none()
+                && secrets
+                    .iter()
+                    .any(|o| o.project.is_some() && o.name == s.name);
+            [
+                s.name.clone(),
+                match (&s.project, shadowed) {
+                    (Some(p), _) => p.clone(),
+                    (None, false) => "(org)".into(),
+                    (None, true) => "(org, hidden by the project's)".into(),
+                },
+                if s.rule.is_empty() {
+                    "-".into()
+                } else {
+                    s.rule.clone()
+                },
+                s.version.to_string(),
+                format!("{} ago", duration(now - s.updated_at)),
+            ]
+        })
+        .collect();
+    table(["SECRET", "SCOPE", "RULE", "VERSION", "UPDATED"], &rows)
+}
+
+#[cfg(test)]
+mod tests;

@@ -23,6 +23,7 @@ mod runner;
 mod runner_tokens;
 mod runs;
 mod schedules;
+mod secrets;
 mod signals;
 mod tls;
 mod view;
@@ -110,6 +111,10 @@ enum Cmd {
     /// schedules
     #[command(subcommand)]
     Schedules(schedules::SchedulesCmd),
+    /// Store secrets on a server for pipelines to use: set, list and
+    /// delete them; values are never shown
+    #[command(subcommand)]
+    Secrets(secrets::SecretsCmd),
     /// Print the line that turns on shell completion, with run numbers and
     /// job names from the server
     #[command(after_help = "Examples:
@@ -254,6 +259,7 @@ fn run(cmd: Cmd, server: &api::ServerArgs) -> Result<ExitCode> {
         Cmd::Github(cmd) => github::run(cmd, server),
         Cmd::Webhooks(cmd) => deliveries::webhooks(cmd, server),
         Cmd::Schedules(cmd) => schedules::run(cmd, server),
+        Cmd::Secrets(cmd) => secrets::run(cmd, server),
     }
 }
 

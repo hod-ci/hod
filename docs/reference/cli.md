@@ -25,6 +25,7 @@ Runs on a server:
   watch       Follow a run until it ends, then exit with its result (kiln runs watch)
   logs        Print a run's job logs; -f follows them (kiln runs logs)
   schedules   Run a project's pipeline on a cron: create, list, pause and run schedules
+  secrets     Store secrets on a server for pipelines to use: set, list and delete them; values are never shown
 
 Server admin:
   runner      Run jobs for a server, and manage runner registration tokens
@@ -1907,6 +1908,275 @@ Options:
 
       --project <PROJECT>
           The project [default: this checkout's project]
+
+  -o, --output <OUTPUT>
+          Output format
+
+          Possible values:
+          - table: Columns for people
+          - json:  The API's JSON
+          - yaml:  The API's fields as YAML
+
+          [default: table]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Server options:
+      --server <URL>
+          Kiln server URL
+
+          [env: KILN_SERVER]
+
+      --org <ORG>
+          Org [default: the server's org]
+
+          [env: KILN_ORG]
+
+      --ca-cert <FILE>
+          A CA certificate (PEM) to trust for the server, besides the system's
+
+          [env: KILN_CA_CERT]
+
+      --insecure-http
+          Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
+
+          [env: KILN_INSECURE_HTTP]
+```
+
+## kiln secrets
+
+```text
+Store secrets on a server for pipelines to use: set, list and delete them; values are never shown
+
+Usage: kiln secrets [OPTIONS] <COMMAND>
+
+Commands:
+  list    List secrets, without values: what this checkout's project sees, or the whole org's
+  set     Store a secret, or replace its value
+  edit    Change a secret's rule, keeping its value
+  delete  Delete a secret
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help
+
+Server options:
+      --server <URL>
+          Kiln server URL
+
+          [env: KILN_SERVER]
+
+      --org <ORG>
+          Org [default: the server's org]
+
+          [env: KILN_ORG]
+
+      --ca-cert <FILE>
+          A CA certificate (PEM) to trust for the server, besides the system's
+
+          [env: KILN_CA_CERT]
+
+      --insecure-http
+          Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
+
+          [env: KILN_INSECURE_HTTP]
+```
+
+## kiln secrets list
+
+```text
+List secrets, without values: what this checkout's project sees, or the whole org's
+
+Usage: kiln secrets list [OPTIONS]
+
+Options:
+      --project <PROJECT>
+          What this project's runs see: its secrets and the org's [default: this checkout's project]
+
+      --all
+          The whole org's secrets
+
+  -o, --output <OUTPUT>
+          Output format
+
+          Possible values:
+          - table: Columns for people
+          - json:  The API's JSON
+          - yaml:  The API's fields as YAML
+
+          [default: table]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Server options:
+      --server <URL>
+          Kiln server URL
+
+          [env: KILN_SERVER]
+
+      --org <ORG>
+          Org [default: the server's org]
+
+          [env: KILN_ORG]
+
+      --ca-cert <FILE>
+          A CA certificate (PEM) to trust for the server, besides the system's
+
+          [env: KILN_CA_CERT]
+
+      --insecure-http
+          Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
+
+          [env: KILN_INSECURE_HTTP]
+```
+
+## kiln secrets set
+
+```text
+Store a secret, or replace its value
+
+Usage: kiln secrets set [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          The secret's name, as pipelines grant it: secrets: [NAME]
+
+Options:
+      --file <PATH>
+          Read the value from this file, as it is
+
+      --rule <CEL>
+          Release it only to runs this CEL rule holds for, such as 'event.is_default_branch'; "" for none [default: the current rule]
+
+      --project <PROJECT>
+          The project [default: this checkout's project]
+
+      --org-wide
+          An org-wide secret, for every project that has none of the same name
+
+  -o, --output <OUTPUT>
+          Output format
+
+          Possible values:
+          - table: Columns for people
+          - json:  The API's JSON
+          - yaml:  The API's fields as YAML
+
+          [default: table]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Server options:
+      --server <URL>
+          Kiln server URL
+
+          [env: KILN_SERVER]
+
+      --org <ORG>
+          Org [default: the server's org]
+
+          [env: KILN_ORG]
+
+      --ca-cert <FILE>
+          A CA certificate (PEM) to trust for the server, besides the system's
+
+          [env: KILN_CA_CERT]
+
+      --insecure-http
+          Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
+
+          [env: KILN_INSECURE_HTTP]
+
+The value is read from --file, else from stdin, else asked for:
+  kiln secrets set NPM_TOKEN < token.txt
+  gh auth token | kiln secrets set GH_TOKEN --org-wide
+  kiln secrets set DEPLOY_KEY --file deploy_key --rule 'event.is_default_branch'
+
+From stdin, one trailing newline is dropped; a --file is taken as it is.
+A rule is CEL over the run's event; the secret is released only to runs it
+holds for.
+```
+
+## kiln secrets edit
+
+```text
+Change a secret's rule, keeping its value
+
+Usage: kiln secrets edit [OPTIONS] <--rule <CEL>|--no-rule> <NAME>
+
+Arguments:
+  <NAME>
+          The secret's name
+
+Options:
+      --rule <CEL>
+          The new rule: CEL over the run's event
+
+      --no-rule
+          Remove the rule: release it to every run of its projects
+
+      --project <PROJECT>
+          The project [default: this checkout's project]
+
+      --org-wide
+          An org-wide secret, for every project that has none of the same name
+
+  -o, --output <OUTPUT>
+          Output format
+
+          Possible values:
+          - table: Columns for people
+          - json:  The API's JSON
+          - yaml:  The API's fields as YAML
+
+          [default: table]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Server options:
+      --server <URL>
+          Kiln server URL
+
+          [env: KILN_SERVER]
+
+      --org <ORG>
+          Org [default: the server's org]
+
+          [env: KILN_ORG]
+
+      --ca-cert <FILE>
+          A CA certificate (PEM) to trust for the server, besides the system's
+
+          [env: KILN_CA_CERT]
+
+      --insecure-http
+          Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
+
+          [env: KILN_INSECURE_HTTP]
+```
+
+## kiln secrets delete
+
+```text
+Delete a secret
+
+Usage: kiln secrets delete [OPTIONS] <NAME>
+
+Arguments:
+  <NAME>
+          The secret's name, such as NPM_TOKEN
+
+Options:
+      --project <PROJECT>
+          The project [default: this checkout's project]
+
+      --org-wide
+          An org-wide secret, for every project that has none of the same name
 
   -o, --output <OUTPUT>
           Output format

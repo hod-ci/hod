@@ -16,6 +16,7 @@ mod login;
 mod runner;
 mod runner_job;
 mod schedules;
+mod secrets;
 mod trigger;
 /// A path `name` in this test's own directory
 /// (kiln_server::testing::sandbox_dir): named after the nextest run and the

@@ -215,6 +215,12 @@ impl Api {
             .bearer_auth(self.token.expose_secret())
     }
 
+    pub(crate) fn put(&self, path: &str) -> RequestBuilder {
+        self.http
+            .put(format!("{}{path}", self.base))
+            .bearer_auth(self.token.expose_secret())
+    }
+
     pub(crate) fn patch(&self, path: &str) -> RequestBuilder {
         self.http
             .patch(format!("{}{path}", self.base))
