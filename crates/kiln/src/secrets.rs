@@ -64,8 +64,6 @@ pub(crate) struct NameArgs {
     name: String,
     #[command(flatten)]
     scope: ScopeArgs,
-    #[command(flatten)]
-    output: OutputArg,
 }
 
 /// `kiln secrets list`.
@@ -219,11 +217,15 @@ fn read_value(name: &str, file: Option<&std::path::Path>) -> Result<SecretValue>
 
 /// The API path of one secret.
 fn path(api: &Api, org: &str, scope: &ScopeArgs, name: &str) -> Result<String> {
+    // Escaped: a name such as `A?x` or `A/../B` must not reach another
+    // secret; the server says what is wrong with it.
+    let name = kiln_api::path_segment(name);
     if scope.org_wide {
         return Ok(format!("/orgs/{org}/secrets/{name}"));
     }
     let project = context::project(api, org, scope.project.as_deref())?
         .ok_or("not in a git checkout: pass --project, or --org-wide")?;
+    let project = kiln_api::path_segment(&project);
     Ok(format!("/orgs/{org}/projects/{project}/secrets/{name}"))
 }
 

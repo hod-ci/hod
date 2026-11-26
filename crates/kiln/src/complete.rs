@@ -182,6 +182,9 @@ pub(crate) fn secrets() -> Vec<CompletionCandidate> {
         }
         let list: kiln_api::SecretList = api.send(req)?;
         let mut names: Vec<String> = list.secrets.into_iter().map(|s| s.name).collect();
+        // An org-wide secret and a project's of the same name aren't
+        // next to each other in the list.
+        names.sort_unstable();
         names.dedup();
         Ok(names.into_iter().map(CompletionCandidate::new).collect())
     })

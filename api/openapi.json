@@ -1569,6 +1569,16 @@
               }
             }
           },
+          "409": {
+            "description": "It kept changing while it was set; try again",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "503": {
             "description": "The server has no key to store secrets with",
             "content": {
@@ -2337,6 +2347,16 @@
           },
           "404": {
             "description": "No such org",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It kept changing while it was set; try again",
             "content": {
               "application/problem+json": {
                 "schema": {

@@ -163,7 +163,10 @@ pub trait KeyWrap: Send + Sync {
 
 /// Encrypts `plain` under `key`: the nonce, then the ciphertext and tag.
 fn seal_with(key: &RandomizedNonceKey, aad: &[u8], plain: &[u8]) -> Result<Vec<u8>, CryptoError> {
-    let mut buf = Zeroizing::new(plain.to_vec());
+    // Room for the tag up front: growing the buffer would leave a copy of
+    // the plaintext in freed memory, which Zeroizing never sees.
+    let mut buf = Zeroizing::new(Vec::with_capacity(plain.len() + AES_256_GCM.tag_len()));
+    buf.extend_from_slice(plain);
     let nonce = key
         .seal_in_place_append_tag(Aad::from(aad), &mut *buf)
         .map_err(|_| CryptoError::Seal)?;
@@ -344,8 +347,11 @@ impl Keyring {
         sealed: &Sealed,
     ) -> Result<SecretSlice<u8>, CryptoError> {
         let dek = self.unwrap(ctx, sealed).await?;
-        let mut plain = open_with(&aes_key(&dek)?, &ctx.value_aad(), &sealed.ciphertext)?;
-        Ok(SecretSlice::from(std::mem::take(&mut *plain)))
+        let plain = open_with(&aes_key(&dek)?, &ctx.value_aad(), &sealed.ciphertext)?;
+        // A copy of exactly its length: boxing the truncated buffer itself
+        // would reallocate and leave the plaintext in freed memory. `plain`
+        // is wiped when dropped.
+        Ok(SecretSlice::from(plain.as_slice().to_vec()))
     }
 
     /// The data key unwrapped with whichever key wrapped it, and wrapped

@@ -2178,18 +2178,8 @@ Options:
       --org-wide
           An org-wide secret, for every project that has none of the same name
 
-  -o, --output <OUTPUT>
-          Output format
-
-          Possible values:
-          - table: Columns for people
-          - json:  The API's JSON
-          - yaml:  The API's fields as YAML
-
-          [default: table]
-
   -h, --help
-          Print help (see a summary with '-h')
+          Print help
 
 Server options:
       --server <URL>

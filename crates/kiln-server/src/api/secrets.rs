@@ -106,6 +106,7 @@ pub(super) async fn get_org_secret(
         (status = CREATED, body = Secret, description = "Created"),
         (status = BAD_REQUEST, body = Problem, content_type = "application/problem+json", description = "Bad name, value or rule"),
         (status = NOT_FOUND, body = Problem, content_type = "application/problem+json", description = "No such org"),
+        (status = CONFLICT, body = Problem, content_type = "application/problem+json", description = "It kept changing while it was set; try again"),
         (status = SERVICE_UNAVAILABLE, body = Problem, content_type = "application/problem+json", description = "The server has no key to store secrets with"),
     )
 )]
@@ -210,6 +211,7 @@ pub(super) async fn get_project_secret(
         (status = CREATED, body = Secret, description = "Created"),
         (status = BAD_REQUEST, body = Problem, content_type = "application/problem+json", description = "Bad name, value or rule"),
         (status = NOT_FOUND, body = Problem, content_type = "application/problem+json", description = "No such org or project"),
+        (status = CONFLICT, body = Problem, content_type = "application/problem+json", description = "It kept changing while it was set; try again"),
         (status = SERVICE_UNAVAILABLE, body = Problem, content_type = "application/problem+json", description = "The server has no key to store secrets with"),
     )
 )]

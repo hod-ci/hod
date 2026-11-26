@@ -127,7 +127,7 @@ async fn rotate_key(config: Config) -> ExitCode {
     );
     if report.changed > 0 {
         println!(
-            "{} changed meanwhile and were sealed with it already",
+            "{} changed meanwhile and were left as they are",
             report.changed
         );
     }

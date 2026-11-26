@@ -1054,9 +1054,19 @@ pub struct UpdateSecret {
 
 /// A secret's value on its way to the server: printed as `[REDACTED]`,
 /// wiped from memory when dropped.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize)]
 #[serde(transparent)]
 pub struct SecretValue(String);
+
+impl<'de> Deserialize<'de> for SecretValue {
+    /// A string. Anything else is refused without quoting it, as serde's
+    /// own error would (`invalid type: integer `12345678``).
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<SecretValue, D::Error> {
+        String::deserialize(d)
+            .map(SecretValue)
+            .map_err(|_| serde::de::Error::custom("a secret's value must be a string"))
+    }
+}
 
 impl SecretValue {
     /// A value.

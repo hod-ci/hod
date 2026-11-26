@@ -6,7 +6,9 @@ SET LOCAL lock_timeout = '5s';
 -- One row per secret, holding its current value only: a new value replaces
 -- the old ciphertext and counts the version up.
 CREATE TABLE secrets (
-    org_id       uuid NOT NULL,
+    -- Its own reference: an org-wide secret's project key is NULL, so the
+    -- projects foreign key doesn't tie it to the org.
+    org_id       uuid NOT NULL REFERENCES orgs (id),
     id           uuid NOT NULL DEFAULT uuidv7(),
     -- NULL: an org-wide secret, for every project of the org.
     project_id   uuid,
