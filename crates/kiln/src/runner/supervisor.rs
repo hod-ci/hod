@@ -429,6 +429,12 @@ struct Supervisor {
     stops: u32,
     /// An ephemeral runner exits once its one job is done.
     took_one: bool,
+    /// The server refused this ephemeral runner's key after it took its
+    /// job: it retires one when its job completes, which can be before the
+    /// job's task here has ended. It never registers again (it may take one
+    /// job only, and its token was likely one-time), and exits once the job
+    /// has.
+    retired: bool,
     /// How long to wait after a failed Sync.
     backoff: Duration,
     /// Checks the running jobs' leases.
@@ -501,6 +507,7 @@ impl Supervisor {
             sigterm: signal(SignalKind::terminate())?,
             stops: 0,
             took_one: false,
+            retired: false,
             backoff: Duration::from_secs(1),
             watchdog: tokio::time::interval(Duration::from_millis(500)),
         })
@@ -515,6 +522,12 @@ impl Supervisor {
         let draining = self.stops > 0 || self.took_one;
         if draining && self.jobs.is_empty() {
             return Ok(false);
+        }
+        if self.retired {
+            // No more Syncs: wait for the job to end, or for its lease to
+            // run out (the watchdog stops it then).
+            self.wait(Duration::from_secs(5)).await;
+            return Ok(self.stops <= 1);
         }
         let free = if draining {
             0
@@ -572,25 +585,46 @@ impl Supervisor {
     }
 
     /// Renews the access token, and the identity with it if the server
-    /// refused it.
+    /// refused it, except for an ephemeral runner that took its job: then
+    /// it has been retired.
     async fn renew(&mut self) -> Result<()> {
         let id = self
             .identity
             .take()
             .expect("the identity is back after each refresh");
-        let (id, at) = renew(
+        match renew(
             &self.server,
             id,
             &self.info,
             &self.shared,
             self.token.as_deref(),
             self.state_dir.as_deref(),
+            !self.took_one,
         )
-        .await?;
-        self.runner_id.clone_from(&id.runner_id);
-        self.identity = Some(id);
-        self.refresh_at = at;
+        .await?
+        {
+            Renewed::Ok(id, at) => {
+                self.runner_id.clone_from(&id.runner_id);
+                self.identity = Some(id);
+                self.refresh_at = at;
+            }
+            Renewed::Retired(id) => {
+                self.identity = Some(id);
+                self.retire();
+            }
+        }
         Ok(())
+    }
+
+    /// Stops syncing: the server forgot this ephemeral runner after it took
+    /// its job.
+    fn retire(&mut self) {
+        if !self.retired {
+            eprintln!(
+                "kiln runner: the server retired this ephemeral runner after its job; exiting once the job has ended"
+            );
+        }
+        self.retired = true;
     }
 
     /// Sends `req`. While the call is out (a long poll can take 30 s), keeps
@@ -731,9 +765,16 @@ impl Supervisor {
     }
 }
 
+/// What renewing the access token came to.
+enum Renewed {
+    /// The identity, and when to renew next.
+    Ok(Identity, Instant),
+    /// The server refused the key, and the runner may not register again.
+    Retired(Identity),
+}
+
 /// Gets a new access token and puts it in the shared client: with the same
-/// identity, or a new one if the server refused it. Returns the identity and
-/// when to renew next.
+/// identity, or, if the server refused it and `register_again`, a new one.
 async fn renew(
     server: &str,
     identity: Identity,
@@ -741,12 +782,14 @@ async fn renew(
     shared: &Shared,
     token: Option<&str>,
     state_dir: Option<&std::path::Path>,
-) -> Result<(Identity, Instant)> {
+    register_again: bool,
+) -> Result<Renewed> {
     let session = match refresh(server, identity, info).await? {
         Refreshed::Ok(s) => *s,
+        Refreshed::Refused(id) if !register_again => return Ok(Renewed::Retired(id)),
         Refreshed::Refused(id) => {
             eprintln!(
-                "kiln runner: {server} refused runner {}'s key; registering again (its running jobs will be retried)",
+                "kiln runner: {server} refused runner {}'s key; registering again (the server gives the jobs it was running to another runner)",
                 id.runner_id
             );
             if let Some(dir) = state_dir {
@@ -757,11 +800,11 @@ async fn renew(
         Refreshed::Failed(id, e) => {
             // The current token may still be good: carry on, retry soon.
             eprintln!("kiln runner: getting an access token from {server}: {e}; retrying in 10s");
-            return Ok((id, Instant::now() + Duration::from_secs(10)));
+            return Ok(Renewed::Ok(id, Instant::now() + Duration::from_secs(10)));
         }
     };
     *shared.client.write().unwrap_or_else(|e| e.into_inner()) = Arc::new(session.client);
-    Ok((session.identity, session.refresh_at))
+    Ok(Renewed::Ok(session.identity, session.refresh_at))
 }
 
 /// Stops jobs whose leases ran out without a successful `Sync`.
