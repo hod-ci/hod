@@ -73,6 +73,9 @@ pub(crate) fn run(args: RunArgs) -> Result<ExitCode> {
         check_files_dir(&root, dir, from_git)?;
     }
     let state = kiln_cel::cache_dir().ok_or("no cache directory: set KILN_CACHE_DIR")?;
+    // Before anything can fail: the host secrets that killed runs left go
+    // now, not only once this run gets to its end.
+    kiln_engine::prune_runs(&state, KEEP_RUNS);
     let mut opts = Options::new(source, state.clone());
     opts.default_image = args.default_image;
     opts.docker = Arc::new(

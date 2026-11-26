@@ -807,10 +807,9 @@ mod tests {
     fn pruning_removes_secrets_only_of_runs_whose_process_is_gone() {
         let state = std::env::temp_dir().join(format!("kiln-prune-{}", std::process::id()));
         let _ = fs::remove_dir_all(&state);
-        // A process that has ended, and been reaped: its pid is free.
-        let mut child = std::process::Command::new("true").spawn().unwrap();
-        child.wait().unwrap();
-        let dead = child.id();
+        // A pid above any system's pid_max (Linux's is at most 2^22), so no
+        // process has it: a freed pid could be reused by a parallel test.
+        let dead = i32::MAX;
         let own = std::process::id();
         let alive = 1; // init
         let runs = [
