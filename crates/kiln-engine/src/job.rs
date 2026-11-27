@@ -169,7 +169,11 @@ pub(crate) fn prepare(
             env,
             component: step.component.as_option().cloned(),
             with: component_inputs(step),
-            cache_inputs: step.cache.as_option().map(|c| c.inputs.clone()),
+            // A component's cache is its component.yaml's to declare.
+            cache_inputs: match step.component.as_option() {
+                Some(c) => c.cache.as_option().map(|c| c.inputs.clone()),
+                None => step.cache.as_option().map(|c| c.inputs.clone()),
+            },
             files: step.files.clone(),
             outputs: step
                 .outputs
@@ -1333,17 +1337,44 @@ fn run_step(
         user_env.push((k, v));
     }
 
+    // Where the step's outputs are: a component's in its own directory.
+    let (own_outputs, own_declared, own_exports) = match (component, &step.component) {
+        (Some((slot, _)), Some(c)) => (
+            slot.step.join("outputs"),
+            c.outputs
+                .iter()
+                .map(|o| (o.name.clone(), o.r#type.clone()))
+                .collect(),
+            Some(slot.step.join("exports")),
+        ),
+        _ => (outputs_dir.to_path_buf(), step.outputs.clone(), None),
+    };
     // A step with secrets or identity is never cached: what it did may
     // depend on them.
     let key = match (&step.cache_inputs, ctx.opts.use_cache) {
-        _ if !step.secrets.is_empty() || !step.identities.is_empty() => None,
+        // Nor is a post: it cleans up after what its step did.
+        _ if post || !step.secrets.is_empty() || !step.identities.is_empty() => None,
         (Some(inputs), true) => {
             // Services are part of what the step ran against.
             let identity = match env.services_identity() {
                 "" => env.identity().to_string(),
                 services => format!("{}\n{services}", env.identity()),
             };
-            match cache_key(&identity, step, &user_env, inputs, upstream, workspace) {
+            // A component's files, how it runs, and the image it runs in.
+            let what = match (component, &step.component) {
+                (Some((slot, _)), Some(c)) => format!(
+                    "component {} {} {:?} {} {}",
+                    c.origin,
+                    slot.hash,
+                    c.runs,
+                    if post { "post" } else { c.entrypoint.as_str() },
+                    env.image_identity(&c.image).unwrap_or_default()
+                ),
+                _ => String::new(),
+            };
+            match cache_key(
+                &identity, step, &what, &user_env, inputs, upstream, workspace,
+            ) {
                 Ok(k) => Some(k),
                 Err(e) => return StepOutcome::Error(format!("step cache: {e}")),
             }
@@ -1353,7 +1384,9 @@ fn run_step(
     if let Some(k) = &key {
         match ctx.storage.cache_get(k) {
             Ok(Some(entry)) => {
-                if let Err(e) = restore_entry(&entry, workspace, outputs_dir) {
+                if let Err(e) =
+                    restore_entry(&entry, workspace, &own_outputs, own_exports.as_deref())
+                {
                     return StepOutcome::Error(format!("restoring the cached step: {e}"));
                 }
                 log(
@@ -1544,7 +1577,15 @@ fn run_step(
         };
     }
     if let Some(k) = key {
-        store_cache(ctx, &k, step, workspace, outputs_dir);
+        store_cache(
+            ctx,
+            &k,
+            step,
+            workspace,
+            &own_outputs,
+            &own_declared,
+            own_exports.as_deref(),
+        );
     }
     StepOutcome::Success
 }
@@ -1571,12 +1612,23 @@ fn private_dir(dir: &Path) -> std::io::Result<()> {
 
 /// Puts a step cache entry's `files/` into the workspace and its
 /// `outputs/` into the outputs directory.
-fn restore_entry(entry: &Path, workspace: &Path, outputs_dir: &Path) -> Result<(), String> {
+fn restore_entry(
+    entry: &Path,
+    workspace: &Path,
+    outputs_dir: &Path,
+    exports: Option<&Path>,
+) -> Result<(), String> {
     for (part, into) in [("files", workspace), ("outputs", outputs_dir)] {
         let from = entry.join(part);
         if from.is_dir() {
             files::copy_entry(&from, into).map_err(|e| format!("{part}: {e}"))?;
         }
+    }
+    // A component's exports, read back after the step as if it had run.
+    if let Some(to) = exports
+        && entry.join("exports").is_file()
+    {
+        fs::copy(entry.join("exports"), to).map_err(|e| format!("exports: {e}"))?;
     }
     Ok(())
 }
@@ -1587,6 +1639,7 @@ fn restore_entry(entry: &Path, workspace: &Path, outputs_dir: &Path) -> Result<(
 fn cache_key(
     identity: &str,
     step: &StepWork,
+    component: &str,
     env: &[(String, String)],
     inputs: &[String],
     upstream: &[u8],
@@ -1594,15 +1647,18 @@ fn cache_key(
 ) -> Result<String, String> {
     let mut h = Sha256::new();
     h.update(format!(
-        "kiln step cache v3\n{identity}\n{}\n{}\n",
+        "kiln step cache v4\n{identity}\n{}\n{}\n{component}\n",
         step.dir, step.script
     ));
+    // Kiln's own variables are paths and per-run values, except a
+    // component's inputs.
     let mut env: Vec<&(String, String)> = env
         .iter()
         .filter(|(k, _)| {
             k != "CI"
                 && !kiln_pipeline::BUILTIN_ENV.contains(&k.as_str())
                 && !k.starts_with("GIT_CONFIG")
+                && (!k.starts_with("KILN_") || k.starts_with("KILN_INPUT_"))
         })
         .collect();
     env.sort();
@@ -1626,7 +1682,15 @@ fn cache_key(
 /// entry with `files/` (laid out like the workspace) and `outputs/<name>`.
 /// Only outputs that read back correctly are stored. Best effort: a failure
 /// only means the next run runs the step again.
-fn store_cache(ctx: &RunCtx, key: &str, step: &StepWork, workspace: &Path, outputs_dir: &Path) {
+fn store_cache(
+    ctx: &RunCtx,
+    key: &str,
+    step: &StepWork,
+    workspace: &Path,
+    outputs_dir: &Path,
+    declared: &[(String, String)],
+    exports: Option<&Path>,
+) {
     let staged = ctx
         .dir
         .join("stage")
@@ -1637,10 +1701,11 @@ fn store_cache(ctx: &RunCtx, key: &str, step: &StepWork, workspace: &Path, outpu
         && fs::create_dir_all(staged.join("files")).is_ok()
         && stage_files(&step.files, workspace, &staged.join("files"), true)
             .is_ok_and(|missing| missing.is_empty())
-        && step.outputs.iter().all(|(name, ty)| {
+        && declared.iter().all(|(name, ty)| {
             read_output(outputs_dir, name, ty).is_ok()
                 && fs::copy(outputs_dir.join(name), outputs.join(name)).is_ok()
-        });
+        })
+        && exports.is_none_or(|e| fs::copy(e, staged.join("exports")).is_ok());
     if ok {
         let _ = ctx.storage.cache_put(key, &staged);
     }

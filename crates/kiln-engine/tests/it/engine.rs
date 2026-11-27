@@ -2048,3 +2048,41 @@ fn posts_run_after_the_job_times_out() {
         logs.logs("a")
     );
 }
+
+/// A component that declares a cache is skipped on a hit, and its outputs
+/// and exports come back as if it had run.
+#[test]
+fn a_cached_component_restores_its_outputs_and_exports() {
+    let f = Fixture::new("component-cache");
+    f.file(
+        ".kiln/components/gen/component.yaml",
+        "name: gen\nruns: job\nentrypoint: run.sh\nshell: sh\ninputs: {n: string}\noutputs: {v: string}\nexports: {env: [GEN]}\ncache: {inputs: [input.txt]}\n",
+        false,
+    );
+    f.file(
+        ".kiln/components/gen/run.sh",
+        "echo generating\nprintf 'v%s' \"$KILN_INPUT_N\" >\"$KILN_OUTPUTS/v\"\necho '{\"env\":\"GEN\",\"value\":\"yes\"}' >>\"$KILN_EXPORTS\"\n",
+        false,
+    );
+    let pipeline = "version: 0\non: [push]\njobs:\n  a:\n    steps:\n      - id: g\n        uses: ./.kiln/components/gen\n        with: {n: \"1\"}\n      - run: echo \"got $V $GEN\"\n        env: {V: '${{ steps.g.outputs.v }}'}\n";
+    for (run, want) in [(1, StepOutcome::Success), (2, StepOutcome::Cached)] {
+        let (r, logs) = f.run(pipeline, |o| o.use_cache = true);
+        let a = r.job("a").unwrap();
+        assert_eq!(a.steps[0].outcome, want, "run {run}: {a:#?}");
+        let lines = logs.logs("a");
+        assert!(
+            lines.iter().any(|l| l == "got v1 yes"),
+            "run {run}: {lines:?}"
+        );
+        assert_eq!(
+            lines.iter().any(|l| l == "generating"),
+            run == 1,
+            "run {run}: {lines:?}"
+        );
+    }
+    // Another input misses.
+    let (r, _) = f.run(&pipeline.replace("n: \"1\"", "n: \"2\""), |o| {
+        o.use_cache = true
+    });
+    assert_eq!(r.job("a").unwrap().steps[0].outcome, StepOutcome::Success);
+}

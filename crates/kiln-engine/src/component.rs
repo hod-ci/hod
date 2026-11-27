@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use kiln_executor::{COMPONENTS, STEPS};
 use kiln_pipeline::ir;
+use sha2::Digest;
 
 use crate::Masker;
 
@@ -23,6 +24,8 @@ pub(crate) struct Slot {
     /// `inputs.json`, `outputs/` and `exports`.
     pub step: PathBuf,
     pub step_in: String,
+    /// The hash of the component's files, for step cache keys.
+    pub hash: String,
 }
 
 /// What the job's component steps set up, per step: a slot for each
@@ -57,6 +60,10 @@ pub(crate) fn prepare(
         let from = c.origin.trim_start_matches("./");
         snapshot(source, Path::new(from), &copy)
             .map_err(|e| format!("copying component {}: {e}", c.origin))?;
+        let mut h = sha2::Sha256::new();
+        crate::files::hash_tree(&copy, &mut h)
+            .map_err(|e| format!("hashing component {}: {e}", c.origin))?;
+        let hash = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
         let step = steps_dir.join(&name);
         fs::create_dir_all(&step).map_err(|e| format!("step directory: {e}"))?;
         let (dir_in, step_in) = if in_docker {
@@ -72,6 +79,7 @@ pub(crate) fn prepare(
             dir_in,
             step,
             step_in,
+            hash,
         }));
     }
     Ok((slots, mounts, Some(steps_dir.to_path_buf())))
