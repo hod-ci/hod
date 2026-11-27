@@ -21,6 +21,8 @@ mod eval;
 pub mod event;
 pub mod failure;
 pub mod files;
+#[cfg(feature = "compile")]
+pub mod lock;
 pub mod outputs;
 pub mod plan;
 pub mod presets;
@@ -31,12 +33,12 @@ mod yaml;
 #[cfg(feature = "compile")]
 pub use compile::{
     MAX_JOBS, MAX_MATRIX_JOBS, MAX_RETRIES, component_refs, export_problem, is_service_name,
-    parse_duration,
+    parse_duration, published_refs,
 };
 pub use decide::{Decision, Skip, decide_job};
 pub use diag::{Diagnostic, Diagnostics, Pos};
 pub use eval::{Context, EvalError, Pipeline, StepEval, StepState, Tri, VarValues};
-pub use files::{FileKind, Files, FsFiles, MapFiles, NoFiles};
+pub use files::{FileKind, Files, FsFiles, MapFiles, NoFiles, Published};
 pub use kiln_proto::kiln::v1 as ir;
 
 /// The environment variables Kiln sets in every job. A pipeline's `env:`
@@ -202,7 +204,21 @@ pub fn compile_with_files(
     files: &dyn Files,
     checker: &mut kiln_cel::Checker,
 ) -> Result<Pipeline, Diagnostics> {
-    compile::compile(path, src, files, checker).map(Pipeline::new)
+    compile::compile(path, src, files, None, checker).map(Pipeline::new)
+}
+
+#[cfg(feature = "compile")]
+/// [`compile_with_files`], with the published components the pipeline uses
+/// (`uses: kiln/setup-go@v1`): their entries come from `kiln.lock` in
+/// `files`, and their files from `published`, by digest.
+pub fn compile_with_published(
+    path: &str,
+    src: &str,
+    files: &dyn Files,
+    published: &Published,
+    checker: &mut kiln_cel::Checker,
+) -> Result<Pipeline, Diagnostics> {
+    compile::compile(path, src, files, Some(published), checker).map(Pipeline::new)
 }
 
 #[cfg(test)]

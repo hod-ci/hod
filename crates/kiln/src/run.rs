@@ -86,6 +86,8 @@ pub(crate) fn run(args: RunArgs) -> Result<ExitCode> {
     // now, not only once this run gets to its end.
     kiln_engine::prune_runs(&state, KEEP_RUNS);
     let mut opts = Options::new(source, state.clone());
+    let src = std::fs::read_to_string(&path).with_context(|| path.display().to_string())?;
+    opts.published = crate::components::published(&root, &src)?.1;
     opts.default_image = args.default_image;
     opts.docker = Arc::new(
         Docker::new()

@@ -5285,7 +5285,8 @@ pub const __STEP_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_
 #[serde(default)]
 pub struct Component {
     /// Where it comes from, as the pipeline wrote it after normalizing:
-    /// "./.kiln/components/\<name\>" for a local component.
+    /// "./.kiln/components/\<name\>" for a local component, the reference for a
+    /// published one ("kiln/setup-go@v1").
     ///
     /// Field 1: `origin`
     #[serde(
@@ -5415,6 +5416,17 @@ pub struct Component {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub post: ::buffa::MessageField<ComponentPost, ::buffa::Inline<ComponentPost>>,
+    /// A published component, from `kiln.lock` (empty for a local one).
+    ///
+    /// Field 15: `published`
+    #[serde(
+        rename = "published",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub published: ::buffa::MessageField<
+        PublishedComponent,
+        ::buffa::Inline<PublishedComponent>,
+    >,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -5436,6 +5448,7 @@ impl ::core::fmt::Debug for Component {
             .field("network", &self.network)
             .field("cache", &self.cache)
             .field("post", &self.post)
+            .field("published", &self.published)
             .finish()
     }
 }
@@ -5536,6 +5549,14 @@ impl ::buffa::Message for Component {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if self.published.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.published.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -5615,6 +5636,14 @@ impl ::buffa::Message for Component {
                 buf,
             );
             self.post.write_to(__cache, buf);
+        }
+        if self.published.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                15u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.published.write_to(__cache, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -5757,6 +5786,17 @@ impl ::buffa::Message for Component {
                     ctx,
                 )?;
             }
+            15u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.published.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -5779,6 +5819,7 @@ impl ::buffa::Message for Component {
         self.network.clear();
         self.cache = ::buffa::MessageField::none();
         self.post = ::buffa::MessageField::none();
+        self.published = ::buffa::MessageField::none();
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -5809,6 +5850,208 @@ pub const __COMPONENT_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::
     type_url: "type.googleapis.com/kiln.v1.Component",
     to_json: ::buffa::type_registry::any_to_json::<Component>,
     from_json: ::buffa::type_registry::any_from_json::<Component>,
+    is_wkt: false,
+};
+/// Where a published component's files come from, as `kiln.lock` pins them.
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct PublishedComponent {
+    /// Registry host and path: "ghcr.io/acme/deploy".
+    ///
+    /// Field 1: `repository`
+    #[serde(
+        rename = "repository",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub repository: ::buffa::alloc::string::String,
+    /// The exact version the reference resolved to: "1.4.2".
+    ///
+    /// Field 2: `version`
+    #[serde(
+        rename = "version",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub version: ::buffa::alloc::string::String,
+    /// The manifest digest: "sha256:\<hex\>". The files are fetched by it.
+    ///
+    /// Field 3: `digest`
+    #[serde(
+        rename = "digest",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub digest: ::buffa::alloc::string::String,
+    /// Who signed it, as verified when it was locked: "key:kiln",
+    /// "keyless:\<issuer\>:\<identity\>", or "unsigned".
+    ///
+    /// Field 4: `signer`
+    #[serde(
+        rename = "signer",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub signer: ::buffa::alloc::string::String,
+    #[serde(skip)]
+    #[doc(hidden)]
+    pub __buffa_unknown_fields: ::buffa::UnknownFields,
+}
+impl ::core::fmt::Debug for PublishedComponent {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("PublishedComponent")
+            .field("repository", &self.repository)
+            .field("version", &self.version)
+            .field("digest", &self.digest)
+            .field("signer", &self.signer)
+            .finish()
+    }
+}
+impl PublishedComponent {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/kiln.v1.PublishedComponent";
+}
+::buffa::impl_default_instance!(PublishedComponent);
+impl ::buffa::MessageName for PublishedComponent {
+    const PACKAGE: &'static str = "kiln.v1";
+    const NAME: &'static str = "PublishedComponent";
+    const FULL_NAME: &'static str = "kiln.v1.PublishedComponent";
+    const TYPE_URL: &'static str = "type.googleapis.com/kiln.v1.PublishedComponent";
+}
+impl ::buffa::Message for PublishedComponent {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if !self.repository.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.repository) as u64;
+        }
+        if !self.version.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.version) as u64;
+        }
+        if !self.digest.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.digest) as u64;
+        }
+        if !self.signer.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.signer) as u64;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u64;
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if !self.repository.is_empty() {
+            ::buffa::types::put_string_field(1u32, &self.repository, buf);
+        }
+        if !self.version.is_empty() {
+            ::buffa::types::put_string_field(2u32, &self.version, buf);
+        }
+        if !self.digest.is_empty() {
+            ::buffa::types::put_string_field(3u32, &self.digest, buf);
+        }
+        if !self.signer.is_empty() {
+            ::buffa::types::put_string_field(4u32, &self.signer, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.repository, buf)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.version, buf)?;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.digest, buf)?;
+            }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.signer, buf)?;
+            }
+            _ => {
+                self.__buffa_unknown_fields
+                    .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.repository.clear();
+        self.version.clear();
+        self.digest.clear();
+        self.signer.clear();
+        self.__buffa_unknown_fields.clear();
+    }
+}
+impl ::buffa::ExtensionSet for PublishedComponent {
+    const PROTO_FQN: &'static str = "kiln.v1.PublishedComponent";
+    fn unknown_fields(&self) -> &::buffa::UnknownFields {
+        &self.__buffa_unknown_fields
+    }
+    fn unknown_fields_mut(&mut self) -> &mut ::buffa::UnknownFields {
+        &mut self.__buffa_unknown_fields
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for PublishedComponent {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __PUBLISHED_COMPONENT_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/kiln.v1.PublishedComponent",
+    to_json: ::buffa::type_registry::any_to_json::<PublishedComponent>,
+    from_json: ::buffa::type_registry::any_from_json::<PublishedComponent>,
     is_wkt: false,
 };
 /// What a component may change for the steps after it (`exports:`).

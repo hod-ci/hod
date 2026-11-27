@@ -348,6 +348,9 @@ pub struct Options {
     /// How long a step stopped by a timeout gets between SIGTERM and
     /// SIGKILL.
     pub stop_grace: Duration,
+    /// Published components' files, unpacked, by manifest digest: fetched
+    /// before the run (docs/design/components.md, section 8).
+    pub published: BTreeMap<String, PathBuf>,
 }
 
 /// How long a job without a `timeout:` may run, by default: GitHub's 6 h.
@@ -390,6 +393,7 @@ impl Options {
             job_timeout: JOB_TIMEOUT,
             max_job_timeout: None,
             stop_grace: Duration::from_secs(10),
+            published: BTreeMap::new(),
         }
     }
 }

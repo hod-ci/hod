@@ -1,0 +1,639 @@
+//! Published components on this machine (docs/design/components.md,
+//! section 8): `kiln components update` resolves and locks them in
+//! `kiln.lock`; `kiln run` and the other commands that compile fetch the
+//! locked digests into the cache.
+//!
+//! This is the path without a server: registries are reached directly with
+//! `~/.docker/config.json`, `kiln/` components are verified with the Kiln
+//! project key, and any other component needs its signer on the command
+//! line (`--signer`). With a server, its policy decides (phase C2, server).
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use anyhow::Context as _;
+use clap::{Args, Subcommand};
+use kiln_oci::{Auths, Prefixes, Ref, Registry, Signer, Trust};
+use kiln_pipeline::lock::{self, Entry, Lock};
+use yaml_rust2::{Yaml, YamlLoader};
+
+use crate::Result;
+
+/// How old a third-party version must be before `update` takes it.
+const COOLDOWN: jiff::SignedDuration = jiff::SignedDuration::from_hours(72);
+
+#[derive(Subcommand)]
+pub(crate) enum ComponentsCmd {
+    /// Resolve the published components the pipeline uses and write
+    /// kiln.lock: the highest version in each range that is signed and, for
+    /// third-party components, 3 days old
+    #[command(after_help = "Examples:
+  kiln components update
+  kiln components update kiln/setup-go@v1
+  kiln components update ghcr.io/acme/deploy@v3 --signer keyless:https://token.actions.githubusercontent.com=https://github.com/acme/*/.github/workflows/release.yml@refs/tags/*
+  kiln components update --now --reason \"CVE-2026-1234 fix\"
+  kiln components update --verify      in CI: fail if kiln.lock isn't current
+
+A locked version whose tag now points at another digest is refused: a moved
+tag is a probable compromise, not an update.")]
+    Update(UpdateArgs),
+}
+
+#[derive(Args)]
+pub(crate) struct UpdateArgs {
+    /// Only these components (as `uses:` writes them); default: all
+    refs: Vec<String>,
+    /// The pipeline file; default: .kiln/pipeline.yaml
+    #[arg(long, short = 'f', value_name = "FILE")]
+    file: Option<PathBuf>,
+    /// Who may sign the third-party components: key:<PEM file>,
+    /// keyless:<issuer>=<identity glob>, or unsigned; repeat for several
+    #[arg(long = "signer", value_name = "SIGNER")]
+    signers: Vec<String>,
+    /// Take versions younger than the cooldown, for an urgent fix
+    #[arg(long, requires = "reason")]
+    now: bool,
+    /// Why the cooldown was skipped; recorded in kiln.lock
+    #[arg(long, value_name = "TEXT", requires = "now")]
+    reason: Option<String>,
+    /// Change nothing; fail if kiln.lock isn't what update would write
+    #[arg(long)]
+    verify: bool,
+}
+
+pub(crate) fn run(cmd: ComponentsCmd) -> Result<ExitCode> {
+    match cmd {
+        ComponentsCmd::Update(args) => update(&args),
+    }
+}
+
+/// The `kiln/` prefix, overridden with `KILN_COMPONENTS_PREFIX` (a test or
+/// mirror registry).
+pub(crate) fn prefixes() -> Prefixes {
+    match std::env::var("KILN_COMPONENTS_PREFIX") {
+        Ok(p) if !p.is_empty() => Prefixes::with_kiln(&p),
+        _ => Prefixes::default(),
+    }
+}
+
+/// The signer of `kiln/` components: the project key, or the PEM in
+/// `KILN_COMPONENTS_KEY` (for a test or private mirror of the set).
+fn kiln_signer() -> Result<Signer> {
+    match std::env::var_os("KILN_COMPONENTS_KEY") {
+        Some(path) => {
+            let pem = std::fs::read_to_string(&path)
+                .with_context(|| PathBuf::from(&path).display().to_string())?;
+            Ok(Signer::key("kiln", &pem)?)
+        }
+        None => Ok(Signer::kiln()),
+    }
+}
+
+/// Registry credentials: Docker's config.json, and `KILN_REGISTRY_AUTH`
+/// (`user:token`) for `host`.
+pub(crate) fn auths(host: Option<&str>) -> Result<Auths> {
+    let config = std::env::var_os("DOCKER_CONFIG")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".docker")))
+        .map(|d| d.join("config.json"));
+    let mut auths = match config {
+        Some(c) => Auths::from_docker_config(&c)?,
+        None => Auths::anonymous(),
+    };
+    if let (Some(host), Ok(pair)) = (host, std::env::var("KILN_REGISTRY_AUTH")) {
+        let (user, pass) = pair
+            .split_once(':')
+            .ok_or_else(|| anyhow::anyhow!("KILN_REGISTRY_AUTH is user:token"))?;
+        auths.insert(host, user, pass);
+    }
+    Ok(auths)
+}
+
+fn runtime() -> Result<tokio::runtime::Runtime> {
+    Ok(tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?)
+}
+
+/// Where fetched components live: `<cache>/components/<hex>`.
+fn cache() -> Result<PathBuf> {
+    Ok(kiln_cel::cache_dir()
+        .ok_or_else(|| anyhow::anyhow!("no cache directory: set KILN_CACHE_DIR"))?
+        .join("components"))
+}
+
+/// The unpacked files of the component with this digest, fetched if they
+/// aren't in the cache yet.
+fn fetch(rt: &tokio::runtime::Runtime, registry: &Registry, e: &Entry) -> Result<PathBuf> {
+    let dir = cache()?.join(kiln_pipeline::Published::dir(&e.digest));
+    if dir.join("component.yaml").exists() {
+        // Touched, so pruning keeps what's used.
+        let _ =
+            std::fs::File::open(&dir).and_then(|f| f.set_modified(std::time::SystemTime::now()));
+        return Ok(dir);
+    }
+    let artifact = rt
+        .block_on(registry.pull(&e.repository, &e.digest))
+        .with_context(|| format!("fetching {}@{}", e.repository, e.digest))?;
+    let tmp = dir.with_extension(format!("tmp-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    artifact.unpack(&tmp)?;
+    match std::fs::rename(&tmp, &dir) {
+        Ok(()) => {}
+        // Another kiln got there first.
+        Err(_) if dir.join("component.yaml").exists() => {
+            let _ = std::fs::remove_dir_all(&tmp);
+        }
+        Err(e) => return Err(e).with_context(|| dir.display().to_string()),
+    }
+    Ok(dir)
+}
+
+/// The published components `src` uses, fetched by the digests `kiln.lock`
+/// in `root` pins, for the compiler; and their directories by digest, for
+/// the engine. Components the lock doesn't have are left for the compiler
+/// to report. The digest pins the content, and the signature was verified
+/// when it was locked.
+pub(crate) fn published(
+    root: &Path,
+    src: &str,
+) -> Result<(kiln_pipeline::Published, BTreeMap<String, PathBuf>)> {
+    let mut published = kiln_pipeline::Published::default();
+    let mut dirs = BTreeMap::new();
+    let refs = kiln_pipeline::published_refs(src);
+    if refs.is_empty() {
+        return Ok((published, dirs));
+    }
+    let Some(lock) = read_lock(root)? else {
+        return Ok((published, dirs));
+    };
+    let entries: Vec<&Entry> = refs.iter().filter_map(|r| lock.components.get(r)).collect();
+    if entries.is_empty() {
+        return Ok((published, dirs));
+    }
+    let rt = runtime()?;
+    let registry = Registry::new(auths(None)?);
+    for e in entries {
+        let dir = fetch(&rt, &registry, e)?;
+        published.insert_dir(&e.digest, &dir)?;
+        dirs.insert(e.digest.clone(), dir);
+    }
+    prune();
+    Ok((published, dirs))
+}
+
+/// Deletes fetched components unused for as long as the other local caches
+/// keep entries ([`kiln_engine::CACHE_KEEP`]). [`fetch`] touches
+/// what it uses. Best effort.
+fn prune() {
+    let Ok(dir) = cache() else {
+        return;
+    };
+    let Ok(found) = std::fs::read_dir(&dir) else {
+        return;
+    };
+    let now = std::time::SystemTime::now();
+    for e in found.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let hex = name.len() == 64 && name.bytes().all(|b| b.is_ascii_hexdigit());
+        let old = e.metadata().and_then(|m| m.modified()).is_ok_and(|t| {
+            now.duration_since(t)
+                .is_ok_and(|d| d > kiln_engine::CACHE_KEEP)
+        });
+        if hex && old {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
+}
+
+fn read_lock(root: &Path) -> Result<Option<Lock>> {
+    let path = root.join(lock::FILE);
+    match std::fs::read_to_string(&path) {
+        Ok(s) => Ok(Some(Lock::parse(&s)?)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e).with_context(|| path.display().to_string()),
+    }
+}
+
+/// When this machine first saw each digest, for signatures without a time.
+struct Seen {
+    path: PathBuf,
+    map: BTreeMap<String, String>,
+}
+
+impl Seen {
+    fn load() -> Result<Seen> {
+        let path = cache()?.join("seen.json");
+        let map = std::fs::read(&path)
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        Ok(Seen { path, map })
+    }
+
+    fn first(&mut self, digest: &str, now: jiff::Timestamp) -> jiff::Timestamp {
+        let t = self
+            .map
+            .entry(digest.to_owned())
+            .or_insert_with(|| now.to_string());
+        t.parse().unwrap_or(now)
+    }
+
+    fn save(&self) -> Result<()> {
+        if let Some(d) = self.path.parent() {
+            std::fs::create_dir_all(d)?;
+        }
+        std::fs::write(&self.path, serde_json::to_vec_pretty(&self.map)?)?;
+        Ok(())
+    }
+}
+
+/// What a version must be signed by.
+enum Trusted {
+    Signers(Vec<Signer>),
+    Unsigned,
+}
+
+fn parse_signers(args: &[String]) -> Result<(Vec<Signer>, bool)> {
+    let mut out = Vec::new();
+    let mut unsigned = false;
+    for (i, s) in args.iter().enumerate() {
+        if s == "unsigned" {
+            unsigned = true;
+        } else if let Some(file) = s.strip_prefix("key:") {
+            let pem = std::fs::read_to_string(file).with_context(|| format!("--signer {s}"))?;
+            out.push(
+                Signer::key(&format!("signer-{}", i + 1), &pem)
+                    .with_context(|| format!("--signer {s}"))?,
+            );
+        } else if let Some(rest) = s.strip_prefix("keyless:") {
+            // The issuer is a URL with ':' in it; '=' separates the identity.
+            let (issuer, identity) = rest
+                .split_once('=')
+                .ok_or_else(|| anyhow::anyhow!("--signer {s}: keyless:<issuer>=<identity glob>"))?;
+            out.push(Signer::keyless(issuer, identity)?);
+        } else {
+            anyhow::bail!(
+                "--signer {s}: key:<PEM file>, keyless:<issuer>=<identity glob> or unsigned"
+            );
+        }
+    }
+    Ok((out, unsigned))
+}
+
+/// What happened to one component.
+struct Outcome {
+    entry: Entry,
+    /// Newer versions held back by the cooldown, with their age.
+    held: Vec<(String, jiff::SignedDuration)>,
+}
+
+fn update(args: &UpdateArgs) -> Result<ExitCode> {
+    let path = match &args.file {
+        Some(f) => f.clone(),
+        None => crate::find_pipeline().ok_or_else(|| {
+            anyhow::anyhow!("no .kiln/pipeline.yaml here or at the repository root; pass --file")
+        })?,
+    };
+    let root = crate::run::project_root(&path);
+    let src = std::fs::read_to_string(&path).with_context(|| path.display().to_string())?;
+    let mut refs = kiln_pipeline::published_refs(&src);
+    for r in &args.refs {
+        if !refs.contains(r) {
+            anyhow::bail!("{} doesn't use {r}", path.display());
+        }
+    }
+    if !args.refs.is_empty() {
+        refs.retain(|r| args.refs.contains(r));
+    }
+    let old = read_lock(&root)?.unwrap_or_default();
+    let prefixes = prefixes();
+    let (signers, unsigned) = parse_signers(&args.signers)?;
+    let kiln = kiln_signer()?;
+    let trust = Trust::production()?;
+    let now = match std::env::var("KILN_TEST_NOW") {
+        Ok(t) => t.parse().context("KILN_TEST_NOW")?,
+        Err(_) => jiff::Timestamp::now(),
+    };
+    let rt = runtime()?;
+    let registry = Registry::new(auths(None)?);
+    let mut seen = Seen::load()?;
+
+    let mut new = Lock::default();
+    // Components the pipeline uses and that aren't being updated keep their
+    // entries; ones it no longer uses go.
+    for r in kiln_pipeline::published_refs(&src) {
+        if !refs.contains(&r)
+            && let Some(e) = old.components.get(&r)
+        {
+            new.components.insert(r, e.clone());
+        }
+    }
+    let mut failed = false;
+    for written in &refs {
+        let r = Ref::parse(written, &prefixes)?;
+        let first_party = prefixes.is_kiln(&r.repository);
+        let trusted = if first_party {
+            Trusted::Signers(vec![kiln.clone()])
+        } else if !signers.is_empty() {
+            Trusted::Signers(signers.clone())
+        } else if unsigned {
+            Trusted::Unsigned
+        } else {
+            eprintln!(
+                "{written}: name who signs it with --signer key:<PEM file> or --signer keyless:<issuer>=<identity glob> (or --signer unsigned); a Kiln server's policy does this for you when you're logged in"
+            );
+            failed = true;
+            continue;
+        };
+        let ctx = Resolve {
+            rt: &rt,
+            registry: &registry,
+            trust: &trust,
+            trusted: &trusted,
+            cooldown: !first_party && !args.now,
+            now,
+        };
+        match resolve(&ctx, &r, old.components.get(written), &mut seen) {
+            Ok(out) => {
+                let mut entry = out.entry;
+                if args.now && !first_party {
+                    entry.reason.clone_from(&args.reason);
+                }
+                report(
+                    &rt,
+                    &registry,
+                    written,
+                    old.components.get(written),
+                    &entry,
+                    &out.held,
+                );
+                new.components.insert(written.clone(), entry);
+            }
+            Err(e) => {
+                eprintln!("{written}: {e:#}");
+                failed = true;
+            }
+        }
+    }
+    seen.save()?;
+    if failed {
+        return Ok(ExitCode::FAILURE);
+    }
+    let path = root.join(lock::FILE);
+    if args.verify {
+        if new == old {
+            println!("{} is current", lock::FILE);
+            return Ok(ExitCode::SUCCESS);
+        }
+        eprintln!(
+            "{} isn't current: run kiln components update and commit it",
+            lock::FILE
+        );
+        return Ok(ExitCode::FAILURE);
+    }
+    if new != old {
+        std::fs::write(&path, new.to_yaml()).with_context(|| path.display().to_string())?;
+        println!("wrote {}", path.display());
+    } else {
+        println!("{} is current", lock::FILE);
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+struct Resolve<'a> {
+    rt: &'a tokio::runtime::Runtime,
+    registry: &'a Registry,
+    trust: &'a Trust,
+    trusted: &'a Trusted,
+    cooldown: bool,
+    now: jiff::Timestamp,
+}
+
+/// The entry for `r`: the highest version in range that is signed by a
+/// trusted signer and old enough.
+fn resolve(cx: &Resolve<'_>, r: &Ref, locked: Option<&Entry>, seen: &mut Seen) -> Result<Outcome> {
+    let tags = cx.rt.block_on(cx.registry.tags(&r.repository))?;
+    // The tag-move alarm: the version locked now must still be where it was.
+    if let Some(e) = locked.filter(|e| e.repository == r.repository) {
+        let tag = tags.iter().find(|t| {
+            kiln_oci::version::tag_version(t).is_some_and(|v| v.to_string() == e.version)
+        });
+        if let Some(tag) = tag {
+            let now = cx.rt.block_on(cx.registry.digest(&r.repository, tag))?;
+            if now.as_deref().is_some_and(|d| d != e.digest) {
+                anyhow::bail!(
+                    "the tag of locked version {} now points at {} instead of {}: a moved tag is a probable compromise, so nothing was updated. Check with the publisher; to accept it, delete the entry from kiln.lock and update again",
+                    e.version,
+                    now.unwrap_or_default(),
+                    e.digest
+                );
+            }
+        }
+    }
+    let candidates = r.range.candidates(tags.iter().map(String::as_str));
+    if candidates.is_empty() {
+        anyhow::bail!("no version in {} matches {}", r.repository, r.range);
+    }
+    let mut held = Vec::new();
+    for (version, tag) in candidates {
+        let Some(digest) = cx.rt.block_on(cx.registry.digest(&r.repository, tag))? else {
+            continue;
+        };
+        let (signer, signed_at) = match cx.trusted {
+            Trusted::Unsigned => ("unsigned".to_owned(), None),
+            Trusted::Signers(signers) => {
+                let bundles = cx
+                    .rt
+                    .block_on(cx.registry.bundles(&r.repository, &digest))?;
+                let verified = bundles
+                    .iter()
+                    .find_map(|b| cx.trust.verify(b, &digest, signers).ok());
+                let Some(v) = verified else {
+                    // A newer version that isn't signed as it should be is
+                    // a problem to look at, not one to skip past.
+                    anyhow::bail!(
+                        "version {version} ({digest}) has no signature from {}",
+                        signers
+                            .iter()
+                            .map(ToString::to_string)
+                            .collect::<Vec<_>>()
+                            .join(" or ")
+                    );
+                };
+                (v.signer, v.signed_at)
+            }
+        };
+        let since = signed_at.unwrap_or_else(|| seen.first(&digest, cx.now));
+        let age = cx.now.duration_since(since);
+        if cx.cooldown && age < COOLDOWN && locked.is_none_or(|e| e.digest != digest) {
+            held.push((version.to_string(), age));
+            continue;
+        }
+        return Ok(Outcome {
+            entry: Entry {
+                version: version.to_string(),
+                repository: r.repository.clone(),
+                digest,
+                signer,
+                signed_at: signed_at.map(|t| t.to_string()),
+                reason: None,
+            },
+            held,
+        });
+    }
+    anyhow::bail!(
+        "every version in range is younger than the {}-day cooldown: {}; pass --now --reason to take one",
+        COOLDOWN.as_hours() / 24,
+        held.iter()
+            .map(|(v, _)| v.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    )
+}
+
+/// Prints what changed for one component, with what a reviewer should
+/// look at called out.
+fn report(
+    rt: &tokio::runtime::Runtime,
+    registry: &Registry,
+    written: &str,
+    old: Option<&Entry>,
+    new: &Entry,
+    held: &[(String, jiff::SignedDuration)],
+) {
+    for (v, age) in held {
+        println!(
+            "{written}: {v} held back: {}h old, the cooldown is {}h",
+            age.as_hours(),
+            COOLDOWN.as_hours()
+        );
+    }
+    match old {
+        Some(o) if o.digest == new.digest => return,
+        Some(o) => println!(
+            "{written}: {} → {} ({}, {})",
+            o.version, new.version, new.digest, new.signer
+        ),
+        None => println!(
+            "{written}: {} ({}, {})",
+            new.version, new.digest, new.signer
+        ),
+    }
+    let manifest = |e: &Entry| -> Option<Yaml> {
+        let a = rt.block_on(registry.pull(&e.repository, &e.digest)).ok()?;
+        YamlLoader::load_from_str(&String::from_utf8_lossy(&a.config))
+            .ok()?
+            .into_iter()
+            .next()
+    };
+    let Some(after) = manifest(new) else {
+        return;
+    };
+    let before = old.and_then(manifest);
+    for line in review(before.as_ref(), &after) {
+        println!("  {line}");
+    }
+}
+
+/// What changed between two manifests that widens what a component can do.
+fn review(before: Option<&Yaml>, after: &Yaml) -> Vec<String> {
+    let list = |y: Option<&Yaml>, a: &str, b: &str| -> Vec<String> {
+        y.and_then(|y| y[a][b].as_vec())
+            .map(|v| {
+                v.iter()
+                    .filter_map(|i| i.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let identities = |y: Option<&Yaml>| -> Vec<String> {
+        y.and_then(|y| y["needs"]["identity"].as_vec())
+            .map(|v| {
+                v.iter()
+                    .filter_map(|i| {
+                        i.as_str()
+                            .map(str::to_owned)
+                            .or_else(|| i["name"].as_str().map(str::to_owned))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let files = |y: Option<&Yaml>| -> Vec<String> {
+        y.and_then(|y| y["exports"]["files"].as_vec())
+            .map(|v| {
+                v.iter()
+                    .filter_map(|i| i["path"].as_str().or(i.as_str()).map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let mut out = Vec::new();
+    let mut added = |what: &str, old: Vec<String>, new: Vec<String>| {
+        for n in new.iter().filter(|n| !old.contains(n)) {
+            out.push(format!("new {what}: {n}"));
+        }
+    };
+    added(
+        "secret",
+        list(before, "needs", "secrets"),
+        list(Some(after), "needs", "secrets"),
+    );
+    added("identity", identities(before), identities(Some(after)));
+    added(
+        "network host",
+        list(before, "needs", "network"),
+        list(Some(after), "needs", "network"),
+    );
+    added("exported file", files(before), files(Some(after)));
+    let runs = |y: Option<&Yaml>| {
+        y.and_then(|y| y["runs"].as_str())
+            .unwrap_or("container")
+            .to_owned()
+    };
+    if runs(Some(after)) == "job" && before.is_some_and(|b| runs(Some(b)) != "job") {
+        out.push("now runs: job: it runs inside the job, with the job's access".into());
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn review_calls_out_wider_access() {
+        let y = |s: &str| YamlLoader::load_from_str(s).unwrap().remove(0);
+        let before = y("runs: container\nneeds: {secrets: [A], network: [a.com]}\n");
+        let after = y(
+            "runs: job\nneeds: {secrets: [A, B], network: [a.com, evil.com], identity: [{name: aws, audience: sts}]}\nexports: {files: [{path: ~/.npmrc, secret: B}]}\n",
+        );
+        assert_eq!(
+            review(Some(&before), &after),
+            [
+                "new secret: B",
+                "new identity: aws",
+                "new network host: evil.com",
+                "new exported file: ~/.npmrc",
+                "now runs: job: it runs inside the job, with the job's access",
+            ]
+        );
+        assert!(review(Some(&after), &after).is_empty());
+    }
+
+    #[test]
+    fn signers_parse() {
+        let (s, unsigned) = parse_signers(&[
+            "keyless:https://token.actions.githubusercontent.com=https://github.com/a/*".into(),
+            "unsigned".into(),
+        ])
+        .unwrap();
+        assert!(unsigned);
+        assert!(
+            matches!(&s[0], Signer::Keyless { issuer, .. } if issuer == "https://token.actions.githubusercontent.com")
+        );
+        assert!(parse_signers(&["gpg:x".into()]).is_err());
+    }
+}

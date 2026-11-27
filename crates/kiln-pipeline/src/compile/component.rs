@@ -21,6 +21,31 @@ use crate::yaml::{self, Kind, Node, Scalar};
 /// compiling. Lenient: anything it can't read is left to the compiler.
 pub fn component_refs(src: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
+    for u in uses_values(src) {
+        if let Ok(dir) = local_dir(&u)
+            && !out.contains(&dir)
+        {
+            out.push(dir);
+        }
+    }
+    out
+}
+
+/// The published components `src` uses (`uses: kiln/setup-go@v1`), as
+/// written, in order and without repeats: what `kiln.lock` must hold.
+pub fn published_refs(src: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for u in uses_values(src) {
+        if !u.starts_with("./") && u.contains('@') && !out.contains(&u) {
+            out.push(u);
+        }
+    }
+    out
+}
+
+/// Every step's `uses:` value.
+fn uses_values(src: &str) -> Vec<String> {
+    let mut out = Vec::new();
     let Ok(root) = yaml::parse(src) else {
         return out;
     };
@@ -53,10 +78,8 @@ pub fn component_refs(src: &str) -> Vec<String> {
                 kind: Kind::Scalar(s),
                 ..
             }) = field(step, "uses")
-                && let Ok(dir) = local_dir(&s.value)
-                && !out.contains(&dir)
             {
-                out.push(dir);
+                out.push(s.value.clone());
             }
         }
     }
@@ -67,7 +90,7 @@ pub fn component_refs(src: &str) -> Vec<String> {
 fn local_dir(uses: &str) -> Result<String, String> {
     let Some(rest) = uses.strip_prefix("./") else {
         return Err(format!(
-            "{uses:?}: a component is a path in the repository starting with ./, such as ./.kiln/components/<name>; published components (kiln/<name>@v1) come later"
+            "{uses:?}: a component is a path in the repository starting with ./, such as ./.kiln/components/<name>, or a published one with its version, such as kiln/setup-go@v1"
         ));
     };
     let mut parts = Vec::new();
@@ -207,6 +230,9 @@ impl Compiler<'_> {
     /// reporting why it can't be used.
     pub(super) fn component(&mut self, uses: &Node, what: &str) -> Option<Rc<Manifest>> {
         let text = self.scalar(uses, &format!("{what}: uses"))?;
+        if !text.starts_with("./") && text.contains('@') {
+            return self.published_component(uses, &text, what);
+        }
         let dir = match local_dir(&text) {
             Ok(d) => d,
             Err(e) => {
@@ -267,6 +293,130 @@ impl Compiler<'_> {
             );
         }
         self.components.insert(origin, manifest.clone());
+        manifest
+    }
+
+    /// `kiln.lock`, read once; `None` after reporting why it can't be used.
+    fn lock(&mut self, uses: &Node, what: &str, text: &str) -> Option<Rc<crate::lock::Lock>> {
+        if let Some(l) = &self.lock {
+            return l.clone();
+        }
+        let lock = match self.files.read(crate::lock::FILE) {
+            Ok(Some(bytes)) => match String::from_utf8(bytes) {
+                Ok(src) => match crate::lock::Lock::parse(&src) {
+                    Ok(l) => Some(Rc::new(l)),
+                    Err(e) => {
+                        self.in_file(crate::lock::FILE, src, |c| c.diags.add(e.pos, e.message));
+                        None
+                    }
+                },
+                Err(_) => {
+                    self.diags.add(
+                        uses.pos,
+                        format!("{what}: uses: {} isn't UTF-8", crate::lock::FILE),
+                    );
+                    None
+                }
+            },
+            Ok(None) => {
+                self.diags.add(
+                    uses.pos,
+                    format!("{what}: uses: {text} isn't locked: there is no {}; run kiln components update", crate::lock::FILE),
+                );
+                None
+            }
+            Err(e) => {
+                self.diags.add(
+                    uses.pos,
+                    format!("{what}: uses: reading {}: {e}", crate::lock::FILE),
+                );
+                None
+            }
+        };
+        self.lock = Some(lock.clone());
+        lock
+    }
+
+    /// A published component (`kiln/setup-go@v1`): its entry in
+    /// `kiln.lock`, and its files, fetched by digest before compiling.
+    fn published_component(&mut self, uses: &Node, text: &str, what: &str) -> Option<Rc<Manifest>> {
+        if let Some(m) = self.components.get(text) {
+            return m.clone();
+        }
+        let manifest = self.read_published(uses, text, what).map(Rc::new);
+        self.components.insert(text.to_owned(), manifest.clone());
+        manifest
+    }
+
+    fn read_published(&mut self, uses: &Node, text: &str, what: &str) -> Option<Manifest> {
+        let lock = self.lock(uses, what, text)?;
+        let Some(entry) = lock.components.get(text) else {
+            self.diags.add(
+                uses.pos,
+                format!(
+                    "{what}: uses: {text} isn't in {}; run kiln components update",
+                    crate::lock::FILE
+                ),
+            );
+            return None;
+        };
+        let published = self.published.filter(|p| p.has(&entry.digest));
+        let Some(published) = published else {
+            self.diags.add(
+                uses.pos,
+                format!(
+                    "{what}: uses: the files of {text} ({}) weren't fetched",
+                    entry.digest
+                ),
+            );
+            return None;
+        };
+        let dir = crate::files::Published::dir(&entry.digest);
+        let src =
+            match crate::files::Files::read(&published.files, &format!("{dir}/component.yaml")) {
+                Ok(Some(b)) => String::from_utf8(b).ok(),
+                _ => None,
+            };
+        let Some(src) = src else {
+            self.diags.add(
+                uses.pos,
+                format!("{what}: uses: {text} has no component.yaml"),
+            );
+            return None;
+        };
+        let repo_files = std::mem::replace(&mut self.files, &published.files);
+        let before = self.diags.items.len();
+        let shown = format!("{text} (component.yaml)");
+        let manifest = self.in_file(&shown, src, |c| {
+            let mut m = c.manifest(text, &dir)?;
+            if m.ir.runs.as_known() == Some(ir::ComponentRuns::COMPONENT_RUNS_CONTAINER)
+                && !m.ir.image.contains("@sha256:")
+            {
+                c.diags.add(
+                    Pos { line: 1, column: 1 },
+                    format!(
+                        "image {:?} isn't pinned to a digest; kiln component publish pins it",
+                        m.ir.image
+                    ),
+                );
+            }
+            m.ir.published = MessageField::some(ir::PublishedComponent {
+                repository: entry.repository.clone(),
+                version: entry.version.clone(),
+                digest: entry.digest.clone(),
+                signer: entry.signer.clone(),
+                ..Default::default()
+            });
+            Some(m)
+        });
+        self.files = repo_files;
+        let manifest = manifest.filter(|_| self.diags.items.len() == before);
+        if manifest.is_none() {
+            self.diags.add(
+                uses.pos,
+                format!("{what}: uses: {text} has problems, reported in its component.yaml"),
+            );
+        }
         manifest
     }
 

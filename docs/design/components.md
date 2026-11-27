@@ -307,7 +307,7 @@ What C1 left for later:
 
 ### Phase C2: Publishing, lock and trust
 - [x] The artifact format, and `kiln component publish` (push, attach the signature): `crates/kiln-oci` (references, versions, the artifact, registries through `oci-client`, key signing and verification of key and keyless bundles through `sigstore-verify`), `kiln component publish --key | --no-sign`. Tested against zot (referrers API) and registry:3 (the referrers tag).
-- [ ] `kiln.lock`, the compiler's check against it, and `kiln components update` (diff, tag-move alarm, cooldown, `--now --reason`, `--verify`).
+- [x] `kiln.lock` (`crates/kiln-pipeline/src/lock.rs`), the compiler's check against it (`compile_with_published`, IR `Component.published`), and `kiln components update` (diff, tag-move alarm, cooldown, `--now --reason`, `--verify`), without a server so far: registries directly, `kiln/` verified with the project key, third-party signers with `--signer`. `kiln run` fetches locked digests into `<cache>/components/`, pruned after 7 days unused. The digest pins the content, so a run doesn't re-verify the signature.
 - [ ] Server:
   - registry credentials in the server config (`[[components.registries]]`);
   - a resolver on `oci-client`;

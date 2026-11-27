@@ -512,6 +512,7 @@ fn execute(
     let (slots, components, steps_dir) = crate::component::prepare(
         &used,
         &ctx.opts.source,
+        &ctx.opts.published,
         &ctx.dir.join("components").join(&path),
         &ctx.dir.join("steps").join(&path),
         in_docker,

@@ -60,6 +60,7 @@ pub mod __buffa {
         reg.register_json_any(super::__DEPENDENCY_CACHE_JSON_ANY);
         reg.register_json_any(super::__STEP_JSON_ANY);
         reg.register_json_any(super::__COMPONENT_JSON_ANY);
+        reg.register_json_any(super::__PUBLISHED_COMPONENT_JSON_ANY);
         reg.register_json_any(super::__COMPONENT_EXPORTS_JSON_ANY);
         reg.register_json_any(super::__EXPORT_FILE_JSON_ANY);
         reg.register_json_any(super::__COMPONENT_POST_JSON_ANY);
@@ -173,6 +174,10 @@ pub use self::__buffa::view::StepOwnedView;
 pub use self::__buffa::view::ComponentView;
 #[doc(inline)]
 pub use self::__buffa::view::ComponentOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::PublishedComponentView;
+#[doc(inline)]
+pub use self::__buffa::view::PublishedComponentOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::ComponentExportsView;
 #[doc(inline)]

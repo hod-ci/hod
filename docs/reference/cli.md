@@ -17,6 +17,7 @@ Pipelines, on this machine:
   run         Run a pipeline on this machine, in Docker containers
   compile     Print the compiled pipeline IR (kiln.v1.Pipeline) as JSON
   component   Write and test step components: `kiln component init`, `kiln component test`
+  components  Lock the published components a pipeline uses: `kiln components update` writes kiln.lock
 
 Runs on a server:
   login       Save a server and its admin token, so other commands need neither
@@ -2394,6 +2395,105 @@ The key is a P-256 key in PEM (openssl genpkey -algorithm EC -pkeyopt ec_paramge
 For a keyless signature, publish with --no-sign from GitHub or GitLab CI and run
 `cosign sign` (v3) on the printed digest. Credentials come from ~/.docker/config.json
 (without credential helpers), or KILN_REGISTRY_AUTH=user:token for the --to registry.
+```
+
+## kiln components
+
+```text
+Lock the published components a pipeline uses: `kiln components update` writes kiln.lock
+
+Usage: kiln components [OPTIONS] <COMMAND>
+
+Commands:
+  update  Resolve the published components the pipeline uses and write kiln.lock: the highest version in each range that is signed and, for third-party components, 3 days old
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help
+
+Server options:
+      --server <URL>
+          Kiln server URL
+
+          [env: KILN_SERVER]
+
+      --org <ORG>
+          Org [default: the server's org]
+
+          [env: KILN_ORG]
+
+      --ca-cert <FILE>
+          A CA certificate (PEM) to trust for the server, besides the system's
+
+          [env: KILN_CA_CERT]
+
+      --insecure-http
+          Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
+
+          [env: KILN_INSECURE_HTTP]
+```
+
+## kiln components update
+
+```text
+Resolve the published components the pipeline uses and write kiln.lock: the highest version in each range that is signed and, for third-party components, 3 days old
+
+Usage: kiln components update [OPTIONS] [REFS]...
+
+Arguments:
+  [REFS]...
+          Only these components (as `uses:` writes them); default: all
+
+Options:
+  -f, --file <FILE>
+          The pipeline file; default: .kiln/pipeline.yaml
+
+      --signer <SIGNER>
+          Who may sign the third-party components: key:<PEM file>, keyless:<issuer>=<identity glob>, or unsigned; repeat for several
+
+      --now
+          Take versions younger than the cooldown, for an urgent fix
+
+      --reason <TEXT>
+          Why the cooldown was skipped; recorded in kiln.lock
+
+      --verify
+          Change nothing; fail if kiln.lock isn't what update would write
+
+  -h, --help
+          Print help
+
+Server options:
+      --server <URL>
+          Kiln server URL
+
+          [env: KILN_SERVER]
+
+      --org <ORG>
+          Org [default: the server's org]
+
+          [env: KILN_ORG]
+
+      --ca-cert <FILE>
+          A CA certificate (PEM) to trust for the server, besides the system's
+
+          [env: KILN_CA_CERT]
+
+      --insecure-http
+          Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
+
+          [env: KILN_INSECURE_HTTP]
+
+Examples:
+  kiln components update
+  kiln components update kiln/setup-go@v1
+  kiln components update ghcr.io/acme/deploy@v3 --signer keyless:https://token.actions.githubusercontent.com=https://github.com/acme/*/.github/workflows/release.yml@refs/tags/*
+  kiln components update --now --reason "CVE-2026-1234 fix"
+  kiln components update --verify      in CI: fail if kiln.lock isn't current
+
+A locked version whose tag now points at another digest is refused: a moved
+tag is a probable compromise, not an update.
 ```
 
 ## kiln completion

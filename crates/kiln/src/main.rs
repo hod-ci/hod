@@ -12,6 +12,7 @@ use kiln_pipeline::{Pipeline, ir};
 mod api;
 mod complete;
 mod component;
+mod components;
 mod config;
 mod console;
 mod context;
@@ -121,6 +122,10 @@ enum Cmd {
     /// component test`
     #[command(subcommand)]
     Component(component::ComponentCmd),
+    /// Lock the published components a pipeline uses: `kiln components
+    /// update` writes kiln.lock
+    #[command(subcommand)]
+    Components(components::ComponentsCmd),
     /// Print the line that turns on shell completion, with run numbers and
     /// job names from the server
     #[command(after_help = "Examples:
@@ -256,6 +261,7 @@ fn run(cmd: Cmd, server: &api::ServerArgs) -> Result<ExitCode> {
         }
         Cmd::Run(args) => run::run(args),
         Cmd::Component(cmd) => component::run(cmd),
+        Cmd::Components(cmd) => components::run(cmd),
         Cmd::Login(args) => login::login(args, server),
         Cmd::Logout(args) => login::logout(args),
         Cmd::Runs(cmd) => runs::runs_cmd(cmd, server),
@@ -299,9 +305,12 @@ pub(crate) fn load(f: &FileArg) -> Result<(PathBuf, Option<Pipeline>)> {
     let src = std::fs::read_to_string(&path).with_context(|| path.display().to_string())?;
     let mut checker = kiln_cel::Checker::new(kiln_proto::DESCRIPTOR_SET)?;
     let shown = path.to_string_lossy().into_owned();
-    // Components (`uses: ./...`) are read from the same working tree.
-    let files = kiln_pipeline::FsFiles::new(run::project_root(&path));
-    match kiln_pipeline::compile_with_files(&shown, &src, &files, &mut checker) {
+    // Components (`uses: ./...`) are read from the same working tree;
+    // published ones from the cache, fetched by the digests kiln.lock pins.
+    let root = run::project_root(&path);
+    let files = kiln_pipeline::FsFiles::new(&root);
+    let (published, _) = components::published(&root, &src)?;
+    match kiln_pipeline::compile_with_published(&shown, &src, &files, &published, &mut checker) {
         Ok(p) => Ok((path, Some(p))),
         Err(diags) => {
             eprintln!("{diags}");
@@ -310,6 +319,11 @@ pub(crate) fn load(f: &FileArg) -> Result<(PathBuf, Option<Pipeline>)> {
             Ok((path, None))
         }
     }
+}
+
+/// The pipeline file here, or at the repository root.
+pub(crate) fn find_pipeline() -> Option<PathBuf> {
+    find_default()
 }
 
 fn find_default() -> Option<PathBuf> {

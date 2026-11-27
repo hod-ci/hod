@@ -9,11 +9,11 @@
 //!   a moved tag is what `kiln components update` reports as a probable
 //!   compromise.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::ExitCode;
 
 use anyhow::Context as _;
-use kiln_oci::{Artifact, Auths, Registry, SigningKey};
+use kiln_oci::{Artifact, Registry, SigningKey};
 use yaml_rust2::{Yaml, YamlLoader};
 
 use crate::Result;
@@ -37,7 +37,9 @@ pub(crate) fn run(dir: &Path, to: &str, key: Option<&Path>) -> Result<ExitCode> 
         })
         .transpose()?;
 
-    let registry = Registry::new(auths(&repository)?);
+    let registry = Registry::new(crate::components::auths(Some(
+        kiln_oci::reference::split(&repository).0,
+    ))?);
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()?;
@@ -107,26 +109,6 @@ fn destination(to: &str) -> Result<(String, String)> {
     })?;
     // Tags are written without the `v`, the OCI convention.
     Ok((repository.to_owned(), v.to_string()))
-}
-
-/// Registry credentials: Docker's config.json, and KILN_REGISTRY_AUTH for
-/// the destination's host.
-fn auths(repository: &str) -> Result<Auths> {
-    let config = std::env::var_os("DOCKER_CONFIG")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".docker")))
-        .map(|d| d.join("config.json"));
-    let mut auths = match config {
-        Some(c) => Auths::from_docker_config(&c)?,
-        None => Auths::anonymous(),
-    };
-    if let Ok(pair) = std::env::var("KILN_REGISTRY_AUTH") {
-        let (user, pass) = pair
-            .split_once(':')
-            .ok_or_else(|| anyhow::anyhow!("KILN_REGISTRY_AUTH is user:token"))?;
-        auths.insert(kiln_oci::reference::split(repository).0, user, pass);
-    }
-    Ok(auths)
 }
 
 /// The manifest with its top-level `image:` value replaced.

@@ -27,7 +27,7 @@ use names::closest;
 use steps::declared_outputs;
 use yaml_rust2::scanner::TScalarStyle;
 
-pub use component::{component_refs, export_problem};
+pub use component::{component_refs, export_problem, published_refs};
 pub use failure::parse_duration;
 pub use services::is_service_name;
 
@@ -217,6 +217,7 @@ pub fn compile(
     path: &str,
     src: &str,
     files: &dyn Files,
+    published: Option<&crate::files::Published>,
     checker: &mut Checker,
 ) -> Result<ir::Pipeline, Diagnostics> {
     let mut c = Compiler {
@@ -224,6 +225,8 @@ pub fn compile(
         diags: Diagnostics::new(path),
         checker,
         files,
+        published,
+        lock: None,
         components: HashMap::new(),
         var_names: Vec::new(),
         var_types: Vec::new(),
@@ -249,6 +252,11 @@ struct Compiler<'a> {
     checker: &'a mut Checker,
     /// The repository's files, for the components the pipeline uses.
     files: &'a dyn Files,
+    /// Published components' files, by digest.
+    published: Option<&'a crate::files::Published>,
+    /// `kiln.lock`, read at the first published `uses:`; `None` inside if it
+    /// had problems (reported once).
+    lock: Option<Option<Rc<crate::lock::Lock>>>,
     /// The components read so far, by origin; `None` if one had problems.
     components: HashMap<String, Option<Rc<component::Manifest>>>,
     var_names: Vec<String>,

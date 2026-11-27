@@ -10,6 +10,7 @@
 )]
 
 mod cli;
+mod components;
 mod forgejo;
 mod gitlab;
 mod login;

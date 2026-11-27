@@ -3416,6 +3416,7 @@ dependencies = [
  "getrandom 0.3.4",
  "hex",
  "insta",
+ "jiff 0.2.39",
  "kiln-api",
  "kiln-cel",
  "kiln-engine",

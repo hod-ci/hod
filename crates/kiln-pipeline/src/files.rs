@@ -113,6 +113,63 @@ impl Files for MapFiles {
     }
 }
 
+/// Published components' files, for the compiler: each under its
+/// manifest digest's hex ([`Published::dir`]), as fetched from a registry
+/// or the server (docs/design/components.md, section 8).
+#[derive(Debug, Clone, Default)]
+pub struct Published {
+    /// The files, under each component's directory.
+    pub files: MapFiles,
+}
+
+impl Published {
+    /// The directory a component's files are under: its digest's hex.
+    pub fn dir(digest: &str) -> String {
+        digest.strip_prefix("sha256:").unwrap_or(digest).to_owned()
+    }
+
+    /// Whether the component with this digest is here.
+    pub fn has(&self, digest: &str) -> bool {
+        self.files.kind(&Published::dir(digest)) == Some(FileKind::Dir)
+    }
+
+    /// Adds the component unpacked at `path`.
+    pub fn insert_dir(&mut self, digest: &str, path: &std::path::Path) -> std::io::Result<()> {
+        fn walk(files: &mut MapFiles, at: &std::path::Path, rel: &str) -> std::io::Result<()> {
+            let mut entries: Vec<_> = std::fs::read_dir(at)?.collect::<Result<_, _>>()?;
+            entries.sort_by_key(std::fs::DirEntry::file_name);
+            for e in entries {
+                let name = format!("{rel}/{}", e.file_name().to_string_lossy());
+                let ft = e.file_type()?;
+                if ft.is_symlink() {
+                    let target = std::fs::read_link(e.path())?;
+                    files.insert_link(&name, &target.to_string_lossy());
+                } else if ft.is_dir() {
+                    files.add_kind(&name, FileKind::Dir);
+                    walk(files, &e.path(), &name)?;
+                } else {
+                    files.insert(&name, std::fs::read(e.path())?, executable(&e.metadata()?));
+                }
+            }
+            Ok(())
+        }
+        let dir = Published::dir(digest);
+        self.files.add_kind(&dir, FileKind::Dir);
+        walk(&mut self.files, path, &dir)
+    }
+}
+
+#[cfg(unix)]
+fn executable(m: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    m.permissions().mode() & 0o111 != 0
+}
+
+#[cfg(not(unix))]
+fn executable(_m: &std::fs::Metadata) -> bool {
+    false
+}
+
 /// The files under a directory, such as a working tree.
 pub struct FsFiles {
     root: PathBuf,

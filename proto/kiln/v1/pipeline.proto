@@ -323,7 +323,8 @@ message Step {
 // A step component, from its `component.yaml`.
 message Component {
   // Where it comes from, as the pipeline wrote it after normalizing:
-  // "./.kiln/components/<name>" for a local component.
+  // "./.kiln/components/<name>" for a local component, the reference for a
+  // published one ("kiln/setup-go@v1").
   string origin = 1;
   // Its `name:`.
   string name = 2;
@@ -355,6 +356,21 @@ message Component {
   StepCache cache = 13;
   // What runs at the end of the job, if the step started.
   ComponentPost post = 14;
+  // A published component, from `kiln.lock` (empty for a local one).
+  PublishedComponent published = 15;
+}
+
+// Where a published component's files come from, as `kiln.lock` pins them.
+message PublishedComponent {
+  // Registry host and path: "ghcr.io/acme/deploy".
+  string repository = 1;
+  // The exact version the reference resolved to: "1.4.2".
+  string version = 2;
+  // The manifest digest: "sha256:<hex>". The files are fetched by it.
+  string digest = 3;
+  // Who signed it, as verified when it was locked: "key:kiln",
+  // "keyless:<issuer>:<identity>", or "unsigned".
+  string signer = 4;
 }
 
 // How a step component runs.

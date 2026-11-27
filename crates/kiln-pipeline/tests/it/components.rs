@@ -108,11 +108,17 @@ type File = (&'static str, &'static str, bool);
 
 const ERROR_CASES: &[(&str, &str, &[File], &[&str])] = &[
     (
-        "not a local path",
+        "published, with no lock",
         "      - uses: kiln/setup-go@v1\n",
         &[],
+        &["job a: step 1: uses: kiln/setup-go@v1 isn't locked: there is no kiln.lock"],
+    ),
+    (
+        "neither a path nor published",
+        "      - uses: kiln/setup-go\n",
+        &[],
         &[
-            r#"job a: step 1: uses: "kiln/setup-go@v1": a component is a path in the repository starting with ./"#,
+            r#"job a: step 1: uses: "kiln/setup-go": a component is a path in the repository starting with ./"#,
         ],
     ),
     (
@@ -356,4 +362,107 @@ fn links_in_components_stay_in_the_repository() {
     ] {
         assert!(got.contains(want), "missing {want:?} in:\n{got}");
     }
+}
+
+const DIGEST: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const PINNED: &str = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+fn lock(entries: &[(&str, &str)]) -> String {
+    let mut l = kiln_pipeline::lock::Lock::default();
+    for (name, digest) in entries {
+        l.components.insert(
+            (*name).to_owned(),
+            kiln_pipeline::lock::Entry {
+                version: "1.2.0".into(),
+                repository: "ghcr.io/kiln/c/setup".into(),
+                digest: (*digest).to_owned(),
+                signer: "key:kiln".into(),
+                ..Default::default()
+            },
+        );
+    }
+    l.to_yaml()
+}
+
+fn published(digest: &str, manifest: &str) -> kiln_pipeline::Published {
+    let mut p = kiln_pipeline::Published::default();
+    let dir = kiln_pipeline::Published::dir(digest);
+    p.files
+        .insert(&format!("{dir}/component.yaml"), manifest, false);
+    p.files
+        .insert(&format!("{dir}/bin/setup"), "#!/bin/sh\n", true);
+    p.files
+        .insert(&format!("{dir}/bin/cleanup"), "#!/bin/sh\n", true);
+    p.files.insert(&format!("{dir}/notify.sh"), "echo\n", false);
+    p
+}
+
+fn compile_published(
+    src: &str,
+    files: &MapFiles,
+    p: &kiln_pipeline::Published,
+) -> Result<Pipeline, String> {
+    kiln_pipeline::compile_with_published(".kiln/pipeline.yaml", src, files, p, &mut checker())
+        .map_err(|d| d.to_string())
+}
+
+#[test]
+fn a_published_component_compiles_from_the_lock() {
+    let src = pipeline("      - uses: kiln/setup@v1\n        with: {version: \"1.2\"}\n");
+    let mut f = files(&[]);
+    f.insert("kiln.lock", lock(&[("kiln/setup@v1", DIGEST)]), false);
+    let p =
+        compile_published(&src, &f, &published(DIGEST, SETUP)).unwrap_or_else(|d| panic!("{d}"));
+    let c = p.ir.jobs[0].steps[0].component.as_option().unwrap();
+    assert_eq!(c.origin, "kiln/setup@v1");
+    assert_eq!(c.entrypoint, "bin/setup");
+    let pc = c.published.as_option().unwrap();
+    assert_eq!(
+        (pc.digest.as_str(), pc.version.as_str(), pc.signer.as_str()),
+        (DIGEST, "1.2.0", "key:kiln")
+    );
+}
+
+#[test]
+fn a_published_component_must_be_locked_and_fetched() {
+    let src = pipeline("      - uses: kiln/setup@v1\n        with: {version: \"1.2\"}\n");
+    let p = published(DIGEST, SETUP);
+    let e = compile_published(&src, &files(&[]), &p).err().unwrap();
+    assert!(
+        e.contains("isn't locked: there is no kiln.lock; run kiln components update"),
+        "{e}"
+    );
+
+    let mut f = files(&[]);
+    f.insert("kiln.lock", lock(&[("kiln/other@v1", DIGEST)]), false);
+    let e = compile_published(&src, &f, &p).err().unwrap();
+    assert!(e.contains("kiln/setup@v1 isn't in kiln.lock"), "{e}");
+
+    let mut f = files(&[]);
+    f.insert("kiln.lock", lock(&[("kiln/setup@v1", PINNED)]), false);
+    let e = compile_published(&src, &f, &p).err().unwrap();
+    assert!(e.contains("weren't fetched"), "{e}");
+
+    let mut f = files(&[]);
+    f.insert("kiln.lock", "version: 3\n", false);
+    let e = compile_published(&src, &f, &p).err().unwrap();
+    assert!(e.contains("kiln.lock") && e.contains("version 3"), "{e}");
+}
+
+#[test]
+fn a_published_container_component_has_a_pinned_image() {
+    let src = pipeline(
+        "      - uses: kiln/notify@v1\n        with: {message: hi}\n        secrets: [SLACK_TOKEN]\n",
+    );
+    let mut f = files(&[]);
+    f.insert("kiln.lock", lock(&[("kiln/notify@v1", DIGEST)]), false);
+    let e = compile_published(&src, &f, &published(DIGEST, NOTIFY))
+        .err()
+        .unwrap();
+    assert!(
+        e.contains("kiln/notify@v1 (component.yaml)") && e.contains("isn't pinned"),
+        "{e}"
+    );
+    let pinned = NOTIFY.replace("alpine:3.22", &format!("alpine:3.22@{PINNED}"));
+    compile_published(&src, &f, &published(DIGEST, &pinned)).unwrap_or_else(|d| panic!("{d}"));
 }

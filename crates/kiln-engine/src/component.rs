@@ -39,6 +39,7 @@ pub(crate) type Prepared = (Vec<Option<Slot>>, Vec<(PathBuf, String)>, Option<Pa
 pub(crate) fn prepare(
     steps: &[Option<&ir::Component>],
     source: &crate::files::Source,
+    published: &BTreeMap<String, PathBuf>,
     components_dir: &Path,
     steps_dir: &Path,
     in_docker: bool,
@@ -57,9 +58,14 @@ pub(crate) fn prepare(
         };
         let name = (i + 1).to_string();
         let copy = components_dir.join(&name);
-        let from = c.origin.trim_start_matches("./");
-        snapshot(source, Path::new(from), &copy)
-            .map_err(|e| format!("copying component {}: {e}", c.origin))?;
+        let copied = match c.published.as_option() {
+            Some(p) => match published.get(&p.digest) {
+                Some(from) => crate::files::copy_entry(from, &copy).map_err(|e| e.to_string()),
+                None => Err(format!("{} wasn't fetched", p.digest)),
+            },
+            None => snapshot(source, Path::new(c.origin.trim_start_matches("./")), &copy),
+        };
+        copied.map_err(|e| format!("copying component {}: {e}", c.origin))?;
         let mut h = sha2::Sha256::new();
         crate::files::hash_tree(&copy, &mut h)
             .map_err(|e| format!("hashing component {}: {e}", c.origin))?;
