@@ -805,7 +805,7 @@ fn run_job_rejects_unknown_jobs_and_honours_cancel() {
         opts: &opts,
     };
     let err = run_job(req("nope"), storage.clone(), Arc::new(Collect::default())).unwrap_err();
-    assert!(err.0.contains("no job \"nope\""), "{err}");
+    assert!(err.to_string().contains("no job \"nope\""), "{err}");
 
     opts.cancel.store(true, Ordering::SeqCst);
     let report = run_job(req("a"), storage, Arc::new(Collect::default())).unwrap();

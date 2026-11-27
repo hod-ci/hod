@@ -17,6 +17,7 @@ kiln-pipeline = { workspace = true, default-features = false }
 secrecy.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+thiserror.workspace = true
 
 [dev-dependencies]
 base64.workspace = true

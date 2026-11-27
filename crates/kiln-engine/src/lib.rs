@@ -8,8 +8,8 @@
 //! (ADR-0010). Outputs and the step cache go through [`Storage`].
 
 use std::collections::{BTreeMap, HashMap};
-use std::fmt;
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -24,6 +24,7 @@ mod dep_caches;
 mod files;
 mod identity;
 mod job;
+mod log_file;
 mod matrix;
 mod order;
 mod services;
@@ -272,16 +273,28 @@ impl RunReport {
 }
 
 /// An error that stops a run before any job starts.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Error(pub String);
-
-impl fmt::Display for Error {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum Error {
+    /// The request names a job the pipeline doesn't have.
+    #[error("{0}")]
+    NoJob(String),
+    /// The pipeline's `vars:` don't evaluate.
+    #[error("vars: {0}")]
+    Vars(kiln_pipeline::EvalError),
+    /// A directory of the run couldn't be made.
+    #[error("{}", path.display())]
+    Dir {
+        /// The directory.
+        path: PathBuf,
+        /// Why.
+        #[source]
+        source: io::Error,
+    },
+    /// The source couldn't be copied for the run's jobs to start from.
+    #[error("copying the source")]
+    Source(#[source] io::Error),
 }
-
-impl std::error::Error for Error {}
 
 /// How to run.
 #[derive(Clone)]
@@ -605,13 +618,12 @@ pub fn run_job(
         .jobs
         .iter()
         .find(|j| j.name == req.job)
-        .ok_or_else(|| Error(format!("no job {:?}", req.job)))?;
-    let vars = req
-        .pipeline
-        .eval_vars(req.event)
-        .map_err(|e| Error(format!("vars: {e}")))?;
-    fs::create_dir_all(req.run_dir)
-        .map_err(|e| Error(format!("{}: {e}", req.run_dir.display())))?;
+        .ok_or_else(|| Error::NoJob(format!("no job {:?}", req.job)))?;
+    let vars = req.pipeline.eval_vars(req.event).map_err(Error::Vars)?;
+    fs::create_dir_all(req.run_dir).map_err(|source| Error::Dir {
+        path: req.run_dir.to_path_buf(),
+        source,
+    })?;
     let ctx = RunCtx {
         id: req.run_id.to_string(),
         attempt: req.attempt.max(1),
@@ -654,18 +666,16 @@ pub fn run(
     reporter: Arc<dyn Reporter>,
 ) -> Result<RunReport, Error> {
     let selected = select(&pipeline.ir.jobs, opts.only.as_deref())?;
-    let vars = pipeline
-        .eval_vars(event)
-        .map_err(|e| Error(format!("vars: {e}")))?;
+    let vars = pipeline.eval_vars(event).map_err(Error::Vars)?;
     let id = run_id();
     let dir = opts.state_dir.join("runs").join(&id);
-    fs::create_dir_all(&dir).map_err(|e| Error(format!("{}: {e}", dir.display())))?;
+    fs::create_dir_all(&dir).map_err(|source| Error::Dir {
+        path: dir.clone(),
+        source,
+    })?;
     // Jobs start from a copy of the source taken now, not from the live
     // working tree (docs/design/execution.md, workspaces).
-    let (source, warning) = opts
-        .source
-        .snapshot(&dir)
-        .map_err(|e| Error(format!("copying the source: {e}")))?;
+    let (source, warning) = opts.source.snapshot(&dir).map_err(Error::Source)?;
     reporter.report(RunEvent::Started {
         id: id.clone(),
         dir: dir.clone(),
@@ -779,7 +789,7 @@ fn select(jobs: &[ir::Job], only: Option<&[String]>) -> Result<Vec<String>, Erro
         if matching.is_empty() {
             let mut keys: Vec<&str> = jobs.iter().map(kiln_pipeline::job_key).collect();
             keys.dedup();
-            return Err(Error(format!(
+            return Err(Error::NoJob(format!(
                 "no job {name:?} (jobs: {})",
                 keys.join(", ")
             )));

@@ -1,8 +1,6 @@
 //! A job's service containers: their rendered specs and their output.
 
 use std::collections::HashMap;
-use std::fs;
-use std::io::Write as _;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -11,6 +9,7 @@ use kiln_executor::{ServiceLog, ServiceSpec};
 use kiln_pipeline::{Context, Pipeline, ir};
 
 use crate::job::render_env;
+use crate::log_file::LogFile;
 use crate::{Masker, RunCtx, RunEvent};
 
 /// How long a service may take to be ready without `ready: {timeout}`.
@@ -63,18 +62,22 @@ pub(crate) fn render_services(
 /// Where a job's services' output goes: `service-<name>.log` in its logs
 /// directory, and [`RunEvent::ServiceLog`], with secrets masked.
 pub(crate) fn service_log(ctx: &RunCtx, job: &str, logs: &Path, masker: Masker) -> ServiceLog {
-    let files: Mutex<HashMap<String, Option<fs::File>>> = Mutex::default();
+    let files: Mutex<HashMap<String, LogFile>> = Mutex::default();
     let (reporter, job, logs) = (ctx.reporter.clone(), job.to_string(), logs.to_path_buf());
     ServiceLog(Arc::new(move |service, line| {
         let line = masker.mask(line);
-        {
-            let mut files = files.lock().unwrap_or_else(|e| e.into_inner());
-            let file = files.entry(service.to_string()).or_insert_with(|| {
-                fs::File::create(logs.join(format!("service-{service}.log"))).ok()
+        let warning = files
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry(service.to_string())
+            .or_insert_with(|| LogFile::create(logs.join(format!("service-{service}.log"))))
+            .write(&line);
+        if let Some(warning) = warning {
+            reporter.report(RunEvent::ServiceLog {
+                job: job.clone(),
+                service: service.to_string(),
+                line: warning,
             });
-            if let Some(f) = file {
-                let _ = writeln!(f, "{line}");
-            }
         }
         reporter.report(RunEvent::ServiceLog {
             job: job.clone(),

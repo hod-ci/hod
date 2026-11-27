@@ -3,7 +3,6 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
@@ -19,6 +18,7 @@ use sha2::{Digest, Sha256};
 
 use crate::Masker;
 use crate::files::Inputs;
+use crate::log_file::LogFile;
 use crate::matrix::FailFast;
 use crate::services::{render_services, service_log};
 use crate::{
@@ -517,10 +517,10 @@ fn execute(
         steps_dir,
         images: container_images(work),
     };
-    let mut setup_log = fs::File::create(logs.join("00-setup.log")).ok();
+    let mut setup_log = LogFile::create(logs.join("00-setup.log"));
     let mut setup = |line: &str| {
-        if let Some(f) = setup_log.as_mut() {
-            let _ = writeln!(f, "{}", work.masker.mask(line));
+        if let Some(warning) = setup_log.write(&work.masker.mask(line)) {
+            log(None, &warning);
         }
         log(None, line);
     };
@@ -1417,7 +1417,7 @@ fn run_step(
     deps.restore(ctx.storage.as_ref(), env, workspace, &mut |line| {
         log(Some(index), line)
     });
-    let mut file = fs::File::create(logs.join(format!("{index:02}.log"))).ok();
+    let mut file = LogFile::create(logs.join(format!("{index:02}.log")));
     // A grant's git config, with the git config already there, goes out of
     // band: it carries a token.
     let mut secret_env = Vec::new();
@@ -1451,8 +1451,8 @@ fn run_step(
     }
     if !step.secrets.is_empty() || !step.identities.is_empty() {
         warn_of_leftovers(work, step, env, &mut |line| {
-            if let Some(f) = file.as_mut() {
-                let _ = writeln!(f, "{}", work.masker.mask(line));
+            if let Some(warning) = file.write(&work.masker.mask(line)) {
+                log(Some(index), &warning);
             }
             log(Some(index), line);
         });
@@ -1503,8 +1503,8 @@ fn run_step(
         grace: ctx.opts.stop_grace,
     };
     let mut out = |line: &str| {
-        if let Some(f) = file.as_mut() {
-            let _ = writeln!(f, "{}", work.masker.mask(line));
+        if let Some(warning) = file.write(&work.masker.mask(line)) {
+            log(Some(index), &warning);
         }
         log(Some(index), line);
     };
@@ -1569,8 +1569,8 @@ fn run_step(
         .unwrap_or_default()
     {
         let line = work.masker.mask(&warning).into_owned();
-        if let Some(f) = file.as_mut() {
-            let _ = writeln!(f, "{line}");
+        if let Some(warning) = file.write(&line) {
+            log(Some(index), &warning);
         }
         log(Some(index), &line);
     }
