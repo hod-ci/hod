@@ -74,9 +74,9 @@ jobs:
     image: debian:12-slim
     docker: true
     steps:
-      - uses: kiln/oci-login@v1         # manifest declares `needs.identity`; Kiln's OIDC token
-        with: { registry: ghcr.io }     # or the forge token, granted to this step only
-        identity: true
+      - uses: kiln/oci-login@v1         # manifest declares the secret it needs
+        with: { registry: ghcr.io }
+        secrets: [GHCR_TOKEN]           # granted to this step only
       - uses: kiln/build-image@v1       # BuildKit + QEMU, layer cache in Kiln's cache store
         with:
           context: .
@@ -86,7 +86,7 @@ jobs:
           tags: ["ghcr.io/acme/app:${{ vars.version }}"]
 
   # --- Publish to npm: replaces setup-node registry-url + NODE_AUTH_TOKEN ----------
-  # kiln/npm-auth writes .npmrc. Its manifest declares the identity it needs and a `post:`
+  # kiln/npm-auth writes .npmrc. Its manifest declares the secret it needs and a `post:`
   # cleanup that the core always runs at job end (even on failure). The compiler fails if
   # the step isn't granted what the manifest asks for.
   publish-npm:
@@ -96,8 +96,8 @@ jobs:
     steps:
       - uses: kiln/npm-auth@v1
         with: { registry: https://registry.npmjs.org }
-        identity: true                  # npm trusted publishing via OIDC; no stored token
-      - run: npm version "$VERSION" --no-git-tag-version && npm publish --provenance
+        secrets: [NPM_TOKEN]            # npm's trusted publishing trusts only hosted CI issuers
+      - run: npm version "$VERSION" --no-git-tag-version && npm publish
         dir: web/
         env:
           VERSION: ${{ vars.version }}

@@ -24,6 +24,7 @@ One file per decision, numbered. Longer reasoning lives in [`docs/design/`](../d
 | [0016](0016-services-share-the-jobs-network.md) | Services share the job's network namespace | Accepted | 2026-11-24 |
 | [0017](0017-schedules-live-on-the-server.md) | Schedules live on the server, not in the pipeline | Accepted | 2026-11-25 |
 | [0018](0018-secrets-storage.md) | Secrets are encrypted in the server, with a key per value | Accepted | 2026-11-25 |
+| [0019](0019-oidc-issuer.md) | Kiln is an OIDC issuer, one per org, and steps get refreshed token files | Accepted | 2026-11-27 |
 
 ## Template
 

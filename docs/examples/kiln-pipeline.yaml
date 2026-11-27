@@ -50,7 +50,7 @@ jobs:
     steps:
       - uses: kiln/aws-credentials@v1   # exchanges Kiln's OIDC token for AWS credentials
         with: { role: arn:aws:iam::123456789012:role/deploy, region: us-east-1 }
-        identity: true                  # only this step may request the OIDC token
+        identity: {audience: sts.amazonaws.com}  # only this step gets an OIDC token
       - run: ./scripts/deploy.sh "$SHA"
         env:
           SHA: ${{ event.sha }}         # passed as an env var, never pasted into the script

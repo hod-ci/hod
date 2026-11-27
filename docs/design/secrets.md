@@ -1,6 +1,6 @@
 # Secrets (milestone 3): design and phases
 
-Tracks the secrets work for milestone 3 (ARCHITECTURE.md, Milestones): pipelines get credentials for private registries, publishing, deploys and notifications, in `kiln run` and on the server, plus short-lived OIDC identity for clouds and Vault. Planned 2026-11-25, from the research in [docs/research/secrets.md](../research/secrets.md): a dozen CI systems, eight incidents, and Postgres and Rust specifics. Phase S1 (grants and local secrets in `kiln run`) was built on 2026-11-25, S2 (masking hardening and leftover processes) and S3 (storage, API and CLI on the server) on 2026-11-26, S4 (releasing secrets to jobs) and S5 (host runners, the job boundary) on 2026-11-27; S6 (OIDC) is not built yet.
+Tracks the secrets work for milestone 3 (ARCHITECTURE.md, Milestones): pipelines get credentials for private registries, publishing, deploys and notifications, in `kiln run` and on the server, plus short-lived OIDC identity for clouds and Vault. Planned 2026-11-25, from the research in [docs/research/secrets.md](../research/secrets.md): a dozen CI systems, eight incidents, and Postgres and Rust specifics. Phase S1 (grants and local secrets in `kiln run`) was built on 2026-11-25, S2 (masking hardening and leftover processes) and S3 (storage, API and CLI on the server) on 2026-11-26, S4 (releasing secrets to jobs) and S5 (host runners, the job boundary) on 2026-11-27, and S6 (OIDC identity, researched in [docs/research/oidc.md](../research/oidc.md)) the same day.
 
 Decided with the user on 2026-11-25:
 - **Kinds:** local secrets (`kiln run`), then static secrets stored on the server, then OIDC identity as the last phase. OIDC moves into milestone 3 from milestone 4.
@@ -146,14 +146,20 @@ When the server assigns a job (`crates/kiln-server/src/runners/secrets.rs`), it 
 
 **Done when:** two host jobs, one with secrets, never overlap; and the examples pass `kiln validate`.
 
-### Phase S6: OIDC identity, Kiln as the issuer
-- [ ] A signing key (ES256, which AWS, GCP, Azure and Vault accept), served at `/.well-known/openid-configuration` and a JWKS endpoint.
-- [ ] The step grant `identity: { audience: … }`. The audience is required.
-- [ ] The token is minted per step: the supervisor asks the server with the job token. It lives about as long as the step's timeout, is masked, and arrives as a file like a secret.
-- [ ] Claims: `sub` from stable IDs (org, project, ref and pipeline), with names as extra claims, so renaming an org or project can't hand its roles to someone else.
-- [ ] Fork runs get no identity.
+### Phase S6: OIDC identity, Kiln as the issuer (done 2026-11-27)
 
-**Done when:** a step exchanges its token with a local Vault (JWT auth) in an end-to-end test, and the docs show AWS, GCP and Vault trust policies that check `sub`.
+Decided with the user on 2026-11-27, from [docs/research/oidc.md](../research/oidc.md); the record is [ADR-0019](../adr/0019-oidc-issuer.md).
+- [x] **One issuer per org,** `<oidc.issuer_url>/oidc/<org ID>` (`public_url` by default), serving a minimal discovery document and a JWKS without authentication, built from configuration. `kiln-server oidc export` writes them for hosting where clouds can reach them.
+- [x] **RS256 keys** (Azure takes no other; the plan said ES256), server-wide in `oidc_keys`, the private half sealed by the secrets keyring. `kiln-server oidc rotate-key` publishes the next key a day before it signs; `--now` for a leaked key.
+- [x] **The grant** is `identity: { audience }` or a list of `{ name, audience }`, on a step or a job; the audience is required.
+- [x] **Delivery:** a file per grant in `/run/kiln/identity` (a tmpfs in containers), `$KILN_IDENTITY_TOKEN_FILE` naming the first.
+  - Tokens live **5 minutes** (the plan said the step's timeout). The job process fetches each again at 80% of its life, from the supervisor, which calls `MintIdentity` with the job token, so nothing in the job can mint.
+  - Tokens are masked (the masker now takes values while a job runs) and recorded in `identity_releases`.
+- [x] **Claims:** `sub` is `org:NAME@ID:project:NAME@ID:ref:REF`, with the names, IDs, ref, sha, event, run, job and step as claims of their own. A project has one pipeline, so the plan's "pipeline" part is gone. GCP's 127-byte subject limit is met by mapping shorter claims (self-hosting.md).
+- [x] **Fork runs get no identity,** checked at assignment and at every mint. There is no Kiln-side release rule: the trust policy is the rule.
+- [x] **`kiln run`** signs nothing: each grant needs `--identity NAME=cmd:…` (run again before the token expires) or `file:…`.
+
+**Done:** a step on a real runner logs in to a real Vault's JWT auth with its token, and a role bound to another project's subject refuses it (`a_step_logs_in_to_vault_with_its_oidc_token`). [docs/self-hosting.md](../self-hosting.md) shows AWS, GCP, Azure and Vault trust policies that check `sub` and `aud`.
 
 ## 7. The job is the boundary
 
@@ -184,6 +190,7 @@ jobs:
 - Environments with required reviewers.
 - Parallel steps. If they come, they run as separate containers, so grants keep meaning something.
 - Reading secrets from external stores at run time (Vault, 1Password) in `kiln run`, beyond `cmd:`.
+- OIDC, later: a supervisor socket that mints the step's granted audiences on demand (SPIFFE style), AWS session tags, ES256 as a second key, protected refs in claims, and a linter for trust policies (ADR-0019).
 
 ## 9. Left for the team to settle while building
 

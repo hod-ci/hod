@@ -263,13 +263,13 @@ patterns:
 Safety comes from the component manifest, not from shorthands: a component declares the secrets and identity it needs and a `post:` cleanup. The compiler fails if the step isn't granted what the manifest asks for, and the core always runs `post:` at job end, even on failure.
 
 ```yaml
-publish:
-  image: node:22-slim
+deploy:
+  image: amazon/aws-cli:2.22.0
   steps:
-    - uses: kiln/npm-auth@v1
-      with: { registry: https://registry.npmjs.org }
-      identity: true                # granted to this step only
-    - run: npm publish --provenance
+    - uses: kiln/aws-credentials@v1
+      with: { role: arn:aws:iam::123456789012:role/deploy }
+      identity: { audience: sts.amazonaws.com }   # granted to this step only
+    - run: aws s3 sync dist/ s3://example-site/
 ```
 
 ## 8. Local runs share the server's code
@@ -574,7 +574,8 @@ jobs:
 - **The job is the boundary, not the step.** Steps share a container, so a process an earlier step left behind can read a later step's secrets. Put the step that uses a high-value secret in a job of its own, which gets only the `files:` it needs: [docs/examples/kiln-pipeline-secrets.yaml](../examples/kiln-pipeline-secrets.yaml) builds and tests in one job and publishes in the next. A host job (`runs-on: [macos]` or `[windows]` without an image) that has secrets runs alone on its runner, since host jobs share the runner's OS user.
 - **`kiln run`** asks for each granted secret: `--secret NAME=env:VAR`, `NAME=file:PATH` or `NAME=cmd:COMMAND`, else a prompt on a terminal, else an error before anything runs. It reads nothing it wasn't told to.
 - **On the server,** secrets are stored with `kiln secrets set`, for a project or org-wide (the project's wins), with an optional CEL rule over the run's event such as `event.is_default_branch`. A job gets them when it is assigned. A granted secret that isn't set, whose rule doesn't hold, or any secret on a fork's run fails the job with `secret` before it starts, naming the secret and the step; a step whose `if:` is already false needs nothing.
-- **Not yet:** OIDC identity (`identity:`) and component `needs: { secrets }` checks ([secrets.md](secrets.md), phase S6 and section 2).
+- **OIDC identity:** `identity: {audience: sts.amazonaws.com}` on a step (or a job), or a list of `{name, audience}`, gives the step short-lived tokens signed by its org's issuer, for clouds and Vault to trust instead of a stored key. Each is a file in `/run/kiln/identity/<name>` (`token` by default, `$KILN_IDENTITY_TOKEN_FILE` for the first), refreshed while the step runs, masked, never cached. Fork runs get none; `kiln run` needs `--identity NAME=cmd:COMMAND` or `file:PATH` for each grant ([secrets.md](secrets.md), phase S6; [ADR-0019](../adr/0019-oidc-issuer.md)).
+- **Not yet:** component `needs: { secrets }` and `needs: { identity }` checks ([secrets.md](secrets.md), section 2).
 
 **Prior art (secrets):** GitHub's `${{ secrets.X }}` (any step can read any secret in an expression, an empty string when missing), GitLab's file variables, BuildKit's `RUN --mount=type=secret,id=X,env=Y`, Buildkite's pipeline `secrets:`, Dagger's `env://`, `file://` and `cmd://` providers, act's `-s NAME`. Research: [docs/research/secrets.md](../research/secrets.md).
 
