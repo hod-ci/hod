@@ -62,7 +62,20 @@ jobs:
             sleep 0.1
           done
       - run: ls /run/kiln/identity | wc -l
+  component:
+    image: alpine:3.22
+    steps:
+      - id: hi
+        uses: ./.kiln/components/hi
+        with: {who: runner}
+      - run: echo "said $SAID home=$HI_HOME" && hi-tool
+        env: {SAID: '${{ steps.hi.outputs.said }}'}
 "#;
+
+/// A local `runs: job` component the `component` job uses: an output, an
+/// env export and a PATH export.
+const COMPONENT: &str = "name: hi\nruns: job\nentrypoint: run.sh\nshell: sh\ninputs: {who: string}\noutputs: {said: string}\nexports: {path: true, env: [HI_HOME]}\n";
+const COMPONENT_RUN: &str = "mkdir -p /opt/hi && printf '#!/bin/sh\\necho hi-tool ran\\n' >/opt/hi/hi-tool && chmod +x /opt/hi/hi-tool\nprintf 'hi %s' \"$KILN_INPUT_WHO\" >\"$KILN_OUTPUTS/said\"\nprintf '{\"env\":\"HI_HOME\",\"value\":\"/opt/hi\"}\\n{\"path\":\"/opt/hi\"}\\n' >>\"$KILN_EXPORTS\"\n";
 
 fn write_frame(w: &mut impl Write, m: &impl Message) {
     let bytes = m.encode_to_vec();
@@ -100,7 +113,10 @@ impl Fixture {
         let src = dir.join("src");
         fs::create_dir_all(&src).unwrap();
         fs::write(src.join("input.txt"), "v1\n").unwrap();
-        for args in [&["init", "-q"][..], &["add", "input.txt"]] {
+        fs::create_dir_all(src.join(".kiln/components/hi")).unwrap();
+        fs::write(src.join(".kiln/components/hi/component.yaml"), COMPONENT).unwrap();
+        fs::write(src.join(".kiln/components/hi/run.sh"), COMPONENT_RUN).unwrap();
+        for args in [&["init", "-q"][..], &["add", "input.txt", ".kiln"]] {
             let ok = Command::new("git")
                 .args(args)
                 .current_dir(&src)
@@ -109,7 +125,8 @@ impl Fixture {
             assert!(ok.success());
         }
         let mut checker = kiln_cel::Checker::new(kiln_proto::DESCRIPTOR_SET).unwrap();
-        let pipeline = kiln_pipeline::compile("p.yaml", PIPELINE, &mut checker)
+        let files = kiln_pipeline::FsFiles::new(&src);
+        let pipeline = kiln_pipeline::compile_with_files("p.yaml", PIPELINE, &files, &mut checker)
             .unwrap_or_else(|d| panic!("{d}"))
             .ir;
         Some(Fixture {
@@ -577,4 +594,20 @@ fn cancel_removes_everything(name: &str, job: &str) {
             String::from_utf8_lossy(&left.stdout)
         );
     }
+}
+
+#[test]
+fn a_local_component_runs_on_a_runner() {
+    let Some(f) = Fixture::new("component") else {
+        return;
+    };
+    let mut s = f.start("component", &[], 1);
+    let done = s.finish();
+    let logs: Vec<String> = s.logs().into_values().flatten().collect();
+    assert_eq!(done.outcome, SUCCESS, "{}\n{logs:?}", done.reason);
+    assert!(
+        logs.iter().any(|l| l == "said hi runner home=/opt/hi"),
+        "{logs:?}"
+    );
+    assert!(logs.iter().any(|l| l == "hi-tool ran"), "{logs:?}");
 }
