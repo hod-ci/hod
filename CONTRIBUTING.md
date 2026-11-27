@@ -44,6 +44,14 @@ Kiln builds itself: `kiln run` in this repository runs `.kiln/pipeline.yaml`.
 - Where Docker's bridge network doesn't work, `KILN_DOCKER_NETWORK=host` puts the tests' containers on the host network.
 - The testing rules, including what snapshot tests mean, are in [docs/design/testing.md](docs/design/testing.md).
 
+## Errors
+
+- **Library crates** (`kiln-store`, `kiln-engine`, `kiln-executor`, `kiln-forge`, `kiln-git`, the server's modules) return error types made with `thiserror`, not strings. A variant says what was being done, with its context in fields (`Dir { path, source }`), and the error it wraps is its `#[source]`.
+- **`Display` says what this layer was doing, never its source.** The source is printed by whoever shows the error: `kiln_api::Chain(&e)` prints `what: why: cause`, in logs (`tracing::warn!(error = %Chain(&e), ...)`) and in messages built from errors. `{e}` alone drops the causes. A wrapper that adds nothing is `#[error(transparent)]`.
+- **The binaries** (`kiln`, `kiln-runner`) use `anyhow`: `.context("what")` instead of `map_err(|e| format!("what: {e}"))`, and print errors with `{e:#}`.
+- **A kind only where a caller decides on it.** `kiln_executor::ErrorKind` decides between reason codes `config` (the job's fault, not retried) and `setup` (the machine's); `StorageErrorKind` whether to retry. Don't add kinds nothing branches on.
+- **Strings stay where they are the message itself:** a job's reason text, CEL and pipeline diagnostics, `ring`'s errors, config errors at startup. `just lint` (`.kiln/no-string-errors.sh`) fails if a library crate gets more `Result<_, String>` or `map_err(|e| format!(...))` than it has; lower its number when you remove some.
+
 ## Database queries
 
 The server keeps its state in Postgres ([ADR-0008](docs/adr/0008-postgres.md)), through sqlx, which checks every query against the schema at compile time. Builds don't need a database: they read the committed `.sqlx/` cache. After changing a query or a migration:
