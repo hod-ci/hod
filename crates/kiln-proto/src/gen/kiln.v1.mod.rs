@@ -59,6 +59,7 @@ pub mod __buffa {
         reg.register_json_any(super::__MATRIX_VALUE_JSON_ANY);
         reg.register_json_any(super::__DEPENDENCY_CACHE_JSON_ANY);
         reg.register_json_any(super::__STEP_JSON_ANY);
+        reg.register_json_any(super::__STEP_IDENTITY_JSON_ANY);
         reg.register_json_any(super::__STEP_SECRET_JSON_ANY);
         reg.register_json_any(super::__STEP_OUTPUT_JSON_ANY);
         reg.register_json_any(super::__STEP_CACHE_JSON_ANY);
@@ -164,6 +165,10 @@ pub use self::__buffa::view::DependencyCacheOwnedView;
 pub use self::__buffa::view::StepView;
 #[doc(inline)]
 pub use self::__buffa::view::StepOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::StepIdentityView;
+#[doc(inline)]
+pub use self::__buffa::view::StepIdentityOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::StepSecretView;
 #[doc(inline)]

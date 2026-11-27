@@ -50,10 +50,10 @@ const JOB_KEYS: &[&str] = &[
     "allow_failure",
     "services",
     "secrets",
+    "identity",
 ];
 const JOB_FUTURE: &[&str] = &[
     "environment",
-    "identity",
     "resources",
     "checkout",
     "uses",
@@ -73,11 +73,10 @@ const STEP_KEYS: &[&str] = &[
     "timeout",
     "allow_failure",
     "secrets",
+    "identity",
 ];
 const CONCURRENCY_KEYS: &[&str] = &["group", "policy"];
-const STEP_FUTURE: &[&str] = &[
-    "uses", "with", "id", "identity", "reports", "annotate", "image",
-];
+const STEP_FUTURE: &[&str] = &["uses", "with", "id", "reports", "annotate", "image"];
 const RETRY_KEYS: &[&str] = &["when", "exit_codes", "max"];
 
 /// Most attempts one `retry:` rule may add (Buildkite's limit).

@@ -198,12 +198,14 @@ impl Compiler<'_> {
         out
     }
 
-    /// Adds the job's `secrets:` to every step (a step's own grant of the
-    /// same name wins), then checks each step's grants as a whole.
+    /// Adds the job's `secrets:` and `identity:` to every step (a step's
+    /// own grant of the same name wins), then checks each step's grants as
+    /// a whole.
     pub(super) fn grant_secrets(
         &mut self,
         j: &mut ir::Job,
         job_secrets: &[ir::StepSecret],
+        job_identities: &[ir::StepIdentity],
         what: &str,
         job_pos: Pos,
     ) {
@@ -216,7 +218,15 @@ impl Compiler<'_> {
                 .collect();
             all.extend(own);
             step.secrets = all;
-            if step.secrets.is_empty() {
+            let own = std::mem::take(&mut step.identities);
+            let mut all: Vec<ir::StepIdentity> = job_identities
+                .iter()
+                .filter(|g| !own.iter().any(|o| o.name == g.name))
+                .cloned()
+                .collect();
+            all.extend(own);
+            step.identities = all;
+            if step.secrets.is_empty() && step.identities.is_empty() {
                 continue;
             }
             let what = format!("{what}: step {}", i + 1);
@@ -225,10 +235,15 @@ impl Compiler<'_> {
                 column: l.column,
             });
             if step.cache.is_set() {
+                let has = if step.secrets.is_empty() {
+                    "identity"
+                } else {
+                    "secrets"
+                };
                 self.diags.add(
                     pos,
                     format!(
-                        "{what}: a step that has secrets is never cached, so it can't have cache:"
+                        "{what}: a step that has {has} is never cached, so it can't have cache:"
                     ),
                 );
             }
@@ -342,6 +357,81 @@ impl Compiler<'_> {
         out
     }
 
+    /// `identity:` grants, on a job or a step: `{ audience }`, or a list
+    /// of `{ name, audience }` for several tokens. Each is a file named
+    /// after the grant (`token` by default) in /run/kiln/identity.
+    pub(super) fn identities(&mut self, n: &Node, what: &str) -> Vec<ir::StepIdentity> {
+        let items: Vec<&Node> = match &n.kind {
+            Kind::Map(_) => vec![n],
+            Kind::Seq(items) if !items.is_empty() => items.iter().collect(),
+            Kind::Alias => {
+                self.diags
+                    .add(n.pos, format!("{what}: YAML aliases are not supported"));
+                return Vec::new();
+            }
+            _ => {
+                self.diags.add(
+                    n.pos,
+                    format!(
+                        "{what} must be {{ audience: ... }} or a list of {{ name, audience }}, such as {{ audience: sts.amazonaws.com }}"
+                    ),
+                );
+                return Vec::new();
+            }
+        };
+        let mut out: Vec<ir::StepIdentity> = Vec::new();
+        for item in items {
+            if !matches!(item.kind, Kind::Map(_)) {
+                self.diags.add(
+                    item.pos,
+                    format!("{what}: each grant is a map such as {{ name: aws, audience: sts.amazonaws.com }}"),
+                );
+                continue;
+            }
+            let entries = self.mapping(item, what);
+            self.check_keys(&entries, &["name", "audience"], &[], what);
+            let (mut name, mut audience) = (None, None);
+            for e in &entries {
+                match e.key.as_str() {
+                    "name" => name = self.scalar(&e.value, &format!("{what}: name")),
+                    "audience" => audience = self.scalar(&e.value, &format!("{what}: audience")),
+                    _ => {}
+                }
+            }
+            let name = name.unwrap_or_else(|| "token".to_string());
+            let Some(audience) = audience.filter(|a| !a.trim().is_empty()) else {
+                self.diags.add(
+                    item.pos,
+                    format!("{what}: an audience is required, such as sts.amazonaws.com"),
+                );
+                continue;
+            };
+            if !is_ident(&name) {
+                self.diags.add(
+                    item.pos,
+                    format!("{what}: {name:?} is not a valid name, such as aws"),
+                );
+                continue;
+            }
+            if out.iter().any(|g| g.name == name) {
+                let hint = if name == "token" {
+                    "; give each grant a name"
+                } else {
+                    ""
+                };
+                self.diags
+                    .add(item.pos, format!("{what}: {name} is granted twice{hint}"));
+                continue;
+            }
+            out.push(ir::StepIdentity {
+                name,
+                audience,
+                ..Default::default()
+            });
+        }
+        out
+    }
+
     pub(super) fn step(&mut self, n: &Node, job: &str, index: usize, scope: Scope<'_>) -> ir::Step {
         let what = format!("{job}: step {index}");
         let mut s = ir::Step {
@@ -413,6 +503,9 @@ impl Compiler<'_> {
                     }
                 }
                 "secrets" => s.secrets = self.secrets(&f.value, &format!("{what}: secrets")),
+                "identity" => {
+                    s.identities = self.identities(&f.value, &format!("{what}: identity"))
+                }
                 "push" => {
                     s.push = self.string_list(&f.value, &format!("{what}: push"));
                     if s.push.is_empty() {

@@ -297,6 +297,41 @@ const ERROR_CASES: &[(&str, &str, &[&str])] = &[
         &["step 2: a step that has secrets is never cached"],
     ),
     (
+        "identity needs an audience",
+        "version: 0\non: [push]\njobs:\n  a:\n    steps:\n      - run: x\n        identity: {name: aws}\n",
+        &["step 1: identity: an audience is required"],
+    ),
+    (
+        "identity is a map, not true",
+        "version: 0\non: [push]\njobs:\n  a:\n    steps:\n      - run: x\n        identity: true\n",
+        &["step 1: identity must be { audience: ... } or a list"],
+    ),
+    (
+        "identity names are identifiers",
+        "version: 0\non: [push]\njobs:\n  a:\n    steps:\n      - run: x\n        identity: {name: a-b, audience: x}\n",
+        &["step 1: identity: \"a-b\" is not a valid name"],
+    ),
+    (
+        "two identities need names",
+        "version: 0\non: [push]\njobs:\n  a:\n    steps:\n      - run: x\n        identity: [{audience: x}, {audience: y}]\n",
+        &["step 1: identity: token is granted twice; give each grant a name"],
+    ),
+    (
+        "identity takes name and audience only",
+        "version: 0\non: [push]\njobs:\n  a:\n    steps:\n      - run: x\n        identity: {audience: x, lifetime: 1h}\n",
+        &["lifetime"],
+    ),
+    (
+        "identity and cache don't mix",
+        "version: 0\non: [push]\njobs:\n  a:\n    identity: {audience: x}\n    steps:\n      - run: x\n        cache: {inputs: [a]}\n",
+        &["step 1: a step that has identity is never cached, so it can't have cache:"],
+    ),
+    (
+        "the token file variable is Kiln's",
+        "version: 0\non: [push]\njobs:\n  a:\n    steps:\n      - run: x\n        secrets: [{name: A_KEY, env: KILN_IDENTITY_TOKEN_FILE}]\n",
+        &["KILN_IDENTITY_TOKEN_FILE is set by Kiln"],
+    ),
+    (
         "duplicate key",
         "version: 0\non: [push]\njobs:\n  a:\n    steps: [{run: x}]\n  a:\n    steps: [{run: y}]\n",
         &[r#"6:3: jobs: duplicate key "a" (first defined at 4:3)"#],
@@ -670,6 +705,32 @@ fn push_grants_compile_to_ref_patterns() {
 }
 
 #[test]
+fn identity_grants_expand_from_the_job_into_every_step() {
+    let src = "version: 0\non: [push]\njobs:\n  a:\n    identity: {audience: sts.amazonaws.com}\n    steps:\n      - run: x\n      - run: y\n        identity: [{name: vault, audience: kiln}, {name: token, audience: other}]\n  b:\n    steps: [{run: z}]\n";
+    let p = compile_src(src).unwrap_or_else(|d| panic!("{d}"));
+    let grants = |job: usize, step: usize| -> Vec<(String, String)> {
+        p.ir.jobs[job].steps[step]
+            .identities
+            .iter()
+            .map(|g| (g.name.clone(), g.audience.clone()))
+            .collect()
+    };
+    let pair = |n: &str, a: &str| (n.to_string(), a.to_string());
+    assert_eq!(grants(0, 0), [pair("token", "sts.amazonaws.com")]);
+    assert_eq!(
+        grants(0, 1),
+        [pair("vault", "kiln"), pair("token", "other")],
+        "the step's own token wins over the job's"
+    );
+    assert!(grants(1, 0).is_empty());
+    assert!(
+        kiln_pipeline::has_secrets(&p.ir.jobs[0]),
+        "identity is a credential"
+    );
+    assert!(!kiln_pipeline::has_secrets(&p.ir.jobs[1]));
+}
+
+#[test]
 fn secret_grants_expand_from_the_job_into_every_step() {
     let src = "version: 0\non: [push]\njobs:\n  a:\n    matrix: {os: [x, y]}\n    secrets: [NPM_TOKEN, {name: SLACK, env: SLACK_TOKEN}]\n    steps:\n      - run: x\n      - run: y\n        secrets: [DEPLOY_KEY, {name: NPM_TOKEN, env: NODE_AUTH_TOKEN}]\n  b:\n    steps: [{run: z}]\n";
     let p = compile_src(src).unwrap_or_else(|d| panic!("{d}"));
@@ -921,7 +982,7 @@ fn needing_a_matrix_waits_for_and_reads_all_of_it() {
 
 /// The examples in docs/examples that use only what is built compile, as
 /// `kiln validate` checks. kiln-pipeline.yaml and kiln-pipeline-advanced.yaml
-/// sketch syntax still to come (`uses:`, `identity:`, `environment:`).
+/// sketch syntax still to come (`uses:`, `environment:`).
 #[test]
 fn the_docs_examples_compile() {
     for name in ["kiln-pipeline-outputs.yaml", "kiln-pipeline-secrets.yaml"] {

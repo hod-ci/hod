@@ -231,7 +231,13 @@ jobs:
 #[test]
 fn every_builtin_variable_is_set() {
     let f = Fixture::new("builtins");
-    let names = kiln_pipeline::BUILTIN_ENV.join(" ");
+    // KILN_IDENTITY_TOKEN_FILE is set only in steps granted identity.
+    let names = kiln_pipeline::BUILTIN_ENV
+        .iter()
+        .filter(|v| **v != "KILN_IDENTITY_TOKEN_FILE")
+        .copied()
+        .collect::<Vec<_>>()
+        .join(" ");
     let (r, logs) = f.run(
         &format!(
             r#"

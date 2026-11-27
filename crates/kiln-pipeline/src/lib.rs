@@ -52,6 +52,7 @@ pub const BUILTIN_ENV: &[&str] = &[
     "KILN_WORKSPACE",
     "KILN_OUTPUTS",
     "KILN_SECRETS",
+    "KILN_IDENTITY_TOKEN_FILE",
 ];
 
 /// The job key a compiled job belongs to: the name under `jobs:`, which
@@ -86,9 +87,12 @@ pub fn may_run_on_host(job: &ir::Job) -> bool {
             .any(|l| HOST_OS_LABELS.contains(&l.as_str()))
 }
 
-/// Whether any step of `job` is granted a secret.
+/// Whether any step of `job` is granted a secret or an OIDC identity:
+/// credentials that a host job must not share its runner with.
 pub fn has_secrets(job: &ir::Job) -> bool {
-    job.steps.iter().any(|s| !s.secrets.is_empty())
+    job.steps
+        .iter()
+        .any(|s| !s.secrets.is_empty() || !s.identities.is_empty())
 }
 
 /// A job name that is safe as a file name and in a container name. Plain
