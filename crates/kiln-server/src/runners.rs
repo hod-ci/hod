@@ -4,6 +4,7 @@
 //! complete their jobs. The decisions are the scheduler's (advance.rs);
 //! this module checks credentials and leases and translates messages.
 
+mod identity;
 mod lease_watcher;
 mod messages;
 mod secrets;
@@ -296,21 +297,19 @@ impl Runners {
             }
             files.insert(n.name, archives);
         }
-        let (secrets, releases) = secrets::release(
-            app,
-            &secrets::Job {
-                org,
-                id: job,
-                attempt: lease.attempt,
-                project_id: data.project_id,
-                project: &data.project,
-                pipeline: &pipeline,
-                def,
-                event: &event,
-                results: &results,
-            },
-        )
-        .await?;
+        let released = secrets::Job {
+            org,
+            id: job,
+            attempt: lease.attempt,
+            project_id: data.project_id,
+            project: &data.project,
+            pipeline: &pipeline,
+            def,
+            event: &event,
+            results: &results,
+        };
+        let (secrets, releases) = secrets::release(app, &released).await?;
+        identity::check(app, &released)?;
         let needs = pipeline
             .concrete_needs(def)
             .into_iter()
@@ -988,6 +987,17 @@ impl RunnerService for Runners {
                 "the job's lease is gone, or it already ended differently",
             )),
         }
+    }
+
+    async fn mint_identity(
+        &self,
+        ctx: RequestContext,
+        request: ServiceRequest<'_, rp::MintIdentityRequest>,
+    ) -> ServiceResult<rp::MintIdentityResponse> {
+        let token = self.job_token(&ctx, false).await?;
+        let req = request.to_owned_message();
+        let (job, lease) = self.leased(&token, &req.job_id).await?;
+        Response::ok(identity::mint(self.app(), token.org, job, &lease, &req).await?)
     }
 
     async fn lookup_cache(

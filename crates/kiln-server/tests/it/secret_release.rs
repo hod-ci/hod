@@ -20,18 +20,18 @@ use uuid::Uuid;
 use crate::runners::{Runner, job_name};
 
 /// The repository's default branch (GitRepo's).
-const MAIN: &str = "refs/heads/trunk";
+pub(crate) const MAIN: &str = "refs/heads/trunk";
 
 const NPM: &str = "npm_project-value-0123456789";
 
-struct Fixture {
-    s: TestServer,
+pub(crate) struct Fixture {
+    pub(crate) s: TestServer,
     repo: GitRepo,
-    project: Uuid,
+    pub(crate) project: Uuid,
 }
 
 impl Fixture {
-    async fn new(name: &str, pipeline: &str) -> Option<Fixture> {
+    pub(crate) async fn new(name: &str, pipeline: &str) -> Option<Fixture> {
         let s = TestServer::start().await?;
         let repo = GitRepo::new(name, &[(".kiln/pipeline.yaml", pipeline)]);
         let project = s
@@ -69,7 +69,12 @@ impl Fixture {
     }
 
     /// Starts a run for an event of `kind` on `git_ref` at HEAD.
-    async fn start(&self, kind: &str, git_ref: &str, pr: Option<ir::PullRequest>) -> Uuid {
+    pub(crate) async fn start(
+        &self,
+        kind: &str,
+        git_ref: &str,
+        pr: Option<ir::PullRequest>,
+    ) -> Uuid {
         let sha = self.repo.git(&["rev-parse", "HEAD"]);
         let event = ir::Event {
             r#type: kind.into(),
@@ -312,7 +317,7 @@ jobs:
 }
 
 /// Syncs until `run`'s job `name` has ended, without being assigned.
-async fn wait_ended(
+pub(crate) async fn wait_ended(
     f: &Fixture,
     r: &Runner,
     run: Uuid,

@@ -13,6 +13,7 @@ mod advance;
 mod cache;
 mod cron_props;
 mod git;
+mod identity;
 mod oidc;
 mod openapi;
 mod runners;

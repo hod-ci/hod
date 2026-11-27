@@ -12,7 +12,7 @@ import "kiln/v1/step.proto";
 //
 // RegisterRunner and GetAccessToken need no bearer token, Sync the runner's
 // access token, and a job's own RPCs (PushJobEvents, CompleteJob,
-// LookupCache, CommitCache, PrepareUpload) its job token from the
+// LookupCache, CommitCache, PrepareUpload, MintIdentity) its job token from the
 // assignment. A job token is for one job and one lease: once the job ends or
 // is given to another runner, its calls fail with UNAUTHENTICATED.
 service RunnerService {
@@ -40,6 +40,11 @@ service RunnerService {
   // PrepareUpload returns a presigned URL to upload one blob to object
   // storage.
   rpc PrepareUpload(PrepareUploadRequest) returns (PrepareUploadResponse);
+  // MintIdentity signs an OIDC token for a step granted `identity:`
+  // (docs/design/secrets.md, phase S6). The supervisor asks for one before
+  // the step starts and again before it expires; the job process never
+  // holds a credential that can mint. Refused for runs from forks.
+  rpc MintIdentity(MintIdentityRequest) returns (MintIdentityResponse);
 }
 
 // RegisterRunnerRequest registers a new runner identity.
@@ -502,4 +507,22 @@ message PrepareUploadResponse {
   string key = 1;
   // Presigned URL to PUT the content to.
   string url = 2 [debug_redact = true];
+}
+
+// MintIdentityRequest asks for a step's OIDC token.
+message MintIdentityRequest {
+  // Job ID: the job token's job.
+  string job_id = 1;
+  // The step, by index in the job.
+  uint32 step = 2;
+  // The grant's name in the step's `identity:`.
+  string name = 3;
+}
+
+// MintIdentityResponse is a signed token.
+message MintIdentityResponse {
+  // The compact JWT.
+  string token = 1 [debug_redact = true];
+  // When it expires, in milliseconds since the Unix epoch.
+  int64 expires_at_ms = 2;
 }

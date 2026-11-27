@@ -79,8 +79,99 @@ pub const CLAIMS: &[&str] = &[
     "job",
     "job_attempt",
     "step",
-    "runner_pool",
 ];
+
+/// What a token says about where it was signed: its claims, but for the
+/// audience and times.
+#[derive(Debug, Clone)]
+pub struct Subject<'a> {
+    /// The org.
+    pub org: OrgId,
+    /// Its name.
+    pub org_name: &'a str,
+    /// The project.
+    pub project_id: uuid::Uuid,
+    /// Its name.
+    pub project: &'a str,
+    /// The run's event.
+    pub event: &'a kiln_pipeline::ir::Event,
+    /// The run.
+    pub run_id: uuid::Uuid,
+    /// Its number in the project.
+    pub run_number: i64,
+    /// Its attempt.
+    pub run_attempt: i32,
+    /// The job's name (a matrix instance's, with its values).
+    pub job: &'a str,
+    /// The job's attempt.
+    pub job_attempt: i32,
+    /// The step, by index in the job.
+    pub step: usize,
+}
+
+impl Subject<'_> {
+    /// The `sub` claim: `org:NAME@ID:project:NAME@ID:ref:REF`, as GitHub's
+    /// immutable subjects are. The IDs keep a renamed or recreated org or
+    /// project from matching a policy written for the old one; the names
+    /// keep policies readable. Names are `[A-Za-z0-9._-]` and can't hold
+    /// the separators, and a git ref can't hold `:`, so it goes last.
+    pub fn sub(&self) -> String {
+        format!(
+            "org:{}@{}:project:{}@{}:ref:{}",
+            self.org_name, self.org, self.project, self.project_id, self.event.r#ref
+        )
+    }
+
+    /// The claims of a token for `audience`, signed at `now`.
+    pub fn claims(
+        &self,
+        iss: &str,
+        audience: &str,
+        now: OffsetDateTime,
+        jti: uuid::Uuid,
+    ) -> Map<String, Value> {
+        let iat = now.unix_timestamp();
+        let lifetime = i64::try_from(LIFETIME.as_secs()).unwrap_or(300);
+        let e = self.event;
+        let ref_type = if !e.tag.is_empty() {
+            Some("tag")
+        } else if !e.branch.is_empty() {
+            Some("branch")
+        } else {
+            None
+        };
+        let mut c = Map::new();
+        let mut put = |k: &str, v: Value| {
+            c.insert(k.to_string(), v);
+        };
+        put("iss", iss.into());
+        put("sub", self.sub().into());
+        put("aud", audience.into());
+        put("iat", iat.into());
+        // A little in the past, for verifiers whose clock runs behind.
+        put("nbf", (iat - 30).into());
+        put("exp", (iat + lifetime).into());
+        put("jti", jti.to_string().into());
+        put("org", self.org_name.into());
+        put("org_id", self.org.to_string().into());
+        put("project", self.project.into());
+        put("project_id", self.project_id.to_string().into());
+        put("ref", e.r#ref.clone().into());
+        if let Some(t) = ref_type {
+            put("ref_type", t.into());
+        }
+        put("sha", e.sha.clone().into());
+        put("event", e.r#type.clone().into());
+        put("is_default_branch", e.is_default_branch.into());
+        put("run_id", self.run_id.to_string().into());
+        put("run_number", self.run_number.into());
+        put("run_attempt", self.run_attempt.into());
+        put("job", self.job.into());
+        put("job_attempt", self.job_attempt.into());
+        put("step", (self.step + 1).into());
+        c
+    }
+}
 
 /// Issuing tokens failed.
 #[derive(Debug)]

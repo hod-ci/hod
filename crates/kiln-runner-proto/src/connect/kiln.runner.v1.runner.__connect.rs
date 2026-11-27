@@ -66,6 +66,14 @@ pub type OwnedPrepareUploadRequestView = ::buffa::view::OwnedView<
 pub type OwnedPrepareUploadResponseView = ::buffa::view::OwnedView<
     crate::generated::kiln::runner::v1::__buffa::view::PrepareUploadResponseView<'static>,
 >;
+///Shorthand for `OwnedView<MintIdentityRequestView<'static>>`.
+pub type OwnedMintIdentityRequestView = ::buffa::view::OwnedView<
+    crate::generated::kiln::runner::v1::__buffa::view::MintIdentityRequestView<'static>,
+>;
+///Shorthand for `OwnedView<MintIdentityResponseView<'static>>`.
+pub type OwnedMintIdentityResponseView = ::buffa::view::OwnedView<
+    crate::generated::kiln::runner::v1::__buffa::view::MintIdentityResponseView<'static>,
+>;
 impl ::connectrpc::Encodable<crate::generated::kiln::runner::v1::RegisterRunnerResponse>
 for crate::generated::kiln::runner::v1::__buffa::view::RegisterRunnerResponseView<'_> {
     fn encode(
@@ -342,6 +350,40 @@ for ::buffa::view::OwnedView<
         )
     }
 }
+impl ::connectrpc::Encodable<crate::generated::kiln::runner::v1::MintIdentityResponse>
+for crate::generated::kiln::runner::v1::__buffa::view::MintIdentityResponseView<'_> {
+    fn encode(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::buffa::bytes::Bytes, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body(self, codec)
+    }
+}
+impl ::connectrpc::Encodable<crate::generated::kiln::runner::v1::MintIdentityResponse>
+for ::buffa::view::OwnedView<
+    crate::generated::kiln::runner::v1::__buffa::view::MintIdentityResponseView<'static>,
+> {
+    fn encode(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::buffa::bytes::Bytes, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body(self.reborrow(), codec)
+    }
+    /// An `OwnedView` still holds the buffer it was decoded from, so
+    /// its large fields can be handed to the response body by
+    /// reference count instead of copied. The bare view impl above
+    /// cannot do this: it has borrows but no buffer to name.
+    fn encode_segments(
+        &self,
+        codec: ::connectrpc::CodecFormat,
+    ) -> ::std::result::Result<::connectrpc::EncodedBody, ::connectrpc::ConnectError> {
+        ::connectrpc::__codegen::encode_view_body_segments(
+            self.reborrow(),
+            self.bytes(),
+            codec,
+        )
+    }
+}
 /// Full service name for this service.
 pub const RUNNER_SERVICE_SERVICE_NAME: &str = "kiln.runner.v1.RunnerService";
 /// Static [`Spec`](::connectrpc::Spec) for the `RegisterRunner` RPC, as seen by the server; the generated client passes it with [`origin`](::connectrpc::Spec::origin) `Client` (compare across sides with [`Spec::same_method`](::connectrpc::Spec::same_method)).
@@ -392,13 +434,19 @@ pub const RUNNER_SERVICE_PREPARE_UPLOAD_SPEC: ::connectrpc::Spec = ::connectrpc:
         ::connectrpc::StreamType::Unary,
     )
     .with_idempotency_level(::connectrpc::IdempotencyLevel::Unknown);
+/// Static [`Spec`](::connectrpc::Spec) for the `MintIdentity` RPC, as seen by the server; the generated client passes it with [`origin`](::connectrpc::Spec::origin) `Client` (compare across sides with [`Spec::same_method`](::connectrpc::Spec::same_method)).
+pub const RUNNER_SERVICE_MINT_IDENTITY_SPEC: ::connectrpc::Spec = ::connectrpc::Spec::server(
+        "/kiln.runner.v1.RunnerService/MintIdentity",
+        ::connectrpc::StreamType::Unary,
+    )
+    .with_idempotency_level(::connectrpc::IdempotencyLevel::Unknown);
 /// RunnerService is what `kiln runner` calls on the server
 /// (docs/design/runner-protocol.md). The runner always calls the server, and
 /// every call is unary and safe to retry.
 ///
 /// RegisterRunner and GetAccessToken need no bearer token, Sync the runner's
 /// access token, and a job's own RPCs (PushJobEvents, CompleteJob,
-/// LookupCache, CommitCache, PrepareUpload) its job token from the
+/// LookupCache, CommitCache, PrepareUpload, MintIdentity) its job token from the
 /// assignment. A job token is for one job and one lease: once the job ends or
 /// is given to another runner, its calls fail with UNAUTHENTICATED.
 ///
@@ -640,6 +688,32 @@ pub trait RunnerService: Send + Sync + 'static {
         Output = ::connectrpc::ServiceResult<
             impl ::connectrpc::Encodable<
                 crate::generated::kiln::runner::v1::PrepareUploadResponse,
+            > + Send + use<'a, Self>,
+        >,
+    > + Send;
+    /// MintIdentity signs an OIDC token for a step granted `identity:`
+    /// (docs/design/secrets.md, phase S6). The supervisor asks for one before
+    /// the step starts and again before it expires; the job process never
+    /// holds a credential that can mint. Refused for runs from forks.
+    ///
+    /// `'a` lets the response body borrow from `&self` (e.g. server-resident state).
+    ///
+    /// `request` is borrowed from the request body and is valid for the
+    /// duration of the call; message fields are read directly on it
+    /// (zero-copy). The response cannot borrow from `request` — use
+    /// `.to_owned_message()` (or copy the specific fields) for anything
+    /// returned, stored, or moved into `tokio::spawn`.
+    fn mint_identity<'a>(
+        &'a self,
+        ctx: ::connectrpc::RequestContext,
+        request: ::connectrpc::ServiceRequest<
+            '_,
+            crate::generated::kiln::runner::v1::MintIdentityRequest,
+        >,
+    ) -> impl ::std::future::Future<
+        Output = ::connectrpc::ServiceResult<
+            impl ::connectrpc::Encodable<
+                crate::generated::kiln::runner::v1::MintIdentityResponse,
             > + Send + use<'a, Self>,
         >,
     > + Send;
@@ -907,6 +981,35 @@ impl<S: RunnerService> RunnerServiceExt for S {
                 },
             )
             .with_spec(RUNNER_SERVICE_PREPARE_UPLOAD_SPEC)
+            .route_view(
+                RUNNER_SERVICE_SERVICE_NAME,
+                "MintIdentity",
+                {
+                    let svc = ::std::sync::Arc::clone(&self);
+                    ::connectrpc::view_handler_fn(move |
+                        ctx,
+                        req: ::buffa::view::OwnedView<
+                            crate::generated::kiln::runner::v1::__buffa::view::MintIdentityRequestView<
+                                'static,
+                            >,
+                        >,
+                        format|
+                    {
+                        let svc = ::std::sync::Arc::clone(&svc);
+                        async move {
+                            let sreq = ::connectrpc::ServiceRequest::<
+                                crate::generated::kiln::runner::v1::MintIdentityRequest,
+                            >::from_parts(req.reborrow(), req.bytes());
+                            svc.mint_identity(ctx, sreq)
+                                .await?
+                                .encode::<
+                                    crate::generated::kiln::runner::v1::MintIdentityResponse,
+                                >(format)
+                        }
+                    })
+                },
+            )
+            .with_spec(RUNNER_SERVICE_MINT_IDENTITY_SPEC)
     }
 }
 /// Type-inference marker used by [`Router::add_service`](::connectrpc::Router::add_service).
@@ -1007,6 +1110,12 @@ impl<T: RunnerService> ::connectrpc::Dispatcher for RunnerServiceServer<T> {
                 Some(
                     ::connectrpc::dispatcher::codegen::MethodDescriptor::unary(false)
                         .with_spec(RUNNER_SERVICE_PREPARE_UPLOAD_SPEC),
+                )
+            }
+            "MintIdentity" => {
+                Some(
+                    ::connectrpc::dispatcher::codegen::MethodDescriptor::unary(false)
+                        .with_spec(RUNNER_SERVICE_MINT_IDENTITY_SPEC),
                 )
             }
             _ => None,
@@ -1197,6 +1306,28 @@ impl<T: RunnerService> ::connectrpc::Dispatcher for RunnerServiceServer<T> {
                         .await?
                         .encode::<
                             crate::generated::kiln::runner::v1::PrepareUploadResponse,
+                        >(format)
+                })
+            }
+            "MintIdentity" => {
+                let svc = ::std::sync::Arc::clone(&self.inner);
+                Box::pin(async move {
+                    let body = ::connectrpc::dispatcher::codegen::request_proto_bytes::<
+                        crate::generated::kiln::runner::v1::MintIdentityRequest,
+                    >(request.encoded()?, format)?;
+                    let req: crate::generated::kiln::runner::v1::__buffa::view::MintIdentityRequestView<
+                        '_,
+                    > = ::connectrpc::dispatcher::codegen::decode_borrowed_request_view(
+                        &body,
+                        ctx.decode_options(),
+                    )?;
+                    let req = ::connectrpc::ServiceRequest::<
+                        crate::generated::kiln::runner::v1::MintIdentityRequest,
+                    >::from_parts(&req, &body);
+                    svc.mint_identity(ctx, req)
+                        .await?
+                        .encode::<
+                            crate::generated::kiln::runner::v1::MintIdentityResponse,
                         >(format)
                 })
             }
@@ -1680,6 +1811,51 @@ where
                 &self.transport,
                 &self.config,
                 RUNNER_SERVICE_PREPARE_UPLOAD_SPEC
+                    .with_origin(::connectrpc::SpecOrigin::Client),
+                request,
+                options,
+            )
+            .await
+    }
+    /// Call the MintIdentity RPC. Sends a request to /kiln.runner.v1.RunnerService/MintIdentity.
+    pub async fn mint_identity(
+        &self,
+        request: crate::generated::kiln::runner::v1::MintIdentityRequest,
+    ) -> Result<
+        ::connectrpc::client::UnaryResponse<
+            ::buffa::view::OwnedView<
+                crate::generated::kiln::runner::v1::__buffa::view::MintIdentityResponseView<
+                    'static,
+                >,
+            >,
+        >,
+        ::connectrpc::ConnectError,
+    > {
+        self.mint_identity_with_options(
+                request,
+                ::connectrpc::client::CallOptions::default(),
+            )
+            .await
+    }
+    /// Call the MintIdentity RPC with explicit per-call options. Options override [`ClientConfig`](::connectrpc::client::ClientConfig) defaults.
+    pub async fn mint_identity_with_options(
+        &self,
+        request: crate::generated::kiln::runner::v1::MintIdentityRequest,
+        options: ::connectrpc::client::CallOptions,
+    ) -> Result<
+        ::connectrpc::client::UnaryResponse<
+            ::buffa::view::OwnedView<
+                crate::generated::kiln::runner::v1::__buffa::view::MintIdentityResponseView<
+                    'static,
+                >,
+            >,
+        >,
+        ::connectrpc::ConnectError,
+    > {
+        ::connectrpc::client::call_unary(
+                &self.transport,
+                &self.config,
+                RUNNER_SERVICE_MINT_IDENTITY_SPEC
                     .with_origin(::connectrpc::SpecOrigin::Client),
                 request,
                 options,

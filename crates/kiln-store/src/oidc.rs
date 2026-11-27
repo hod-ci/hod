@@ -10,8 +10,10 @@ use std::time::Duration;
 
 use sqlx::types::time::OffsetDateTime;
 
+use uuid::Uuid;
+
 use crate::secrets::Sealed;
-use crate::{Result, Store};
+use crate::{OrgId, Result, Store};
 
 /// A signing key.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,6 +41,29 @@ pub struct NewOidcKey {
     pub public_der: Vec<u8>,
     /// The private key, sealed for `kid`.
     pub sealed: Sealed,
+}
+
+/// A token signed for a step: the audit trail.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IdentityRelease {
+    /// The job.
+    pub job_id: Uuid,
+    /// The job's attempt.
+    pub attempt: i32,
+    /// The step, by index in the job.
+    pub step: i32,
+    /// The grant's name.
+    pub name: String,
+    /// The token's audience.
+    pub audience: String,
+    /// The token's `jti`.
+    pub jti: Uuid,
+    /// The key that signed it.
+    pub kid: String,
+    /// When it was signed.
+    pub issued_at: OffsetDateTime,
+    /// When it expires.
+    pub expires_at: OffsetDateTime,
 }
 
 /// Serialises creating and rotating keys across servers.
@@ -220,6 +245,58 @@ impl Store {
                 created_at: r.created_at,
                 activates_at: r.activates_at,
                 retires_at: r.retires_at,
+            })
+            .collect())
+    }
+
+    /// Records a token signed for a step.
+    pub async fn record_identity_release(&self, org: OrgId, r: &IdentityRelease) -> Result<()> {
+        sqlx::query!(
+            "INSERT INTO identity_releases
+                 (org_id, job_id, attempt, step, name, audience, jti, kid, issued_at, expires_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+            org.0,
+            r.job_id,
+            r.attempt,
+            r.step,
+            r.name,
+            r.audience,
+            r.jti,
+            r.kid,
+            r.issued_at,
+            r.expires_at
+        )
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// A job's signed tokens, in the order they were signed.
+    pub async fn identity_releases(
+        &self,
+        org: OrgId,
+        job_id: Uuid,
+    ) -> Result<Vec<IdentityRelease>> {
+        let rows = sqlx::query!(
+            "SELECT job_id, attempt, step, name, audience, jti, kid, issued_at, expires_at
+             FROM identity_releases WHERE org_id = $1 AND job_id = $2 ORDER BY id",
+            org.0,
+            job_id
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|r| IdentityRelease {
+                job_id: r.job_id,
+                attempt: r.attempt,
+                step: r.step,
+                name: r.name,
+                audience: r.audience,
+                jti: r.jti,
+                kid: r.kid,
+                issued_at: r.issued_at,
+                expires_at: r.expires_at,
             })
             .collect())
     }

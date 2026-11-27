@@ -65,6 +65,8 @@ pub mod __buffa {
         reg.register_json_any(super::__COMMIT_CACHE_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__PREPARE_UPLOAD_REQUEST_JSON_ANY);
         reg.register_json_any(super::__PREPARE_UPLOAD_RESPONSE_JSON_ANY);
+        reg.register_json_any(super::__MINT_IDENTITY_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__MINT_IDENTITY_RESPONSE_JSON_ANY);
     }
 }
 #[doc(inline)]
@@ -199,5 +201,13 @@ pub use self::__buffa::view::PrepareUploadRequestOwnedView;
 pub use self::__buffa::view::PrepareUploadResponseView;
 #[doc(inline)]
 pub use self::__buffa::view::PrepareUploadResponseOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::MintIdentityRequestView;
+#[doc(inline)]
+pub use self::__buffa::view::MintIdentityRequestOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::MintIdentityResponseView;
+#[doc(inline)]
+pub use self::__buffa::view::MintIdentityResponseOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;
