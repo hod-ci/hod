@@ -686,6 +686,29 @@ pub fn granted_secrets(
     event: &ir::Event,
     only: Option<&[String]>,
 ) -> Result<std::collections::BTreeSet<String>, Error> {
+    granted(pipeline, event, only, |step| {
+        step.secrets.iter().map(|g| g.name.clone()).collect()
+    })
+}
+
+/// The names of the OIDC identity grants those jobs' steps have, decided
+/// the same way: what `kiln run --identity` must name.
+pub fn granted_identities(
+    pipeline: &Pipeline,
+    event: &ir::Event,
+    only: Option<&[String]>,
+) -> Result<std::collections::BTreeSet<String>, Error> {
+    granted(pipeline, event, only, |step| {
+        step.identities.iter().map(|g| g.name.clone()).collect()
+    })
+}
+
+fn granted(
+    pipeline: &Pipeline,
+    event: &ir::Event,
+    only: Option<&[String]>,
+    names: impl Fn(&ir::Step) -> Vec<String>,
+) -> Result<std::collections::BTreeSet<String>, Error> {
     let selected = select(&pipeline.ir.jobs, only)?;
     let vars = pipeline.eval_vars(event).ok();
     let skipped = |job: &ir::Job, x: Option<&ir::Expr>| {
@@ -705,8 +728,9 @@ pub fn granted_secrets(
             continue;
         }
         for step in &job.steps {
-            if !step.secrets.is_empty() && !skipped(job, step.condition.as_option()) {
-                out.extend(step.secrets.iter().map(|g| g.name.clone()));
+            let granted = names(step);
+            if !granted.is_empty() && !skipped(job, step.condition.as_option()) {
+                out.extend(granted);
             }
         }
     }

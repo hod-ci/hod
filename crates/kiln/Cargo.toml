@@ -11,6 +11,8 @@ name = "kiln"
 path = "src/main.rs"
 
 [dependencies]
+# Reading a local OIDC token's expiry (kiln run --identity).
+base64.workspace = true
 buffa.workspace = true
 clap = { workspace = true, features = ["env"] }
 clap_complete.workspace = true
@@ -36,7 +38,6 @@ url.workspace = true
 yaml-rust2.workspace = true
 
 [dev-dependencies]
-base64.workspace = true
 insta.workspace = true
 kiln-server = { workspace = true, features = ["testing"] }
 reqwest = { workspace = true, features = ["json"] }

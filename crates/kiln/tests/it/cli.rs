@@ -384,6 +384,32 @@ fn run_passes_secrets_from_env_file_and_cmd_and_masks_them() {
 }
 
 #[test]
+fn run_gives_steps_identity_from_a_command_and_masks_it() {
+    if !kiln_executor::Docker::available_for_tests() {
+        return;
+    }
+    let pipeline = "version: 0\non: [push]\njobs:\n  a:\n    image: alpine:3.22\n    steps:\n      - run: echo \"token $(cat \"$KILN_IDENTITY_TOKEN_FILE\")\" && ls /run/kiln/identity\n        identity: [{name: aws, audience: sts.amazonaws.com}]\n";
+    let out = run_pipeline(
+        "identity",
+        pipeline,
+        &["--identity", "aws=cmd:echo local-token-0123456789"],
+    );
+    let (s, err) = (text(&out.stdout), text(&out.stderr));
+    assert!(out.status.success(), "{s}\n{err}");
+    assert!(s.contains("a │ token ***") && s.contains("a │ aws"), "{s}");
+    assert!(!s.contains("local-token"), "{s}");
+
+    // Without one, nothing signs tokens locally: the run doesn't start.
+    let out = run_pipeline("no-identity", pipeline, &[]);
+    let err = text(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(
+        err.contains("steps are granted identity aws") && err.contains("--identity aws=cmd:"),
+        "{err}"
+    );
+}
+
+#[test]
 fn run_without_a_granted_secret_fails_before_it_starts() {
     let pipeline = "version: 0\non: [push]\njobs:\n  a:\n    image: alpine:3.22\n    steps:\n      - run: echo ran\n        secrets: [NPM_TOKEN]\n";
     let out = run_pipeline("no-secret", pipeline, &[]);

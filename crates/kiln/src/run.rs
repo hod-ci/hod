@@ -11,6 +11,7 @@ use kiln_executor::Docker;
 use crate::console::Console;
 use crate::{EventArgs, FileArg, Result, event, git, load};
 
+mod identity;
 mod secrets;
 
 /// How many old run directories (logs, files) to keep.
@@ -54,6 +55,12 @@ pub(crate) struct RunArgs {
     /// bytes or more, to be masked in the logs
     #[arg(long = "secret", value_name = "NAME=SOURCE", value_parser = secrets::parse)]
     secrets: Vec<secrets::SecretArg>,
+    /// Where an OIDC token a step is granted with `identity:` comes from:
+    /// NAME=cmd:COMMAND, run again before the token expires, or
+    /// NAME=file:PATH, read again; NAME is the grant's name, `token` by
+    /// default. Nothing signs tokens locally, so every grant needs one
+    #[arg(long = "identity", value_name = "NAME=SOURCE", value_parser = identity::parse)]
+    identities: Vec<identity::IdentityArg>,
     /// Print services' output as it comes. Without it, a service's last
     /// lines are printed when its job fails; all of it is in the run's logs
     #[arg(long)]
@@ -94,6 +101,9 @@ pub(crate) fn run(args: RunArgs) -> Result<ExitCode> {
     let granted = kiln_engine::granted_secrets(&pipeline, &event, opts.only.as_deref())?;
     opts.secrets = secrets::resolve(&args.secrets, &granted, crate::context::interactive())?;
     opts.hide_env = secrets::env_sources(&args.secrets);
+    let granted = kiln_engine::granted_identities(&pipeline, &event, opts.only.as_deref())?;
+    opts.identities = identity::resolve(&args.identities, &granted)?
+        .map(|i| Arc::new(i) as Arc<dyn kiln_engine::Identities>);
 
     let needs_docker = pipeline
         .ir

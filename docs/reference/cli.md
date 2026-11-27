@@ -223,6 +223,9 @@ Options:
       --secret <NAME=SOURCE>
           Where a secret the pipeline grants comes from: NAME=env:VAR, NAME=file:PATH or NAME=cmd:COMMAND; repeat for several. A granted secret without one is asked for on a terminal. Values must be 8 bytes or more, to be masked in the logs
 
+      --identity <NAME=SOURCE>
+          Where an OIDC token a step is granted with `identity:` comes from: NAME=cmd:COMMAND, run again before the token expires, or NAME=file:PATH, read again; NAME is the grant's name, `token` by default. Nothing signs tokens locally, so every grant needs one
+
       --service-logs
           Print services' output as it comes. Without it, a service's last lines are printed when its job fails; all of it is in the run's logs
 

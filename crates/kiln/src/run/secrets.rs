@@ -19,7 +19,7 @@ pub(crate) struct SecretArg {
 }
 
 #[derive(Clone, Debug)]
-enum Source {
+pub(crate) enum Source {
     /// An environment variable of `kiln run`, exactly as set.
     Env(String),
     /// A file's contents, exactly: SSH keys need their last newline.
@@ -124,19 +124,25 @@ pub(crate) fn resolve(
 }
 
 fn read(name: &str, source: &Source) -> Result<SecretString> {
+    read_source("--secret", name, source)
+}
+
+/// What `source` gives, for `flag NAME` (`--secret` or `--identity`) in
+/// error messages.
+pub(crate) fn read_source(flag: &str, name: &str, source: &Source) -> Result<SecretString> {
     let value = match source {
         Source::Env(var) => std::env::var(var).map_err(|e| match e {
-            std::env::VarError::NotPresent => format!("kiln run: --secret {name}: {var} isn't set"),
+            std::env::VarError::NotPresent => format!("kiln run: {flag} {name}: {var} isn't set"),
             std::env::VarError::NotUnicode(_) => {
-                format!("kiln run: --secret {name}: {var} isn't UTF-8")
+                format!("kiln run: {flag} {name}: {var} isn't UTF-8")
             }
         })?,
         Source::File(path) => {
             let bytes = std::fs::read(path)
-                .map_err(|e| format!("kiln run: --secret {name}: {}: {e}", path.display()))?;
+                .map_err(|e| format!("kiln run: {flag} {name}: {}: {e}", path.display()))?;
             String::from_utf8(bytes).map_err(|_| {
                 format!(
-                    "kiln run: --secret {name}: {} isn't UTF-8 text",
+                    "kiln run: {flag} {name}: {} isn't UTF-8 text",
                     path.display()
                 )
             })?
@@ -148,16 +154,16 @@ fn read(name: &str, source: &Source) -> Result<SecretString> {
                 .stdin(Stdio::inherit())
                 .stderr(Stdio::inherit())
                 .output()
-                .map_err(|e| format!("kiln run: --secret {name}: running sh: {e}"))?;
+                .map_err(|e| format!("kiln run: {flag} {name}: running sh: {e}"))?;
             if !out.status.success() {
                 return Err(format!(
-                    "kiln run: --secret {name}: the command failed ({})",
+                    "kiln run: {flag} {name}: the command failed ({})",
                     out.status
                 )
                 .into());
             }
             let mut s = String::from_utf8(out.stdout).map_err(|_| {
-                format!("kiln run: --secret {name}: the command's output isn't UTF-8")
+                format!("kiln run: {flag} {name}: the command's output isn't UTF-8")
             })?;
             if s.ends_with('\n') {
                 s.pop();
