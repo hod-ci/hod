@@ -133,6 +133,8 @@ pub(crate) fn run(args: RunArgs) -> Result<ExitCode> {
         copy_files(&report, dir)?;
     }
     kiln_engine::prune_runs(&state, KEEP_RUNS);
+    // After the run, so the entries it used count as just used.
+    kiln_engine::prune_caches(&state);
     Ok(if report.success() {
         ExitCode::SUCCESS
     } else {

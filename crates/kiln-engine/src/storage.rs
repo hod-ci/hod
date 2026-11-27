@@ -7,6 +7,7 @@
 //! them on this machine.
 
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 use std::{fmt, fs, io, thread};
 
 use crate::files;
@@ -109,7 +110,9 @@ pub trait Storage: Send + Sync {
 /// `<run dir>/files/<job>/` (with [`kiln_pipeline::path_name`]), step-cache entries in
 /// `<state dir>/steps/<key>/entry/`, and dependency caches in
 /// `<state dir>/deps/<family>/<key>/entry/`, only the newest of a family
-/// kept. Entries are marked complete by a `done` file.
+/// kept. Entries are marked complete by a `done` file, which holds their
+/// size in bytes; a hit touches a `used` file beside it, which
+/// [`prune_caches`] goes by.
 #[derive(Debug, Clone)]
 pub struct LocalStorage {
     state_dir: PathBuf,
@@ -153,6 +156,7 @@ impl Storage for LocalStorage {
         if !entry.join("done").exists() {
             return Ok(None);
         }
+        mark_used(&entry);
         Ok(Some(entry.join("entry")))
     }
 
@@ -164,6 +168,7 @@ impl Storage for LocalStorage {
         let dir = self.state_dir.join("deps").join(family);
         let exact = dir.join(key);
         if exact.join("done").exists() {
+            mark_used(&exact);
             return Ok(Some((exact.join("entry"), true)));
         }
         let Ok(found) = fs::read_dir(&dir) else {
@@ -176,7 +181,10 @@ impl Storage for LocalStorage {
                 Some((t, e.path()))
             })
             .max();
-        Ok(newest.map(|(_, p)| (p.join("entry"), false)))
+        Ok(newest.map(|(_, p)| {
+            mark_used(&p);
+            (p.join("entry"), false)
+        }))
     }
 
     fn deps_put(&self, family: &str, key: &str, staged: &Path) -> Result<(), StorageError> {
@@ -193,9 +201,99 @@ impl Storage for LocalStorage {
     }
 }
 
-/// Puts `staged` at `<entry>/<name>` and marks it done, unless the entry is
-/// already done. The entry is built beside its final place and renamed in,
-/// so it becomes visible atomically.
+/// Records that a cache entry was just used: [`prune_caches`] keeps the
+/// most recently used entries. Not the `done` file, whose time
+/// [`LocalStorage::deps_get`] picks a family's newest entry by.
+fn mark_used(entry: &Path) {
+    let _ = fs::write(entry.join("used"), "");
+}
+
+/// How long a local cache entry is kept unused: as long as the server
+/// keeps one (`KILN_CACHE_KEEP_DAYS`, 7 by default).
+pub const CACHE_KEEP: Duration = Duration::from_secs(7 * 24 * 3600);
+
+/// The most the local caches (step and dependency entries together) may
+/// hold, in bytes: 20 GiB. The server caps each scope at 10 GiB; a machine
+/// holds the caches of all its projects.
+pub const CACHE_MAX_BYTES: u64 = 20 << 30;
+
+/// Deletes the local cache entries (`<state dir>/steps/<key>/` and
+/// `<state dir>/deps/<family>/<key>/`) unused for [`CACHE_KEEP`], then the
+/// least recently used ones until all of them hold at most
+/// [`CACHE_MAX_BYTES`]. Entries being built (`.tmp-*`, or no `done` file
+/// yet) are left alone. Best effort: what can't be read or deleted stays.
+pub fn prune_caches(state_dir: &Path) {
+    prune_caches_with(state_dir, CACHE_KEEP, CACHE_MAX_BYTES);
+}
+
+fn prune_caches_with(state_dir: &Path, keep: Duration, max_bytes: u64) {
+    let mut entries = Vec::new();
+    let mut families = Vec::new();
+    let mut collect = |dir: &Path| {
+        let Ok(found) = fs::read_dir(dir) else {
+            return;
+        };
+        for e in found.flatten() {
+            let path = e.path();
+            if e.file_name().to_string_lossy().contains(".tmp-") {
+                continue;
+            }
+            let Ok(done) = fs::read_to_string(path.join("done")) else {
+                continue;
+            };
+            let used = ["used", "done"]
+                .iter()
+                .find_map(|f| path.join(f).metadata().ok()?.modified().ok())
+                .unwrap_or(SystemTime::UNIX_EPOCH);
+            let size = done
+                .trim()
+                .parse()
+                .unwrap_or_else(|_| dir_size(&path.join("entry")));
+            entries.push((used, size, path));
+        }
+    };
+    collect(&state_dir.join("steps"));
+    if let Ok(found) = fs::read_dir(state_dir.join("deps")) {
+        for family in found.flatten() {
+            collect(&family.path());
+            families.push(family.path());
+        }
+    }
+    // Newest first: the oldest are at the end, to be popped.
+    entries.sort_by_key(|e| std::cmp::Reverse(e.0));
+    let cutoff = SystemTime::now().checked_sub(keep);
+    let mut total: u64 = entries.iter().map(|e| e.1).sum();
+    while let Some((used, size, path)) = entries.pop() {
+        let expired = cutoff.is_some_and(|c| used < c);
+        if !expired && total <= max_bytes {
+            break;
+        }
+        if fs::remove_dir_all(&path).is_ok() {
+            total = total.saturating_sub(size);
+        }
+    }
+    for family in families {
+        // Only succeeds once the family is empty.
+        let _ = fs::remove_dir(family);
+    }
+}
+
+/// The bytes in the files under `path`, not following symlinks.
+fn dir_size(path: &Path) -> u64 {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return 0;
+    };
+    if !meta.is_dir() {
+        return meta.len();
+    }
+    fs::read_dir(path).map_or(0, |found| {
+        found.flatten().map(|e| dir_size(&e.path())).sum()
+    })
+}
+
+/// Puts `staged` at `<entry>/<name>` and marks it done, with its size,
+/// unless the entry is already done. The entry is built beside its final
+/// place and renamed in, so it becomes visible atomically.
 fn put_entry(entry: &Path, name: &str, staged: &Path) -> Result<(), StorageError> {
     if entry.join("done").exists() {
         return Ok(());
@@ -209,7 +307,8 @@ fn put_entry(entry: &Path, name: &str, staged: &Path) -> Result<(), StorageError
     let built = (|| -> Result<(), StorageError> {
         fs::create_dir_all(&tmp)?;
         move_dir(staged, &tmp.join(name))?;
-        fs::write(tmp.join("done"), "")?;
+        let size = dir_size(&tmp.join(name));
+        fs::write(tmp.join("done"), size.to_string())?;
         Ok(fs::rename(&tmp, entry)?)
     })();
     if built.is_err() {
@@ -231,3 +330,6 @@ fn move_dir(from: &Path, to: &Path) -> Result<(), StorageError> {
     let _ = fs::remove_dir_all(from);
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

@@ -37,7 +37,10 @@ pub use kiln_api::JobResult;
 pub use kiln_api::ReasonCode;
 pub use kiln_executor::{MASK, MIN_VALUE, MaskStream, Masker, unmaskable};
 pub use kiln_pipeline::failure::Cause;
-pub use storage::{LocalStorage, Storage, StorageError, StorageErrorKind};
+pub use storage::{
+    CACHE_KEEP, CACHE_MAX_BYTES, LocalStorage, Storage, StorageError, StorageErrorKind,
+    prune_caches,
+};
 
 use job::{prepare, run_work};
 use matrix::FailFast;

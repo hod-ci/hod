@@ -152,6 +152,8 @@ An entry holds `files/` (the step's files, laid out like the workspace) and `out
 - Every problem is a log line, never a failure: the job only gets slower.
 - Locally they are kept in `~/.cache/kiln/deps/<family>/<key>/`, only the newest of a family; on a runner they are server cache entries of kind `dependency`.
 
+**Local retention.** At the end of each `kiln run`, local step and dependency cache entries unused for 7 days are deleted, as the server does. Then the least recently used entries go until together they hold at most 20 GiB (the server caps each scope at 10 GiB, but one machine holds the caches of all its projects). An entry's `done` file holds its size, and a hit touches a `used` file beside it. Entries still being built are never deleted.
+
 ## 7. Logs and run state
 
 Each run gets a directory, `~/.cache/kiln/runs/<id>/`, with `logs/<job>/NN.log` per step (`00-setup.log` for image pulls), `logs/<job>/service-<name>.log` per service, `files/<job>/` and `outputs/<job>/`. `kiln run` keeps the 20 newest run directories.
