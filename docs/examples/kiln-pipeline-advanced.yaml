@@ -3,6 +3,8 @@
 # explicit `uses:` of a first-party component from the kiln-components repo.
 # Example project: Go CLI (cross-platform) + TypeScript web UI (npm) + Java SDK (Maven Central)
 # + a multi-arch container image.
+# A sketch of where the format is going: `uses:`/`with:` components, `reports:`, `annotate:` and
+# the `maven` cache preset aren't built yet (v0 rejects them).
 version: 0
 on:
   push:
@@ -21,8 +23,8 @@ jobs:
     # lockfiles, e.g. npm → ~/.npm keyed on package-lock.json. The step still runs, just faster.
     # (Different from step caching via `cache.inputs`, which skips a step entirely.)
     cache: [go, npm]
-    docker: true                        # core: runner gives the job a Docker daemon (rootless
-                                        # sidecar) so Testcontainers works without DinD hacks
+    docker: true                        # core: the job gets a Docker daemon of its own (a
+                                        # privileged dind sidecar, ADR-0012), so Testcontainers works
     steps:
       # Toolchains: explicit setup components. They read versions from repo files, download
       # (cached by tool/version/os/arch), and add the tool to PATH for later steps.
@@ -107,7 +109,7 @@ jobs:
     needs: [test]
     if: vars.is_tag
     image: maven:3.9-eclipse-temurin-21
-    cache: [maven]
+    cache: [maven]                      # not a preset yet: go, npm, pip and rust are
     steps:
       - uses: kiln/maven-settings@v1    # writes ~/.m2/settings.xml with the <server> entry
         with: { server-id: central }

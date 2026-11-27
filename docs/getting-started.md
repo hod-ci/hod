@@ -10,7 +10,7 @@ You need:
 
 - **Linux**, on x86_64 or arm64. There are no macOS or Windows binaries yet.
 - **Docker**, running, and usable by your user (`docker ps` works without sudo).
-- **git**. Projects don't have to be git repositories, but Kiln uses git to decide which files a job gets.
+- **git**. Projects don't have to be git repositories, but `kiln run` uses git for its defaults: the branch, the commit, and the changed files for `--base`.
 - **A GitHub account with access to [itayporezky/kiln](https://github.com/itayporezky/kiln)**. The repository is private for now, so downloads need you to be logged in.
 
 With the [GitHub CLI](https://cli.github.com) logged in (`gh auth login`):
@@ -113,7 +113,7 @@ What each part does:
 - **`files`** on a step lists files or directories it produces. When the job succeeds, they are copied into every job that directly `needs` it, at the same paths. A job that fails keeps the ones that exist, so you can look at what it left behind. Besides `outputs` (below), nothing else passes between jobs: each job starts from a fresh copy of your project.
 - **`outputs`** on a step declares typed values it writes, one file each in `$KILN_OUTPUTS`: `outputs: {version: string, publish: bool}` with `echo 1.2.0 > "$KILN_OUTPUTS/version"`. Jobs that directly `needs` it read them as `jobs.<job>.outputs.<name>`, type-checked, in `if:` and `${{ }}`. The types are `string` (trailing newlines dropped), `bool`, `int` and `list(string)` (a JSON array); each output is at most 16 KiB, so anything bigger goes in `files`.
 - **`secrets`** on a step (or a job, for every step) grants it secrets by name: `secrets: [NPM_TOKEN, {name: SLACK, env: SLACK_TOKEN}]`. Each is a file in `$KILN_SECRETS`, and with `env` also a variable, for that step only; its value is `***` in the logs (also base64-, URL- or JSON-encoded), and the step is never cached. Values must be 8 bytes or more. `kiln run` asks where each comes from: `--secret NPM_TOKEN=env:NPM_TOKEN`, `=file:PATH` or `=cmd:"op read op://ci/npm/token"`, or prompts on a terminal.
-- **`identity`** on a step (or a job) gives it a short-lived OIDC token signed by the Kiln server, for clouds and Vault to trust instead of a stored key: `identity: {audience: sts.amazonaws.com}`, or a list of `{name, audience}` for several. Each token is a file in `/run/kiln/identity/<name>` (`token` by default), refreshed while the step runs and masked in the logs; `$KILN_IDENTITY_TOKEN_FILE` is the first. Fork pull requests get none, and the step is never cached.
+- **`identity`** on a step (or a job) gives it a short-lived OIDC token signed by the Kiln server, for clouds and Vault to trust instead of a stored key: `identity: {audience: sts.amazonaws.com}`, or a list of `{name, audience}` for several. Each token is a file in `/run/kiln/identity/<name>` (`token` by default), refreshed while the step runs and masked in the logs; `$KILN_IDENTITY_TOKEN_FILE` is the first. Fork pull requests get none, and the step is never cached. `kiln run` signs no tokens: say where each one comes from with `--identity token=cmd:"vault print token"` or `=file:PATH`.
 - **`env`** sets environment variables, on a job or a step. `${{ ... }}` is a CEL expression whose value is put into the variable. Values from the event reach scripts only through variables like this, never pasted into the script, so a branch name can't inject shell code.
 - **`cache: [npm]`** on a job keeps npm's download cache between runs. Presets exist for `npm`, `pip`, `go` and `rust` (`kiln plan --expand` shows what one becomes). Your own: `cache: [{paths: [$HOME/.m2/repository], key_files: [pom.xml]}]`; paths are expanded in the job's shell, so `$HOME` is the container's.
 - **`cache.inputs`** on a step is the step cache: when nothing the step depends on changed (the files matching the inputs, its script, env, image, and the files it got from needed jobs), the step is skipped and its declared files are restored. Use it on steps whose result only depends on those inputs.
@@ -171,6 +171,8 @@ kiln run -j 2                          # at most two jobs at once (default: CPUs
 kiln run --no-cache                    # run every step: ignore the step cache
 kiln run --files out                   # copy each job's files into out/<job>/ (out/ in .gitignore)
 kiln run --keep-workspaces             # keep the jobs' workspaces, to look around after
+kiln run --secret NPM_TOKEN=env:NPM_TOKEN     # where a granted secret comes from
+kiln run --identity token=file:token.jwt      # where an identity token comes from
 ```
 
 `kiln plan` takes the same event flags and prints, without running anything, which jobs and steps would run and why the others wouldn't. Both also take `--event-file event.json` (a `kiln.v1.Event` in proto JSON) and `--file` for a pipeline somewhere other than `.kiln/pipeline.yaml`. `kiln compile` prints the compiled pipeline as JSON.
@@ -198,7 +200,7 @@ jobs:
 - **Steps can't reach the internet** (`npm ci` or `apt-get` hang or can't resolve names): Docker's default bridge network doesn't work on some machines. Try `kiln run --network host`.
 - **A step can't find a tool**: the job's image doesn't have it. Pick an image that does, or install it in a step.
 - **Files are owned by root afterwards**: they aren't in your project; jobs work on a copy. Only `--files` copies files back, owned by you.
-- **`not supported in v0 yet`**: the key is part of the design but not built yet (`services`, `secrets`, `uses`, `timeout` and others). Tell us which ones you missed.
+- **`not supported in v0 yet`**: the key is part of the design but not built yet (`uses`, `environment`, `checkout`, `reports` and others). Tell us which ones you missed.
 - **A step was skipped as `(cached)`** when you didn't expect it: its inputs didn't change. `--no-cache` runs everything.
 
 ## Coming from GitHub Actions
@@ -230,9 +232,17 @@ Kiln looks like GitHub Actions on purpose, but it isn't compatible with it, and 
 | `strategy.matrix.include` / `exclude` | another entry of the `matrix:` list |
 | `${{ matrix.os }}` | the same, as a string |
 | a gate job such as `alls-green` for branch protection | require the `kiln (pull_request)` status |
-| `services`, `secrets`, `environment`, `uses:` | not in v0 yet |
+| `services: {postgres: {image: postgres:16, ports: [...]}}` | `services: {postgres: {image: postgres:16}}`; steps reach it at `localhost` or `postgres` |
+| `${{ secrets.SLACK_TOKEN }}` | `secrets: [{name: SLACK_TOKEN, env: SLACK_TOKEN}]` on the step |
+| `permissions: id-token: write` and a cloud's login action | `identity: {audience: sts.amazonaws.com}`, then the cloud's CLI with `$KILN_IDENTITY_TOKEN_FILE` |
+| `timeout-minutes: 30` | `timeout: 30m` |
+| `continue-on-error: true` | `allow_failure: true` |
+| `concurrency: {group: ..., cancel-in-progress: true}` | `concurrency: {group: ..., policy: cancel_other}` |
+| `on: schedule: - cron: ...` | `kiln schedules create nightly --cron '...'` on the server |
+| job `outputs:` from `$GITHUB_OUTPUT` | `outputs: {version: string}` on a step, written to `$KILN_OUTPUTS/version` |
+| `environment:`, `uses:` | not in v0 yet |
 
-The workflow in [docs/examples/github-ci.yml](examples/github-ci.yml), without its Postgres service and its deploy credentials (not in v0 yet), becomes:
+The workflow in [docs/examples/github-ci.yml](examples/github-ci.yml), without its deploy environment (not in v0 yet), becomes:
 
 ```yaml
 version: 0
@@ -250,10 +260,14 @@ jobs:
     matrix: {go: ["1.22", "1.23"]}
     image: golang:${{ matrix.go }}
     cache: [go]
+    services:
+      postgres:
+        image: postgres:16
+        env: {POSTGRES_PASSWORD: test}
     steps:
       - run: go test ./...
-        cache:
-          inputs: [go.mod, go.sum, "**/*.go"]
+        env:
+          DATABASE_URL: postgres://postgres:test@localhost:5432/postgres
 
   lint:
     image: golangci/golangci-lint:v1.61
@@ -272,14 +286,21 @@ jobs:
   deploy:
     needs: [build]
     if: vars.is_deploy
-    image: alpine:3.22
+    image: amazon/aws-cli:2.22.0
+    identity: {audience: sts.amazonaws.com}   # no stored AWS key
+    env:
+      AWS_ROLE_ARN: arn:aws:iam::123456789012:role/deploy
+      AWS_REGION: us-east-1
     steps:
-      - run: ./scripts/deploy.sh "$SHA"
+      - run: |
+          export AWS_WEB_IDENTITY_TOKEN_FILE="$KILN_IDENTITY_TOKEN_FILE"
+          ./scripts/deploy.sh "$SHA"
+        secrets: [{name: SLACK_TOKEN, env: SLACK_TOKEN}]
         env:
           SHA: ${{ event.sha }}
 ```
 
-[docs/examples/kiln-pipeline.yaml](examples/kiln-pipeline.yaml) shows where the format is going, with the keys that v0 doesn't have yet.
+[docs/examples/kiln-pipeline.yaml](examples/kiln-pipeline.yaml) shows where the format is going: it also uses `environment:` and `uses:` components, which v0 doesn't have yet.
 
 ## Feedback
 

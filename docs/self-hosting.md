@@ -45,7 +45,7 @@ Outside a checkout, a command that needs a run offers a list of recent ones on a
 
 ## Configuration
 
-The server reads environment variables, or a TOML file with `kiln-server --config FILE`.
+The server reads environment variables, or a TOML file with `kiln-server --config FILE` (or `KILN_CONFIG`); environment variables override the file.
 
 | Variable | Default | |
 |---|---|---|
@@ -67,6 +67,7 @@ The server reads environment variables, or a TOML file with `kiln-server --confi
 | `KILN_TLS_CERT`, `KILN_TLS_KEY` | | PEM files to serve https; reloaded on SIGHUP ([TLS](#tls)) |
 | `KILN_SECRETS_KEY_FILE` | | The key stored secrets are encrypted with; without it, none can be stored ([Secrets](#secrets)) |
 | `KILN_SECRETS_OLD_KEY_FILES` | | Old keys, comma-separated, until `kiln-server rotate-key` has moved off them |
+| `KILN_RUNNER_DOWNLOADS` | `/usr/share/kiln/runners` in the image | The `kiln-runner` builds the server hands out ([Runners](#runners)) |
 | `KILN_OIDC_ISSUER_URL` | `KILN_PUBLIC_URL` | Where clouds fetch the OIDC discovery document and JWKS ([OIDC identity](#oidc-identity)) |
 | `KILN_FORGEJO_*` | | [Forgejo](#forgejo-and-gitea) |
 | `KILN_GITLAB_*` | | [GitLab](#gitlab) |
@@ -100,7 +101,7 @@ The runner is its own binary, `kiln-runner` ([ADR-0007](adr/0007-rust.md)). The 
 KILN_RUNNER_TOKEN=<token> kiln runner start --server https://ci.example.com
 ```
 
-`kiln runner start` runs `kiln-runner start` with the rest of its arguments, and the server and TLS settings `kiln login` saved. See `kiln runner start --help` (or [docs/reference/runner.md](reference/runner.md)) for `--labels`, `--slots` and `--network host`.
+`kiln runner start` runs `kiln-runner start` with the rest of its arguments, and the server and TLS settings `kiln login` saved. See `kiln runner start --help` (or [docs/reference/runner.md](reference/runner.md)) for `--labels`, `--slots` and `--network host`. A runner also reads `KILN_GIT_PROTOCOLS` (`--git-protocols`, `https` by default): the URL schemes it may fetch jobs' repositories with.
 
 - **Getting kiln-runner.** `kiln runner start` uses a `kiln-runner` on `PATH`. Without one, it installs the server's own build into `~/.local/share/kiln/runners`, after asking on a terminal; in scripts and services, run `kiln runner install` first or set `KILN_RUNNER_INSTALL=yes`. Each server hands out the builds of its own version, for x86_64 and aarch64 Linux, at `GET /api/v1/runner-downloads` (no token needed). The image has them in `/usr/share/kiln/runners/<target>/kiln-runner`; point `KILN_RUNNER_DOWNLOADS` at another directory laid out the same way. The release archives (`kiln-runner-<version>-<target>.tar.gz`) and the image's `/usr/local/bin/kiln-runner` work too, with `kiln-runner start --server URL` directly. An installed runner doesn't update itself: after upgrading the server, restart it with `kiln runner start` to install and run the new build.
 - **What runner machines need.** Docker, for job containers. Not git: the runner checks out jobs' commits itself. Jobs on the host executor that call git need it there, like any other tool they use.
@@ -138,7 +139,7 @@ Kiln runs as a GitHub App: pushes and pull requests start runs, each job shows a
 kiln github setup --server https://ci.example.com [--github-org <org>]
 ```
 
-This registers the App through GitHub's manifest flow, writes `github-app.pem` and `github-app.env` (the `KILN_GITHUB_*` settings for the server), and prints the link that installs the App on your repositories. GitHub must reach the server for webhooks; `--webhook-url` sends them to a relay instead.
+This registers the App through GitHub's manifest flow, writes `github-app.pem` and `github-app.env` (the `KILN_GITHUB_*` settings for the server), and prints the link that installs the App on your repositories. GitHub must reach the server for webhooks; `--webhook-url` sends them to a relay instead. Pull requests from forks don't run yet.
 
 ## Upgrading
 
@@ -246,10 +247,10 @@ curl -X POST -H "Authorization: Bearer $KILN_TOKEN" localhost:8080/api/v1/orgs/d
 
 ## Licences
 
-The server is under the GNU AGPL, version 3 only, and the `kiln` command line under the Apache License 2.0 ([LICENSE](../LICENSE)). Running Kiln, modified or not, puts nothing under the AGPL but Kiln itself: your pipelines and the code they build are yours. If you modify the server and let people use it over a network, offer them your modified source (AGPL-3.0, section 13): point `SOURCE_REPOSITORY` in `crates/kiln-server/src/lib.rs` at it, and `GET /api/v1/server` and the server's startup log show it.
+The server is under the GNU AGPL, version 3 only, and the `kiln` command line and `kiln-runner` under the Apache License 2.0 ([LICENSE](../LICENSE)). Running Kiln, modified or not, puts nothing under the AGPL but Kiln itself: your pipelines and the code they build are yours. If you modify the server and let people use it over a network, offer them your modified source (AGPL-3.0, section 13): point `SOURCE_REPOSITORY` in `crates/kiln-server/src/lib.rs` at it, and `GET /api/v1/server` and the server's startup log show it.
 
 What the image ships, and where its licences are:
 
-- **Kiln** (`kiln-server`, `kiln`): `/usr/share/doc/kiln/` holds LICENSE, the licence texts, and `THIRD-PARTY-NOTICES.txt` with the licences of the Rust crates and Go modules compiled in. The release archives of the CLI carry the same files.
+- **Kiln** (`kiln-server`, `kiln`, `kiln-runner`): `/usr/share/doc/kiln/` holds LICENSE, the licence texts, and `THIRD-PARTY-NOTICES.txt` with the licences of the Rust crates and Go modules compiled in. The release archives of the CLI and the runner carry the same files.
 - **The docker CLI** (Apache-2.0, from [docker/cli](https://github.com/docker/cli) at the tag in the Dockerfile): `/usr/share/doc/docker-cli/`.
 - **Debian 13 packages** of the base image, [`gcr.io/distroless/cc-debian13`](https://github.com/GoogleContainerTools/distroless) (glibc, libgcc, ca-certificates, tzdata and the like; some under the GPL or LGPL): each one's licence is in `/usr/share/doc/<package>/copyright`, and its version in `/var/lib/dpkg/status.d/`. Their sources, at those versions, are on [sources.debian.org](https://sources.debian.org) and [snapshot.debian.org](https://snapshot.debian.org). There is no shell, package manager or git in the image.

@@ -1,3 +1,5 @@
+# Where the format is going. Everything here is built except `environment:` and the
+# `uses:`/`with:` components (kiln-components, not built yet), which v0 rejects.
 version: 0
 on:
   push:
