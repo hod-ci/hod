@@ -2,7 +2,7 @@
 
 Research for one phase with three parts: move the runner into its own binary behind `kiln runner`, split the generated proto code along the same line, and keep CEL type checking out of the runner. Researched 2026-11-26.
 
-**Decided 2026-11-26** (section 4): an auto-installed runner comes from the Kiln server, over public download routes; the CLI prompts on a terminal and otherwise fails with the fix; the runner protocol gets its own crate and buf module; an installed runner doesn't update itself in this phase.
+**Decided and built 2026-11-26** (section 4; [ADR-0007](../adr/0007-rust.md), `crates/kiln-runner`, `crates/kiln-runner-proto`): an auto-installed runner comes from the Kiln server, over public download routes; the CLI prompts on a terminal and otherwise fails with the fix; the runner protocol gets its own crate and buf module; an installed runner doesn't update itself in this phase.
 
 ## 1. Where the code stands
 
@@ -90,7 +90,7 @@ Two patterns stand out:
 
 ### 3.2 Splitting the proto code
 
-- **Move the five step-event types** from `runner.proto` into a shared IR file in `kiln.v1` (for example `job_event.proto`). Their full names stay `kiln.v1.StepStarted` and so on, so the CEL declarations and the engine don't change.
+- **Move the five step-event types** from `runner.proto` into a shared IR file in `kiln.v1` (built as `proto/kiln/v1/step.proto`). Their full names stay `kiln.v1.StepStarted` and so on, so the CEL declarations and the engine don't change.
 - **Give the runner protocol its own package**, `kiln.runner.v1`, and put the job-process protocol next to it (`kiln.runner.internal.v1` or in the same package). Neither is stored, and both are still pre-release and change freely (memory: no `reserved` before release).
 - **buffa can generate across crates**: `protoc-gen-buffa` takes `extern_path=.kiln.v1=::kiln_proto::kiln::v1`, and connect-rust's codegen requires every message type to resolve through buffa's extern paths. A `kiln-runner-proto` crate can therefore refer to `kiln_proto`'s IR types without generating them twice. One limit: lazy views of extern types stay eager.
 - **buf v2 can hold one module per directory**, each with its own `breaking` rules. That would let buf enforce what is now only written in docs: the IR is never broken, the runner protocol is additive after the release, the job process is free.

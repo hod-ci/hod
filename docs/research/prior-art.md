@@ -207,10 +207,10 @@ Each project below was shallow-cloned and read at the commit listed. I read sour
 
 ## Proposed changes to `ARCHITECTURE.md`
 
-1. Runner protocol: change to a **sync-style protocol** (agent sends state, server returns action) with streaming plus polling fallback.
+1. Runner protocol: change to a **sync-style protocol** (agent sends state, server returns action) with streaming plus polling fallback. Since decided: unary long polls, no stream (runner-protocol.md).
 2. Add a **stuck-job watcher with a recovery counter** to the engine.
 3. Logs: chunks with **sequence + offset**, a **server-controlled flush interval**, and a lossy live path kept separate from durable storage.
 4. Runner: a **supervisor + child process per job**. Job payloads **encrypted to the runner's key**. Pipelines **signed**.
 5. Kubernetes executor: **entrypoint wrapper** for step ordering inside one pod.
 6. Engine: **concurrency groups**, **dynamic pipeline upload** and **GC collectors** become explicit features.
-7. Open question: **build on Dagger's engine or write our own executor?** Decide with a short trial.
+7. Open question: **build on Dagger's engine or write our own executor?** Decide with a short trial. Since decided: our own executors (`kiln-executor`: the `docker` CLI and the host).

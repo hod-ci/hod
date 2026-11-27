@@ -7,7 +7,7 @@ Research for the typed job outputs phase, the last phase of the pipeline-engine 
 ## What Kiln has today
 
 - `jobs.<name>` in CEL is a `kiln.v1.JobResult` with one field, `result`, and only in jobs that list `<name>` in `needs`. Vars can't read `jobs`.
-- `decide_job` (`kiln-pipeline/src/decide.rs`) evaluates a job's `if:` with the results of its needs. It runs in the engine locally and in `scheduler::advance` on the server, so a value read in a job's `if:` must be in the server's database before the job is decided.
+- `decide_job` (`kiln-pipeline/src/decide.rs`) evaluates a job's `if:` with the results of its needs. It runs in the engine locally and in `advance` on the server (`kiln-server/src/advance.rs`; `scheduler::advance` when this was written), so a value read in a job's `if:` must be in the server's database before the job is decided.
 - The runner gets `job_results` in its `JobAssignment` for the job's own expressions (`env:`, step `if:`), and sends `JobOutputs` (file archives) in `CompleteJob`.
 - Steps have an optional `name:` but no `id`. There's no `steps.*` context, so steps can't read each other's values either.
 - Expression values reach scripts only through `env:` (pipeline-format.md, section 3).
@@ -79,7 +79,7 @@ jobs:
 
 **Q8. Size and storage. Decided 2026-11-25: 16 KiB per output, 64 KiB per job, in a table of their own.** Others range from Tekton's 4 KB default and GitLab's 5 KB per file to Buildkite's 100 KB per value (over 1 KB "discouraged", artifacts recommended) and GitHub's 1 MB per job. 16 KiB holds about 240 SHA-256 digests, 1,150 target names, 450 matrix entries or 2,700 words of English; what doesn't fit (changelogs, reports) belongs in `files:`. Outputs travel in every `JobAssignment` that needs them, and tonic's default message limit is 4 MiB, so 1 MiB per job (the first proposal) would break a job that needs a handful of others. The runner checks the limits when the step ends: the step fails, naming the output, the limit, and `files:` as the way out. On the server they are rows of `job_output_values (org_id, job_id, name, value jsonb)`, written in `CompleteJob`'s transaction and cascaded with the job; not a column on the hot `jobs` row, and not object storage, since the scheduler reads them to decide `if:`. Only the names a job's expressions reference (known at compile time) are sent to it. Locally they are kept in `<run dir>/outputs/<job>/`, one file per value as the steps wrote them.
 
-**Q9. Secrets. For milestone 3.** Not built yet (milestone 3). GitHub's silent drop is the worst behaviour on the table. Recommendation for later: values are never secret. When secrets exist, a value that contains a granted secret fails the step, loudly, instead of being dropped.
+**Q9. Secrets. Decided and built with secrets (S4, 2026-11-27).** GitHub's silent drop is the worst behaviour on the table. Values are never secret: a value that contains a granted secret fails the step with `bad_output`, loudly, instead of being dropped.
 
 **Q10. Where they show up. Built 2026-11-25.** The REST API's run and job endpoints and `kiln view` list each job's values; `kiln run` prints them in the run summary and writes `<dir>/<job>.outputs.json` next to each job's files with `--files <dir>`. Values are part of the step cache entry and restored on a hit.
 

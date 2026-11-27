@@ -50,7 +50,7 @@ The ready-made branch/tag/SHA values, the default branch and per-job path globs 
 - **`event.semver` accepts a prefix.** The rule: an optional prefix ending in `/` or `@`, an optional `v`, then strict semver (`MAJOR.MINOR.PATCH`, optional `-prerelease` and `+build`). `api/v1.2.3` gives `prefix` `"api/"`; `@scope/pkg@1.2.3` gives `"@scope/pkg@"`. Partial versions (`v1`, `v1.2`) don't parse: these are usually moving alias tags pushed after a release, and matching them would run the release twice. CalVer gets no special handling: `2026.11.23` happens to be valid semver and parses, `2026.01.05` (leading zeros) and `24.04` don't. A CalVer field could come later.
 - **`changed()` is true when Kiln doesn't know what changed** (manual runs, new branches, `kiln run`), like Woodpecker's `on_empty` default. Skipping a step that should have run is the worse mistake.
 
-**Proposed:**
+**Proposed, and built 2026-11-23** (`proto/kiln/v1/event.proto`, `kiln-cel`, getting-started.md's "Common conditions" and "Values Kiln gives you"):
 - Event fields: `short_sha`, `is_default_branch`, and `semver` (`prefix`, `major`, `minor`, `patch`, `prerelease`, `build`, `version`).
 - A `changed(globs...)` CEL function, with the same glob rules as cache `inputs`. A `compare_to` equivalent is a likely follow-up request.
 - Env vars in every step: `KILN_BRANCH`, `KILN_TAG` and `KILN_BASE_BRANCH`, next to the existing `CI`, `KILN`, `KILN_SHA`, `KILN_REF`, `KILN_EVENT`, `KILN_RUN_ID`, `KILN_RUN_ATTEMPT`, `KILN_JOB` and `KILN_WORKSPACE`.
@@ -62,7 +62,7 @@ The ready-made branch/tag/SHA values, the default branch and per-job path globs 
 - **Each field must earn its place.** Event field names are a public API. An addition needs a pattern seen repeated in real pipelines, not one we guess people want.
 
 **Documentation:**
-- **Generate the reference from `event.proto`** comments, with a test that the docs table matches the proto.
+- **Generate the reference from `event.proto`** comments, with a test that the docs table matches the proto. Not built: the table in getting-started.md is written by hand.
 - **One table**, with a column for where each value works: in `if:` and `vars` when the pipeline compiles, or in a step's environment at runtime. Each row lists the event field, its env var and an example value.
 - **Teach by task.** `getting-started.md` gets a short "common conditions" section (releases, the main branch, changed paths). The reference stays separate.
-- **Show the values.** `kiln plan` could print the event for a given ref (for example `kiln plan --tag v1.2.0-rc.1`), with derived fields filled in.
+- **Show the values.** `kiln plan` could print the event for a given ref (for example `kiln plan --tag v1.2.0-rc.1`), with derived fields filled in. Not built.
