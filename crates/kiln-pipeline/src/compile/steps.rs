@@ -610,6 +610,16 @@ impl Compiler<'_> {
                 format!("{what}: a uses: step can't have cache:; whether a component is cached is up to its component.yaml"),
             );
         }
+        // Push credentials would go to the component's code; not until a
+        // component that publishes needs them.
+        if uses.is_some()
+            && let Some(p) = entries.iter().find(|e| e.key == "push")
+        {
+            self.diags.add(
+                p.key_pos,
+                format!("{what}: a uses: step can't have push: yet; push from a run: step"),
+            );
+        }
         if let Some(m) = &manifest {
             s.with = self.with_inputs(with.map(|w| &w.value), m, &what, n.pos, scope);
             self.redeclared_outputs(&s, m, &what, n.pos);

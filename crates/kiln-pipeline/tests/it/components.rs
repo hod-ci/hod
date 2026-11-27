@@ -222,6 +222,12 @@ const ERROR_CASES: &[(&str, &str, &[File], &[&str])] = &[
         ],
     ),
     (
+        "uses: steps take no push:",
+        "      - uses: ./.kiln/components/setup\n        with: {version: \"1\"}\n        push: [refs/tags/v*]\n",
+        &[],
+        &["job a: step 1: a uses: step can't have push: yet; push from a run: step"],
+    ),
+    (
         "a component's needs must be granted",
         "      - uses: ./.kiln/components/notify\n        with: {message: hi}\n",
         &[],

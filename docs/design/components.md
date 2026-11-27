@@ -135,7 +135,7 @@ jobs:
 - **`id:`** names a step for `steps.<id>.outputs.<name>` and `steps.<id>.result` (KIL-73) in later steps' `env:`, `with:` and `if:`. Ids are unique within a job and follow the output-name rules. `result` is `success`, `failure`, `skipped` or `cancelled`, taken before `allow_failure` (GitHub's `outcome`); a cached step is `success`. Since a failed step skips the ones after it, `failure` is only seen after `allow_failure` steps and in `post:`.
 - **`uses:`** is a local path in C1 (`./` relative to the repo root, and inside the repo) and an OCI reference from C2 (`kiln/setup-go@v1`, `ghcr.io/acme/deploy@v3`).
 - **`with:`** values are templates, type-checked against the inputs when the pipeline compiles, CEL expressions included. They may use `steps.<id>.outputs` of earlier steps.
-- **A `uses:` step takes** `id`, `name`, `with`, `env`, `dir`, `if`, `secrets`, `identity`, `timeout`, `allow_failure`, `files` and `outputs` (to re-declare a component output as the job's). It never takes `run:`, `image:` or `cache:`: caching is the manifest's to declare.
+- **A `uses:` step takes** `id`, `name`, `with`, `env`, `dir`, `if`, `secrets`, `identity`, `timeout`, `allow_failure`, `files` and `outputs` (to re-declare a component output as the job's). It never takes `run:`, `image:` or `cache:`: caching is the manifest's to declare. Nor `push:` for now (decided 2026-11-28): push grants would go to the component's code; push from a `run:` step until a publishing component needs it.
 - **Grants are checked** against `needs:`. A missing secret is a compile error naming the component and the secret. A grant the component doesn't need is allowed: the step may be a wrapper's.
 
 ## 4. Inputs, outputs and exports
