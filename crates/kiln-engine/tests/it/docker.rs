@@ -45,6 +45,19 @@ fn run_in_docker_with(
     with_git: bool,
     tweak: impl FnOnce(&mut Options),
 ) -> Option<(RunReport, Vec<(String, String)>)> {
+    run_in_docker_files(name, pipeline, with_git, &[], tweak)
+}
+
+/// A file in the source: path, contents, executable.
+type SourceFile<'a> = (&'a str, &'a str, bool);
+
+fn run_in_docker_files(
+    name: &str,
+    pipeline: &str,
+    with_git: bool,
+    files: &[SourceFile<'_>],
+    tweak: impl FnOnce(&mut Options),
+) -> Option<(RunReport, Vec<(String, String)>)> {
     if !Docker::available_for_tests() {
         return None;
     }
@@ -52,6 +65,15 @@ fn run_in_docker_with(
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(dir.join("src/web")).unwrap();
     fs::write(dir.join("src/web/page.txt"), "hello\n").unwrap();
+    for (path, contents, executable) in files {
+        let p = dir.join("src").join(path);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(&p, contents).unwrap();
+        if *executable {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
     let mut source = Source::from_dir(&dir.join("src")).unwrap();
     if with_git {
         let git = dir.join("fake.git");
@@ -60,8 +82,9 @@ fn run_in_docker_with(
         source.git_dir = Some(git);
     }
     let mut checker = kiln_cel::Checker::new(kiln_proto::DESCRIPTOR_SET).unwrap();
-    let p =
-        kiln_pipeline::compile("p.yaml", pipeline, &mut checker).unwrap_or_else(|d| panic!("{d}"));
+    let files = kiln_pipeline::FsFiles::new(dir.join("src"));
+    let p = kiln_pipeline::compile_with_files("p.yaml", pipeline, &files, &mut checker)
+        .unwrap_or_else(|d| panic!("{d}"));
     let mut opts = Options::new(source, dir.join("state"));
     // KILN_DOCKER_NETWORK=host, for machines whose bridge network doesn't
     // work, and so `docker: true` jobs reach the test registry their
@@ -746,5 +769,37 @@ jobs:
     assert!(
         warning.contains("(KILN_T_KEY): step \"start server\": sleep"),
         "{warning}"
+    );
+}
+
+/// In a container, a `runs: job` component is mounted read-only, and its
+/// PATH exports go in front of the image's PATH.
+#[test]
+fn a_job_component_runs_read_only_in_the_job_container() {
+    let manifest = "name: x\nruns: job\nentrypoint: run.sh\nshell: sh\nexports: {path: true}\n";
+    let script = "touch \"$KILN_COMPONENT_DIR/new\" 2>/dev/null && echo writable || echo read-only\nmkdir -p /opt/x/bin && printf '#!/bin/sh\\necho from x\\n' >/opt/x/bin/xtool && chmod +x /opt/x/bin/xtool\necho '{\"path\":\"/opt/x/bin\"}' >>\"$KILN_EXPORTS\"\n";
+    let pipeline = format!(
+        "version: 0\non: [push]\njobs:\n  a:\n    image: {IMAGE}\n    steps:\n      - uses: ./.kiln/components/x\n      - run: xtool && echo \"$PATH\"\n"
+    );
+    let Some((r, logs)) = run_in_docker_files(
+        "component-job",
+        &pipeline,
+        false,
+        &[
+            (".kiln/components/x/component.yaml", manifest, false),
+            (".kiln/components/x/run.sh", script, false),
+        ],
+        |_| {},
+    ) else {
+        return;
+    };
+    let out = lines(&logs, "a");
+    assert!(r.success(), "{r:#?}\n{out:?}");
+    assert!(out.iter().any(|l| l == "read-only"), "{out:?}");
+    assert!(out.iter().any(|l| l == "from x"), "{out:?}");
+    assert!(
+        out.iter()
+            .any(|l| l.starts_with("/opt/x/bin:") && l.contains("/usr/bin")),
+        "{out:?}"
     );
 }

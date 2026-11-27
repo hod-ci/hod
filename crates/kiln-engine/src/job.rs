@@ -61,11 +61,15 @@ pub(crate) fn prepare(
     ctx: &RunCtx,
     fail_fast: Option<Arc<FailFast>>,
 ) -> Result<JobWork, (ReasonCode, String)> {
-    if let Some(step) = job.steps.iter().find(|s| s.component.is_set()) {
+    if let Some(step) = job.steps.iter().find(|s| {
+        s.component
+            .as_option()
+            .is_some_and(|c| c.runs == ir::ComponentRuns::COMPONENT_RUNS_CONTAINER)
+    }) {
         return Err((
             ReasonCode::Setup,
             format!(
-                "step {} uses a component, which this engine can't run yet",
+                "step {} uses a runs: container component, which this engine can't run yet",
                 step.name
             ),
         ));
@@ -157,6 +161,8 @@ pub(crate) fn prepare(
             dir: step.dir.clone(),
             condition: step.condition.as_option().cloned(),
             env,
+            component: step.component.as_option().cloned(),
+            with: component_inputs(step),
             cache_inputs: step.cache.as_option().map(|c| c.inputs.clone()),
             files: step.files.clone(),
             outputs: step
@@ -459,6 +465,16 @@ fn execute(
     } else {
         None
     };
+    let in_docker = work.executor.name() == "docker";
+    let used: Vec<Option<&ir::Component>> =
+        work.steps.iter().map(|s| s.component.as_ref()).collect();
+    let (slots, components, steps_dir) = crate::component::prepare(
+        &used,
+        &ctx.opts.source,
+        &ctx.dir.join("components").join(&path),
+        &ctx.dir.join("steps").join(&path),
+        in_docker,
+    )?;
     let spec = JobSpec {
         name: container_name(ctx, job, work.attempt),
         image: work.image.clone(),
@@ -472,6 +488,8 @@ fn execute(
         services: work.services.clone(),
         service_log: service_log(ctx, job, &logs, work.masker.clone()),
         masker: work.masker.clone(),
+        components,
+        steps_dir,
     };
     let mut setup_log = fs::File::create(logs.join("00-setup.log")).ok();
     let mut setup = |line: &str| {
@@ -515,6 +533,8 @@ fn execute(
         upstream,
         log,
         started: std::cell::RefCell::new(vec![false; work.steps.len()]),
+        slots,
+        exports: std::cell::RefCell::new(crate::component::Exports::default()),
     };
     let (reports, failed) = run.steps(env.as_mut(), &mut deps, outputs);
     let cancelled = reports.iter().any(|s| s.outcome == StepOutcome::Cancelled);
@@ -606,6 +626,10 @@ struct JobRun<'a> {
     log: Log<'a>,
     /// Which steps passed their `if:` and started.
     started: std::cell::RefCell<Vec<bool>>,
+    /// Each step's component files, for the steps that run one.
+    slots: Vec<Option<crate::component::Slot>>,
+    /// What components exported so far.
+    exports: std::cell::RefCell<crate::component::Exports>,
 }
 
 impl JobRun<'_> {
@@ -637,17 +661,20 @@ impl JobRun<'_> {
                         gate_failed = matches!(outcome, StepOutcome::Error(_));
                         outcome
                     }
-                    Ok(step_env) => {
+                    Ok((step_env, inputs)) => {
                         self.started.borrow_mut()[i] = true;
                         ctx.reporter.report(RunEvent::StepStarted {
                             job: job.clone(),
                             index,
                             name: step.name.clone(),
                         });
+                        let exports = self.exports.borrow();
                         run_step(
                             work,
                             step,
                             &step_env,
+                            self.slots[i].as_ref().map(|s| (s, inputs.as_slice())),
+                            &exports,
                             index,
                             env,
                             &self.workspace,
@@ -668,8 +695,9 @@ impl JobRun<'_> {
             // `retry:` nor `allow_failure:` applies: running it again
             // writes the same.
             let mut bad_output = None;
+            let mut own = BTreeMap::new();
             if matches!(outcome, StepOutcome::Success | StepOutcome::Cached)
-                && let Err((code, why)) = self.read_outputs(step, outputs)
+                && let Err((code, why)) = self.read_outputs(i, step, outputs, &mut own)
             {
                 (self.log)(Some(index), &format!("kiln: {why}"));
                 outcome = StepOutcome::Error(why);
@@ -700,7 +728,7 @@ impl JobRun<'_> {
                 );
             }
             if !step.id.is_empty() {
-                states.insert(step.id.clone(), step_state(step, &outcome, outputs));
+                states.insert(step.id.clone(), step_state(&outcome, own));
             }
             ctx.reporter.report(RunEvent::StepFinished {
                 job: job.clone(),
@@ -724,13 +752,27 @@ impl JobRun<'_> {
     /// `outputs`, checking their types and sizes.
     fn read_outputs(
         &self,
+        i: usize,
         step: &StepWork,
         outputs: &mut BTreeMap<String, ir::OutputValue>,
+        own: &mut BTreeMap<String, ir::OutputValue>,
     ) -> Result<(), (ReasonCode, String)> {
-        for (name, ty) in &step.outputs {
+        // A component writes its outputs to a directory of the step's own;
+        // the step's `outputs:` re-declare some of them for the job.
+        let slot = self.slots[i].as_ref();
+        let (dir, declared): (PathBuf, Vec<(String, String)>) = match (slot, &step.component) {
+            (Some(slot), Some(c)) => (
+                slot.step.join("outputs"),
+                c.outputs
+                    .iter()
+                    .map(|o| (o.name.clone(), o.r#type.clone()))
+                    .collect(),
+            ),
+            _ => (self.outputs_dir.clone(), step.outputs.clone()),
+        };
+        for (name, ty) in &declared {
             if !self.work.masker.is_empty()
-                && fs::read_to_string(self.outputs_dir.join(name))
-                    .is_ok_and(|v| self.work.masker.contains(&v))
+                && fs::read_to_string(dir.join(name)).is_ok_and(|v| self.work.masker.contains(&v))
             {
                 return Err((
                     ReasonCode::BadOutput,
@@ -739,8 +781,19 @@ impl JobRun<'_> {
                     ),
                 ));
             }
-            let value = read_output(&self.outputs_dir, name, ty)?;
-            outputs.insert(name.clone(), value);
+            let value = read_output(&dir, name, ty)?;
+            own.insert(name.clone(), value);
+        }
+        for (name, _) in &step.outputs {
+            if let Some(v) = own.get(name) {
+                outputs.insert(name.clone(), v.clone());
+            }
+        }
+        if let (Some(slot), Some(c)) = (slot, &step.component) {
+            self.exports
+                .borrow_mut()
+                .read(slot, c, &self.work.masker)
+                .map_err(|e| (ReasonCode::BadExport, e))?;
         }
         let total: usize = outputs.values().map(kiln_pipeline::outputs::size).sum();
         if total > MAX_JOB_OUTPUT_BYTES {
@@ -967,9 +1020,8 @@ fn stage_files(
 /// What `step` leaves for the steps after it (`steps.<id>`): its result
 /// before `allow_failure:` applies, and its outputs if it succeeded.
 fn step_state(
-    step: &StepWork,
     outcome: &StepOutcome,
-    outputs: &BTreeMap<String, ir::OutputValue>,
+    outputs: BTreeMap<String, ir::OutputValue>,
 ) -> kiln_pipeline::StepState {
     let result = match outcome {
         StepOutcome::Success | StepOutcome::Cached => "success",
@@ -978,10 +1030,7 @@ fn step_state(
         StepOutcome::Cancelled => "cancelled",
     };
     let outputs = if result == "success" {
-        step.outputs
-            .iter()
-            .filter_map(|(name, _)| Some((name.clone(), outputs.get(name)?.clone())))
-            .collect()
+        outputs
     } else {
         BTreeMap::new()
     };
@@ -994,11 +1043,18 @@ fn step_state(
 /// Decides whether `step` runs, now that the steps before it have ended,
 /// and renders its env: `Err` with its outcome if its `if:` is false
 /// (skipped) or its `if:` or env couldn't be evaluated.
+/// A component step's input: name, type and value.
+type StepInput = (String, String, String);
+
+/// What a step that runs gets once its `if:` passed: its env, and its
+/// component's inputs.
+type Gated = (Vec<(String, String)>, Vec<StepInput>);
+
 fn gate(
     work: &JobWork,
     step: &StepWork,
     states: &BTreeMap<String, kiln_pipeline::StepState>,
-) -> Result<Vec<(String, String)>, StepOutcome> {
+) -> Result<Gated, StepOutcome> {
     match work.eval.condition(step.condition.as_ref(), states) {
         Ok(Tri::True) => {}
         Ok(_) => {
@@ -1019,7 +1075,40 @@ fn gate(
             .map_err(|e| StepOutcome::Error(format!("env.{k}: {e}")))?;
         out.push((k.clone(), v));
     }
-    Ok(out)
+    let mut inputs = Vec::with_capacity(step.with.len());
+    for (name, ty, t) in &step.with {
+        let v = work
+            .eval
+            .input(t, ty, states)
+            .map_err(|e| StepOutcome::Error(format!("with.{name}: {e}")))?;
+        if let Err(e) = kiln_pipeline::outputs::parse(ty, v.as_bytes()) {
+            return Err(StepOutcome::Error(format!(
+                "with.{name}: {v:?} isn't a {ty}: {e}"
+            )));
+        }
+        inputs.push((name.clone(), ty.clone(), v));
+    }
+    Ok((out, inputs))
+}
+
+/// A component step's inputs with their types, sorted by name.
+fn component_inputs(step: &ir::Step) -> Vec<(String, String, ir::Template)> {
+    let Some(c) = step.component.as_option() else {
+        return Vec::new();
+    };
+    let mut out: Vec<_> = c
+        .inputs
+        .iter()
+        .filter_map(|i| {
+            Some((
+                i.name.clone(),
+                i.r#type.clone(),
+                step.with.get(&i.name)?.clone(),
+            ))
+        })
+        .collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1027,6 +1116,8 @@ fn run_step(
     work: &JobWork,
     step: &StepWork,
     step_env: &[(String, String)],
+    component: Option<(&crate::component::Slot, &[StepInput])>,
+    exports: &crate::component::Exports,
     index: usize,
     env: &mut dyn kiln_executor::JobEnv,
     workspace: &Path,
@@ -1037,10 +1128,32 @@ fn run_step(
     ctx: &RunCtx,
     log: Log<'_>,
 ) -> StepOutcome {
+    // The job's env, then what components exported, then the step's own
+    // (the compiler keeps their names apart).
     let mut user_env: Vec<(String, String)> = work.env.clone();
-    for (k, v) in step_env {
-        user_env.retain(|(ek, _)| ek != k);
-        user_env.push((k.clone(), v.clone()));
+    let mut script = step.script.clone();
+    let mut extra: Vec<(String, String)> = exports
+        .env
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    if let (Some((slot, inputs)), Some(c)) = (component, &step.component) {
+        if let Err(e) = crate::component::write_inputs(slot, inputs) {
+            return StepOutcome::Error(e);
+        }
+        extra.extend(crate::component::env(slot, inputs));
+        script = crate::component::script(c, &c.entrypoint);
+    }
+    extra.extend(step_env.iter().cloned());
+    if !exports.path.is_empty() {
+        match env.base_path() {
+            Ok(base) => extra.push(("PATH".into(), format!("{}:{base}", exports.path.join(":")))),
+            Err(e) => return StepOutcome::Error(format!("reading the PATH: {e}")),
+        }
+    }
+    for (k, v) in extra {
+        user_env.retain(|(ek, _)| *ek != k);
+        user_env.push((k, v));
     }
 
     // A step with secrets or identity is never cached: what it did may
@@ -1157,7 +1270,7 @@ fn run_step(
     }
     let spec = StepSpec {
         index,
-        script: step.script.clone(),
+        script,
         dir: step.dir.clone(),
         env: user_env,
         secret_env,

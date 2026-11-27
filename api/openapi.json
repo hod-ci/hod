@@ -3641,6 +3641,7 @@
           "script",
           "missing_output",
           "bad_output",
+          "bad_export",
           "output_conflict",
           "secret",
           "expression",

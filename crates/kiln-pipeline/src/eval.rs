@@ -146,6 +146,53 @@ impl StepEval {
         template(&self.evaluator, t, &self.with_steps(steps))
     }
 
+    /// Renders a component input (`with:`) of type `ty` after `steps` ran,
+    /// in the output file format: a string's text, `true`, `42`, or a list
+    /// as a JSON array. The caller checks the result against `ty`.
+    pub fn input(
+        &self,
+        t: &ir::Template,
+        ty: &str,
+        steps: &BTreeMap<String, StepState>,
+    ) -> Result<String, EvalError> {
+        use ir::__buffa::oneof::template_part::Part;
+        let ctx = self.with_steps(steps);
+        if ty == "list(string)"
+            && let [part] = t.parts.as_slice()
+            && let Some(Part::Expr(x)) = &part.part
+        {
+            let Outcome::Value(v) = eval_in(&self.evaluator, x, &ctx)? else {
+                return Err(EvalError {
+                    source: x.source.clone(),
+                    message: "depends on values not known yet".into(),
+                });
+            };
+            let Value::List(items) = &v else {
+                return Err(EvalError {
+                    source: x.source.clone(),
+                    message: format!("evaluated to {}, not a list", kiln_cel::display(&v)),
+                });
+            };
+            let mut out = Vec::with_capacity(items.len());
+            for item in items.iter() {
+                match item {
+                    Value::String(s) => out.push(serde_json::Value::String(s.to_string())),
+                    other => {
+                        return Err(EvalError {
+                            source: x.source.clone(),
+                            message: format!(
+                                "holds {}, not only strings",
+                                kiln_cel::display(other)
+                            ),
+                        });
+                    }
+                }
+            }
+            return Ok(serde_json::Value::Array(out).to_string());
+        }
+        template(&self.evaluator, Some(t), &ctx).map(|(s, _)| s)
+    }
+
     /// Evaluates a step's `if:` before the job starts, with no step known:
     /// [`Tri::Unknown`] when it depends on earlier steps.
     pub fn condition_now(&self, x: Option<&ir::Expr>) -> Result<Tri, EvalError> {

@@ -15,6 +15,7 @@ kiln-executor.workspace = true
 kiln-git.workspace = true
 kiln-pipeline = { workspace = true, default-features = false }
 secrecy.workspace = true
+serde_json.workspace = true
 sha2.workspace = true
 
 [dev-dependencies]
@@ -25,6 +26,7 @@ kiln-pipeline.workspace = true
 proptest.workspace = true
 kiln-proto.workspace = true
 secrecy.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true

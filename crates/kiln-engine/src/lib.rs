@@ -19,6 +19,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use kiln_executor::{Docker, Executor, Host, ServiceSpec};
 use kiln_pipeline::{Pipeline, ir};
 
+mod component;
 mod dep_caches;
 mod files;
 mod identity;
@@ -224,7 +225,10 @@ impl JobReport {
     /// neither `retry:` nor `allow_failure:` takes: it would write the same
     /// again).
     pub fn cause(&self) -> Option<Cause> {
-        if self.code == Some(ReasonCode::BadOutput) {
+        if matches!(
+            self.code,
+            Some(ReasonCode::BadOutput | ReasonCode::BadExport)
+        ) {
             return None;
         }
         match self.result {
@@ -491,6 +495,10 @@ struct StepWork {
     condition: Option<ir::Expr>,
     /// Its env templates, sorted by name, rendered when the step is reached.
     env: Vec<(String, ir::Template)>,
+    /// The component it runs (`uses:`), if any, and its inputs' templates
+    /// (`with:`) with their types, sorted by name.
+    component: Option<ir::Component>,
+    with: Vec<(String, String, ir::Template)>,
     cache_inputs: Option<Vec<String>>,
     files: Vec<String>,
     /// Its `outputs:`, as (name, type).

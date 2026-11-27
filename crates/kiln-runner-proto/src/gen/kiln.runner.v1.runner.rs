@@ -42,6 +42,9 @@ pub enum JobOutcome {
     /// A step is granted a secret it can't have: it isn't set, or it isn't
     /// released to the run (docs/design/secrets.md, section 5).
     JOB_OUTCOME_SECRET = 13i32,
+    /// A step's component exported a variable its component.yaml doesn't
+    /// declare, or a value that holds a secret.
+    JOB_OUTCOME_BAD_EXPORT = 14i32,
 }
 impl JobOutcome {
     ///Idiomatic alias for [`Self::JOB_OUTCOME_UNSPECIFIED`]; `Debug` prints the variant name.
@@ -86,6 +89,9 @@ impl JobOutcome {
     ///Idiomatic alias for [`Self::JOB_OUTCOME_SECRET`]; `Debug` prints the variant name.
     #[allow(non_upper_case_globals)]
     pub const Secret: Self = Self::JOB_OUTCOME_SECRET;
+    ///Idiomatic alias for [`Self::JOB_OUTCOME_BAD_EXPORT`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const BadExport: Self = Self::JOB_OUTCOME_BAD_EXPORT;
 }
 impl ::core::default::Default for JobOutcome {
     fn default() -> Self {
@@ -195,6 +201,7 @@ impl ::buffa::Enumeration for JobOutcome {
             11i32 => ::core::option::Option::Some(Self::JOB_OUTCOME_STORAGE),
             12i32 => ::core::option::Option::Some(Self::JOB_OUTCOME_BAD_OUTPUT),
             13i32 => ::core::option::Option::Some(Self::JOB_OUTCOME_SECRET),
+            14i32 => ::core::option::Option::Some(Self::JOB_OUTCOME_BAD_EXPORT),
             _ => ::core::option::Option::None,
         }
     }
@@ -217,6 +224,7 @@ impl ::buffa::Enumeration for JobOutcome {
             Self::JOB_OUTCOME_STORAGE => "JOB_OUTCOME_STORAGE",
             Self::JOB_OUTCOME_BAD_OUTPUT => "JOB_OUTCOME_BAD_OUTPUT",
             Self::JOB_OUTCOME_SECRET => "JOB_OUTCOME_SECRET",
+            Self::JOB_OUTCOME_BAD_EXPORT => "JOB_OUTCOME_BAD_EXPORT",
         }
     }
     fn from_proto_name(name: &str) -> ::core::option::Option<Self> {
@@ -261,6 +269,9 @@ impl ::buffa::Enumeration for JobOutcome {
             "JOB_OUTCOME_SECRET" => {
                 ::core::option::Option::Some(Self::JOB_OUTCOME_SECRET)
             }
+            "JOB_OUTCOME_BAD_EXPORT" => {
+                ::core::option::Option::Some(Self::JOB_OUTCOME_BAD_EXPORT)
+            }
             _ => ::core::option::Option::None,
         }
     }
@@ -280,6 +291,7 @@ impl ::buffa::Enumeration for JobOutcome {
             Self::JOB_OUTCOME_STORAGE,
             Self::JOB_OUTCOME_BAD_OUTPUT,
             Self::JOB_OUTCOME_SECRET,
+            Self::JOB_OUTCOME_BAD_EXPORT,
         ]
     }
 }

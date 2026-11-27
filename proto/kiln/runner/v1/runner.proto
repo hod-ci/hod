@@ -412,6 +412,9 @@ enum JobOutcome {
   // A step is granted a secret it can't have: it isn't set, or it isn't
   // released to the run (docs/design/secrets.md, section 5).
   JOB_OUTCOME_SECRET = 13;
+  // A step's component exported a variable its component.yaml doesn't
+  // declare, or a value that holds a secret.
+  JOB_OUTCOME_BAD_EXPORT = 14;
 }
 
 // CompleteJobResponse acknowledges a completed job.

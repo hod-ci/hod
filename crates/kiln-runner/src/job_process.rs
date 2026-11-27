@@ -40,6 +40,7 @@ pub(crate) fn outcome(code: Option<ReasonCode>) -> rp::JobOutcome {
         Some(ReasonCode::Script) => O::JOB_OUTCOME_SCRIPT,
         Some(ReasonCode::MissingOutput) => O::JOB_OUTCOME_MISSING_OUTPUT,
         Some(ReasonCode::BadOutput) => O::JOB_OUTCOME_BAD_OUTPUT,
+        Some(ReasonCode::BadExport) => O::JOB_OUTCOME_BAD_EXPORT,
         Some(ReasonCode::OutputConflict) => O::JOB_OUTCOME_OUTPUT_CONFLICT,
         Some(ReasonCode::Secret) => O::JOB_OUTCOME_SECRET,
         Some(ReasonCode::Expression) => O::JOB_OUTCOME_EXPRESSION,

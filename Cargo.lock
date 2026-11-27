@@ -3384,6 +3384,7 @@ dependencies = [
  "kiln-proto",
  "proptest",
  "secrecy",
+ "serde_json",
  "sha2 0.11.1",
 ]
 

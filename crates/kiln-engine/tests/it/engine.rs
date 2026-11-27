@@ -56,9 +56,22 @@ impl Fixture {
         self.dir.join("src")
     }
 
+    /// Writes `contents` to `path` in the source, executable or not.
+    fn file(&self, path: &str, contents: &str, executable: bool) {
+        let p = self.src().join(path);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(&p, contents).unwrap();
+        if executable {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+
     fn run(&self, pipeline: &str, tweak: impl FnOnce(&mut Options)) -> (RunReport, Arc<Collect>) {
         let mut checker = kiln_cel::Checker::new(kiln_proto::DESCRIPTOR_SET).unwrap();
-        let p = kiln_pipeline::compile("p.yaml", pipeline, &mut checker)
+        // Components come from the source, as `kiln run` reads them.
+        let files = kiln_pipeline::FsFiles::new(self.src());
+        let p = kiln_pipeline::compile_with_files("p.yaml", pipeline, &files, &mut checker)
             .unwrap_or_else(|d| panic!("{d}"));
         let mut opts = Options::new(
             Source::from_dir(&self.src()).unwrap(),
@@ -1800,5 +1813,140 @@ jobs:
         logs.logs("a").iter().any(|l| l == "n=4 never=skipped"),
         "{:?}",
         logs.logs("a")
+    );
+}
+
+/// A `runs: job` component: inputs three ways, outputs for later steps,
+/// and exports (a variable and PATH) for every step after it.
+const TOOL: &str = r#"name: tool
+runs: job
+entrypoint: bin/run
+inputs:
+  greeting: string
+  names: {type: list(string), default: [a, b]}
+  loud: {type: bool, default: "false"}
+outputs: {said: string, count: int}
+exports:
+  path: true
+  env: [TOOL_HOME]
+requires: [sh]
+"#;
+
+const TOOL_RUN: &str = r#"#!/bin/sh
+set -eu
+echo "env=$KILN_INPUT_GREETING file=$(cat "$KILN_INPUTS/greeting") names=$KILN_INPUT_NAMES json=$(cat "$KILN_INPUTS.json")"
+mkdir -p "$KILN_WORKSPACE/tool-bin"
+printf '#!/bin/sh\necho hello from the tool\n' >"$KILN_WORKSPACE/tool-bin/the-tool"
+chmod +x "$KILN_WORKSPACE/tool-bin/the-tool"
+printf '%s' "$KILN_INPUT_GREETING" >"$KILN_OUTPUTS/said"
+printf 2 >"$KILN_OUTPUTS/count"
+printf '{"env":"TOOL_HOME","value":"/opt/tool"}\n{"path":"%s"}\n' "$KILN_WORKSPACE/tool-bin" >>"$KILN_EXPORTS"
+"#;
+
+#[test]
+fn a_job_component_passes_inputs_outputs_and_exports() {
+    let f = Fixture::new("component-job");
+    f.file(".kiln/components/tool/component.yaml", TOOL, false);
+    f.file(".kiln/components/tool/bin/run", TOOL_RUN, true);
+    let (r, logs) = f.run(
+        r#"
+version: 0
+on: [push]
+jobs:
+  a:
+    steps:
+      - id: tool
+        uses: ./.kiln/components/tool
+        with: {greeting: hi}
+      - run: echo "said=$SAID count=$COUNT home=$TOOL_HOME" && the-tool
+        env:
+          SAID: ${{ steps.tool.outputs.said }}
+          COUNT: ${{ steps.tool.outputs.count + 1 }}
+"#,
+        |_| {},
+    );
+    assert!(r.success(), "{r:#?}\n{:?}", logs.logs("a"));
+    let lines = logs.logs("a");
+    assert!(
+        lines.iter().any(|l| l
+            == r#"env=hi file=hi names=["a","b"] json={"greeting":"hi","loud":false,"names":["a","b"]}"#),
+        "{lines:?}"
+    );
+    assert!(
+        lines.iter().any(|l| l == "said=hi count=3 home=/opt/tool"),
+        "{lines:?}"
+    );
+    assert!(
+        lines.iter().any(|l| l == "hello from the tool"),
+        "{lines:?}"
+    );
+}
+
+#[test]
+fn an_undeclared_export_fails_the_step() {
+    let f = Fixture::new("component-bad-export");
+    f.file(
+        ".kiln/components/x/component.yaml",
+        "name: x\nruns: job\nentrypoint: run.sh\nshell: sh\nexports: {env: [OK]}\n",
+        false,
+    );
+    f.file(
+        ".kiln/components/x/run.sh",
+        "echo '{\"env\":\"OTHER\",\"value\":\"1\"}' >>\"$KILN_EXPORTS\"\n",
+        false,
+    );
+    let (r, _) = f.run(
+        "version: 0\non: [push]\njobs:\n  a:\n    steps:\n      - uses: ./.kiln/components/x\n      - run: echo never\n",
+        |_| {},
+    );
+    let a = r.job("a").unwrap();
+    assert_eq!(a.code, Some(ReasonCode::BadExport), "{a:#?}");
+    assert!(
+        a.reason
+            .contains("exports OTHER, which its component.yaml doesn't declare"),
+        "{}",
+        a.reason
+    );
+}
+
+#[test]
+fn a_step_cant_change_a_component_a_later_step_runs() {
+    let f = Fixture::new("component-snapshot");
+    f.file(
+        ".kiln/components/x/component.yaml",
+        "name: x\nruns: job\nentrypoint: run.sh\nshell: sh\n",
+        false,
+    );
+    f.file(".kiln/components/x/run.sh", "echo original\n", false);
+    let (r, logs) = f.run(
+        "version: 0\non: [push]\njobs:\n  a:\n    steps:\n      - run: echo 'echo changed' >.kiln/components/x/run.sh\n      - uses: ./.kiln/components/x\n",
+        |_| {},
+    );
+    assert!(r.success(), "{r:#?}");
+    let lines = logs.logs("a");
+    assert!(lines.iter().any(|l| l == "original"), "{lines:?}");
+    assert!(!lines.iter().any(|l| l == "changed"), "{lines:?}");
+}
+
+#[test]
+fn a_component_says_what_its_image_is_missing() {
+    let f = Fixture::new("component-requires");
+    f.file(
+        ".kiln/components/x/component.yaml",
+        "name: x\nruns: job\nentrypoint: run.sh\nshell: sh\nrequires: [no-such-tool-kiln]\n",
+        false,
+    );
+    f.file(".kiln/components/x/run.sh", "echo ran\n", false);
+    let (r, logs) = f.run(
+        "version: 0\non: [push]\njobs:\n  a:\n    steps:\n      - uses: ./.kiln/components/x\n",
+        |_| {},
+    );
+    let a = r.job("a").unwrap();
+    assert_eq!(a.steps[0].outcome, StepOutcome::Failure(127));
+    let lines = logs.logs("a");
+    assert!(
+        lines.iter().any(|l| l
+            == "kiln: ./.kiln/components/x needs no-such-tool-kiln, which this job's image doesn't have"),
+        "{lines:?}"
     );
 }

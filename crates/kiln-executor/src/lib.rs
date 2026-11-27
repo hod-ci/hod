@@ -62,6 +62,17 @@ pub const SECRETS: &str = "/run/kiln/secrets";
 /// a tmpfs ([`JobSpec::identity`]).
 pub const IDENTITY: &str = "/run/kiln/identity";
 
+/// Where the job's components ([`JobSpec::components`]) are mounted,
+/// read-only, inside containers: one directory per step.
+pub const COMPONENTS: &str = "/kiln/components";
+
+/// Where the job's step directories ([`JobSpec::steps_dir`]) are mounted
+/// inside containers: a component step's inputs, outputs and exports.
+pub const STEPS: &str = "/kiln/steps";
+
+/// The PATH when a container's image sets none: Docker's default.
+pub const DEFAULT_PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
+
 /// What a job needs from an executor.
 #[derive(Debug, Clone, Default)]
 pub struct JobSpec {
@@ -98,6 +109,13 @@ pub struct JobSpec {
     /// Masks the job's secrets in its steps' and services' output, before
     /// it is split into lines.
     pub masker: Masker,
+    /// The components its steps run, copied when the job started: each
+    /// directory here, and its name under [`COMPONENTS`], where containers
+    /// get it read-only. The host uses the directories as they are.
+    pub components: Vec<(PathBuf, String)>,
+    /// The directory of its component steps' inputs, outputs and exports,
+    /// if it has any: mounted at [`STEPS`] in containers.
+    pub steps_dir: Option<PathBuf>,
 }
 
 /// One service of a job, with its templates rendered.
@@ -319,6 +337,12 @@ pub trait JobEnv: Send {
     /// refreshed under it.
     fn identity_files(&mut self) -> Result<Arc<dyn IdentityFiles>, Error> {
         Err(Error("this executor can't hold OIDC tokens".into()))
+    }
+
+    /// The PATH steps start from, which a component's PATH exports go in
+    /// front of: the container's own, or this process's on the host.
+    fn base_path(&mut self) -> Result<String, Error> {
+        Ok(std::env::var("PATH").unwrap_or_else(|_| DEFAULT_PATH.to_string()))
     }
 
     /// Whether [`JobEnv::copy_in`] and [`JobEnv::copy_out`] work: paths

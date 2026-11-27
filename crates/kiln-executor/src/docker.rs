@@ -15,9 +15,9 @@ use std::time::{Duration, Instant};
 use secrecy::ExposeSecret;
 
 use crate::{
-    Error, Executor, Exit, IDENTITY, IdentityFiles, JobEnv, JobSpec, Leftover, Masker, OUTPUTS,
-    SECRETS, SecretFile, ServiceExit, StepSpec, Stop, WORKSPACE, WRAPPER, join_dir, nothing,
-    parse_stat, stream,
+    COMPONENTS, DEFAULT_PATH, Error, Executor, Exit, IDENTITY, IdentityFiles, JobEnv, JobSpec,
+    Leftover, Masker, OUTPUTS, SECRETS, STEPS, SecretFile, ServiceExit, StepSpec, Stop, WORKSPACE,
+    WRAPPER, join_dir, nothing, parse_stat, stream,
 };
 
 mod services;
@@ -643,6 +643,17 @@ impl Executor for Docker {
                 format!("{}:{OUTPUTS}", outputs.display()),
             ]);
         }
+        // Copies taken when the job started, read-only: a step can't change
+        // the component a later step runs.
+        for (dir, name) in &job.components {
+            args.extend([
+                "--volume".into(),
+                format!("{}:{COMPONENTS}/{name}:ro", dir.display()),
+            ]);
+        }
+        if let Some(steps) = &job.steps_dir {
+            args.extend(["--volume".into(), format!("{}:{STEPS}", steps.display())]);
+        }
         // In memory only, never in the container's layer or a volume. Root
         // owns both directories and writes the files in them, owned by the
         // step's user, mode 0400: a step can read and list them but can't
@@ -694,6 +705,7 @@ impl Executor for Docker {
             identity_dir: job.identity.is_some(),
             masker: job.masker.clone(),
             user: None,
+            path: None,
             finished: false,
         };
         Ok(Box::new(container))
@@ -714,6 +726,8 @@ struct Container {
     masker: Masker,
     /// `uid:gid` of the user steps run as, once looked up.
     user: Option<String>,
+    /// The container's PATH, once looked up.
+    path: Option<String>,
     finished: bool,
 }
 
@@ -935,6 +949,23 @@ impl JobEnv for Container {
         let exit = stream(cmd, &self.masker, log, &stop, &nothing);
         self.remove_secrets(&secrets);
         exit
+    }
+
+    fn base_path(&mut self) -> Result<String, Error> {
+        if let Some(p) = &self.path {
+            return Ok(p.clone());
+        }
+        let p = self
+            .docker
+            .output(&["exec", &self.name, "sh", "-c", "printf %s \"$PATH\""])?;
+        // An image that sets no PATH (actions/runner#3210 lost `sh` there).
+        let p = if p.trim().is_empty() {
+            DEFAULT_PATH.to_string()
+        } else {
+            p.trim().to_string()
+        };
+        self.path = Some(p.clone());
+        Ok(p)
     }
 
     fn can_copy(&self) -> bool {
