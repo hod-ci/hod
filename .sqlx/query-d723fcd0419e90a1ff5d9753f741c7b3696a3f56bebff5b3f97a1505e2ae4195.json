@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO jobs (org_id, id, run_id, name, needs, runs_on, capabilities,\n                                     matrix_of, matrix_index, fail_fast, max_parallel,\n                                     concurrency_group, concurrency_policy, retry_running,\n                                     timeout_ms, alone, status, result, reason_code, reason,\n                                     finished_at)\n                   VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $12::text IS NULL,\n                           $17, $18, CASE WHEN $14::text IS NULL THEN 'pending' ELSE 'ended' END,\n                           $14, $15, coalesce($16, ''),\n                           CASE WHEN $14::text IS NULL THEN NULL ELSE kiln_now() END)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text",
+        "TextArray",
+        "TextArray",
+        "TextArray",
+        "Text",
+        "Int4",
+        "Bool",
+        "Int4",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Int8",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "d723fcd0419e90a1ff5d9753f741c7b3696a3f56bebff5b3f97a1505e2ae4195"
+}

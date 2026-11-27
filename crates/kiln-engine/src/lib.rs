@@ -387,7 +387,7 @@ fn placement(runs_on: &[String], image: &str, default_image: &str) -> Result<Pla
     let targets: Vec<&str> = runs_on
         .iter()
         .map(String::as_str)
-        .filter(|l| matches!(*l, "macos" | "windows"))
+        .filter(|l| kiln_pipeline::HOST_OS_LABELS.contains(l))
         .collect();
     match targets.as_slice() {
         [] => Ok(Placement::Docker(default_image.to_string())),

@@ -27,8 +27,8 @@ use crate::{OrgId, Result, Store};
 pub use assignment::{AssignmentData, Attempt, JobFile, Need};
 pub use job_tokens::{JobRef, JobToken};
 pub use leases::{
-    JOBS_CHANNEL, JobLease, LEASE_WATCHER_LOCK, Lease, LeasedJob, MAX_UNSTARTED, OverdueJob,
-    Released, Renewed, RetryFacts,
+    Candidate, JOBS_CHANNEL, JobLease, LEASE_WATCHER_LOCK, Lease, LeasedJob, MAX_UNSTARTED,
+    OverdueJob, Released, Renewed, RetryFacts, RunnerLoad,
 };
 
 /// A runner, as its credential identifies it.

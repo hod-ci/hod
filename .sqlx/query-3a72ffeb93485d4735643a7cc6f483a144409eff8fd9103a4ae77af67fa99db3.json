@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, run_id FROM jobs\n               WHERE org_id = $1 AND status = 'queued'\n                 AND runs_on <@ $2 AND capabilities <@ $3\n               ORDER BY queued_at, id\n               LIMIT $4",
+  "query": "SELECT id, run_id, alone FROM jobs\n               WHERE org_id = $1 AND status = 'queued'\n                 AND runs_on <@ $2 AND capabilities <@ $3\n               ORDER BY queued_at, id\n               LIMIT $4",
   "describe": {
     "columns": [
       {
@@ -24,6 +24,17 @@
             "name": "run_id"
           }
         }
+      },
+      {
+        "ordinal": 2,
+        "name": "alone",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "alone"
+          }
+        }
       }
     ],
     "parameters": {
@@ -36,8 +47,9 @@
     },
     "nullable": [
       false,
+      false,
       false
     ]
   },
-  "hash": "4c4e4c55c0b08565598b92040981f4ddb759de5b5f50dcb4da2a34ab88c91343"
+  "hash": "3a72ffeb93485d4735643a7cc6f483a144409eff8fd9103a4ae77af67fa99db3"
 }

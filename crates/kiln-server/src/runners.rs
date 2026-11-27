@@ -391,10 +391,14 @@ impl Runners {
         let mut actions = Vec::new();
         let mut n = 0;
         while n < slots {
-            let Some(Dispatched { job, run, lease }) =
-                advance::dispatch(&app.store, org, runner, app.runner.lease_ttl)
-                    .await
-                    .map_err(internal)?
+            let Some(Dispatched {
+                job,
+                run,
+                lease,
+                alone,
+            }) = advance::dispatch(&app.store, org, runner, app.runner.lease_ttl)
+                .await
+                .map_err(internal)?
             else {
                 break;
             };
@@ -410,7 +414,8 @@ impl Runners {
                 Ok(a) => {
                     actions.push(action(runner_action::Action::RunJob(Box::new(a))));
                     n += 1;
-                    if runner.ephemeral {
+                    // Nothing goes beside a job that runs alone.
+                    if runner.ephemeral || alone {
                         break;
                     }
                 }

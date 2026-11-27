@@ -3,7 +3,8 @@
 //! the project's secret before the org's, rules and forks refuse them with
 //! `secret`, steps that won't run need nothing, and every release is
 //! recorded per step and attempt. No Docker needed; skipped when no Postgres
-//! is available.
+//! is available. Host jobs that have secrets run alone on their runner
+//! (phase S5).
 
 use buffa::MessageField;
 use kiln_api::{JobResult, ReasonCode};
@@ -326,4 +327,95 @@ async fn wait_ended(
         }
     }
     panic!("{name} never ended");
+}
+
+/// `attest` has secrets and may run on the host: it runs alone. Jobs queue
+/// in name order, so it comes first.
+const HOST: &str = r#"version: 0
+on: [push]
+jobs:
+  attest:
+    runs-on: [macos]
+    secrets: [NPM_TOKEN]
+    steps: [{run: attest}]
+  build:
+    runs-on: [macos]
+    steps: [{run: build}]
+"#;
+
+#[tokio::test]
+async fn a_host_job_with_secrets_never_runs_beside_another() {
+    let Some(f) = Fixture::new("alone-first", HOST).await else {
+        return;
+    };
+    f.set(true, "NPM_TOKEN", NPM, "").await;
+    f.start("push", MAIN, None).await;
+    let r = Runner::register(&f.s, &["macos"]).await;
+    // Two free slots, but attest goes alone.
+    let got = crate::runners::assigned(&r.sync(&[], 2).await);
+    assert_eq!(got.iter().map(job_name).collect::<Vec<_>>(), ["attest"]);
+    let attest = &got[0];
+    let held = [(attest.job_id.as_str(), attest.lease)];
+    assert!(crate::runners::assigned(&r.sync(&held, 1).await).is_empty());
+    r.complete(attest, "success").await.unwrap();
+    let got = crate::runners::assigned(&r.sync(&[], 2).await);
+    assert_eq!(got.iter().map(job_name).collect::<Vec<_>>(), ["build"]);
+}
+
+#[tokio::test]
+async fn a_host_job_with_secrets_waits_for_the_runner_to_be_free() {
+    let pipeline = r#"version: 0
+on: [push]
+jobs:
+  build:
+    runs-on: [macos]
+    steps: [{run: build}]
+  sign:
+    runs-on: [macos]
+    secrets: [NPM_TOKEN]
+    steps: [{run: sign}]
+"#;
+    let Some(f) = Fixture::new("alone-second", pipeline).await else {
+        return;
+    };
+    f.set(true, "NPM_TOKEN", NPM, "").await;
+    f.start("push", MAIN, None).await;
+    let r = Runner::register(&f.s, &["macos"]).await;
+    let got = crate::runners::assigned(&r.sync(&[], 2).await);
+    assert_eq!(got.iter().map(job_name).collect::<Vec<_>>(), ["build"]);
+    let build = &got[0];
+    let held = [(build.job_id.as_str(), build.lease)];
+    assert!(crate::runners::assigned(&r.sync(&held, 1).await).is_empty());
+    // Another runner may take it meanwhile.
+    let other = Runner::register(&f.s, &["macos"]).await;
+    let got = crate::runners::assigned(&other.sync(&[], 2).await);
+    assert_eq!(got.iter().map(job_name).collect::<Vec<_>>(), ["sign"]);
+    assert_eq!(values(&got[0]), [("NPM_TOKEN", NPM)]);
+}
+
+#[tokio::test]
+async fn container_jobs_with_secrets_share_a_runner() {
+    let pipeline = r#"version: 0
+on: [push]
+jobs:
+  a:
+    secrets: [NPM_TOKEN]
+    steps: [{run: a}]
+  b:
+    secrets: [NPM_TOKEN]
+    steps: [{run: b}]
+"#;
+    let Some(f) = Fixture::new("alone-containers", pipeline).await else {
+        return;
+    };
+    f.set(true, "NPM_TOKEN", NPM, "").await;
+    f.start("push", MAIN, None).await;
+    let r = Runner::register(&f.s, &[]).await;
+    let got = crate::runners::assigned(&r.sync(&[], 2).await);
+    assert_eq!(
+        got.len(),
+        2,
+        "{:?}",
+        got.iter().map(job_name).collect::<Vec<_>>()
+    );
 }

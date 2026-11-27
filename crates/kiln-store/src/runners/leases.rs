@@ -132,6 +132,24 @@ pub const JOBS_CHANNEL: &str = "kiln_jobs";
 /// The advisory lock that lets one server at a time sweep expired leases.
 pub const LEASE_WATCHER_LOCK: i64 = 0x6b69_6c6e_6c65_6173; // "kilnleas"
 
+/// A queued job a runner could take.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Candidate {
+    /// The job.
+    pub job: JobRef,
+    /// It must run alone on its runner ([`NewJob::alone`](crate::NewJob)).
+    pub alone: bool,
+}
+
+/// What a runner holds, for a dispatch to it ([`RunTx::runner_load`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RunnerLoad {
+    /// Jobs assigned to it or running on it.
+    pub jobs: u64,
+    /// One of them must run alone.
+    pub alone: bool,
+}
+
 impl Store {
     /// Up to `limit` queued jobs whose `runs-on` labels and capabilities are
     /// covered by `labels` and `capabilities`, oldest first. Nothing is
@@ -142,9 +160,9 @@ impl Store {
         labels: &[String],
         capabilities: &[String],
         limit: i64,
-    ) -> Result<Vec<JobRef>> {
+    ) -> Result<Vec<Candidate>> {
         let rows = sqlx::query!(
-            r#"SELECT id, run_id FROM jobs
+            r#"SELECT id, run_id, alone FROM jobs
                WHERE org_id = $1 AND status = 'queued'
                  AND runs_on <@ $2 AND capabilities <@ $3
                ORDER BY queued_at, id
@@ -158,10 +176,13 @@ impl Store {
         .await?;
         Ok(rows
             .into_iter()
-            .map(|r| JobRef {
-                org,
-                job: r.id,
-                run: r.run_id,
+            .map(|r| Candidate {
+                job: JobRef {
+                    org,
+                    job: r.id,
+                    run: r.run_id,
+                },
+                alone: r.alone,
             })
             .collect())
     }
@@ -441,6 +462,33 @@ impl RunTx {
             })
         })
         .transpose()
+    }
+
+    /// What `runner` holds now, for a dispatch to it. Takes a lock on
+    /// dispatches to `runner` until the transaction ends, so two dispatches
+    /// can't both find it free and lease it a job that must run alone beside
+    /// another. The lock is taken after the run's, and only here.
+    pub async fn runner_load(&mut self, runner: Uuid) -> Result<RunnerLoad> {
+        sqlx::query!(
+            "SELECT pg_advisory_xact_lock(hashtextextended('kiln-dispatch:' || $1::uuid::text, 0))",
+            runner
+        )
+        .execute(&mut *self.tx)
+        .await?;
+        let row = sqlx::query!(
+            r#"SELECT count(*) AS "jobs!", coalesce(bool_or(j.alone), false) AS "alone!"
+               FROM job_leases l JOIN jobs j ON j.org_id = l.org_id AND j.id = l.job_id
+               WHERE l.org_id = $1 AND l.runner_id = $2 AND j.lease_seq = l.lease_seq
+                 AND j.status IN ('assigned', 'running')"#,
+            self.org.0,
+            runner
+        )
+        .fetch_one(&mut *self.tx)
+        .await?;
+        Ok(RunnerLoad {
+            jobs: crate::from_db(row.jobs),
+            alone: row.alone,
+        })
     }
 
     /// Leases `job` to `runner` for `ttl` if it is still queued: `assigned`,

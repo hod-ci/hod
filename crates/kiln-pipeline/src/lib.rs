@@ -60,6 +60,37 @@ pub fn job_key(job: &ir::Job) -> &str {
     job.matrix.as_option().map_or(&job.name, |m| &m.job)
 }
 
+/// The `runs-on` labels that put a job without an image on the host, on a
+/// machine of that OS (execution.md, section 3).
+pub const HOST_OS_LABELS: [&str; 2] = ["macos", "windows"];
+
+/// Whether `job` may run on the host executor rather than in a container:
+/// its `runs-on` names macOS or Windows and it has no image, or one that
+/// may evaluate to nothing. Host jobs share the runner's OS user, so the
+/// server runs one that has secrets alone on its runner (secrets.md,
+/// phase S5).
+pub fn may_run_on_host(job: &ir::Job) -> bool {
+    use ir::__buffa::oneof::template_part::Part;
+    let literal_image = job.image.as_option().is_some_and(|t| {
+        t.parts
+            .iter()
+            .all(|p| matches!(p.part, Some(Part::Literal(_))))
+            && t.parts
+                .iter()
+                .any(|p| matches!(&p.part, Some(Part::Literal(l)) if !l.is_empty()))
+    });
+    !literal_image
+        && job
+            .runs_on
+            .iter()
+            .any(|l| HOST_OS_LABELS.contains(&l.as_str()))
+}
+
+/// Whether any step of `job` is granted a secret.
+pub fn has_secrets(job: &ir::Job) -> bool {
+    job.steps.iter().any(|s| !s.secrets.is_empty())
+}
+
 /// A job name that is safe as a file name and in a container name. Plain
 /// job names are already; a matrix instance's, such as `test (linux, 1.22)`,
 /// becomes `test.linux-1.22.<hash>`: its values with anything but letters,
@@ -109,7 +140,40 @@ pub fn compile(
 
 #[cfg(test)]
 mod tests {
-    use super::path_name;
+    use super::{ir, may_run_on_host, path_name};
+
+    #[test]
+    fn host_jobs_name_macos_or_windows_and_have_no_literal_image() {
+        use ir::__buffa::oneof::template_part::Part;
+        let job = |runs_on: &[&str], image: Option<Part>| ir::Job {
+            runs_on: runs_on.iter().map(|l| l.to_string()).collect(),
+            image: image
+                .map(|p| ir::Template {
+                    parts: vec![ir::TemplatePart {
+                        part: Some(p),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                })
+                .into(),
+            ..Default::default()
+        };
+        let expr = || {
+            Part::Expr(Box::new(ir::Expr {
+                source: "vars.image".into(),
+                ..Default::default()
+            }))
+        };
+        assert!(may_run_on_host(&job(&["macos"], None)));
+        assert!(may_run_on_host(&job(&["windows", "gpu"], None)));
+        assert!(may_run_on_host(&job(&["macos"], Some(expr()))));
+        assert!(!may_run_on_host(&job(
+            &["macos"],
+            Some(Part::Literal("alpine:3.22".into()))
+        )));
+        assert!(!may_run_on_host(&job(&["linux"], None)));
+        assert!(!may_run_on_host(&job(&[], None)));
+    }
 
     #[test]
     fn path_names_are_safe_and_distinct() {

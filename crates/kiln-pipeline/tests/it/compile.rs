@@ -918,3 +918,15 @@ fn needing_a_matrix_waits_for_and_reads_all_of_it() {
         )
     );
 }
+
+/// The examples in docs/examples that use only what is built compile, as
+/// `kiln validate` checks. kiln-pipeline.yaml and kiln-pipeline-advanced.yaml
+/// sketch syntax still to come (`uses:`, `identity:`, `environment:`).
+#[test]
+fn the_docs_examples_compile() {
+    for name in ["kiln-pipeline-outputs.yaml", "kiln-pipeline-secrets.yaml"] {
+        let path = format!("{}/../../docs/examples/{name}", env!("CARGO_MANIFEST_DIR"));
+        let src = std::fs::read_to_string(&path).unwrap();
+        compile(name, &src, &mut checker()).unwrap_or_else(|d| panic!("{name}: {d}"));
+    }
+}

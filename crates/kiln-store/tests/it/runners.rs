@@ -88,7 +88,7 @@ async fn dispatch(
     labels: &[&str],
 ) -> Option<(Uuid, Uuid, i64)> {
     let labels: Vec<String> = labels.iter().map(|l| l.to_string()).collect();
-    for c in store
+    for kiln_store::runners::Candidate { job: c, .. } in store
         .queued_candidates(org, &labels, &[], 10)
         .await
         .unwrap()

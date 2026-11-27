@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(*) AS \"jobs!\", coalesce(bool_or(j.alone), false) AS \"alone!\"\n               FROM job_leases l JOIN jobs j ON j.org_id = l.org_id AND j.id = l.job_id\n               WHERE l.org_id = $1 AND l.runner_id = $2 AND j.lease_seq = l.lease_seq\n                 AND j.status IN ('assigned', 'running')",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "jobs!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "alone!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "1bb5b824b84c398fc9ae89bbdf1cb29427279ea207dc47f4c38172aeb93b0126"
+}

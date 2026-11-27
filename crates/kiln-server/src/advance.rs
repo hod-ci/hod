@@ -267,11 +267,15 @@ pub struct Dispatched {
     pub run: Uuid,
     /// The lease.
     pub lease: Lease,
+    /// It runs alone on its runner: nothing else is dispatched beside it.
+    pub alone: bool,
 }
 
 /// Leases the oldest queued job that `runner` can run (its `runs-on` labels
 /// and capabilities are covered) for `ttl`. Skips jobs whose run another
-/// transaction is changing, rather than waiting for it.
+/// transaction is changing, rather than waiting for it. A job that must run
+/// alone (secrets.md, phase S5) goes only to a runner that holds no job,
+/// and a runner that holds one gets nothing else.
 pub async fn dispatch(
     store: &Store,
     org: OrgId,
@@ -281,11 +285,18 @@ pub async fn dispatch(
     let candidates = store
         .queued_candidates(org, &runner.labels, &runner.capabilities, 20)
         .await?;
-    for c in candidates {
+    for kiln_store::runners::Candidate { job: c, alone } in candidates {
         let mut tx = store.begin(org).await?;
         let Some(locked) = tx.try_lock_run(c.run).await? else {
             continue;
         };
+        let load = tx.runner_load(runner.id).await?;
+        if load.alone {
+            return Ok(None);
+        }
+        if alone && load.jobs > 0 {
+            continue;
+        }
         if let Some(lease) = tx.assign_job(c.job, runner.id, ttl).await? {
             // The run is running from its first assignment.
             advance(&mut tx, c.run, &locked).await?;
@@ -294,6 +305,7 @@ pub async fn dispatch(
                 job: c.job,
                 run: c.run,
                 lease,
+                alone,
             }));
         }
     }
