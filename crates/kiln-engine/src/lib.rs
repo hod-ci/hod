@@ -482,6 +482,8 @@ impl JobWork {
 }
 
 struct StepWork {
+    /// Its `id:`, or empty.
+    id: String,
     name: String,
     script: String,
     dir: String,

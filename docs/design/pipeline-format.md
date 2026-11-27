@@ -562,7 +562,17 @@ jobs:
 - **Only a succeeded job has outputs.** A job that reads outputs and nothing else of a need is skipped when the need didn't succeed (`dependency`), as any job is. One whose `if:` also reads the need's `result` decides for itself, and reading an output of a need that failed or was skipped is then an evaluation error, which fails it with `expression`, unless guarded: `jobs.plan.result == "success" && jobs.plan.outputs.publish`. GitHub reads an empty string instead, which hides the mistake. A job allowed to fail (`allow_failure:`) reads as a success but has no outputs.
 - **Matrices:** the instances must agree, as with files. Each value read is the one every succeeded instance wrote; two different values fail the reading job with `output_conflict`, naming the instances. Per-instance values wait for needing a single instance (KIL-38).
 - **Where they show up:** `kiln run` prints each job's outputs in its summary, and `--files <dir>` writes `<dir>/<job>.outputs.json`. The REST API's run and job endpoints list them (rest-api.md), and `kiln view` prints them under the jobs. On the server they are rows of `job_output_values` (server-state.md); an assignment carries only the outputs its job reads.
-- **Not yet:** a later step reading an earlier step's value in expressions (GitHub's `steps.<id>.outputs`), a `default:` per output, matrices built from outputs (KIL-36), per-instance outputs (KIL-38).
+- **Later steps of the same job read them as `steps.<id>.outputs.<name>`** once the step has an `id:`, in their `if:` and `env:`, along with `steps.<id>.result` (`success`, `failure`, `skipped` or `cancelled`, before `allow_failure:` applies, like GitHub's `outcome`). Only the steps before them, so a typo or a later step's id is a compile error with a hint. A step's `if:` and env are evaluated when the step is reached, since they may read the steps before it; on the server, a step whose `if:` reads them still gets its secrets, and the job process decides. A step that didn't succeed has no outputs.
+
+  ```yaml
+  steps:
+    - id: scan
+      run: ./scan.sh   # writes $KILN_OUTPUTS/found
+      outputs: {found: bool}
+    - run: ./report.sh
+      if: steps.scan.outputs.found
+  ```
+- **Not yet:** a `default:` per output, matrices built from outputs (KIL-36), per-instance outputs (KIL-38).
 - **A value that contains a granted secret fails the step** (`bad_output`) instead of being silently dropped, as GitHub does (section 16).
 
 **Prior art (outputs):** GitHub's `$GITHUB_OUTPUT` and job `outputs:` (untyped strings, declared twice, empty when the producer was skipped, silently dropped when they contain a secret, 1 MB per job), GitLab's dotenv reports (`artifacts:reports:dotenv`, 5 KB per file), Tekton's `results` (one file per value at `$(results.x.path)`, typed `string`, `array`, `object`, 4 KB by default), Argo's `outputs.parameters` (with `default`), Buildkite's `meta-data` (100 KB, over 1 KB discouraged). Research: [docs/research/job-values.md](../research/job-values.md).

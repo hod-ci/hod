@@ -88,7 +88,8 @@ pub struct Context {
 /// `steps.<id>.result` and `steps.<id>.outputs`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct StepState {
-    /// `success`, `failure` or `skipped`, before `allow_failure:` applies.
+    /// `success`, `failure`, `skipped` or `cancelled`, before
+    /// `allow_failure:` applies.
     pub result: String,
     /// Its outputs: none unless it succeeded.
     pub outputs: BTreeMap<String, ir::OutputValue>,

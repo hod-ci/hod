@@ -139,16 +139,27 @@ impl Compiler<'_> {
         // What a job reads of the jobs it needs, typed: `jobs.<need>.result`
         // and each of their outputs. celcheck rewrites `jobs["<need>"]` into
         // these names.
-        if let Scope::Job(needs, _) = scope {
+        if let Scope::Job(needs, _, prior) = scope {
             for need in needs.iter() {
                 decls.push(Decl::new(format!("jobs.{need}.result"), "string"));
                 for (name, ty) in self.job_outputs.get(need).into_iter().flatten() {
                     decls.push(Decl::new(format!("jobs.{need}.outputs.{name}"), ty.clone()));
                 }
             }
+            // A step reads the steps before it: `steps.<id>.result` and
+            // their outputs.
+            for step in prior.into_iter().flatten() {
+                decls.push(Decl::new(format!("steps.{}.result", step.id), "string"));
+                for (name, ty) in &step.outputs {
+                    decls.push(Decl::new(
+                        format!("steps.{}.outputs.{name}", step.id),
+                        ty.clone(),
+                    ));
+                }
+            }
         }
         let keys = match scope {
-            Scope::Job(_, keys) | Scope::Group(keys) => keys,
+            Scope::Job(_, keys, _) | Scope::Group(keys) => keys,
             Scope::RunsOn(keys) => Some(keys),
             Scope::Var => None,
         };
@@ -220,6 +231,64 @@ impl Compiler<'_> {
         Some(ty)
     }
 
+    /// Reports `steps.<id>` outside a step, for an id no earlier step has,
+    /// and for an output that step doesn't declare.
+    fn check_step_references(
+        &mut self,
+        refs: &kiln_cel::References,
+        site: &Site,
+        scope: Scope<'_>,
+    ) -> bool {
+        let what = &site.what;
+        let Some(first) = refs.steps.first() else {
+            return true;
+        };
+        let Scope::Job(_, _, Some(prior)) = scope else {
+            self.diags.add(
+                site.pos,
+                format!("{what}: steps.{first}: only a step's if:, env and with can read the steps before it"),
+            );
+            return false;
+        };
+        let ids: Vec<&str> = prior.iter().map(|p| p.id.as_str()).collect();
+        let mut ok = true;
+        for id in &refs.steps {
+            if !ids.contains(&id.as_str()) {
+                let hint = closest(id, &ids)
+                    .map(|s| format!(" (did you mean \"steps.{s}\"?)"))
+                    .unwrap_or_default();
+                self.diags.add(
+                    site.pos,
+                    format!("{what}: steps.{id}: no step before this one has id {id:?}{hint}"),
+                );
+                ok = false;
+            }
+        }
+        for (id, name) in &refs.step_outputs {
+            let Some(step) = prior.iter().find(|p| &p.id == id) else {
+                continue; // reported above
+            };
+            let declared: Vec<&str> = step.outputs.iter().map(|(n, _)| n.as_str()).collect();
+            if declared.contains(&name.as_str()) {
+                continue;
+            }
+            let msg = if declared.is_empty() {
+                format!("{what}: steps.{id}.outputs.{name}: step {id} declares no outputs")
+            } else {
+                let hint = closest(name, &declared)
+                    .map(|s| format!(" (did you mean \"steps.{id}.outputs.{s}\"?)"))
+                    .unwrap_or_default();
+                format!(
+                    "{what}: step {id} has no output \"{name}\"{hint}; it has {}",
+                    declared.join(", ")
+                )
+            };
+            self.diags.add(site.pos, msg);
+            ok = false;
+        }
+        ok
+    }
+
     /// Reports `vars.<name>` for vars that don't exist and `jobs.<name>` for
     /// jobs that aren't needed, which cel-go would only report as an unknown
     /// map key at run time or an undeclared reference.
@@ -272,10 +341,10 @@ impl Compiler<'_> {
                 Scope::Var => Some(format!(
                     "vars can't read matrix.{k}: vars are the same for every job"
                 )),
-                Scope::Job(_, None) | Scope::Group(None) => {
+                Scope::Job(_, None, _) | Scope::Group(None) => {
                     Some(format!("matrix.{k}: this job has no matrix"))
                 }
-                Scope::Job(_, Some(keys)) | Scope::RunsOn(keys) | Scope::Group(Some(keys)) => {
+                Scope::Job(_, Some(keys), _) | Scope::RunsOn(keys) | Scope::Group(Some(keys)) => {
                     if !keys.all.contains(k) {
                         let hint = closest(k, &keys.all)
                             .map(|s| format!(" (did you mean \"matrix.{s}\"?)"))
@@ -314,7 +383,7 @@ impl Compiler<'_> {
                     );
                     ok = false;
                 }
-                Scope::Job(needs, _) if !needs.contains(j) => {
+                Scope::Job(needs, _, _) if !needs.contains(j) => {
                     let msg = if self.job_names.contains(j) {
                         format!(
                             "{what}: jobs.{j} is only available to jobs that need {j:?}; add it to needs"
@@ -338,7 +407,8 @@ impl Compiler<'_> {
                 Scope::Job(..) | Scope::RunsOn(_) => {}
             }
         }
-        if let Scope::Job(needs, _) = scope {
+        ok &= self.check_step_references(&refs, site, scope);
+        if let Scope::Job(needs, _, _) = scope {
             for (job, name) in &refs.outputs {
                 if !needs.contains(job) {
                     continue; // reported above

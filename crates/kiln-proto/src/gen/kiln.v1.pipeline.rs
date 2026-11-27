@@ -4597,6 +4597,16 @@ pub struct Step {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub identities: ::buffa::alloc::vec::Vec<StepIdentity>,
+    /// Names the step for the steps after it in its job (`id:`), which read
+    /// `steps.<id>.result` and `steps.<id>.outputs.<name>`. Empty: no id.
+    ///
+    /// Field 15: `id`
+    #[serde(
+        rename = "id",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub id: ::buffa::alloc::string::String,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -4618,6 +4628,7 @@ impl ::core::fmt::Debug for Step {
             .field("outputs", &self.outputs)
             .field("secrets", &self.secrets)
             .field("identities", &self.identities)
+            .field("id", &self.id)
             .finish()
     }
 }
@@ -4728,6 +4739,9 @@ impl ::buffa::Message for Step {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if !self.id.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.id) as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -4816,6 +4830,9 @@ impl ::buffa::Message for Step {
                 buf,
             );
             v.write_to(__cache, buf);
+        }
+        if !self.id.is_empty() {
+            ::buffa::types::put_string_field(15u32, &self.id, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -4971,6 +4988,13 @@ impl ::buffa::Message for Step {
                 ::buffa::Message::merge_length_delimited(&mut elem, buf, ctx)?;
                 self.identities.push(elem);
             }
+            15u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.id, buf)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -4993,6 +5017,7 @@ impl ::buffa::Message for Step {
         self.outputs.clear();
         self.secrets.clear();
         self.identities.clear();
+        self.id.clear();
         self.__buffa_unknown_fields.clear();
     }
 }

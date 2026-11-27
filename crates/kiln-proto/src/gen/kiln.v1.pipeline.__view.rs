@@ -7128,6 +7128,11 @@ pub struct StepView<'a> {
         'a,
         super::super::__buffa::view::StepIdentityView<'a>,
     >,
+    /// Names the step for the steps after it in its job (`id:`), which read
+    /// `steps.<id>.result` and `steps.<id>.outputs.<name>`. Empty: no id.
+    ///
+    /// Field 15: `id`
+    pub id: &'a str,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for StepView<'a> {
@@ -7271,6 +7276,13 @@ impl<'a> ::buffa::MessageView<'a> for StepView<'a> {
                         );
                     }
                 }
+            }
+            15u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.id = ::buffa::types::borrow_str(&mut cur)?;
             }
             7u32 => {
                 ::buffa::encoding::check_wire_type(
@@ -7486,6 +7498,7 @@ impl<'a> ::buffa::MessageView<'a> for StepView<'a> {
                 .iter()
                 .map(|v| v.to_owned_from_source(__buffa_src))
                 .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
+            id: self.id.to_string(),
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -7582,6 +7595,9 @@ impl<'a> ::buffa::ViewEncode<'a> for StepView<'a> {
             size
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
+        }
+        if !self.id.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.id) as u64;
         }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
@@ -7694,6 +7710,9 @@ impl<'a> ::buffa::ViewEncode<'a> for StepView<'a> {
             );
             v.write_to(__cache, buf);
         }
+        if !self.id.is_empty() {
+            ::buffa::types::put_string_field(15u32, &self.id, buf);
+        }
         self.__buffa_unknown_fields.write_to(buf);
     }
 }
@@ -7789,6 +7808,9 @@ impl<'__a> ::serde::Serialize for StepView<'__a> {
         }
         if !self.identities.is_empty() {
             __map.serialize_entry("identities", &*self.identities)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.id) {
+            __map.serialize_entry("id", self.id)?;
         }
         __map.end()
     }
@@ -8001,6 +8023,14 @@ impl StepOwnedView {
         &self,
     ) -> &::buffa::RepeatedView<'_, super::super::__buffa::view::StepIdentityView<'_>> {
         &self.0.reborrow().identities
+    }
+    /// Names the step for the steps after it in its job (`id:`), which read
+    /// `steps.<id>.result` and `steps.<id>.outputs.<name>`. Empty: no id.
+    ///
+    /// Field 15: `id`
+    #[must_use]
+    pub fn id(&self) -> &'_ str {
+        self.0.reborrow().id
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<StepView<'static>>> for StepOwnedView {

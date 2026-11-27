@@ -443,6 +443,18 @@ impl Compiler<'_> {
         let mut have_run = false;
         for f in &entries {
             match f.key.as_str() {
+                "id" => {
+                    let id = self
+                        .scalar(&f.value, &format!("{what}: id"))
+                        .unwrap_or_default();
+                    match output_name_problem(&id) {
+                        Some(p) => self.diags.add(
+                            f.value.pos,
+                            format!("{what}: id: {}", p.replace("output name", "step id")),
+                        ),
+                        None => s.id = id,
+                    }
+                }
                 "name" => {
                     s.name = self
                         .scalar(&f.value, &format!("{what}: name"))

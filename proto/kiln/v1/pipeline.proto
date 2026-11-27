@@ -306,6 +306,9 @@ message Step {
   // expires (secrets.md, phase S6). A step that has identity is never
   // cached.
   repeated StepIdentity identities = 14;
+  // Names the step for the steps after it in its job (`id:`), which read
+  // `steps.<id>.result` and `steps.<id>.outputs.<name>`. Empty: no id.
+  string id = 15;
 }
 
 // One OIDC identity granted to a step.

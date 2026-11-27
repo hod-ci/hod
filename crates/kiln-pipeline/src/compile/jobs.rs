@@ -7,7 +7,7 @@ use kiln_proto::kiln::v1 as ir;
 
 use super::matrix::{instance_index, instance_name};
 use super::names::{closest, is_ident, is_job_name};
-use super::{Compiler, Entry, JOB_FUTURE, JOB_KEYS, MAX_JOBS, Scope, Site, Want, loc};
+use super::{Compiler, Entry, JOB_FUTURE, JOB_KEYS, MAX_JOBS, Scope, Site, StepDecl, Want, loc};
 use crate::diag::Pos;
 use crate::yaml::{Kind, Node};
 
@@ -183,7 +183,7 @@ impl Compiler<'_> {
             .find(|f| f.key == "matrix")
             .map(|f| self.matrix(&f.value, &e.key));
         let keys = matrix.as_ref().map(|m| &m.keys);
-        let scope = Scope::Job(&needs, keys);
+        let scope = Scope::Job(&needs, keys, None);
         let mut have_steps = false;
         let mut runs_on = Vec::new();
         let (mut fail_fast, mut max_parallel) = (false, 0);
@@ -250,8 +250,21 @@ impl Compiler<'_> {
                     have_steps = true;
                     match &f.value.kind {
                         Kind::Seq(items) if !items.is_empty() => {
+                            // Each step reads the steps before it that have an id.
+                            let mut prior: Vec<StepDecl> = Vec::new();
                             for (i, s) in items.iter().enumerate() {
+                                let scope = Scope::Job(&needs, keys, Some(&prior));
                                 let step = self.step(s, &what, i + 1, scope);
+                                if !step.id.is_empty() && !prior.iter().any(|p| p.id == step.id) {
+                                    prior.push(StepDecl {
+                                        id: step.id.clone(),
+                                        outputs: step
+                                            .outputs
+                                            .iter()
+                                            .map(|o| (o.name.clone(), o.r#type.clone()))
+                                            .collect(),
+                                    });
+                                }
                                 j.steps.push(step);
                             }
                         }
@@ -269,6 +282,27 @@ impl Compiler<'_> {
                 .add(e.key_pos, format!("{what}: missing required key \"steps\""));
         }
         self.grant_secrets(&mut j, &job_secrets, &job_identities, &what, e.key_pos);
+        // Later steps read steps by id, so an id names one step.
+        let mut ids: HashMap<&str, usize> = HashMap::new();
+        for (i, step) in j.steps.iter().enumerate() {
+            if step.id.is_empty() {
+                continue;
+            }
+            if let Some(first) = ids.insert(&step.id, i + 1) {
+                let pos = step.location.as_option().map_or(e.key_pos, |l| Pos {
+                    line: l.line,
+                    column: l.column,
+                });
+                self.diags.add(
+                    pos,
+                    format!(
+                        "{what}: step {}: id {:?} is already step {first}'s; ids are unique in a job",
+                        i + 1,
+                        step.id
+                    ),
+                );
+            }
+        }
         // Other jobs read outputs by name, so a name is declared once.
         let mut seen: HashMap<&str, usize> = HashMap::new();
         for (i, step) in j.steps.iter().enumerate() {

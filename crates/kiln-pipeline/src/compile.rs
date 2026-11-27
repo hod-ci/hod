@@ -61,6 +61,7 @@ const JOB_FUTURE: &[&str] = &[
     "post",
 ];
 const STEP_KEYS: &[&str] = &[
+    "id",
     "name",
     "run",
     "dir",
@@ -76,7 +77,7 @@ const STEP_KEYS: &[&str] = &[
     "identity",
 ];
 const CONCURRENCY_KEYS: &[&str] = &["group", "policy"];
-const STEP_FUTURE: &[&str] = &["uses", "with", "id", "reports", "annotate", "image"];
+const STEP_FUTURE: &[&str] = &["uses", "with", "reports", "annotate", "image"];
 const RETRY_KEYS: &[&str] = &["when", "exit_codes", "max"];
 
 /// Most attempts one `retry:` rule may add (Buildkite's limit).
@@ -135,8 +136,9 @@ enum Scope<'a> {
     /// runs, once for all of them.
     Var,
     /// Inside a job: `jobs.<name>` for the jobs it needs, and `matrix.*` if
-    /// it has a matrix.
-    Job(&'a [String], Option<&'a MatrixKeys>),
+    /// it has a matrix. In a step, also `steps.<id>` for the steps before it
+    /// that have an id (`Some`, maybe empty); `None` at the job's level.
+    Job(&'a [String], Option<&'a MatrixKeys>, Option<&'a [StepDecl]>),
     /// A matrix job's `runs-on`, resolved when the pipeline compiles: only
     /// `matrix.*`, not even `event` or `vars`.
     RunsOn(&'a MatrixKeys),
@@ -144,6 +146,13 @@ enum Scope<'a> {
     /// `event`, `vars` and a job's `matrix.*`, but no `jobs`. `None` for
     /// the pipeline's group, or a job without a matrix.
     Group(Option<&'a MatrixKeys>),
+}
+
+/// A step that has an `id`, as the steps after it see it.
+struct StepDecl {
+    id: String,
+    /// Its outputs, as (name, type).
+    outputs: Vec<(String, String)>,
 }
 
 /// The keys of a job's matrix entries.

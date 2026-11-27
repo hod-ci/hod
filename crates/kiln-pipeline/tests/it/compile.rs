@@ -47,6 +47,35 @@ fn compiles_kilns_own_pipeline() {
 /// Each case: source, and substrings that must each appear in the diagnostics.
 const ERROR_CASES: &[(&str, &str, &[&str])] = &[
     (
+        "bad and duplicate step ids",
+        "version: 0\non: [push]\njobs:\n  a:\n    steps:\n      - {id: scan, run: x}\n      - {id: scan, run: y}\n      - {id: 2x, run: z}\n",
+        &[
+            r#"job a: step 2: id "scan" is already step 1's; ids are unique in a job"#,
+            r#"job a: step 3: id: "2x" is not a valid step id"#,
+        ],
+    ),
+    (
+        "steps read only earlier steps",
+        "version: 0\non: [push]\njobs:\n  a:\n    steps:\n      - run: x\n        if: steps.later.result == \"success\"\n      - {id: later, run: y}\n      - run: z\n        if: steps.latr.result == \"success\"\n",
+        &[
+            r#"job a: step 1: if: steps.later: no step before this one has id "later""#,
+            r#"job a: step 3: if: steps.latr: no step before this one has id "latr" (did you mean "steps.later"?)"#,
+        ],
+    ),
+    (
+        "steps outside a step",
+        "version: 0\non: [push]\njobs:\n  a:\n    if: steps.x.result == \"success\"\n    steps: [{run: x}]\n",
+        &[r#"job a: if: steps.x: only a step's if:, env and with can read the steps before it"#],
+    ),
+    (
+        "step outputs are declared and typed",
+        "version: 0\non: [push]\njobs:\n  a:\n    steps:\n      - id: scan\n        run: x\n        outputs: {found: bool, n: int}\n      - run: y\n        if: steps.scan.outputs.fond\n      - run: z\n        if: steps.scan.outputs.n\n",
+        &[
+            r#"job a: step 2: if: step scan has no output "fond" (did you mean "steps.scan.outputs.found"?); it has found, n"#,
+            r#"job a: step 3: if: must be bool, but "steps.scan.outputs.n" is int"#,
+        ],
+    ),
+    (
         "missing required keys",
         "on: [push]\n",
         &[
@@ -990,4 +1019,14 @@ fn the_docs_examples_compile() {
         let src = std::fs::read_to_string(&path).unwrap();
         compile(name, &src, &mut checker()).unwrap_or_else(|d| panic!("{name}: {d}"));
     }
+}
+
+#[test]
+fn steps_read_the_steps_before_them() {
+    let src = "version: 0\non: [push]\njobs:\n  a:\n    steps:\n      - id: scan\n        run: x\n        outputs: {found: bool, n: int}\n      - run: y\n        if: steps.scan.result == \"success\" && steps.scan.outputs.found\n        env:\n          N: ${{ steps.scan.outputs.n }}\n";
+    let p = compile_src(src).unwrap_or_else(|d| panic!("{d}"));
+    let steps = &p.ir.jobs[0].steps;
+    assert_eq!(steps[0].id, "scan");
+    assert_eq!(steps[1].id, "");
+    assert_eq!(steps[1].condition.as_option().unwrap().result_type, "bool");
 }

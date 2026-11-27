@@ -142,6 +142,7 @@ pub(crate) fn prepare(
             ));
         }
         steps.push(StepWork {
+            id: step.id.clone(),
             name: step.name.clone(),
             script: step.run.clone(),
             dir: step.dir.clone(),
@@ -611,7 +612,8 @@ impl JobRun<'_> {
         let (work, ctx, job) = (self.work, self.ctx, &self.work.name);
         let mut reports = Vec::new();
         let mut failed: Option<(String, ReasonCode)> = None;
-        let states = BTreeMap::new();
+        // What the steps that have an id left for the steps after them.
+        let mut states = BTreeMap::new();
         for (i, step) in work.steps.iter().enumerate() {
             let index = i + 1;
             let start = Instant::now();
@@ -687,6 +689,9 @@ impl JobRun<'_> {
                     Some(index),
                     "kiln: the step failed, which allow_failure allows: going on",
                 );
+            }
+            if !step.id.is_empty() {
+                states.insert(step.id.clone(), step_state(step, &outcome, outputs));
             }
             ctx.reporter.report(RunEvent::StepFinished {
                 job: job.clone(),
@@ -948,6 +953,33 @@ fn stage_files(
         crate::files::copy_entry(&src, &staged.join(&rel)).map_err(|e| format!("file {o}: {e}"))?;
     }
     Ok(missing)
+}
+
+/// What `step` leaves for the steps after it (`steps.<id>`): its result
+/// before `allow_failure:` applies, and its outputs if it succeeded.
+fn step_state(
+    step: &StepWork,
+    outcome: &StepOutcome,
+    outputs: &BTreeMap<String, ir::OutputValue>,
+) -> kiln_pipeline::StepState {
+    let result = match outcome {
+        StepOutcome::Success | StepOutcome::Cached => "success",
+        StepOutcome::Failure(_) | StepOutcome::Error(_) | StepOutcome::TimedOut => "failure",
+        StepOutcome::Skipped(_) => "skipped",
+        StepOutcome::Cancelled => "cancelled",
+    };
+    let outputs = if result == "success" {
+        step.outputs
+            .iter()
+            .filter_map(|(name, _)| Some((name.clone(), outputs.get(name)?.clone())))
+            .collect()
+    } else {
+        BTreeMap::new()
+    };
+    kiln_pipeline::StepState {
+        result: result.into(),
+        outputs,
+    }
 }
 
 /// Decides whether `step` runs, now that the steps before it have ended,

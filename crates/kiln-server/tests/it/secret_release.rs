@@ -192,6 +192,36 @@ async fn a_granted_job_gets_each_value_once_and_the_releases_are_recorded() {
     );
 }
 
+/// A step whose `if:` reads an earlier step can't be decided before the
+/// job runs: it may run, so its secret is released and the job process
+/// decides. One that is false for what the server knows needs nothing.
+#[tokio::test]
+async fn a_step_that_reads_earlier_steps_gets_its_secrets() {
+    let pipeline = r#"version: 0
+on: [push]
+jobs:
+  publish:
+    steps:
+      - id: check
+        run: x
+        outputs: {publish: bool}
+      - run: npm publish
+        if: steps.check.outputs.publish
+        secrets: [NPM_TOKEN]
+      - run: never
+        if: false && steps.check.outputs.publish
+        secrets: [UNSET_TOKEN]
+"#;
+    let Some(f) = Fixture::new("release-steps", pipeline).await else {
+        return;
+    };
+    f.set(true, "NPM_TOKEN", NPM, "").await;
+    f.start("manual", "", None).await;
+    let r = Runner::register(&f.s, &[]).await;
+    let a = r.take().await;
+    assert_eq!(values(&a), [("NPM_TOKEN", NPM)]);
+}
+
 #[tokio::test]
 async fn a_rule_releases_a_secret_to_the_default_branch_only() {
     let Some(f) = Fixture::new("release-rule", PUBLISH).await else {

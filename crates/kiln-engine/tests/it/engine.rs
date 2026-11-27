@@ -1763,3 +1763,42 @@ jobs:
         ["ALWAYS", "DEPLOY_KEY", "MAYBE", "RELEASE_ONLY"]
     );
 }
+
+#[test]
+fn steps_read_the_steps_before_them() {
+    let f = Fixture::new("step-ids");
+    let (r, logs) = f.run(
+        r#"
+version: 0
+on: [push]
+jobs:
+  a:
+    steps:
+      - id: scan
+        run: printf true >"$KILN_OUTPUTS/found"; printf 3 >"$KILN_OUTPUTS/n"
+        outputs: {found: bool, n: int}
+      - id: never
+        run: "false"
+        if: '!steps.scan.outputs.found'
+      - run: echo "n=$N never=$NEVER"
+        if: steps.scan.result == "success" && steps.scan.outputs.found
+        env:
+          N: ${{ steps.scan.outputs.n + 1 }}
+          NEVER: ${{ steps.never.result }}
+"#,
+        |_| {},
+    );
+    assert!(r.success(), "{r:#?}");
+    let a = r.job("a").unwrap();
+    assert!(
+        matches!(a.steps[1].outcome, StepOutcome::Skipped(_)),
+        "{:?}",
+        a.steps[1].outcome
+    );
+    assert_eq!(a.steps[2].outcome, StepOutcome::Success);
+    assert!(
+        logs.logs("a").iter().any(|l| l == "n=4 never=skipped"),
+        "{:?}",
+        logs.logs("a")
+    );
+}
