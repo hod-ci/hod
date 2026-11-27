@@ -1284,6 +1284,9 @@ fn pull_failure_kind(output: &[String]) -> ErrorKind {
         "no such host",
         "service unavailable",
         "internal server error",
+        // This runner's credential helper is missing or broken.
+        "error getting credentials",
+        "executable file not found",
         "bad gateway",
     ];
     const LASTING: &[&str] = &[
@@ -1326,6 +1329,7 @@ mod tests {
             "Error response from daemon: Get \"https://registry-1.docker.io/v2/\": net/http: request canceled while waiting for connection (Client.Timeout exceeded while awaiting headers)",
             "Error response from daemon: Get \"https://kiln.invalid/v2/\": dial tcp: lookup kiln.invalid: no such host",
             "Error response from daemon: received unexpected HTTP status: 503 Service Unavailable",
+            "error getting credentials - err: exec: \"docker-credential-ecr-login\": executable file not found in $PATH, out: ``",
             "something new",
         ] {
             assert_eq!(kind(passing), ErrorKind::Infra, "{passing}");

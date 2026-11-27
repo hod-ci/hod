@@ -443,9 +443,6 @@ type Executed = (Option<ReasonCode>, String, Vec<StepReport>);
 /// Sends a line of a job's output: for a step (1-based) or the setup.
 type Log<'a> = &'a dyn Fn(Option<usize>, &str);
 
-/// Runs a prepared job's steps in a fresh workspace, collecting the values
-/// they write to their `outputs:` into `outputs`. An `Err` is a setup
-/// error; every other way a job ends is in the `Executed`.
 /// Why a job's environment couldn't be prepared: `setup` (the machine's
 /// fault, unless said otherwise) or `config` (the job's).
 struct SetupFailed {
@@ -462,6 +459,9 @@ impl From<String> for SetupFailed {
     }
 }
 
+/// Runs a prepared job's steps in a fresh workspace, collecting the values
+/// they write to their `outputs:` into `outputs`. An `Err` is a setup or
+/// config error; every other way a job ends is in the `Executed`.
 fn execute(
     work: &JobWork,
     ctx: &RunCtx,

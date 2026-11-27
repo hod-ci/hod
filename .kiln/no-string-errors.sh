@@ -18,7 +18,7 @@ kiln-forge 2
 kiln-git 0
 kiln-pipeline 8
 kiln-runner-proto 0
-kiln-server 53
+kiln-server 55
 kiln-store 0
 '
 
@@ -27,7 +27,7 @@ count() {
         -not -path '*/gen/*' -not -path '*/connect/*' \
         -not -name tests.rs -not -name testing.rs -not -path '*/testing/*' \
         -exec cat {} + |
-        grep -cE 'Result<[^;{]*, String>|map_err\(\|e\| format!' || true
+        grep -cE 'Result<[^;{]*, String>|map_err\(\|[a-z_]+\| format!' || true
 }
 
 failed=0
