@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO component_verifications (org_id, digest, signer, signed_at)\n               VALUES ($1, $2, $3, $4)\n               ON CONFLICT (org_id, digest) DO UPDATE\n               SET signer = EXCLUDED.signer, signed_at = EXCLUDED.signed_at, verified_at = kiln_now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "337c12d0f668fa24777cebfbf32470fece566eefe2c29138d18179d19cbe7c71"
+}

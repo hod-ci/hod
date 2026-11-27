@@ -215,11 +215,19 @@ pub async fn start(app: &App, org: OrgId, src: Source) -> Result<Started, Error>
     }
     let full_name = repository.full_name.clone();
     kiln_pipeline::event::derive(&mut event);
-    let compiled = compile(fetched.pipeline, fetched.components, event).await?;
+    let (published, _) =
+        crate::components::prepare(app, org, &fetched.pipeline, &fetched.components)
+            .await
+            .map_err(|e| Error::Pipeline(e.0))?;
+    let compiled = compile(fetched.pipeline, fetched.components, published, event).await?;
     let (pipeline_ir, event) = match compiled {
         Compiled::Ready(ready) => *ready,
         Compiled::NotTriggered(why) => return Ok(Started::NotTriggered(why)),
     };
+    let policy = crate::components::policy(app, org)
+        .await
+        .map_err(|e| Error::Internal(e.0))?;
+    crate::components::check_runs_job(&policy, &pipeline_ir).map_err(|e| Error::Pipeline(e.0))?;
 
     let name = project_name(&full_name);
     let project = app
@@ -308,7 +316,18 @@ pub async fn check_schedule(
         ..Default::default()
     };
     kiln_pipeline::event::derive(&mut event);
-    match compile(fetched.pipeline, fetched.components, event).await {
+    let published = match crate::components::prepare(
+        app,
+        app.org,
+        &fetched.pipeline,
+        &fetched.components,
+    )
+    .await
+    {
+        Ok((p, _)) => p,
+        Err(e) => return Ok(vec![e.0]),
+    };
+    match compile(fetched.pipeline, fetched.components, published, event).await {
         Ok(_) => Ok(Vec::new()),
         Err(e @ Error::Pipeline(_)) => Ok(vec![e.to_string()]),
         Err(e) => Err(e),
@@ -331,11 +350,18 @@ enum Compiled {
 async fn compile(
     src: String,
     components: kiln_pipeline::MapFiles,
+    published: kiln_pipeline::Published,
     event: ir::Event,
 ) -> Result<Compiled, Error> {
     with_checker(move |checker| {
-        let pipeline = kiln_pipeline::compile_with_files(PIPELINE_FILE, &src, &components, checker)
-            .map_err(|d| Error::Pipeline(d.to_string()))?;
+        let pipeline = kiln_pipeline::compile_with_published(
+            PIPELINE_FILE,
+            &src,
+            &components,
+            &published,
+            checker,
+        )
+        .map_err(|d| Error::Pipeline(d.to_string()))?;
         let (fires, why) = kiln_pipeline::plan::triggered(&pipeline.ir, &event);
         if !fires {
             return Ok(Compiled::NotTriggered(why));

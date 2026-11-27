@@ -432,3 +432,68 @@ fn the_oidc_issuer_is_the_public_url_unless_set() {
     assert_eq!(c.oidc_issuer_url, "https://bucket.example.com");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn components_policy_reads_its_key_files_and_keeps_credentials_apart() {
+    let base = [
+        ("DATABASE_URL", "x"),
+        (
+            "KILN_ADMIN_TOKEN",
+            "an-admin-token-of-32-characters-or-more",
+        ),
+    ];
+    let dir = std::env::temp_dir().join(format!("kiln-config-components-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let pem = kiln_oci::SigningKey::generate().unwrap();
+    let public = kiln_oci::SigningKey::from_pem(&pem)
+        .unwrap()
+        .public_pem()
+        .unwrap();
+    std::fs::write(dir.join("vendor.pub"), &public).unwrap();
+    let file = dir.join("kiln-server.toml");
+    std::fs::write(
+        &file,
+        format!(
+            r#"[components]
+cooldown_days = 5
+prefixes = {{ "acme/" = "registry.acme.com/ci/" }}
+own = ["registry.acme.com/ci/**"]
+[[components.sources]]
+repository = "ghcr.io/vendor/**"
+key_file = "{key}"
+[[components.sources]]
+repository = "ghcr.io/gh/**"
+keyless = {{ issuer = "https://token.actions.githubusercontent.com", identity = "https://github.com/gh/*/.github/workflows/release.yml@refs/tags/*" }}
+[[components.registries]]
+host = "registry.acme.com"
+username = "kiln"
+password_file = "/run/secrets/registry"
+"#,
+            key = dir.join("vendor.pub").display()
+        ),
+    )
+    .unwrap();
+    let c = Config::load(Some(&file), env(&base)).unwrap();
+    assert_eq!(c.components.cooldown(), 5);
+    assert_eq!(
+        c.components.sources[0].key.as_deref(),
+        Some(public.as_str())
+    );
+    assert_eq!(c.component_registries[0].host, "registry.acme.com");
+    // What goes to Postgres has no file paths or credentials.
+    let stored = serde_json::to_string(&c.components).unwrap();
+    assert!(
+        !stored.contains("password_file") && !stored.contains("key_file"),
+        "{stored}"
+    );
+    assert!(c.components.signers("ghcr.io/vendor/x").unwrap().is_some());
+
+    std::fs::write(
+        &file,
+        "[components]\n[[components.sources]]\nrepository = \"ghcr.io/x/**\"\n",
+    )
+    .unwrap();
+    let err = Config::load(Some(&file), env(&base)).err().unwrap();
+    assert!(err.contains("give one of"), "{err}");
+    let _ = std::fs::remove_dir_all(dir);
+}

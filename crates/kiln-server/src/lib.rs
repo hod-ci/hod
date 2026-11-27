@@ -24,6 +24,7 @@ pub mod api;
 pub mod auth;
 pub mod blobs;
 pub mod cache;
+pub mod components;
 pub mod concurrency;
 pub mod config;
 pub mod forges;
@@ -121,6 +122,8 @@ pub struct App {
     pub oidc: Option<oidc::Issuer>,
     /// The kiln-runner builds the server hands out.
     pub runner_downloads: runner_downloads::RunnerDownloads,
+    /// Fetching and verifying published components.
+    pub components: components::Components,
 }
 
 impl App {
@@ -150,6 +153,10 @@ impl App {
             }
             None => tracing::warn!("no KILN_RUNNER_TOKEN: runners can't register"),
         }
+        let policy = serde_json::to_string(&config.components)
+            .map_err(|e| components::ComponentError(format!("component policy: {e}")))?;
+        store.set_component_policy(org, &policy).await?;
+        let components = components::Components::new(&config.component_registries)?;
         let mut forges = kiln_forge::Forges::new();
         if let Some(f) = &config.forgejo {
             tracing::info!(url = %f.url, "Forgejo webhooks, commit statuses and clones on");
@@ -242,6 +249,7 @@ impl App {
             cache: cache::CacheSettings::from_config(config),
             tls: config.tls.clone(),
             runner_downloads,
+            components,
         })
     }
 }

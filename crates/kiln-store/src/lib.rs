@@ -13,6 +13,7 @@ use uuid::Uuid;
 
 pub mod cache;
 pub mod clock;
+pub mod components;
 pub mod concurrency;
 pub mod forges;
 pub mod logs;

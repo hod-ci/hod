@@ -377,6 +377,9 @@ impl Git {
     ) -> Result<kiln_pipeline::MapFiles, Error> {
         use kiln_pipeline::Files as _;
         let mut files = kiln_pipeline::MapFiles::default();
+        if !kiln_pipeline::published_refs(pipeline).is_empty() {
+            self.lock_file(repo, url, interrupt, tree, &mut files)?;
+        }
         let dirs = kiln_pipeline::component_refs(pipeline);
         if dirs.len() > MAX_COMPONENTS {
             return Err(Error::Pipeline(format!(
@@ -431,6 +434,31 @@ impl Git {
     }
 
     /// Fetches the blobs not here yet.
+    /// Adds `kiln.lock` at the repository root, if the commit has one.
+    fn lock_file(
+        &self,
+        repo: &gix::Repository,
+        url: &str,
+        interrupt: &Interrupt,
+        tree: &gix::Tree<'_>,
+        files: &mut kiln_pipeline::MapFiles,
+    ) -> Result<(), Error> {
+        const MAX_LOCK_BYTES: u64 = 1 << 20;
+        let path = kiln_pipeline::lock::FILE;
+        let Some(entry) = tree
+            .lookup_entry_by_path(path)
+            .map_err(|e| Error::Fetch(format!("{path}: {}", kiln_git::describe(&e))))?
+            .filter(|e| e.mode().is_blob())
+        else {
+            return Ok(());
+        };
+        let id = entry.object_id();
+        self.fetch_blobs(repo, url, interrupt, std::iter::once(id))?;
+        let data = read_blob(repo, path, id, MAX_LOCK_BYTES)?;
+        files.insert(path, data, false);
+        Ok(())
+    }
+
     fn fetch_blobs(
         &self,
         repo: &gix::Repository,

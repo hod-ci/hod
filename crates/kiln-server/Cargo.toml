@@ -22,6 +22,7 @@ connectrpc = { workspace = true, features = ["axum"] }
 croner.workspace = true
 futures-util.workspace = true
 getrandom.workspace = true
+globset.workspace = true
 hex.workspace = true
 hmac.workspace = true
 jiff.workspace = true
@@ -34,6 +35,7 @@ kiln-proto.workspace = true
 kiln-runner-proto = { workspace = true, features = ["connect", "identity"] }
 kiln-forge.workspace = true
 kiln-git.workspace = true
+kiln-oci.workspace = true
 kiln-store.workspace = true
 libc.workspace = true
 object_store.workspace = true

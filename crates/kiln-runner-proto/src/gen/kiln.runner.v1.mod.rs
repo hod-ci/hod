@@ -45,6 +45,7 @@ pub mod __buffa {
         reg.register_json_any(super::__CANCEL_JOB_JSON_ANY);
         reg.register_json_any(super::__STOP_RUNNER_JSON_ANY);
         reg.register_json_any(super::__JOB_ASSIGNMENT_JSON_ANY);
+        reg.register_json_any(super::__COMPONENT_FILES_JSON_ANY);
         reg.register_json_any(super::__SECRET_VALUE_JSON_ANY);
         reg.register_json_any(super::__NEEDED_JOB_JSON_ANY);
         reg.register_json_any(super::__PUSH_GRANT_JSON_ANY);
@@ -121,6 +122,10 @@ pub use self::__buffa::view::StopRunnerOwnedView;
 pub use self::__buffa::view::JobAssignmentView;
 #[doc(inline)]
 pub use self::__buffa::view::JobAssignmentOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::ComponentFilesView;
+#[doc(inline)]
+pub use self::__buffa::view::ComponentFilesOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::SecretValueView;
 #[doc(inline)]

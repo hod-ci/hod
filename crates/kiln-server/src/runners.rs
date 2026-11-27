@@ -352,7 +352,9 @@ impl Runners {
             }
         }
         secrets::record(app, org, &releases).await?;
+        let components = component_files(app, org, def).await?;
         Ok(rp::JobAssignment {
+            components,
             job_token,
             push_grants,
             secrets,
@@ -1103,4 +1105,59 @@ impl Wake {
             None => orgs.values().for_each(|n| n.notify_waiters()),
         }
     }
+}
+
+/// The files of the published components `job`'s steps use, from the
+/// server's cache: the trigger fetched and verified each one.
+async fn component_files(
+    app: &App,
+    org: OrgId,
+    job: &ir::Job,
+) -> Result<Vec<rp::ComponentFiles>, Refusal> {
+    let mut out: Vec<rp::ComponentFiles> = Vec::new();
+    for step in &job.steps {
+        let Some(pc) = step
+            .component
+            .as_option()
+            .and_then(|c| c.published.as_option())
+        else {
+            continue;
+        };
+        if out.iter().any(|c| c.digest == pc.digest) {
+            continue;
+        }
+        let row = app
+            .store
+            .component_artifact(org, &pc.digest)
+            .await
+            .map_err(Refusal::setup)?
+            .ok_or_else(|| {
+                Refusal::setup(format!(
+                    "component {} ({}) isn't in the server's cache",
+                    pc.repository, pc.digest
+                ))
+            })?;
+        let key = crate::blobs::Blobs::key(
+            org,
+            &format!("components/{}", kiln_pipeline::Published::dir(&pc.digest)),
+        )
+        .map_err(|e| Refusal::setup(e.to_string()))?;
+        let url = app
+            .blobs
+            .url(Method::GET, &key, BLOB_URL_TTL)
+            .await
+            .map_err(|e| Refusal::setup(format!("component {}: {e}", pc.repository)))?;
+        out.push(rp::ComponentFiles {
+            digest: pc.digest.clone(),
+            files: MessageField::some(rp::Blob {
+                key,
+                size: row.files_size,
+                sha256: row.files_digest.trim_start_matches("sha256:").to_owned(),
+                url,
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+    }
+    Ok(out)
 }

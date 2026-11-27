@@ -368,6 +368,17 @@ pub struct JobStart {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
     )]
     pub ca_cert: ::buffa::alloc::string::String,
+    /// Where the supervisor unpacked the published components the job's steps
+    /// use, one directory per manifest digest's hex. Empty if none.
+    ///
+    /// Field 8: `components_dir`
+    #[serde(
+        rename = "componentsDir",
+        alias = "components_dir",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub components_dir: ::buffa::alloc::string::String,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -382,6 +393,7 @@ impl ::core::fmt::Debug for JobStart {
             .field("allow_docker", &self.allow_docker)
             .field("dind_image", &self.dind_image)
             .field("ca_cert", &self.ca_cert)
+            .field("components_dir", &self.components_dir)
             .finish()
     }
 }
@@ -438,6 +450,11 @@ impl ::buffa::Message for JobStart {
         if !self.ca_cert.is_empty() {
             size += 1u64 + ::buffa::types::string_encoded_len(&self.ca_cert) as u64;
         }
+        if !self.components_dir.is_empty() {
+            size
+                += 1u64
+                    + ::buffa::types::string_encoded_len(&self.components_dir) as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -473,6 +490,9 @@ impl ::buffa::Message for JobStart {
         }
         if !self.ca_cert.is_empty() {
             ::buffa::types::put_string_field(7u32, &self.ca_cert, buf);
+        }
+        if !self.components_dir.is_empty() {
+            ::buffa::types::put_string_field(8u32, &self.components_dir, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -540,6 +560,13 @@ impl ::buffa::Message for JobStart {
                 )?;
                 ::buffa::types::merge_string(&mut self.ca_cert, buf)?;
             }
+            8u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.components_dir, buf)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -555,6 +582,7 @@ impl ::buffa::Message for JobStart {
         self.allow_docker = false;
         self.dind_image.clear();
         self.ca_cert.clear();
+        self.components_dir.clear();
         self.__buffa_unknown_fields.clear();
     }
 }

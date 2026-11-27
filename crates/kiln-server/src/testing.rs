@@ -222,6 +222,13 @@ impl TestServer {
         })
         .unwrap();
         let mut app = crate::App::new(store, &config).await.unwrap();
+        if let Some(policy) = &opts.components {
+            let json = serde_json::to_string(policy).unwrap();
+            app.store
+                .set_component_policy(app.org, &json)
+                .await
+                .unwrap();
+        }
         app.runner = settings;
         app.forge_settings = opts.forge_settings;
         app.cache = opts.cache;
@@ -378,6 +385,8 @@ pub struct TestOptions {
     /// `KILN_RUNNER_DOWNLOADS`: kiln-runner builds to hand out, as
     /// `<target>/kiln-runner`. None by default.
     pub runner_downloads: Option<PathBuf>,
+    /// The org's component policy, instead of the default (only `kiln/`).
+    pub components: Option<crate::components::Policy>,
 }
 
 impl Default for TestOptions {
@@ -400,6 +409,7 @@ impl Default for TestOptions {
             cache: crate::cache::CacheSettings::default(),
             tls: false,
             runner_downloads: None,
+            components: None,
         }
     }
 }

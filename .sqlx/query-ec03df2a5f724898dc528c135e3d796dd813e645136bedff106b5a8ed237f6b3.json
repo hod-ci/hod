@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO component_artifacts (org_id, digest, repository, files_digest, files_size)\n               VALUES ($1, $2, $3, $4, $5) ON CONFLICT (org_id, digest) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ec03df2a5f724898dc528c135e3d796dd813e645136bedff106b5a8ed237f6b3"
+}

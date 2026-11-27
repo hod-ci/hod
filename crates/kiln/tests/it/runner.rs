@@ -1417,3 +1417,127 @@ async fn a_runner_gets_stored_secrets_and_its_log_is_masked() {
         .collect();
     assert_eq!(got, [("NPM_TOKEN", 1, 1, Some(project))]);
 }
+
+/// A published component, locked by `kiln components update`, runs on a
+/// runner that has no registry login: the server fetched and verified it,
+/// and the runner gets its files from the server's storage. Blocking the
+/// version in the org's policy stops the next run.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_published_component_runs_from_the_servers_cache() {
+    if !Docker::available_for_tests() {
+        return;
+    }
+    let Some(host) = tokio::task::spawn_blocking(kiln_oci::testing::zot)
+        .await
+        .unwrap()
+    else {
+        return;
+    };
+    let dir = crate::tmp("e2e-published");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("hello")).unwrap();
+    let pem = kiln_oci::SigningKey::generate().unwrap();
+    std::fs::write(dir.join("kiln.pem"), &pem).unwrap();
+    let public = kiln_oci::SigningKey::from_pem(&pem)
+        .unwrap()
+        .public_pem()
+        .unwrap();
+    std::fs::write(dir.join("kiln.pub"), &public).unwrap();
+    std::fs::write(
+        dir.join("hello/component.yaml"),
+        "name: hello\nruns: job\nentrypoint: run.sh\nshell: sh\noutputs: {message: string}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("hello/run.sh"),
+        "printf 'hi from the cache' >\"$KILN_OUTPUTS/message\"\n",
+    )
+    .unwrap();
+    let prefix = format!("{host}/{}/kiln/", kiln_oci::testing::unique("e2e"));
+    let pipeline = "version: 0\non: [push]\njobs:\n  a:\n    image: alpine:3.22\n    steps:\n      - id: h\n        uses: kiln/hello@v1\n      - run: echo \"got $M\"\n        env: {M: '${{ steps.h.outputs.message }}'}\n";
+    std::fs::create_dir_all(dir.join(".kiln")).unwrap();
+    std::fs::write(dir.join(".kiln/pipeline.yaml"), pipeline).unwrap();
+    let cli = |args: &[&str]| {
+        let out = crate::kiln_cmd()
+            .args(args)
+            .current_dir(&dir)
+            .env("KILN_COMPONENTS_PREFIX", &prefix)
+            .env("KILN_COMPONENTS_KEY", dir.join("kiln.pub"))
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    cli(&[
+        "component",
+        "publish",
+        "hello",
+        "--to",
+        &format!("{prefix}hello:1.0.0"),
+        "--key",
+        "kiln.pem",
+    ]);
+    cli(&["components", "update"]);
+    let lock = std::fs::read_to_string(dir.join("kiln.lock")).unwrap();
+
+    let policy = kiln_server::components::Policy {
+        kiln_prefix: Some(prefix.clone()),
+        kiln_key: Some(public),
+        ..Default::default()
+    };
+    let Some(s) = TestServer::start_opts(kiln_server::testing::TestOptions {
+        runner: TestServer::e2e_settings(),
+        components: Some(policy.clone()),
+        ..Default::default()
+    })
+    .await
+    else {
+        return;
+    };
+    let repo = GitRepo::new(
+        "e2e-published",
+        &[(".kiln/pipeline.yaml", pipeline), ("kiln.lock", &lock)],
+    );
+    let _runner = Runner::start(&s, "e2e-published");
+    let run = trigger(&s, &repo).await;
+    let done = wait_for(&s, &run, Duration::from_secs(120), ended).await;
+    let name = format!("{}#{}", run.project, run.number);
+    let log = text(&kiln(&s, &["logs", &name]).await);
+    assert_eq!(done.result, Some(RunResult::Success), "{log}");
+    assert!(log.contains("got hi from the cache"), "{log}");
+
+    // Blocked after it was locked: the next run doesn't start.
+    let digest = lock
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("digest: "))
+        .unwrap()
+        .trim_matches('"')
+        .to_owned();
+    let blocked = kiln_server::components::Policy {
+        blocked: vec![digest],
+        ..policy
+    };
+    s.app
+        .store
+        .set_component_policy(s.app.org, &serde_json::to_string(&blocked).unwrap())
+        .await
+        .unwrap();
+    let sha = repo.git(&["rev-parse", "HEAD"]);
+    let r = reqwest::Client::new()
+        .post(format!("{}/api/v1/orgs/acme/runs", s.url))
+        .bearer_auth(TEST_TOKEN)
+        .json(&serde_json::json!({"repo_url": repo.url(), "sha": sha}))
+        .send()
+        .await
+        .unwrap();
+    let status = r.status();
+    let body = r.text().await.unwrap();
+    assert_ne!(status, 201, "{body}");
+    assert!(
+        body.contains("blocked by the org's component policy"),
+        "{body}"
+    );
+}

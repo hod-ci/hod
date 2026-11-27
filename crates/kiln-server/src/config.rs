@@ -70,6 +70,12 @@ pub struct Config {
     /// `<target>/kiln-runner` (runner_downloads.rs). `/usr/share/kiln/runners`
     /// by default, where the image puts them.
     pub runner_downloads: std::path::PathBuf,
+    /// `[components]`: the org's component policy, seeded into Postgres on
+    /// every start (docs/design/components.md, section 8).
+    pub components: crate::components::Policy,
+    /// `[[components.registries]]`: the server's registry credentials, for
+    /// fetching components.
+    pub component_registries: Vec<crate::components::RegistryFile>,
 }
 
 /// Where the image puts the kiln-runner builds.
@@ -175,6 +181,7 @@ struct File {
     secrets: Option<SecretsFile>,
     oidc: Option<OidcFile>,
     runner_downloads: Option<std::path::PathBuf>,
+    components: Option<crate::components::Policy>,
 }
 
 impl Config {
@@ -409,6 +416,9 @@ impl Config {
             .map(Into::into)
             .or(f.runner_downloads)
             .unwrap_or_else(|| DEFAULT_RUNNER_DOWNLOADS.into());
+        let mut components = f.components.unwrap_or_default();
+        let component_registries = std::mem::take(&mut components.registries);
+        let components = components.load()?;
         Ok(Config {
             listen,
             public_url,
@@ -431,6 +441,8 @@ impl Config {
             secrets_old_key_files,
             oidc_issuer_url,
             runner_downloads,
+            components,
+            component_registries,
         })
     }
 }

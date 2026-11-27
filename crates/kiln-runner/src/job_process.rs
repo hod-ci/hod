@@ -190,6 +190,19 @@ fn run_job(
     let source = Source::from_git(Path::new(&start.source_dir))?;
 
     let mut opts = Options::new(source, work_dir.join("state"));
+    if !start.components_dir.is_empty() {
+        let root = PathBuf::from(&start.components_dir);
+        opts.published = a
+            .components
+            .iter()
+            .map(|c| {
+                (
+                    c.digest.clone(),
+                    root.join(c.digest.trim_start_matches("sha256:")),
+                )
+            })
+            .collect();
+    }
     // The server sent every secret a step that runs is granted; the engine
     // gives each step its own.
     opts.secrets = secrets;

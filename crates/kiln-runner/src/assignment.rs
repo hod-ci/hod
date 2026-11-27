@@ -206,6 +206,32 @@ impl Task {
             return;
         }
 
+        if let Err(e) = self.fetch_components().await {
+            let msg = format!("kiln: fetching the job's components: {e}\n");
+            self.events.push(rp::JobEvent {
+                seq: 1,
+                time_ms: now_ms(),
+                event: Some(
+                    rp::LogChunk {
+                        stream: Some(rp::__buffa::oneof::log_chunk::Stream::Setup(true)),
+                        data: msg.into_bytes(),
+                        ..Default::default()
+                    }
+                    .into(),
+                ),
+                ..Default::default()
+            });
+            self.flush_all().await;
+            self.complete(
+                outcome(Some(ReasonCode::Setup)),
+                &format!("fetching components: {e}"),
+                1,
+                [],
+            )
+            .await;
+            return;
+        }
+
         let (outcome, reason, last_seq, outputs) = match self.supervise(&src).await {
             Ok(done) => (done.outcome, done.reason, done.last_seq, done.outputs),
             Err(e) if self.cancelled => (
@@ -235,6 +261,48 @@ impl Task {
                 EnumValue::Unknown(n) => format!("unknown outcome {n}"),
             }
         );
+    }
+
+    /// Downloads and unpacks the published components the job's steps
+    /// use into `<dir>/components/<hex>`, each checked against its digest.
+    async fn fetch_components(&self) -> Result<(), String> {
+        let root = self.dir.join("components");
+        for c in &self.a.components {
+            let Some(blob) = c.files.as_option() else {
+                return Err(format!("{}: no files", c.digest));
+            };
+            let hex = c.digest.strip_prefix("sha256:").unwrap_or(&c.digest);
+            if hex.is_empty() || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err(format!("{:?} isn't a digest", c.digest));
+            }
+            tokio::fs::create_dir_all(&root)
+                .await
+                .map_err(|e| format!("{}: {e}", root.display()))?;
+            let file = root.join(format!("{hex}.tar.gz"));
+            let sha256 = download(&self.shared.http, &blob.url, &file)
+                .await
+                .map_err(|e| format!("{}: {e}", c.digest))?;
+            if sha256 != blob.sha256 {
+                return Err(format!(
+                    "{}: the download's SHA-256 is {sha256}, not {}",
+                    c.digest, blob.sha256
+                ));
+            }
+            let dir = root.join(hex);
+            tokio::task::spawn_blocking(move || -> Result<(), String> {
+                let files = std::fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+                let _ = std::fs::remove_file(&file);
+                kiln_oci::Artifact {
+                    config: Vec::new(),
+                    files,
+                }
+                .unpack(&dir)
+                .map_err(|e| kiln_api::Chain(&e).to_string())
+            })
+            .await
+            .map_err(|e| e.to_string())??;
+        }
+        Ok(())
     }
 
     fn last_seq(&self) -> u64 {
@@ -286,6 +354,11 @@ impl Task {
                         .as_ref()
                         .map(|p| p.to_string_lossy().into_owned())
                         .unwrap_or_default(),
+                    components_dir: if self.a.components.is_empty() {
+                        String::new()
+                    } else {
+                        self.dir.join("components").to_string_lossy().into_owned()
+                    },
                     ..Default::default()
                 }
                 .into(),

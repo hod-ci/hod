@@ -228,6 +228,18 @@ message JobAssignment {
   // number of steps granted it: the job's steps say which get which, and
   // under which variable.
   repeated SecretValue secrets = 19;
+  // The published components the job's steps use (docs/design/
+  // components.md, section 8): each one's files, from the server's cache,
+  // so the runner never talks to their registries.
+  repeated ComponentFiles components = 20;
+}
+
+// ComponentFiles is a published component's files.
+message ComponentFiles {
+  // Its manifest digest, as the job's steps name it ("sha256:<hex>").
+  string digest = 1;
+  // The files layer, a gzipped tar, with its SHA-256 and a download URL.
+  Blob files = 2;
 }
 
 // SecretValue is a stored secret's value.

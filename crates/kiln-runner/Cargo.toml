@@ -22,6 +22,7 @@ kiln-api = { workspace = true, features = ["client"] }
 kiln-engine.workspace = true
 kiln-executor.workspace = true
 kiln-git.workspace = true
+kiln-oci.workspace = true
 # Evaluation only: jobs arrive compiled, so no compiler and no CEL checker
 # (no wasmtime). `just runner-deps` checks it stays that way.
 kiln-pipeline = { workspace = true, default-features = false }

@@ -1,0 +1,65 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT repository, files_digest, files_size, first_seen\n               FROM component_artifacts WHERE org_id = $1 AND digest = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "repository",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "component_artifacts",
+            "name": "repository"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "files_digest",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "component_artifacts",
+            "name": "files_digest"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "files_size",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "component_artifacts",
+            "name": "files_size"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "first_seen",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "component_artifacts",
+            "name": "first_seen"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "ed33a61305f66a134090266fc219d3db5d403ff14af8dd9a23b902b977d28f0b"
+}

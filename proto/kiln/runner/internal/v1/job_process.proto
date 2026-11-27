@@ -45,6 +45,9 @@ message JobStart {
   // when it isn't a system one: steps that push through the git proxy need
   // it too. Empty: the system's.
   string ca_cert = 7;
+  // Where the supervisor unpacked the published components the job's steps
+  // use, one directory per manifest digest's hex. Empty if none.
+  string components_dir = 8;
 }
 
 // StorageReply answers one StorageRequest. Each request says which
