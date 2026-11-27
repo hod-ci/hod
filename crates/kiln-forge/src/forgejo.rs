@@ -2,6 +2,7 @@
 //! an HMAC-SHA256 of the body, and the commit status API. Payload shapes are
 //! Forgejo's `modules/structs/hook.go` and `pull.go`.
 
+use kiln_api::Chain;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -197,7 +198,7 @@ impl Forge for Forgejo {
                 .await
                 .map_err(|e| StatusError {
                     retryable: true,
-                    message: format!("posting a status to {}: {e}", self.url),
+                    message: format!("posting a status to {}: {}", self.url, Chain(&e)),
                 })?;
             let code = r.status();
             if code.is_success() {
@@ -244,15 +245,15 @@ impl Forge for Forgejo {
             }
             let v: Version = get("version")
                 .await
-                .map_err(|e| err(true, format!("{}: {e}", self.url)))?
+                .map_err(|e| err(true, format!("{}: {}", self.url, Chain(&e))))?
                 .error_for_status()
-                .map_err(|e| err(true, format!("{}: {e}", self.url)))?
+                .map_err(|e| err(true, format!("{}: {}", self.url, Chain(&e))))?
                 .json()
                 .await
-                .map_err(|e| err(false, format!("{}/api/v1/version: {e}", self.url)))?;
+                .map_err(|e| err(false, format!("{}/api/v1/version: {}", self.url, Chain(&e))))?;
             let me = get("user")
                 .await
-                .map_err(|e| err(true, format!("{}: {e}", self.url)))?;
+                .map_err(|e| err(true, format!("{}: {}", self.url, Chain(&e))))?;
             if !me.status().is_success() {
                 return Err(err(
                     true,
@@ -266,7 +267,7 @@ impl Forge for Forgejo {
             let me: Me = me
                 .json()
                 .await
-                .map_err(|e| err(false, format!("{}/api/v1/user: {e}", self.url)))?;
+                .map_err(|e| err(false, format!("{}/api/v1/user: {}", self.url, Chain(&e))))?;
             self.skipped
                 .store(major(&v.version).is_none_or(|m| m >= 16), Ordering::Relaxed);
             Ok(ForgeInfo {

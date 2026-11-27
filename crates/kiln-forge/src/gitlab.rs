@@ -4,6 +4,7 @@
 //! events page (docs.gitlab.com/user/project/integrations/webhook_events),
 //! checked against payloads a real GitLab sent (tests/fixtures/gitlab).
 
+use kiln_api::Chain;
 use std::time::{Duration, SystemTime};
 
 use base64::Engine;
@@ -49,16 +50,9 @@ impl std::fmt::Debug for GitLab {
 }
 
 /// Why a GitLab can't be configured.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{0}")]
 pub struct ConfigError(pub String);
-
-impl std::fmt::Display for ConfigError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for ConfigError {}
 
 impl GitLab {
     /// A GitLab at `url` (such as `https://gitlab.com`) with an API token.
@@ -314,7 +308,7 @@ impl Forge for GitLab {
                 .await
                 .map_err(|e| StatusError {
                     retryable: true,
-                    message: format!("posting a status to {}: {e}", self.url),
+                    message: format!("posting a status to {}: {}", self.url, Chain(&e)),
                 })?;
             let code = r.status();
             if code.is_success() {
@@ -365,7 +359,7 @@ impl Forge for GitLab {
             }
             let me = get("user")
                 .await
-                .map_err(|e| err(true, format!("{}: {e}", self.url)))?;
+                .map_err(|e| err(true, format!("{}: {}", self.url, Chain(&e))))?;
             if !me.status().is_success() {
                 return Err(err(
                     true,
@@ -379,15 +373,15 @@ impl Forge for GitLab {
             let me: Me = me
                 .json()
                 .await
-                .map_err(|e| err(false, format!("{}/api/v4/user: {e}", self.url)))?;
+                .map_err(|e| err(false, format!("{}/api/v4/user: {}", self.url, Chain(&e))))?;
             let v: Version = get("version")
                 .await
-                .map_err(|e| err(true, format!("{}: {e}", self.url)))?
+                .map_err(|e| err(true, format!("{}: {}", self.url, Chain(&e))))?
                 .error_for_status()
-                .map_err(|e| err(true, format!("{}: {e}", self.url)))?
+                .map_err(|e| err(true, format!("{}: {}", self.url, Chain(&e))))?
                 .json()
                 .await
-                .map_err(|e| err(false, format!("{}/api/v4/version: {e}", self.url)))?;
+                .map_err(|e| err(false, format!("{}/api/v4/version: {}", self.url, Chain(&e))))?;
             Ok(ForgeInfo {
                 version: v.version,
                 user: me.username,

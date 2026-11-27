@@ -336,27 +336,21 @@ pub struct ForgeInfo {
     pub user: String,
 }
 
-/// Why a webhook was refused.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Why a webhook was refused. The message goes back to the sender.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum WebhookError {
     /// Missing or wrong signature: the sender doesn't know the secret.
+    #[error("{0}")]
     Signature(String),
     /// The request isn't a webhook this forge sends.
+    #[error("{0}")]
     Invalid(String),
 }
 
-impl fmt::Display for WebhookError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            WebhookError::Signature(m) | WebhookError::Invalid(m) => f.write_str(m),
-        }
-    }
-}
-
-impl std::error::Error for WebhookError {}
-
-/// Why a status couldn't be posted.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Why a status couldn't be posted. The message is stored with the status
+/// and shown, so it holds the whole cause (`kiln_api::Chain`).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{message}")]
 pub struct StatusError {
     /// Whether trying again later may work (network trouble, the forge
     /// overloaded or the token refused, which an admin can fix), as opposed to
@@ -365,14 +359,6 @@ pub struct StatusError {
     /// What went wrong.
     pub message: String,
 }
-
-impl fmt::Display for StatusError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.message)
-    }
-}
-
-impl std::error::Error for StatusError {}
 
 /// A git object ID of all zeros: the "before" of a new branch, the "after" of
 /// a deleted one.

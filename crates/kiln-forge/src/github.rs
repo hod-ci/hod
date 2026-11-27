@@ -3,6 +3,7 @@
 //! `X-Hub-Signature-256`, installation tokens minted from a JWT signed with
 //! the App's key, and check runs.
 
+use kiln_api::Chain;
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -331,7 +332,7 @@ impl GitHub {
 fn network(api: &str, e: reqwest::Error) -> StatusError {
     StatusError {
         retryable: true,
-        message: format!("{api}: {e}"),
+        message: format!("{api}: {}", Chain(&e)),
     }
 }
 
