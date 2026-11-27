@@ -44,19 +44,19 @@ One Rust binary. Every subsystem runs in-process so a single node works with no 
 - **Log hub.** Receives log chunks from runners, fans them out to live viewers, and flushes them to object storage.
 - **Forge adapters** (`kiln-forge`, [docs/design/forges.md](docs/design/forges.md)). Forgejo first (the dev forge, testable offline: [docs/design/testing.md](docs/design/testing.md)), then GitHub as a GitHub App with check runs ([ADR-0015](docs/adr/0015-github-app.md)), then GitLab, with Bitbucket to come, all behind one adapter interface. A server can have several at once. They handle webhooks in, and commit statuses and check runs out. Runners clone through the server's git proxy, so forge credentials stay on the server ([ADR-0014](docs/adr/0014-git-through-the-server.md)).
 - **Cache index.** Maps step cache keys to stored files.
-- **AI layer.** Failure triage, migration and an MCP server. It is optional and has no effect on correctness when disabled.
+- **AI layer** (not built yet, milestone 3). Failure triage, migration and an MCP server. It is optional and has no effect on correctness when disabled.
 
 ### kiln-runner (agent)
 A binary of its own, which people start with `kiln runner start` ([ADR-0007](docs/adr/0007-rust.md)); it runs jobs with the same engine and executors as `kiln run`. Each server hands out the runner builds of its version, so `kiln runner start` installs the matching one.
 
 - Connects **outbound** to the server. It needs no inbound ports, so it works behind NAT and firewalls.
-- Registers with labels (`linux`, `amd64`, `gpu`, `large`, …) and pulls jobs that match. Runners belong to **pools** declared in the org config repo; each pool declares its executor, so pipelines choose runners by `runs-on` labels and never name an executor.
+- Registers with labels (`linux`, `amd64`, `gpu`, `large`, …) and pulls jobs that match. Today a runner's pool comes from its registration token (`--pool`), and a job runs in a container when it has an `image:` and on the host otherwise. Later, **pools** are declared in the org config repo and each pool declares its executor, so pipelines choose runners by `runs-on` labels and never name an executor.
 - Runs each step through an **Executor** interface:
-  - `container`: Docker or containerd (v0). Linux containers, and Windows containers on Windows hosts (later)
+  - `container`: the `docker` CLI (built). Linux containers, and Windows containers on Windows hosts (later)
   - `kubernetes`: one pod per job (v1)
   - `microvm`: Firecracker (later, for untrusted PR builds)
   - `vm`: macOS VMs via Tart, with VM images pulled from OCI registries (later, for macOS)
-  - `host`: runs directly on the machine with a per-job sandboxed tool prefix (later; fallback for macOS and Windows machines without images)
+  - `host`: runs directly on the machine (built), for jobs with no `image:` and for machines without images, such as macOS; a per-job sandboxed tool prefix comes later
 - Streams logs and step events back to the server. Uploads job files and cache blobs straight to blob storage, using short-lived URLs from the server ([ADR-0009](docs/adr/0009-blob-storage.md)).
 - An async supervisor does all network calls; each job runs in a child process with the synchronous engine, no network access and no credentials ([ADR-0010](docs/adr/0010-sync-engine-async-edges.md)).
 - Cancels its own jobs when it can't renew their leases, so a cut-off runner and a requeued job never run at once. Ephemeral runners take one job and exit.
@@ -64,10 +64,11 @@ A binary of its own, which people start with `kiln runner start` ([ADR-0007](doc
 
 ### kiln CLI
 - `kiln run`: compiles and runs a pipeline locally with the same engine, executor and IR (no server needed); see [docs/design/execution.md](docs/design/execution.md).
-- `kiln logs -f`, `kiln runs rerun`, `kiln debug <step>`, `kiln migrate <file>`.
+- Server commands: `kiln login`, `kiln runs` (list, view, trigger, rerun, cancel), `kiln logs -f`, `kiln watch`, `kiln view`, `kiln runner start`, `kiln schedules`, `kiln secrets`, `kiln github`, `kiln webhooks`, with `-o table|json|yaml` ([docs/design/cli.md](docs/design/cli.md), [reference](docs/reference/cli.md)).
+- Planned: `kiln debug <step>` and `kiln migrate <file>`.
 - Talks to the server over the same public API as the UI.
 
-### Web UI
+### Web UI (not built yet)
 - React + TanStack Router/Query, Vite. It is embedded into the server binary at build time.
 - Only uses the public API, so there are no private endpoints.
 - Live updates are SSE events that hint at changes, ordered by row versions, with a refetch after every reconnect. There is no sync engine or change log ([docs/design/ui.md](docs/design/ui.md)).
@@ -76,12 +77,16 @@ A binary of its own, which people start with `kiln runner start` ([ADR-0007](doc
 
 ```
 Org ─┬─ Project (one repo) ─┬─ Pipeline (definition, versioned by commit)
-     │                      └─ Run ─── Job ─── Step
-     │                              │          └─ LogStream → LogChunks (object storage)
-     │                              └─ Artifact
+     │                      ├─ Run ─── Job (one per matrix instance) ─┬─ Step ─── LogStream → LogChunks
+     │                      │                                         ├─ Service (own log)
+     │                      │                                         ├─ Files (`files:`, blobs)
+     │                      │                                         └─ Outputs (typed, in Postgres)
+     │                      ├─ Schedule (cron on the server, starts Runs)
+     │                      └─ Secret (project scope)
      ├─ Runner (labels, last_seen, lease)
-     ├─ Secret / Identity binding (OIDC)
-     └─ Member / Role
+     ├─ Secret (org scope)
+     ├─ OIDC issuer (one per org, for `identity:`)
+     └─ Member / Role (planned, KIL-46)
 CacheEntry (key → blob, scoped by org, project and ref; see runner-protocol.md §8)
 ```
 
@@ -156,7 +161,7 @@ jobs:
 - On a hit, the step is skipped and its declared files are restored from object storage. The job API shows it as `cached`.
 - Entries are shared by every runner, in scopes by ref, picked by the server: pull requests never write the default branch's scope, and tag runs use no cache ([docs/design/runner-protocol.md](docs/design/runner-protocol.md), section 8).
 - Step caching is opt-in per step (`cache.inputs`). Job-level `cache:` is the dependency cache: it restores folders such as cargo's registry, and never skips work.
-- Secrets are never part of a key, and steps that read secrets are not cached by default.
+- Secrets are never part of a key, and steps granted secrets or `identity:` are never cached.
 
 ## Logs
 
@@ -173,17 +178,19 @@ Full design: [docs/design/runner-protocol.md](docs/design/runner-protocol.md); m
 - `RegisterRunner` → a `Sync` loop: the runner reports its state and the server returns actions (run a job, cancel a job, stop). `Sync` long-polls for work and renews job leases. `PushJobEvents` sends step events and log chunks with sequence numbers, and its reply can cancel the job. `CompleteJob` ends it.
 - Runners register with a registration token and an Ed25519 public key, then get 1 h access tokens by signing assertions with their key ([ADR-0013](docs/adr/0013-runner-identity-and-job-tokens.md)).
 - Each job gets a **job token** scoped to that job (to fetch the source through the server, upload artifacts and request OIDC tokens). It expires when the job ends. Steps that push back get a push token limited to the refs they were granted.
-- Outputs and step-cache blobs go straight to object storage through presigned URLs.
+- Job files (`files:`) and step-cache blobs go straight to object storage through presigned URLs. Typed `outputs:` travel in `CompleteJob` and are kept in Postgres.
 
 ## Security model
 
 - **Identity:** OIDC SSO for humans and roles per org and project (RBAC). Today one admin token from the server's config acts on every org; users, memberships and tokens scoped to one org replace it, with the admin token kept as the bootstrap superuser (KIL-46). Policy checks come in v1. The language is open: OPA, Cedar, or CEL so users write conditions and policies in one language (see [docs/design/pipeline-format.md](docs/design/pipeline-format.md), open questions).
 - **Secrets** ([docs/design/secrets.md](docs/design/secrets.md)): static secrets are encrypted in the server with a key per value ([ADR-0018](docs/adr/0018-secrets-storage.md)), released only to steps granted them and to runs their CEL rule allows, delivered as files, and masked on the runner. Steps granted `identity:` get a short-lived signed token from their org's issuer (`sub` with names and stable IDs, [ADR-0019](docs/adr/0019-oidc-issuer.md)) that they can exchange with AWS, GCP, Azure or Vault. The job, not the step, is the isolation boundary.
-- **Untrusted code:** pull requests from forks run without secrets by default, on separately labelled runners. Using microVMs for these is the long-term answer, and a must before Kiln runs other people's jobs on its own machines (hosted runners, [ADR-0011](docs/adr/0011-multi-org.md#self-hosted-and-saas)).
+- **Untrusted code:** pull requests from forks don't run yet: every forge adapter ignores them, because they need an approval step Kiln doesn't have. The plan is that they run without secrets, on separately labelled runners. Using microVMs for these is the long-term answer, and a must before Kiln runs other people's jobs on its own machines (hosted runners, [ADR-0011](docs/adr/0011-multi-org.md#self-hosted-and-saas)).
 - **Supply chain (v1):** SLSA provenance for every artifact, signed with Sigstore (keyless) or a configured key, plus SBOM generation for images.
-- **Audit log:** every human, API and AI action is recorded.
+- **Audit log** (planned): every human, API and AI action is recorded. Today only secret and OIDC token releases are recorded (`secret_releases`, `identity_releases`).
 
 ## AI layer
+
+Not built yet (milestone 3).
 
 - **Provider interface:** Anthropic, OpenAI-compatible APIs, Ollama and vLLM. Configured per org and can be fully disabled.
 - **Triage pipeline:** on a failed job, collect the failing step's log tail, matching error lines, the diff since the last green run, history of this step and test, and the pipeline IR. The model returns structured output (cause, evidence line refs, suggested patch, confidence). Results are stored and shown above the logs.
@@ -192,6 +199,8 @@ Full design: [docs/design/runner-protocol.md](docs/design/runner-protocol.md); m
 - No AI result ever changes the outcome of a run.
 
 ## Observability
+
+Not built yet. Today the server writes structured logs through `tracing`.
 
 - Each Run is exported as an OpenTelemetry trace, with Jobs and Steps as spans.
 - The server exposes Prometheus metrics (queue depth, wait time, runner utilization, cache hit rate) and structured JSON logs.
@@ -205,13 +214,13 @@ Full design: [docs/design/runner-protocol.md](docs/design/runner-protocol.md); m
 | **Production** | 2+ servers behind a load balancer, Postgres, S3-compatible store, runner fleet | Most teams. |
 | **Kubernetes** | Helm chart, kubernetes executor with autoscaled runners | Larger fleets. |
 
-To run multiple servers, scheduling uses DB-level locking (`SELECT … FOR UPDATE SKIP LOCKED`) and live log fan-out uses Postgres: chunks in a table and a batched `NOTIFY` wake-up per job, never a `NOTIFY` per chunk (NATS later if needed). There is no extra infrastructure in the default setup.
+To run multiple servers, scheduling uses DB-level locking (`SELECT … FOR UPDATE SKIP LOCKED`). Log chunks already wait in a Postgres table; fan-out across servers (milestone 4) is planned as a batched `NOTIFY` wake-up per job, never a `NOTIFY` per chunk (NATS later if needed). Until then, a stream whose job's runner talks to another server checks the table every second. There is no extra infrastructure in the default setup.
 
 ## Tech stack
 
 | Concern | Choice |
 |---|---|
-| Language | Rust, one Cargo workspace; `tokio` in the server and the runner supervisor, threads in the engine ([ADR-0010](docs/adr/0010-sync-engine-async-edges.md)); two binaries: `kiln-server` and `kiln` (CLI + runner). Go only as a build tool ([ADR-0007](docs/adr/0007-rust.md)) |
+| Language | Rust, one Cargo workspace; `tokio` in the server and the runner supervisor, threads in the engine ([ADR-0010](docs/adr/0010-sync-engine-async-edges.md)); three binaries: `kiln-server`, `kiln` (CLI) and `kiln-runner`. Go only as a build tool ([ADR-0007](docs/adr/0007-rust.md)) |
 | Public API | REST/JSON on axum; OpenAPI from `utoipa`; RFC 9457 errors; `oasdiff` for breaking changes |
 | Runner RPC | ConnectRPC (`connectrpc`) over protobuf; protobuf in Rust via `buffa` |
 | Schema tooling | Buf CLI with local plugins (no Buf Schema Registry), pinned in `tools/go.mod`; CI runs `buf lint`, `buf format`, `buf breaking` |
@@ -219,12 +228,13 @@ To run multiple servers, scheduling uses DB-level locking (`SELECT … FOR UPDAT
 | Expressions | CEL: cel-go's checker compiled to WebAssembly, run in `wasmtime`, for type checks and cost estimates; `cel` (cel-rust) for evaluation ([ADR-0002](docs/adr/0002-cel-expressions.md)) |
 | Pipeline YAML | `yaml-rust2` parser events, for line and column in every diagnostic |
 | TypeScript types | protobuf-es (`@bufbuild/protobuf`) for the SDK and UI |
-| DB | Postgres 16+, always external (Compose for single node); `sqlx` (compile-time checked queries, migrations) ([ADR-0008](docs/adr/0008-postgres.md)) |
+| DB | Postgres 18+, always external (Compose for single node); `sqlx` (compile-time checked queries, migrations) ([ADR-0008](docs/adr/0008-postgres.md)) |
 | Blob storage | `object_store`: local disk, S3 and S3-compatible (R2, Ceph, SeaweedFS), GCS, Azure Blob; runners use only HTTP to signed URLs ([ADR-0009](docs/adr/0009-blob-storage.md)) |
-| Containers | `docker` CLI in v0 (honours Docker contexts and rootless setups), Engine API via `bollard` or containerd for runners later; `kube` for the Kubernetes executor |
-| UI | React, TanStack Router + Query, Vite, Tailwind |
+| Containers | `docker` CLI (honours Docker contexts and rootless setups); the Engine API via `bollard` or containerd later; `kube` for the Kubernetes executor |
+| Git | gitoxide (`gix`) through `kiln-git`: the server, runner and engine never run a git binary, and the server image is distroless |
+| UI (not built yet) | React, TanStack Router + Query, Vite, Tailwind |
 | Sandboxed extensions (later) | WASM via `wasmtime`, the runtime that already runs the CEL checker |
-| Telemetry | OpenTelemetry (`opentelemetry` crates), Prometheus |
+| Telemetry | `tracing` today; OpenTelemetry (`opentelemetry` crates) and Prometheus later |
 
 ## Repository layout
 
@@ -243,15 +253,18 @@ crates/
   kiln-pipeline/       # YAML → IR compiler, expression checks, evaluation, `kiln plan`
   kiln-executor/       # where steps run: docker, host (k8s, microvm later)
   kiln-forge/          # forges: Forgejo, GitHub, GitLab (Bitbucket later)
+  kiln-git/            # git through gitoxide (gix): fetch, checkout, file lists; no git binary
 celcheck/              # Go: cel-go's checker, compiled to celcheck.wasm (ADR-0002)
 proto/                 # kiln/v1 IR, event and step events; kiln/runner the runner protocol (buf.yaml, buf.gen*.yaml at repo root)
 api/openapi.json       # the REST API's contract, generated (`just openapi`)
 .sqlx/                 # sqlx's offline query cache, committed (`just sqlx-prepare`)
 .kiln/pipeline.yaml    # Kiln's own pipeline
-dev/                   # the dev Forgejo (`dev/forgejo.sh`)
+dev/                   # the dev Forgejo (`dev/forgejo.sh`) and the test services
+fuzz/                  # cargo-fuzz targets
 tools/                 # go.mod pinning buf (run through `go tool`); `just tools` installs the pinned protoc plugins into tools/rust/
 docs/
   design/              # living design docs, one per area
+  reference/           # command references, generated (`just cli-docs`)
   adr/                 # numbered decision records (mutable during MVP)
   research/            # dated evidence (prior art)
   examples/            # example pipelines
@@ -259,20 +272,20 @@ docs/
 
 ## Milestones
 
-1. **Walking skeleton:** Kiln builds itself on its own server on every push to a local Forgejo: the server fetches and compiles the pipeline, `kiln runner` executes it, `kiln logs -f` follows it, the commit gets a status, and the server's step cache skips unchanged steps. One org, one admin token, Postgres via Compose and local disk only. No web UI. Phases: [docs/design/walking-skeleton.md](docs/design/walking-skeleton.md).
-2. **v0.1:** the GitHub App, hardening (fault tests, expiring credentials, job tokens, TLS) and the durable log hub, and `kiln` in early users' hands. `kiln run` already builds Kiln locally (2026-11-19).
+1. **Walking skeleton** (done 2026-11-22): Kiln builds itself on its own server on every push to a local Forgejo: the server fetches and compiles the pipeline, `kiln-runner` executes it, `kiln logs -f` follows it, the commit gets a status, and the server's step cache skips unchanged steps. One org, one admin token, Postgres via Compose and local disk only. No web UI. Phases: [docs/design/walking-skeleton.md](docs/design/walking-skeleton.md).
+2. **v0.1:** hardening (fault tests, expiring credentials, job tokens, TLS; done 2026-11-22), the durable log hub (done 2026-11-23), the GitHub App (done 2026-11-23), and `kiln` in early users' hands (built 2026-11-23; the first release waits). `kiln run` already builds Kiln locally (2026-11-19).
 
    **Then the pipeline engine** (chosen 2026-11-24, from what the CI-migration research found every project needs): build matrices (done 2026-11-24: [pipeline-format.md](docs/design/pipeline-format.md), section 11, with `fail_fast`, `max_parallel` and one status per run), then concurrency groups and cancelling superseded runs (done 2026-11-24: [pipeline-format.md](docs/design/pipeline-format.md), section 12, org-wide groups, pull requests superseded by default), timeouts, retries and allowed failures (done 2026-11-24: section 13, `timeout:`, Buildkite-style `retry:` rules, `allow_failure:`), service containers (done 2026-11-24: section 14, one network namespace per job, a log per service), schedules (done 2026-11-25: [scheduling.md](docs/design/scheduling.md), on the server rather than in the pipeline, [ADR-0017](docs/adr/0017-schedules-live-on-the-server.md)), and typed job outputs (done 2026-11-25: section 15, `outputs:` with four types, written to `$KILN_OUTPUTS`, read as `jobs.<job>.outputs.<name>`; file paths became `files:`).
-3. **Differentiators:** AI failure triage, first-party setup and auth components in `kiln-components`, and the secrets those components need. Secrets were planned 2026-11-25 in six phases ([docs/design/secrets.md](docs/design/secrets.md), [ADR-0018](docs/adr/0018-secrets-storage.md)): per-step grants and local secrets in `kiln run`, masking, encrypted storage on the server, release rules in CEL, and OIDC identity, moved up from milestone 4.
+3. **Differentiators:** AI failure triage, first-party setup and auth components in `kiln-components` (KIL-96), and the secrets those components need. Secrets are done (2026-11-25 to 2026-11-27, six phases: [docs/design/secrets.md](docs/design/secrets.md), [ADR-0018](docs/adr/0018-secrets-storage.md), [ADR-0019](docs/adr/0019-oidc-issuer.md)): per-step grants and local secrets in `kiln run`, masking, encrypted storage on the server, release rules in CEL, and OIDC identity, moved up from milestone 4. Components and triage are next.
 4. **Production (v0.5):** auth/RBAC (KIL-46), KMS backends for the secrets key, multiple servers (including live logs across servers), S3 in production.
 5. **v1.0:** Kubernetes executor + Helm, SLSA/Sigstore, test analytics, MCP server, policies.
 
 ## Open questions
 
 - Pipeline-format questions (event schema, cache correctness, PR trust model, dynamic pipelines) are tracked in [docs/design/pipeline-format.md](docs/design/pipeline-format.md).
+- How should forks' PRs be isolated before microVMs are ready? Until then they don't run.
 - Live logs across servers (milestone 4): is Postgres enough? The plan is chunks in a table plus a batched wake-up per job. Benchmark it alongside the scheduler before choosing. If it can't keep up, add NATS as an optional service for large installs, never a required one. Redis isn't planned: GitLab's live logs took about 60% of its shared Redis bandwidth and needed a cluster of their own, and Redis's licence has changed twice since 2024 (the open-source fork is Valkey).
 
 Resolved (2026-11-19): step-cache entries are scoped by org, project and ref; pull requests read the default branch's scope but never write it (runner-protocol.md §8).
 
 Resolved (2026-11-18): the IR is protobuf, because CEL type-checks against proto types. There is no GitHub Actions compatibility and no workflow converter.
-- How should forks' PRs be isolated before microVMs are ready?

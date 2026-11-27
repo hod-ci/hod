@@ -58,7 +58,7 @@ Hosted options (GitHub Actions, CircleCI, Buildkite) fixed parts of this. They a
 - A hosted marketplace or in-process plugins. Reuse is through components distributed as OCI artifacts from any registry.
 - Running GitHub actions or converting GitHub Actions workflows.
 - Editing pipelines in the UI.
-- Windows and macOS runners (Linux first; macOS later).
+- Windows and macOS runner builds (Linux first; macOS later). The host executor already runs jobs without containers, but only Linux binaries are built.
 - Being a deployment or release orchestration platform. We trigger deploys and gate them; we don't replace Argo or Flux.
 - Competing with Bazel as a build system. We cache steps, not build graphs inside a step.
 - A hosted SaaS before the self-hosted product is good. When one comes, it runs the same code as self-hosted installs ([ADR-0011](docs/adr/0011-multi-org.md#self-hosted-and-saas)).
@@ -74,6 +74,6 @@ Hosted options (GitHub Actions, CircleCI, Buildkite) fixed parts of this. They a
 | Decision | Options | Leaning |
 |---|---|---|
 | Name | Kiln, Relay, Anvil, Foreman, … | Kiln, used in code from 2026-11-18; rename before v0.1 if at all |
-| License | Apache-2.0 / BSD-3-Clause / AGPL-3.0 + commercial | Decided 2026-11-23: the `kiln` CLI and the crates it is built from under Apache-2.0, the server (`kiln-server`, `kiln-store`, `kiln-forge`) under AGPL-3.0-only (LICENSE) |
+| License | Apache-2.0 / BSD-3-Clause / AGPL-3.0 + commercial | Decided 2026-11-23: the `kiln` CLI, `kiln-runner` and the crates they are built from under Apache-2.0, the server (`kiln-server`, `kiln-store`, `kiln-forge`) under AGPL-3.0-only (LICENSE) |
 | Wedge user | GHA leavers / Jenkins refugees | GHA leavers |
-| First forge integration | GitHub / Forgejo / GitLab | Forgejo first, for the dev environment and offline tests; GitHub right after |
+| First forge integration | GitHub / Forgejo / GitLab | Decided and built: Forgejo first, for the dev environment and offline tests, then the GitHub App and GitLab (2026-11-23 to 2026-11-25) |

@@ -28,6 +28,8 @@ just check    # generated code up to date, lint, clippy, tests, build: run befor
 just install  # install the kiln CLI into ~/.cargo/bin
 ```
 
+`kiln runner start` runs the `kiln-runner` binary. From a source build, install it too with `cargo install --locked --path crates/kiln-runner`, or let `kiln runner start` download the build that matches your server.
+
 `prek run --all-files` runs the commit hooks on every file. To skip one hook, set `SKIP`, as in `SKIP=cargo-clippy git push`.
 
 To build without Go, run `just celcheck` on a machine that has Go, then `KILN_CELCHECK_WASM=target/celcheck.wasm cargo build`.
@@ -36,8 +38,9 @@ Kiln builds itself: `kiln run` in this repository runs `.kiln/pipeline.yaml`.
 
 ## Tests
 
-- `just test` fails, rather than skips, when Docker or Postgres is missing.
-- Tests that need Postgres start a `kiln-test-postgres` container, or use `KILN_TEST_DATABASE_URL`.
+- `just test` runs the tests under [cargo-nextest](https://nexte.st). It fails, rather than skips, when Docker or Postgres is missing.
+- Before building, it starts the test services (`dev/start-test-services.sh`): a registry the `docker: true` tests use as their mirror (`kiln-test-registry`) and GitLab CE (`kiln-test-gitlab`, about 2.5 GB of RAM; its first start takes minutes). Tests start the rest themselves: Postgres (`kiln-test-postgres`, or `KILN_TEST_DATABASE_URL`), Forgejo (`kiln-test-forgejo`) and Vault (`kiln-test-vault`). All are kept between runs.
+- What each kind of test may use, and why, is in [docs/design/testing.md](docs/design/testing.md), sections 3 and 4.
 - Where Docker's bridge network doesn't work, `KILN_DOCKER_NETWORK=host` puts the tests' containers on the host network.
 - The testing rules, including what snapshot tests mean, are in [docs/design/testing.md](docs/design/testing.md).
 
@@ -62,7 +65,7 @@ Migrations run while servers serve traffic, on tables that may hold millions of 
 - **New columns** are nullable or have a constant default: Postgres then adds them without rewriting the table.
 - **Read the time from `kiln_now()`**, in queries and in column defaults, never from `now()`: tests move it (docs/design/testing.md, section 1).
 - **No backfills** of whole tables in a migration: the server does them in batches, or the code copes with both shapes.
-- **A new reason code** is an `INSERT INTO reason_codes`, with its `kiln_api::ReasonCode` variant (a test compares them). If runners report it, it is also a `JobOutcome` value in `runner.proto`, mapped in `crates/kiln/src/runner/job_process.rs` and `crates/kiln-server/src/runners/messages.rs`.
+- **A new reason code** is an `INSERT INTO reason_codes`, with its `kiln_api::ReasonCode` variant (a test compares them). If runners report it, it is also a `JobOutcome` value in `runner.proto`, mapped in `crates/kiln-runner/src/job_process.rs` and `crates/kiln-server/src/runners/messages.rs`.
 
 ## Dev environment
 

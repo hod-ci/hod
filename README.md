@@ -36,9 +36,11 @@ jobs:
 - **Checked before it runs.** Conditions are [CEL](https://cel.dev) expressions, type-checked at compile time. `kiln validate` reports a typo with its `file:line:col` before any job starts.
 - **A step cache.** A step whose inputs didn't change is skipped and its files are restored, on your machine and on the server.
 - **Explicit data flow.** Each job starts from a fresh copy of the repository. Only declared `files` pass between jobs.
-- **Docker inside jobs.** `docker: true` gives a job its own Docker daemon.
+- **Docker inside jobs.** `docker: true` gives a job its own Docker daemon, and `services:` runs databases and the like beside it.
+- **Secrets and cloud identity.** Steps get only the secrets they are granted, as files, masked in the log. Steps granted `identity:` get short-lived OIDC tokens to log in to AWS, GCP, Azure or Vault without stored keys.
+- **The rest of a CI.** Build matrices, concurrency groups that cancel superseded runs, timeouts, retry rules, typed job outputs, and schedules on the server.
 - **Runners run anywhere.** A runner only calls out to the server, so it needs no open port. It keeps its own identity, and forge credentials never reach it.
-- **Forges.** A GitHub App with check runs and "Re-run", and Forgejo/Gitea with webhooks and commit statuses. Private repositories are cloned through the server.
+- **Forges.** A GitHub App with check runs and "Re-run", GitLab, and Forgejo/Gitea, with webhooks and commit statuses. Private repositories are cloned through the server.
 
 ## Install
 
@@ -65,7 +67,7 @@ cp .env.example .env          # set KILN_ADMIN_TOKEN and KILN_RUNNER_TOKEN
 docker compose up --build     # the server, a runner and Postgres
 ```
 
-[Self-hosting](docs/self-hosting.md) covers configuration, runners, Forgejo, the GitHub App, TLS and the REST API.
+[Self-hosting](docs/self-hosting.md) covers configuration, the database, runners, Forgejo, the GitHub App, GitLab, TLS, secrets, OIDC identity and the REST API.
 
 ## Documentation
 
@@ -84,4 +86,4 @@ Tell us what was hard to express with the **Pipeline format** [issue template](h
 
 ## License
 
-The `kiln` CLI is [Apache-2.0](LICENSES/Apache-2.0.txt), and the server is [AGPL-3.0-only](LICENSES/AGPL-3.0-only.txt). [LICENSE](LICENSE) lists which crates are which.
+The `kiln` CLI and `kiln-runner` are [Apache-2.0](LICENSES/Apache-2.0.txt), and the server is [AGPL-3.0-only](LICENSES/AGPL-3.0-only.txt). [LICENSE](LICENSE) lists which crates are which.
