@@ -95,7 +95,7 @@ pub(crate) fn trigger(args: TriggerArgs, server: &ServerArgs) -> Result<ExitCode
             let repo_given = repo.is_some();
             let checkout = Checkout::here()?.ok_or(
                 "not in a git checkout: pass --repo and --sha, for example --repo https://github.com/acme/app --sha <full SHA>",
-            )?;
+            ).map_err(anyhow::Error::msg)?;
             let repo = match repo {
                 Some(r) => r,
                 None => checkout.remote_url()?.to_string(),
@@ -111,7 +111,7 @@ pub(crate) fn trigger(args: TriggerArgs, server: &ServerArgs) -> Result<ExitCode
                     checkout
                         .head
                         .clone()
-                        .ok_or("this checkout has no commits")?
+                        .ok_or_else(|| anyhow::anyhow!("this checkout has no commits"))?
                 }
             };
             // With --repo, the checkout's branch may not be that

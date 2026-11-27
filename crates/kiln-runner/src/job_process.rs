@@ -7,6 +7,7 @@
 //! released to the job (docs/design/secrets.md, section 5), and gives each
 //! step only what it is granted.
 
+use anyhow::Context as _;
 use kiln_runner_proto::kiln::runner::v1 as rp;
 use std::collections::{BTreeMap, HashMap};
 use std::io::{self, Stdout};
@@ -65,14 +66,14 @@ pub(crate) fn outcome(code: Option<ReasonCode>) -> rp::JobOutcome {
 pub(crate) fn run() -> Result<ExitCode> {
     // It holds secret values: no core dumps, and no other process of the
     // runner's user may read its memory.
-    crate::no_dumps().map_err(|e| format!("disabling core dumps: {e}"))?;
+    crate::no_dumps().context("disabling core dumps")?;
     let mut stdin = io::stdin();
     let mut start = match read_frame::<pipe::SupervisorMessage>(&mut stdin)? {
         Some(pipe::SupervisorMessage {
             message: Some(supervisor_message::Message::Start(start)),
             ..
         }) => *start,
-        _ => return Err("expected a JobStart message on stdin".into()),
+        _ => return Err(anyhow::anyhow!("expected a JobStart message on stdin")),
     };
     let out = Arc::new(Pipe::new(io::stdout()));
 
@@ -112,7 +113,7 @@ pub(crate) fn run() -> Result<ExitCode> {
         // The job couldn't be set up: a bad assignment, a broken checkout.
         Err(e) => (
             outcome(Some(ReasonCode::Setup)),
-            e.to_string(),
+            kiln_api::Chain(&*e).to_string(),
             Default::default(),
         ),
     };
@@ -163,12 +164,12 @@ fn run_job(
     let a = start
         .assignment
         .as_option()
-        .ok_or("JobStart has no assignment")?;
+        .ok_or_else(|| anyhow::anyhow!("JobStart has no assignment"))?;
     let job = a
         .job
         .as_option()
         .cloned()
-        .ok_or("the assignment has no job")?;
+        .ok_or_else(|| anyhow::anyhow!("the assignment has no job"))?;
     let name = job.name.clone();
     // The pipeline as far as the job sees it: the vars and itself. The
     // server sent the results of what it needs combined by job key.

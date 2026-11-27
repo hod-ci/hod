@@ -64,7 +64,10 @@ pub(crate) fn resolve(
     let mut given: BTreeMap<String, Source> = BTreeMap::new();
     for a in args {
         if given.insert(a.name.clone(), a.source.clone()).is_some() {
-            return Err(format!("kiln run: --identity {} is given twice", a.name).into());
+            return Err(anyhow::anyhow!(
+                "kiln run: --identity {} is given twice",
+                a.name
+            ));
         }
     }
     for name in given.keys().filter(|n| !granted.contains(*n)) {
@@ -76,13 +79,12 @@ pub(crate) fn resolve(
         .map(String::as_str)
         .collect();
     if !missing.is_empty() {
-        return Err(format!(
+        return Err(anyhow::anyhow!(
             "kiln run: steps are granted identity {}, and nothing signs OIDC tokens locally: \
              say where each comes from, such as --identity {}=cmd:'gcloud auth print-identity-token'",
             missing.join(", "),
             missing[0]
-        )
-        .into());
+        ));
     }
     if granted.is_empty() {
         return Ok(None);

@@ -19,6 +19,7 @@
 //! for running ones to finish; the second stops them without completing
 //! them, and the server requeues them when their leases expire.
 
+use anyhow::Context as _;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -128,7 +129,7 @@ impl Shared {
     /// A server client for one job's RPCs, with its job token.
     pub(crate) fn job_client(&self, job_token: &str) -> Result<Client> {
         if job_token.is_empty() {
-            return Err("the assignment has no job token".into());
+            return Err(anyhow::anyhow!("the assignment has no job token"));
         }
         client(&self.server, Some(job_token))
     }
@@ -161,7 +162,7 @@ fn lease_deadline(sent: Instant, ttl: Duration, grace: Duration) -> Instant {
 pub(crate) fn run(args: RunnerArgs) -> Result<ExitCode> {
     // Assignments carry the secrets released to jobs: no core dumps, and no
     // ptrace or /proc/<pid>/mem for other processes of the same user.
-    crate::no_dumps().map_err(|e| format!("disabling core dumps: {e}"))?;
+    crate::no_dumps().context("disabling core dumps")?;
     // Needed only to register: a runner with a saved identity starts without.
     let token = std::env::var("KILN_RUNNER_TOKEN")
         .ok()
@@ -169,8 +170,8 @@ pub(crate) fn run(args: RunnerArgs) -> Result<ExitCode> {
     let server = args.server.trim_end_matches('/').to_string();
     args.tls
         .check_url(&server)
-        .map_err(|e| format!("--server {e}"))?;
-    let tls = args.tls.client_config()?;
+        .map_err(|e| anyhow::anyhow!("--server {e}"))?;
+    let tls = args.tls.client_config().map_err(anyhow::Error::msg)?;
     // Before any client is built: every one of them uses it.
     let _ = TLS.set(tls);
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -311,7 +312,7 @@ async fn register(
             dir.display()
         ),
         None => "an ephemeral runner registers every time: set KILN_RUNNER_TOKEN".to_string(),
-    })?;
+    }).map_err(anyhow::Error::msg)?;
     let key = Identity::new_key()?;
     let req = rp::RegisterRunnerRequest {
         registration_token: token.into(),
@@ -333,7 +334,7 @@ async fn register(
                 return Session::new(identity, server, r.credential.as_option());
             }
             Err(e) if e.code == ErrorCode::Unauthenticated => {
-                return Err(format!("registering with {server}: {e}").into());
+                return Err(anyhow::anyhow!("registering with {server}: {e}"));
             }
             Err(e) => {
                 eprintln!("kiln-runner: registering with {server}: {e}; retrying");
@@ -454,7 +455,7 @@ impl Supervisor {
             .work_dir
             .clone()
             .unwrap_or_else(|| std::env::temp_dir().join("kiln-runner"));
-        std::fs::create_dir_all(&work_dir).map_err(|e| format!("{}: {e}", work_dir.display()))?;
+        std::fs::create_dir_all(&work_dir).with_context(|| work_dir.display().to_string())?;
         let state_dir = match (&args.state_dir, args.ephemeral) {
             (_, true) => None,
             (Some(d), false) => Some(d.clone()),
@@ -478,7 +479,9 @@ impl Supervisor {
             client: RwLock::new(Arc::new(session.client)),
             server: server.clone(),
             http: reqwest::Client::builder()
-                .use_preconfigured_tls(Arc::unwrap_or_clone(args.tls.client_config()?))
+                .use_preconfigured_tls(Arc::unwrap_or_clone(
+                    args.tls.client_config().map_err(anyhow::Error::msg)?,
+                ))
                 .connect_timeout(Duration::from_secs(10))
                 .build()?,
             ca_cert: args.tls.ca_cert.clone(),

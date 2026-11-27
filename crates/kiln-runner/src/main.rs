@@ -26,7 +26,7 @@ const VERSION: &str = match option_env!("KILN_VERSION") {
     None => env!("CARGO_PKG_VERSION"),
 };
 
-type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+type Result<T> = anyhow::Result<T>;
 
 /// Stops the process dumping core and other processes of the same user
 /// attaching to it or reading its memory (`PR_SET_DUMPABLE`): the supervisor
@@ -95,12 +95,12 @@ fn main() -> ExitCode {
         }
         Cmd::Docs(args) => std::fs::write(&args.markdown, markdown())
             .map(|()| ExitCode::SUCCESS)
-            .map_err(|e| format!("{}: {e}", args.markdown.display()).into()),
+            .map_err(|e| anyhow::anyhow!("{}: {e}", args.markdown.display())),
     };
     match result {
         Ok(code) => code,
         Err(e) => {
-            eprintln!("kiln-runner: {e}");
+            eprintln!("kiln-runner: {e:#}");
             ExitCode::FAILURE
         }
     }

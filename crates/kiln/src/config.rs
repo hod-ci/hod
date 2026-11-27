@@ -7,6 +7,7 @@
 //! The file lives in `$KILN_CONFIG_DIR`, else `$XDG_CONFIG_HOME/kiln`, else
 //! `~/.config/kiln`, on every OS, as gh does.
 
+use anyhow::Context as _;
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -58,7 +59,7 @@ pub(crate) fn dir() -> Option<PathBuf> {
 /// The path of `hosts.yaml`.
 pub(crate) fn path() -> Result<PathBuf> {
     Ok(dir()
-        .ok_or("no config directory: set HOME or KILN_CONFIG_DIR")?
+        .ok_or_else(|| anyhow::anyhow!("no config directory: set HOME or KILN_CONFIG_DIR"))?
         .join(FILE))
 }
 
@@ -71,7 +72,7 @@ impl Hosts {
             return Ok(Hosts::default());
         };
         Hosts::load_from(&dir.join(FILE)).map_err(|e| {
-            format!("{e}\n  fix the file, or delete it and run kiln login again").into()
+            anyhow::anyhow!("{e}\n  fix the file, or delete it and run kiln login again")
         })
     }
 
@@ -79,9 +80,9 @@ impl Hosts {
         let text = match std::fs::read_to_string(path) {
             Ok(t) => t,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Hosts::default()),
-            Err(e) => return Err(format!("{}: {e}", path.display()).into()),
+            Err(e) => return Err(anyhow::anyhow!("{}: {e}", path.display())),
         };
-        Hosts::parse(&text).map_err(|e| format!("{}: {e}", path.display()).into())
+        Hosts::parse(&text).map_err(|e| anyhow::anyhow!("{}: {e}", path.display()))
     }
 
     fn parse(text: &str) -> std::result::Result<Hosts, String> {
@@ -155,8 +156,10 @@ impl Hosts {
     }
 
     fn save_to(&self, path: &Path) -> Result<()> {
-        let dir = path.parent().ok_or("hosts.yaml has no directory")?;
-        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let dir = path
+            .parent()
+            .ok_or_else(|| anyhow::anyhow!("hosts.yaml has no directory"))?;
+        std::fs::create_dir_all(dir).with_context(|| dir.display().to_string())?;
         let tmp = dir.join(format!(".{FILE}.{}", std::process::id()));
         let write = || -> std::io::Result<()> {
             let mut opts = std::fs::OpenOptions::new();
@@ -170,7 +173,7 @@ impl Hosts {
         };
         write().map_err(|e| {
             let _ = std::fs::remove_file(&tmp);
-            format!("{}: {e}", path.display()).into()
+            anyhow::anyhow!("{}: {e}", path.display())
         })
     }
 }

@@ -8,6 +8,7 @@
 //! secret, writes them to files only the admin can read, and prints the
 //! server's config and the link that installs the App.
 
+use anyhow::Context as _;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -88,7 +89,7 @@ pub(crate) fn run(
 /// The App's settings, as GitHub's manifest format has them.
 fn manifest(args: &SetupArgs, redirect: &str) -> Result<serde_json::Value> {
     let server = args.server.trim_end_matches('/');
-    let parsed = url::Url::parse(server).map_err(|e| format!("--server {server}: {e}"))?;
+    let parsed = url::Url::parse(server).context("--server {server}")?;
     let webhook = match &args.webhook_url {
         Some(u) => u.clone(),
         None => format!("{server}/api/v1/orgs/{}/webhooks/github", args.org),
@@ -143,13 +144,16 @@ fn setup(args: &SetupArgs, open: impl FnOnce(&str)) -> Result<()> {
     let env_path = args.out.join("github-app.env");
     for p in [&pem_path, &env_path] {
         if p.exists() {
-            return Err(format!("{} exists: move it away, or pass --out", p.display()).into());
+            return Err(anyhow::anyhow!(
+                "{} exists: move it away, or pass --out",
+                p.display()
+            ));
         }
     }
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let local = format!("http://{}", listener.local_addr()?);
     let mut state = [0u8; 16];
-    getrandom::fill(&mut state).map_err(|e| format!("random: {e}"))?;
+    getrandom::fill(&mut state).map_err(|e| anyhow::anyhow!("random: {e}"))?;
     let state = hex::encode(state);
     let manifest = manifest(args, &format!("{local}/callback"))?;
     let new_app = match &args.github_org {
@@ -185,19 +189,16 @@ fn setup(args: &SetupArgs, open: impl FnOnce(&str)) -> Result<()> {
         .header("accept", "application/vnd.github+json")
         .header("x-github-api-version", "2022-11-28")
         .send()
-        .map_err(|e| format!("asking GitHub for the App's credentials: {e}"))?;
+        .context("asking GitHub for the App's credentials")?;
     if !r.status().is_success() {
         let status = r.status();
         let text = r.text().unwrap_or_default();
-        return Err(format!(
+        return Err(anyhow::anyhow!(
             "GitHub refused the App's code ({status}): {} (codes last an hour; run setup again)",
             text.trim()
-        )
-        .into());
+        ));
     }
-    let app: Conversion = r
-        .json()
-        .map_err(|e| format!("GitHub's answer isn't an App: {e}"))?;
+    let app: Conversion = r.json().context("GitHub's answer isn't an App")?;
 
     write_secret(&pem_path, &app.pem)?;
     let pem_abs = std::fs::canonicalize(&pem_path)?;
@@ -215,13 +216,12 @@ fn setup(args: &SetupArgs, open: impl FnOnce(&str)) -> Result<()> {
     if let Err(e) = write_secret(&env_path, &env) {
         // The code is spent: say where the key is rather than leave a
         // half-written setup that a second run refuses to touch.
-        return Err(format!(
+        return Err(anyhow::anyhow!(
             "{e} (the App {} was created; its key is in {}, and its webhook secret \
              can be regenerated in its settings)",
             app.slug,
             pem_abs.display()
-        )
-        .into());
+        ));
     }
 
     println!(
@@ -335,7 +335,7 @@ fn write_secret(path: &Path, contents: &str) -> Result<()> {
     }
     let mut f = opts
         .open(path)
-        .map_err(|e| format!("{}: {e}", path.display()))?;
+        .with_context(|| path.display().to_string())?;
     f.write_all(contents.as_bytes())?;
     Ok(())
 }

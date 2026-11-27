@@ -75,10 +75,9 @@ impl ServerArgs {
             None => match &hosts.current {
                 Some(c) => (c.clone(), "kiln login"),
                 None => {
-                    return Err(
+                    return Err(anyhow::anyhow!(
                         "no server: run `kiln login <url>`, or pass --server or set KILN_SERVER"
-                            .into(),
-                    );
+                    ));
                 }
             },
         };
@@ -139,8 +138,8 @@ impl Server {
     pub(crate) fn public_client(&self, timeout: Duration) -> Result<Client> {
         self.tls
             .check_url(&self.url)
-            .map_err(|e| format!("{e} (the server came from {})", self.from))?;
-        let tls = Arc::unwrap_or_clone(self.tls.client_config()?);
+            .map_err(|e| anyhow::anyhow!("{e} (the server came from {})", self.from))?;
+        let tls = Arc::unwrap_or_clone(self.tls.client_config().map_err(anyhow::Error::msg)?);
         Ok(Client::builder()
             .use_preconfigured_tls(tls)
             .user_agent(concat!("kiln/", env!("CARGO_PKG_VERSION")))
@@ -160,7 +159,7 @@ impl Api {
                 "not logged in to {}: run `kiln login {}`, or set KILN_TOKEN to its admin token",
                 server.url, server.url
             )
-        })?;
+        }).map_err(anyhow::Error::msg)?;
         Api::with_token(&server, token)
     }
 
@@ -169,8 +168,8 @@ impl Api {
         server
             .tls
             .check_url(&server.url)
-            .map_err(|e| format!("{e} (the server came from {})", server.from))?;
-        let tls = Arc::unwrap_or_clone(server.tls.client_config()?);
+            .map_err(|e| anyhow::anyhow!("{e} (the server came from {})", server.from))?;
+        let tls = Arc::unwrap_or_clone(server.tls.client_config().map_err(anyhow::Error::msg)?);
         let builder = || {
             Client::builder()
                 .use_preconfigured_tls(tls.clone())
@@ -254,17 +253,20 @@ impl Api {
     /// Sends a request; a failed response becomes an error that says how to
     /// fix it.
     pub(crate) fn request(&self, req: RequestBuilder) -> Result<Response> {
-        let resp = req.send().map_err(|e| {
-            let server = self.base.strip_suffix(PREFIX).unwrap_or(&self.base);
-            let mut msg = format!("{server}: {e}");
-            if e.is_connect() || e.is_timeout() {
-                msg.push_str(&format!(
-                    "\n  is the server running? (this server came from {})",
-                    self.from
-                ));
-            }
-            msg
-        })?;
+        let resp = req
+            .send()
+            .map_err(|e| {
+                let server = self.base.strip_suffix(PREFIX).unwrap_or(&self.base);
+                let mut msg = format!("{server}: {e}");
+                if e.is_connect() || e.is_timeout() {
+                    msg.push_str(&format!(
+                        "\n  is the server running? (this server came from {})",
+                        self.from
+                    ));
+                }
+                msg
+            })
+            .map_err(anyhow::Error::msg)?;
         if resp.status().is_success() {
             return Ok(resp);
         }
@@ -276,7 +278,7 @@ impl Api {
                 "\n  run `kiln login {server}`, or set KILN_TOKEN to its admin token"
             ));
         }
-        Err(msg.into())
+        Err(anyhow::Error::msg(msg))
     }
 }
 

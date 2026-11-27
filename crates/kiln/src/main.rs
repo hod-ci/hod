@@ -1,6 +1,7 @@
 //! The kiln binary: the Kiln CLI. `kiln runner start` finds or installs the
 //! `kiln-runner` binary and hands over to it (ADR-0007).
 
+use anyhow::Context as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
@@ -205,13 +206,13 @@ fn main() -> ExitCode {
     match run(cli.command, &cli.server) {
         Ok(code) => code,
         Err(e) => {
-            eprintln!("kiln: {e}");
+            eprintln!("kiln: {e:#}");
             ExitCode::FAILURE
         }
     }
 }
 
-type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+type Result<T> = anyhow::Result<T>;
 
 fn run(cmd: Cmd, server: &api::ServerArgs) -> Result<ExitCode> {
     match cmd {
@@ -272,10 +273,8 @@ fn run(cmd: Cmd, server: &api::ServerArgs) -> Result<ExitCode> {
 pub(crate) fn event(args: &EventArgs) -> Result<ir::Event> {
     let mut ev = match &args.event_file {
         Some(path) => {
-            let data =
-                std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-            serde_json::from_str::<ir::Event>(&data)
-                .map_err(|e| format!("{}: {e}", path.display()))?
+            let data = std::fs::read_to_string(path).with_context(|| path.display().to_string())?;
+            serde_json::from_str::<ir::Event>(&data).with_context(|| path.display().to_string())?
         }
         None => event_from_flags(args)?,
     };
@@ -288,13 +287,15 @@ pub(crate) fn event(args: &EventArgs) -> Result<ir::Event> {
 pub(crate) fn load(f: &FileArg) -> Result<(PathBuf, Option<Pipeline>)> {
     let path = match &f.file {
         Some(p) => p.clone(),
-        None => find_default().ok_or_else(|| {
-            format!(
-                "no {DEFAULT_FILE} in the current directory or the repository root; pass --file"
-            )
-        })?,
+        None => find_default()
+            .ok_or_else(|| {
+                format!(
+                    "no {DEFAULT_FILE} in the current directory or the repository root; pass --file"
+                )
+            })
+            .map_err(anyhow::Error::msg)?,
     };
-    let src = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let src = std::fs::read_to_string(&path).with_context(|| path.display().to_string())?;
     let mut checker = kiln_cel::Checker::new(kiln_proto::DESCRIPTOR_SET)?;
     let shown = path.to_string_lossy().into_owned();
     // Components (`uses: ./...`) are read from the same working tree.
@@ -359,7 +360,9 @@ fn event_from_flags(a: &EventArgs) -> Result<ir::Event> {
     };
     let name = match (&a.git_ref, a.event) {
         (Some(r), _) => r.clone(),
-        (None, EventType::Tag) => return Err("plan: --event tag needs --ref <tag>".into()),
+        (None, EventType::Tag) => {
+            return Err(anyhow::anyhow!("plan: --event tag needs --ref <tag>"));
+        }
         (None, _) => git(&["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_default(),
     };
     let name = name
@@ -414,7 +417,7 @@ fn event_from_flags(a: &EventArgs) -> Result<ir::Event> {
     }
     if let Some(s) = &a.schedule {
         if !matches!(a.event, EventType::Schedule) {
-            return Err("plan: --schedule needs --event schedule".into());
+            return Err(anyhow::anyhow!("plan: --schedule needs --event schedule"));
         }
         ev.name = s.clone();
     }

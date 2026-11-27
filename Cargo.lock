@@ -3309,6 +3309,7 @@ dependencies = [
 name = "kiln"
 version = "0.0.0"
 dependencies = [
+ "anyhow",
  "base64 0.23.1",
  "buffa",
  "clap",
@@ -3465,6 +3466,7 @@ dependencies = [
 name = "kiln-runner"
 version = "0.0.0"
 dependencies = [
+ "anyhow",
  "buffa",
  "clap",
  "connectrpc",

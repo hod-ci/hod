@@ -2,6 +2,7 @@
 //! `hosts.yaml` (config.rs), so other commands need neither `--server` nor
 //! `KILN_TOKEN`. Those still win when set, so CI doesn't change.
 
+use anyhow::Context as _;
 use std::io::{IsTerminal, Read};
 use std::process::ExitCode;
 
@@ -31,9 +32,9 @@ pub(crate) fn login(args: LoginArgs, server: &ServerArgs) -> Result<ExitCode> {
     let url = match args.url.or_else(|| server.server.clone()) {
         Some(u) if !u.is_empty() => u.trim_end_matches('/').to_string(),
         _ => {
-            return Err(
-                "kiln login: which server? For example: kiln login https://ci.example.com".into(),
-            );
+            return Err(anyhow::anyhow!(
+                "kiln login: which server? For example: kiln login https://ci.example.com"
+            ));
         }
     };
     let token: SecretString = if args.with_token {
@@ -48,11 +49,13 @@ pub(crate) fn login(args: LoginArgs, server: &ServerArgs) -> Result<ExitCode> {
             .interact()?
             .into()
     } else {
-        return Err("kiln login: no token; pipe it in with --with-token, or set KILN_TOKEN".into());
+        return Err(anyhow::anyhow!(
+            "kiln login: no token; pipe it in with --with-token, or set KILN_TOKEN"
+        ));
     };
     let trimmed = token.expose_secret().trim();
     if trimmed.is_empty() {
-        return Err("kiln login: the token is empty".into());
+        return Err(anyhow::anyhow!("kiln login: the token is empty"));
     }
     let token = SecretString::from(trimmed);
 
@@ -65,7 +68,7 @@ pub(crate) fn login(args: LoginArgs, server: &ServerArgs) -> Result<ExitCode> {
 
     // Saved for commands run from any directory, so not relative to this one.
     let ca_cert = match target.tls.ca_cert.clone() {
-        Some(p) => Some(std::path::absolute(&p).map_err(|e| format!("{}: {e}", p.display()))?),
+        Some(p) => Some(std::path::absolute(&p).with_context(|| p.display().to_string())?),
         None => None,
     };
     let mut hosts = Hosts::load()?;
@@ -103,19 +106,18 @@ pub(crate) fn logout(args: LogoutArgs) -> Result<ExitCode> {
     let mut hosts = Hosts::load()?;
     let url = match args.url.or_else(|| hosts.current.clone()) {
         Some(u) => u.trim_end_matches('/').to_string(),
-        None => return Err("kiln logout: not logged in to any server".into()),
+        None => return Err(anyhow::anyhow!("kiln logout: not logged in to any server")),
     };
     if hosts.hosts.remove(&url).is_none() {
         let known: Vec<_> = hosts.hosts.keys().map(String::as_str).collect();
-        return Err(if known.is_empty() {
+        return Err(anyhow::Error::msg(if known.is_empty() {
             format!("kiln logout: not logged in to {url}")
         } else {
             format!(
                 "kiln logout: not logged in to {url}; logged in to {}",
                 known.join(", ")
             )
-        }
-        .into());
+        }));
     }
     if hosts.current.as_deref() == Some(&url) {
         hosts.current = None;

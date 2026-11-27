@@ -11,6 +11,7 @@ name = "kiln"
 path = "src/main.rs"
 
 [dependencies]
+anyhow.workspace = true
 # Reading a local OIDC token's expiry (kiln run --identity).
 base64.workspace = true
 buffa.workspace = true

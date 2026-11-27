@@ -11,6 +11,7 @@ name = "kiln-runner"
 path = "src/main.rs"
 
 [dependencies]
+anyhow.workspace = true
 buffa.workspace = true
 clap = { workspace = true, features = ["env"] }
 connectrpc = { workspace = true, features = ["client", "client-tls"] }

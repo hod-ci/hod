@@ -1,5 +1,6 @@
 //! `kiln run`: runs a pipeline on this machine.
 
+use anyhow::Context as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -79,7 +80,8 @@ pub(crate) fn run(args: RunArgs) -> Result<ExitCode> {
     if let Some(dir) = &args.files {
         check_files_dir(&root, dir, from_git)?;
     }
-    let state = kiln_cel::cache_dir().ok_or("no cache directory: set KILN_CACHE_DIR")?;
+    let state = kiln_cel::cache_dir()
+        .ok_or_else(|| anyhow::anyhow!("no cache directory: set KILN_CACHE_DIR"))?;
     // Before anything can fail: the host secrets that killed runs left go
     // now, not only once this run gets to its end.
     kiln_engine::prune_runs(&state, KEEP_RUNS);
@@ -111,9 +113,10 @@ pub(crate) fn run(args: RunArgs) -> Result<ExitCode> {
         .iter()
         .any(|j| j.image.is_set() || !j.runs_on.iter().any(|l| l == "macos" || l == "windows"));
     if needs_docker && !Docker::new().available() {
-        return Err("Docker isn't available. kiln run needs it for jobs with an image, and for jobs \
+        return Err(anyhow::anyhow!(
+            "Docker isn't available. kiln run needs it for jobs with an image, and for jobs \
                     without runs-on macos or windows (they use --default-image). Start Docker and retry."
-            .into());
+        ));
     }
 
     if needs_docker {
@@ -158,9 +161,9 @@ fn copy_files(report: &kiln_engine::RunReport, dir: &Path) -> Result<()> {
                 .iter()
                 .map(|(k, v)| (k.clone(), kiln_pipeline::outputs::to_json(v)))
                 .collect();
-            std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-            let text = serde_json::to_string_pretty(&values).map_err(|e| e.to_string())? + "\n";
-            std::fs::write(&json, text).map_err(|e| format!("{}: {e}", json.display()))?;
+            std::fs::create_dir_all(dir).with_context(|| dir.display().to_string())?;
+            let text = serde_json::to_string_pretty(&values)? + "\n";
+            std::fs::write(&json, text).with_context(|| json.display().to_string())?;
             copied += 1;
         }
         let from = report.dir.join("files").join(&path);
@@ -169,10 +172,10 @@ fn copy_files(report: &kiln_engine::RunReport, dir: &Path) -> Result<()> {
         }
         let to = dir.join(&path);
         if to.exists() {
-            std::fs::remove_dir_all(&to).map_err(|e| format!("{}: {e}", to.display()))?;
+            std::fs::remove_dir_all(&to).with_context(|| to.display().to_string())?;
         }
         kiln_engine::copy_entry(&from, &to)
-            .map_err(|e| format!("copying the files of {} to {}: {e}", job.name, to.display()))?;
+            .with_context(|| format!("copying the files of {} to {}", job.name, to.display()))?;
         copied += 1;
     }
     if copied > 0 {
@@ -224,13 +227,12 @@ fn check_files_dir(root: &Path, dir: &Path, from_git: bool) -> Result<()> {
     if ignored {
         return Ok(());
     }
-    Err(format!(
+    Err(anyhow::anyhow!(
         "--files {}: that is inside the project ({}), where a job's files could replace your own. \
          Pick a directory outside it, or one that .gitignore ignores (such as out/).",
         dir.display(),
         root.display()
-    )
-    .into())
+    ))
 }
 
 /// `path` made absolute, with symlinks resolved as far as it exists.

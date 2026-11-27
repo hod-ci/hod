@@ -3,6 +3,7 @@
 //! styled with Kiln's Ember accent, man pages (clap_mangen) and a Markdown
 //! reference (docs/reference/cli.md, `just cli-docs`).
 
+use anyhow::Context as _;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -115,12 +116,11 @@ pub(crate) struct DocsArgs {
 /// Writes the reference docs.
 pub(crate) fn docs(args: DocsArgs, cmd: Command) -> Result<ExitCode> {
     if let Some(path) = &args.markdown {
-        std::fs::write(path, markdown(cmd.clone()))
-            .map_err(|e| format!("{}: {e}", path.display()))?;
+        std::fs::write(path, markdown(cmd.clone())).with_context(|| path.display().to_string())?;
     }
     if let Some(dir) = &args.man {
-        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        clap_mangen::generate_to(cmd, dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        std::fs::create_dir_all(dir).with_context(|| dir.display().to_string())?;
+        clap_mangen::generate_to(cmd, dir).with_context(|| dir.display().to_string())?;
     }
     Ok(ExitCode::SUCCESS)
 }

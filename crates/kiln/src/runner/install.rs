@@ -9,6 +9,7 @@
 //! size and SHA-256 the server listed, made executable, and then renamed
 //! into place, so a half-written runner is never run.
 
+use anyhow::Context as _;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -85,22 +86,20 @@ pub(crate) fn ensure(server: &Server, consent: Consent) -> Result<Found> {
         }
     };
     let Some(build) = listing.downloads.iter().find(|d| d.target == target) else {
-        return Err(format!(
+        return Err(anyhow::anyhow!(
             "{} has no {RUNNER} for {target}: install it yourself from the release archives, and put it on PATH",
             server.url
-        )
-        .into());
+        ));
     };
     let path = install_path(&listing.version, build)?;
     if path.is_file() {
         return Ok(Found { path });
     }
     if consent == Consent::Ask && !may_install(server, &listing.version)? {
-        return Err(format!(
+        return Err(anyhow::anyhow!(
             "{RUNNER} {} isn't installed: run `kiln runner install` first, or set {YES_VAR}=yes",
             listing.version
-        )
-        .into());
+        ));
     }
     eprintln!(
         "kiln: installing {RUNNER} {} for {target} from {}",
@@ -136,58 +135,62 @@ fn list(server: &Server) -> Result<RunnerDownloads> {
         .public_client(Duration::from_secs(30))?
         .get(&url)
         .send()
-        .map_err(|e| format!("asking {} for its {RUNNER}: {e}", server.url))?;
+        .with_context(|| format!("asking {} for its {RUNNER}", server.url))?;
     if !resp.status().is_success() {
-        return Err(format!("asking {} for its {RUNNER}: {}", server.url, resp.status()).into());
+        return Err(anyhow::anyhow!(
+            "asking {} for its {RUNNER}: {}",
+            server.url,
+            resp.status()
+        ));
     }
     Ok(resp.json()?)
 }
 
 /// Downloads `build` to `path`, checking its size and SHA-256.
 fn download(server: &Server, build: &RunnerDownload, path: &Path) -> Result<()> {
-    let dir = path.parent().ok_or("an install path has a directory")?;
-    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let dir = path
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("an install path has a directory"))?;
+    std::fs::create_dir_all(dir).with_context(|| dir.display().to_string())?;
     let url = format!("{}{PREFIX}/runner-downloads/{}", server.url, build.target);
     let mut resp = server
         .public_client(Duration::from_secs(600))?
         .get(&url)
         .send()
         .and_then(reqwest::blocking::Response::error_for_status)
-        .map_err(|e| format!("downloading {url}: {e}"))?;
+        .context("downloading {url}")?;
     // Its own name per process: two installs at once (runners started
     // together) never write the same file, and the last rename wins with the
     // same bytes.
     let partial = dir.join(format!(".{RUNNER}.{}.partial", std::process::id()));
     let result = (|| -> Result<()> {
         let mut out =
-            std::fs::File::create(&partial).map_err(|e| format!("{}: {e}", partial.display()))?;
+            std::fs::File::create(&partial).with_context(|| partial.display().to_string())?;
         let mut hasher = Sha256::new();
         let mut size = 0u64;
         let mut buf = vec![0; 1 << 16];
         loop {
-            let n = resp
-                .read(&mut buf)
-                .map_err(|e| format!("downloading {url}: {e}"))?;
+            let n = resp.read(&mut buf).context("downloading {url}")?;
             if n == 0 {
                 break;
             }
             hasher.update(&buf[..n]);
             out.write_all(&buf[..n])
-                .map_err(|e| format!("{}: {e}", partial.display()))?;
+                .with_context(|| partial.display().to_string())?;
             size += n as u64;
         }
         out.sync_all()
-            .map_err(|e| format!("{}: {e}", partial.display()))?;
+            .with_context(|| partial.display().to_string())?;
         let sha256 = hex::encode(hasher.finalize());
         if size != build.size || sha256 != build.sha256 {
-            return Err(format!(
+            return Err(anyhow::anyhow!(
                 "the {RUNNER} from {url} isn't the one the server listed ({size} bytes, SHA-256 {sha256}; want {} bytes, {}): not installed",
-                build.size, build.sha256
-            )
-            .into());
+                build.size,
+                build.sha256
+            ));
         }
         set_executable(&partial)?;
-        std::fs::rename(&partial, path).map_err(|e| format!("{}: {e}", path.display()))?;
+        std::fs::rename(&partial, path).with_context(|| path.display().to_string())?;
         Ok(())
     })();
     if result.is_err() {
@@ -200,7 +203,10 @@ fn download(server: &Server, build: &RunnerDownload, path: &Path) -> Result<()> 
 /// binaries.
 fn target() -> Result<String> {
     if std::env::consts::OS != "linux" {
-        return Err(format!("runners run on Linux; this is {}", std::env::consts::OS).into());
+        return Err(anyhow::anyhow!(
+            "runners run on Linux; this is {}",
+            std::env::consts::OS
+        ));
     }
     Ok(format!("{}-unknown-linux-musl", std::env::consts::ARCH))
 }
@@ -213,7 +219,9 @@ fn runners_dir() -> Result<PathBuf> {
         None => {
             let home = std::env::var_os("HOME")
                 .filter(|h| !h.is_empty())
-                .ok_or("no HOME or XDG_DATA_HOME to install kiln-runner into")?;
+                .ok_or_else(|| {
+                    anyhow::anyhow!("no HOME or XDG_DATA_HOME to install kiln-runner into")
+                })?;
             PathBuf::from(home).join(".local").join("share")
         }
     };
@@ -224,11 +232,10 @@ fn runners_dir() -> Result<PathBuf> {
 fn install_path(version: &str, build: &RunnerDownload) -> Result<PathBuf> {
     // The checksum comes from the server too, and names the directory.
     if build.sha256.len() != 64 || !build.sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err(format!(
+        return Err(anyhow::anyhow!(
             "the server listed {RUNNER} with SHA-256 {:?}, which isn't one",
             build.sha256
-        )
-        .into());
+        ));
     }
     let sha = &build.sha256[..12];
     // The version comes from the server: keep it to a plain directory name.
@@ -265,7 +272,7 @@ fn is_executable(path: &Path) -> bool {
 fn set_executable(path: &Path) -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
-        .map_err(|e| format!("{}: {e}", path.display()).into())
+        .map_err(|e| anyhow::anyhow!("{}: {e}", path.display()))
 }
 
 #[cfg(test)]

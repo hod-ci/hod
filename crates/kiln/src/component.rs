@@ -1,6 +1,7 @@
 //! `kiln component`: start a step component, and run its examples
 //! (docs/design/components.md).
 
+use anyhow::Context as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -75,7 +76,7 @@ pub(crate) fn run(cmd: ComponentCmd) -> Result<ExitCode> {
 fn init(args: &InitArgs) -> Result<ExitCode> {
     let manifest = args.dir.join("component.yaml");
     if manifest.exists() {
-        return Err(format!("{} already exists", manifest.display()).into());
+        return Err(anyhow::anyhow!("{} already exists", manifest.display()));
     }
     let name = args
         .dir
@@ -133,11 +134,11 @@ fn test(args: TestArgs) -> Result<ExitCode> {
     let dir = args
         .dir
         .canonicalize()
-        .map_err(|e| format!("{}: {e}", args.dir.display()))?;
+        .with_context(|| args.dir.display().to_string())?;
     let root = crate::git(&["-C", &dir.to_string_lossy(), "rev-parse", "--show-toplevel"])
         .map(PathBuf::from)
         .or_else(|| dir.parent().map(Path::to_path_buf))
-        .ok_or("the component's directory has no parent")?
+        .ok_or_else(|| anyhow::anyhow!("the component's directory has no parent"))?
         .canonicalize()?;
     let rel = dir
         .strip_prefix(&root)
@@ -147,16 +148,19 @@ fn test(args: TestArgs) -> Result<ExitCode> {
                 dir.display(),
                 root.display()
             )
-        })?
+        })
+        .map_err(anyhow::Error::msg)?
         .to_string_lossy()
         .into_owned();
     let path = dir.join("component.yaml");
-    let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let docs = YamlLoader::load_from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
-    let m = docs.first().ok_or("component.yaml is empty")?;
+    let text = std::fs::read_to_string(&path).with_context(|| path.display().to_string())?;
+    let docs = YamlLoader::load_from_str(&text).with_context(|| path.display().to_string())?;
+    let m = docs
+        .first()
+        .ok_or_else(|| anyhow::anyhow!("component.yaml is empty"))?;
     let examples = examples(m)?;
     if examples.is_empty() {
-        return Err(format!("{}: no examples: to run", path.display()).into());
+        return Err(anyhow::anyhow!("{}: no examples: to run", path.display()));
     }
     let pipeline_src = pipeline(m, &rel, &args.image, &examples);
     let mut checker = kiln_cel::Checker::new(kiln_proto::DESCRIPTOR_SET)?;
@@ -182,7 +186,8 @@ fn test(args: TestArgs) -> Result<ExitCode> {
         files: only.files.iter().map(|f| Path::new(&rel).join(f)).collect(),
         git_dir: None,
     };
-    let state = kiln_cel::cache_dir().ok_or("no cache directory: set KILN_CACHE_DIR")?;
+    let state = kiln_cel::cache_dir()
+        .ok_or_else(|| anyhow::anyhow!("no cache directory: set KILN_CACHE_DIR"))?;
     let mut opts = Options::new(source, state);
     opts.default_image = args.image;
     opts.docker = Arc::new(Docker::new().with_network(args.network));
@@ -325,7 +330,12 @@ fn examples(m: &Yaml) -> Result<Vec<Example>> {
         let with = match json(&e["with"]) {
             serde_json::Value::Object(m) => m,
             serde_json::Value::Null => serde_json::Map::new(),
-            _ => return Err(format!("examples: {}: with must be a mapping", i + 1).into()),
+            _ => {
+                return Err(anyhow::anyhow!(
+                    "examples: {}: with must be a mapping",
+                    i + 1
+                ));
+            }
         };
         out.push(Example {
             with,

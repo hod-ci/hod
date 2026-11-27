@@ -46,7 +46,7 @@ impl Checkout {
     pub(crate) fn remote_url(&self) -> Result<&str> {
         match &self.remote {
             Some((_, url)) => Ok(url),
-            None => Err("this checkout has no remote; pass --repo".into()),
+            None => Err(anyhow::anyhow!("this checkout has no remote; pass --repo")),
         }
     }
 
@@ -73,11 +73,10 @@ fn remote() -> Result<Option<(String, String)>> {
             [] => return Ok(None),
             [one] => one.clone(),
             _ => {
-                return Err(format!(
+                return Err(anyhow::anyhow!(
                     "this checkout has remotes {} but no origin; pass --project, or --repo for runs trigger",
                     names.join(", ")
-                )
-                .into());
+                ));
             }
         }
     };
@@ -125,11 +124,10 @@ pub(crate) fn project_of(api: &Api, org: &str, url: &str) -> Result<String> {
     )?;
     match list.projects.into_iter().next() {
         Some(p) => Ok(p.name),
-        None => Err(format!(
+        None => Err(anyhow::anyhow!(
             "no project for {} in org {org}: the server hasn't run it yet\n  kiln runs list --all shows the org's runs; kiln runs trigger starts one",
             kiln_api::repo_key(url).unwrap_or_else(|| url.to_string())
-        )
-        .into()),
+        )),
     }
 }
 
@@ -189,15 +187,14 @@ pub(crate) fn run_or_newest(api: &Api, org: &str, given: Option<RunRef>) -> Resu
         }
         return match found.into_iter().next() {
             Some(r) => Ok((r.project, r.number)),
-            None => Err(match &checkout.branch {
+            None => Err(anyhow::Error::msg(match &checkout.branch {
                 Some(b) => {
                     format!("{project} has no runs on {b}; pass a run, for example {project}#1")
                 }
                 None => {
                     format!("{project} has no runs of HEAD; pass a run, for example {project}#1")
                 }
-            }
-            .into()),
+            })),
         };
     }
     pick(api, org)
@@ -207,14 +204,16 @@ pub(crate) fn run_or_newest(api: &Api, org: &str, given: Option<RunRef>) -> Resu
 /// create it: right after `git push`, its webhook may not have arrived yet.
 pub(crate) fn run_of_head(api: &Api, org: &str, wait: Duration) -> Result<RunRef> {
     let Some(checkout) = Checkout::here()? else {
-        return Err("not in a git checkout: pass a run, for example kiln#12".into());
+        return Err(anyhow::anyhow!(
+            "not in a git checkout: pass a run, for example kiln#12"
+        ));
     };
     let url = checkout.remote_url()?;
     let project = project_of(api, org, url)?;
     let head = checkout
         .head
         .as_deref()
-        .ok_or("this checkout has no commits")?;
+        .ok_or_else(|| anyhow::anyhow!("this checkout has no commits"))?;
     let short = &head[..head.len().min(12)];
     let deadline = Instant::now() + wait;
     let mut said = false;
@@ -242,7 +241,7 @@ pub(crate) fn run_of_head(api: &Api, org: &str, wait: Duration) -> Result<RunRef
             } else {
                 msg.push_str("\n  does the pipeline's on: match this push? kiln webhooks deliveries shows what the server received");
             }
-            return Err(msg.into());
+            return Err(anyhow::Error::msg(msg));
         }
         if !said {
             eprintln!(
@@ -263,11 +262,13 @@ pub(crate) fn run_of_head(api: &Api, org: &str, wait: Duration) -> Result<RunRef
 /// to pass.
 fn pick(api: &Api, org: &str) -> Result<RunRef> {
     if !interactive() {
-        return Err("which run? Pass one, for example kiln#12 (or run this in a checkout of its repository)".into());
+        return Err(anyhow::anyhow!(
+            "which run? Pass one, for example kiln#12 (or run this in a checkout of its repository)"
+        ));
     }
     let recent = runs(api, org, None, None, None, 20)?;
     if recent.is_empty() {
-        return Err(format!("org {org} has no runs yet").into());
+        return Err(anyhow::anyhow!("org {org} has no runs yet"));
     }
     let now = OffsetDateTime::now_utc();
     let rows: Vec<[String; 4]> = recent

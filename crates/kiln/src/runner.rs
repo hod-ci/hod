@@ -122,7 +122,9 @@ fn server_flags(server: &ServerArgs, args: Vec<String>) -> Result<(ServerArgs, V
             "--server" | "--ca-cert" => {
                 let value = match inline {
                     Some(v) => v,
-                    None => it.next().ok_or_else(|| format!("{name} needs a value"))?,
+                    None => it
+                        .next()
+                        .ok_or_else(|| anyhow::anyhow!("{name} needs a value"))?,
                 };
                 if name == "--server" {
                     server.server = Some(value);
@@ -144,7 +146,7 @@ fn stub_help() -> Result<()> {
     let start = cmd
         .find_subcommand_mut("runner")
         .and_then(|r| r.find_subcommand_mut("start"))
-        .ok_or("no runner start command")?;
+        .ok_or_else(|| anyhow::anyhow!("no runner start command"))?;
     print!("{}", start.render_long_help());
     println!(
         "\n{RUNNER} isn't installed, so its own options aren't listed: `kiln runner install` installs it."
@@ -156,7 +158,7 @@ fn stub_help() -> Result<()> {
 fn exec(bin: &Path, argv: impl IntoIterator<Item = String>) -> Result<ExitCode> {
     use std::os::unix::process::CommandExt;
     let err = std::process::Command::new(bin).args(argv).exec();
-    Err(format!("{}: {err}", bin.display()).into())
+    Err(anyhow::anyhow!("{}: {err}", bin.display()))
 }
 
 #[cfg(test)]

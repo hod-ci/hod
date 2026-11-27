@@ -52,7 +52,7 @@ pub(crate) fn logs(args: LogsArgs, server: &ServerArgs) -> Result<ExitCode> {
         if let Some(j) = &args.job
             && !run.jobs.iter().any(picked)
         {
-            return Err(format!("run {project}#{number} has no job {j:?}").into());
+            return Err(anyhow::anyhow!("run {project}#{number} has no job {j:?}"));
         }
         // With --service, lines are labelled `job/service`.
         let label = |job: &Job| match &args.service {
@@ -99,7 +99,10 @@ pub(crate) fn logs(args: LogsArgs, server: &ServerArgs) -> Result<ExitCode> {
             if log.stream.as_ref().is_some_and(|s| s.is_finished())
                 && let Some(s) = log.stream.take()
             {
-                s.join().map_err(|_| "a log stream panicked")??;
+                s.join()
+                    .map_err(|_| "a log stream panicked")
+                    .map_err(anyhow::Error::msg)?
+                    .map_err(anyhow::Error::msg)?;
                 log.complete = true;
             }
             if log.attempt != job.attempt {
@@ -147,7 +150,9 @@ pub(crate) fn logs(args: LogsArgs, server: &ServerArgs) -> Result<ExitCode> {
         if let Some(s) = &args.service
             && !follow.has_service.values().any(|has| *has)
         {
-            return Err(format!("no job of run {project}#{number} has a service {s:?}").into());
+            return Err(anyhow::anyhow!(
+                "no job of run {project}#{number} has a service {s:?}"
+            ));
         }
         if !args.follow {
             return Ok(ExitCode::SUCCESS);
@@ -175,15 +180,12 @@ pub(crate) struct Follow {
 /// Whether a log exists: false when the server says 404 (a job without
 /// that service). Asks from past any log's end, so no log is downloaded.
 pub(crate) fn exists(api: &Api, path: &str) -> Result<bool> {
-    let resp = api
-        .get(&format!("{path}?offset={}", i64::MAX))
-        .send()
-        .map_err(|e| e.to_string())?;
+    let resp = api.get(&format!("{path}?offset={}", i64::MAX)).send()?;
     if resp.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(false);
     }
     if !resp.status().is_success() {
-        return Err(error(resp).into());
+        return Err(anyhow::Error::msg(error(resp)));
     }
     Ok(true)
 }
@@ -225,13 +227,15 @@ impl LogStream {
                         Err(e) => e.to_string(),
                     }
                 }
-                Ok(resp) if resp.status().is_client_error() => return Err(error(resp).into()),
+                Ok(resp) if resp.status().is_client_error() => {
+                    return Err(anyhow::Error::msg(error(resp)));
+                }
                 Ok(resp) => error(resp),
                 Err(e) => e.to_string(),
             };
             failures += 1;
             if failures >= 30 {
-                return Err(format!("following {}'s log: {err}", self.job).into());
+                return Err(anyhow::anyhow!("following {}'s log: {err}", self.job));
             }
             std::thread::sleep(Duration::from_secs(1));
         }

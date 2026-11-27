@@ -3,6 +3,7 @@
 //! shows one. A value comes from a file, stdin or a prompt, never from an
 //! argument, which shell history and `ps` would keep.
 
+use anyhow::Context as _;
 use std::io::{IsTerminal, Read};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -185,9 +186,9 @@ pub(crate) fn run(cmd: SecretsCmd, server: &ServerArgs) -> Result<ExitCode> {
 /// newline, else a prompt (twice, to catch typos).
 fn read_value(name: &str, file: Option<&std::path::Path>) -> Result<SecretValue> {
     if let Some(path) = file {
-        let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let text =
-            String::from_utf8(bytes).map_err(|_| format!("{} isn't UTF-8 text", path.display()))?;
+        let bytes = std::fs::read(path).with_context(|| path.display().to_string())?;
+        let text = String::from_utf8(bytes)
+            .map_err(|_| anyhow::anyhow!("{} isn't UTF-8 text", path.display()))?;
         return Ok(SecretValue::new(text));
     }
     let stdin = std::io::stdin();
@@ -196,7 +197,7 @@ fn read_value(name: &str, file: Option<&std::path::Path>) -> Result<SecretValue>
         stdin
             .lock()
             .read_to_string(&mut text)
-            .map_err(|e| format!("reading the value from stdin: {e}"))?;
+            .context("reading the value from stdin")?;
         if text.ends_with('\n') {
             text.pop();
             if text.ends_with('\r') {
@@ -206,7 +207,9 @@ fn read_value(name: &str, file: Option<&std::path::Path>) -> Result<SecretValue>
         return Ok(SecretValue::new(text));
     }
     if !std::io::stderr().is_terminal() {
-        return Err(format!("no value for {name}: pass --file, or pipe it to stdin").into());
+        return Err(anyhow::anyhow!(
+            "no value for {name}: pass --file, or pipe it to stdin"
+        ));
     }
     let value = dialoguer::Password::new()
         .with_prompt(format!("Value of {name}"))
@@ -224,7 +227,7 @@ fn path(api: &Api, org: &str, scope: &ScopeArgs, name: &str) -> Result<String> {
         return Ok(format!("/orgs/{org}/secrets/{name}"));
     }
     let project = context::project(api, org, scope.project.as_deref())?
-        .ok_or("not in a git checkout: pass --project, or --org-wide")?;
+        .ok_or_else(|| anyhow::anyhow!("not in a git checkout: pass --project, or --org-wide"))?;
     let project = kiln_api::path_segment(&project);
     Ok(format!("/orgs/{org}/projects/{project}/secrets/{name}"))
 }

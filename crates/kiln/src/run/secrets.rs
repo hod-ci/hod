@@ -2,6 +2,7 @@
 //! (docs/design/secrets.md, phase S1). Only what is named is read: no
 //! default secrets file, and never the user's forge token.
 
+use anyhow::Context as _;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::IsTerminal;
 use std::path::PathBuf;
@@ -91,7 +92,10 @@ pub(crate) fn resolve(
     let mut given: BTreeMap<&str, &Source> = BTreeMap::new();
     for a in args {
         if given.insert(&a.name, &a.source).is_some() {
-            return Err(format!("kiln run: --secret {} is given twice", a.name).into());
+            return Err(anyhow::anyhow!(
+                "kiln run: --secret {} is given twice",
+                a.name
+            ));
         }
     }
     for name in given.keys().filter(|n| !granted.contains(**n)) {
@@ -109,16 +113,17 @@ pub(crate) fn resolve(
             }
         };
         if let Some(why) = kiln_engine::unmaskable(value.expose_secret()) {
-            return Err(format!("kiln run: secret {name} can't be used: {why}").into());
+            return Err(anyhow::anyhow!(
+                "kiln run: secret {name} can't be used: {why}"
+            ));
         }
         out.insert(name.clone(), value);
     }
     if !missing.is_empty() {
-        return Err(format!(
+        return Err(anyhow::anyhow!(
             "kiln run: no value for {}: say where each comes from, such as --secret {0}=env:{0}",
             missing.join(", ")
-        )
-        .into());
+        ));
     }
     Ok(out)
 }
@@ -131,21 +136,27 @@ fn read(name: &str, source: &Source) -> Result<SecretString> {
 /// error messages.
 pub(crate) fn read_source(flag: &str, name: &str, source: &Source) -> Result<SecretString> {
     let value = match source {
-        Source::Env(var) => std::env::var(var).map_err(|e| match e {
-            std::env::VarError::NotPresent => format!("kiln run: {flag} {name}: {var} isn't set"),
-            std::env::VarError::NotUnicode(_) => {
-                format!("kiln run: {flag} {name}: {var} isn't UTF-8")
-            }
-        })?,
+        Source::Env(var) => std::env::var(var)
+            .map_err(|e| match e {
+                std::env::VarError::NotPresent => {
+                    format!("kiln run: {flag} {name}: {var} isn't set")
+                }
+                std::env::VarError::NotUnicode(_) => {
+                    format!("kiln run: {flag} {name}: {var} isn't UTF-8")
+                }
+            })
+            .map_err(anyhow::Error::msg)?,
         Source::File(path) => {
             let bytes = std::fs::read(path)
-                .map_err(|e| format!("kiln run: {flag} {name}: {}: {e}", path.display()))?;
-            String::from_utf8(bytes).map_err(|_| {
-                format!(
-                    "kiln run: {flag} {name}: {} isn't UTF-8 text",
-                    path.display()
-                )
-            })?
+                .with_context(|| format!("kiln run: {flag} {name}: {}", path.display()))?;
+            String::from_utf8(bytes)
+                .map_err(|_| {
+                    format!(
+                        "kiln run: {flag} {name}: {} isn't UTF-8 text",
+                        path.display()
+                    )
+                })
+                .map_err(anyhow::Error::msg)?
         }
         Source::Cmd(cmd) => {
             // stdin and stderr stay the user's, for tools that ask.
@@ -154,17 +165,16 @@ pub(crate) fn read_source(flag: &str, name: &str, source: &Source) -> Result<Sec
                 .stdin(Stdio::inherit())
                 .stderr(Stdio::inherit())
                 .output()
-                .map_err(|e| format!("kiln run: {flag} {name}: running sh: {e}"))?;
+                .context("kiln run: {flag} {name}: running sh")?;
             if !out.status.success() {
-                return Err(format!(
+                return Err(anyhow::anyhow!(
                     "kiln run: {flag} {name}: the command failed ({})",
                     out.status
-                )
-                .into());
+                ));
             }
-            let mut s = String::from_utf8(out.stdout).map_err(|_| {
-                format!("kiln run: {flag} {name}: the command's output isn't UTF-8")
-            })?;
+            let mut s = String::from_utf8(out.stdout)
+                .map_err(|_| format!("kiln run: {flag} {name}: the command's output isn't UTF-8"))
+                .map_err(anyhow::Error::msg)?;
             if s.ends_with('\n') {
                 s.pop();
                 if s.ends_with('\r') {
@@ -180,9 +190,9 @@ pub(crate) fn read_source(flag: &str, name: &str, source: &Source) -> Result<Sec
 fn prompt(name: &str) -> Result<SecretString> {
     // interactive() checks stdin and stdout; the prompt is on stderr.
     if !std::io::stderr().is_terminal() {
-        return Err(
-            format!("kiln run: no value for {name}: pass --secret {name}=env:{name}").into(),
-        );
+        return Err(anyhow::anyhow!(
+            "kiln run: no value for {name}: pass --secret {name}=env:{name}"
+        ));
     }
     let value = dialoguer::Password::new()
         .with_prompt(format!("Secret {name}"))

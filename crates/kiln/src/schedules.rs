@@ -254,7 +254,7 @@ fn set_paused(api: &Api, org: &str, a: NameArgs, verb: &str, now: OffsetDateTime
 /// The API path of the project's schedules, or of one.
 fn path(api: &Api, org: &str, project: &ProjectArg, name: Option<&str>) -> Result<String> {
     let project = context::project(api, org, project.project.as_deref())?
-        .ok_or("not in a git checkout: pass --project")?;
+        .ok_or_else(|| anyhow::anyhow!("not in a git checkout: pass --project"))?;
     Ok(match name {
         Some(n) => format!("/orgs/{org}/projects/{project}/schedules/{n}"),
         None => format!("/orgs/{org}/projects/{project}/schedules"),
