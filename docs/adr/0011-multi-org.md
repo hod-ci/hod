@@ -17,7 +17,7 @@ Kiln is self-hosted first, and a hosted SaaS may come later (VISION.md: not befo
 ### Self-hosted and SaaS
 - **One codebase and one binary.** A SaaS is the biggest install of the same server. No CI feature exists in only one of them.
 - **Self-hosted stays simple:** one config file or environment variables, one org, runners the user brings, and no service beyond Postgres.
-- **Per-org data and credentials live in Postgres, under an org.** The server's config may create them at startup, so a self-hosted install still needs only its config file, but the code reads them per org. Forge connections follow this (forges.md §1, KIL-44).
+- **Per-org data and credentials live in Postgres, under an org.** The server's config may create them at startup, so a self-hosted install still needs only its config file, but the code reads them per org. Forge connections will follow this (forges.md §1, KIL-44); today they come from the server's config. Webhook endpoints are already per org.
 - **What only a business needs** (signup, billing, quotas, abuse handling) goes behind traits in the core whose defaults do nothing: unlimited, admin-created users. A private `kiln-cloud` crate implements them and builds the hosted binary. The core never depends on it, as the CLI never depends on the server crates. Nothing of this is built before a SaaS is real.
 - **A hosted service starts like Buildkite:** Kiln hosts the server, and customers run their own runners. Hosted runners run strangers' code, so they need microVMs first (ARCHITECTURE.md, Security model).
 - **Licences stay as they are** (LICENSE): the server is AGPL-3.0-only. A private `kiln-cloud` linked with it needs the right to license all of the server under other terms, so contributions are under a CLA ([CLA.md](../../CLA.md)): the Harmony agreement with outbound option five. Contributors keep their copyright and grant a licence that allows other terms, and their work stays available under the licence it was submitted under.
@@ -30,4 +30,4 @@ For a new feature: data or credentials per org go in Postgres with an `org_id`; 
 - Row-level security in Postgres comes as a second safeguard before a SaaS goes live (KIL-47).
 - Callers other than runners and jobs aren't scoped to an org yet: the admin token can act on every org. Users, memberships and org-scoped tokens fix that (KIL-46).
 - From the first release, migrations only go forward and must work when users skip versions (KIL-43). Self-hosters upgrade across releases, and a SaaS deploys from `main`.
-- Leftovers of the single-org server: commit-status links (KIL-48) and one GitHub webhook URL per org (KIL-45).
+- Leftover of the single-org server: one GitHub webhook URL per org (KIL-45).

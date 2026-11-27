@@ -12,11 +12,11 @@ GitHub's docs don't say whether a completed check run can be set back to queued.
 
 ## Decision
 - **Kiln talks to GitHub as a GitHub App only.** No OAuth Apps and no personal tokens.
-- **Results are check runs, one per job and attempt**, named `<job> (<trigger>)` (the App's name, Kiln, is shown next to it), plus one named `pipeline` when a pipeline doesn't compile. A job's check run is updated as the job moves; a rerun creates new ones. Forgejo keeps commit statuses: both go through the same outbox, which now remembers the ID of what it posted.
+- **Results are check runs, one per job and attempt**, named `<job> (<trigger>)` (the App's name, Kiln, is shown next to it), plus one named `pipeline` when a pipeline doesn't compile. A job's check run is updated as the job moves; a rerun creates new ones. Forgejo and GitLab keep commit statuses: both go through the same outbox, which now remembers the ID of what it posted.
 - **"Re-run" on GitHub reruns in Kiln.** Re-running one check reruns that job and the jobs that need it; re-running the suite reruns the failed jobs of every ended run of that commit.
 - **Installation tokens live in memory.** Each server finds a repository's installation, mints a token when it needs one and reuses it until five minutes before it expires. Nothing about them is stored in Postgres. The JWT is signed with `ring`, which is already in the tree, so the `rsa` crate stays out.
 - **Setup is `kiln github setup`, on the admin's machine.** It runs the manifest flow with a callback on `127.0.0.1`, writes the private key and webhook secret to files only the admin can read, and prints the server config and the install link. The server gets no unauthenticated setup page and keeps reading its credentials from config.
-- **One server can have both a Forgejo and a GitHub.** Webhooks say which in their URL (`…/webhooks/github`), and a repository's URL picks the forge for fetching, cloning and reporting.
+- **One server can have a Forgejo, a GitHub and a GitLab side by side.** Webhooks say which in their URL (`…/webhooks/github`), and a repository's URL picks the forge for fetching, cloning and reporting.
 
 ## Consequences
 - Installation tokens are short-lived and scoped to the installation, but they still never reach a runner: clones go through the git proxy as before ([ADR-0014](0014-git-through-the-server.md)).

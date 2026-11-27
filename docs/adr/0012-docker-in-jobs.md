@@ -11,7 +11,7 @@ There are three common ways to give a job a daemon:
 - **Sysbox or rootless Docker.** These run Docker inside unprivileged containers, but need a runtime installed on every runner host.
 
 ## Decision
-- `docker: true` on a job gives it a **Docker daemon of its own and the `docker` CLI**. The daemon runs in a privileged `docker:dind` sidecar container named `<job container>-dind`.
+- `docker: true` on a job gives it a **Docker daemon of its own and the `docker` CLI**, with its Compose and Buildx plugins. The daemon runs in a privileged `docker:dind` sidecar container named `<job container>-dind`.
 - The job container **joins the sidecar's network namespace** (`--network container:<sidecar>`), the way containers in a Kubernetes pod share one. The daemon listens on `tcp://127.0.0.1:2375` (`DOCKER_HOST`), which only the job can reach, so it needs no TLS. Ports that the job's containers publish on `127.0.0.1` are reachable from the job.
 - **Paths are the same on both sides.** The sidecar mounts the workspace at `/workspace` and the same per-job volume at `/tmp` as the job container. Bind mounts of the workspace or of temp directories in `docker run -v` then work as they do on a laptop.
 - The sidecar never runs in the host's network namespace. With the runner's network set to `host` or unset, each job gets a network of its own, removed with it.

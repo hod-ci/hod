@@ -12,7 +12,7 @@ Three layers:
 
 1. **Core primitives**, only what the engine or runner can provide: automatic checkout, the step cache, the dependency cache, secret and OIDC grants per step, `reports:` (JUnit, `go test -json`, SARIF) with annotations in the UI and on the forge PR, `docker: true`, and the interfaces components need ([0006](0006-components.md)).
 2. **First-party components** in a separate `kiln-components` repo for everything that runs code: `kiln/setup-*`, `kiln/npm-auth`, `kiln/maven-settings`, `kiln/gpg-import`, `kiln/oci-login`, `kiln/build-image`, `kiln/aws-credentials`, and so on. Pipelines use them with explicit `uses:`.
-3. **Shorthands only for data presets.** `cache: [npm]` expands to cache rules (paths and key files) and `annotate: tsc` to regex patterns applied to the log. Presets are data files published from `kiln-components`, pinned in `kiln.lock`, and shown by `kiln plan --expand`. Nothing that runs code has a shorthand.
+3. **Shorthands only for data presets.** `cache: [npm]` expands to cache rules (paths and key files) and `annotate: tsc` to regex patterns applied to the log. Presets are data files published from `kiln-components`, pinned in `kiln.lock`, and shown by `kiln plan --expand`. Until components ship (KIL-96), the cache presets are built into `kiln-pipeline` and there is no `kiln.lock`. Nothing that runs code has a shorthand.
 
 ## Consequences
 - The core stays small; ecosystem fixes ship from `kiln-components` without a Kiln release.

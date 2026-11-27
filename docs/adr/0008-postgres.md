@@ -1,6 +1,6 @@
 # 0008. Postgres is the only database, and it runs outside Kiln
 
-**Status:** Accepted · **Date:** 2026-11-19 (last changed)
+**Status:** Accepted · **Date:** 2026-11-19 (last changed 2026-11-24: Postgres 18)
 
 ## Context
 The server keeps all run state in a database: Runs, Jobs and Steps move through state machines in transactions, and there is no in-memory queue ([prior art](../research/prior-art.md)). The scheduler design relies on three Postgres features:
