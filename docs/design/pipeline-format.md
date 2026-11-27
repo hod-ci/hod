@@ -22,7 +22,7 @@ The design of Kiln's pipeline format. Each section says what we chose, why, and 
 7. **Core primitives plus first-party components.** Shorthands exist only for data presets (`cache:`, `annotate:`); anything that runs code is an explicit `uses:`.
 8. **Local runs share the server's code.** No execution logic lives only in the server.
 9. **No GitHub Actions compatibility and no converter.** Kiln does not run GitHub actions or import GitHub workflows.
-10. **Kiln components are the reuse mechanism:** typed step components (OCI images) and template components (expanded at compile time). Kiln maintains popular ones in a separate `kiln-components` repo.
+10. **Kiln components are the reuse mechanism:** typed step components (OCI images) and template components (expanded at compile time). Kiln maintains popular ones in `components/` in the Kiln repo.
 11. **Matrices expand at compile time** into one job per combination of values, named `test (linux, 1.22)`.
 12. **Concurrency groups** run a group's runs or jobs one at a time, across the org; a new push to a pull request supersedes its older runs by default.
 13. **Failure handling:** `timeout:` on jobs and steps (6 h for a job by default), `retry:` rules on jobs, and `allow_failure:` on jobs and steps.
@@ -219,7 +219,7 @@ The step cache and the dependency cache are different features and look differen
 
 ### Shorthands for data presets
 
-Presets are small data files. No code runs; the core applies them. `kiln plan --expand` and the UI show what each shorthand became. They will be published from the `kiln-components` repo as OCI artifacts, with versions pinned in `kiln.lock`; until then the cache presets are built into Kiln (`crates/kiln-pipeline/presets/`) with the origin `kiln/presets/cache/<name>@builtin`, and moving them won't change the YAML.
+Presets are small data files. No code runs; the core applies them. `kiln plan --expand` and the UI show what each shorthand became. They will be published from `components/` in the Kiln repo as OCI artifacts, with versions pinned in `kiln.lock`; until then the cache presets are built into Kiln (`crates/kiln-pipeline/presets/`) with the origin `kiln/presets/cache/<name>@builtin`, and moving them won't change the YAML.
 
 **The dependency cache** is a job-level `cache:` list. Each entry is a preset name or a mapping with `paths` and `key_files`, both required:
 
@@ -253,7 +253,7 @@ cache:
 **`annotate: tsc`** (not built yet) applies regex patterns to the step's log as it streams, like GitHub's problem matchers:
 
 ```yaml
-# kiln-components/presets/annotate/tsc.yaml
+# components/presets/annotate/tsc.yaml
 patterns:
   - regexp: '^(.+)\((\d+),(\d+)\): (error|warning) (TS\d+): (.+)$'
     file: 1
@@ -377,7 +377,7 @@ steps:
 - Pure components (formatters, linters, generators) declare file inputs and outputs and set `cache: { by: [...] }`, so they get content-addressed caching.
 - Components declare the secrets, network and identity they need, and the job must grant them. Nothing gets the job's whole token.
 - Forge operations (create a release, comment on a PR) go through Kiln's API, never a forge API directly, so components stay forge-neutral.
-- Step components run in a container of their own (`runs: container`, the default) or inside the job (`runs: job`, for setup and auth). For macOS jobs (VM or host executor), a component can ship native binaries per OS and architecture in an OCI image index.
+- Step components run in a container of their own (`runs: container`, the default) or inside the job (`runs: job`, for setup and auth). For macOS jobs (VM or host executor), a component can ship native binaries per OS and architecture in an OCI image index (not built: C2 publishes a single manifest, and the index comes when a component needs per-platform files).
 
 ### Template components: reusable jobs expanded at compile time
 
@@ -398,11 +398,11 @@ Templates are YAML with typed inputs (like GitLab CI/CD components). They expand
 - Signatures are verified with Sigstore; org policy limits which sources are allowed.
 - Registries make mirroring and air-gapped installs straightforward.
 
-### First-party components: the `kiln-components` repo
+### First-party components: `components/` in the Kiln repo
 
-Kiln maintains popular components in a separate repo, outside the core:
+Kiln maintains popular components outside the core, in `components/` in the Kiln repo (decided 2026-11-28):
 
-- One repo, each component and preset versioned separately (for example tag `setup-go/v1.4.2`), released independently of Kiln.
+- Each component and preset is versioned separately (for example tag `setup-go/v1.4.2`) and released independently of Kiln, from Kiln's own pipeline, signed with the Kiln project key.
 - Contents: setup components, registry and cloud auth, signing, image builds, notifications, releases, coverage upload, SBOM, plus the `cache` and `annotate` presets.
 - It keeps ecosystem knowledge (Go, npm, Maven, ...) out of the core, so a fix to the npm preset ships without a Kiln release.
 - It proves the component format: if first-party components can be built with it, third parties can too, and they have real examples to copy.

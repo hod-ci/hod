@@ -1,6 +1,6 @@
 # Components (milestone 3): design and phases
 
-Tracks the components work for milestone 3 (ARCHITECTURE.md, Milestones; KIL-96). Components are how Kiln reuses steps and jobs, in place of GitHub actions (ADR-0004). Kiln's first-party setup and auth logic ships as components too (ADR-0005, ADR-0006). Planned 2026-11-27 from the research in [docs/research/components.md](../research/components.md): prior art, StepSecurity harden-runner read from source, and the 2025–2026 incidents. Phase C1 (local components) was built on 2026-11-27 and 2026-11-28; C2 and C3 aren't built yet.
+Tracks the components work for milestone 3 (ARCHITECTURE.md, Milestones; KIL-96). Components are how Kiln reuses steps and jobs, in place of GitHub actions (ADR-0004). Kiln's first-party setup and auth logic ships as components too (ADR-0005, ADR-0006). Planned 2026-11-27 from the research in [docs/research/components.md](../research/components.md): prior art, StepSecurity harden-runner read from source, and the 2025–2026 incidents. Phase C1 (local components) was built on 2026-11-27 and 2026-11-28; C2 was planned on 2026-11-28 and isn't built yet, nor is C3.
 
 Decided with the user on 2026-11-27:
 - **Three phases.**
@@ -37,6 +37,16 @@ Decided for C1 on 2026-11-27, after more research ([research](../research/compon
 - **`steps.<id>.outputs` and `steps.<id>.result` work in later steps' `env:`, `with:` and `if:`,** so a step's `if:` and env are evaluated when the step is reached.
 - **Credential files go where the tools look** (`~/.npmrc`, `~/.docker/config.json`), but only while a step granted the secret runs. Host runners should run as a dedicated system user, as Buildkite's and GitLab's packages do.
 - **`post:` runs after a failure or a job timeout too.** It runs beyond the job's timeout, with its own timeout of 5 minutes by default. After a run cancel it doesn't yet (KIL-125).
+
+Decided for C2 on 2026-11-28, after more research ([research](../research/components.md), "C2 deep-dive"):
+- **A version's age is the verified signature's time:** Rekor's integrated time under its SET, or an RFC 3161 timestamp. A signature without one (a key signature with no log entry) counts from when this server first saw the digest. The `org.opencontainers.image.created` annotation is never used: the publisher writes it, so it can be backdated. OCI registries keep no push time, and Renovate's `minimumReleaseAge` has one only for Docker Hub.
+- **Names:** only `kiln/` is built in (the first-party registry). Org policy can add prefixes (`acme/` → `registry.acme.com/ci`). Any other component is a full reference with a host (`ghcr.io/x/deploy@v3`); there's no default registry for bare names, which is Docker Hub's typosquatting pattern.
+- **Versions:** `@v1`, `@v1.4` and `@v1.4.2` (the `v` optional) take the highest exact semver tag in range, as GitLab's catalog does. Pre-releases only when written in full. Floating tags in the registry are ignored.
+- **The CLI goes through the server** for `kiln components update` and `kiln run` when it's logged in, so it gets the org's policy and registry credentials. Without a server, it talks to the registry with `~/.docker/config.json` and checks the signer recorded in the lock.
+- **One manifest per component,** not an image index: no planned component has per-platform files. An index can come later without changing references.
+- **`kiln component publish`** signs with a P-256 key (`--key`) or not at all (`--no-sign`). Keyless signatures are made with `cosign sign` (v3) in GitHub or GitLab CI; Kiln verifies both. `--keyless` comes later.
+- **The first-party set lives in `components/` in the Kiln repo,** tagged `<name>/vX.Y.Z`, published by Kiln's own pipeline and signed with a Kiln project key whose public half is built into Kiln. Rotating it takes a Kiln release.
+- **Pipeline `registries:`** (credentials for private job, service and component images) is not in C2. Components need only the server's registry credentials, since runners fetch them through the server.
 
 Each phase ends with something that runs. After every phase, `just test` (with `KILN_REQUIRE_DOCKER` and `KILN_REQUIRE_DB` on) and `kiln run --network host` on Kiln's own pipeline must pass.
 
@@ -205,10 +215,10 @@ jobs:
 ## 8. Lock and trust (C2)
 
 - **The artifact:**
-  - an OCI image index with one manifest per OS and architecture;
-  - the config (`application/vnd.kiln.component.v1+json`) is `component.yaml`;
-  - one layer is a tar of the component's files;
-  - a `runs: container` component's image is referenced by digest.
+  - one OCI manifest with `artifactType: application/vnd.kiln.component.v1`;
+  - the config (`application/vnd.kiln.component.config.v1+yaml`) is `component.yaml`;
+  - one layer is a tar of the component's files, built the same way every time (sorted, mtime 0, modes and links kept);
+  - a `runs: container` component's image is pinned by digest when it's published.
 - **`kiln.lock`**, at the repo root, records for each component:
   - the reference as written (`kiln/setup-go@v1`);
   - the version it resolved to;
@@ -227,7 +237,7 @@ jobs:
   - first-party and the org's own components never wait;
   - `--now --reason "…"` skips the wait and records the reason in the lock.
 - **Signatures:**
-  - Sigstore bundles, stored as OCI referrers;
+  - Sigstore bundles (v0.3, a DSSE statement whose subject is the manifest digest, as cosign v3 writes), stored as OCI referrers, with the referrers tag (`sha256-<hex>`) kept too on registries without the referrers API (GHCR);
   - keyless signatures from known issuers (GitHub, GitLab), matched to signer identities with anchored globs, never regexes (Tekton's CVE-2026-25542);
   - or signatures by a key the org lists;
   - an unsigned component is refused, unless policy allows its source unsigned.
@@ -299,22 +309,22 @@ What C1 left for later:
 - [ ] The artifact format, and `kiln component publish` (push, attach the signature).
 - [ ] `kiln.lock`, the compiler's check against it, and `kiln components update` (diff, tag-move alarm, cooldown, `--now --reason`, `--verify`).
 - [ ] Server:
-  - registry credentials (top-level `registries:` in the pipeline, plus server config);
+  - registry credentials in the server config (`[[components.registries]]`);
   - a resolver on `oci-client`;
   - verification on `sigstore-verify`;
   - the per-org policy from `[components]`;
   - the artifact cache by digest and a runner endpoint;
   - the seal on identity-released steps.
 - [ ] Runner: fetch components by digest from the server, and pull images by digest.
-- [ ] The `kiln-components` repo:
-  - `setup-go`, `npm-auth`, `oci-login` (`post:` logs out) and `maven-settings` (`runs: job`);
+- [ ] `components/` in the Kiln repo:
+  - `install-release`, `setup-go`, `npm-auth`, `oci-login` (`post:` logs out) and `maven-settings` (`runs: job`);
   - `slack-notify` (`runs: container`);
   - `aws-credentials` and `vault` on OIDC identity (S6);
-  - the cache presets move here.
+  - the cache presets move here later (KIL-129): they're Rust today.
 - [ ] Docs: the lock format (for a Renovate manager), policy in self-hosting.md.
 
 **Done when:**
-- Kiln's own pipeline uses `kiln/setup-go` from a registry, locked by digest;
+- Kiln's own pipeline uses `kiln/install-release` from a registry, locked by digest, in place of install-squawk and the cargo-deny and nextest scripts;
 - a tag moved in a test registry stops `update` with the alarm;
 - a version under 3 days old isn't taken;
 - an unsigned or wrongly signed component is refused;
@@ -342,6 +352,10 @@ What C1 left for later:
 - Root for components (`needs: { root: true }`), only on pools that give each job its own VM.
 - Mirroring images through the server.
 - A Renovate manager for `kiln.lock`, upstream.
+- `kiln component publish --keyless` (KIL-126); until then keyless signatures come from `cosign sign`.
+- Pipeline `registries:` for private job, service and component images (KIL-127).
+- Per-platform component artifacts in an image index (KIL-128).
+- The cache presets as published data in `components/` (KIL-129).
 
 ## 13. Left for the team to settle while building
 

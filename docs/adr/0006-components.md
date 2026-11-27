@@ -14,9 +14,9 @@ Kiln has **components** (not "actions"), in two kinds:
 
 Step components can't use other step components; templates compose them.
 
-Components come from local paths in the repo (`./.kiln/components/<name>`) or from OCI registries, never from git. Published ones are OCI artifacts, pinned by digest in `kiln.lock`, and verified with Sigstore (keyless from known issuers, or org keys). Org policy limits sources, signers and who may ship `runs: job` components, and holds third-party versions back for a cooldown. Runners fetch component files through the server. Components reach forges only through Kiln's API.
+Components come from local paths in the repo (`./.kiln/components/<name>`) or from OCI registries, never from git. Published ones are OCI artifacts (one manifest: `component.yaml` as config, a tar of the files as the layer), pinned by digest in `kiln.lock`, and verified with Sigstore (keyless from known issuers, or org keys). Org policy limits sources, signers and who may ship `runs: job` components, and holds third-party versions back for a cooldown, counted from the verified signature's time (or the server's first sight of the digest), never from a date the publisher writes. Runners fetch component files through the server. Components reach forges only through Kiln's API.
 
-Kiln maintains popular components and the data presets in a separate **`kiln-components`** repo, each versioned and released independently of Kiln.
+Kiln maintains popular components and the data presets in **`components/`** in the Kiln repo, each versioned (`setup-go/v1.4.2`) and released independently of Kiln, signed with a Kiln project key whose public half is built into Kiln. Only the `kiln/` name prefix is built in; org policy can add others, and any other component is named by a full reference with its registry host.
 
 The core provides components with: declared exports (`PATH`, env vars and files for later steps, checked at compile time; files that hold a secret exist only in steps granted it), inputs as env vars and files (never pasted into scripts), a cache interface, SARIF and JUnit reports, native execution on macOS and host executors, `post:` steps that always run, and compile-time checks of grants against `needs`.
 
