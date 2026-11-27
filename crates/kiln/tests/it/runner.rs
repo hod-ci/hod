@@ -1247,6 +1247,85 @@ async fn outputs_a_runner_reports_decide_and_reach_the_jobs_that_need_them() {
     assert!(log.contains("releasing 1.2.0, first x"), "{log}");
 }
 
+const IDENTITY: &str = r#"version: 0
+on: [push]
+jobs:
+  deploy:
+    image: hashicorp/vault:1.21
+    env:
+      VAULT_ADDR: http://127.0.0.1:54337
+    steps:
+      - run: |
+          vault write -field=token auth/$MOUNT/login role=kiln jwt=@"$KILN_IDENTITY_TOKEN_FILE" >/dev/null
+          echo logged in
+          cat "$KILN_IDENTITY_TOKEN_FILE"; echo
+          if vault write auth/$MOUNT/login role=other jwt=@"$KILN_IDENTITY_TOKEN_FILE" >/dev/null 2>&1; then
+            echo "another project's role let it in"; exit 1
+          fi
+          echo refused by the other role
+        identity: {audience: kiln-vault}
+"#;
+
+/// The end-to-end check of OIDC identity (secrets.md, phase S6): a step
+/// logs in to a real Vault's JWT auth with its token, the role bound to
+/// its exact `sub`, and a role bound to another subject refuses it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_step_logs_in_to_vault_with_its_oidc_token() {
+    if !Docker::available_for_tests() {
+        return;
+    }
+    let Some(s) = TestServer::start_with(TestServer::e2e_settings()).await else {
+        return;
+    };
+    let issuer = s.app.oidc.as_ref().unwrap().url(s.app.org);
+    let Some(vault) = kiln_server::testing::VaultServer::start(&issuer).await else {
+        return;
+    };
+    let pipeline = IDENTITY.replace("$MOUNT", &vault.mount);
+    let repo = GitRepo::new("e2e-vault", &[(".kiln/pipeline.yaml", &pipeline)]);
+    let project = s
+        .app
+        .store
+        .ensure_project(s.app.org, &repo.url(), "app", "trunk")
+        .await
+        .unwrap()
+        .id;
+    let sub = format!(
+        "org:acme@{}:project:app@{project}:ref:refs/heads/trunk",
+        s.app.org
+    );
+    vault.role("kiln", "kiln-vault", &sub).await;
+    let other = format!(
+        "org:acme@{}:project:web@00000000-0000-0000-0000-000000000000:ref:refs/heads/trunk",
+        s.app.org
+    );
+    vault.role("other", "kiln-vault", &other).await;
+
+    // On the host network, where the Vault is.
+    let _runner = Runner::start_with(&s, "e2e-vault", &["--network", "host"]);
+    let run = trigger(&s, &repo).await;
+    let done = wait_for(&s, &run, Duration::from_secs(180), ended).await;
+    let name = format!("{}#{}", run.project, run.number);
+    let log = text(&kiln(&s, &["logs", &name, "--job", "deploy"]).await);
+    let deploy = job(&done, "deploy");
+    assert_eq!(deploy.result, Some(JobResult::Success), "{deploy:?}\n{log}");
+    assert!(
+        log.contains("deploy | logged in")
+            && log.contains("deploy | ***")
+            && log.contains("refused by the other role"),
+        "{log}"
+    );
+    assert!(!log.contains("eyJ"), "the token is masked: {log}");
+    let releases = s
+        .app
+        .store
+        .identity_releases(s.app.org, deploy.id.parse().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(releases.len(), 1, "{releases:?}");
+    assert_eq!(releases[0].audience, "kiln-vault");
+}
+
 const SECRETS: &str = r#"version: 0
 on: [push]
 jobs:

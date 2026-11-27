@@ -20,8 +20,10 @@ use uuid::Uuid;
 
 mod context;
 mod gitlab;
+mod vault;
 pub use context::{TestContext, filter_common, sandbox_dir};
 pub use gitlab::{GITLAB_PORT, GitLabServer};
+pub use vault::{VAULT_IMAGE, VAULT_PORT, VaultServer};
 
 /// A git repository in a temporary directory, deleted on drop.
 pub struct GitRepo {
