@@ -1,0 +1,33 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT kek_id, count(*) AS \"n!\" FROM oidc_keys GROUP BY kek_id ORDER BY kek_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "kek_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "oidc_keys",
+            "name": "kek_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "n!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": [
+      false,
+      null
+    ]
+  },
+  "hash": "112703702e1d4e58a698302e6968e9abf07200de3eb72f231b9fb506c14d1d08"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM oidc_keys WHERE retires_at <= kiln_now()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": []
+    },
+    "nullable": []
+  },
+  "hash": "98580ab453749d21c4ca1ff7789268941393fcc5355e8a2b0c4898ea4896e376"
+}

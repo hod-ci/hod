@@ -9,12 +9,15 @@
 //! with several servers, the first to start would rewrap with a key the
 //! others don't have yet.
 //!
+//! The private halves of OIDC signing keys (phase S6) are sealed the same
+//! way, and are rewrapped with them.
+//!
 //! Rotating doesn't undo a leak: a stolen old key still opens old backups.
 //! After a key leaks, change the secrets themselves too.
 
 use kiln_store::Store;
 
-use super::{Keyring, SecretContext};
+use super::{Context, Keyring, SecretContext};
 
 /// How many rows rotation reads at a time.
 const BATCH: u32 = 100;
@@ -65,8 +68,28 @@ pub async fn rotate(store: &Store, keys: &Keyring) -> Result<Report, kiln_store:
             }
         }
     }
-    report.left = store
-        .secret_kek_counts()
+    for key in store.all_oidc_keys().await? {
+        if key.sealed.kek_id == primary {
+            continue;
+        }
+        match keys.rewrap(Context::OidcKey(&key.kid), &key.sealed).await {
+            Ok((kek_id, wrapped)) => {
+                if store
+                    .rewrap_oidc_key(&key.kid, &key.sealed.kek_id, &kek_id, &wrapped)
+                    .await?
+                {
+                    report.rewrapped += 1;
+                } else {
+                    report.changed += 1;
+                }
+            }
+            Err(e) => report.failed.push(format!(
+                "OIDC signing key {} (key {}): {e}",
+                key.kid, key.sealed.kek_id
+            )),
+        }
+    }
+    report.left = kek_counts(store)
         .await?
         .into_iter()
         .filter(|(id, _)| *id != primary)
@@ -75,20 +98,31 @@ pub async fn rotate(store: &Store, keys: &Keyring) -> Result<Report, kiln_store:
     Ok(report)
 }
 
+/// How many data keys each KEK wrapped: secrets' and OIDC signing keys'.
+async fn kek_counts(store: &Store) -> Result<Vec<(String, u64)>, kiln_store::Error> {
+    let mut counts = store.secret_kek_counts().await?;
+    for (id, n) in store.oidc_kek_counts().await? {
+        match counts.iter_mut().find(|(i, _)| *i == id) {
+            Some((_, m)) => *m += n,
+            None => counts.push((id, n)),
+        }
+    }
+    Ok(counts)
+}
+
 /// What the server checks when it starts: every stored data key must be
 /// wrapped by a key it has. Returns warnings for data keys still under old
 /// keys; an error if any is under a key it doesn't have, or if secrets
 /// exist and no key is configured.
 pub async fn check_keys(store: &Store, keys: Option<&Keyring>) -> Result<Vec<String>, String> {
-    let counts = store
-        .secret_kek_counts()
+    let counts = kek_counts(store)
         .await
         .map_err(|e| format!("checking stored secrets: {e}"))?;
     let total: u64 = counts.iter().map(|(_, n)| n).sum();
     let Some(keys) = keys else {
         if total > 0 {
             return Err(format!(
-                "{total} secrets are stored, but no key opens them: set \
+                "{total} secrets or OIDC signing keys are stored, but no key opens them: set \
                  KILN_SECRETS_KEY_FILE or secrets.key_file to the key they were stored with"
             ));
         }
@@ -98,13 +132,14 @@ pub async fn check_keys(store: &Store, keys: Option<&Keyring>) -> Result<Vec<Str
     for (kek_id, n) in counts {
         if !keys.knows(&kek_id) {
             return Err(format!(
-                "{n} secrets are wrapped by key {kek_id}, which isn't in secrets.key_file or \
+                "{n} secrets and OIDC signing keys are wrapped by key {kek_id}, which isn't in secrets.key_file or \
                  secrets.old_key_files: add that key file back"
             ));
         }
         if kek_id != keys.primary_id() {
             warnings.push(format!(
-                "{n} secrets are still wrapped by old key {kek_id}: run kiln-server rotate-key"
+                "{n} secrets and OIDC signing keys are still wrapped by old key {kek_id}: run \
+                 kiln-server rotate-key"
             ));
         }
     }

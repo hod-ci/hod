@@ -136,6 +136,48 @@ impl<'a> SecretContext<'a> {
     }
 }
 
+/// What a sealed value belongs to: a secret's value, or an OIDC signing
+/// key (phase S6). Each binds the value to where it is stored under a label
+/// of its own, so one can't be opened as the other.
+#[derive(Debug, Clone, Copy)]
+pub enum Context<'a> {
+    /// A stored secret's value.
+    Secret(SecretContext<'a>),
+    /// An OIDC signing key's private half, by its `kid`.
+    OidcKey(&'a str),
+}
+
+impl<'a> From<SecretContext<'a>> for Context<'a> {
+    fn from(c: SecretContext<'a>) -> Context<'a> {
+        Context::Secret(c)
+    }
+}
+
+impl Context<'_> {
+    fn value_aad(&self) -> Vec<u8> {
+        match self {
+            Context::Secret(c) => c.value_aad(),
+            Context::OidcKey(kid) => {
+                let mut out = b"kiln-oidc-key-v1\0".to_vec();
+                push_bytes(&mut out, kid.as_bytes());
+                out
+            }
+        }
+    }
+
+    fn wrap_aad(&self, kek_id: &str) -> Vec<u8> {
+        match self {
+            Context::Secret(c) => c.wrap_aad(kek_id),
+            Context::OidcKey(kid) => {
+                let mut out = b"kiln-oidc-wrap-v1\0".to_vec();
+                push_bytes(&mut out, kid.as_bytes());
+                push_bytes(&mut out, kek_id.as_bytes());
+                out
+            }
+        }
+    }
+}
+
 fn push_bytes(out: &mut Vec<u8>, b: &[u8]) {
     let len = u32::try_from(b.len()).unwrap_or(u32::MAX);
     out.extend_from_slice(&len.to_be_bytes());
@@ -311,7 +353,12 @@ impl Keyring {
 
     /// Seals a value for `ctx` with a fresh data key, wrapped by the
     /// primary key.
-    pub async fn seal(&self, ctx: SecretContext<'_>, value: &[u8]) -> Result<Sealed, CryptoError> {
+    pub async fn seal<'a>(
+        &self,
+        ctx: impl Into<Context<'a>>,
+        value: &[u8],
+    ) -> Result<Sealed, CryptoError> {
+        let ctx = ctx.into();
         let mut dek = Zeroizing::new([0u8; 32]);
         aws_lc_rs::rand::fill(&mut dek[..]).map_err(|_| CryptoError::Seal)?;
         let ciphertext = seal_with(&aes_key(&dek)?, &ctx.value_aad(), value)?;
@@ -325,11 +372,7 @@ impl Keyring {
         })
     }
 
-    async fn unwrap(
-        &self,
-        ctx: SecretContext<'_>,
-        sealed: &Sealed,
-    ) -> Result<DataKey, CryptoError> {
+    async fn unwrap(&self, ctx: Context<'_>, sealed: &Sealed) -> Result<DataKey, CryptoError> {
         if sealed.format != FORMAT {
             return Err(CryptoError::UnknownFormat(sealed.format));
         }
@@ -341,11 +384,12 @@ impl Keyring {
     }
 
     /// Opens a value sealed for `ctx`.
-    pub async fn open(
+    pub async fn open<'a>(
         &self,
-        ctx: SecretContext<'_>,
+        ctx: impl Into<Context<'a>>,
         sealed: &Sealed,
     ) -> Result<SecretSlice<u8>, CryptoError> {
+        let ctx = ctx.into();
         let dek = self.unwrap(ctx, sealed).await?;
         let plain = open_with(&aes_key(&dek)?, &ctx.value_aad(), &sealed.ciphertext)?;
         // A copy of exactly its length: boxing the truncated buffer itself
@@ -357,11 +401,12 @@ impl Keyring {
     /// The data key unwrapped with whichever key wrapped it, and wrapped
     /// again with the primary: the new `kek_id` and wrapped key. The value's
     /// ciphertext doesn't change.
-    pub async fn rewrap(
+    pub async fn rewrap<'a>(
         &self,
-        ctx: SecretContext<'_>,
+        ctx: impl Into<Context<'a>>,
         sealed: &Sealed,
     ) -> Result<(String, Vec<u8>), CryptoError> {
+        let ctx = ctx.into();
         let dek = self.unwrap(ctx, sealed).await?;
         let kek_id = self.primary.id().to_string();
         let wrapped = self.primary.wrap(&dek, &ctx.wrap_aad(&kek_id)).await?;

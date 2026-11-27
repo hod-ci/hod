@@ -16,6 +16,7 @@ pub mod clock;
 pub mod concurrency;
 pub mod forges;
 pub mod logs;
+pub mod oidc;
 pub mod runners;
 pub mod runs;
 pub mod schedules;

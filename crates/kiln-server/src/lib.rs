@@ -26,6 +26,7 @@ pub mod forges;
 pub mod git;
 mod log_stream;
 pub mod logs;
+pub mod oidc;
 pub mod runner_downloads;
 pub mod runners;
 pub mod schedules;
@@ -111,6 +112,9 @@ pub struct App {
     /// The keys stored secrets are sealed with (ADR-0018); `None` when no
     /// key file is configured, and then no secret can be stored.
     pub secrets: Option<secrets::Keyring>,
+    /// The OIDC issuer that signs steps' identity tokens (secrets.md,
+    /// phase S6); `None` without a secrets key, which seals its keys.
+    pub oidc: Option<oidc::Issuer>,
     /// The kiln-runner builds the server hands out.
     pub runner_downloads: runner_downloads::RunnerDownloads,
 }
@@ -180,6 +184,20 @@ impl App {
         for warning in secrets::rotate::check_keys(&store, keys.as_ref()).await? {
             tracing::warn!("{warning}");
         }
+        let oidc = match &keys {
+            Some(k) => {
+                let issuer = oidc::Issuer::new(&config.oidc_issuer_url, k.clone(), store.clone());
+                if issuer.ensure_key().await? {
+                    tracing::info!("made the first OIDC signing key");
+                }
+                tracing::info!(issuer = %issuer.url(org), "OIDC identity for steps on");
+                Some(issuer)
+            }
+            None => {
+                tracing::info!("no KILN_SECRETS_KEY_FILE: no OIDC identity for steps");
+                None
+            }
+        };
         let dir = config.runner_downloads.clone();
         let runner_downloads =
             tokio::task::spawn_blocking(move || runner_downloads::RunnerDownloads::scan(&dir))
@@ -196,6 +214,7 @@ impl App {
         }
         Ok(App {
             secrets: keys,
+            oidc,
             clock: store.clock().clone(),
             store,
             org,
@@ -237,6 +256,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/readyz", get(ready))
         .route("/blobs/{*key}", get(blobs::get).put(blobs::put))
         .merge(git::proxy::router())
+        .merge(oidc::router())
         .merge(api::router())
         .with_state(app)
         .fallback_service(connect.into_axum_service())

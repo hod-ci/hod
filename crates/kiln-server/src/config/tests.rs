@@ -393,3 +393,42 @@ fn secrets_key_files_come_from_the_file_or_the_environment() {
     assert_eq!(c.secrets_old_key_files, [Path::new("/k/old.key")]);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn the_oidc_issuer_is_the_public_url_unless_set() {
+    let base = [
+        ("DATABASE_URL", "x"),
+        ("KILN_ADMIN_TOKEN", TOKEN),
+        ("KILN_PUBLIC_URL", "https://kiln.example.com/"),
+    ];
+    let with = |extra: &[(&'static str, &'static str)]| {
+        let mut vars = base.to_vec();
+        vars.extend_from_slice(extra);
+        Config::load(None, env(&vars))
+    };
+    assert_eq!(
+        with(&[]).unwrap().oidc_issuer_url,
+        "https://kiln.example.com"
+    );
+    let c = with(&[("KILN_OIDC_ISSUER_URL", "https://oidc.example.com/kiln/")]).unwrap();
+    assert_eq!(
+        c.oidc_issuer_url, "https://oidc.example.com/kiln",
+        "no trailing slash"
+    );
+    for bad in ["ftp://x", "https://x/?a=1", "https://x/#f", "not a url"] {
+        let err = with(&[("KILN_OIDC_ISSUER_URL", bad)]).unwrap_err();
+        assert!(err.contains("KILN_OIDC_ISSUER_URL"), "{bad}: {err}");
+    }
+
+    let dir = std::env::temp_dir().join(format!("kiln-config-oidc-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("kiln-server.toml");
+    std::fs::write(
+        &file,
+        "[oidc]\nissuer_url = \"https://bucket.example.com\"\n",
+    )
+    .unwrap();
+    let c = Config::load(Some(&file), env(&base)).unwrap();
+    assert_eq!(c.oidc_issuer_url, "https://bucket.example.com");
+    let _ = std::fs::remove_dir_all(dir);
+}

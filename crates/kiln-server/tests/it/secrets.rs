@@ -140,7 +140,11 @@ async fn rotation_rewraps_every_data_key_and_startup_checks_the_keys() {
 
     // Secrets exist: no key, or a key that didn't seal them, won't start.
     let err = start(&store, &k.config(&[])).await.err().unwrap();
-    assert!(err.contains("3 secrets are stored"), "{err}");
+    // 3 secrets, and the OIDC signing key the server made.
+    assert!(
+        err.contains("4 secrets or OIDC signing keys are stored"),
+        "{err}"
+    );
     let err = start(&store, &k.config(&[&c])).await.err().unwrap();
     assert!(err.contains(ring_a.primary_id()), "{err}");
     assert!(err.contains("add that key file back"), "{err}");
@@ -153,7 +157,8 @@ async fn rotation_rewraps_every_data_key_and_startup_checks_the_keys() {
     assert_eq!(
         warnings,
         [format!(
-            "3 secrets are still wrapped by old key {}: run kiln-server rotate-key",
+            "4 secrets and OIDC signing keys are still wrapped by old key {}: run \
+             kiln-server rotate-key",
             ring_a.primary_id()
         )]
     );
@@ -161,7 +166,7 @@ async fn rotation_rewraps_every_data_key_and_startup_checks_the_keys() {
     assert_eq!(
         report,
         rotate::Report {
-            rewrapped: 3,
+            rewrapped: 4,
             ..Default::default()
         }
     );
@@ -254,7 +259,7 @@ async fn a_value_moved_to_another_secret_does_not_open() {
         .secrets
         .unwrap();
     let report = rotate::rotate(&store, &ring_ba).await.unwrap();
-    assert_eq!(report.rewrapped, 3);
+    assert_eq!(report.rewrapped, 4, "3 secrets and the OIDC signing key");
     assert_eq!(report.left, 1);
     assert_eq!(report.failed.len(), 1);
     assert!(

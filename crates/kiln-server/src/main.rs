@@ -36,9 +36,36 @@ then run kiln-server rotate-key."
         /// Where to write the key; an existing file is never replaced
         file: PathBuf,
     },
-    /// Rewrap every stored secret's data key with the current key
-    /// (secrets.key_file), so old keys can be removed
+    /// Rewrap the data keys of every stored secret and OIDC signing key with
+    /// the current key (secrets.key_file), so old keys can be removed
     RotateKey,
+    /// The OIDC issuer that signs steps' identity tokens
+    #[command(subcommand)]
+    Oidc(OidcCmd),
+}
+
+#[derive(Subcommand)]
+enum OidcCmd {
+    /// Add the next signing key: published now, signing in 24 hours, when
+    /// the current key starts to retire
+    #[command(
+        after_help = "Clouds and Vault that fetch the JWKS from the issuer pick the new key up by themselves. Keys uploaded to GCP (--jwk-json-path) or pasted into Vault (jwt_validation_pubkeys), and files hosted with `kiln-server oidc export`, must be updated before it signs: the new JWKS is printed."
+    )]
+    RotateKey {
+        /// For a leaked key: the new key signs at once and every other key
+        /// leaves the JWKS now, so tokens they signed stop verifying
+        #[arg(long)]
+        now: bool,
+    },
+    /// Write the org's discovery document and JWKS under DIR, to host where
+    /// clouds can reach them; set oidc.issuer_url to where they are served
+    #[command(
+        after_help = "Writes DIR/oidc/<org ID>/.well-known/openid-configuration and DIR/oidc/<org ID>/jwks. Export again after every key rotation."
+    )]
+    Export {
+        /// The directory to write into
+        dir: PathBuf,
+    },
 }
 
 fn main() -> ExitCode {
@@ -60,7 +87,7 @@ fn main() -> ExitCode {
                 }
             };
         }
-        Some(Cmd::RotateKey) | None => {}
+        Some(Cmd::RotateKey | Cmd::Oidc(_)) | None => {}
     }
     // The server holds keys and secrets in memory: no core dumps, and no
     // ptrace or /proc/<pid>/mem for other processes of the same user.
@@ -77,8 +104,10 @@ fn main() -> ExitCode {
         }
     };
     let runtime = tokio::runtime::Runtime::new().expect("starting the tokio runtime");
-    if let Some(Cmd::RotateKey) = args.command {
-        return runtime.block_on(rotate_key(config));
+    match args.command {
+        Some(Cmd::RotateKey) => return runtime.block_on(rotate_key(config)),
+        Some(Cmd::Oidc(cmd)) => return runtime.block_on(oidc(config, cmd)),
+        _ => {}
     }
     match runtime.block_on(run(config)) {
         Ok(()) => ExitCode::SUCCESS,
@@ -127,7 +156,7 @@ async fn rotate_key(config: Config) -> ExitCode {
         }
     };
     println!(
-        "rewrapped {} secrets with key {}",
+        "rewrapped {} secrets and OIDC signing keys with key {}",
         report.rewrapped,
         keys.primary_id()
     );
@@ -148,12 +177,80 @@ async fn rotate_key(config: Config) -> ExitCode {
             );
         }
     } else {
-        println!("{} secrets are still wrapped by other keys", report.left);
+        println!(
+            "{} secrets and OIDC signing keys are still wrapped by other keys",
+            report.left
+        );
     }
     if report.failed.is_empty() {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
+    }
+}
+
+/// `kiln-server oidc ...`: works on the database directly, like
+/// rotate-key, so any server's configuration will do.
+async fn oidc(config: Config, cmd: OidcCmd) -> ExitCode {
+    let result = async {
+        let keys = kiln_server::secrets::load(&config)?.ok_or(
+            "no OIDC issuer without a secrets key: set KILN_SECRETS_KEY_FILE (or \
+             secrets.key_file)",
+        )?;
+        let store =
+            kiln_store::Store::connect_with(config.database_url.expose_secret(), &config.database)
+                .await
+                .map_err(|e| format!("connecting to Postgres: {e}"))?;
+        store.migrate().await?;
+        let org = store.ensure_org(&config.org).await?;
+        let issuer = kiln_server::oidc::Issuer::new(&config.oidc_issuer_url, keys, store);
+        match cmd {
+            OidcCmd::RotateKey { now } => {
+                issuer.ensure_key().await?;
+                let kid = issuer.rotate(now).await?;
+                if now {
+                    println!("key {kid} signs now; every other key has left the JWKS");
+                } else {
+                    println!(
+                        "key {kid} is published now and signs in {} hours",
+                        kiln_server::oidc::ACTIVATE_IN.as_secs() / 3600
+                    );
+                }
+                println!(
+                    "update keys uploaded to GCP or pasted into Vault, and files from \
+                     `kiln-server oidc export`, before then. The JWKS:"
+                );
+                println!("{}", serde_json::to_string_pretty(&issuer.jwks().await?)?);
+            }
+            OidcCmd::Export { dir } => {
+                issuer.ensure_key().await?;
+                let root = dir.join("oidc").join(org.to_string());
+                let well_known = root.join(".well-known");
+                std::fs::create_dir_all(&well_known)?;
+                std::fs::write(
+                    well_known.join("openid-configuration"),
+                    serde_json::to_string_pretty(&issuer.discovery(org))?,
+                )?;
+                std::fs::write(
+                    root.join("jwks"),
+                    serde_json::to_string_pretty(&issuer.jwks().await?)?,
+                )?;
+                println!(
+                    "wrote {} for issuer {}; serve both as application/json",
+                    root.display(),
+                    issuer.url(org)
+                );
+            }
+        }
+        Ok::<_, kiln_server::Error>(())
+    }
+    .await;
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("kiln-server: {e}");
+            ExitCode::FAILURE
+        }
     }
 }
 

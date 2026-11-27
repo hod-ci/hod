@@ -61,6 +61,11 @@ pub struct Config {
     /// Old key files, which only open secrets until `kiln-server
     /// rotate-key` has rewrapped them with the primary key.
     pub secrets_old_key_files: Vec<std::path::PathBuf>,
+    /// The base of each org's OIDC issuer URL, `<base>/oidc/<org ID>`
+    /// (secrets.md, phase S6): `public_url` by default, or where the
+    /// discovery document and JWKS are hosted for clouds that can't reach
+    /// the server (`kiln-server oidc export`). No trailing slash.
+    pub oidc_issuer_url: String,
     /// Where the kiln-runner builds the server hands out are:
     /// `<target>/kiln-runner` (runner_downloads.rs). `/usr/share/kiln/runners`
     /// by default, where the image puts them.
@@ -135,6 +140,13 @@ struct SecretsFile {
     old_key_files: Option<Vec<std::path::PathBuf>>,
 }
 
+/// The file's `[oidc]` table.
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OidcFile {
+    issuer_url: Option<String>,
+}
+
 /// The file's shape. Every field is optional; defaults and the environment
 /// fill the rest. No `Debug`: it holds secrets as plain strings.
 #[derive(Default, Deserialize)]
@@ -161,6 +173,7 @@ struct File {
     tls_cert: Option<std::path::PathBuf>,
     tls_key: Option<std::path::PathBuf>,
     secrets: Option<SecretsFile>,
+    oidc: Option<OidcFile>,
     runner_downloads: Option<std::path::PathBuf>,
 }
 
@@ -180,7 +193,8 @@ impl Config {
     /// and `KILN_MAX_JOB_TIMEOUT` (durations such as `6h` or `1d12h`), and
     /// `KILN_TLS_CERT` and `KILN_TLS_KEY` (PEM files, both or neither), and
     /// `KILN_SECRETS_KEY_FILE` and `KILN_SECRETS_OLD_KEY_FILES`
-    /// (comma-separated paths), and `KILN_RUNNER_DOWNLOADS` (a directory).
+    /// (comma-separated paths), `KILN_OIDC_ISSUER_URL`, and
+    /// `KILN_RUNNER_DOWNLOADS` (a directory).
     pub fn load(
         file: Option<&Path>,
         env: impl Fn(&str) -> Option<String>,
@@ -387,6 +401,10 @@ impl Config {
                     .into(),
             );
         }
+        let oidc_issuer_url = oidc_issuer_url(
+            env("KILN_OIDC_ISSUER_URL").or(f.oidc.unwrap_or_default().issuer_url),
+            &public_url,
+        )?;
         let runner_downloads = env("KILN_RUNNER_DOWNLOADS")
             .map(Into::into)
             .or(f.runner_downloads)
@@ -411,8 +429,32 @@ impl Config {
             tls,
             secrets_key_file,
             secrets_old_key_files,
+            oidc_issuer_url,
             runner_downloads,
         })
+    }
+}
+
+/// The OIDC issuer base: `public_url` unless set. It is compared byte for
+/// byte by clouds, so it has no trailing slash, query or fragment.
+fn oidc_issuer_url(set: Option<String>, public_url: &str) -> Result<String, String> {
+    let Some(set) = set else {
+        return Ok(public_url.to_string());
+    };
+    let base = set.trim_end_matches('/').to_string();
+    let bad = |why: &str| {
+        Err(format!(
+            "KILN_OIDC_ISSUER_URL (oidc.issuer_url) {set:?} {why}"
+        ))
+    };
+    match url::Url::parse(&base) {
+        Ok(u) if !matches!(u.scheme(), "http" | "https") => bad("must be an http(s) URL"),
+        Ok(u) if u.query().is_some() || u.fragment().is_some() => {
+            bad("can't have a query or a fragment")
+        }
+        Ok(u) if u.host_str().is_none_or(str::is_empty) => bad("has no host"),
+        Ok(_) => Ok(base),
+        Err(e) => bad(&format!("isn't a URL: {e}")),
     }
 }
 
