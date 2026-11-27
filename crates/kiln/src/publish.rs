@@ -49,8 +49,10 @@ pub(crate) fn run(dir: &Path, to: &str, key: Option<&Path>) -> Result<ExitCode> 
                 "{repository}:{version} already exists: a version is published once; publish a new one"
             );
         }
-        let config = match (m["runs"].as_str(), m["image"].as_str()) {
-            (Some("container"), Some(image)) if !image.contains('@') => {
+        // `runs:` defaults to container.
+        let runs = m["runs"].as_str().unwrap_or("container");
+        let config = match (runs, m["image"].as_str()) {
+            ("container", Some(image)) if !image.contains('@') => {
                 let pinned = registry
                     .pin_image(image)
                     .await

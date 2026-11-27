@@ -225,6 +225,25 @@ async fn sealed(
         .map_err(|e| Refusal::setup(e.0))?;
     let prefixes = policy.prefixes().map_err(Refusal::setup)?;
     let repositories: Vec<String> = to.iter().filter_map(|c| prefixes.repository(c)).collect();
+    // The job's env reaches every step, the sealed ones too: a variable
+    // that loads other code (LD_PRELOAD, NODE_OPTIONS, PATH) there would
+    // open the seal as surely as a step's own env:.
+    let mut job_env: Vec<&String> = job
+        .def
+        .env
+        .keys()
+        .filter(|k| kiln_pipeline::export_problem(k).is_some())
+        .collect();
+    job_env.sort();
+    if let Some(k) = job_env.first() {
+        return Err(Refusal {
+            code: ReasonCode::Config,
+            message: format!(
+                "secret {name} is released only to {}, and the job's env: sets {k}, which could change what the component runs",
+                to.join(" or ")
+            ),
+        });
+    }
     for &i in steps {
         let Some(step) = job.def.steps.get(i) else {
             continue;

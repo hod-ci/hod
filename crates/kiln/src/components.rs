@@ -156,20 +156,31 @@ fn fetch(
             std::fs::File::open(&dir).and_then(|f| f.set_modified(std::time::SystemTime::now()));
         return Ok(dir);
     }
+    let pull = || {
+        rt.block_on(registry.pull(&e.repository, &e.digest))
+            .with_context(|| format!("fetching {}@{}", e.repository, e.digest))
+    };
     let artifact = match server {
         Some(api) => {
-            let org = api.org()?;
-            let resp =
-                api.request(api.get(&format!("/orgs/{org}/components/{}/files", e.digest)))?;
-            let files = resp.bytes()?.to_vec();
-            kiln_oci::Artifact {
-                config: Vec::new(),
-                files,
+            let from_server = || -> Result<kiln_oci::Artifact> {
+                let org = api.org()?;
+                let resp =
+                    api.request(api.get(&format!("/orgs/{org}/components/{}/files", e.digest)))?;
+                Ok(kiln_oci::Artifact {
+                    config: Vec::new(),
+                    files: resp.bytes()?.to_vec(),
+                })
+            };
+            // The server has only what it locked or ran; a lock written
+            // without it is fetched from the registry.
+            match from_server() {
+                Ok(a) => a,
+                Err(server_err) => pull().with_context(|| {
+                    format!("the server doesn't have it either: {server_err:#}")
+                })?,
             }
         }
-        None => rt
-            .block_on(registry.pull(&e.repository, &e.digest))
-            .with_context(|| format!("fetching {}@{}", e.repository, e.digest))?,
+        None => pull()?,
     };
     let tmp = dir.with_extension(format!("tmp-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
@@ -203,13 +214,42 @@ pub(crate) fn published(
     let Some(lock) = read_lock(root)? else {
         return Ok((published, dirs));
     };
-    let entries: Vec<&Entry> = refs.iter().filter_map(|r| lock.components.get(r)).collect();
+    let entries: Vec<(&String, &Entry)> = refs
+        .iter()
+        .filter_map(|r| lock.components.get(r).map(|e| (r, e)))
+        .collect();
     if entries.is_empty() {
         return Ok((published, dirs));
     }
     let rt = runtime()?;
     let registry = Registry::new(auths(None)?);
     let server = logged_in_env();
+    // kiln.lock is in the repository, so a change can point an entry at
+    // another repository or version than its `uses:` says. A server checks
+    // this under its own prefixes; here the local ones decide.
+    if server.is_none() {
+        let prefixes = prefixes();
+        for (written, e) in &entries {
+            let r = Ref::parse(written, &prefixes)?;
+            if r.repository != e.repository {
+                anyhow::bail!(
+                    "{}: {written} names {}, and its entry locks {}; run kiln components update",
+                    lock::FILE,
+                    r.repository,
+                    e.repository
+                );
+            }
+            if !kiln_oci::version::tag_version(&e.version).is_some_and(|v| r.range.matches(&v)) {
+                anyhow::bail!(
+                    "{}: {written} locks version {}, outside {}; run kiln components update",
+                    lock::FILE,
+                    e.version,
+                    r.range
+                );
+            }
+        }
+    }
+    let entries: Vec<&Entry> = entries.into_iter().map(|(_, e)| e).collect();
     for e in entries {
         let dir = fetch(&rt, &registry, server.as_ref(), e)?;
         published.insert_dir(&e.digest, &dir)?;

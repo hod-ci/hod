@@ -212,6 +212,7 @@ impl Artifact {
         tar.set_unpack_xattrs(false);
         let mut count = 0usize;
         let mut total = 0u64;
+        let mut links = Vec::new();
         for entry in tar.entries().map_err(ArtifactError::Unpack)? {
             let mut entry = entry.map_err(ArtifactError::Unpack)?;
             count += 1;
@@ -226,6 +227,10 @@ impl Artifact {
             let to = dir.join(&path);
             match entry.header().entry_type() {
                 EntryType::Directory => {
+                    refuse_through_link(dir, &path)?;
+                    if is_link(&to) {
+                        return Err(ArtifactError::Entry(path));
+                    }
                     fs::create_dir_all(&to).map_err(|e| ArtifactError::Write(to.clone(), e))?;
                 }
                 EntryType::Regular | EntryType::Continuous => {
@@ -235,8 +240,13 @@ impl Artifact {
                             .map_err(|e| ArtifactError::Write(to.clone(), e))?;
                     }
                     refuse_through_link(dir, &path)?;
-                    let mut out =
-                        fs::File::create(&to).map_err(|e| ArtifactError::Write(to.clone(), e))?;
+                    // create_new: never write through a link an earlier
+                    // entry put here.
+                    let mut out = fs::OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .open(&to)
+                        .map_err(|e| ArtifactError::Write(to.clone(), e))?;
                     io::copy(&mut entry, &mut out)
                         .map_err(|e| ArtifactError::Write(to.clone(), e))?;
                     out.flush()
@@ -258,8 +268,17 @@ impl Artifact {
                     }
                     refuse_through_link(dir, &path)?;
                     symlink(&target, &to)?;
+                    links.push((path, target));
                 }
                 _ => return Err(ArtifactError::Entry(path)),
+            }
+        }
+        // `inside` reads a target lexically; a `..` after another link
+        // (`a/l -> ..`, `out -> a/l/../..`) would leave the component, so a
+        // target may not go through a link, whatever order they came in.
+        for (path, target) in links {
+            if through_link(dir, &path, &target) {
+                return Err(ArtifactError::Link(path, target));
             }
         }
         Ok(())
@@ -279,6 +298,32 @@ fn refuse_through_link(dir: &Path, path: &Path) -> Result<(), ArtifactError> {
         }
     }
     Ok(())
+}
+
+fn is_link(p: &Path) -> bool {
+    fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_symlink())
+}
+
+/// Whether the link at `at` (relative to `dir`) reaches `target` through
+/// another link.
+fn through_link(dir: &Path, at: &Path, target: &Path) -> bool {
+    let mut cur = at.parent().map(Path::to_path_buf).unwrap_or_default();
+    let parts: Vec<_> = target.components().collect();
+    for part in &parts[..parts.len().saturating_sub(1)] {
+        match part {
+            Component::Normal(n) => {
+                cur.push(n);
+                if is_link(&dir.join(&cur)) {
+                    return true;
+                }
+            }
+            Component::ParentDir => {
+                cur.pop();
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 #[cfg(unix)]
@@ -526,6 +571,67 @@ mod tests {
             assert!(e.is_err(), "{name}");
         }
         assert!(!base.join("escape").exists());
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn unpacking_refuses_link_chains() {
+        let entry = |name: &str, kind: tar::EntryType, link: &str| {
+            let mut h = tar::Header::new_gnu();
+            h.as_old_mut().name[..name.len()].copy_from_slice(name.as_bytes());
+            h.as_old_mut().linkname[..link.len()].copy_from_slice(link.as_bytes());
+            h.set_entry_type(kind);
+            h.set_mode(0o644);
+            h.set_size(if kind == tar::EntryType::Regular {
+                1
+            } else {
+                0
+            });
+            h.set_cksum();
+            h
+        };
+        let pack = |entries: &[(&str, tar::EntryType, &str)]| {
+            let mut tar = tar::Builder::new(GzEncoder::new(Vec::new(), Compression::fast()));
+            for (name, kind, link) in entries {
+                let h = entry(name, *kind, link);
+                let data: &[u8] = if *kind == tar::EntryType::Regular {
+                    b"x"
+                } else {
+                    b""
+                };
+                tar.append(&h, data).unwrap();
+            }
+            Artifact {
+                config: Vec::new(),
+                files: tar.into_inner().unwrap().finish().unwrap(),
+            }
+        };
+        use tar::EntryType::{Directory, Regular, Symlink};
+        let base = tmp("chain");
+        // A link through a link, and a file written through a link.
+        for (i, entries) in [
+            vec![
+                ("a/", Directory, ""),
+                ("a/l", Symlink, ".."),
+                ("out", Symlink, "a/l/../x"),
+            ],
+            vec![
+                ("out", Symlink, "a/l/../x"),
+                ("a/", Directory, ""),
+                ("a/l", Symlink, ".."),
+            ],
+            vec![("f", Symlink, "g"), ("f", Regular, "")],
+            vec![("d", Symlink, "e"), ("d/", Directory, "")],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert!(
+                pack(&entries).unpack(&base.join(i.to_string())).is_err(),
+                "{i}"
+            );
+        }
+        assert!(!base.join("g").exists() && !base.join("x").exists());
         let _ = fs::remove_dir_all(base);
     }
 

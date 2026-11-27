@@ -333,19 +333,14 @@ fn check_value(name: &str, value: &str) -> Result<(), ApiError> {
 }
 
 /// A component a secret is sealed to: a published component's name,
-/// without a version (`kiln/deploy`, `ghcr.io/acme/deploy`).
-fn check_component(c: &str) -> Result<(), ApiError> {
+/// without a version (`kiln/deploy`, `ghcr.io/acme/deploy`, or a short name
+/// under one of the org's prefixes), as the seal resolves it at release.
+fn check_component(c: &str, prefixes: &kiln_oci::Prefixes) -> Result<(), ApiError> {
     let ok = !c.is_empty()
         && c.len() <= 256
         && !c.contains('@')
         && !c.starts_with("./")
-        && kiln_oci::Ref::parse(
-            &format!("{c}@v1"),
-            &kiln_oci::Prefixes::with_kiln("x.invalid/"),
-        )
-        .is_ok()
-        || c.starts_with("kiln/")
-            && kiln_oci::Ref::parse(&format!("{c}@v1"), &kiln_oci::Prefixes::default()).is_ok();
+        && kiln_oci::Ref::parse(&format!("{c}@v1"), prefixes).is_ok();
     if ok {
         Ok(())
     } else {
@@ -424,8 +419,15 @@ async fn set(
     if let Some(r) = &rule {
         check_rule(r).await?;
     }
-    for c in req.components.iter().flatten() {
-        check_component(c)?;
+    if let Some(cs) = req.components.as_ref().filter(|cs| !cs.is_empty()) {
+        let prefixes = crate::components::policy(app, org)
+            .await
+            .map_err(|e| ApiError::internal(e.0))?
+            .prefixes()
+            .map_err(|e| ApiError::internal(e.to_string()))?;
+        for c in cs {
+            check_component(c, &prefixes)?;
+        }
     }
     for _ in 0..ATTEMPTS {
         let expected = app.store.secret_version(org, project, name).await?;

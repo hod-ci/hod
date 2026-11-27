@@ -246,13 +246,26 @@ fn matches(g: &str, s: &str) -> bool {
     glob(g).is_ok_and(|m| m.is_match(s))
 }
 
+/// What the server records for a signature `signer` verified: a key
+/// signer with its key's fingerprint, so a key the policy replaces under
+/// the same name doesn't keep vouching for what it signed.
+fn recorded(signer: &Signer, verified: &str) -> String {
+    match signer {
+        Signer::Key { public, .. } => format!(
+            "{verified}@sha256:{}",
+            hex::encode(sha2::Sha256::digest(public))
+        ),
+        Signer::Keyless { .. } => verified.to_owned(),
+    }
+}
+
 /// Whether the signer recorded for a component is one `signers` allows.
 fn still_allowed(signer: &str, signers: &[Signer]) -> bool {
     if signers.is_empty() {
         return signer == "unsigned";
     }
     signers.iter().any(|s| match s {
-        Signer::Key { name, .. } => signer == format!("key:{name}"),
+        Signer::Key { name, .. } => signer == recorded(s, &format!("key:{name}")),
         Signer::Keyless { issuer, identity } => signer
             .strip_prefix("keyless:")
             .and_then(|r| r.strip_prefix(issuer.as_str()))
@@ -360,24 +373,35 @@ pub async fn prepare(
             continue;
         };
         let (files_tar, f) = ensure(app, org, &policy, r, e).await?;
+        // Its own directory: triggers run at once, often with the same
+        // component.
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let tmp = std::env::temp_dir().join(format!(
-            "kiln-component-{}-{}",
+            "kiln-component-{}-{}-{}",
             std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             kiln_pipeline::Published::dir(&e.digest)
         ));
-        let _ = std::fs::remove_dir_all(&tmp);
-        let unpacked = kiln_oci::Artifact {
-            config: Vec::new(),
-            files: files_tar,
-        }
-        .unpack(&tmp)
-        .map_err(|e| ComponentError(format!("{r}: {}", kiln_api::Chain(&e))))
-        .and_then(|()| {
-            published
-                .insert_dir(&e.digest, &tmp)
-                .map_err(|e| ComponentError(format!("{r}: {e}")))
-        });
-        let _ = std::fs::remove_dir_all(&tmp);
+        let (digest, written) = (e.digest.clone(), r.clone());
+        let mut one = std::mem::take(&mut published);
+        let (one, unpacked) = tokio::task::spawn_blocking(move || {
+            let _ = std::fs::remove_dir_all(&tmp);
+            let unpacked = kiln_oci::Artifact {
+                config: Vec::new(),
+                files: files_tar,
+            }
+            .unpack(&tmp)
+            .map_err(|e| ComponentError(format!("{written}: {}", kiln_api::Chain(&e))))
+            .and_then(|()| {
+                one.insert_dir(&digest, &tmp)
+                    .map_err(|e| ComponentError(format!("{written}: {e}")))
+            });
+            let _ = std::fs::remove_dir_all(&tmp);
+            (one, unpacked)
+        })
+        .await
+        .map_err(|e| ComponentError(format!("{r}: {e}")))?;
+        published = one;
         unpacked?;
         fetched.insert(e.digest.clone(), f);
     }
@@ -395,6 +419,12 @@ async fn ensure(
 ) -> Result<(Vec<u8>, Fetched), ComponentError> {
     let refuse =
         |why: String| ComponentError(format!("{written} ({} {}): {why}", e.repository, e.version));
+    let prefixes = policy
+        .prefixes()
+        .map_err(|x| ComponentError(x.to_string()))?;
+    if let Some(why) = lock_mismatch(written, e, &prefixes) {
+        return Err(refuse(why));
+    }
     if let Some(b) = policy.blocked(e) {
         return Err(refuse(format!(
             "blocked by the org's component policy ({b})"
@@ -459,9 +489,15 @@ async fn ensure(
                 .bundles(&e.repository, &e.digest)
                 .await
                 .map_err(|x| refuse(format!("fetching its signatures: {}", chain(&x))))?;
-            let v = bundles
+            // One signer at a time, to record which key it was.
+            let (s, v) = signers
                 .iter()
-                .find_map(|b| trust.verify(b, &e.digest, &signers).ok())
+                .find_map(|s| {
+                    bundles
+                        .iter()
+                        .find_map(|b| trust.verify(b, &e.digest, std::slice::from_ref(s)).ok())
+                        .map(|v| (s, v))
+                })
                 .ok_or_else(|| {
                     refuse(format!(
                         "not signed by {}",
@@ -473,7 +509,7 @@ async fn ensure(
                     ))
                 })?;
             Verification {
-                signer: v.signer,
+                signer: recorded(s, &v.signer),
                 signed_at: v
                     .signed_at
                     .and_then(|t| time::OffsetDateTime::from_unix_timestamp(t.as_second()).ok()),
@@ -493,6 +529,34 @@ async fn ensure(
             size,
         },
     ))
+}
+
+/// Why the lock's entry for `written` isn't one `written` could resolve to:
+/// another repository, or a version outside its range. `kiln.lock` is in
+/// the repository, so a change can edit it without touching the `uses:`
+/// that a reviewer reads.
+pub fn lock_mismatch(written: &str, e: &Entry, prefixes: &Prefixes) -> Option<String> {
+    let r = match kiln_oci::Ref::parse(written, prefixes) {
+        Ok(r) => r,
+        Err(x) => return Some(x.to_string()),
+    };
+    if r.repository != e.repository {
+        return Some(format!(
+            "{} locks repository {}, and {written} names {}",
+            kiln_pipeline::lock::FILE,
+            e.repository,
+            r.repository
+        ));
+    }
+    if !kiln_oci::version::tag_version(&e.version).is_some_and(|v| r.range.matches(&v)) {
+        return Some(format!(
+            "{} locks version {}, outside {}",
+            kiln_pipeline::lock::FILE,
+            e.version,
+            r.range
+        ));
+    }
+    None
 }
 
 /// Caches a fetched component's files and records it: its first sight is
@@ -807,6 +871,36 @@ mod tests {
         ));
         assert!(!still_allowed("unsigned", &s));
         assert!(still_allowed("unsigned", &[]));
+        // A key replaced under the same name doesn't vouch for the old one.
+        let old = Signer::Key {
+            name: "acme".into(),
+            public: vec![1],
+        };
+        let new = Signer::Key {
+            name: "acme".into(),
+            public: vec![2],
+        };
+        let was = recorded(&old, "key:acme");
+        assert!(still_allowed(&was, std::slice::from_ref(&old)));
+        assert!(!still_allowed(&was, &[new]));
+        assert!(!still_allowed("key:acme", &[old]));
+    }
+
+    #[test]
+    fn a_lock_entry_must_match_its_uses() {
+        let p = Prefixes::default();
+        let ok = entry("ghcr.io/vendor/tool", "1.4.2");
+        assert_eq!(lock_mismatch("ghcr.io/vendor/tool@v1", &ok, &p), None);
+        assert!(
+            lock_mismatch("ghcr.io/vendor/other@v1", &ok, &p)
+                .unwrap()
+                .contains("locks repository")
+        );
+        assert!(
+            lock_mismatch("ghcr.io/vendor/tool@v2", &ok, &p)
+                .unwrap()
+                .contains("outside")
+        );
     }
 
     #[test]

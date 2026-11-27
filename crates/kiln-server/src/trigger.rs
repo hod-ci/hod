@@ -328,7 +328,18 @@ pub async fn check_schedule(
         Err(e) => return Ok(vec![e.0]),
     };
     match compile(fetched.pipeline, fetched.components, published, event).await {
-        Ok(_) => Ok(Vec::new()),
+        // What `start` refuses a schedule's run for, the check reports.
+        Ok(Compiled::Ready(ready)) => {
+            let policy = crate::components::policy(app, app.org)
+                .await
+                .map_err(|e| Error::Internal(e.0))?;
+            Ok(crate::components::check_runs_job(&policy, &ready.0)
+                .err()
+                .map(|e| e.0)
+                .into_iter()
+                .collect())
+        }
+        Ok(Compiled::NotTriggered(_)) => Ok(Vec::new()),
         Err(e @ Error::Pipeline(_)) => Ok(vec![e.to_string()]),
         Err(e) => Err(e),
     }
