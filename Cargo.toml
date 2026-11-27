@@ -22,6 +22,9 @@ kiln-forge = { path = "crates/kiln-forge" }
 kiln-git = { path = "crates/kiln-git" }
 # Secret masking: every needle in one pass (kiln-executor's mask.rs).
 aho-corasick = "1.1.5"
+# Errors in the binaries (kiln, kiln-runner, kiln-server main):
+# context and chains for people (CONTRIBUTING.md, "Errors").
+anyhow = "1.0.104"
 # Stored secrets' envelope encryption (kiln-server, ADR-0018); already built
 # for rustls and object_store, with these features.
 aws-lc-rs = { version = "1.19.0", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
@@ -96,6 +99,8 @@ serde_json = "1"
 sha2 = "0.11.1"
 subtle = "2.6.1"
 tar = "0.4.46"
+# Error types in the library crates (CONTRIBUTING.md, "Errors").
+thiserror = "2.0.21"
 sqlx = { version = "0.9.1", default-features = false, features = ["postgres", "runtime-tokio", "tls-rustls", "macros", "migrate", "uuid", "time"] }
 # RFC 3339 timestamps in the REST API (kiln-api).
 time = { version = "0.3.55", features = ["serde-well-known"] }

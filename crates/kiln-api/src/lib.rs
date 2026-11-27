@@ -5,8 +5,10 @@
 //! The OpenAPI document is generated from these types (the `openapi`
 //! feature) and committed as `api/openapi.json`.
 
+mod error;
 #[cfg(feature = "client")]
 mod tls;
+pub use error::Chain;
 #[cfg(feature = "client")]
 pub use tls::TlsArgs;
 
