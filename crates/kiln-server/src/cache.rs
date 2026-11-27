@@ -3,6 +3,7 @@
 //! run and never from a branch name alone; lookups and commits; and the
 //! garbage collector that keeps the index and its blobs in bounds.
 
+use kiln_api::Chain;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -291,7 +292,7 @@ pub(crate) async fn commit(
             "cache entry stored");
     } else if let Err(e) = app.blobs.delete(&blob.key).await {
         // The garbage collector gets it later.
-        tracing::warn!(%job, key = %blob.key, error = %e, "deleting a cache blob that lost");
+        tracing::warn!(%job, key = %blob.key, error = %Chain(&*e), "deleting a cache blob that lost");
     }
     Ok(rp::CommitCacheResponse {
         stored,
@@ -320,7 +321,7 @@ pub async fn collect(app: Arc<App>) {
             Ok(Some(lock)) => lock,
             Ok(None) => continue,
             Err(e) => {
-                tracing::warn!(error = %e, "cache garbage collector");
+                tracing::warn!(error = %Chain(&e), "cache garbage collector");
                 continue;
             }
         };
@@ -333,10 +334,10 @@ pub async fn collect(app: Arc<App>) {
                 );
             }
             Ok(_) => {}
-            Err(e) => tracing::warn!(error = %e, "cache garbage collector"),
+            Err(e) => tracing::warn!(error = %Chain(&*e), "cache garbage collector"),
         }
         if let Err(e) = lock.release().await {
-            tracing::warn!(error = %e, "cache garbage collector");
+            tracing::warn!(error = %Chain(&e), "cache garbage collector");
         }
     }
 }
@@ -365,7 +366,7 @@ pub async fn collect_once(app: &App) -> Result<Collected, crate::Error> {
             for key in app.store.unreferenced_cache_blobs(chunk).await? {
                 match app.blobs.delete(&key).await {
                     Ok(()) => blobs += 1,
-                    Err(e) => tracing::warn!(%key, error = %e, "deleting a cache blob"),
+                    Err(e) => tracing::warn!(%key, error = %Chain(&*e), "deleting a cache blob"),
                 }
             }
         }

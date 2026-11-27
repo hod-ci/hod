@@ -15,34 +15,20 @@ use kiln_store::{Ending, Job, LockedRun, NewRun, OrgId, RunTx, Store};
 use uuid::Uuid;
 
 /// A scheduler error.
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum Error {
     /// No such run or job in the org.
+    #[error("not found")]
     NotFound,
     /// The run is in a state that doesn't allow this, for this reason.
+    #[error("{0}")]
     Conflict(String),
     /// The request asks for nothing to be done, for this reason.
+    #[error("{0}")]
     Nothing(String),
     /// The database failed.
-    Store(kiln_store::Error),
-}
-
-impl std::fmt::Display for Error {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Error::NotFound => f.write_str("not found"),
-            Error::Conflict(why) | Error::Nothing(why) => f.write_str(why),
-            Error::Store(e) => e.fmt(f),
-        }
-    }
-}
-
-impl std::error::Error for Error {}
-
-impl From<kiln_store::Error> for Error {
-    fn from(e: kiln_store::Error) -> Self {
-        Error::Store(e)
-    }
+    #[error(transparent)]
+    Store(#[from] kiln_store::Error),
 }
 
 /// Stores a planned run and queues the jobs that need nothing, in one

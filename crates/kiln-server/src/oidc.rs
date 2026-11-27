@@ -170,29 +170,15 @@ impl Subject<'_> {
 }
 
 /// Issuing tokens failed.
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum Error {
     /// The database.
-    Store(kiln_store::Error),
-    /// Sealing or opening a key, or signing.
+    #[error("OIDC keys")]
+    Store(#[from] kiln_store::Error),
+    /// Sealing or opening a key, or signing. `ring`'s errors say nothing
+    /// more, so this is a message.
+    #[error("OIDC keys: {0}")]
     Crypto(String),
-}
-
-impl std::fmt::Display for Error {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Error::Store(e) => write!(f, "OIDC keys: {e}"),
-            Error::Crypto(e) => write!(f, "OIDC keys: {e}"),
-        }
-    }
-}
-
-impl std::error::Error for Error {}
-
-impl From<kiln_store::Error> for Error {
-    fn from(e: kiln_store::Error) -> Error {
-        Error::Store(e)
-    }
 }
 
 /// A signed token.

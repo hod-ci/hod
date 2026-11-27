@@ -1,5 +1,6 @@
 //! The lease watcher (runner-protocol.md, section 5).
 
+use kiln_api::Chain;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -23,7 +24,7 @@ pub async fn watch_leases(app: Arc<App>) {
             () = app.clock.advanced() => {}
         }
         if let Err(e) = sweep(&app).await {
-            tracing::warn!(error = %e, "lease watcher");
+            tracing::warn!(error = %Chain(&*e), "lease watcher");
         }
     }
 }
@@ -45,30 +46,32 @@ pub(super) async fn sweep(app: &App) -> Result<(), crate::Error> {
                 match release(app, e.org, e.run, e.job, e.lease_seq, e.attempt, why).await {
                     Ok(Released::Stale) => {}
                     Ok(released) => tracing::info!(job = %e.job, ?released, "lease expired"),
-                    Err(err) => tracing::warn!(job = %e.job, error = %err, "releasing a job"),
+                    Err(err) => {
+                        tracing::warn!(job = %e.job, error = %Chain(&err), "releasing a job")
+                    }
                 }
             }
         }
-        Err(e) => tracing::warn!(error = %e, "looking for expired leases"),
+        Err(e) => tracing::warn!(error = %Chain(&e), "looking for expired leases"),
     }
     if let Err(e) = app.store.delete_expired_runner_tokens().await {
-        tracing::warn!(error = %e, "deleting expired runner tokens");
+        tracing::warn!(error = %Chain(&e), "deleting expired runner tokens");
     }
     if let Err(e) = app.store.delete_dead_job_tokens().await {
-        tracing::warn!(error = %e, "deleting the tokens of ended jobs");
+        tracing::warn!(error = %Chain(&e), "deleting the tokens of ended jobs");
     }
     if let Err(e) = app.store.delete_old_kiln_pushes().await {
-        tracing::warn!(error = %e, "forgetting old pushes by Kiln");
+        tracing::warn!(error = %Chain(&e), "forgetting old pushes by Kiln");
     }
     match app.store.retire_ephemeral_runners().await {
         Ok(0) => {}
         Ok(n) => tracing::info!(runners = n, "ephemeral runners whose job ended are gone"),
-        Err(e) => tracing::warn!(error = %e, "retiring ephemeral runners"),
+        Err(e) => tracing::warn!(error = %Chain(&e), "retiring ephemeral runners"),
     }
     match app.store.mark_gone_runners(app.runner.runner_gone).await {
         Ok(0) => {}
         Ok(gone) => tracing::info!(runners = gone, "runners not seen for a while marked gone"),
-        Err(e) => tracing::warn!(error = %e, "marking runners gone"),
+        Err(e) => tracing::warn!(error = %Chain(&e), "marking runners gone"),
     }
     let timeout = app.runner.queue_timeout;
     match app.store.expired_queued(timeout, 100).await {
@@ -77,11 +80,13 @@ pub(super) async fn sweep(app: &App) -> Result<(), crate::Error> {
                 match advance::expire_queued(&app.store, s.org, s.run, s.job, timeout).await {
                     Ok(true) => tracing::info!(job = %s.job, "no runner took the job; it ended"),
                     Ok(false) => {}
-                    Err(e) => tracing::warn!(job = %s.job, error = %e, "ending a queued job"),
+                    Err(e) => {
+                        tracing::warn!(job = %s.job, error = %Chain(&e), "ending a queued job")
+                    }
                 }
             }
         }
-        Err(e) => tracing::warn!(error = %e, "looking for jobs queued too long"),
+        Err(e) => tracing::warn!(error = %Chain(&e), "looking for jobs queued too long"),
     }
     // Runners stop jobs at their time limit; this stops the ones a runner
     // didn't, once the grace and two lease renewals have passed too.
@@ -106,12 +111,12 @@ pub(super) async fn sweep(app: &App) -> Result<(), crate::Error> {
                         tracing::info!(job = %o.job, "the job ran past its time limit; stopping it")
                     }
                     Err(e) => {
-                        tracing::warn!(job = %o.job, error = %e, "stopping a job past its time limit")
+                        tracing::warn!(job = %o.job, error = %Chain(&e), "stopping a job past its time limit")
                     }
                 }
             }
         }
-        Err(e) => tracing::warn!(error = %e, "looking for jobs past their time limit"),
+        Err(e) => tracing::warn!(error = %Chain(&e), "looking for jobs past their time limit"),
     }
     lock.release().await?;
     Ok(())

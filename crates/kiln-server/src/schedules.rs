@@ -16,6 +16,7 @@
 
 pub mod cron;
 
+use kiln_api::Chain;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -81,7 +82,7 @@ pub async fn tick_loop(app: Arc<App>) {
         let failed = match tick(&app.store, now).await {
             Ok(_) => false,
             Err(e) => {
-                tracing::warn!(error = %e, "ticking schedules failed");
+                tracing::warn!(error = %Chain(&e), "ticking schedules failed");
                 true
             }
         };
@@ -96,7 +97,7 @@ pub async fn tick_loop(app: Arc<App>) {
             }
             Ok(None) => MAX_TICK_WAIT,
             Err(e) => {
-                tracing::warn!(error = %e, "finding the next schedule slot failed");
+                tracing::warn!(error = %Chain(&e), "finding the next schedule slot failed");
                 MAX_TICK_WAIT
             }
         };
@@ -278,14 +279,14 @@ pub async fn fire_loop(app: Arc<App>) {
     let mut last_prune: Option<tokio::time::Instant> = None;
     loop {
         if let Err(e) = process_fires(&app, app.clock.now()).await {
-            tracing::warn!(error = %e, "starting scheduled runs failed");
+            tracing::warn!(error = %Chain(&e), "starting scheduled runs failed");
         }
         if last_prune.is_none_or(|t| t.elapsed() > Duration::from_secs(3600)) {
             last_prune = Some(tokio::time::Instant::now());
             match app.store.prune_fires(KEEP_FIRES).await {
                 Ok(0) => {}
                 Ok(n) => tracing::info!(deleted = n, "pruned old schedule fires"),
-                Err(e) => tracing::warn!(error = %e, "pruning schedule fires failed"),
+                Err(e) => tracing::warn!(error = %Chain(&e), "pruning schedule fires failed"),
             }
         }
         app.clock.wait(FIRE_POLL, &app.schedules_wake.fires).await;

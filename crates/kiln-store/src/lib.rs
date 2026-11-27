@@ -60,43 +60,28 @@ impl fmt::Display for OrgId {
     }
 }
 
-/// A store error.
-#[derive(Debug)]
+/// A store error. The database's own error is its `source()`: print it
+/// with `kiln_api::Chain`, as `database: <cause>`.
+#[derive(Debug, thiserror::Error)]
 pub enum Error {
     /// A query or the connection failed.
-    Db(sqlx::Error),
+    #[error("database")]
+    Db(#[from] sqlx::Error),
     /// Applying migrations failed.
-    Migrate(sqlx::migrate::MigrateError),
+    #[error("migrations")]
+    Migrate(#[from] sqlx::migrate::MigrateError),
     /// Generating a random secret failed.
+    #[error("random: {0}")]
     Random(getrandom::Error),
     /// A row holds a value the code doesn't know, such as a status.
+    #[error("database: {0}")]
     Corrupt(String),
     /// The database is a Postgres older than [`MIN_POSTGRES`].
+    #[error(
+        "the database is Postgres {0}; Kiln needs Postgres {major} or newer",
+        major = MIN_POSTGRES / 10000
+    )]
     OldPostgres(String),
-}
-
-impl fmt::Display for Error {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Error::Db(e) => write!(f, "database: {e}"),
-            Error::Migrate(e) => write!(f, "migrations: {e}"),
-            Error::Random(e) => write!(f, "random: {e}"),
-            Error::Corrupt(e) => write!(f, "database: {e}"),
-            Error::OldPostgres(v) => write!(
-                f,
-                "the database is Postgres {v}; Kiln needs Postgres {} or newer",
-                MIN_POSTGRES / 10000
-            ),
-        }
-    }
-}
-
-impl std::error::Error for Error {}
-
-impl From<sqlx::Error> for Error {
-    fn from(e: sqlx::Error) -> Self {
-        Error::Db(e)
-    }
 }
 
 /// A count, size, offset or sequence number as a Postgres `bigint`. Past

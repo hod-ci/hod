@@ -7,6 +7,7 @@
 //! whichever server holds the delivery lock; statuses are claimed row by
 //! row, so several servers can send them.
 
+use kiln_api::Chain;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -85,7 +86,7 @@ pub async fn process_deliveries(app: Arc<App>) {
     let mut last_prune: Option<tokio::time::Instant> = None;
     loop {
         if let Err(e) = process_pending(&app).await {
-            tracing::warn!(error = %e, "processing webhook deliveries failed");
+            tracing::warn!(error = %Chain(&e), "processing webhook deliveries failed");
         }
         if last_prune.is_none_or(|t| t.elapsed() > Duration::from_secs(3600)) {
             last_prune = Some(tokio::time::Instant::now());
@@ -96,7 +97,7 @@ pub async fn process_deliveries(app: Arc<App>) {
             {
                 Ok(0) => {}
                 Ok(n) => tracing::info!(deleted = n, "pruned old webhook deliveries"),
-                Err(e) => tracing::warn!(error = %e, "pruning webhook deliveries failed"),
+                Err(e) => tracing::warn!(error = %Chain(&e), "pruning webhook deliveries failed"),
             }
         }
         wait(&app, &app.forge_wake.deliveries, app.forge_settings.poll).await;
@@ -611,7 +612,7 @@ pub async fn send_statuses(app: Arc<App>) {
             // A full batch: there may be more.
             Ok(true) => continue,
             Ok(false) => {}
-            Err(e) => tracing::warn!(error = %e, "sending commit statuses failed"),
+            Err(e) => tracing::warn!(error = %Chain(&e), "sending commit statuses failed"),
         }
         wait(&app, &app.forge_wake.statuses, app.forge_settings.poll).await;
     }
@@ -635,12 +636,12 @@ async fn probe(app: &App, forge: &dyn kiln_forge::Forge) {
                 return;
             }
             Err(e) if e.retryable => {
-                tracing::warn!(forge = forge.kind(), error = %e, retry_in = ?backoff, "forge probe failed");
+                tracing::warn!(forge = forge.kind(), error = %Chain(&e), retry_in = ?backoff, "forge probe failed");
                 app.clock.sleep(backoff).await;
                 backoff = (backoff * 2).min(app.forge_settings.status_backoff_max);
             }
             Err(e) => {
-                tracing::warn!(forge = forge.kind(), error = %e, "forge probe failed; sending statuses regardless");
+                tracing::warn!(forge = forge.kind(), error = %Chain(&e), "forge probe failed; sending statuses regardless");
                 return;
             }
         }
@@ -724,7 +725,7 @@ pub async fn send_due(app: &App) -> Result<bool, kiln_store::Error> {
                 let age = app.clock.now() - row.updated_at;
                 if !e.retryable || age > s.status_give_up {
                     tracing::warn!(
-                        context = %status.context, sha = %row.status.sha, error = %e,
+                        context = %status.context, sha = %row.status.sha, error = %Chain(&e),
                         "giving up on a commit status"
                     );
                     app.store
@@ -733,7 +734,7 @@ pub async fn send_due(app: &App) -> Result<bool, kiln_store::Error> {
                 } else {
                     let after = backoff(row.attempts, s.status_backoff_max);
                     tracing::info!(
-                        context = %status.context, error = %e, retry_in = ?after,
+                        context = %status.context, error = %Chain(&e), retry_in = ?after,
                         "posting a commit status failed"
                     );
                     app.store.status_failed(org, id, after, &e.message).await?;

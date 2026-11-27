@@ -13,6 +13,7 @@ mod schedules;
 mod secrets;
 mod webhooks;
 
+use kiln_api::Chain;
 use std::sync::{Arc, OnceLock};
 
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
@@ -192,8 +193,9 @@ impl ApiError {
 
     /// Logs a server-side failure and returns a generic error, so database
     /// details don't reach callers.
-    pub(crate) fn internal(e: impl std::fmt::Display) -> Self {
-        tracing::error!(error = %e, "request failed");
+    pub(crate) fn internal(e: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Self {
+        let e = e.into();
+        tracing::error!(error = %Chain(&*e), "request failed");
         Self::new(
             StatusCode::INTERNAL_SERVER_ERROR,
             "internal error; see the server log",

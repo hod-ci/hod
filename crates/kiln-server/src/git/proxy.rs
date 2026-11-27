@@ -14,6 +14,7 @@
 //! through, so protocol v2 works. Nothing else is: no cookies, no other
 //! paths, no dumb HTTP.
 
+use kiln_api::Chain;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -135,7 +136,7 @@ async fn upstream(
         .store
         .job_by_token(&hash(&token))
         .await
-        .map_err(|e| Refused::internal(&e))?
+        .map_err(Refused::internal)?
         .ok_or_else(|| {
             Refused::new(
                 StatusCode::UNAUTHORIZED,
@@ -158,7 +159,7 @@ async fn upstream(
         .store
         .job_repo_url(t.org, job)
         .await
-        .map_err(|e| Refused::internal(&e))?
+        .map_err(Refused::internal)?
         .ok_or_else(|| Refused::new(StatusCode::NOT_FOUND, "no such job"))?;
     let (forge, repo) = app.forges.for_url(&repo_url).ok_or_else(|| {
         Refused::new(
@@ -167,7 +168,7 @@ async fn upstream(
         )
     })?;
     let auth = forge.git_auth(&repo).await.map_err(|e| {
-        tracing::warn!(repo = %repo, error = %e, "no git credential for a proxied clone");
+        tracing::warn!(repo = %repo, error = %Chain(&e), "no git credential for a proxied clone");
         Refused::new(
             StatusCode::BAD_GATEWAY,
             "the server couldn't get a git credential for the repository",
@@ -225,8 +226,9 @@ impl Refused {
         }
     }
 
-    fn internal(e: &dyn std::fmt::Display) -> Refused {
-        tracing::error!(error = %e, "git proxy");
+    fn internal(e: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Refused {
+        let e = e.into();
+        tracing::error!(error = %Chain(&*e), "git proxy");
         Refused::new(
             StatusCode::INTERNAL_SERVER_ERROR,
             "internal error; see the server log",
@@ -240,8 +242,9 @@ impl IntoResponse for Refused {
     }
 }
 
-fn internal(e: &dyn std::fmt::Display) -> Response {
-    tracing::error!(error = %e, "git proxy");
+fn internal(e: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Response {
+    let e = e.into();
+    tracing::error!(error = %Chain(&*e), "git proxy");
     refuse(
         StatusCode::INTERNAL_SERVER_ERROR,
         "internal error; see the server log",
@@ -288,7 +291,7 @@ async fn forward(req: reqwest::RequestBuilder, headers: &HeaderMap, want_type: &
     let resp = match req.send().await {
         Ok(r) => r,
         Err(e) => {
-            tracing::warn!(error = %e, "git proxy: the forge didn't answer");
+            tracing::warn!(error = %Chain(&e), "git proxy: the forge didn't answer");
             return refuse(StatusCode::BAD_GATEWAY, "the forge didn't answer");
         }
     };
@@ -325,7 +328,7 @@ async fn forward(req: reqwest::RequestBuilder, headers: &HeaderMap, want_type: &
         }
     }
     out.body(Body::from_stream(resp.bytes_stream()))
-        .unwrap_or_else(|e| internal(&e))
+        .unwrap_or_else(internal)
 }
 
 #[derive(Deserialize)]
@@ -412,7 +415,7 @@ async fn service_post(app: &App, job: &str, request: Request, service: Service) 
                     .record_kiln_push(up.org, &up.project_repo_url, git_ref, sha, up.job)
                     .await
                 {
-                    return internal(&e);
+                    return internal(e);
                 }
             }
             body

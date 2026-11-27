@@ -10,6 +10,7 @@
 //! occupancy only grows under its lock (here) and may shrink anywhere, so
 //! the one-at-a-time rule holds with several servers.
 
+use kiln_api::Chain;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -31,7 +32,7 @@ const SWEEP: Duration = Duration::from_secs(5);
 pub async fn admit_loop(app: Arc<App>) {
     loop {
         if let Err(e) = admit_waiting(&app.store).await {
-            tracing::warn!(error = %e, "admitting concurrency group members failed");
+            tracing::warn!(error = %Chain(&e), "admitting concurrency group members failed");
         }
         app.clock.wait(SWEEP, &app.groups_wake).await;
     }

@@ -6,6 +6,7 @@
 //! concurrency groups, fires schedules, and keeps secrets
 //! (docs/design/server-state.md).
 
+use kiln_api::Chain;
 use std::future::Future;
 use std::sync::Arc;
 
@@ -298,7 +299,7 @@ async fn listen(app: Arc<App>) {
         let mut listener = match app.store.listener(&channels).await {
             Ok(l) => l,
             Err(e) => {
-                tracing::warn!(error = %e, "listening for announcements; retrying");
+                tracing::warn!(error = %Chain(&e), "listening for announcements; retrying");
                 tokio::time::sleep(std::time::Duration::from_secs(1)).await;
                 continue;
             }
@@ -316,7 +317,7 @@ async fn listen(app: Arc<App>) {
                     _ => app.forge_wake.statuses.notify_one(),
                 },
                 Err(e) => {
-                    tracing::warn!(error = %e, "listening for announcements");
+                    tracing::warn!(error = %Chain(&e), "listening for announcements");
                     wake_all();
                     break;
                 }
@@ -338,7 +339,7 @@ async fn ready(State(app): State<Arc<App>>) -> (StatusCode, &'static str) {
     match app.store.ping().await {
         Ok(()) => (StatusCode::OK, "ok"),
         Err(e) => {
-            tracing::warn!(error = %e, "database not ready");
+            tracing::warn!(error = %Chain(&e), "database not ready");
             (StatusCode::SERVICE_UNAVAILABLE, "database unavailable")
         }
     }

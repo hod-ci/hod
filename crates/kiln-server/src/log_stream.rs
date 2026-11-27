@@ -8,6 +8,7 @@
 //! reads the database instead; with no live chunk for a second, it looks
 //! there anyway.
 
+use kiln_api::Chain;
 use std::convert::Infallible;
 use std::sync::Arc;
 use std::time::Duration;
@@ -49,7 +50,7 @@ pub fn stream(
             tx,
         };
         if let Err(e) = f.run().await {
-            tracing::warn!(%job, attempt, error = %e, "streaming a log");
+            tracing::warn!(%job, attempt, error = %Chain(&*e), "streaming a log");
         }
         app.logs.unsubscribe(job, attempt, f.service.as_deref());
     });

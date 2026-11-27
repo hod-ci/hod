@@ -129,7 +129,8 @@ fn signing_keys(n: u64) -> String {
 /// the server: one under a key it doesn't have is replaced
 /// ([`crate::oidc::Issuer::ensure_key`]), with a warning.
 pub async fn check_keys(store: &Store, keys: Option<&Keyring>) -> Result<Vec<String>, String> {
-    let checking = |e: kiln_store::Error| format!("checking stored secrets: {e}");
+    let checking =
+        |e: kiln_store::Error| format!("checking stored secrets: {}", kiln_api::Chain(&e));
     let secrets = store.secret_kek_counts().await.map_err(checking)?;
     let signing = store.oidc_kek_counts().await.map_err(checking)?;
     let total: u64 = secrets.iter().map(|(_, n)| n).sum();

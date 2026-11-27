@@ -9,6 +9,7 @@ mod lease_watcher;
 mod messages;
 mod secrets;
 
+use kiln_api::Chain;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
@@ -108,8 +109,9 @@ fn proxy_url(app: &App, job: Uuid, repo_url: &str) -> String {
     }
 }
 
-pub(crate) fn internal(e: impl std::fmt::Display) -> ConnectError {
-    tracing::error!(error = %e, "runner service");
+pub(crate) fn internal(e: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> ConnectError {
+    let e = e.into();
+    tracing::error!(error = %Chain(&*e), "runner service");
     ConnectError::internal("internal error; see the server log")
 }
 
@@ -117,7 +119,7 @@ pub(crate) fn internal(e: impl std::fmt::Display) -> ConnectError {
 /// regardless, and its status catches up at its next change.
 async fn job_started(app: &App, org: OrgId, run: Uuid) {
     if let Err(e) = advance::job_started(&app.store, org, run).await {
-        tracing::warn!(%run, error = %e, "updating the statuses of a started job");
+        tracing::warn!(%run, error = %Chain(&e), "updating the statuses of a started job");
     }
 }
 
@@ -137,7 +139,7 @@ async fn release(
         && let Err(e) = logs::store_log(app, org, job, attempt).await
     {
         // The chunks stay in the database: the archiver tries again.
-        tracing::warn!(%job, attempt, error = %e, "storing the log of a released attempt");
+        tracing::warn!(%job, attempt, error = %Chain(&*e), "storing the log of a released attempt");
     }
     Ok(released)
 }
@@ -459,10 +461,10 @@ struct Refusal {
 impl Refusal {
     /// The server failed to prepare the job: an error, not the pipeline's
     /// fault.
-    fn setup(e: impl std::fmt::Display) -> Refusal {
+    fn setup(e: impl Into<crate::Error>) -> Refusal {
         Refusal {
             code: ReasonCode::Setup,
-            message: e.to_string(),
+            message: Chain(&*e.into()).to_string(),
         }
     }
 
@@ -969,7 +971,7 @@ impl RunnerService for Runners {
             && let Err(e) = logs::store_log(app, org, job, state.attempt).await
         {
             // Readers find it in the database until the archiver stores it.
-            tracing::warn!(%job, attempt = state.attempt, error = %e, "storing a completed job's log");
+            tracing::warn!(%job, attempt = state.attempt, error = %Chain(&*e), "storing a completed job's log");
         }
         match done {
             Completed::Done => {
@@ -978,7 +980,7 @@ impl RunnerService for Runners {
                 // An ephemeral runner is done with its one job: gone now,
                 // not at the next sweep.
                 if let Err(e) = app.store.retire_ephemeral_runners().await {
-                    tracing::warn!(error = %e, "retiring ephemeral runners");
+                    tracing::warn!(error = %Chain(&e), "retiring ephemeral runners");
                 }
                 Response::ok(rp::CompleteJobResponse::default())
             }

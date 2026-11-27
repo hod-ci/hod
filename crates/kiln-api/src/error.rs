@@ -8,10 +8,10 @@ use std::fmt;
 
 /// An error and its sources, as `what: why: cause`. Use it wherever an
 /// error is shown or logged (`tracing::warn!(error = %Chain(&e), ...)`):
-/// `{e}` alone drops the causes.
-pub struct Chain<'a>(pub &'a (dyn Error + 'a));
+/// `{e}` alone drops the causes. A boxed error goes in as `Chain(&*e)`.
+pub struct Chain<'a, E: ?Sized = dyn Error + 'a>(pub &'a E);
 
-impl fmt::Display for Chain<'_> {
+impl<E: Error + ?Sized> fmt::Display for Chain<'_, E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.0)?;
         let mut next = self.0.source();
@@ -23,7 +23,7 @@ impl fmt::Display for Chain<'_> {
     }
 }
 
-impl fmt::Debug for Chain<'_> {
+impl<E: Error + ?Sized> fmt::Debug for Chain<'_, E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt::Display::fmt(self, f)
     }

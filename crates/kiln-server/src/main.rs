@@ -1,5 +1,6 @@
 //! `kiln-server`: the Kiln control plane (ARCHITECTURE.md).
 
+use kiln_api::Chain;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -112,7 +113,7 @@ fn main() -> ExitCode {
     match runtime.block_on(run(config)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            tracing::error!(error = %e, "kiln-server stopped");
+            tracing::error!(error = %Chain(&*e), "kiln-server stopped");
             ExitCode::FAILURE
         }
     }
@@ -151,7 +152,7 @@ async fn rotate_key(config: Config) -> ExitCode {
     let (keys, report) = match result {
         Ok(r) => r,
         Err(e) => {
-            eprintln!("kiln-server: {e}");
+            eprintln!("kiln-server: {}", kiln_api::Chain(&*e));
             return ExitCode::FAILURE;
         }
     };
@@ -248,7 +249,7 @@ async fn oidc(config: Config, cmd: OidcCmd) -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("kiln-server: {e}");
+            eprintln!("kiln-server: {}", kiln_api::Chain(&*e));
             ExitCode::FAILURE
         }
     }

@@ -59,7 +59,7 @@ impl From<git::Error> for Error {
 
 impl From<advance::Error> for Error {
     fn from(e: advance::Error) -> Self {
-        Error::Internal(e.to_string())
+        Error::Internal(kiln_api::Chain(&e).to_string())
     }
 }
 
@@ -226,7 +226,7 @@ pub async fn start(app: &App, org: OrgId, src: Source) -> Result<Started, Error>
         .store
         .ensure_project(org, &src.repo_url, &name, &fetched.default_branch)
         .await
-        .map_err(|e| Error::Internal(e.to_string()))?;
+        .map_err(|e| Error::Internal(kiln_api::Chain(&e).to_string()))?;
     let forge = on_forge.map(|(f, repo)| (f.kind().to_string(), repo.to_string()));
     let mut jobs = new_jobs(&pipeline_ir);
     let group = with_groups(

@@ -9,6 +9,7 @@
 //! Keys always start with the org's ID (ADR-0011) and only use
 //! `[A-Za-z0-9._-]` segments separated by `/`.
 
+use kiln_api::Chain;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -258,7 +259,7 @@ pub(crate) async fn get(
         }
         Err(object_store::Error::NotFound { .. }) => StatusCode::NOT_FOUND.into_response(),
         Err(e) => {
-            tracing::error!(error = %e, "reading a blob");
+            tracing::error!(error = %Chain(&e), "reading a blob");
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
         }
     }
@@ -290,7 +291,7 @@ pub(crate) async fn put(
     match writer.shutdown().await {
         Ok(()) => StatusCode::CREATED,
         Err(e) => {
-            tracing::error!(error = %e, "storing a blob");
+            tracing::error!(error = %Chain(&e), "storing a blob");
             StatusCode::INTERNAL_SERVER_ERROR
         }
     }

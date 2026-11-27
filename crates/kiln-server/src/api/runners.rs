@@ -58,8 +58,8 @@ pub(super) async fn create_runner_token(
         }
         Some(s) => Some(std::time::Duration::from_secs(s)),
     };
-    let secret =
-        crate::tokens::new(crate::tokens::Kind::Registration).map_err(ApiError::internal)?;
+    let secret = crate::tokens::new(crate::tokens::Kind::Registration)
+        .map_err(|e| ApiError::internal(format!("random: {e}")))?;
     let t = app
         .store
         .create_registration_token(

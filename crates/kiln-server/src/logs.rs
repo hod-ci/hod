@@ -8,6 +8,7 @@
 //! here; they read the table (the log stream checks it every second).
 //! Batched wake-ups across servers come in milestone 4.
 
+use kiln_api::Chain;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -161,15 +162,15 @@ pub async fn archive(app: Arc<App>) {
             Ok(Some(lock)) => lock,
             Ok(None) => continue,
             Err(e) => {
-                tracing::warn!(error = %e, "log archiver");
+                tracing::warn!(error = %Chain(&e), "log archiver");
                 continue;
             }
         };
         if let Err(e) = archive_once(&app, ARCHIVE_GRACE).await {
-            tracing::warn!(error = %e, "log archiver");
+            tracing::warn!(error = %Chain(&*e), "log archiver");
         }
         if let Err(e) = lock.release().await {
-            tracing::warn!(error = %e, "log archiver");
+            tracing::warn!(error = %Chain(&e), "log archiver");
         }
     }
 }
