@@ -16,6 +16,7 @@ sqlx_version := "0.9.1"
 nextest_version := "0.9.152"
 insta_version := "1.49.0"
 llvm_cov_version := "0.9.2"
+sweep_version := "0.8.0"
 
 # The dev database started by `just db` (ADR-0008). With KILN_DOCKER_NETWORK=host
 # it uses the host network, for machines where Docker's bridge network fails.
@@ -33,6 +34,7 @@ tools:
     cargo install --quiet --locked --root tools/rust --target-dir target/tools cargo-nextest@{{nextest_version}}
     cargo install --quiet --locked --root tools/rust --target-dir target/tools cargo-insta@{{insta_version}}
     cargo install --quiet --locked --root tools/rust --target-dir target/tools cargo-llvm-cov@{{llvm_cov_version}}
+    cargo install --quiet --locked --root tools/rust --target-dir target/tools cargo-sweep@{{sweep_version}}
     rustup component add llvm-tools-preview
 
 # Generate Rust code from proto/: the IR and its descriptor image into
@@ -170,6 +172,14 @@ breaking against="main":
         {{oasdiff}} breaking target/openapi-base.json api/openapi.json --fail-on ERR; \
     else echo "{{against}} has no api/openapi.json: nothing to compare"; fi
 
+# Delete the oldest build files in target/ until it holds at most MAX
+# (cargo-sweep; 25GB). Old builds pile up as dependencies and features
+# change: target/ grew to 46 GB in a day and a half. just test runs this at
+# most once a day.
+sweep max="25GB": tools
+    PATH="$PWD/tools/rust/bin:$PATH" cargo sweep --maxsize {{max}}
+    mkdir -p target && touch target/.swept
+
 # Run tests with cargo-nextest (.config/nextest.toml), then doc tests, which
 # nextest doesn't run. Docker and Postgres tests must run here, not skip:
 # they fail if either is missing (KILN_REQUIRE_DOCKER, KILN_REQUIRE_DB).
@@ -179,6 +189,9 @@ breaking against="main":
 test *args: tools
     #!/usr/bin/env bash
     set -euo pipefail
+    # At most once a day, before building: old builds pile up in target/
+    # as dependencies and features change.
+    if [ -z "$(find target/.swept -mtime -1 2>/dev/null)" ]; then just sweep; fi
     services=$(dev/start-test-services.sh); set -a; eval "$services"; set +a
     export KILN_REQUIRE_DOCKER=1 KILN_REQUIRE_DB=1 PATH="$PWD/tools/rust/bin:$PATH"
     cargo nextest run --workspace {{args}}

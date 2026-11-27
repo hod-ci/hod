@@ -38,7 +38,7 @@ Kiln builds itself: `kiln run` in this repository runs `.kiln/pipeline.yaml`.
 
 ## Tests
 
-- `just test` runs the tests under [cargo-nextest](https://nexte.st). It fails, rather than skips, when Docker or Postgres is missing.
+- `just test` runs the tests under [cargo-nextest](https://nexte.st). It fails, rather than skips, when Docker or Postgres is missing. At most once a day it first runs `just sweep`, which deletes the oldest build files until `target/` holds at most 25 GB.
 - Before building, it starts the test services (`dev/start-test-services.sh`): a registry the `docker: true` tests use as their mirror (`kiln-test-registry`) and GitLab CE (`kiln-test-gitlab`, about 2.5 GB of RAM; its first start takes minutes). Tests start the rest themselves: Postgres (`kiln-test-postgres`, or `KILN_TEST_DATABASE_URL`), Forgejo (`kiln-test-forgejo`) and Vault (`kiln-test-vault`). All are kept between runs.
 - What each kind of test may use, and why, is in [docs/design/testing.md](docs/design/testing.md), sections 3 and 4.
 - Where Docker's bridge network doesn't work, `KILN_DOCKER_NETWORK=host` puts the tests' containers on the host network.
