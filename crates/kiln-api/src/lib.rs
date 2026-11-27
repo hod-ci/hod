@@ -956,6 +956,9 @@ status_enum! {
         /// A step's component exported a variable its `component.yaml`
         /// doesn't declare, or a value that holds a secret.
         BadExport = "bad_export",
+        /// A component's `post:` failed in a job that had otherwise
+        /// succeeded.
+        Post = "post",
         /// Two jobs it needs have different files at the same path, or
         /// instances of a matrix it needs wrote different values for an
         /// output it reads.
@@ -1000,7 +1003,7 @@ impl ReasonCode {
         use ReasonCode::*;
         match self {
             Script | MissingOutput | BadOutput | BadExport | OutputConflict | Secret
-            | Expression => JobResult::Failure,
+            | Expression | Post => JobResult::Failure,
             Setup | Storage | Checkout | RunnerError | RunnerLost | NoRunner => JobResult::Error,
             Condition | Dependency => JobResult::Skipped,
             Cancelled | Superseded => JobResult::Cancelled,

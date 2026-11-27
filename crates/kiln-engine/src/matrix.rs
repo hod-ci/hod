@@ -40,7 +40,8 @@ pub(crate) struct FailFast {
 }
 
 /// A running job's executor and container name, to interrupt it.
-pub(crate) type Running = (Arc<dyn Executor>, String);
+/// Whether it has posts, which a stop leaves to run.
+pub(crate) type Running = (Arc<dyn Executor>, String, bool);
 
 impl FailFast {
     /// `job` failed: cancel the matrix's other instances, interrupting the
@@ -63,13 +64,17 @@ impl FailFast {
             .filter(|(n, _)| *n != job)
             .map(|(n, r)| (n.clone(), r.clone()))
             .collect();
-        for (name, (executor, container)) in &running {
+        for (name, (executor, container, posts)) in &running {
             reporter.report(RunEvent::Log {
                 job: name.clone(),
                 step: None,
                 line: format!("{job} failed and {} has fail_fast: stopping", self.key),
             });
-            executor.interrupt(container);
+            if *posts {
+                executor.stop_step(container);
+            } else {
+                executor.interrupt(container);
+            }
         }
     }
 }
@@ -127,6 +132,7 @@ impl Matrices {
                     (
                         work.executor.clone(),
                         container_name(ctx, &job.name, work.attempt),
+                        work.has_posts,
                     ),
                 );
             }

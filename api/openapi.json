@@ -3642,6 +3642,7 @@
           "missing_output",
           "bad_output",
           "bad_export",
+          "post",
           "output_conflict",
           "secret",
           "expression",

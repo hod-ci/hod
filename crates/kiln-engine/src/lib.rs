@@ -446,6 +446,9 @@ struct JobWork {
     masker: Masker,
     /// Evaluates its steps' `if:` and env as they're reached.
     eval: kiln_pipeline::StepEval,
+    /// Some step's component has a `post:`: a timeout or `fail_fast` stops
+    /// only the running step, so the posts can still run.
+    has_posts: bool,
 }
 
 impl JobWork {

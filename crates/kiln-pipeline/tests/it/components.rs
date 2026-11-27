@@ -288,3 +288,31 @@ fn component_refs_lists_local_components() {
         [".kiln/components/setup", ".kiln/components/notify"]
     );
 }
+
+#[test]
+fn posts_are_named_after_the_steps() {
+    let src = pipeline(
+        "      - uses: ./.kiln/components/setup\n        with: {version: \"1\"}\n      - run: echo hi\n      - name: again\n        uses: ./.kiln/components/clean\n",
+    );
+    let extra = [
+        (
+            ".kiln/components/clean/component.yaml",
+            "name: clean\nruns: job\nentrypoint: run\npost: {entrypoint: run, timeout: 1m}\n",
+            false,
+        ),
+        (".kiln/components/clean/run", "", true),
+    ];
+    let p = compile(&src, &files(&extra)).unwrap_or_else(|d| panic!("{d}"));
+    let job = &p.ir.jobs[0];
+    assert_eq!(
+        kiln_pipeline::step_names(job),
+        [
+            "setup-tool",
+            "echo hi",
+            "again",
+            "post: again",
+            "post: setup-tool"
+        ]
+    );
+    assert_eq!(kiln_pipeline::post_ms(job), 5 * 60 * 1000 + 60 * 1000);
+}

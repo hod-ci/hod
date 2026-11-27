@@ -552,6 +552,37 @@ impl Executor for Docker {
         "docker"
     }
 
+    /// Signals the step running in the job's container (its process
+    /// group, as a step timeout does: TERM, then KILL if it is still there
+    /// after a while), and removes the component containers it started,
+    /// which ends a `runs: container` step.
+    fn stop_step(&self, name: &str) {
+        // The step's group, read once: by the time KILL goes, a post may
+        // have started and taken the PID file.
+        let script = format!("p=$(cat {STEP_PID}) && kill -TERM -$p 2>/dev/null; echo $p");
+        let pid = self
+            .output(&["exec", "--user", "0", name, "sh", "-c", &script])
+            .ok()
+            .filter(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
+        let filter = format!("name=^{name}-c[0-9]+$");
+        if let Ok(ids) = self.output(&["ps", "--all", "--quiet", "--filter", &filter]) {
+            let ids: Vec<&str> = ids.split_whitespace().collect();
+            if !ids.is_empty() {
+                let mut args = vec!["rm", "--force", "--volumes"];
+                args.extend(ids);
+                let _ = self.output(&args);
+            }
+        }
+        if let Some(pid) = pid {
+            let (docker, name) = (self.clone(), name.to_string());
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs(10));
+                let script = format!("kill -KILL -{pid} 2>/dev/null");
+                let _ = docker.output(&["exec", "--user", "0", &name, "sh", "-c", &script]);
+            });
+        }
+    }
+
     fn interrupt(&self, name: &str) {
         // Removing the container ends the `docker exec` of its step.
         self.remove_leftovers(name);

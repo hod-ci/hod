@@ -222,6 +222,7 @@ pub(crate) fn prepare(
         allow: job.allow_failure.as_option().cloned(),
         masker,
         eval,
+        has_posts: !kiln_pipeline::post_steps(job).is_empty(),
     })
 }
 
@@ -344,7 +345,11 @@ pub(crate) fn run_work(work: JobWork, ctx: &RunCtx) -> JobReport {
     // job's running step, and no later step starts.
     let (done, watch) = mpsc::channel::<()>();
     {
-        let (flag, executor) = (work.timed_out.clone(), work.executor.clone());
+        let (flag, executor, posts) = (
+            work.timed_out.clone(),
+            work.executor.clone(),
+            work.has_posts,
+        );
         let (container, timeout) = (container_name(ctx, &job, work.attempt), work.timeout);
         let (reporter, name, why) = (ctx.reporter.clone(), job.clone(), work.timeout_reason());
         thread::spawn(move || {
@@ -355,7 +360,12 @@ pub(crate) fn run_work(work: JobWork, ctx: &RunCtx) -> JobReport {
                     step: None,
                     line: format!("kiln: {why}: stopping it"),
                 });
-                executor.interrupt(&container);
+                // Posts run after a timeout, in the job's environment.
+                if posts {
+                    executor.stop_step(&container);
+                } else {
+                    executor.interrupt(&container);
+                }
             }
         });
     }
@@ -543,9 +553,22 @@ fn execute(
         slots,
         exports: std::cell::RefCell::new(crate::component::Exports::default()),
         files: std::cell::RefCell::new(Vec::new()),
+        gated: std::cell::RefCell::new(vec![None; work.steps.len()]),
     };
-    let (reports, failed) = run.steps(env.as_mut(), &mut deps, outputs);
+    let (mut reports, mut failed) = run.steps(env.as_mut(), &mut deps, outputs);
     let cancelled = reports.iter().any(|s| s.outcome == StepOutcome::Cancelled);
+    // Components' posts, whatever happened to the steps (but a run cancel,
+    // which removes the job's containers).
+    let status = match (&failed, cancelled) {
+        (_, true) => "cancelled",
+        (Some(_), _) => "failure",
+        (None, false) => "success",
+    };
+    let (posts, post_failed) = run.posts(env.as_mut(), &mut deps, status);
+    reports.extend(posts);
+    if let (None, false, Some(which)) = (&failed, cancelled, post_failed) {
+        failed = Some((which, ReasonCode::Post));
+    }
     if failed.is_none() && !cancelled {
         deps.save(
             ctx.storage.as_ref(),
@@ -641,6 +664,9 @@ struct JobRun<'a> {
     /// The files components exported, each with what's in it: placed for
     /// the steps granted its secret.
     files: std::cell::RefCell<Vec<(ir::ExportFile, secrecy::SecretString)>>,
+    /// What each step that started got: its env and component inputs, for
+    /// its post.
+    gated: std::cell::RefCell<Vec<Option<Gated>>>,
 }
 
 impl JobRun<'_> {
@@ -676,6 +702,7 @@ impl JobRun<'_> {
                     }
                     Ok((step_env, inputs)) => {
                         self.started.borrow_mut()[i] = true;
+                        self.gated.borrow_mut()[i] = Some((step_env.clone(), inputs.clone()));
                         ctx.reporter.report(RunEvent::StepStarted {
                             job: job.clone(),
                             index,
@@ -691,6 +718,7 @@ impl JobRun<'_> {
                             &exports,
                             &files,
                             &mut collected,
+                            false,
                             index,
                             env,
                             &self.workspace,
@@ -773,6 +801,92 @@ impl JobRun<'_> {
                 name: step.name.clone(),
                 outcome,
                 allowed,
+                duration,
+            });
+        }
+        (reports, failed)
+    }
+
+    /// Runs the posts of the steps that started, the last step's first,
+    /// numbered on from the steps (as [`kiln_pipeline::step_names`] names
+    /// them). `status` is the job's so far, for `KILN_JOB_STATUS`. Returns
+    /// their reports, and the first that failed.
+    fn posts(
+        &self,
+        env: &mut dyn kiln_executor::JobEnv,
+        deps: &mut dep_caches::DepCaches,
+        status: &str,
+    ) -> (Vec<StepReport>, Option<String>) {
+        let (work, ctx, job) = (self.work, self.ctx, &self.work.name);
+        let mut reports = Vec::new();
+        let mut failed = None;
+        let order = (0..work.steps.len()).rev().filter(|&i| {
+            work.steps[i]
+                .component
+                .as_ref()
+                .is_some_and(|c| c.post.is_set())
+        });
+        for (k, i) in order.enumerate() {
+            let step = &work.steps[i];
+            let index = work.steps.len() + k + 1;
+            let name = format!("post: {}", step.name);
+            let gated = self.gated.borrow()[i].clone();
+            let start = Instant::now();
+            // A run cancel removed the job's containers already (signals.rs):
+            // posts run after failures, timeouts and fail_fast, not then.
+            let run_cancelled = ctx.opts.cancel.load(Ordering::SeqCst);
+            let outcome = match (&gated, self.started.borrow()[i]) {
+                _ if run_cancelled => StepOutcome::Skipped("the run was cancelled".into()),
+                (Some((step_env, inputs)), true) => {
+                    ctx.reporter.report(RunEvent::StepStarted {
+                        job: job.clone(),
+                        index,
+                        name: name.clone(),
+                    });
+                    let mut step_env = step_env.clone();
+                    step_env.push(("KILN_JOB_STATUS".into(), status.into()));
+                    let exports = self.exports.borrow();
+                    let files = self.files.borrow();
+                    run_step(
+                        work,
+                        step,
+                        &step_env,
+                        self.slots[i].as_ref().map(|s| (s, inputs.as_slice())),
+                        &exports,
+                        &files,
+                        &mut Ok(Vec::new()),
+                        true,
+                        index,
+                        env,
+                        &self.workspace,
+                        &self.outputs_dir,
+                        &self.logs,
+                        &self.upstream,
+                        deps,
+                        ctx,
+                        self.log,
+                    )
+                }
+                _ => StepOutcome::Skipped(format!("step {} didn't run", i + 1)),
+            };
+            if !matches!(outcome, StepOutcome::Success | StepOutcome::Skipped(_))
+                && failed.is_none()
+            {
+                failed = Some(format!("step {index} ({name})"));
+            }
+            let duration = start.elapsed();
+            ctx.reporter.report(RunEvent::StepFinished {
+                job: job.clone(),
+                index,
+                name: name.clone(),
+                outcome: outcome.clone(),
+                allowed: false,
+                duration,
+            });
+            reports.push(StepReport {
+                name,
+                outcome,
+                allowed: false,
                 duration,
             });
         }
@@ -1167,6 +1281,7 @@ fn run_step(
     exports: &crate::component::Exports,
     files: &[(ir::ExportFile, secrecy::SecretString)],
     collected: &mut Result<Vec<(ir::ExportFile, secrecy::SecretString)>, String>,
+    post: bool,
     index: usize,
     env: &mut dyn kiln_executor::JobEnv,
     workspace: &Path,
@@ -1186,7 +1301,14 @@ fn run_step(
         .iter()
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
-    if let (Some((slot, inputs)), Some(c)) = (component, &step.component) {
+    let mut timeout = step.timeout;
+    if let (Some((slot, inputs)), Some(c), true) = (component, &step.component, post) {
+        // A post sees its step's directory as the step left it.
+        extra.extend(crate::component::env(slot, inputs));
+        let p = c.post.as_option().cloned().unwrap_or_default();
+        script = crate::component::script(c, &p.entrypoint);
+        timeout = Some(Duration::from_millis(p.timeout_ms));
+    } else if let (Some((slot, inputs)), Some(c)) = (component, &step.component) {
         if let Err(e) = crate::component::write_inputs(slot, inputs) {
             return StepOutcome::Error(e);
         }
@@ -1335,7 +1457,7 @@ fn run_step(
         env: user_env,
         secret_env,
         secrets: step.secrets.clone(),
-        timeout: step.timeout,
+        timeout,
         grace: ctx.opts.stop_grace,
     };
     let mut out = |line: &str| {
@@ -1370,6 +1492,7 @@ fn run_step(
     }
     if let Some(x) = step.component.as_ref().and_then(|c| c.exports.as_option())
         && !x.files.is_empty()
+        && !post
     {
         if matches!(&ran, Ok(e) if e.code == 0 && !e.timed_out) {
             let mut got = Vec::new();

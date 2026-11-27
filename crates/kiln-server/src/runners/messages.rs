@@ -83,6 +83,7 @@ pub(super) fn reported_ending(
         EnumValue::Known(O::JOB_OUTCOME_MISSING_OUTPUT) => ReasonCode::MissingOutput,
         EnumValue::Known(O::JOB_OUTCOME_BAD_OUTPUT) => ReasonCode::BadOutput,
         EnumValue::Known(O::JOB_OUTCOME_BAD_EXPORT) => ReasonCode::BadExport,
+        EnumValue::Known(O::JOB_OUTCOME_POST) => ReasonCode::Post,
         EnumValue::Known(O::JOB_OUTCOME_OUTPUT_CONFLICT) => ReasonCode::OutputConflict,
         EnumValue::Known(O::JOB_OUTCOME_SECRET) => ReasonCode::Secret,
         EnumValue::Known(O::JOB_OUTCOME_EXPRESSION) => ReasonCode::Expression,
@@ -127,7 +128,7 @@ pub(super) fn step_names(pipeline: &ir::Pipeline, name: &str) -> Vec<String> {
         .jobs
         .iter()
         .find(|j| j.name == name)
-        .map(|j| j.steps.iter().map(step_name).collect())
+        .map(kiln_pipeline::step_names)
         .unwrap_or_default()
 }
 
@@ -183,15 +184,6 @@ pub(super) fn stored_outputs(values: &[(String, String)]) -> HashMap<String, ir:
             Some((name.clone(), kiln_pipeline::outputs::from_json(&v)?))
         })
         .collect()
-}
-
-/// A step's display name: its `name:`, or the first line of its script.
-pub(super) fn step_name(s: &ir::Step) -> String {
-    if !s.name.is_empty() {
-        return s.name.clone();
-    }
-    let line = s.run.lines().next().unwrap_or_default().trim();
-    line.chars().take(80).collect()
 }
 
 /// A time in Unix milliseconds, from a runner; now if it is out of range.

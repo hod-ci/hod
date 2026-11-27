@@ -441,6 +441,9 @@ pub fn new_jobs(ir: &ir::Pipeline) -> Vec<NewJob> {
                 // a Postgres interval, which a larger one overflows, failing
                 // the sweep for every job.
                 timeout_ms: i64::try_from(j.timeout_ms.min(MAX_TIMEOUT_MS)).unwrap_or(i64::MAX),
+                // Posts run past the timeout, each within its own.
+                post_ms: i64::try_from(kiln_pipeline::post_ms(j).min(MAX_TIMEOUT_MS))
+                    .unwrap_or(i64::MAX),
                 // Host jobs share the runner's OS user: one with secrets
                 // runs alone (secrets.md, phase S5).
                 alone: kiln_pipeline::has_secrets(j) && kiln_pipeline::may_run_on_host(j),

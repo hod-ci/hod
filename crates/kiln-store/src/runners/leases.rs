@@ -354,8 +354,8 @@ impl Store {
                FROM job_leases l JOIN jobs j ON j.org_id = l.org_id AND j.id = l.job_id
                WHERE j.status = 'running' AND j.started_at IS NOT NULL
                  AND j.started_at + make_interval(secs =>
-                       (least(CASE j.timeout_ms WHEN 0 THEN $1 ELSE j.timeout_ms END, $2) + $3)
-                       / 1000.0) < kiln_now()
+                       (least(CASE j.timeout_ms WHEN 0 THEN $1 ELSE j.timeout_ms END, $2)
+                        + $3 + j.post_ms) / 1000.0) < kiln_now()
                LIMIT $4"#,
             ms(default),
             max.map_or(i64::MAX, ms),

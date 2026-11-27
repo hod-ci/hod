@@ -1972,3 +1972,79 @@ fn a_container_component_needs_a_container_job() {
         "{a:#?}"
     );
 }
+
+/// A `runs: job` component named `name` whose post prints the job's status
+/// and fails if `fail_post`.
+fn post_component(f: &Fixture, name: &str, fail_post: bool) {
+    f.file(
+        &format!(".kiln/components/{name}/component.yaml"),
+        &format!("name: {name}\nruns: job\nentrypoint: run.sh\nshell: sh\npost: {{entrypoint: post.sh, timeout: 30s}}\n"),
+        false,
+    );
+    f.file(
+        &format!(".kiln/components/{name}/run.sh"),
+        &format!("echo main {name}\n"),
+        false,
+    );
+    let exit = if fail_post { "exit 4" } else { "true" };
+    f.file(
+        &format!(".kiln/components/{name}/post.sh"),
+        &format!("echo \"post {name} $KILN_JOB_STATUS\"; {exit}\n"),
+        false,
+    );
+}
+
+#[test]
+fn posts_run_after_a_failure_in_reverse_order() {
+    let f = Fixture::new("posts-failure");
+    post_component(&f, "one", false);
+    post_component(&f, "two", false);
+    post_component(&f, "never", false);
+    let (r, logs) = f.run(
+        "version: 0\non: [push]\njobs:\n  a:\n    steps:\n      - uses: ./.kiln/components/one\n      - uses: ./.kiln/components/two\n      - run: exit 3\n      - uses: ./.kiln/components/never\n",
+        |_| {},
+    );
+    let a = r.job("a").unwrap();
+    assert_eq!(a.code, Some(ReasonCode::Script), "{a:#?}");
+    let lines = logs.logs("a");
+    let posts: Vec<&str> = lines
+        .iter()
+        .filter(|l| l.starts_with("post "))
+        .map(String::as_str)
+        .collect();
+    assert_eq!(posts, ["post two failure", "post one failure"]);
+    let names: Vec<&str> = a.steps.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(names[4..], ["post: never", "post: two", "post: one"]);
+    assert!(matches!(a.steps[4].outcome, StepOutcome::Skipped(_)));
+}
+
+#[test]
+fn a_failing_post_fails_a_job_that_succeeded() {
+    let f = Fixture::new("posts-fail");
+    post_component(&f, "one", true);
+    let (r, logs) = f.run(
+        "version: 0\non: [push]\njobs:\n  a:\n    steps:\n      - uses: ./.kiln/components/one\n",
+        |_| {},
+    );
+    let a = r.job("a").unwrap();
+    assert_eq!(a.code, Some(ReasonCode::Post), "{a:#?}");
+    assert!(a.reason.contains("post: one"), "{}", a.reason);
+    assert!(logs.logs("a").iter().any(|l| l == "post one success"));
+}
+
+#[test]
+fn posts_run_after_the_job_times_out() {
+    let f = Fixture::new("posts-timeout");
+    post_component(&f, "one", false);
+    let (r, logs) = f.run(
+        "version: 0\non: [push]\njobs:\n  a:\n    timeout: 1s\n    steps:\n      - uses: ./.kiln/components/one\n      - run: sleep 30\n",
+        |_| {},
+    );
+    let a = r.job("a").unwrap();
+    assert_eq!(a.result, JobResult::TimedOut, "{a:#?}");
+    assert!(
+        logs.logs("a").iter().any(|l| l == "post one cancelled"),
+        "{:?}",
+        logs.logs("a")
+    );
+}

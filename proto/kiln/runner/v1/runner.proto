@@ -415,6 +415,8 @@ enum JobOutcome {
   // A step's component exported a variable its component.yaml doesn't
   // declare, or a value that holds a secret.
   JOB_OUTCOME_BAD_EXPORT = 14;
+  // A component's `post:` failed in a job that had otherwise succeeded.
+  JOB_OUTCOME_POST = 15;
 }
 
 // CompleteJobResponse acknowledges a completed job.

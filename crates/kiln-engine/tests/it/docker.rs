@@ -927,3 +927,37 @@ jobs:
     );
     assert!(out.iter().any(|l| l == "after old"), "{out:?}");
 }
+
+/// A timeout stops only the running step when the job has posts: the
+/// container stays, and the post runs in it.
+#[test]
+fn a_post_runs_in_the_container_after_a_timeout() {
+    let manifest =
+        "name: p\nruns: job\nentrypoint: run.sh\nshell: sh\npost: {entrypoint: post.sh}\n";
+    let pipeline = format!(
+        "version: 0\non: [push]\njobs:\n  a:\n    image: {IMAGE}\n    timeout: 3s\n    steps:\n      - uses: ./.kiln/components/p\n      - run: sleep 60\n"
+    );
+    let started = std::time::Instant::now();
+    let Some((r, logs)) = run_in_docker_files(
+        "component-post",
+        &pipeline,
+        false,
+        &[
+            (".kiln/components/p/component.yaml", manifest, false),
+            (".kiln/components/p/run.sh", "echo made >/tmp/made\n", false),
+            (
+                ".kiln/components/p/post.sh",
+                "echo \"post $KILN_JOB_STATUS $(cat /tmp/made)\"\n",
+                false,
+            ),
+        ],
+        |_| {},
+    ) else {
+        return;
+    };
+    let out = lines(&logs, "a");
+    let a = r.job("a").unwrap();
+    assert_eq!(a.result, JobResult::TimedOut, "{a:#?}\n{out:?}");
+    assert!(out.iter().any(|l| l == "post cancelled made"), "{out:?}");
+    assert!(started.elapsed() < std::time::Duration::from_secs(40));
+}

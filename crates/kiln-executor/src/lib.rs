@@ -302,6 +302,13 @@ pub trait Executor: Send + Sync {
     /// such as image pulls.
     fn start(&self, job: &JobSpec, log: &mut dyn FnMut(&str)) -> Result<Box<dyn JobEnv>, Error>;
 
+    /// Stops the step the job started as `name` is running, and nothing
+    /// else: its environment stays, so the job's `post:` steps can still
+    /// run in it. By default, the same as [`Executor::interrupt`].
+    fn stop_step(&self, name: &str) {
+        self.interrupt(name);
+    }
+
     /// Stops the running job started as `name` ([`JobSpec::name`]), so its
     /// step ends: the engine's `fail_fast`. The job's own [`JobEnv::finish`]
     /// still runs. The default does nothing: such jobs stop at their next

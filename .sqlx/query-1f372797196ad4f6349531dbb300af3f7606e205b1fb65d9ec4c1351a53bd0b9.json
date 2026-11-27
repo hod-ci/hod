@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT j.org_id, j.run_id, j.id,\n                      least(CASE j.timeout_ms WHEN 0 THEN $1 ELSE j.timeout_ms END, $2)\n                          AS \"timeout_ms!\"\n               FROM job_leases l JOIN jobs j ON j.org_id = l.org_id AND j.id = l.job_id\n               WHERE j.status = 'running' AND j.started_at IS NOT NULL\n                 AND j.started_at + make_interval(secs =>\n                       (least(CASE j.timeout_ms WHEN 0 THEN $1 ELSE j.timeout_ms END, $2) + $3)\n                       / 1000.0) < kiln_now()\n               LIMIT $4",
+  "query": "SELECT j.org_id, j.run_id, j.id,\n                      least(CASE j.timeout_ms WHEN 0 THEN $1 ELSE j.timeout_ms END, $2)\n                          AS \"timeout_ms!\"\n               FROM job_leases l JOIN jobs j ON j.org_id = l.org_id AND j.id = l.job_id\n               WHERE j.status = 'running' AND j.started_at IS NOT NULL\n                 AND j.started_at + make_interval(secs =>\n                       (least(CASE j.timeout_ms WHEN 0 THEN $1 ELSE j.timeout_ms END, $2)\n                        + $3 + j.post_ms) / 1000.0) < kiln_now()\n               LIMIT $4",
   "describe": {
     "columns": [
       {
@@ -58,5 +58,5 @@
       null
     ]
   },
-  "hash": "7eea359589c61f12e72a6d8a7d4302cc97d6b7b49a8c920a63c8098eea45bb16"
+  "hash": "1f372797196ad4f6349531dbb300af3f7606e205b1fb65d9ec4c1351a53bd0b9"
 }

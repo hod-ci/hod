@@ -90,6 +90,50 @@ pub fn may_run_on_host(job: &ir::Job) -> bool {
             .any(|l| HOST_OS_LABELS.contains(&l.as_str()))
 }
 
+/// The steps of `job` whose component has a `post:`, in the order their
+/// posts run: the last step's first. Posts come after the job's steps,
+/// numbered on from them (docs/design/components.md, section 6).
+pub fn post_steps(job: &ir::Job) -> Vec<usize> {
+    (0..job.steps.len())
+        .rev()
+        .filter(|&i| {
+            job.steps[i]
+                .component
+                .as_option()
+                .is_some_and(|c| c.post.is_set())
+        })
+        .collect()
+}
+
+/// The display names of `job`'s steps, its posts included: a step's
+/// `name`, or the first line of its script, and `post: <name>`.
+pub fn step_names(job: &ir::Job) -> Vec<String> {
+    let name = |s: &ir::Step| {
+        if !s.name.is_empty() {
+            return s.name.clone();
+        }
+        let line = s.run.lines().next().unwrap_or_default().trim();
+        line.chars().take(80).collect()
+    };
+    let mut out: Vec<String> = job.steps.iter().map(name).collect();
+    out.extend(
+        post_steps(job)
+            .into_iter()
+            .map(|i| format!("post: {}", name(&job.steps[i]))),
+    );
+    out
+}
+
+/// How long `job`'s posts may take together, in milliseconds: they run
+/// past the job's own timeout.
+pub fn post_ms(job: &ir::Job) -> u64 {
+    post_steps(job)
+        .into_iter()
+        .filter_map(|i| job.steps[i].component.as_option()?.post.as_option())
+        .map(|p| p.timeout_ms)
+        .sum()
+}
+
 /// Whether any step of `job` is granted a secret or an OIDC identity:
 /// credentials that a host job must not share its runner with.
 pub fn has_secrets(job: &ir::Job) -> bool {

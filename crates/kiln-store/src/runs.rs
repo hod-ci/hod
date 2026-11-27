@@ -63,6 +63,9 @@ pub struct NewJob {
     pub error: Option<String>,
     /// Its own `timeout:` in milliseconds; 0 for the server's default.
     pub timeout_ms: i64,
+    /// How long its components' posts may take, in milliseconds: they run
+    /// past its timeout.
+    pub post_ms: i64,
     /// It runs alone on its runner: it has secrets and may run on the host
     /// (secrets.md, phase S5).
     pub alone: bool,
@@ -584,11 +587,11 @@ impl RunTx {
                                      matrix_of, matrix_index, fail_fast, max_parallel,
                                      concurrency_group, concurrency_policy, retry_running,
                                      timeout_ms, alone, status, result, reason_code, reason,
-                                     finished_at)
+                                     finished_at, post_ms)
                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $12::text IS NULL,
                            $17, $18, CASE WHEN $14::text IS NULL THEN 'pending' ELSE 'ended' END,
                            $14, $15, coalesce($16, ''),
-                           CASE WHEN $14::text IS NULL THEN NULL ELSE kiln_now() END)"#,
+                           CASE WHEN $14::text IS NULL THEN NULL ELSE kiln_now() END, $19)"#,
                 org,
                 Uuid::now_v7(),
                 id,
@@ -606,7 +609,8 @@ impl RunTx {
                 error.as_ref().and_then(|e| e.code.map(ReasonCode::as_str)),
                 error.as_ref().map(|e| e.reason.as_str()),
                 job.timeout_ms,
-                job.alone
+                job.alone,
+                job.post_ms
             )
             .execute(&mut *self.tx)
             .await?;
