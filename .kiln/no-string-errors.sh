@@ -9,14 +9,17 @@ set -eu
 cd "$(dirname "$0")/.."
 
 # crate  allowed
+# kiln-engine: step reason texts (components: copying, hashing, inputs,
+# exports). kiln-pipeline: compile diagnostics, and the component files
+# behind them (Files::read, resolve).
 limits='
 kiln-api 7
 kiln-cel 1
-kiln-engine 42
+kiln-engine 52
 kiln-executor 0
 kiln-forge 2
 kiln-git 0
-kiln-pipeline 8
+kiln-pipeline 15
 kiln-runner-proto 0
 kiln-server 55
 kiln-store 0
