@@ -2,13 +2,13 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use secrecy::ExposeSecret;
 
 use crate::{
-    Error, Executor, Exit, JobEnv, JobSpec, Leftover, Masker, Proc, SecretFile, StepSpec, Stop,
-    WRAPPER, join_dir, parse_stat, stream,
+    Error, Executor, Exit, IdentityFiles, JobEnv, JobSpec, Leftover, Masker, Proc, SecretFile,
+    StepSpec, Stop, WRAPPER, join_dir, parse_stat, stream,
 };
 
 /// The process groups of running host steps, with their job's name. Each
@@ -106,6 +106,7 @@ impl Executor for Host {
             groups: Vec::new(),
             workspace: job.workspace.clone(),
             secrets: job.secrets.clone(),
+            identity_dir: job.identity.clone(),
             hide_env: job.hide_env.clone(),
             masker: job.masker.clone(),
             identity: format!("host:{}/{}", Host::os_label(), Host::arch_label()),
@@ -136,11 +137,46 @@ struct HostEnv {
     workspace: PathBuf,
     /// Where steps' secrets are written ([`JobSpec::secrets`]).
     secrets: Option<PathBuf>,
+    /// Where steps' OIDC tokens are written ([`JobSpec::identity`]).
+    identity_dir: Option<PathBuf>,
     /// Variables steps don't inherit ([`JobSpec::hide_env`]).
     hide_env: Vec<String>,
     /// Masks the job's secrets in its steps' output ([`JobSpec::masker`]).
     masker: Masker,
     identity: String,
+}
+
+/// Writes OIDC tokens into the job's directory on the host.
+struct HostIdentity(PathBuf);
+
+impl IdentityFiles for HostIdentity {
+    fn dir(&self) -> String {
+        self.0.to_string_lossy().into_owned()
+    }
+
+    fn write(&self, name: &str, token: &str) -> Result<(), Error> {
+        let path = self.0.join(name);
+        let new = self.0.join(format!("{name}.new"));
+        let _ = std::fs::remove_file(&new);
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o400);
+        opts.open(&new)
+            .and_then(|mut f| std::io::Write::write_all(&mut f, token.as_bytes()))
+            // Renamed over it: a reader never sees half a token.
+            .and_then(|()| std::fs::rename(&new, &path))
+            .map_err(|e| {
+                let _ = std::fs::remove_file(&new);
+                Error(format!("writing OIDC token {name}: {e}"))
+            })
+    }
+
+    fn remove(&self, names: &[String]) {
+        for n in names {
+            let _ = std::fs::remove_file(self.0.join(n));
+        }
+    }
 }
 
 /// A step's secret files, removed when it is dropped.
@@ -179,6 +215,13 @@ impl Drop for WrittenSecrets {
 impl JobEnv for HostEnv {
     fn identity(&self) -> &str {
         &self.identity
+    }
+
+    fn identity_files(&mut self) -> Result<Arc<dyn IdentityFiles>, Error> {
+        match &self.identity_dir {
+            Some(dir) => Ok(Arc::new(HostIdentity(dir.clone()))),
+            None => Err(Error("the job has no OIDC token directory".into())),
+        }
     }
 
     fn run(&mut self, step: &StepSpec, log: &mut dyn FnMut(&str)) -> Result<Exit, Error> {

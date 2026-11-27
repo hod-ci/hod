@@ -189,6 +189,8 @@ fn run_job(
     // The server sent every secret a step that runs is granted; the engine
     // gives each step its own.
     opts.secrets = secrets;
+    // Tokens come from the server through the supervisor, step by step.
+    opts.identities = Some(Arc::new(PipeIdentities(out.clone())));
     if !a.default_image.is_empty() {
         opts.default_image = a.default_image.clone();
     }
@@ -252,6 +254,36 @@ fn push_config(proxy: &str, clone_url: &str, token: &str) -> Vec<(String, String
             format!("Authorization: Bearer {token}"),
         ),
     ]
+}
+
+/// OIDC tokens the supervisor gets from the server.
+struct PipeIdentities(Arc<Out>);
+
+impl kiln_engine::Identities for PipeIdentities {
+    fn token(
+        &self,
+        _job: &str,
+        step: usize,
+        grant: &kiln_pipeline::ir::StepIdentity,
+    ) -> std::result::Result<kiln_engine::Token, String> {
+        let reply = self
+            .0
+            .request(storage_request::Request::from(pipe::IdentityRequest {
+                step: u32::try_from(step).map_err(|_| "too many steps")?,
+                name: grant.name.clone(),
+                ..Default::default()
+            }))
+            .map_err(|e| e.to_string())?;
+        match reply {
+            Reply::Identity(token, expires_at_ms) => Ok(kiln_engine::Token {
+                value: token.0.into(),
+                expires_at: u64::try_from(expires_at_ms)
+                    .ok()
+                    .map(|ms| std::time::UNIX_EPOCH + std::time::Duration::from_millis(ms)),
+            }),
+            other => Err(format!("the runner answered with {other:?}")),
+        }
+    }
 }
 
 /// Storage carried out by the supervisor.

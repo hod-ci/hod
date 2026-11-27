@@ -1511,6 +1511,83 @@ jobs:
     );
 }
 
+/// Tokens that expire in 1.5 s, numbered, so refreshes show.
+struct FakeIdentities(std::sync::atomic::AtomicU32);
+
+impl kiln_engine::Identities for FakeIdentities {
+    fn token(
+        &self,
+        _job: &str,
+        step: usize,
+        grant: &ir::StepIdentity,
+    ) -> Result<kiln_engine::Token, String> {
+        let n = self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(kiln_engine::Token {
+            value: format!("jwt-{step}-{}-{}-{n:04}", grant.name, grant.audience).into(),
+            expires_at: Some(std::time::SystemTime::now() + Duration::from_millis(1500)),
+        })
+    }
+}
+
+#[test]
+fn a_host_step_gets_fresh_masked_tokens_and_no_other_step_does() {
+    let f = Fixture::new("identity");
+    let pipeline = r#"
+version: 0
+on: [push]
+jobs:
+  deploy:
+    steps:
+      - run: test -z "${KILN_IDENTITY_TOKEN_FILE:-}" && echo before
+      - run: |
+          test "$(stat -c %a "$KILN_IDENTITY_TOKEN_FILE")" = 400
+          a=$(cat "$KILN_IDENTITY_TOKEN_FILE")
+          echo "token $a"
+          sleep 2
+          test "$a" != "$(cat "$KILN_IDENTITY_TOKEN_FILE")" && echo refreshed
+        identity: {audience: sts.amazonaws.com}
+      - run: test -z "${KILN_IDENTITY_TOKEN_FILE:-}" && echo after
+"#;
+    let (r, logs) = f.run(pipeline, |o| {
+        o.identities = Some(Arc::new(FakeIdentities(Default::default())));
+    });
+    assert!(r.success(), "{r:#?} {:?}", logs.logs("deploy"));
+    assert_eq!(
+        logs.logs("deploy"),
+        ["before", "token ***", "refreshed", "after"]
+    );
+    let log = fs::read_to_string(r.dir.join("logs/deploy/02.log")).unwrap();
+    assert!(!log.contains("jwt-"), "{log}");
+    assert!(
+        !r.dir.join("identity/deploy").exists(),
+        "the token directory goes with the job"
+    );
+}
+
+#[test]
+fn a_step_granted_identity_fails_its_job_where_nothing_signs_tokens() {
+    let f = Fixture::new("no-identity");
+    let pipeline = r#"
+version: 0
+on: [push]
+jobs:
+  a:
+    steps:
+      - run: echo ran
+      - run: echo never
+        identity: {audience: x}
+"#;
+    let (r, logs) = f.run(pipeline, |_| {});
+    let a = r.job("a").unwrap();
+    assert_eq!(a.code, Some(ReasonCode::Secret), "{a:#?}");
+    assert!(
+        a.reason.contains("step 2 (echo never) is granted identity"),
+        "{}",
+        a.reason
+    );
+    assert!(logs.logs("a").is_empty(), "nothing ran");
+}
+
 #[test]
 fn a_job_level_grant_reaches_every_step_and_masks_setup_and_output() {
     let f = Fixture::new("job-secrets");

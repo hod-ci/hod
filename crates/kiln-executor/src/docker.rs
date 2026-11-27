@@ -9,14 +9,15 @@
 use std::ffi::OsStr;
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use secrecy::ExposeSecret;
 
 use crate::{
-    Error, Executor, Exit, JobEnv, JobSpec, Leftover, Masker, OUTPUTS, SECRETS, SecretFile,
-    ServiceExit, StepSpec, Stop, WORKSPACE, WRAPPER, join_dir, nothing, parse_stat, stream,
+    Error, Executor, Exit, IDENTITY, IdentityFiles, JobEnv, JobSpec, Leftover, Masker, OUTPUTS,
+    SECRETS, SecretFile, ServiceExit, StepSpec, Stop, WORKSPACE, WRAPPER, join_dir, nothing,
+    parse_stat, stream,
 };
 
 mod services;
@@ -649,6 +650,12 @@ impl Executor for Docker {
                 format!("{SECRETS}:rw,noexec,nosuid,nodev,size=1m,mode=0700"),
             ]);
         }
+        if job.identity.is_some() {
+            args.extend([
+                "--tmpfs".into(),
+                format!("{IDENTITY}:rw,noexec,nosuid,nodev,size=1m,mode=0700"),
+            ]);
+        }
         // Keep the container alive until it is removed; exit at once on TERM.
         args.extend([
             job.image.clone(),
@@ -680,6 +687,7 @@ impl Executor for Docker {
             services_identity: Docker::services_identity(job, &service_ids),
             resources: res,
             secrets: job.secrets.is_some(),
+            identity_dir: job.identity.is_some(),
             masker: job.masker.clone(),
             user: None,
             finished: false,
@@ -689,6 +697,11 @@ impl Executor for Docker {
             // secrets; the tmpfs starts out root's.
             container.user().and_then(|user| {
                 self.output(&["exec", "--user", "0", &job.name, "chown", &user, SECRETS])
+            })?;
+        }
+        if container.identity_dir {
+            container.user().and_then(|user| {
+                self.output(&["exec", "--user", "0", &job.name, "chown", &user, IDENTITY])
             })?;
         }
         Ok(Box::new(container))
@@ -703,6 +716,8 @@ struct Container {
     resources: Resources,
     /// It has a tmpfs at [`SECRETS`].
     secrets: bool,
+    /// It has a tmpfs at [`IDENTITY`].
+    identity_dir: bool,
     /// Masks the job's secrets in its steps' output ([`JobSpec::masker`]).
     masker: Masker,
     /// `uid:gid` of the user steps run as, once looked up.
@@ -772,6 +787,53 @@ impl Container {
     }
 }
 
+/// Writes OIDC tokens into a container's [`IDENTITY`] tmpfs with `docker
+/// exec`, which works while a step runs.
+struct ContainerIdentity {
+    docker: Docker,
+    name: String,
+    user: String,
+}
+
+impl IdentityFiles for ContainerIdentity {
+    fn dir(&self) -> String {
+        IDENTITY.to_string()
+    }
+
+    fn write(&self, name: &str, token: &str) -> Result<(), Error> {
+        // Written beside it, then renamed over it: a reader never sees half
+        // a token.
+        let script = "umask 077; t=\"$1.new\"; rm -f \"$t\" && cat >\"$t\" && chown \"$2\" \"$t\" && chmod 0400 \"$t\" && mv -f \"$t\" \"$1\"";
+        let path = format!("{IDENTITY}/{name}");
+        let args = [
+            "exec",
+            "-i",
+            "--user",
+            "0",
+            &self.name,
+            "sh",
+            "-c",
+            script,
+            "kiln-identity",
+            &path,
+            &self.user,
+        ];
+        self.docker
+            .with_input(&args, token.as_bytes())
+            .map_err(|e| Error(format!("writing OIDC token {name}: {e}")))
+    }
+
+    fn remove(&self, names: &[String]) {
+        if names.is_empty() {
+            return;
+        }
+        let paths: Vec<String> = names.iter().map(|n| format!("{IDENTITY}/{n}")).collect();
+        let mut args = vec!["exec", "--user", "0", &self.name, "rm", "-f", "--"];
+        args.extend(paths.iter().map(String::as_str));
+        let _ = self.docker.output(&args);
+    }
+}
+
 /// Shell that sets each of `secrets`' variables from its file, trailing
 /// newlines and all, before the step's script runs. Only names are in it,
 /// and names are variable names.
@@ -789,6 +851,17 @@ fn secret_env_prelude(secrets: &[SecretFile]) -> String {
 impl JobEnv for Container {
     fn identity(&self) -> &str {
         &self.identity
+    }
+
+    fn identity_files(&mut self) -> Result<Arc<dyn IdentityFiles>, Error> {
+        if !self.identity_dir {
+            return Err(Error("the job has no OIDC token directory".into()));
+        }
+        Ok(Arc::new(ContainerIdentity {
+            docker: self.docker.clone(),
+            name: self.name.clone(),
+            user: self.user()?,
+        }))
     }
 
     fn services_identity(&self) -> &str {

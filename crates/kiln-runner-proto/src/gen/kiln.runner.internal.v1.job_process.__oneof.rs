@@ -60,6 +60,7 @@ pub mod storage_reply {
         NotFound(::buffa::alloc::boxed::Box<super::super::super::NotFound>),
         Stored(::buffa::alloc::boxed::Box<super::super::super::Stored>),
         Error(::buffa::alloc::boxed::Box<super::super::super::StorageError>),
+        IdentityToken(::buffa::alloc::boxed::Box<super::super::super::IdentityToken>),
     }
     impl ::buffa::Oneof for Result {}
     impl From<super::super::super::Found> for Result {
@@ -102,6 +103,16 @@ pub mod storage_reply {
             Self::Some(Result::from(v))
         }
     }
+    impl From<super::super::super::IdentityToken> for Result {
+        fn from(v: super::super::super::IdentityToken) -> Self {
+            Self::IdentityToken(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::IdentityToken> for ::core::option::Option<Result> {
+        fn from(v: super::super::super::IdentityToken) -> Self {
+            Self::Some(Result::from(v))
+        }
+    }
     impl ::serde::Serialize for Result {
         fn serialize<S: ::serde::Serializer>(
             &self,
@@ -121,6 +132,9 @@ pub mod storage_reply {
                 }
                 Self::Error(v) => {
                     map.serialize_entry("error", &**v)?;
+                }
+                Self::IdentityToken(v) => {
+                    map.serialize_entry("identityToken", &**v)?;
                 }
             }
             map.end()
@@ -205,6 +219,7 @@ pub mod storage_request {
         CachePut(::buffa::alloc::boxed::Box<super::super::super::CachePut>),
         DepsGet(::buffa::alloc::boxed::Box<super::super::super::DepsGet>),
         DepsPut(::buffa::alloc::boxed::Box<super::super::super::DepsPut>),
+        Identity(::buffa::alloc::boxed::Box<super::super::super::IdentityRequest>),
     }
     impl ::buffa::Oneof for Request {}
     impl From<super::super::super::GetFiles> for Request {
@@ -267,6 +282,16 @@ pub mod storage_request {
             Self::Some(Request::from(v))
         }
     }
+    impl From<super::super::super::IdentityRequest> for Request {
+        fn from(v: super::super::super::IdentityRequest) -> Self {
+            Self::Identity(::buffa::alloc::boxed::Box::new(v))
+        }
+    }
+    impl From<super::super::super::IdentityRequest> for ::core::option::Option<Request> {
+        fn from(v: super::super::super::IdentityRequest) -> Self {
+            Self::Some(Request::from(v))
+        }
+    }
     impl ::serde::Serialize for Request {
         fn serialize<S: ::serde::Serializer>(
             &self,
@@ -292,6 +317,9 @@ pub mod storage_request {
                 }
                 Self::DepsPut(v) => {
                     map.serialize_entry("depsPut", &**v)?;
+                }
+                Self::Identity(v) => {
+                    map.serialize_entry("identity", &**v)?;
                 }
             }
             map.end()

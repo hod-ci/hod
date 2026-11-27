@@ -517,6 +517,23 @@ impl StorageCtx {
         r: pipe::StorageRequest,
     ) -> (pipe::SupervisorMessage, Option<rp::Blob>) {
         let id = r.id;
+        if let Some(storage_request::Request::Identity(i)) = &r.request {
+            let result = match self.identity(i.step, &i.name).await {
+                Ok(t) => storage_reply::Result::IdentityToken(Box::new(t)),
+                Err(e) => storage_reply::Result::Error(Box::new(pipe_to_wire(e))),
+            };
+            let reply = pipe::SupervisorMessage {
+                message: Some(supervisor_message::Message::Reply(Box::new(
+                    pipe::StorageReply {
+                        id,
+                        result: Some(result),
+                        ..Default::default()
+                    },
+                ))),
+                ..Default::default()
+            };
+            return (reply, None);
+        }
         let put = matches!(
             r.request,
             Some(
@@ -553,6 +570,7 @@ impl StorageCtx {
                 let _ = tokio::fs::remove_dir_all(staged).await;
                 done.map(|()| None)
             }
+            Some(storage_request::Request::Identity(_)) => unreachable!("answered above"),
             None => Err(StorageError::failed("empty storage request")),
         };
         let result = match result {
@@ -577,6 +595,30 @@ impl StorageCtx {
             ..Default::default()
         };
         (reply, archive)
+    }
+
+    /// Asks the server for step `step`'s OIDC token `name`, with the job
+    /// token: the job process never holds a credential that can mint.
+    async fn identity(&self, step: u32, name: &str) -> Result<pipe::IdentityToken, StorageError> {
+        let req = rp::MintIdentityRequest {
+            job_id: self.a.job_id.clone(),
+            step,
+            name: name.into(),
+            ..Default::default()
+        };
+        let got = retrying(&STORAGE_RETRIES, || async {
+            self.client
+                .mint_identity(req.clone())
+                .await
+                .map(|r| r.into_owned())
+                .map_err(|e| rpc_error("getting an OIDC token", &e))
+        })
+        .await?;
+        Ok(pipe::IdentityToken {
+            token: got.token,
+            expires_at_ms: got.expires_at_ms,
+            ..Default::default()
+        })
     }
 
     /// Downloads and unpacks the files of `job`, one the job needs.

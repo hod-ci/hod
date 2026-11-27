@@ -41,6 +41,8 @@ pub mod __buffa {
         reg.register_json_any(super::__STORED_JSON_ANY);
         reg.register_json_any(super::__JOB_MESSAGE_JSON_ANY);
         reg.register_json_any(super::__STORAGE_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__IDENTITY_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__IDENTITY_TOKEN_JSON_ANY);
         reg.register_json_any(super::__DEPS_GET_JSON_ANY);
         reg.register_json_any(super::__DEPS_PUT_JSON_ANY);
         reg.register_json_any(super::__GET_FILES_JSON_ANY);
@@ -86,6 +88,14 @@ pub use self::__buffa::view::JobMessageOwnedView;
 pub use self::__buffa::view::StorageRequestView;
 #[doc(inline)]
 pub use self::__buffa::view::StorageRequestOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::IdentityRequestView;
+#[doc(inline)]
+pub use self::__buffa::view::IdentityRequestOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::IdentityTokenView;
+#[doc(inline)]
+pub use self::__buffa::view::IdentityTokenOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::DepsGetView;
 #[doc(inline)]

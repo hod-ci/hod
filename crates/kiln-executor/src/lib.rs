@@ -58,6 +58,10 @@ pub const OUTPUTS: &str = "/kiln/outputs";
 /// `$KILN_SECRETS`, a tmpfs ([`JobSpec::secrets`]).
 pub const SECRETS: &str = "/run/kiln/secrets";
 
+/// Where a step's OIDC tokens are, one file per grant, inside containers:
+/// a tmpfs ([`JobSpec::identity`]).
+pub const IDENTITY: &str = "/run/kiln/identity";
+
 /// What a job needs from an executor.
 #[derive(Debug, Clone, Default)]
 pub struct JobSpec {
@@ -76,6 +80,10 @@ pub struct JobSpec {
     /// written to on the host (`$KILN_SECRETS`), which the caller creates
     /// with mode 0700. Containers get a tmpfs at [`SECRETS`] instead.
     pub secrets: Option<PathBuf>,
+    /// Set when a step of the job is granted OIDC identity: the directory
+    /// its tokens are written to on the host, which the caller creates with
+    /// mode 0700. Containers get a tmpfs at [`IDENTITY`] instead.
+    pub identity: Option<PathBuf>,
     /// Variables of this process that steps must not inherit, such as where
     /// a secret's value was read from. Only [`Host`] inherits any.
     pub hide_env: Vec<String>,
@@ -306,6 +314,13 @@ pub trait JobEnv: Send {
     /// Tears the environment down. Called once, also after failures.
     fn finish(&mut self);
 
+    /// Writes the job's OIDC tokens ([`JobSpec::identity`]): a handle that
+    /// works from another thread while a step runs, so tokens are
+    /// refreshed under it.
+    fn identity_files(&mut self) -> Result<Arc<dyn IdentityFiles>, Error> {
+        Err(Error("this executor can't hold OIDC tokens".into()))
+    }
+
     /// Whether [`JobEnv::copy_in`] and [`JobEnv::copy_out`] work: paths
     /// outside the workspace can then be restored and saved (dependency
     /// caches). Not on the host, which keeps its own caches.
@@ -327,6 +342,18 @@ pub trait JobEnv: Send {
         let _ = (from, to);
         Err(Error("this executor can't copy files out".into()))
     }
+}
+
+/// Writes a step's OIDC tokens where it reads them, from any thread.
+pub trait IdentityFiles: Send + Sync {
+    /// The directory the step sees its tokens in.
+    fn dir(&self) -> String;
+    /// Writes `token` as `name`, mode 0400 for the user steps run as,
+    /// replacing what was there at once: a reader sees the old token or
+    /// the new one, never part of one.
+    fn write(&self, name: &str, token: &str) -> Result<(), Error>;
+    /// Removes the tokens named.
+    fn remove(&self, names: &[String]);
 }
 
 /// The shell wrapper: `$1` is the script. stderr is merged into stdout so

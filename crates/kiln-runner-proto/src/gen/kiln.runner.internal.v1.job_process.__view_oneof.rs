@@ -43,6 +43,11 @@ pub mod storage_reply {
                 super::super::super::super::__buffa::view::StorageErrorView<'a>,
             >,
         ),
+        IdentityToken(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::IdentityTokenView<'a>,
+            >,
+        ),
     }
 }
 pub mod job_message {
@@ -102,6 +107,11 @@ pub mod storage_request {
         DepsPut(
             ::buffa::alloc::boxed::Box<
                 super::super::super::super::__buffa::view::DepsPutView<'a>,
+            >,
+        ),
+        Identity(
+            ::buffa::alloc::boxed::Box<
+                super::super::super::super::__buffa::view::IdentityRequestView<'a>,
             >,
         ),
     }

@@ -11,9 +11,15 @@
 //! lines ([`MaskStream`]); the engine masks every line it reports once more
 //! ([`Masker::mask`]), for Kiln's own messages. Masking twice changes
 //! nothing: the mask contains no value.
+//!
+//! Values can be added while the job runs ([`Masker::add`]): OIDC tokens
+//! are signed per step and refreshed. Every clone of a masker shares its
+//! values, so an added value is masked everywhere from then on, streams
+//! already running included. A value is added before any process can read
+//! it, so none has printed part of it yet.
 
 use std::borrow::Cow;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 
 use aho_corasick::AhoCorasick;
 use base64::Engine;
@@ -60,10 +66,17 @@ const MIN_LINE: usize = 4;
 /// would hide ordinary output.
 const MIN_ENCODED: usize = MIN_VALUE;
 
-/// Replaces secret values in a job's output. Cloning it is cheap, and its
-/// `Debug` shows no value.
+/// Replaces secret values in a job's output. Cloning it is cheap, clones
+/// share their values ([`Masker::add`]), and its `Debug` shows no value.
 #[derive(Clone, Default)]
-pub struct Masker(Option<Arc<Needles>>);
+pub struct Masker(Arc<RwLock<Shared>>);
+
+#[derive(Default)]
+struct Shared {
+    /// The values given, to build the needles again when one is added.
+    values: Vec<String>,
+    needles: Option<Arc<Needles>>,
+}
 
 struct Needles {
     count: usize,
@@ -75,7 +88,7 @@ struct Needles {
 impl std::fmt::Debug for Masker {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Masker")
-            .field("needles", &self.0.as_ref().map_or(0, |n| n.count))
+            .field("needles", &self.needles().map_or(0, |n| n.count))
             .finish()
     }
 }
@@ -83,81 +96,44 @@ impl std::fmt::Debug for Masker {
 impl Masker {
     /// A masker for `values`.
     pub fn new<'a>(values: impl IntoIterator<Item = &'a str>) -> Masker {
-        let mut needles: Vec<String> = Vec::new();
-        let mut add = |n: String| {
-            if !n.is_empty() && !needles.contains(&n) {
-                needles.push(n);
-            }
-        };
-        for value in values {
-            if value.trim().is_empty() {
-                continue;
-            }
-            let lines: Vec<&str> = value
-                .split('\n')
-                .map(|l| l.strip_suffix('\r').unwrap_or(l))
-                .filter(|l| !l.trim().is_empty())
-                .collect();
-            if let [line] = lines.as_slice() {
-                add(line.to_string());
-            } else {
-                for line in lines {
-                    let line = line.trim();
-                    if line.len() >= MIN_LINE {
-                        add(line.to_string());
-                    }
-                }
-            }
-            // A value read from a file often ends in a newline that a tool
-            // printing it drops, or has whitespace around it: its encoded
-            // forms are searched for without it too.
-            let trimmed = value.trim();
-            if trimmed != value && trimmed.len() >= MIN_VALUE && !trimmed.contains('\n') {
-                add(trimmed.to_string());
-            }
-            let mut forms = vec![value];
-            for form in [value.trim_end_matches(['\n', '\r']), trimmed] {
-                if !forms.contains(&form) {
-                    forms.push(form);
-                }
-            }
-            for form in forms {
-                for encoded in encodings(form) {
-                    if encoded.len() >= MIN_ENCODED && encoded != form {
-                        add(encoded);
-                    }
-                }
-            }
+        let values: Vec<String> = values.into_iter().map(str::to_string).collect();
+        let needles = build(&values);
+        Masker(Arc::new(RwLock::new(Shared { values, needles })))
+    }
+
+    /// Masks `value` from now on, in this masker and every clone of it.
+    pub fn add(&self, value: &str) {
+        let mut shared = self.0.write().unwrap_or_else(|e| e.into_inner());
+        if shared.values.iter().any(|v| v == value) {
+            return;
         }
-        if needles.is_empty() {
-            return Masker(None);
-        }
-        let longest = needles.iter().map(String::len).max().unwrap_or(0);
-        // Standard semantics: the only kind that reports overlapping
-        // matches, which `spans` merges.
-        let search = AhoCorasick::new(&needles).expect("needles are short strings");
-        Masker(Some(Arc::new(Needles {
-            count: needles.len(),
-            longest,
-            search,
-        })))
+        shared.values.push(value.to_string());
+        shared.needles = build(&shared.values);
+    }
+
+    fn needles(&self) -> Option<Arc<Needles>> {
+        self.0
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .needles
+            .clone()
     }
 
     /// Whether it masks nothing.
     pub fn is_empty(&self) -> bool {
-        self.0.is_none()
+        self.needles().is_none()
     }
 
     /// Whether `text` contains any of the values, a line of one, or an
     /// encoded form.
     pub fn contains(&self, text: &str) -> bool {
-        self.0.as_ref().is_some_and(|n| n.search.is_match(text))
+        self.needles().is_some_and(|n| n.search.is_match(text))
     }
 
     /// `text` with every value in it, overlapping ones too, replaced by
     /// [`MASK`].
     pub fn mask<'a>(&self, text: &'a str) -> Cow<'a, str> {
-        let Some(n) = &self.0 else {
+        let Some(n) = self.needles() else {
             return Cow::Borrowed(text);
         };
         let spans = n.spans(text.as_bytes());
@@ -177,10 +153,72 @@ impl Masker {
     /// A stream masker, for one stream of a process's output.
     pub fn stream(&self) -> MaskStream {
         MaskStream {
-            needles: self.0.clone(),
+            masker: self.clone(),
             held: Vec::new(),
         }
     }
+}
+
+/// The needles for `values`: each value, its lines, and its encoded forms.
+fn build(values: &[String]) -> Option<Arc<Needles>> {
+    let mut needles: Vec<String> = Vec::new();
+    let mut add = |n: String| {
+        if !n.is_empty() && !needles.contains(&n) {
+            needles.push(n);
+        }
+    };
+    for value in values.iter().map(String::as_str) {
+        if value.trim().is_empty() {
+            continue;
+        }
+        let lines: Vec<&str> = value
+            .split('\n')
+            .map(|l| l.strip_suffix('\r').unwrap_or(l))
+            .filter(|l| !l.trim().is_empty())
+            .collect();
+        if let [line] = lines.as_slice() {
+            add(line.to_string());
+        } else {
+            for line in lines {
+                let line = line.trim();
+                if line.len() >= MIN_LINE {
+                    add(line.to_string());
+                }
+            }
+        }
+        // A value read from a file often ends in a newline that a tool
+        // printing it drops, or has whitespace around it: its encoded
+        // forms are searched for without it too.
+        let trimmed = value.trim();
+        if trimmed != value && trimmed.len() >= MIN_VALUE && !trimmed.contains('\n') {
+            add(trimmed.to_string());
+        }
+        let mut forms = vec![value];
+        for form in [value.trim_end_matches(['\n', '\r']), trimmed] {
+            if !forms.contains(&form) {
+                forms.push(form);
+            }
+        }
+        for form in forms {
+            for encoded in encodings(form) {
+                if encoded.len() >= MIN_ENCODED && encoded != form {
+                    add(encoded);
+                }
+            }
+        }
+    }
+    if needles.is_empty() {
+        return None;
+    }
+    let longest = needles.iter().map(String::len).max().unwrap_or(0);
+    // Standard semantics: the only kind that reports overlapping
+    // matches, which `spans` merges.
+    let search = AhoCorasick::new(&needles).expect("needles are short strings");
+    Some(Arc::new(Needles {
+        count: needles.len(),
+        longest,
+        search,
+    }))
 }
 
 impl Needles {
@@ -221,7 +259,7 @@ fn replace(text: &[u8], spans: &[(usize, usize)], out: &mut Vec<u8>) {
 /// the output is what [`Masker::mask`] makes of the whole stream.
 #[derive(Default)]
 pub struct MaskStream {
-    needles: Option<Arc<Needles>>,
+    masker: Masker,
     held: Vec<u8>,
 }
 
@@ -229,7 +267,9 @@ impl MaskStream {
     /// Masks `bytes` after what was held back, appending to `out` what can't
     /// change any more.
     pub fn push(&mut self, bytes: &[u8], out: &mut Vec<u8>) {
-        let Some(n) = &self.needles else {
+        let Some(n) = self.masker.needles() else {
+            out.extend_from_slice(&self.held);
+            self.held.clear();
             out.extend_from_slice(bytes);
             return;
         };
@@ -254,7 +294,7 @@ impl MaskStream {
     /// Masks and appends what is still held back: the stream has ended.
     pub fn finish(&mut self, out: &mut Vec<u8>) {
         let held = std::mem::take(&mut self.held);
-        match &self.needles {
+        match self.masker.needles() {
             Some(n) => replace(&held, &n.spans(&held), out),
             None => out.extend_from_slice(&held),
         }
@@ -521,6 +561,44 @@ mod tests {
         assert_eq!(out, b"one\ntwo ***\n");
         s.push(b"ee\n", &mut out);
         assert_eq!(out, b"one\ntwo ***\nthree\n");
+    }
+
+    #[test]
+    fn an_added_value_is_masked_by_every_clone_and_running_stream() {
+        let m = Masker::new(["first-secret"]);
+        let clone = m.clone();
+        let mut stream = clone.stream();
+        let mut out = Vec::new();
+        stream.push(b"before first-secret\n", &mut out);
+        let token = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJl";
+        m.add(token);
+        assert!(clone.contains(token));
+        // Split across pushes, longer than any needle the stream began with.
+        let (a, b) = token.split_at(20);
+        stream.push(format!("now {a}").as_bytes(), &mut out);
+        stream.push(format!("{b} done\n").as_bytes(), &mut out);
+        stream.finish(&mut out);
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "before ***\nnow *** done\n"
+        );
+        assert_eq!(clone.mask(&format!("x{token}x")), "x***x");
+        // Adding it again changes nothing.
+        m.add(token);
+        assert_eq!(format!("{m:?}"), format!("{clone:?}"));
+    }
+
+    #[test]
+    fn a_masker_with_nothing_starts_masking_once_a_value_is_added() {
+        let m = Masker::default();
+        let mut stream = m.clone().stream();
+        let mut out = Vec::new();
+        stream.push(b"plain ", &mut out);
+        m.add("late-secret-value");
+        stream.push(b"late-secret-value\n", &mut out);
+        stream.finish(&mut out);
+        assert_eq!(String::from_utf8(out).unwrap(), "plain ***\n");
+        assert!(!m.is_empty());
     }
 
     #[test]

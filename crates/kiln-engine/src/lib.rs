@@ -21,6 +21,7 @@ use kiln_pipeline::{Pipeline, ir};
 
 mod dep_caches;
 mod files;
+mod identity;
 mod job;
 mod matrix;
 mod order;
@@ -28,6 +29,7 @@ mod services;
 mod storage;
 
 pub use files::{Inputs, Source, copy_entry, walk};
+pub use identity::{Identities, Token, UNKNOWN_EXPIRY_REFRESH};
 /// How a job ended. The engine reports the same six results as the server;
 /// [`JobResult::cel`] gives the four that `jobs.<name>.result` has in CEL,
 /// and that `kiln run` and the runner protocol use.
@@ -308,6 +310,11 @@ pub struct Options {
     /// granted name that isn't here fails the job before it starts. Every
     /// value a job is granted is masked in all of its output.
     pub secrets: BTreeMap<String, secrecy::SecretString>,
+    /// Where OIDC tokens for steps granted `identity:` come from: the
+    /// server, through a runner's supervisor, or `kiln run --identity`.
+    /// `None`: a step that is granted identity fails its job before it
+    /// starts.
+    pub identities: Option<Arc<dyn Identities>>,
     /// Variables of this process that host steps must not inherit: where
     /// `kiln run --secret NAME=env:VAR` read its values. Containers never
     /// inherit this process's environment.
@@ -360,6 +367,7 @@ impl Options {
             only: None,
             step_git_config: HashMap::new(),
             secrets: BTreeMap::new(),
+            identities: None,
             hide_env: Vec::new(),
             server_ca: None,
             job_timeout: JOB_TIMEOUT,
@@ -483,6 +491,8 @@ struct StepWork {
     git_config: Vec<(String, String)>,
     /// The secrets it is granted, with their values ([`Options::secrets`]).
     secrets: Vec<kiln_executor::SecretFile>,
+    /// The OIDC identities it is granted ([`Options::identities`]).
+    identities: Vec<ir::StepIdentity>,
     /// Its `timeout:`.
     timeout: Option<Duration>,
     /// Its `allow_failure:`.
@@ -750,9 +760,9 @@ fn container_name(ctx: &RunCtx, job: &str, attempt: u32) -> String {
 }
 
 /// Deletes all but the newest `keep` run directories in `state_dir/runs`.
-/// Of those kept, the host secrets of runs whose process is gone go too: a
-/// `kiln run` killed during a step that had secrets leaves their files
-/// behind.
+/// Of those kept, the host secrets and OIDC tokens of runs whose process is
+/// gone go too: a `kiln run` killed during a step that had them leaves
+/// their files behind.
 pub fn prune_runs(state_dir: &Path, keep: usize) {
     let Ok(entries) = fs::read_dir(state_dir.join("runs")) else {
         return;
@@ -776,6 +786,7 @@ pub fn prune_runs(state_dir: &Path, keep: usize) {
             let _ = fs::remove_dir_all(dir);
         } else if pid != own && !kiln_executor::process_alive(pid) {
             let _ = fs::remove_dir_all(dir.join("secrets"));
+            let _ = fs::remove_dir_all(dir.join("identity"));
         }
     }
 }
@@ -815,10 +826,15 @@ mod tests {
         ];
         for run in &runs {
             fs::create_dir_all(state.join("runs").join(run).join("secrets/job")).unwrap();
+            fs::create_dir_all(state.join("runs").join(run).join("identity/job")).unwrap();
         }
         prune_runs(&state, 10);
         let has_secrets = |run: &str| state.join("runs").join(run).join("secrets").exists();
         assert!(!has_secrets(&runs[0]), "a dead run's secrets go");
+        assert!(
+            !state.join("runs").join(&runs[0]).join("identity").exists(),
+            "and its tokens"
+        );
         assert!(
             state.join("runs").join(&runs[0]).exists(),
             "the run itself stays"

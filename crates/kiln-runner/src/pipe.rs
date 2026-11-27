@@ -75,6 +75,19 @@ pub(crate) enum Reply {
     NotFound,
     /// Stored.
     Stored,
+    /// A step's OIDC token, and when it expires in milliseconds since the
+    /// Unix epoch.
+    Identity(TokenValue, i64),
+}
+
+/// An OIDC token's value: its `Debug` shows none of it.
+#[derive(PartialEq)]
+pub(crate) struct TokenValue(pub(crate) String);
+
+impl std::fmt::Debug for TokenValue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("TokenValue(..)")
+    }
 }
 
 /// A storage request's reply, or why it failed.
@@ -86,8 +99,8 @@ impl Reply {
         match self {
             Reply::Found(dir, exact) => Ok(Some((dir, exact))),
             Reply::NotFound => Ok(None),
-            Reply::Stored => Err(StorageError::failed(
-                "the runner answered a get with stored",
+            Reply::Stored | Reply::Identity(..) => Err(StorageError::failed(
+                "the runner answered a get with something else",
             )),
         }
     }
@@ -172,6 +185,10 @@ impl<W: Write + Send> Pipe<W> {
                 }
                 Some(storage_reply::Result::NotFound(_)) => Ok(Reply::NotFound),
                 Some(storage_reply::Result::Stored(_)) => Ok(Reply::Stored),
+                Some(storage_reply::Result::IdentityToken(t)) => {
+                    let t = *t;
+                    Ok(Reply::Identity(TokenValue(t.token), t.expires_at_ms))
+                }
                 Some(storage_reply::Result::Error(e)) => Err(from_wire(&e)),
                 None => Err(StorageError::failed("empty reply from the runner")),
             };

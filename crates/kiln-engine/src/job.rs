@@ -134,6 +134,16 @@ pub(crate) fn prepare(
                 env: g.env.clone(),
             });
         }
+        if !step.identities.is_empty() && gate.is_ok() && ctx.opts.identities.is_none() {
+            return Err((
+                ReasonCode::Secret,
+                format!(
+                    "nothing here signs OIDC tokens; step {} ({}) is granted identity",
+                    index + 1,
+                    step.name,
+                ),
+            ));
+        }
         steps.push(StepWork {
             name: step.name.clone(),
             script: step.run.clone(),
@@ -154,6 +164,7 @@ pub(crate) fn prepare(
                 .cloned()
                 .unwrap_or_default(),
             secrets,
+            identities: step.identities.clone(),
             timeout: (step.timeout_ms > 0).then(|| Duration::from_millis(step.timeout_ms)),
             allow: step.allow_failure.as_option().cloned(),
         });
@@ -373,8 +384,9 @@ pub(crate) fn run_work(work: JobWork, ctx: &RunCtx) -> JobReport {
         let _ = fs::remove_dir_all(ctx.dir.join("work").join(&path));
         let _ = fs::remove_dir_all(ctx.dir.join("outputs").join(&path));
     }
-    // Kept workspaces or not, secrets never outlive their job.
+    // Kept workspaces or not, secrets and tokens never outlive their job.
     let _ = fs::remove_dir_all(ctx.dir.join("secrets").join(&path));
+    let _ = fs::remove_dir_all(ctx.dir.join("identity").join(&path));
     report.duration = start.elapsed();
     reporter.report(RunEvent::JobFinished {
         job,
@@ -432,6 +444,13 @@ fn execute(
     } else {
         None
     };
+    let identity = if work.steps.iter().any(|s| !s.identities.is_empty()) {
+        let dir = ctx.dir.join("identity").join(&path);
+        private_dir(&dir).map_err(|e| format!("OIDC token directory: {e}"))?;
+        Some(dir)
+    } else {
+        None
+    };
     let spec = JobSpec {
         name: container_name(ctx, job, work.attempt),
         image: work.image.clone(),
@@ -439,6 +458,7 @@ fn execute(
         git_dir: ctx.opts.source.git_dir.clone(),
         outputs: Some(outputs_dir.clone()),
         secrets,
+        identity,
         hide_env: ctx.opts.hide_env.clone(),
         docker: work.docker,
         services: work.services.clone(),
@@ -938,9 +958,10 @@ fn run_step(
         user_env.push((k.clone(), v.clone()));
     }
 
-    // A step with secrets is never cached: what it did may depend on them.
+    // A step with secrets or identity is never cached: what it did may
+    // depend on them.
     let key = match (&step.cache_inputs, ctx.opts.use_cache) {
-        _ if !step.secrets.is_empty() => None,
+        _ if !step.secrets.is_empty() || !step.identities.is_empty() => None,
         (Some(inputs), true) => {
             // Services are part of what the step ran against.
             let identity = match env.services_identity() {
@@ -1011,13 +1032,43 @@ fn run_step(
         secret_env = git;
         add_git_config(&mut secret_env, &git_config);
     }
-    if !step.secrets.is_empty() {
+    if !step.secrets.is_empty() || !step.identities.is_empty() {
         warn_of_leftovers(work, step, env, &mut |line| {
             if let Some(f) = file.as_mut() {
                 let _ = writeln!(f, "{}", work.masker.mask(line));
             }
             log(Some(index), line);
         });
+    }
+    let delivery = match (&ctx.opts.identities, step.identities.is_empty()) {
+        (_, true) => None,
+        (None, false) => {
+            return StepOutcome::Error("nothing here signs OIDC tokens".into());
+        }
+        (Some(source), false) => {
+            let delivered = env
+                .identity_files()
+                .map_err(|e| e.to_string())
+                .and_then(|files| {
+                    // `index` counts from 1; the IR, and the server, from 0.
+                    crate::identity::deliver(
+                        source.clone(),
+                        files,
+                        work.masker.clone(),
+                        &work.name,
+                        index.saturating_sub(1),
+                        &step.identities,
+                    )
+                });
+            match delivered {
+                Ok(d) => Some(d),
+                Err(e) => return StepOutcome::Error(e),
+            }
+        }
+    };
+    if let Some(d) = &delivery {
+        user_env.retain(|(k, _)| k != "KILN_IDENTITY_TOKEN_FILE");
+        user_env.push(("KILN_IDENTITY_TOKEN_FILE".into(), d.first_path()));
     }
     let spec = StepSpec {
         index,
@@ -1029,12 +1080,23 @@ fn run_step(
         timeout: step.timeout,
         grace: ctx.opts.stop_grace,
     };
-    let exit = match env.run(&spec, &mut |line| {
+    let ran = env.run(&spec, &mut |line| {
         if let Some(f) = file.as_mut() {
             let _ = writeln!(f, "{}", work.masker.mask(line));
         }
         log(Some(index), line);
-    }) {
+    });
+    for warning in delivery
+        .map(crate::identity::Delivery::finish)
+        .unwrap_or_default()
+    {
+        let line = work.masker.mask(&warning).into_owned();
+        if let Some(f) = file.as_mut() {
+            let _ = writeln!(f, "{line}");
+        }
+        log(Some(index), &line);
+    }
+    let exit = match ran {
         Ok(exit) => exit,
         Err(e) => return StepOutcome::Error(e.to_string()),
     };

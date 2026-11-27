@@ -62,6 +62,8 @@ message StorageReply {
     Stored stored = 4;
     // The request failed.
     StorageError error = 5;
+    // A step's OIDC token.
+    IdentityToken identity_token = 6;
   }
 }
 
@@ -134,7 +136,26 @@ message StorageRequest {
     DepsGet deps_get = 6;
     // Store a dependency cache entry. Reply: stored.
     DepsPut deps_put = 7;
+    // An OIDC token for a step (secrets.md, phase S6), which the supervisor
+    // asks the server for with the job token. Reply: identity_token.
+    IdentityRequest identity = 8;
   }
+}
+
+// IdentityRequest asks for a step's OIDC token.
+message IdentityRequest {
+  // The step, by index in the job.
+  uint32 step = 1;
+  // The grant's name.
+  string name = 2;
+}
+
+// IdentityToken answers an IdentityRequest.
+message IdentityToken {
+  // The compact JWT.
+  string token = 1 [debug_redact = true];
+  // When it expires, in milliseconds since the Unix epoch.
+  int64 expires_at_ms = 2;
 }
 
 // DepsGet looks up a dependency cache entry: its key, else the newest of its

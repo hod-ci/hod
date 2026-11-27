@@ -46,6 +46,20 @@ jobs:
     docker: true
     steps:
       - run: docker run -d alpine:3.22 sleep 600 && echo started && sleep 60
+  deploy:
+    image: alpine:3.22
+    steps:
+      - run: test -z "$KILN_IDENTITY_TOKEN_FILE" && echo none
+      - identity: [{name: aws, audience: sts}, {name: vault, audience: v}]
+        run: |
+          test "$KILN_IDENTITY_TOKEN_FILE" = /run/kiln/identity/aws
+          a=$(cat "$KILN_IDENTITY_TOKEN_FILE")
+          echo "token $a"
+          ls -l /run/kiln/identity | grep -c '^-r--------'
+          sleep 3
+          b=$(cat /run/kiln/identity/aws)
+          test "$a" != "$b" && echo refreshed
+      - run: ls /run/kiln/identity | wc -l
 "#;
 
 fn write_frame(w: &mut impl Write, m: &impl Message) {
@@ -321,6 +335,20 @@ impl Supervisor {
                 let _ = fs::remove_dir_all(&to);
                 store(&d.dir, to)
             }
+            storage_request::Request::Identity(i) => {
+                self.requests
+                    .push(format!("identity {} {}", i.step, i.name));
+                // Tokens that expire in 2 s, so a 3 s step sees a refresh.
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap();
+                pipe::IdentityToken {
+                    token: format!("fake.jwt-{}-{}.{}", i.step, i.name, now.as_nanos()),
+                    expires_at_ms: i64::try_from(now.as_millis()).unwrap() + 2000,
+                    ..Default::default()
+                }
+                .into()
+            }
         }
     }
 
@@ -423,6 +451,31 @@ fn gets_needed_outputs_and_uses_the_step_cache() {
         second.requests,
         ["get_files make", "cache_get", "put_files use"]
     );
+}
+
+#[test]
+fn a_step_gets_its_tokens_as_files_kept_fresh_and_masked() {
+    let Some(f) = Fixture::new("deploy") else {
+        return;
+    };
+    let mut s = f.start("deploy", &[], 1);
+    let done = s.finish();
+    assert_eq!(done.outcome, SUCCESS, "{}", done.reason);
+    let logs = s.logs();
+    assert_eq!(logs[&Some(0)], ["none"], "only granted steps get tokens");
+    assert_eq!(
+        logs[&Some(1)],
+        ["token ***", "2", "refreshed"],
+        "two 0400 files, masked, refreshed while the step ran"
+    );
+    assert_eq!(logs[&Some(2)], ["0"], "removed when the step ends");
+    let asked: Vec<&String> = s
+        .requests
+        .iter()
+        .filter(|r| r.starts_with("identity"))
+        .collect();
+    assert!(asked.len() >= 4, "two at the start, refreshed: {asked:?}");
+    assert_eq!(asked[..2], ["identity 1 aws", "identity 1 vault"]);
 }
 
 #[test]
