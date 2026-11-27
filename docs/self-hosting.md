@@ -169,6 +169,7 @@ KILN_SECRETS_KEY_FILE=/etc/kiln/secrets.key kiln-server
   5. remove the old key. Until then the server warns at startup.
 
   Rotation doesn't undo a leak: an old key still opens old backups. If a key may have leaked, rotate it and also change the secrets themselves.
+- **Releases are audited.** When the server assigns a job, it decrypts each secret the job's steps are granted and sends it to the runner with the job; the `secret_releases` table records which secret (its scope, name and version) went to which job, step and attempt. A job granted a secret it can't have (not set, refused by the secret's rule, or a fork's run) fails with `secret` before it reaches a runner.
 
 ## REST API
 

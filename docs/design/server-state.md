@@ -84,6 +84,7 @@ A job's **status** says where it is; once it has ended, its **result** says how,
 | `script` | failure | engine: a step failed |
 | `missing_output` | failure | engine: a declared file or output doesn't exist |
 | `bad_output` | failure | engine: an output isn't of its declared type, or is over 16 KiB (64 KiB per job) |
+| `secret` | failure | the server, at assignment: a granted secret isn't set, its rule doesn't release it to the run, or the run is a fork's; engine: a granted secret has no value (`kiln run`) |
 | `output_conflict` | failure | engine: two needed jobs have one path with different contents; `decide_job`, engine: instances of a needed matrix wrote different values for an output the job reads |
 | `expression` | failure | `decide_job` (`if:`), engine (`image`, `env`, a step's `if:` or `env`) |
 | `setup` | error | engine: image pull, container start, workspace |

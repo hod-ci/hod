@@ -82,14 +82,15 @@ The runner runs one job with the same engine as `kiln run` ([ADR-0010](../adr/00
 - the jobs it needs, a matrix's instances one by one, in the order their files are laid into the workspace, with their files as download URLs;
 - the pool's default image and the **cancel grace period** (section 7);
 - a **job token** (`kjob_…`): valid only while this job is assigned or running under this lease, so ending or requeueing the job revokes it. It authenticates the clone, the job's RPCs and, later, OIDC token requests. The supervisor keeps it; the job process never sees it;
-- a **push token** (`kpush_…`) for each step granted `push:`, never on pull request runs. The engine gives that step alone the git config that sends `git push origin` through the proxy with the token, and the proxy refuses refs the step's patterns don't match.
+- a **push token** (`kpush_…`) for each step granted `push:`, never on pull request runs. The engine gives that step alone the git config that sends `git push origin` through the proxy with the token, and the proxy refuses refs the step's patterns don't match;
+- the **secrets** the job's steps are granted (`secrets`, a name and a value each), each once whatever the number of steps granted it: the job's IR says which steps get which, and under which variable. Only steps whose `if:` holds for what the server knows count. The server sends them only after checking that the run isn't a fork's and that each secret is set for the project or org-wide and its rule releases it to the run; otherwise the job ends with `secret` before it is sent ([secrets.md](secrets.md), section 5). The supervisor takes them out of the assignment it keeps and hands them to the job process in `JobStart`, wiping its copies; both processes disable core dumps and `ptrace` (`PR_SET_DUMPABLE`).
 
 **Who evaluates what.**
 - The server decides whether a job runs (its `if:` and the `needs` results) and only assigns jobs that run.
 - The runner evaluates everything inside the job, as `kiln run` does: `image`, `env`, step `if:` and step `env`.
 - Vars are evaluated from the IR and event on both sides; they are deterministic. The server also expands a matrix the job needs into its instances and combines their results, since the runner sees only its own job.
 
-Later: secrets (sent encrypted to the runner's key pair), and the job payload signed by the server.
+Later: secrets sent encrypted to the runner's key pair, and the job payload signed by the server. Until then the assignment is protected by TLS between the server and the runner.
 
 ## 5. Leases and lost runners
 
@@ -185,7 +186,7 @@ Scopes live inside an org and project ([ADR-0011](../adr/0011-multi-org.md)). Re
 
 - `CompleteJob` carries the outcome, the reason, the files manifest, the output values (only on success) and the last event sequence number sent. The runner sends every event before completing; if the server has stored fewer, it logs a warning and completes the job anyway (its log may be missing the end, for example after a server restart).
 - The **outcome** (`JobOutcome`) is `SUCCESS`, or the reason code of why not, which decides whether the job ends as a `failure` (the pipeline's fault), an `error` (Kiln's or the infrastructure's), `timed_out` or `cancelled`:
-  - from the engine: `SCRIPT`, `MISSING_OUTPUT`, `BAD_OUTPUT`, `OUTPUT_CONFLICT`, `EXPRESSION` (failures), `SETUP` (an error: image pull, container start, workspace), `STORAGE` (an error: fetching a needed job's files or storing its own), `TIMEOUT` and `CANCELLED`;
+  - from the engine: `SCRIPT`, `MISSING_OUTPUT`, `BAD_OUTPUT`, `OUTPUT_CONFLICT`, `SECRET`, `EXPRESSION` (failures), `SETUP` (an error: image pull, container start, workspace), `STORAGE` (an error: fetching a needed job's files or storing its own), `TIMEOUT` and `CANCELLED`;
   - from the supervisor: `CHECKOUT` and `RUNNER_ERROR` (the job process died without a result), both errors;
   - `UNSPECIFIED` is refused with `INVALID_ARGUMENT`.
 

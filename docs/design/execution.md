@@ -22,6 +22,7 @@ A job that runs and doesn't succeed ends with one of these reason codes:
 | `expression` | the job's `image:` or `env:`, or a step's `if:` or `env:`, couldn't be evaluated |
 | `missing_output` | a step's declared file or output doesn't exist |
 | `bad_output` | a step wrote an output of the wrong type, or too large (section 5) |
+| `secret` | a step is granted a secret it can't have: it isn't set, or the server doesn't release it to the run ([secrets.md](secrets.md), section 5) |
 | `output_conflict` | two jobs it needs have the same path with different contents, or instances of a matrix it needs wrote different values for an output it reads (section 5) |
 | `timeout` | the job, or one of its steps, ran out of time (`timed_out`; [pipeline-format.md](pipeline-format.md), section 13) |
 | `setup` | preparing the job failed: the image pull, the container, the workspace |
@@ -171,7 +172,7 @@ On a runner, each job runs in its own process, `kiln-runner job`:
 
 - The supervisor writes a `JobStart` (the assignment, a checked-out source directory, a work directory) to its stdin, framed as in `proto/kiln/runner/internal/v1/job_process.proto`.
 - The job writes `kiln.runner.v1.JobEvent`s to stdout: steps started and finished, services ready and stopped, and log chunks with byte offsets in the job's log or a service's.
-- Storage operations are requests to the supervisor, which moves the directories to and from blob storage, each in a task of its own, so events and cancels keep flowing during a large transfer. Archives are unpacked only inside their target directory: absolute paths, `..`, hard links out of the archive, devices and FIFOs are refused. The job process holds no credentials.
+- Storage operations are requests to the supervisor, which moves the directories to and from blob storage, each in a task of its own, so events and cancels keep flowing during a large transfer. Archives are unpacked only inside their target directory: absolute paths, `..`, hard links out of the archive, devices and FIFOs are refused. The job process holds no credential of the runner's or the job's: not the runner's access token, not the job token. It holds the values of the secrets the server released to the job, and gives each step only those it is granted ([secrets.md](secrets.md), section 5).
 - `JobDone` is the last message, with a succeeded job's outputs, which the supervisor sends to the server in `CompleteJob`. SIGTERM, or the supervisor closing the pipe, cancels the job as Ctrl-C does. The job process runs in a process group of its own, and the supervisor signals the whole group, so steps' processes get the signal as they do from a terminal's Ctrl-C.
 
 ## 10. Not yet
@@ -180,4 +181,4 @@ On a runner, each job runs in its own process, `kiln-runner job`:
 - Matrices built from a job's output.
 - Resource limits on containers.
 - Images for `docker: true` jobs kept between runs: each job's daemon pulls what it uses.
-- Secrets on the server: planned for milestone 3 in [secrets.md](secrets.md). Grants and `kiln run --secret` are built (section 3 of that doc: files in `$KILN_SECRETS`, masking).
+- OIDC identity for steps: planned for milestone 3 in [secrets.md](secrets.md) (phase S6). Grants, `kiln run --secret` and secrets stored on the server are built.

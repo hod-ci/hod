@@ -572,7 +572,8 @@ jobs:
 - **Errors when the pipeline compiles:** an empty list, a bad name, a name granted twice, a built-in variable as `env`, two secrets mapped to one variable, and a variable also set in `env:`.
 - **Masked:** every value a job is granted is replaced by `***` in all of its output, line by line. Masking catches accidents, not attackers: a step that has a secret can send it anywhere. The job, not the step, is the isolation boundary: steps share a container.
 - **`kiln run`** asks for each granted secret: `--secret NAME=env:VAR`, `NAME=file:PATH` or `NAME=cmd:COMMAND`, else a prompt on a terminal, else an error before anything runs. It reads nothing it wasn't told to.
-- **Not yet:** secrets stored on the server and their release rules, encoded forms in the masker, OIDC identity (`identity:`), and component `needs: { secrets }` checks ([secrets.md](secrets.md), phases S2 to S6).
+- **On the server,** secrets are stored with `kiln secrets set`, for a project or org-wide (the project's wins), with an optional CEL rule over the run's event such as `event.is_default_branch`. A job gets them when it is assigned. A granted secret that isn't set, whose rule doesn't hold, or any secret on a fork's run fails the job with `secret` before it starts, naming the secret and the step; a step whose `if:` is already false needs nothing.
+- **Not yet:** OIDC identity (`identity:`) and component `needs: { secrets }` checks ([secrets.md](secrets.md), phase S6 and section 2).
 
 **Prior art (secrets):** GitHub's `${{ secrets.X }}` (any step can read any secret in an expression, an empty string when missing), GitLab's file variables, BuildKit's `RUN --mount=type=secret,id=X,env=Y`, Buildkite's pipeline `secrets:`, Dagger's `env://`, `file://` and `cmd://` providers, act's `-s NAME`. Research: [docs/research/secrets.md](../research/secrets.md).
 

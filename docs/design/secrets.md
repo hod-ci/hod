@@ -1,6 +1,6 @@
 # Secrets (milestone 3): design and phases
 
-Tracks the secrets work for milestone 3 (ARCHITECTURE.md, Milestones): pipelines get credentials for private registries, publishing, deploys and notifications, in `kiln run` and on the server, plus short-lived OIDC identity for clouds and Vault. Planned 2026-11-25, from the research in [docs/research/secrets.md](../research/secrets.md): a dozen CI systems, eight incidents, and Postgres and Rust specifics. Phase S1 (grants and local secrets in `kiln run`) was built on 2026-11-25, S2 (masking hardening and leftover processes) and S3 (storage, API and CLI on the server) on 2026-11-26; the rest is not built yet.
+Tracks the secrets work for milestone 3 (ARCHITECTURE.md, Milestones): pipelines get credentials for private registries, publishing, deploys and notifications, in `kiln run` and on the server, plus short-lived OIDC identity for clouds and Vault. Planned 2026-11-25, from the research in [docs/research/secrets.md](../research/secrets.md): a dozen CI systems, eight incidents, and Postgres and Rust specifics. Phase S1 (grants and local secrets in `kiln run`) was built on 2026-11-25, S2 (masking hardening and leftover processes) and S3 (storage, API and CLI on the server) on 2026-11-26, S4 (releasing secrets to jobs) on 2026-11-27; the rest is not built yet.
 
 Decided with the user on 2026-11-25:
 - **Kinds:** local secrets (`kiln run`), then static secrets stored on the server, then OIDC identity as the last phase. OIDC moves into milestone 3 from milestone 4.
@@ -18,7 +18,7 @@ Each phase ends with something that runs. After every phase, `just test` (with `
 - **Accidental leaks:** a value printed to the log, plain or encoded, from a step, a background process or a service.
 - **Opportunistic theft during installs.** Malicious packages (Codecov, Shai-Hulud, most npm malware) grab the environment and readable files as soon as they run, and leave. A secret granted only to the publish step isn't there to grab during `npm install`.
 - **A pipeline change pushed to a branch.** A secret with a rule like `event.is_default_branch` isn't released to the branch's run (GhostAction). The rule is evaluated by the server against the event, never by the pipeline, so a pipeline change can't loosen it. Kiln has no protected refs yet; when forges report them, `event.protected` can join the rule's variables.
-- **Fork pull requests,** which get no secrets. The server checks this when it plans a run, and the check is tested (Travis CVE-2021-41077).
+- **Fork pull requests,** which get no secrets. The server checks this when it assigns a job, whatever the forges do, and the check is tested (Travis CVE-2021-41077).
 - **A stolen database, backup or replica.** Postgres only ever holds ciphertext, and the key isn't in the database.
 
 **Doesn't protect against:**
@@ -81,13 +81,13 @@ Full reasoning: [ADR-0018](../adr/0018-secrets-storage.md) and the research doc'
 
 ## 5. Releasing secrets to a job
 
-When the server assigns a job, for each step that is granted secrets:
+When the server assigns a job (`crates/kiln-server/src/runners/secrets.rs`), it takes the secrets granted to the job's steps that will run: a step whose `if:` is false for what the server knows (the event, vars, the results of the jobs it needs) needs nothing, as in `kiln run`. Then:
 
 1. **Forks get nothing.** If the run's event is from a fork, no secrets are released, and the job fails with a message saying so. Forges drop fork pull requests today (forges.md), but the check stands on its own and is tested.
-2. **Find the secret,** in the project first and then in the org.
-3. **Check its rule** against the run's event and ref. A secret that is missing, or whose rule denies the run, fails the job before it starts, naming the secret and the rule.
-4. **Decrypt it** and add it to the assignment, for that step only. The job process receives it in `JobStart` and drops it after the step. This is the first credential the job process holds (execution.md, section 9), and the only kind.
-5. **Write a `secret_releases` row.** N matrix instances are N rows.
+2. **Find each secret,** in the project first and then in the org.
+3. **Check its rule** against the run's event. A secret that is missing, or whose rule denies the run, fails the job with `secret` before it reaches the runner, naming the secret, the rule and the first step granted it. A missing key file is the same.
+4. **Decrypt it** and add it to the assignment once, by name (`JobAssignment.secrets`); the job's IR says which steps get it. The supervisor hands the values to the job process in `JobStart` and wipes its copies; the job process gives each step only its own grants. These are the only credentials the job process holds (execution.md, section 9). Values that aren't UTF-8 are refused.
+5. **Write `secret_releases` rows:** one per secret, step granted it and attempt. A matrix instance is a job of its own, so N instances are N sets of rows, and a retried job writes its rows again with the next attempt.
 
 ## 6. Phases
 
@@ -123,11 +123,11 @@ When the server assigns a job, for each step that is granted secrets:
 - no API response contains a value;
 - a `pg_dump` of the test database contains no plaintext.
 
-### Phase S4: Releasing secrets to jobs
-- [ ] The release steps in section 5, when the server builds a job assignment (`crates/kiln-server/src/runners.rs`).
-- [ ] Protocol: `JobAssignment` field 19, `repeated StepSecret { step, name, value [debug_redact], env }` (`proto/kiln/runner/v1/runner.proto`, shaped like `PushGrant`). The runner maps it into `Options::step_secrets` (`crates/kiln/src/runner/job_process.rs`) and passes it to the job process in `JobStart`.
-- [ ] A reason code for secrets (`secret`: a failure, where a missing secret is `setup`'s error today), for a missing or denied secret; a migration adds it to the reason codes table.
-- [ ] `secret_releases` rows. `PR_SET_DUMPABLE` in the supervisor. Values in `SecretBox` on the runner.
+### Phase S4: Releasing secrets to jobs (done 2026-11-27)
+- [x] The release steps in section 5, when the server builds a job assignment (`crates/kiln-server/src/runners/secrets.rs`, called from `runners.rs`); a refused job ends through the same path as an assignment that fails.
+- [x] Protocol: `JobAssignment` field 19, `repeated SecretValue { name, value [debug_redact] }` (`proto/kiln/runner/v1/runner.proto`): each value once, by name, since the job process holds them all from `JobStart` anyway and the IR has the grants. The runner maps it into `Options::secrets` (`crates/kiln-runner/src/job_process.rs`).
+- [x] A reason code `secret` (a failure), for a missing or denied secret, on the server and in `kiln run` (where a missing secret was `setup`); migration `20261127000001_secret_release.sql` adds it.
+- [x] `secret_releases` rows, with the job's `attempt`. `PR_SET_DUMPABLE` in the supervisor and the job process. Values as `SecretString` in the job process; the supervisor's copy and the pipe's frames are wiped.
 
 **Done when,** end to end on a test server with a real runner:
 - a granted step gets the value;
