@@ -116,7 +116,7 @@ impl Docker {
             .iter()
             .map(|s| {
                 self.image_id(&s.image, log)
-                    .map_err(|e| Error(format!("service {}: {e}", s.name)))
+                    .map_err(|e| e.context(format!("service {}", s.name)))
             })
             .collect()
     }
@@ -160,9 +160,9 @@ impl Docker {
             let out = cmd
                 .stdin(Stdio::null())
                 .output()
-                .map_err(|e| Error(format!("running docker: {e}")))?;
+                .map_err(|e| Error::io("running docker", e))?;
             if !out.status.success() {
-                return Err(Error(format!(
+                return Err(Error::infra(format!(
                     "starting service {}: {}",
                     s.name,
                     String::from_utf8_lossy(&out.stderr).trim()
@@ -223,7 +223,7 @@ impl Docker {
             loop {
                 if let Some(code) = self.exited(&name) {
                     self.tail(s, &name, log);
-                    return Err(Error(format!(
+                    return Err(Error::infra(format!(
                         "service {} exited with code {code} before it was ready",
                         s.name
                     )));
@@ -233,7 +233,7 @@ impl Docker {
                     .is_err()
                 {
                     // Removed, such as by a cancel: it never gets ready.
-                    return Err(Error(format!(
+                    return Err(Error::infra(format!(
                         "service {} was removed before it was ready",
                         s.name
                     )));
@@ -250,7 +250,7 @@ impl Docker {
                             .unwrap_or_default();
                         if status == "unhealthy" {
                             self.tail(s, &name, log);
-                            return Err(Error(format!(
+                            return Err(Error::infra(format!(
                                 "service {}: its HEALTHCHECK says it is unhealthy",
                                 s.name
                             )));
@@ -272,7 +272,7 @@ impl Docker {
                 }
                 if start.elapsed() >= s.ready_timeout {
                     self.tail(s, &name, log);
-                    return Err(Error(format!(
+                    return Err(Error::infra(format!(
                         "service {} wasn't ready after {}s ({what})",
                         s.name,
                         s.ready_timeout.as_secs()

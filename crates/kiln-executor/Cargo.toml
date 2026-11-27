@@ -12,6 +12,7 @@ base64.workspace = true
 # termination: SIGTERM and SIGHUP too (signals.rs).
 ctrlc.workspace = true
 secrecy.workspace = true
+thiserror.workspace = true
 
 [lints]
 workspace = true

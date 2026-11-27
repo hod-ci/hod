@@ -96,10 +96,10 @@ impl Executor for Host {
 
     fn start(&self, job: &JobSpec, _log: &mut dyn FnMut(&str)) -> Result<Box<dyn JobEnv>, Error> {
         if job.docker {
-            return Err(Error("docker: true needs a container job".into()));
+            return Err(Error::config("docker: true needs a container job"));
         }
         if !job.services.is_empty() {
-            return Err(Error("services need a container job".into()));
+            return Err(Error::config("services need a container job"));
         }
         Ok(Box::new(HostEnv {
             name: job.name.clone(),
@@ -168,7 +168,7 @@ impl IdentityFiles for HostIdentity {
             .and_then(|()| std::fs::rename(&new, &path))
             .map_err(|e| {
                 let _ = std::fs::remove_file(&new);
-                Error(format!("writing OIDC token {name}: {e}"))
+                Error::io(format!("writing OIDC token {name}"), e)
             })
     }
 
@@ -186,7 +186,7 @@ impl HostEnv {
         self.secrets
             .as_ref()
             .map(|d| d.join(".exports"))
-            .ok_or_else(|| Error("the job has no secrets directory".into()))
+            .ok_or_else(|| Error::infra("the job has no secrets directory"))
     }
 }
 
@@ -209,7 +209,7 @@ impl WrittenSecrets {
                 std::io::Write::write_all(&mut f, s.value.expose_secret().as_bytes())
             });
             out.0.push(path);
-            written.map_err(|e| Error(format!("writing secret {}: {e}", s.name)))?;
+            written.map_err(|e| Error::io(format!("writing secret {}", s.name), e))?;
         }
         Ok(out)
     }
@@ -235,7 +235,7 @@ impl JobEnv for HostEnv {
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
         b.create(&dir)
-            .map_err(|e| Error(format!("{}: {e}", dir.display())))?;
+            .map_err(|e| Error::io(dir.display().to_string(), e))?;
         Ok(dir.to_string_lossy().into_owned())
     }
 
@@ -244,7 +244,7 @@ impl JobEnv for HostEnv {
         match std::fs::read_to_string(&path) {
             Ok(s) => Ok(Some(SecretString::from(s))),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(Error(format!("reading {name}: {e}"))),
+            Err(e) => Err(Error::io(format!("reading {name}"), e)),
         }
     }
 
@@ -262,18 +262,18 @@ impl JobEnv for HostEnv {
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .spawn()
-            .map_err(|e| Error(format!("placing {path}: {e}")))?;
+            .map_err(|e| Error::io(format!("placing {path}"), e))?;
         let written = child
             .stdin
             .take()
             .map(|mut w| w.write_all(contents.expose_secret().as_bytes()));
         let out = child
             .wait_with_output()
-            .map_err(|e| Error(format!("placing {path}: {e}")))?;
+            .map_err(|e| Error::io(format!("placing {path}"), e))?;
         if out.status.success() && !matches!(written, Some(Err(_))) {
             return Ok(());
         }
-        Err(Error(format!(
+        Err(Error::infra(format!(
             "placing {path}: {}",
             String::from_utf8_lossy(&out.stderr).trim()
         )))
@@ -289,14 +289,14 @@ impl JobEnv for HostEnv {
     fn identity_files(&mut self) -> Result<Arc<dyn IdentityFiles>, Error> {
         match &self.identity_dir {
             Some(dir) => Ok(Arc::new(HostIdentity(dir.clone()))),
-            None => Err(Error("the job has no OIDC token directory".into())),
+            None => Err(Error::infra("the job has no OIDC token directory")),
         }
     }
 
     fn run(&mut self, step: &StepSpec, log: &mut dyn FnMut(&str)) -> Result<Exit, Error> {
         let dir = join_dir(&self.workspace, &step.dir)?;
         if !dir.is_dir() {
-            return Err(Error(format!(
+            return Err(Error::config(format!(
                 "dir {:?} doesn't exist in the workspace",
                 step.dir
             )));
@@ -304,7 +304,7 @@ impl JobEnv for HostEnv {
         let _written = match (&self.secrets, step.secrets.is_empty()) {
             (_, true) => None,
             (Some(secrets), false) => Some(WrittenSecrets::write(secrets, &step.secrets)?),
-            (None, false) => return Err(Error("the job has no secrets directory".into())),
+            (None, false) => return Err(Error::infra("the job has no secrets directory")),
         };
         let mut cmd = Command::new("sh");
         for k in &self.hide_env {

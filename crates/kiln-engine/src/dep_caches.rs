@@ -6,6 +6,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use kiln_api::Chain;
 use kiln_executor::{JobEnv, StepSpec};
 use kiln_pipeline::ir;
 use sha2::{Digest, Sha256};
@@ -150,7 +151,9 @@ impl DepCaches {
                     Place::Workspace(rel) => {
                         files::copy_entry(&src, &workspace.join(rel)).map_err(|e| e.to_string())
                     }
-                    Place::Env(abs) => job_env.copy_in(&src, abs).map_err(|e| e.to_string()),
+                    Place::Env(abs) => job_env
+                        .copy_in(&src, abs)
+                        .map_err(|e| Chain(&e).to_string()),
                 };
                 if let Err(err) = done {
                     failed = Some(err);
@@ -201,7 +204,9 @@ impl DepCaches {
                                     .map(|()| true)
                                     .map_err(|e| e.to_string())?
                         }
-                        Place::Env(abs) => job_env.copy_out(abs, &to).map_err(|e| e.to_string())?,
+                        Place::Env(abs) => job_env
+                            .copy_out(abs, &to)
+                            .map_err(|e| Chain(&e).to_string())?,
                     };
                 }
                 if any {
@@ -251,7 +256,7 @@ fn expand(
     };
     let code = job_env
         .run(&spec, &mut |l| lines.push(l.to_string()))
-        .map_err(|e| e.to_string())?
+        .map_err(|e| Chain(&e).to_string())?
         .code;
     if code != 0 || lines.len() != paths.len() + 1 {
         return Err(format!(

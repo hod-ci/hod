@@ -15,9 +15,9 @@ use std::time::{Duration, Instant};
 use secrecy::ExposeSecret;
 
 use crate::{
-    COMPONENTS, DEFAULT_PATH, Error, Executor, Exit, IDENTITY, IdentityFiles, JobEnv, JobSpec,
-    Leftover, Masker, OUTPUTS, SECRETS, STEPS, SecretFile, ServiceExit, StepSpec, Stop, WORKSPACE,
-    WRAPPER, join_dir, nothing, parse_stat, stream,
+    COMPONENTS, DEFAULT_PATH, Error, ErrorKind, Executor, Exit, IDENTITY, IdentityFiles, JobEnv,
+    JobSpec, Leftover, Masker, OUTPUTS, SECRETS, STEPS, SecretFile, ServiceExit, StepSpec, Stop,
+    WORKSPACE, WRAPPER, join_dir, nothing, parse_stat, stream,
 };
 
 mod services;
@@ -286,15 +286,15 @@ impl Docker {
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .spawn()
-            .map_err(|e| Error(format!("running docker: {e} (is Docker installed?)")))?;
+            .map_err(|e| Error::io("running docker (is Docker installed?)", e))?;
         let written = child.stdin.take().map(|mut w| w.write_all(input));
         let out = child
             .wait_with_output()
-            .map_err(|e| Error(format!("running docker: {e}")))?;
+            .map_err(|e| Error::io("running docker", e))?;
         if out.status.success() && !matches!(written, Some(Err(_))) {
             return Ok(());
         }
-        Err(Error(format!(
+        Err(Error::infra(format!(
             "docker {}: {}",
             args[0].as_ref().to_string_lossy(),
             String::from_utf8_lossy(&out.stderr).trim()
@@ -307,12 +307,12 @@ impl Docker {
             .args(args)
             .stdin(Stdio::null())
             .output()
-            .map_err(|e| Error(format!("running docker: {e} (is Docker installed?)")))?;
+            .map_err(|e| Error::io("running docker (is Docker installed?)", e))?;
         if out.status.success() {
             Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
         } else {
             let err = String::from_utf8_lossy(&out.stderr);
-            Err(Error(format!(
+            Err(Error::infra(format!(
                 "docker {}: {}",
                 args[0].as_ref().to_string_lossy(),
                 err.trim()
@@ -342,10 +342,11 @@ impl Docker {
             &nothing,
         )?;
         if exit.code != 0 {
-            return Err(Error(format!(
-                "pulling {image} failed: {}",
-                pull_log.join("; ")
-            )));
+            let message = format!("pulling {image} failed: {}", pull_log.join("; "));
+            return Err(match pull_failure_kind(&pull_log) {
+                ErrorKind::Config => Error::config(message),
+                _ => Error::infra(message),
+            });
         }
         self.output(&["image", "inspect", "--format", "{{.Id}}", image])
     }
@@ -392,12 +393,7 @@ impl Docker {
                 "cp \"$src\" \"$t\" && chmod 755 \"$t\" && mv -f \"$t\" \"/out/$n\"; }; done"
             ),
         ])
-        .map_err(|e| {
-            Error(format!(
-                "copying the docker CLI out of {}: {e}",
-                self.dind_image
-            ))
-        })?;
+        .map_err(|e| e.context(format!("copying the docker CLI out of {}", self.dind_image)))?;
         Ok(volume)
     }
 
@@ -423,7 +419,7 @@ impl Docker {
                 create.extend(job_labels());
                 create.push(job.name.clone());
                 self.output(&create)
-                    .map_err(|e| Error(format!("creating the job's network: {e}")))?;
+                    .map_err(|e| e.context("creating the job's network"))?;
                 res.network = Some(job.name.clone());
                 Ok(job.name.clone())
             }
@@ -445,7 +441,7 @@ impl Docker {
         create.extend(job_labels());
         create.push(tmp.clone());
         self.output(&create)
-            .map_err(|e| Error(format!("creating the job's /tmp volume: {e}")))?;
+            .map_err(|e| e.context("creating the job's /tmp volume"))?;
         res.tmp = Some(tmp.clone());
 
         let sidecar = format!("{}-dind", job.name);
@@ -487,7 +483,7 @@ impl Docker {
             "--tls=false".into(),
         ]);
         self.output(&args)
-            .map_err(|e| Error(format!("starting the job's Docker daemon: {e}")))?;
+            .map_err(|e| e.context("starting the job's Docker daemon"))?;
         res.sidecar = Some(sidecar.clone());
 
         let deadline = Instant::now() + DAEMON_START;
@@ -513,7 +509,7 @@ impl Docker {
                         s.trim().replace('\n', "; ")
                     })
                     .unwrap_or_default();
-                return Err(Error(format!(
+                return Err(Error::infra(format!(
                     "the job's Docker daemon didn't start: {logs}"
                 )));
             }
@@ -590,12 +586,11 @@ impl Executor for Docker {
 
     fn start(&self, job: &JobSpec, log: &mut dyn FnMut(&str)) -> Result<Box<dyn JobEnv>, Error> {
         if job.image.is_empty() {
-            return Err(Error("the docker executor needs an image".into()));
+            return Err(Error::config("the docker executor needs an image"));
         }
         if job.docker && !self.allow_dind {
-            return Err(Error(
-                "docker: true isn't allowed on this runner (kiln runner start --allow-docker)"
-                    .into(),
+            return Err(Error::infra(
+                "docker: true isn't allowed on this runner (kiln runner start --allow-docker)",
             ));
         }
         let mut id = self.image_id(&job.image, log)?;
@@ -716,10 +711,7 @@ impl Executor for Docker {
         if let Err(e) = self.output(&args) {
             let _ = self.output(&["rm", "--force", "--volumes", &job.name]);
             res.remove(self);
-            return Err(Error(format!(
-                "starting a container from {}: {e}",
-                job.image
-            )));
+            return Err(e.context(format!("starting a container from {}", job.image)));
         }
         let owner = res.sidecar.clone().unwrap_or_else(|| job.name.clone());
         if let Err(e) = self
@@ -796,7 +788,7 @@ impl Container {
             return Ok(Vec::new());
         }
         if !self.secrets {
-            return Err(Error("the job has no secrets directory".into()));
+            return Err(Error::infra("the job has no secrets directory"));
         }
         let user = self.user()?;
         let mut paths = Vec::new();
@@ -822,7 +814,7 @@ impl Container {
                 .with_input(&args, s.value.expose_secret().as_bytes())
             {
                 self.remove_secrets(&paths);
-                return Err(Error(format!("writing secret {}: {e}", s.name)));
+                return Err(e.context(format!("writing secret {}", s.name)));
             }
         }
         Ok(paths)
@@ -871,7 +863,7 @@ impl IdentityFiles for ContainerIdentity {
         ];
         self.docker
             .with_input(&args, token.as_bytes())
-            .map_err(|e| Error(format!("writing OIDC token {name}: {e}")))
+            .map_err(|e| e.context(format!("writing OIDC token {name}")))
     }
 
     fn remove(&self, names: &[String]) {
@@ -906,7 +898,7 @@ impl JobEnv for Container {
 
     fn identity_files(&mut self) -> Result<Arc<dyn IdentityFiles>, Error> {
         if !self.identity_dir {
-            return Err(Error("the job has no OIDC token directory".into()));
+            return Err(Error::infra("the job has no OIDC token directory"));
         }
         Ok(Arc::new(ContainerIdentity {
             docker: self.docker.clone(),
@@ -1038,11 +1030,9 @@ impl JobEnv for Container {
             "-c".into(),
             "trap 'exit 0' TERM; while :; do sleep 3600 & wait; done".into(),
         ]);
-        self.docker.output(&args).map_err(|e| {
-            Error(format!(
-                "starting the component's container from {image}: {e}"
-            ))
-        })?;
+        self.docker
+            .output(&args)
+            .map_err(|e| e.context(format!("starting the component's container from {image}")))?;
         // The same steps as the job container's: secrets and identity
         // written by exec, the entrypoint run through the wrapper.
         let mut c = Container {
@@ -1068,7 +1058,7 @@ impl JobEnv for Container {
             .iter()
             .try_for_each(|(path, contents)| {
                 c.place_file(path, contents)
-                    .map_err(|e| Error(format!("placing {path}: {e}")))
+                    .map_err(|e| e.context(format!("placing {path}")))
             })
             .and_then(|()| c.run(step, log));
         let _ = self.docker.output(&["rm", "--force", "--volumes", &name]);
@@ -1077,7 +1067,7 @@ impl JobEnv for Container {
 
     fn export_files_dir(&mut self) -> Result<String, Error> {
         if !self.secrets {
-            return Err(Error("the job has no secrets directory".into()));
+            return Err(Error::infra("the job has no secrets directory"));
         }
         let user = self.user()?;
         let dir = format!("{SECRETS}/.exports");
@@ -1105,13 +1095,13 @@ impl JobEnv for Container {
             .args([r#"[ -f "$1" ] || exit 3; cat "$1""#, "kiln-export", &path])
             .stdin(Stdio::null())
             .output()
-            .map_err(|e| Error(format!("running docker: {e}")))?;
+            .map_err(|e| Error::io("running docker", e))?;
         match out.status.code() {
             Some(0) => String::from_utf8(out.stdout)
                 .map(|s| Some(secrecy::SecretString::from(s)))
-                .map_err(|_| Error(format!("{name} isn't UTF-8"))),
+                .map_err(|_| Error::config(format!("{name} isn't UTF-8"))),
             Some(3) => Ok(None),
-            _ => Err(Error(format!(
+            _ => Err(Error::infra(format!(
                 "reading {name}: {}",
                 String::from_utf8_lossy(&out.stderr).trim()
             ))),
@@ -1214,7 +1204,7 @@ impl JobEnv for Container {
         }
         if let Some(parent) = to.parent() {
             std::fs::create_dir_all(parent)
-                .map_err(|e| Error(format!("{}: {e}", parent.display())))?;
+                .map_err(|e| Error::io(parent.display().to_string(), e))?;
         }
         // Some caches are read-only (Go's module cache): docker cp couldn't
         // fill the directories it creates here, nor could they be removed.
@@ -1276,9 +1266,71 @@ unsafe extern "C" {
     fn libc_getgid() -> u32;
 }
 
+/// Whose fault a failed `docker pull` is, from what it printed. An image
+/// that isn't in its registry, or that the runner may not pull, fails the
+/// same way on every runner: [`ErrorKind::Config`]. Anything else, or
+/// anything unrecognised, may pass on another try: [`ErrorKind::Infra`].
+fn pull_failure_kind(output: &[String]) -> ErrorKind {
+    // Checked first: a daemon or registry that is down or busy says so,
+    // whatever else the message holds.
+    const PASSING: &[&str] = &[
+        "toomanyrequests",
+        "rate limit",
+        "cannot connect to the docker daemon",
+        "connection refused",
+        "connection reset",
+        "timeout",
+        "tls handshake",
+        "no such host",
+        "service unavailable",
+        "internal server error",
+        "bad gateway",
+    ];
+    const LASTING: &[&str] = &[
+        "manifest unknown",
+        "not found",
+        "repository does not exist",
+        "pull access denied",
+        "invalid reference format",
+        "unauthorized",
+    ];
+    let text = output.join("\n").to_lowercase();
+    if PASSING.iter().any(|m| text.contains(m)) {
+        ErrorKind::Infra
+    } else if LASTING.iter().any(|m| text.contains(m)) {
+        ErrorKind::Config
+    } else {
+        ErrorKind::Infra
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pull_failures_are_classified() {
+        let kind = |line: &str| pull_failure_kind(&[line.to_string()]);
+        // What Docker 27 prints.
+        for lasting in [
+            "Error response from daemon: manifest for alpine:nope not found: manifest unknown: manifest unknown",
+            "Error response from daemon: pull access denied for nosuchimage, repository does not exist or may require 'docker login': denied: requested access to the resource is denied",
+            "invalid reference format: repository name (library/Alpine) must be lowercase",
+            "Error response from daemon: Head \"https://ghcr.io/v2/acme/private/manifests/1\": unauthorized",
+        ] {
+            assert_eq!(kind(lasting), ErrorKind::Config, "{lasting}");
+        }
+        for passing in [
+            "Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?",
+            "Error response from daemon: toomanyrequests: You have reached your pull rate limit.",
+            "Error response from daemon: Get \"https://registry-1.docker.io/v2/\": net/http: request canceled while waiting for connection (Client.Timeout exceeded while awaiting headers)",
+            "Error response from daemon: Get \"https://kiln.invalid/v2/\": dial tcp: lookup kiln.invalid: no such host",
+            "Error response from daemon: received unexpected HTTP status: 503 Service Unavailable",
+            "something new",
+        ] {
+            assert_eq!(kind(passing), ErrorKind::Infra, "{passing}");
+        }
+    }
 
     fn docker(args: &[&str]) -> String {
         let out = Command::new("docker").args(args).output().unwrap();

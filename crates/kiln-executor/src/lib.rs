@@ -284,16 +284,79 @@ impl std::fmt::Debug for StepSpec {
 
 /// An executor error: the environment couldn't be prepared or a step couldn't
 /// be started. A step that runs and fails is not an error; see [`JobEnv::run`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Error(pub String);
-
-impl fmt::Display for Error {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
+/// Its message says what failed; the error behind it, if any, is its
+/// `source()` (print it with `kiln_api::Chain`).
+#[derive(Debug, thiserror::Error)]
+#[error("{message}")]
+pub struct Error {
+    kind: ErrorKind,
+    message: String,
+    #[source]
+    source: Option<Box<dyn std::error::Error + Send + Sync>>,
 }
 
-impl std::error::Error for Error {}
+/// Whose fault an executor error is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ErrorKind {
+    /// The job asks for something that can't work, and would fail the same
+    /// way again: an image that doesn't exist or may not be pulled, a step
+    /// `dir` outside the workspace, `docker: true` on a host job.
+    Config,
+    /// The machine failed: Docker isn't there or doesn't answer, a file
+    /// couldn't be written. Another attempt, maybe on another runner, may
+    /// work.
+    Infra,
+}
+
+impl Error {
+    /// The machine failed (`ErrorKind::Infra`).
+    pub fn infra(message: impl Into<String>) -> Error {
+        Error {
+            kind: ErrorKind::Infra,
+            message: message.into(),
+            source: None,
+        }
+    }
+
+    /// The job can't work as written (`ErrorKind::Config`).
+    pub fn config(message: impl Into<String>) -> Error {
+        Error {
+            kind: ErrorKind::Config,
+            message: message.into(),
+            source: None,
+        }
+    }
+
+    /// The machine failed doing `what`, because of `source`.
+    pub fn io(what: impl Into<String>, source: std::io::Error) -> Error {
+        Error::infra(what).caused_by(source)
+    }
+
+    /// The same error, caused by `source`.
+    #[must_use]
+    pub fn caused_by(self, source: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Error {
+        Error {
+            source: Some(source.into()),
+            ..self
+        }
+    }
+
+    /// This error, as the cause of failing at `what`: of the same kind.
+    #[must_use]
+    pub fn context(self, what: impl Into<String>) -> Error {
+        Error {
+            kind: self.kind,
+            message: what.into(),
+            source: Some(Box::new(self)),
+        }
+    }
+
+    /// Whose fault it is.
+    pub fn kind(&self) -> ErrorKind {
+        self.kind
+    }
+}
 
 /// Prepares job environments.
 pub trait Executor: Send + Sync {
@@ -358,7 +421,7 @@ pub trait JobEnv: Send {
     /// works from another thread while a step runs, so tokens are
     /// refreshed under it.
     fn identity_files(&mut self) -> Result<Arc<dyn IdentityFiles>, Error> {
-        Err(Error("this executor can't hold OIDC tokens".into()))
+        Err(Error::infra("this executor can't hold OIDC tokens"))
     }
 
     /// Runs `step` in a container of its own from `image` (a `runs:
@@ -376,8 +439,8 @@ pub trait JobEnv: Send {
         log: &mut dyn FnMut(&str),
     ) -> Result<Exit, Error> {
         let _ = (image, root, files, step, log);
-        Err(Error(
-            "runs: container components need a container job".into(),
+        Err(Error::config(
+            "runs: container components need a container job",
         ))
     }
 
@@ -392,14 +455,14 @@ pub trait JobEnv: Send {
     /// write the files it exports (`$KILN_EXPORT_FILES`). Returns its path
     /// where steps run.
     fn export_files_dir(&mut self) -> Result<String, Error> {
-        Err(Error("this executor can't hold exported files".into()))
+        Err(Error::infra("this executor can't hold exported files"))
     }
 
     /// The file `name` a component wrote to [`JobEnv::export_files_dir`],
     /// or `None` if it wrote none.
     fn take_export_file(&mut self, name: &str) -> Result<Option<secrecy::SecretString>, Error> {
         let _ = name;
-        Err(Error("this executor can't hold exported files".into()))
+        Err(Error::infra("this executor can't hold exported files"))
     }
 
     /// Removes [`JobEnv::export_files_dir`] and what is in it.
@@ -409,7 +472,7 @@ pub trait JobEnv: Send {
     /// step, as that user ([`PLACE_FILE`]).
     fn place_file(&mut self, path: &str, contents: &secrecy::SecretString) -> Result<(), Error> {
         let _ = (path, contents);
-        Err(Error("this executor can't place files".into()))
+        Err(Error::infra("this executor can't place files"))
     }
 
     /// Removes what [`JobEnv::place_file`] put at `path` and puts back what
@@ -436,14 +499,14 @@ pub trait JobEnv: Send {
     /// `to` is merged with, not removed.
     fn copy_in(&mut self, from: &Path, to: &str) -> Result<(), Error> {
         let _ = (from, to);
-        Err(Error("this executor can't copy files in".into()))
+        Err(Error::infra("this executor can't copy files in"))
     }
 
     /// Copies `from`, an absolute path in the environment, to `to` here,
     /// which must not exist yet. Returns `false` if `from` doesn't exist.
     fn copy_out(&mut self, from: &str, to: &Path) -> Result<bool, Error> {
         let _ = (from, to);
-        Err(Error("this executor can't copy files out".into()))
+        Err(Error::infra("this executor can't copy files out"))
     }
 }
 
@@ -551,7 +614,7 @@ pub(crate) fn stream(
     let program = cmd.get_program().to_string_lossy().into_owned();
     let mut child: Child = cmd
         .spawn()
-        .map_err(|e| Error(format!("running {program}: {e}")))?;
+        .map_err(|e| Error::io(format!("running {program}"), e))?;
     let pid = child.id();
     let guard = spawned(pid);
     let started = Instant::now();
@@ -622,8 +685,8 @@ pub(crate) fn stream(
     }
     drop(guard);
     let status = status
-        .ok_or_else(|| Error(format!("waiting for {program}: no exit status")))?
-        .map_err(|e| Error(format!("waiting for {program}: {e}")))?;
+        .ok_or_else(|| Error::infra(format!("waiting for {program}: no exit status")))?
+        .map_err(|e| Error::io(format!("waiting for {program}"), e))?;
     Ok(Exit {
         code: exit_code(status),
         timed_out,
@@ -723,7 +786,7 @@ pub(crate) fn join_dir(base: &Path, dir: &str) -> Result<PathBuf, Error> {
             .components()
             .any(|c| matches!(c, std::path::Component::ParentDir))
     {
-        return Err(Error(format!(
+        return Err(Error::config(format!(
             "dir {dir:?} must be a path inside the workspace"
         )));
     }

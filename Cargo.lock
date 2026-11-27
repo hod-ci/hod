@@ -3397,6 +3397,7 @@ dependencies = [
  "ctrlc",
  "libc",
  "secrecy",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

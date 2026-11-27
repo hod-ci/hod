@@ -10,6 +10,7 @@ use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use kiln_api::Chain;
 use kiln_executor::{JobSpec, OUTPUTS, SECRETS, StepSpec, WORKSPACE};
 use kiln_pipeline::outputs::{MAX_JOB_OUTPUT_BYTES, MAX_OUTPUT_BYTES};
 use kiln_pipeline::{Context, Decision, Pipeline, Skip, Tri, VarValues, ir};
@@ -526,7 +527,7 @@ fn execute(
     let mut env = work
         .executor
         .start(&spec, &mut setup)
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| Chain(&e).to_string())?;
     for s in &work.services {
         ctx.reporter.report(RunEvent::ServiceReady {
             job: job.clone(),
@@ -1329,7 +1330,7 @@ fn run_step(
         if c.exports.as_option().is_some_and(|x| !x.files.is_empty()) {
             match env.export_files_dir() {
                 Ok(dir) => extra.push(("KILN_EXPORT_FILES".into(), dir)),
-                Err(e) => return StepOutcome::Error(format!("exported files: {e}")),
+                Err(e) => return StepOutcome::Error(format!("exported files: {}", Chain(&e))),
             }
         }
     }
@@ -1337,7 +1338,7 @@ fn run_step(
     if !exports.path.is_empty() {
         match env.base_path() {
             Ok(base) => extra.push(("PATH".into(), format!("{}:{base}", exports.path.join(":")))),
-            Err(e) => return StepOutcome::Error(format!("reading the PATH: {e}")),
+            Err(e) => return StepOutcome::Error(format!("reading the PATH: {}", Chain(&e))),
         }
     }
     for (k, v) in extra {
@@ -1425,7 +1426,7 @@ fn run_step(
         let path = if env.can_copy() {
             // copy_in puts the file into that directory, under its name.
             if let Err(e) = env.copy_in(&ca.file, SERVER_CA_IN_CONTAINER) {
-                return StepOutcome::Error(format!("the server's CA: {e}"));
+                return StepOutcome::Error(format!("the server's CA: {}", Chain(&e)));
             }
             let name = ca
                 .file
@@ -1469,7 +1470,7 @@ fn run_step(
         (Some(source), false) => {
             let delivered = env
                 .identity_files()
-                .map_err(|e| e.to_string())
+                .map_err(|e| Chain(&e).to_string())
                 .and_then(|files| {
                     // `index` counts from 1; the IR, and the server, from 0.
                     crate::identity::deliver(
@@ -1522,7 +1523,7 @@ fn run_step(
             for p in &placed {
                 env.unplace_file(p);
             }
-            return StepOutcome::Error(format!("placing {path}: {e}"));
+            return StepOutcome::Error(format!("placing {path}: {}", Chain(&e)));
         }
         placed.push((*path).to_string());
     }
@@ -1552,7 +1553,7 @@ fn run_step(
                         break;
                     }
                     Err(e) => {
-                        *collected = Err(format!("exported file {}: {e}", f.name));
+                        *collected = Err(format!("exported file {}: {}", f.name, Chain(&e)));
                         break;
                     }
                 }
@@ -1575,7 +1576,7 @@ fn run_step(
     }
     let exit = match ran {
         Ok(exit) => exit,
-        Err(e) => return StepOutcome::Error(e.to_string()),
+        Err(e) => return StepOutcome::Error(Chain(&e).to_string()),
     };
     if exit.timed_out {
         return StepOutcome::TimedOut;

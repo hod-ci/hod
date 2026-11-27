@@ -123,7 +123,7 @@ fn a_service_that_never_gets_ready_fails_the_start_and_shows_its_last_lines() {
         .err()
         .expect("the start fails");
     assert_eq!(
-        err.0,
+        err.to_string(),
         "service slow wasn't ready after 2s (its ready script)"
     );
     assert!(
@@ -148,7 +148,7 @@ fn a_service_that_exits_while_starting_fails_the_start() {
         .err()
         .expect("the start fails");
     assert_eq!(
-        err.0,
+        err.to_string(),
         "service crash exited with code 3 before it was ready"
     );
     assert!(
@@ -254,7 +254,7 @@ fn a_hanging_ready_script_is_cut_off_at_the_ready_timeout() {
         .err()
         .expect("the start fails");
     assert_eq!(
-        err.0,
+        err.to_string(),
         "service hang wasn't ready after 2s (its ready script)"
     );
     assert!(
