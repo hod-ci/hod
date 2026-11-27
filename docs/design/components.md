@@ -31,6 +31,13 @@ Decided with the user on 2026-11-27:
   - policy in the server's TOML, seeded into Postgres per org;
   - runners fetch component files from the server.
 
+Decided for C1 on 2026-11-27, after more research ([research](../research/components.md), "C1 deep-dive"):
+- **Hook variables can never be exported**, even when declared: `LD_*`, `DYLD_*`, `BASH_ENV`, `ENV`, `NODE_OPTIONS`, `PYTHONSTARTUP`, `PERL5OPT`, `RUBYOPT`, `JAVA_TOOL_OPTIONS`, `_JAVA_OPTIONS`, `GIT_SSH_COMMAND`, `PROMPT_COMMAND` and the like. GitHub refuses only `NODE_OPTIONS`, and `LD_PRELOAD` written to `GITHUB_ENV` still hijacks later steps there.
+- **A `runs: container` component runs as the job's step user,** so the files it writes match the job's. `user: root` in the manifest opts into root. GitHub's Docker actions run as root, which leaves root-owned files in the workspace.
+- **`steps.<id>.outputs` and `steps.<id>.result` work in later steps' `env:`, `with:` and `if:`,** so a step's `if:` and env are evaluated when the step is reached.
+- **Credential files go where the tools look** (`~/.npmrc`, `~/.docker/config.json`), but only while a step granted the secret runs. Host runners should run as a dedicated system user, as Buildkite's and GitLab's packages do.
+- **`post:` runs after a job timeout or cancel too.** It runs beyond the job's timeout, with its own timeout of 5 minutes by default.
+
 Each phase ends with something that runs. After every phase, `just test` (with `KILN_REQUIRE_DOCKER` and `KILN_REQUIRE_DB` on) and `kiln run --network host` on Kiln's own pipeline must pass.
 
 ## 1. What this protects, and what it doesn't
@@ -71,9 +78,10 @@ needs:
   identity: []                     # OIDC audiences the step must be granted
   network: [go.dev, dl.google.com] # recorded in C1, enforced by a guard in C3
 requires: [tar]                    # tools the job image must have (runs: job)
-cache: never                       # or { by: [inputs, os, arch] }
+cache: never                       # or { by: [inputs] }
 post:
-  entrypoint: bin/cleanup          # runs at the end of the job, even after a failure
+  entrypoint: bin/cleanup          # runs at the end of the job, even after a failure or timeout
+  timeout: 5m                      # the default
 examples:
   - with: { version: "1.23.4" }
     expect:
@@ -83,8 +91,9 @@ examples:
 ```yaml
 name: slack-notify
 runs: container
-image: ghcr.io/acme/slack-notify@sha256:…   # a prebuilt image; digest recommended
+image: ghcr.io/acme/slack-notify@sha256:…   # required; a prebuilt image that has sh; digest recommended
 entrypoint: /usr/local/bin/notify
+# user: root                       # default: the job's step user
 inputs:  { channel: string, message: string }
 outputs: { ts: string }
 needs:   { secrets: [SLACK_TOKEN], network: [slack.com] }
@@ -94,6 +103,8 @@ needs:   { secrets: [SLACK_TOKEN], network: [slack.com] }
 - **`requires:`** is checked before the step starts (`command -v` in the job container), so a missing `tar` fails clearly instead of halfway through (GitLab Functions users hit this).
 - **`cache:`** defaults to `never`. A wrong "pure" default means a skipped deploy (Dagger had to add a compatibility flag after making caching the default). A component with `needs.secrets` or `needs.identity` can't be cached.
 - **A `runs: job` entrypoint** is a static binary, or a script with a `shell:` that the image has. That's how one component runs in any image, Alpine included, and later on macOS hosts.
+- **`$KILN_COMPONENT_DIR`** is the component's own directory, read-only, so an entrypoint can find its files.
+- **`runs: container` needs `image:`,** and the image needs `sh`: Kiln writes secrets and runs the entrypoint through it, as in the job container.
 - **Unknown keys are errors,** as in the pipeline file.
 
 ## 3. Pipeline syntax
@@ -120,7 +131,7 @@ jobs:
         secrets: [SLACK_TOKEN]
 ```
 
-- **`id:`** names a step for `steps.<id>.outputs.<name>` (KIL-73). Ids are unique within a job and follow the output-name rules.
+- **`id:`** names a step for `steps.<id>.outputs.<name>` and `steps.<id>.result` (KIL-73) in later steps' `env:`, `with:` and `if:`. Ids are unique within a job and follow the output-name rules. `result` is `success`, `failure` or `skipped`, taken before `allow_failure` (GitHub's `outcome`); a cached step is `success`. Since a failed step skips the ones after it, `failure` is only seen after `allow_failure` steps and in `post:`.
 - **`uses:`** is a local path in C1 (`./` relative to the repo root, and inside the repo) and an OCI reference from C2 (`kiln/setup-go@v1`, `ghcr.io/acme/deploy@v3`).
 - **`with:`** values are templates, type-checked against the inputs when the pipeline compiles, CEL expressions included. They may use `steps.<id>.outputs` of earlier steps.
 - **A `uses:` step takes** `id`, `name`, `with`, `env`, `dir`, `if`, `secrets`, `identity`, `timeout`, `allow_failure`, `files` and `outputs` (to re-declare a component output as the job's). It never takes `run:`, `image:` or `cache:`: caching is the manifest's to declare.
@@ -134,22 +145,25 @@ jobs:
   - all of them are written together to `$KILN_INPUTS.json`;
   - nothing is ever substituted into a script;
   - secrets never become inputs. They stay files in `$KILN_SECRETS`.
-- **Outputs** use the existing `$KILN_OUTPUTS` contract (pipeline-format.md, section 15), declared in the manifest instead of the step.
+- **Input names** follow the output-name rules (letters, digits and `_`), so `KILN_INPUT_<NAME>` is always a valid shell name. GitHub keeps hyphens in `INPUT_<NAME>`, which bash can't read. Required inputs are enforced when the pipeline compiles; GitHub doesn't enforce `required`.
+- **Outputs** use the existing `$KILN_OUTPUTS` contract (pipeline-format.md, section 15), declared in the manifest instead of the step. Each component step gets a `$KILN_OUTPUTS` of its own, since two components may both output `version`. Later steps read them as `steps.<id>.outputs`, and a step's `outputs:` re-declares one as the job's.
 - **Exports:**
   - the component writes JSON lines to `$KILN_EXPORTS`, like `{"env":"GOROOT","value":"/opt/go"}` or `{"path":"/opt/go/bin"}`;
   - after the step, the engine checks each line against `exports:`. An undeclared name fails the step (`bad_export`), as a bad output does;
   - exports apply to every later step in the job, `post:` included;
-  - PATH additions go in front of the PATH the image sets (its `Config.Env`), or the runner's on the host.
+  - PATH additions go in front of the container's own `$PATH`, read once per job, or Docker's default PATH when the image sets none (GitHub's runner loses `sh` there, actions/runner#3210). On the host they go in front of the runner's PATH.
 - **Checked when the pipeline compiles:**
   - two components in one job exporting the same name;
-  - a step's own `env:` setting a name an earlier component exports;
-  - exports of `PATH` (only `path: true` may change it), of `KILN_*`, or of the built-in reserved names.
-- **Exports that hold a secret** (`exports: { files: [{ path: ~/.npmrc, secret: NPM_TOKEN }] }`):
-  - the component writes the file's content to `$KILN_EXPORTS/files/<n>`;
+  - the job's `env:`, or a later step's, setting a name a component exports (or `PATH` when one exports `path: true`);
+  - exports of `PATH` (only `path: true` may change it), of `KILN_*`, of the built-in reserved names, or of hook variables (`LD_*`, `DYLD_*`, `BASH_ENV`, `NODE_OPTIONS` and the like).
+- **Exports that hold a secret** (`exports: { files: [{ name: npmrc, path: ~/.npmrc, secret: NPM_TOKEN }] }`):
+  - the component writes the file's content to `$KILN_EXPORT_FILES/<name>`;
   - the engine keeps it with the job's secrets (the tmpfs on Docker, the 0700 directory on the host);
-  - it's placed at its path only before steps granted that secret, and removed after each one;
+  - it's placed at its path (`~` is the step's home) only before steps granted that secret, as a writable copy with mode 0600, since `docker` writes to its config. A file already there is moved aside and put back after the step;
+  - it's removed after each one, whether the step passed, failed or was cancelled;
   - the step running the component must be granted the secret too;
   - masking covers the content as it covers the secret.
+- **Where a tool reads its credentials from the environment,** prefer that: `${NPM_TOKEN}` in `~/.npmrc`, `${env.X}` in Maven's `settings.xml`, `CARGO_REGISTRIES_<NAME>_TOKEN`. The config file then holds no secret, and the secret is mapped to an env var only in granted steps.
 
 ## 5. Run modes and executors
 
@@ -159,9 +173,10 @@ jobs:
 - **On the host executor** the entrypoint runs from the copy on disk.
 
 **`runs: container`:**
-- **Starting.** A new `JobEnv` method starts `docker run` with:
+- **Starting.** A new `JobEnv` method starts the component's container the way the job container is started, holding it with `sh`, then execs the entrypoint in it, and removes it after. The container gets:
   - the component's image;
-  - the workspace at `/workspace`, `.git` read-only, `$KILN_OUTPUTS`, `$KILN_INPUTS` and `$KILN_EXPORTS` mounted;
+  - the workspace at `/workspace`, `.git` read-only, and the step's outputs, inputs and exports directories;
+  - the job's step user (`--user uid:gid`), unless the manifest says `user: root`;
   - `--network container:<owner>`, the same owner services use (ADR-0016), so service names resolve;
   - a secrets tmpfs and identity files, written by exec before the entrypoint starts, as for the job container;
   - the job's labels and an entry in `Resources`, so leftover clean-up finds it.
@@ -169,18 +184,19 @@ jobs:
 - **On the host executor** it fails before the job starts, with the reason: the host has no containers.
 - **Images:** the image is pulled with the job's other images before the first step, so a pull error is a setup error. C2 pins it by digest.
 
-**Logs, timeouts and cancels** work as for `run:` steps: the same masker, the same PID file for the timeout's signal, and `docker stop` for a component container.
+**Logs, timeouts and cancels** work as for `run:` steps: the same masker, the same PID file for the timeout's signal. A cancel removes the component's container with the job's.
 
 ## 6. `post:`
 
-- A step's component `post:` runs after the job's steps, **in reverse order**, whatever happened: after success, failure, timeout or cancel, and after a step was skipped by its `if:` only if the step ran.
-- It runs in the component's run mode, with the step's grants and exports, and a grace timeout (30 s by default, `post.timeout` in the manifest).
-- Its result is logged, but a failed `post:` doesn't change the job's result unless the job had succeeded. The job then fails with `post` as the reason.
+- **When:** a component's `post:` runs after the job's steps, **in reverse order**, if its own step started. It runs whatever happened next: success, failure, a timeout or a cancel. A step skipped by its `if:`, or never reached, has no post.
+- **Timeouts and cancels stop only the running step** when the job has posts; the job's container stays until the posts are done. Posts run beyond the job's timeout, as GitHub's do (GitLab's `after_script` has to fit inside it). A second Ctrl-C in `kiln run` removes everything at once.
+- **How:** in the component's run mode, with the step's grants, file exports and every export, plus `KILN_JOB_STATUS` (`success`, `failure` or `cancelled`), and a timeout of its own (5 minutes by default, `post.timeout`).
+- **Result:** logged as a step of its own (`post: <name>`). A failed `post:` doesn't change the job's result unless the job had succeeded; the job then fails with `post` as the reason.
 - **On a lost runner** nothing runs. The next job gets a new container anyway.
 
 ## 7. Caching
 
-- The step cache key gets the component's content hash (C1) or digest (C2), its inputs, and the image identity it already has.
+- The step cache key gets the component's content hash (C1, computed by the engine from the snapshot it runs) or digest (C2), its inputs, and the image identity it already has.
 - Only components that declare `cache: { by: [...] }` are cached, and their outputs and exports are stored with the entry, so a hit restores both.
 - A component with secrets or identity is never cached, as today.
 
@@ -274,8 +290,9 @@ jobs:
 - [ ] `steps.<id>.outputs` (KIL-73): a step scope in CEL, and evaluation in the engine at step time for `env:` and `with:`.
 - [ ] IR (`proto/kiln/v1/pipeline.proto`):
   - `Step.id`;
-  - `Step.component { origin, runs, image, entrypoint, shell, exports, requires, post, content_hash }`;
-  - `Step.inputs` (typed templates).
+  - `Step.component { origin, name, runs, image, entrypoint, shell, user, inputs, outputs, exports, requires, network, cache, post }`;
+  - `Step.with` (typed templates).
+- [ ] Reason codes `bad_export` and `post`: a migration, the API and the runner proto.
 - [ ] Engine (`crates/kiln-engine/src/job.rs`):
   - copy component directories at job start;
   - inputs and the `$KILN_INPUTS` dir;
