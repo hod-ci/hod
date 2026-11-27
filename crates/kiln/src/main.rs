@@ -261,7 +261,7 @@ fn run(cmd: Cmd, server: &api::ServerArgs) -> Result<ExitCode> {
         }
         Cmd::Run(args) => run::run(args),
         Cmd::Component(cmd) => component::run(cmd),
-        Cmd::Components(cmd) => components::run(cmd),
+        Cmd::Components(cmd) => components::run(cmd, server),
         Cmd::Login(args) => login::login(args, server),
         Cmd::Logout(args) => login::logout(args),
         Cmd::Runs(cmd) => runs::runs_cmd(cmd, server),

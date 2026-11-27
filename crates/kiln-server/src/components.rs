@@ -427,17 +427,7 @@ async fn ensure(
                 .pull(&e.repository, &e.digest)
                 .await
                 .map_err(|x| refuse(format!("fetching it: {}", chain(&x))))?;
-            let files_digest = kiln_oci::artifact::digest(&a.files);
-            let size = i64::try_from(a.files.len()).unwrap_or(i64::MAX);
-            app.blobs
-                .put(&key, a.files.clone())
-                .await
-                .map_err(|x| x.to_string())?;
-            let row = app
-                .store
-                .put_component_artifact(org, &e.digest, &e.repository, &files_digest, size)
-                .await
-                .map_err(|x| chain(&x))?;
+            let row = store_artifact(app, org, &e.repository, &e.digest, &a).await?;
             (a.files, row)
         }
     };
@@ -503,6 +493,217 @@ async fn ensure(
             size,
         },
     ))
+}
+
+/// Caches a fetched component's files and records it: its first sight is
+/// the cooldown's clock when its signature carries no time.
+async fn store_artifact(
+    app: &App,
+    org: OrgId,
+    repository: &str,
+    digest: &str,
+    a: &kiln_oci::Artifact,
+) -> Result<kiln_store::components::Artifact, ComponentError> {
+    let chain = |e: &dyn std::error::Error| ComponentError(kiln_api::Chain(e).to_string());
+    let key = crate::blobs::Blobs::key(
+        org,
+        &format!("components/{}", kiln_pipeline::Published::dir(digest)),
+    )
+    .map_err(|e| ComponentError(e.to_string()))?;
+    app.blobs
+        .put(&key, a.files.clone())
+        .await
+        .map_err(|e| ComponentError(e.to_string()))?;
+    let size = i64::try_from(a.files.len()).unwrap_or(i64::MAX);
+    app.store
+        .put_component_artifact(
+            org,
+            digest,
+            repository,
+            &kiln_oci::artifact::digest(&a.files),
+            size,
+        )
+        .await
+        .map_err(|e| chain(&e))
+}
+
+/// Resolves `refs` under `org`'s policy for `kiln components update`, as
+/// the CLI does without a server: the highest version in range signed by
+/// the source's signer, held back by the cooldown unless first-party, the
+/// org's own or `now`; a locked version whose tag moved is refused.
+pub async fn resolve(
+    app: &App,
+    org: OrgId,
+    req: &kiln_api::ResolveComponents,
+) -> Result<kiln_api::ResolvedComponents, ComponentError> {
+    let policy = policy(app, org).await?;
+    let prefixes = policy
+        .prefixes()
+        .map_err(|e| ComponentError(e.to_string()))?;
+    let now = app.clock.now();
+    let mut out = Vec::new();
+    for written in &req.refs {
+        let locked = req.lock.get(written);
+        let mut r = kiln_api::ResolvedComponent {
+            reference: written.clone(),
+            ..Default::default()
+        };
+        match resolve_one(
+            app, org, &policy, &prefixes, written, locked, req.now, now, &mut r,
+        )
+        .await
+        {
+            Ok(entry) => {
+                if let Some(l) = locked.filter(|l| l.digest != entry.digest)
+                    && let Ok(a) = app
+                        .components
+                        .registry()
+                        .pull(&l.repository, &l.digest)
+                        .await
+                {
+                    r.previous_manifest = Some(String::from_utf8_lossy(&a.config).into_owned());
+                }
+                r.entry = Some(entry);
+            }
+            Err(e) => r.error = Some(e.0),
+        }
+        out.push(r);
+    }
+    Ok(kiln_api::ResolvedComponents { components: out })
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn resolve_one(
+    app: &App,
+    org: OrgId,
+    policy: &Policy,
+    prefixes: &Prefixes,
+    written: &str,
+    locked: Option<&kiln_api::LockedComponent>,
+    skip_cooldown: bool,
+    now: time::OffsetDateTime,
+    out: &mut kiln_api::ResolvedComponent,
+) -> Result<kiln_api::LockedComponent, ComponentError> {
+    let chain = |e: &dyn std::error::Error| ComponentError(kiln_api::Chain(e).to_string());
+    let reg = app.components.registry();
+    let r = kiln_oci::Ref::parse(written, prefixes).map_err(|e| ComponentError(e.to_string()))?;
+    let Some(signers) = policy.signers(&r.repository)? else {
+        return Err(ComponentError(format!(
+            "the org's component policy has no source for {}",
+            r.repository
+        )));
+    };
+    let tags = reg.tags(&r.repository).await.map_err(|e| chain(&e))?;
+    if let Some(l) = locked.filter(|l| l.repository == r.repository)
+        && let Some(tag) = tags
+            .iter()
+            .find(|t| kiln_oci::version::tag_version(t).is_some_and(|v| v.to_string() == l.version))
+        && let Some(d) = reg
+            .digest(&r.repository, tag)
+            .await
+            .map_err(|e| chain(&e))?
+        && d != l.digest
+    {
+        return Err(ComponentError(format!(
+            "the tag of locked version {} now points at {d} instead of {}: a moved tag is a probable compromise, so nothing was updated",
+            l.version, l.digest
+        )));
+    }
+    let cooldown_applies =
+        !skip_cooldown && !prefixes.is_kiln(&r.repository) && !policy.is_own(&r.repository);
+    let cooldown = time::Duration::days(i64::try_from(policy.cooldown()).unwrap_or(3));
+    let candidates = r.range.candidates(tags.iter().map(String::as_str));
+    if candidates.is_empty() {
+        return Err(ComponentError(format!(
+            "no version in {} matches {}",
+            r.repository, r.range
+        )));
+    }
+    for (version, tag) in candidates {
+        let Some(digest) = reg
+            .digest(&r.repository, tag)
+            .await
+            .map_err(|e| chain(&e))?
+        else {
+            continue;
+        };
+        let entry = kiln_pipeline::lock::Entry {
+            version: version.to_string(),
+            repository: r.repository.clone(),
+            digest: digest.clone(),
+            ..Default::default()
+        };
+        if let Some(b) = policy.blocked(&entry) {
+            return Err(ComponentError(format!(
+                "version {version} is blocked by the org's component policy ({b})"
+            )));
+        }
+        let (signer, signed_at) = if signers.is_empty() {
+            ("unsigned".to_owned(), None)
+        } else {
+            let trust = app
+                .components
+                .trust()
+                .ok_or_else(|| ComponentError("the server has no Sigstore trusted root".into()))?;
+            let bundles = reg
+                .bundles(&r.repository, &digest)
+                .await
+                .map_err(|e| chain(&e))?;
+            let v = bundles
+                .iter()
+                .find_map(|b| trust.verify(b, &digest, &signers).ok())
+                .ok_or_else(|| {
+                    ComponentError(format!(
+                        "version {version} ({digest}) has no signature from {}",
+                        signers
+                            .iter()
+                            .map(ToString::to_string)
+                            .collect::<Vec<_>>()
+                            .join(" or ")
+                    ))
+                })?;
+            (v.signer, v.signed_at)
+        };
+        let a = reg
+            .pull(&r.repository, &digest)
+            .await
+            .map_err(|e| chain(&e))?;
+        let row = match app
+            .store
+            .component_artifact(org, &digest)
+            .await
+            .map_err(|e| chain(&e))?
+        {
+            Some(row) => row,
+            None => store_artifact(app, org, &r.repository, &digest, &a).await?,
+        };
+        let since = signed_at
+            .and_then(|t| time::OffsetDateTime::from_unix_timestamp(t.as_second()).ok())
+            .unwrap_or(row.first_seen);
+        let age = now - since;
+        if cooldown_applies && age < cooldown && locked.is_none_or(|l| l.digest != digest) {
+            out.held.push((version.to_string(), age.whole_hours()));
+            continue;
+        }
+        out.manifest = Some(String::from_utf8_lossy(&a.config).into_owned());
+        return Ok(kiln_api::LockedComponent {
+            version: version.to_string(),
+            repository: r.repository.clone(),
+            digest,
+            signer,
+            signed_at: signed_at.map(|t| t.to_string()),
+            reason: None,
+        });
+    }
+    Err(ComponentError(format!(
+        "every version in range is younger than the {}-day cooldown: {}; pass --now --reason to take one",
+        policy.cooldown(),
+        out.held
+            .iter()
+            .map(|(v, _)| v.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    )))
 }
 
 /// Refuses a compiled pipeline whose third-party `runs: job` components the

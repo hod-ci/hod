@@ -41,6 +41,7 @@ async fn put(
                 expected,
                 sealed: sealed("k1", tag),
                 rule: None,
+                components: None,
                 by: "admin".into(),
             },
         )
@@ -175,6 +176,7 @@ async fn rotation_finds_and_rewraps_other_keys() {
                     expected: None,
                     sealed: sealed(if i == 1 { "new" } else { "old" }, 1),
                     rule: None,
+                    components: None,
                     by: "admin".into(),
                 },
             )

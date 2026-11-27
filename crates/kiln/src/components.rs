@@ -62,10 +62,28 @@ pub(crate) struct UpdateArgs {
     verify: bool,
 }
 
-pub(crate) fn run(cmd: ComponentsCmd) -> Result<ExitCode> {
+pub(crate) fn run(cmd: ComponentsCmd, server: &crate::api::ServerArgs) -> Result<ExitCode> {
     match cmd {
-        ComponentsCmd::Update(args) => update(&args),
+        ComponentsCmd::Update(args) => update(&args, logged_in(server)),
     }
+}
+
+/// The server this machine is logged in to (`kiln login`, or `KILN_SERVER`
+/// with `KILN_TOKEN`), if any: its policy and registry credentials decide.
+fn logged_in(args: &crate::api::ServerArgs) -> Option<crate::api::Api> {
+    let s = args.resolve().ok()?;
+    let token = s.token.clone()?;
+    crate::api::Api::with_token(&s, token).ok()
+}
+
+/// [`logged_in`] with the server named by the environment or `kiln login`
+/// alone, for the commands that compile without server flags.
+fn logged_in_env() -> Option<crate::api::Api> {
+    logged_in(&crate::api::ServerArgs {
+        server: std::env::var("KILN_SERVER").ok().filter(|s| !s.is_empty()),
+        org: std::env::var("KILN_ORG").ok().filter(|s| !s.is_empty()),
+        ..Default::default()
+    })
 }
 
 /// The `kiln/` prefix, overridden with `KILN_COMPONENTS_PREFIX` (a test or
@@ -125,7 +143,12 @@ fn cache() -> Result<PathBuf> {
 
 /// The unpacked files of the component with this digest, fetched if they
 /// aren't in the cache yet.
-fn fetch(rt: &tokio::runtime::Runtime, registry: &Registry, e: &Entry) -> Result<PathBuf> {
+fn fetch(
+    rt: &tokio::runtime::Runtime,
+    registry: &Registry,
+    server: Option<&crate::api::Api>,
+    e: &Entry,
+) -> Result<PathBuf> {
     let dir = cache()?.join(kiln_pipeline::Published::dir(&e.digest));
     if dir.join("component.yaml").exists() {
         // Touched, so pruning keeps what's used.
@@ -133,9 +156,21 @@ fn fetch(rt: &tokio::runtime::Runtime, registry: &Registry, e: &Entry) -> Result
             std::fs::File::open(&dir).and_then(|f| f.set_modified(std::time::SystemTime::now()));
         return Ok(dir);
     }
-    let artifact = rt
-        .block_on(registry.pull(&e.repository, &e.digest))
-        .with_context(|| format!("fetching {}@{}", e.repository, e.digest))?;
+    let artifact = match server {
+        Some(api) => {
+            let org = api.org()?;
+            let resp =
+                api.request(api.get(&format!("/orgs/{org}/components/{}/files", e.digest)))?;
+            let files = resp.bytes()?.to_vec();
+            kiln_oci::Artifact {
+                config: Vec::new(),
+                files,
+            }
+        }
+        None => rt
+            .block_on(registry.pull(&e.repository, &e.digest))
+            .with_context(|| format!("fetching {}@{}", e.repository, e.digest))?,
+    };
     let tmp = dir.with_extension(format!("tmp-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
     artifact.unpack(&tmp)?;
@@ -174,8 +209,9 @@ pub(crate) fn published(
     }
     let rt = runtime()?;
     let registry = Registry::new(auths(None)?);
+    let server = logged_in_env();
     for e in entries {
-        let dir = fetch(&rt, &registry, e)?;
+        let dir = fetch(&rt, &registry, server.as_ref(), e)?;
         published.insert_dir(&e.digest, &dir)?;
         dirs.insert(e.digest.clone(), dir);
     }
@@ -289,7 +325,7 @@ struct Outcome {
     held: Vec<(String, jiff::SignedDuration)>,
 }
 
-fn update(args: &UpdateArgs) -> Result<ExitCode> {
+fn update(args: &UpdateArgs, server: Option<crate::api::Api>) -> Result<ExitCode> {
     let path = match &args.file {
         Some(f) => f.clone(),
         None => crate::find_pipeline().ok_or_else(|| {
@@ -308,6 +344,9 @@ fn update(args: &UpdateArgs) -> Result<ExitCode> {
         refs.retain(|r| args.refs.contains(r));
     }
     let old = read_lock(&root)?.unwrap_or_default();
+    if let Some(api) = server {
+        return update_via_server(args, &api, &root, &src, &refs, &old);
+    }
     let prefixes = prefixes();
     let (signers, unsigned) = parse_signers(&args.signers)?;
     let kiln = kiln_signer()?;
@@ -381,6 +420,100 @@ fn update(args: &UpdateArgs) -> Result<ExitCode> {
     if failed {
         return Ok(ExitCode::FAILURE);
     }
+    finish(args, &root, &old, &new)
+}
+
+/// [`update`] through the server: its policy, credentials and cache.
+fn update_via_server(
+    args: &UpdateArgs,
+    api: &crate::api::Api,
+    root: &Path,
+    src: &str,
+    refs: &[String],
+    old: &Lock,
+) -> Result<ExitCode> {
+    if !args.signers.is_empty() {
+        eprintln!(
+            "note: --signer is for updating without a server; the server's component policy names the signers"
+        );
+    }
+    let to_api = |e: &Entry| kiln_api::LockedComponent {
+        version: e.version.clone(),
+        repository: e.repository.clone(),
+        digest: e.digest.clone(),
+        signer: e.signer.clone(),
+        signed_at: e.signed_at.clone(),
+        reason: e.reason.clone(),
+    };
+    let req = kiln_api::ResolveComponents {
+        refs: refs.to_vec(),
+        lock: old
+            .components
+            .iter()
+            .map(|(k, v)| (k.clone(), to_api(v)))
+            .collect(),
+        now: args.now,
+    };
+    let org = api.org()?;
+    let resolved: kiln_api::ResolvedComponents = api.send(
+        api.post(&format!("/orgs/{org}/components/resolve"))
+            .json(&req),
+    )?;
+    let mut new = Lock::default();
+    for r in kiln_pipeline::published_refs(src) {
+        if !refs.contains(&r)
+            && let Some(e) = old.components.get(&r)
+        {
+            new.components.insert(r, e.clone());
+        }
+    }
+    let mut failed = false;
+    let yaml = |s: &Option<String>| {
+        s.as_deref()
+            .and_then(|t| YamlLoader::load_from_str(t).ok())
+            .and_then(|mut v| (!v.is_empty()).then(|| v.remove(0)))
+    };
+    for c in resolved.components {
+        let held: Vec<(String, jiff::SignedDuration)> = c
+            .held
+            .iter()
+            .map(|(v, h)| (v.clone(), jiff::SignedDuration::from_hours(*h)))
+            .collect();
+        let Some(e) = c.entry else {
+            eprintln!("{}: {}", c.reference, c.error.unwrap_or_default());
+            failed = true;
+            continue;
+        };
+        let mut entry = Entry {
+            version: e.version,
+            repository: e.repository,
+            digest: e.digest,
+            signer: e.signer,
+            signed_at: e.signed_at,
+            reason: None,
+        };
+        if args.now {
+            entry.reason.clone_from(&args.reason);
+        }
+        let before = old.components.get(&c.reference);
+        print_change(&c.reference, before, &entry, &held);
+        if before.is_none_or(|b| b.digest != entry.digest)
+            && let Some(after) = yaml(&c.manifest)
+        {
+            for line in review(yaml(&c.previous_manifest).as_ref(), &after) {
+                println!("  {line}");
+            }
+        }
+        new.components.insert(c.reference, entry);
+    }
+    if failed {
+        return Ok(ExitCode::FAILURE);
+    }
+    finish(args, root, old, &new)
+}
+
+/// Writes the lock, or with `--verify` only checks it.
+fn finish(args: &UpdateArgs, root: &Path, old: &Lock, new: &Lock) -> Result<ExitCode> {
     let path = root.join(lock::FILE);
     if args.verify {
         if new == old {
@@ -400,6 +533,32 @@ fn update(args: &UpdateArgs) -> Result<ExitCode> {
         println!("{} is current", lock::FILE);
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// The held versions and the version change of one component.
+fn print_change(
+    written: &str,
+    old: Option<&Entry>,
+    new: &Entry,
+    held: &[(String, jiff::SignedDuration)],
+) {
+    for (v, age) in held {
+        println!(
+            "{written}: {v} held back: {}h old, younger than the cooldown",
+            age.as_hours()
+        );
+    }
+    match old {
+        Some(o) if o.digest == new.digest => {}
+        Some(o) => println!(
+            "{written}: {} → {} ({}, {})",
+            o.version, new.version, new.digest, new.signer
+        ),
+        None => println!(
+            "{written}: {} ({}, {})",
+            new.version, new.digest, new.signer
+        ),
+    }
 }
 
 struct Resolve<'a> {
@@ -503,23 +662,9 @@ fn report(
     new: &Entry,
     held: &[(String, jiff::SignedDuration)],
 ) {
-    for (v, age) in held {
-        println!(
-            "{written}: {v} held back: {}h old, the cooldown is {}h",
-            age.as_hours(),
-            COOLDOWN.as_hours()
-        );
-    }
-    match old {
-        Some(o) if o.digest == new.digest => return,
-        Some(o) => println!(
-            "{written}: {} → {} ({}, {})",
-            o.version, new.version, new.digest, new.signer
-        ),
-        None => println!(
-            "{written}: {} ({}, {})",
-            new.version, new.digest, new.signer
-        ),
+    print_change(written, old, new, held);
+    if old.is_some_and(|o| o.digest == new.digest) {
+        return;
     }
     let manifest = |e: &Entry| -> Option<Yaml> {
         let a = rt.block_on(registry.pull(&e.repository, &e.digest)).ok()?;

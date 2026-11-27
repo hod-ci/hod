@@ -83,6 +83,7 @@ async fn store_values(store: &Store, keys: &Keyring, org: OrgId, project: Uuid) 
             expected: None,
             sealed,
             rule: None,
+            components: None,
             by: "admin".into(),
         };
         assert_eq!(
@@ -265,6 +266,7 @@ async fn a_value_moved_to_another_secret_does_not_open() {
                 expected: None,
                 sealed: decoy,
                 rule: None,
+                components: None,
                 by: "admin".into(),
             },
         )

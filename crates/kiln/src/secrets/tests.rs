@@ -39,6 +39,7 @@ fn values_never_print() {
     let set = SetSecret {
         value: v,
         rule: None,
+        components: None,
     };
     assert!(!format!("{set:?}").contains("npm_"));
 }

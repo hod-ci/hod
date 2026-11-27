@@ -87,6 +87,10 @@ pub struct SealedRow {
     /// The CEL rule over the run's event that must hold for the secret to
     /// be released; empty for none.
     pub rule: String,
+    /// The published components (`kiln/deploy`) whose steps alone get it:
+    /// the seal (docs/design/components.md, section 8). Empty for any step
+    /// granted it.
+    pub components: Vec<String>,
     /// The value.
     pub sealed: Sealed,
 }
@@ -105,6 +109,9 @@ pub struct PutSecret {
     pub sealed: Sealed,
     /// A new rule; `None` keeps the current one (none, when creating).
     pub rule: Option<String>,
+    /// New components it's sealed to; `None` keeps the current ones (none,
+    /// when creating).
+    pub components: Option<Vec<String>>,
     /// Who sets it.
     pub by: String,
 }
@@ -169,8 +176,8 @@ impl Store {
         let Some(expected) = p.expected else {
             let id = sqlx::query_scalar!(
                 r#"INSERT INTO secrets (org_id, project_id, name, rule, version, format, kek_id,
-                                        wrapped_key, ciphertext, created_by, updated_by)
-                   VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)
+                                        wrapped_key, ciphertext, created_by, updated_by, components)
+                   VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $11)
                    ON CONFLICT (org_id, project_id, name) DO NOTHING
                    RETURNING id"#,
                 org.0,
@@ -182,7 +189,8 @@ impl Store {
                 p.sealed.kek_id,
                 p.sealed.wrapped_key,
                 p.sealed.ciphertext,
-                p.by
+                p.by,
+                &p.components.clone().unwrap_or_default()
             )
             .fetch_optional(&self.pool)
             .await?;
@@ -194,7 +202,8 @@ impl Store {
         let replaced = sqlx::query!(
             r#"UPDATE secrets
                SET version = $5, format = $6, kek_id = $7, wrapped_key = $8, ciphertext = $9,
-                   rule = coalesce($10, rule), updated_by = $11, updated_at = kiln_now()
+                   rule = coalesce($10, rule), updated_by = $11, updated_at = kiln_now(),
+                   components = coalesce($12, components)
                WHERE org_id = $1 AND project_id IS NOT DISTINCT FROM $2 AND name = $3
                  AND version = $4"#,
             org.0,
@@ -207,7 +216,8 @@ impl Store {
             p.sealed.wrapped_key,
             p.sealed.ciphertext,
             p.rule,
-            p.by
+            p.by,
+            p.components.as_deref()
         )
         .execute(&self.pool)
         .await?
@@ -341,7 +351,7 @@ impl Store {
         name: &str,
     ) -> Result<Option<SealedRow>> {
         let r = sqlx::query!(
-            "SELECT id, project_id, name, rule, version, format, kek_id, wrapped_key, ciphertext
+            "SELECT id, project_id, name, rule, components, version, format, kek_id, wrapped_key, ciphertext
              FROM secrets
              WHERE org_id = $1 AND project_id IS NOT DISTINCT FROM $2 AND name = $3",
             org.0,
@@ -356,6 +366,7 @@ impl Store {
             project_id: r.project_id,
             name: r.name,
             rule: r.rule,
+            components: r.components,
             version: r.version,
             sealed: Sealed {
                 format: r.format,
@@ -425,6 +436,8 @@ impl Store {
                 project_id: r.project_id,
                 name: r.name,
                 rule: r.rule,
+                // Rotation rewraps keys; it never releases the value.
+                components: Vec::new(),
                 version: r.version,
                 sealed: Sealed {
                     format: r.format,

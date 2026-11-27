@@ -1098,6 +1098,12 @@ pub struct SetSecret {
     /// current rule stays (none, for a new secret).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rule: Option<String>,
+    /// The published components whose steps alone get it, by name without
+    /// a version (`kiln/deploy`): the seal (docs/design/components.md,
+    /// section 8). Empty for none. Absent: the current ones stay (none, for
+    /// a new secret).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub components: Option<Vec<String>>,
 }
 
 /// `PATCH /api/v1/orgs/{org}/secrets/{name}` or
@@ -1234,3 +1240,75 @@ pub fn repo_key(url: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests;
+
+/// A locked component, as `kiln.lock` holds it (docs/design/components.md,
+/// section 8).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct LockedComponent {
+    /// The exact version.
+    pub version: String,
+    /// Registry host and path.
+    pub repository: String,
+    /// The manifest digest.
+    pub digest: String,
+    /// Who signed it: `key:<name>`, `keyless:<issuer>:<identity>` or
+    /// `unsigned`.
+    pub signer: String,
+    /// When it was signed (RFC 3339), if the signature proved a time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signed_at: Option<String>,
+    /// Why the cooldown was skipped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// `POST /api/v1/orgs/{org}/components/resolve`: resolve published
+/// components under the org's policy, for `kiln components update`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct ResolveComponents {
+    /// The references, as `uses:` writes them.
+    pub refs: Vec<String>,
+    /// What `kiln.lock` holds now, by reference: for the tag-move alarm and
+    /// the change report.
+    #[serde(default)]
+    pub lock: std::collections::BTreeMap<String, LockedComponent>,
+    /// Skip the cooldown (`--now`).
+    #[serde(default)]
+    pub now: bool,
+}
+
+/// What resolving found for each reference.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ResolvedComponents {
+    /// In the order asked.
+    pub components: Vec<ResolvedComponent>,
+}
+
+/// One reference, resolved or not.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ResolvedComponent {
+    /// As asked.
+    pub reference: String,
+    /// What to lock, unless `error` says why not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry: Option<LockedComponent>,
+    /// Why it can't be locked: policy, signatures, a moved tag, the
+    /// cooldown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    /// Newer versions the cooldown holds back, with their age in hours.
+    #[serde(default)]
+    pub held: Vec<(String, i64)>,
+    /// The resolved version's `component.yaml`, and the locked one's, for
+    /// the change report.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manifest: Option<String>,
+    /// The locked version's `component.yaml`, if it changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_manifest: Option<String>,
+}

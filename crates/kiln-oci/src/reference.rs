@@ -67,6 +67,16 @@ impl Prefixes {
             .map(|(p, r)| (p.as_str(), r.as_str()))
     }
 
+    /// The repository a component name without a version names
+    /// (`kiln/deploy`, `acme/x`, `ghcr.io/acme/x`), or `None`.
+    pub fn repository(&self, name: &str) -> Option<String> {
+        match self.find(name) {
+            Some((prefix, to)) => Some(format!("{to}{}", &name[prefix.len()..])),
+            None if has_host(name) => Some(name.to_owned()),
+            None => None,
+        }
+    }
+
     /// Whether `repository` is under the `kiln/` prefix: first-party.
     pub fn is_kiln(&self, repository: &str) -> bool {
         self.map

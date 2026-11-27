@@ -332,6 +332,29 @@ fn check_value(name: &str, value: &str) -> Result<(), ApiError> {
     Ok(())
 }
 
+/// A component a secret is sealed to: a published component's name,
+/// without a version (`kiln/deploy`, `ghcr.io/acme/deploy`).
+fn check_component(c: &str) -> Result<(), ApiError> {
+    let ok = !c.is_empty()
+        && c.len() <= 256
+        && !c.contains('@')
+        && !c.starts_with("./")
+        && kiln_oci::Ref::parse(
+            &format!("{c}@v1"),
+            &kiln_oci::Prefixes::with_kiln("x.invalid/"),
+        )
+        .is_ok()
+        || c.starts_with("kiln/")
+            && kiln_oci::Ref::parse(&format!("{c}@v1"), &kiln_oci::Prefixes::default()).is_ok();
+    if ok {
+        Ok(())
+    } else {
+        Err(ApiError::bad_request(format!(
+            "component {c:?}: name a published component without its version, such as kiln/deploy or ghcr.io/acme/deploy"
+        )))
+    }
+}
+
 /// Type-checks a rule: a bool over `event`, cheap enough to evaluate.
 async fn check_rule(rule: &str) -> Result<(), ApiError> {
     if rule.is_empty() {
@@ -401,6 +424,9 @@ async fn set(
     if let Some(r) = &rule {
         check_rule(r).await?;
     }
+    for c in req.components.iter().flatten() {
+        check_component(c)?;
+    }
     for _ in 0..ATTEMPTS {
         let expected = app.store.secret_version(org, project, name).await?;
         let ctx = SecretContext {
@@ -419,6 +445,7 @@ async fn set(
             expected,
             sealed,
             rule: rule.clone(),
+            components: req.components.clone(),
             by: BY.into(),
         };
         let status = match app.store.put_secret(org, put).await? {

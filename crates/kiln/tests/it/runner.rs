@@ -1422,18 +1422,19 @@ async fn a_runner_gets_stored_secrets_and_its_log_is_masked() {
 /// runner that has no registry login: the server fetched and verified it,
 /// and the runner gets its files from the server's storage. Blocking the
 /// version in the org's policy stops the next run.
-#[tokio::test(flavor = "multi_thread")]
-async fn a_published_component_runs_from_the_servers_cache() {
+/// `kiln/hello` published to zot with a key of the test's own and locked
+/// for `pipeline`: the lock, and the policy that trusts the key.
+async fn published_hello(
+    name: &str,
+    pipeline: &str,
+) -> Option<(String, kiln_server::components::Policy)> {
     if !Docker::available_for_tests() {
-        return;
+        return None;
     }
-    let Some(host) = tokio::task::spawn_blocking(kiln_oci::testing::zot)
+    let host = tokio::task::spawn_blocking(kiln_oci::testing::zot)
         .await
-        .unwrap()
-    else {
-        return;
-    };
-    let dir = crate::tmp("e2e-published");
+        .unwrap()?;
+    let dir = crate::tmp(name);
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("hello")).unwrap();
     let pem = kiln_oci::SigningKey::generate().unwrap();
@@ -1454,7 +1455,6 @@ async fn a_published_component_runs_from_the_servers_cache() {
     )
     .unwrap();
     let prefix = format!("{host}/{}/kiln/", kiln_oci::testing::unique("e2e"));
-    let pipeline = "version: 0\non: [push]\njobs:\n  a:\n    image: alpine:3.22\n    steps:\n      - id: h\n        uses: kiln/hello@v1\n      - run: echo \"got $M\"\n        env: {M: '${{ steps.h.outputs.message }}'}\n";
     std::fs::create_dir_all(dir.join(".kiln")).unwrap();
     std::fs::write(dir.join(".kiln/pipeline.yaml"), pipeline).unwrap();
     let cli = |args: &[&str]| {
@@ -1482,19 +1482,34 @@ async fn a_published_component_runs_from_the_servers_cache() {
     ]);
     cli(&["components", "update"]);
     let lock = std::fs::read_to_string(dir.join("kiln.lock")).unwrap();
-
     let policy = kiln_server::components::Policy {
-        kiln_prefix: Some(prefix.clone()),
+        kiln_prefix: Some(prefix),
         kiln_key: Some(public),
         ..Default::default()
     };
-    let Some(s) = TestServer::start_opts(kiln_server::testing::TestOptions {
+    Some((lock, policy))
+}
+
+async fn published_server(policy: &kiln_server::components::Policy) -> Option<TestServer> {
+    TestServer::start_opts(kiln_server::testing::TestOptions {
         runner: TestServer::e2e_settings(),
         components: Some(policy.clone()),
         ..Default::default()
     })
     .await
-    else {
+}
+
+/// A published component, locked by `kiln components update`, runs on a
+/// runner that has no registry login: the server fetched and verified it,
+/// and the runner gets its files from the server's storage. Blocking the
+/// version in the org's policy stops the next run.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_published_component_runs_from_the_servers_cache() {
+    let pipeline = "version: 0\non: [push]\njobs:\n  a:\n    image: alpine:3.22\n    steps:\n      - id: h\n        uses: kiln/hello@v1\n      - run: echo \"got $M\"\n        env: {M: '${{ steps.h.outputs.message }}'}\n";
+    let Some((lock, policy)) = published_hello("e2e-published", pipeline).await else {
+        return;
+    };
+    let Some(s) = published_server(&policy).await else {
         return;
     };
     let repo = GitRepo::new(
@@ -1508,6 +1523,52 @@ async fn a_published_component_runs_from_the_servers_cache() {
     let log = text(&kiln(&s, &["logs", &name]).await);
     assert_eq!(done.result, Some(RunResult::Success), "{log}");
     assert!(log.contains("got hi from the cache"), "{log}");
+
+    // Logged in to the server, the CLI resolves through it (its policy
+    // trusts the key; no KILN_COMPONENTS_* here) and runs with the files
+    // from its cache.
+    let dir = crate::tmp("e2e-published-cli");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join(".kiln")).unwrap();
+    std::fs::write(dir.join(".kiln/pipeline.yaml"), pipeline).unwrap();
+    std::fs::write(dir.join("kiln.lock"), &lock).unwrap();
+    let cli = |args: &[&str]| {
+        crate::kiln_cmd()
+            .args(args)
+            .current_dir(&dir)
+            .env("KILN_SERVER", &s.url)
+            .env("KILN_TOKEN", TEST_TOKEN)
+            .output()
+            .unwrap()
+    };
+    let out = cli(&["components", "update", "--verify"]);
+    assert!(
+        out.status.success(),
+        "{}{}",
+        text(&out),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    std::fs::remove_file(dir.join("kiln.lock")).unwrap();
+    let out = cli(&["components", "update"]);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("kiln.lock")).unwrap(),
+        lock
+    );
+    let mut args = vec!["run"];
+    if let Ok(n) = std::env::var("KILN_DOCKER_NETWORK") {
+        args.extend(["--network", n.leak()]);
+    }
+    let out = cli(&args);
+    let all = format!("{}{}", text(&out), String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success() && all.contains("got hi from the cache"),
+        "{all}"
+    );
 
     // Blocked after it was locked: the next run doesn't start.
     let digest = lock
@@ -1540,4 +1601,50 @@ async fn a_published_component_runs_from_the_servers_cache() {
         body.contains("blocked by the org's component policy"),
         "{body}"
     );
+}
+
+/// A secret sealed to `kiln/hello` goes to a step running it, not to a
+/// `run:` step, nor to a step of the component that sets env:.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_sealed_secret_goes_only_to_its_component() {
+    let job = |steps: &str| {
+        format!("version: 0\non: [push]\njobs:\n  a:\n    image: alpine:3.22\n    steps:\n{steps}")
+    };
+    let good = job("      - uses: kiln/hello@v1\n        secrets: [DEPLOY]\n");
+    let Some((lock, policy)) = published_hello("e2e-sealed", &good).await else {
+        return;
+    };
+    let Some(s) = published_server(&policy).await else {
+        return;
+    };
+    let r = reqwest::Client::new()
+        .put(format!("{}/api/v1/orgs/acme/secrets/DEPLOY", s.url))
+        .bearer_auth(TEST_TOKEN)
+        .json(&serde_json::json!({"value": "deploy-key-0123", "components": ["kiln/hello"]}))
+        .send()
+        .await
+        .unwrap();
+    assert!(r.status().is_success(), "{}", r.text().await.unwrap());
+    let _runner = Runner::start(&s, "e2e-sealed");
+    for (i, (steps, want)) in [
+        (good.clone(), None),
+        (job("      - run: echo hi\n        secrets: [DEPLOY]\n"), Some(ReasonCode::Secret)),
+        (job("      - uses: kiln/hello@v1\n        secrets: [DEPLOY]\n        env: {LD_PRELOAD: /tmp/x.so}\n"), Some(ReasonCode::Config)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let repo = GitRepo::new(&format!("e2e-sealed-{i}"), &[(".kiln/pipeline.yaml", &steps), ("kiln.lock", &lock)]);
+        let run = trigger(&s, &repo).await;
+        let done = wait_for(&s, &run, Duration::from_secs(120), ended).await;
+        let a = job_of(&done, "a");
+        match want {
+            None => assert_eq!(done.result, Some(RunResult::Success), "{:?}", a),
+            Some(code) => assert_eq!(a.reason_code, Some(code), "{steps}: {a:?}"),
+        }
+    }
+}
+
+fn job_of<'a>(r: &'a Run, name: &str) -> &'a Job {
+    r.jobs.iter().find(|j| j.name == name).unwrap()
 }

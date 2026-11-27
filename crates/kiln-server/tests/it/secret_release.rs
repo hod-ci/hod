@@ -62,6 +62,7 @@ impl Fixture {
             expected: None,
             sealed,
             rule: Some(rule.into()),
+            components: None,
             by: "admin".into(),
         };
         let out = self.s.app.store.put_secret(org, put).await.unwrap();

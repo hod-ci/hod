@@ -93,6 +93,18 @@ pub(crate) struct SetArgs {
     /// 'event.is_default_branch'; "" for none [default: the current rule]
     #[arg(long, value_name = "CEL")]
     rule: Option<String>,
+    /// Release it only to steps running this published component (such as
+    /// kiln/deploy), with no env: or dir: of their own; repeat for several
+    /// [default: the current ones]
+    #[arg(
+        long = "component",
+        value_name = "NAME",
+        conflicts_with = "no_components"
+    )]
+    components: Vec<String>,
+    /// Release it to any step granted it again
+    #[arg(long)]
+    no_components: bool,
     #[command(flatten)]
     scope: ScopeArgs,
     #[command(flatten)]
@@ -142,9 +154,17 @@ pub(crate) fn run(cmd: SecretsCmd, server: &ServerArgs) -> Result<ExitCode> {
             // Read the value before anything else can fail on the server.
             let value = read_value(&a.name, a.file.as_deref())?;
             let path = path(&api, &org, &a.scope, &a.name)?;
+            let components = if a.no_components {
+                Some(Vec::new())
+            } else if a.components.is_empty() {
+                None
+            } else {
+                Some(a.components)
+            };
             let resp = api.request(api.put(&path).json(&SetSecret {
                 value,
                 rule: a.rule,
+                components,
             }))?;
             let created = resp.status() == reqwest::StatusCode::CREATED;
             let s: Secret = resp.json()?;

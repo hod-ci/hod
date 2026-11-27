@@ -6,6 +6,114 @@
     "version": "v1"
   },
   "paths": {
+    "/api/v1/orgs/{org}/components/resolve": {
+      "post": {
+        "tags": [
+          "components"
+        ],
+        "summary": "Resolve published components under the org's policy: the version each\nreference takes, or why it can't be locked.",
+        "operationId": "resolve_components",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Org name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolveComponents"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResolvedComponents"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Too many references",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such org",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/components/{digest}/files": {
+      "get": {
+        "tags": [
+          "components"
+        ],
+        "summary": "A component's files, a gzipped tar, from the server's cache: for\n`kiln run` on a machine that can't reach the registry.",
+        "operationId": "get_component_files",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Org name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "digest",
+            "in": "path",
+            "description": "The manifest digest, sha256:<hex>",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The files layer",
+            "content": {
+              "application/gzip": {}
+            }
+          },
+          "404": {
+            "description": "Not in the org's cache: lock it with kiln components update",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{org}/projects": {
       "get": {
         "tags": [
@@ -3509,6 +3617,48 @@
           "ended"
         ]
       },
+      "LockedComponent": {
+        "type": "object",
+        "description": "A locked component, as `kiln.lock` holds it (docs/design/components.md,\nsection 8).",
+        "required": [
+          "version",
+          "repository",
+          "digest",
+          "signer"
+        ],
+        "properties": {
+          "digest": {
+            "type": "string",
+            "description": "The manifest digest."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the cooldown was skipped."
+          },
+          "repository": {
+            "type": "string",
+            "description": "Registry host and path."
+          },
+          "signed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When it was signed (RFC 3339), if the signature proved a time."
+          },
+          "signer": {
+            "type": "string",
+            "description": "Who signed it: `key:<name>`, `keyless:<issuer>:<identity>` or\n`unsigned`."
+          },
+          "version": {
+            "type": "string",
+            "description": "The exact version."
+          }
+        }
+      },
       "LogEnd": {
         "type": "object",
         "description": "The data of a [`LOG_END_EVENT`]: the attempt has ended and its whole\nlog has been sent.",
@@ -3678,6 +3828,115 @@
           }
         },
         "additionalProperties": false
+      },
+      "ResolveComponents": {
+        "type": "object",
+        "description": "`POST /api/v1/orgs/{org}/components/resolve`: resolve published\ncomponents under the org's policy, for `kiln components update`.",
+        "required": [
+          "refs"
+        ],
+        "properties": {
+          "lock": {
+            "type": "object",
+            "description": "What `kiln.lock` holds now, by reference: for the tag-move alarm and\nthe change report.",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/LockedComponent"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "now": {
+            "type": "boolean",
+            "description": "Skip the cooldown (`--now`)."
+          },
+          "refs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The references, as `uses:` writes them."
+          }
+        },
+        "additionalProperties": false
+      },
+      "ResolvedComponent": {
+        "type": "object",
+        "description": "One reference, resolved or not.",
+        "required": [
+          "reference"
+        ],
+        "properties": {
+          "entry": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/LockedComponent",
+                "description": "What to lock, unless `error` says why not."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it can't be locked: policy, signatures, a moved tag, the\ncooldown."
+          },
+          "held": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": false,
+              "prefixItems": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer",
+                  "format": "int64"
+                }
+              ]
+            },
+            "description": "Newer versions the cooldown holds back, with their age in hours."
+          },
+          "manifest": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The resolved version's `component.yaml`, and the locked one's, for\nthe change report."
+          },
+          "previous_manifest": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The locked version's `component.yaml`, if it changes."
+          },
+          "reference": {
+            "type": "string",
+            "description": "As asked."
+          }
+        }
+      },
+      "ResolvedComponents": {
+        "type": "object",
+        "description": "What resolving found for each reference.",
+        "required": [
+          "components"
+        ],
+        "properties": {
+          "components": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ResolvedComponent"
+            },
+            "description": "In the order asked."
+          }
+        }
       },
       "Run": {
         "type": "object",
@@ -4306,6 +4565,16 @@
           "value"
         ],
         "properties": {
+          "components": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "The published components whose steps alone get it, by name without\na version (`kiln/deploy`): the seal (docs/design/components.md,\nsection 8). Empty for none. Absent: the current ones stay (none, for\na new secret)."
+          },
           "rule": {
             "type": [
               "string",

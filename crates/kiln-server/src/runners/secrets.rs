@@ -92,6 +92,9 @@ pub(super) async fn release(
                 granted_to(name, steps, job.def)
             )));
         }
+        if !row.components.is_empty() {
+            sealed(app, job, name, steps, &row.components).await?;
+        }
         // The context is what this lookup asked for: a row copied into
         // another secret fails to open.
         let ctx = SecretContext {
@@ -202,6 +205,56 @@ fn granted_to(name: &str, steps: &[usize], def: &ir::Job) -> String {
         n => format!(" (and {} more steps)", n - 1),
     };
     format!("step {} ({step}) is granted {name}{more}", first + 1)
+}
+
+/// The seal (docs/design/components.md, section 8): a secret sealed to
+/// published components goes only to steps that run one of them, and those
+/// steps may not change the component's environment or directory, so
+/// `LD_PRELOAD` or `NODE_OPTIONS` can't turn it into code of the pipeline's
+/// choosing holding the secret. The trigger verified each component's
+/// signature under the org's policy.
+async fn sealed(
+    app: &App,
+    job: &Job<'_>,
+    name: &str,
+    steps: &[usize],
+    to: &[String],
+) -> Result<(), Refusal> {
+    let policy = crate::components::policy(app, job.org)
+        .await
+        .map_err(|e| Refusal::setup(e.0))?;
+    let prefixes = policy.prefixes().map_err(Refusal::setup)?;
+    let repositories: Vec<String> = to.iter().filter_map(|c| prefixes.repository(c)).collect();
+    for &i in steps {
+        let Some(step) = job.def.steps.get(i) else {
+            continue;
+        };
+        let runs = step
+            .component
+            .as_option()
+            .and_then(|c| c.published.as_option())
+            .is_some_and(|pc| repositories.contains(&pc.repository));
+        if !runs {
+            return Err(denied(format!(
+                "secret {name} is released only to steps running {}, and step {} ({}) doesn't run one",
+                to.join(" or "),
+                i + 1,
+                step.name
+            )));
+        }
+        if !step.env.is_empty() || !step.dir.is_empty() {
+            return Err(Refusal {
+                code: ReasonCode::Config,
+                message: format!(
+                    "step {} ({}) gets secret {name}, which is released only to {}: such a step can't set env: or dir:, which could change what the component runs",
+                    i + 1,
+                    step.name,
+                    to.join(" or ")
+                ),
+            });
+        }
+    }
+    Ok(())
 }
 
 fn denied(message: String) -> Refusal {

@@ -2045,6 +2045,12 @@ Options:
       --rule <CEL>
           Release it only to runs this CEL rule holds for, such as 'event.is_default_branch'; "" for none [default: the current rule]
 
+      --component <NAME>
+          Release it only to steps running this published component (such as kiln/deploy), with no env: or dir: of their own; repeat for several [default: the current ones]
+
+      --no-components
+          Release it to any step granted it again
+
       --project <PROJECT>
           The project [default: this checkout's project]
 

@@ -5,6 +5,7 @@
 //! Every route needs the admin token, except forge webhooks, which are
 //! signed instead, and the runner downloads, which are public. Errors are RFC 9457 problem details.
 
+mod components;
 mod logs;
 mod runner_downloads;
 mod runners;
@@ -104,6 +105,8 @@ fn routes() -> OpenApiRouter<Arc<App>> {
         .routes(routes!(schedules::resume_schedule))
         .routes(routes!(schedules::run_schedule))
         .routes(routes!(schedules::list_fires))
+        .routes(routes!(components::resolve_components))
+        .routes(routes!(components::get_component_files))
         .routes(routes!(secrets::list_secrets))
         .routes(routes!(
             secrets::get_org_secret,

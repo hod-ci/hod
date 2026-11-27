@@ -308,13 +308,14 @@ What C1 left for later:
 ### Phase C2: Publishing, lock and trust
 - [x] The artifact format, and `kiln component publish` (push, attach the signature): `crates/kiln-oci` (references, versions, the artifact, registries through `oci-client`, key signing and verification of key and keyless bundles through `sigstore-verify`), `kiln component publish --key | --no-sign`. Tested against zot (referrers API) and registry:3 (the referrers tag).
 - [x] `kiln.lock` (`crates/kiln-pipeline/src/lock.rs`), the compiler's check against it (`compile_with_published`, IR `Component.published`), and `kiln components update` (diff, tag-move alarm, cooldown, `--now --reason`, `--verify`), without a server so far: registries directly, `kiln/` verified with the project key, third-party signers with `--signer`. `kiln run` fetches locked digests into `<cache>/components/`, pruned after 7 days unused. The digest pins the content, so a run doesn't re-verify the signature.
-- [ ] Server (built 2026-11-28 except the seal, and the CLI through the server):
+- [x] Server (built 2026-11-28):
   - registry credentials in the server config (`[[components.registries]]`);
   - a resolver on `oci-client`;
   - verification on `sigstore-verify`;
   - the per-org policy from `[components]`;
   - the artifact cache by digest and a runner endpoint;
-  - the seal on identity-released steps.
+  - the seal: a secret set with `--component kiln/deploy` goes only to steps running it, and those steps can't set `env:` or `dir:` (reason code `config`); refused at assignment;
+  - the CLI through the server when logged in: `POST /orgs/{org}/components/resolve` for `kiln components update`, `GET /orgs/{org}/components/{digest}/files` for `kiln run`.
 - [x] Runner: fetch components by digest from the server, and pull images by digest. The files come through the assignment (`JobAssignment.components`, presigned blob URLs, checked against their SHA-256), so a runner never talks to a component's registry.
 - [ ] `components/` in the Kiln repo:
   - `install-release`, `setup-go`, `npm-auth`, `oci-login` (`post:` logs out) and `maven-settings` (`runs: job`);

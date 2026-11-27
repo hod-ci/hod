@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, project_id, name, rule, version, format, kek_id, wrapped_key, ciphertext\n             FROM secrets\n             WHERE org_id = $1 AND project_id IS NOT DISTINCT FROM $2 AND name = $3",
+  "query": "SELECT id, project_id, name, rule, components, version, format, kek_id, wrapped_key, ciphertext\n             FROM secrets\n             WHERE org_id = $1 AND project_id IS NOT DISTINCT FROM $2 AND name = $3",
   "describe": {
     "columns": [
       {
@@ -49,6 +49,17 @@
       },
       {
         "ordinal": 4,
+        "name": "components",
+        "type_info": "TextArray",
+        "origin": {
+          "Table": {
+            "table": "secrets",
+            "name": "components"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
         "name": "version",
         "type_info": "Int4",
         "origin": {
@@ -59,7 +70,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "format",
         "type_info": "Int2",
         "origin": {
@@ -70,7 +81,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "kek_id",
         "type_info": "Text",
         "origin": {
@@ -81,7 +92,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "wrapped_key",
         "type_info": "Bytea",
         "origin": {
@@ -92,7 +103,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "ciphertext",
         "type_info": "Bytea",
         "origin": {
@@ -119,8 +130,9 @@
       false,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "278b073420ae189e11c0e44e66c365385fc396212bf36fb608e65383b317f6f8"
+  "hash": "f1bca49e04f18a7e06e4830b7872777ad253ff13e3878b1013fdeafcdbf95126"
 }

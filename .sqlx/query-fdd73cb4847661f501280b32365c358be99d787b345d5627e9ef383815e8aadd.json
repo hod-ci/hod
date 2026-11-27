@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO secrets (org_id, project_id, name, rule, version, format, kek_id,\n                                        wrapped_key, ciphertext, created_by, updated_by)\n                   VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)\n                   ON CONFLICT (org_id, project_id, name) DO NOTHING\n                   RETURNING id",
+  "query": "INSERT INTO secrets (org_id, project_id, name, rule, version, format, kek_id,\n                                        wrapped_key, ciphertext, created_by, updated_by, components)\n                   VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10, $11)\n                   ON CONFLICT (org_id, project_id, name) DO NOTHING\n                   RETURNING id",
   "describe": {
     "columns": [
       {
@@ -26,12 +26,13 @@
         "Text",
         "Bytea",
         "Bytea",
-        "Text"
+        "Text",
+        "TextArray"
       ]
     },
     "nullable": [
       false
     ]
   },
-  "hash": "6a1f9718b282431403df9ea399c44d952a9dd2dc5a2ae272796a0a836fc94812"
+  "hash": "fdd73cb4847661f501280b32365c358be99d787b345d5627e9ef383815e8aadd"
 }
