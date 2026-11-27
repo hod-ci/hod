@@ -1,11 +1,14 @@
 //! `kiln-runner job`: runs one job in its own process, for the runner
 //! supervisor (ADR-0010, docs/design/runner-protocol.md section 10). The job
 //! is read from stdin, events and storage requests go to stdout, and replies
-//! come back on stdin. The process holds no credentials and makes no network
-//! calls: the supervisor checks out the source and moves blobs.
+//! come back on stdin. The process makes no network calls and holds no
+//! credential of the runner's or the job's: the supervisor checks out the
+//! source and moves blobs. It holds the values of the secrets the server
+//! released to the job (docs/design/secrets.md, section 5), and gives each
+//! step only what it is granted.
 
 use kiln_runner_proto::kiln::runner::v1 as rp;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{self, Stdout};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -38,6 +41,7 @@ pub(crate) fn outcome(code: Option<ReasonCode>) -> rp::JobOutcome {
         Some(ReasonCode::MissingOutput) => O::JOB_OUTCOME_MISSING_OUTPUT,
         Some(ReasonCode::BadOutput) => O::JOB_OUTCOME_BAD_OUTPUT,
         Some(ReasonCode::OutputConflict) => O::JOB_OUTCOME_OUTPUT_CONFLICT,
+        Some(ReasonCode::Secret) => O::JOB_OUTCOME_SECRET,
         Some(ReasonCode::Expression) => O::JOB_OUTCOME_EXPRESSION,
         Some(ReasonCode::Setup) => O::JOB_OUTCOME_SETUP,
         Some(ReasonCode::Storage) => O::JOB_OUTCOME_STORAGE,
@@ -57,8 +61,11 @@ pub(crate) fn outcome(code: Option<ReasonCode>) -> rp::JobOutcome {
 /// Runs the job the supervisor sends, then exits. The job's result travels
 /// in `JobDone`; the exit code is non-zero only when the pipe itself failed.
 pub(crate) fn run() -> Result<ExitCode> {
+    // It holds secret values: no core dumps, and no other process of the
+    // runner's user may read its memory.
+    crate::no_dumps().map_err(|e| format!("disabling core dumps: {e}"))?;
     let mut stdin = io::stdin();
-    let start = match read_frame::<pipe::SupervisorMessage>(&mut stdin)? {
+    let mut start = match read_frame::<pipe::SupervisorMessage>(&mut stdin)? {
         Some(pipe::SupervisorMessage {
             message: Some(supervisor_message::Message::Start(start)),
             ..
@@ -85,9 +92,11 @@ pub(crate) fn run() -> Result<ExitCode> {
         });
     }
 
+    let secrets = take_secrets(&mut start);
     let reporter = Arc::new(Events::new(out.clone()));
     let (ended, reason, outputs) = match run_job(
         &start,
+        secrets,
         cancel.clone(),
         docker.clone(),
         out.clone(),
@@ -124,8 +133,26 @@ pub(crate) fn run() -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
+/// The assignment's secret values, out of the message, which is wiped.
+fn take_secrets(start: &mut pipe::JobStart) -> BTreeMap<String, secrecy::SecretString> {
+    use zeroize::Zeroize;
+    let Some(a) = start.assignment.as_option_mut() else {
+        return BTreeMap::new();
+    };
+    let mut out = BTreeMap::new();
+    for mut s in std::mem::take(&mut a.secrets) {
+        out.insert(
+            std::mem::take(&mut s.name),
+            secrecy::SecretString::from(s.value.as_str()),
+        );
+        s.value.zeroize();
+    }
+    out
+}
+
 fn run_job(
     start: &pipe::JobStart,
+    secrets: BTreeMap<String, secrecy::SecretString>,
     cancel: Arc<AtomicBool>,
     docker: Docker,
     out: Arc<Out>,
@@ -159,11 +186,9 @@ fn run_job(
     let source = Source::from_git(Path::new(&start.source_dir))?;
 
     let mut opts = Options::new(source, work_dir.join("state"));
-    // Until the server releases stored secrets to jobs (docs/design/secrets.md,
-    // S4), a job granted any fails before it starts.
-    opts.missing_secret_hint = ". The server stores secrets (kiln secrets set) but doesn't give \
-        them to jobs yet; until it does, run jobs that need secrets with kiln run --secret"
-        .into();
+    // The server sent every secret a step that runs is granted; the engine
+    // gives each step its own.
+    opts.secrets = secrets;
     if !a.default_image.is_empty() {
         opts.default_image = a.default_image.clone();
     }

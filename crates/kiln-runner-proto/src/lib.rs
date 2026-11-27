@@ -37,6 +37,11 @@ mod tests {
                 token: "kpush_secret-grant".into(),
                 ..Default::default()
             }],
+            secrets: vec![ir::SecretValue {
+                name: "NPM_TOKEN".into(),
+                value: "npm_secret-value".into(),
+                ..Default::default()
+            }],
             ..Default::default()
         };
         let credential = ir::Credential {
@@ -63,9 +68,11 @@ mod tests {
         };
         let debug =
             format!("{assignment:?} {credential:?} {register:?} {assertion:?} {blob:?} {upload:?}");
-        assert!(!debug.contains("secret"), "{debug}");
+        // Every value above holds "secret-"; field names such as `secrets`
+        // don't.
+        assert!(!debug.contains("secret-"), "{debug}");
         assert!(
-            debug.contains("step: 3") && debug.contains("cache/abc"),
+            debug.contains("step: 3") && debug.contains("NPM_TOKEN") && debug.contains("cache/abc"),
             "{debug}"
         );
     }

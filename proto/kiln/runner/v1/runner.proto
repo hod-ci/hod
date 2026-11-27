@@ -218,6 +218,19 @@ message JobAssignment {
   // Milliseconds no job may run longer than, whatever its `timeout:`;
   // 0 for no cap.
   uint64 max_job_timeout_ms = 18;
+  // The stored secrets the job's steps are granted, released to this run
+  // (docs/design/secrets.md, section 5). Each is sent once, whatever the
+  // number of steps granted it: the job's steps say which get which, and
+  // under which variable.
+  repeated SecretValue secrets = 19;
+}
+
+// SecretValue is a stored secret's value.
+message SecretValue {
+  // Its name, as steps are granted it.
+  string name = 1;
+  // Its value.
+  string value = 2 [debug_redact = true];
 }
 
 // NeededJob is a job that the assigned job needs.
@@ -391,6 +404,9 @@ enum JobOutcome {
   // A step wrote an output that isn't of its declared type, or is too
   // large.
   JOB_OUTCOME_BAD_OUTPUT = 12;
+  // A step is granted a secret it can't have: it isn't set, or it isn't
+  // released to the run (docs/design/secrets.md, section 5).
+  JOB_OUTCOME_SECRET = 13;
 }
 
 // CompleteJobResponse acknowledges a completed job.

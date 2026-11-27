@@ -84,6 +84,9 @@ pub struct SealedRow {
     pub name: String,
     /// The version the value was sealed for.
     pub version: i32,
+    /// The CEL rule over the run's event that must hold for the secret to
+    /// be released; empty for none.
+    pub rule: String,
     /// The value.
     pub sealed: Sealed,
 }
@@ -128,6 +131,8 @@ pub enum PutOutcome {
 pub struct Release {
     /// The job.
     pub job_id: Uuid,
+    /// The job's attempt it was released to, from 1.
+    pub attempt: i32,
     /// The step, by index in the job.
     pub step: i32,
     /// Where the secret was found: `None` for the org's.
@@ -336,7 +341,7 @@ impl Store {
         name: &str,
     ) -> Result<Option<SealedRow>> {
         let r = sqlx::query!(
-            "SELECT id, project_id, name, version, format, kek_id, wrapped_key, ciphertext
+            "SELECT id, project_id, name, rule, version, format, kek_id, wrapped_key, ciphertext
              FROM secrets
              WHERE org_id = $1 AND project_id IS NOT DISTINCT FROM $2 AND name = $3",
             org.0,
@@ -350,6 +355,7 @@ impl Store {
             id: r.id,
             project_id: r.project_id,
             name: r.name,
+            rule: r.rule,
             version: r.version,
             sealed: Sealed {
                 format: r.format,
@@ -358,6 +364,20 @@ impl Store {
                 ciphertext: r.ciphertext,
             },
         }))
+    }
+
+    /// The secret a job of `project` gets for `name`: the project's own,
+    /// or else the org-wide one (docs/design/secrets.md, section 5).
+    pub async fn find_secret(
+        &self,
+        org: OrgId,
+        project_id: Uuid,
+        name: &str,
+    ) -> Result<Option<SealedRow>> {
+        if let Some(row) = self.sealed_secret(org, Some(project_id), name).await? {
+            return Ok(Some(row));
+        }
+        self.sealed_secret(org, None, name).await
     }
 
     /// How many secrets each key-encryption key wrapped, across orgs.
@@ -383,7 +403,8 @@ impl Store {
     ) -> Result<Vec<SealedRow>> {
         let (after_org, after_id) = after.map_or((None, None), |(o, i)| (Some(o.0), Some(i)));
         let rows = sqlx::query!(
-            "SELECT org_id, id, project_id, name, version, format, kek_id, wrapped_key, ciphertext
+            "SELECT org_id, id, project_id, name, rule, version, format, kek_id, wrapped_key,
+                    ciphertext
              FROM secrets
              WHERE kek_id <> $1
                AND ($2::uuid IS NULL OR (org_id, id) > ($2, $3::uuid))
@@ -403,6 +424,7 @@ impl Store {
                 id: r.id,
                 project_id: r.project_id,
                 name: r.name,
+                rule: r.rule,
                 version: r.version,
                 sealed: Sealed {
                     format: r.format,
@@ -441,10 +463,12 @@ impl Store {
     /// Records that a secret was released to a job.
     pub async fn record_secret_release(&self, org: OrgId, r: &Release) -> Result<()> {
         sqlx::query!(
-            "INSERT INTO secret_releases (org_id, job_id, step, project_id, secret_name, version)
-             VALUES ($1, $2, $3, $4, $5, $6)",
+            "INSERT INTO secret_releases
+                 (org_id, job_id, attempt, step, project_id, secret_name, version)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)",
             org.0,
             r.job_id,
+            r.attempt,
             r.step,
             r.project_id,
             r.secret_name,
@@ -458,7 +482,7 @@ impl Store {
     /// A job's secret releases, in the order they were recorded.
     pub async fn secret_releases(&self, org: OrgId, job_id: Uuid) -> Result<Vec<Release>> {
         let rows = sqlx::query!(
-            "SELECT job_id, step, project_id, secret_name, version FROM secret_releases
+            "SELECT job_id, attempt, step, project_id, secret_name, version FROM secret_releases
              WHERE org_id = $1 AND job_id = $2 ORDER BY id",
             org.0,
             job_id
@@ -469,6 +493,7 @@ impl Store {
             .into_iter()
             .map(|r| Release {
                 job_id: r.job_id,
+                attempt: r.attempt,
                 step: r.step,
                 project_id: r.project_id,
                 secret_name: r.secret_name,

@@ -4158,6 +4158,16 @@ pub struct JobAssignmentView<'a> {
     ///
     /// Field 18: `max_job_timeout_ms`
     pub max_job_timeout_ms: u64,
+    /// The stored secrets the job's steps are granted, released to this run
+    /// (docs/design/secrets.md, section 5). Each is sent once, whatever the
+    /// number of steps granted it: the job's steps say which get which, and
+    /// under which variable.
+    ///
+    /// Field 19: `secrets`
+    pub secrets: ::buffa::RepeatedView<
+        'a,
+        super::super::__buffa::view::SecretValueView<'a>,
+    >,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::core::fmt::Debug for JobAssignmentView<'a> {
@@ -4181,6 +4191,7 @@ impl<'a> ::core::fmt::Debug for JobAssignmentView<'a> {
             .field("push_grants", &self.push_grants)
             .field("job_timeout_ms", &self.job_timeout_ms)
             .field("max_job_timeout_ms", &self.max_job_timeout_ms)
+            .field("secrets", &self.secrets)
             .finish()
     }
 }
@@ -4424,6 +4435,26 @@ impl<'a> ::buffa::MessageView<'a> for JobAssignmentView<'a> {
                         )?,
                     );
             }
+            19u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                ctx.register_element_memory(
+                    ::core::mem::size_of::<
+                        super::super::__buffa::view::SecretValueView,
+                    >(),
+                )?;
+                view.secrets
+                    .push(
+                        <super::super::__buffa::view::SecretValueView as ::buffa::MessageView>::decode_view_ctx(
+                            sub,
+                            __sub_ctx,
+                        )?,
+                    );
+            }
             7u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
@@ -4564,6 +4595,11 @@ impl<'a> ::buffa::MessageView<'a> for JobAssignmentView<'a> {
                 .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
             job_timeout_ms: self.job_timeout_ms,
             max_job_timeout_ms: self.max_job_timeout_ms,
+            secrets: self
+                .secrets
+                .iter()
+                .map(|v| v.to_owned_from_source(__buffa_src))
+                .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -4678,6 +4714,14 @@ impl<'a> ::buffa::ViewEncode<'a> for JobAssignmentView<'a> {
             size
                 += 2u64
                     + ::buffa::types::uint64_encoded_len(self.max_job_timeout_ms) as u64;
+        }
+        for v in &self.secrets {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 2u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
         }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
@@ -4801,6 +4845,14 @@ impl<'a> ::buffa::ViewEncode<'a> for JobAssignmentView<'a> {
         }
         if self.max_job_timeout_ms != 0u64 {
             ::buffa::types::put_uint64_field(18u32, self.max_job_timeout_ms, buf);
+        }
+        for v in &self.secrets {
+            ::buffa::types::put_len_delimited_header(
+                19u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            v.write_to(__cache, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -4929,6 +4981,9 @@ impl<'__a> ::serde::Serialize for JobAssignmentView<'__a> {
                     "maxJobTimeoutMs",
                     &::buffa::json_helpers::ProtoJson(&self.max_job_timeout_ms),
                 )?;
+        }
+        if !self.secrets.is_empty() {
+            __map.serialize_entry("secrets", &*self.secrets)?;
         }
         __map.end()
     }
@@ -5180,6 +5235,18 @@ impl JobAssignmentOwnedView {
     pub fn max_job_timeout_ms(&self) -> u64 {
         self.0.reborrow().max_job_timeout_ms
     }
+    /// The stored secrets the job's steps are granted, released to this run
+    /// (docs/design/secrets.md, section 5). Each is sent once, whatever the
+    /// number of steps granted it: the job's steps say which get which, and
+    /// under which variable.
+    ///
+    /// Field 19: `secrets`
+    #[must_use]
+    pub fn secrets(
+        &self,
+    ) -> &::buffa::RepeatedView<'_, super::super::__buffa::view::SecretValueView<'_>> {
+        &self.0.reborrow().secrets
+    }
 }
 impl ::core::convert::From<::buffa::OwnedView<JobAssignmentView<'static>>>
 for JobAssignmentOwnedView {
@@ -5204,6 +5271,292 @@ impl ::buffa::HasMessageView for super::super::JobAssignment {
     type ViewHandle = JobAssignmentOwnedView;
 }
 impl ::serde::Serialize for JobAssignmentOwnedView {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        ::serde::Serialize::serialize(&self.0, __s)
+    }
+}
+/// SecretValue is a stored secret's value.
+#[derive(Clone, Default)]
+pub struct SecretValueView<'a> {
+    /// Its name, as steps are granted it.
+    ///
+    /// Field 1: `name`
+    pub name: &'a str,
+    /// Its value.
+    ///
+    /// Field 2: `value`
+    pub value: &'a str,
+    pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
+}
+impl<'a> ::core::fmt::Debug for SecretValueView<'a> {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("SecretValueView")
+            .field("name", &self.name)
+            .field("value", &::core::format_args!("[REDACTED]"))
+            .finish()
+    }
+}
+impl<'a> ::buffa::MessageView<'a> for SecretValueView<'a> {
+    type Owned = super::super::SecretValue;
+    fn decode_view(buf: &'a [u8]) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
+        let __elem = ::core::cell::Cell::new(::buffa::DEFAULT_ELEMENT_MEMORY_LIMIT);
+        <Self as ::buffa::MessageView>::decode_view_ctx(
+            buf,
+            ::buffa::DecodeContext::new(::buffa::RECURSION_LIMIT, &__limit)
+                .with_element_memory(&__elem),
+        )
+    }
+    fn decode_view_with_ctx(
+        buf: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        <Self as ::buffa::MessageView>::decode_view_ctx(buf, ctx)
+    }
+    #[inline]
+    fn merge_view_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        cur: &'a [u8],
+        before_tag: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<&'a [u8], ::buffa::DecodeError> {
+        let _ = ctx;
+        #[allow(unused_variables)]
+        let view = self;
+        let mut cur = cur;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.name = ::buffa::types::borrow_str(&mut cur)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.value = ::buffa::types::borrow_str(&mut cur)?;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
+                let span_len = before_tag.len() - cur.len();
+                view.__buffa_unknown_fields.push_record(before_tag, span_len, ctx)?;
+            }
+        }
+        ::core::result::Result::Ok(cur)
+    }
+    fn to_owned_message(
+        &self,
+    ) -> ::core::result::Result<super::super::SecretValue, ::buffa::DecodeError> {
+        self.to_owned_from_source(None)
+    }
+    #[allow(clippy::useless_conversion, clippy::needless_update)]
+    fn to_owned_from_source(
+        &self,
+        __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+    ) -> ::core::result::Result<super::super::SecretValue, ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::alloc::string::ToString as _;
+        let _ = __buffa_src;
+        ::core::result::Result::Ok(super::super::SecretValue {
+            name: self.name.to_string(),
+            value: self.value.to_string(),
+            __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
+            ..::core::default::Default::default()
+        })
+    }
+}
+impl<'a> ::buffa::ViewEncode<'a> for SecretValueView<'a> {
+    #[allow(clippy::needless_borrow, clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if !self.name.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.name) as u64;
+        }
+        if !self.value.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.value) as u64;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u64;
+        ::buffa::saturate_size(size)
+    }
+    #[allow(clippy::needless_borrow)]
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if !self.name.is_empty() {
+            ::buffa::types::put_string_field(1u32, &self.name, buf);
+        }
+        if !self.value.is_empty() {
+            ::buffa::types::put_string_field(2u32, &self.value, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+}
+/// Serializes this view as protobuf JSON.
+///
+/// Implicit-presence fields with default values are omitted, `required`
+/// fields are always emitted, explicit-presence (`optional`) fields are
+/// emitted only when set, bytes fields are base64-encoded, and enum
+/// values are their proto name strings.
+///
+/// This impl uses `serialize_map(None)` because the number of emitted
+/// fields depends on default-omission rules; serializers that require
+/// known map lengths (e.g. `bincode`) will return a runtime error.
+/// Use the owned message type for those formats.
+impl<'__a> ::serde::Serialize for SecretValueView<'__a> {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        use ::serde::ser::SerializeMap as _;
+        let mut __map = __s.serialize_map(::core::option::Option::None)?;
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.name) {
+            __map.serialize_entry("name", self.name)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.value) {
+            __map.serialize_entry("value", self.value)?;
+        }
+        __map.end()
+    }
+}
+impl<'a> ::buffa::MessageName for SecretValueView<'a> {
+    const PACKAGE: &'static str = "kiln.runner.v1";
+    const NAME: &'static str = "SecretValue";
+    const FULL_NAME: &'static str = "kiln.runner.v1.SecretValue";
+    const TYPE_URL: &'static str = "type.googleapis.com/kiln.runner.v1.SecretValue";
+}
+::buffa::impl_default_view_instance!(SecretValueView);
+::buffa::impl_view_reborrow!(SecretValueView);
+/** Self-contained, `'static` owned view of a `SecretValue` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`SecretValueView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`SecretValueView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+#[derive(Clone, Debug)]
+pub struct SecretValueOwnedView(::buffa::OwnedView<SecretValueView<'static>>);
+impl SecretValueOwnedView {
+    /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+    ///
+    /// The view borrows directly from the buffer's data; the buffer is
+    /// retained inside the returned handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+    /// protobuf data.
+    pub fn decode(
+        bytes: ::buffa::bytes::Bytes,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            SecretValueOwnedView(::buffa::OwnedView::decode(bytes)?),
+        )
+    }
+    /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+    /// max message size).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+    /// exceeds the configured limits.
+    pub fn decode_with_options(
+        bytes: ::buffa::bytes::Bytes,
+        opts: &::buffa::DecodeOptions,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            SecretValueOwnedView(::buffa::OwnedView::decode_with_options(bytes, opts)?),
+        )
+    }
+    /// Build from an owned message via an encode → decode round-trip.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError::MessageTooLarge`] if the
+    /// message's encoded size exceeds the 2 GiB protobuf limit, or
+    /// another [`::buffa::DecodeError`] if the re-encoded bytes are
+    /// somehow invalid (should not happen for well-formed messages).
+    pub fn from_owned(
+        msg: &super::super::SecretValue,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            SecretValueOwnedView(::buffa::OwnedView::from_owned(msg)?),
+        )
+    }
+    /// Borrow the full [`SecretValueView`] with its lifetime tied to `&self`.
+    #[must_use]
+    pub fn view(&self) -> &SecretValueView<'_> {
+        self.0.reborrow()
+    }
+    /// Convert to the owned message type.
+    ///
+    /// Infallible: this type's constructors wire-decode their
+    /// buffer, and a view produced by wire decoding always
+    /// converts. Delegates to [`::buffa::OwnedView::to_owned_message`],
+    /// whose contract also governs handles converted from a raw
+    /// [`::buffa::OwnedView`].
+    #[must_use]
+    pub fn to_owned_message(&self) -> super::super::SecretValue {
+        self.0.to_owned_message()
+    }
+    /// The underlying bytes buffer.
+    #[must_use]
+    pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+        self.0.bytes()
+    }
+    /// Consume the handle, returning the underlying bytes buffer.
+    #[must_use]
+    pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+        self.0.into_bytes()
+    }
+    /// Its name, as steps are granted it.
+    ///
+    /// Field 1: `name`
+    #[must_use]
+    pub fn name(&self) -> &'_ str {
+        self.0.reborrow().name
+    }
+    /// Its value.
+    ///
+    /// Field 2: `value`
+    #[must_use]
+    pub fn value(&self) -> &'_ str {
+        self.0.reborrow().value
+    }
+}
+impl ::core::convert::From<::buffa::OwnedView<SecretValueView<'static>>>
+for SecretValueOwnedView {
+    fn from(inner: ::buffa::OwnedView<SecretValueView<'static>>) -> Self {
+        SecretValueOwnedView(inner)
+    }
+}
+impl ::core::convert::From<SecretValueOwnedView>
+for ::buffa::OwnedView<SecretValueView<'static>> {
+    fn from(wrapper: SecretValueOwnedView) -> Self {
+        wrapper.0
+    }
+}
+impl ::core::convert::AsRef<::buffa::OwnedView<SecretValueView<'static>>>
+for SecretValueOwnedView {
+    fn as_ref(&self) -> &::buffa::OwnedView<SecretValueView<'static>> {
+        &self.0
+    }
+}
+impl ::buffa::HasMessageView for super::super::SecretValue {
+    type View<'a> = SecretValueView<'a>;
+    type ViewHandle = SecretValueOwnedView;
+}
+impl ::serde::Serialize for SecretValueOwnedView {
     fn serialize<__S: ::serde::Serializer>(
         &self,
         __s: __S,

@@ -83,6 +83,7 @@ pub(super) fn reported_ending(
         EnumValue::Known(O::JOB_OUTCOME_MISSING_OUTPUT) => ReasonCode::MissingOutput,
         EnumValue::Known(O::JOB_OUTCOME_BAD_OUTPUT) => ReasonCode::BadOutput,
         EnumValue::Known(O::JOB_OUTCOME_OUTPUT_CONFLICT) => ReasonCode::OutputConflict,
+        EnumValue::Known(O::JOB_OUTCOME_SECRET) => ReasonCode::Secret,
         EnumValue::Known(O::JOB_OUTCOME_EXPRESSION) => ReasonCode::Expression,
         EnumValue::Known(O::JOB_OUTCOME_SETUP) => ReasonCode::Setup,
         EnumValue::Known(O::JOB_OUTCOME_STORAGE) => ReasonCode::Storage,

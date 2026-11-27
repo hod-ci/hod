@@ -62,9 +62,12 @@ pub(crate) fn grace(a: &rp::JobAssignment) -> Duration {
 /// failed, or abandon it when its lease is gone.
 pub(crate) async fn run(
     shared: Arc<Shared>,
-    a: rp::JobAssignment,
+    mut a: rp::JobAssignment,
     control: watch::Receiver<Control>,
 ) {
+    // Only the job process needs the secret values: they leave the
+    // assignment the supervisor keeps, and go once, in JobStart.
+    let secrets = std::mem::take(&mut a.secrets);
     let job = a.job_id.clone();
     let dir = shared.work_dir.join(format!("{job}-{}", a.attempt));
     // The job's RPCs take its job token, not the runner's access token.
@@ -81,6 +84,7 @@ pub(crate) async fn run(
         shared,
         client,
         a,
+        secrets,
         dir,
         events: Vec::new(),
         event_bytes: 0,
@@ -99,6 +103,8 @@ struct Task {
     /// keep working when the runner's access token lapses (ADR-0013).
     client: Arc<Client>,
     a: rp::JobAssignment,
+    /// The secrets released to the job, until JobStart takes them.
+    secrets: Vec<rp::SecretValue>,
     dir: PathBuf,
     /// Events not yet accepted by the server, in order.
     events: Vec<rp::JobEvent>,
@@ -116,6 +122,18 @@ struct Task {
 /// dependency cache, whether it is the key asked for), or nothing; a put
 /// answers nothing.
 type Reply = Result<Option<(PathBuf, bool)>, StorageError>;
+
+/// Wipes the secret values in a JobStart once it is sent.
+fn wipe_secrets(msg: &mut pipe::SupervisorMessage) {
+    use zeroize::Zeroize;
+    if let Some(supervisor_message::Message::Start(start)) = msg.message.as_mut()
+        && let Some(a) = start.assignment.as_option_mut()
+    {
+        for s in &mut a.secrets {
+            s.value.zeroize();
+        }
+    }
+}
 
 /// The assigned job's name.
 pub(crate) fn job_name(a: &rp::JobAssignment) -> &str {
@@ -239,7 +257,8 @@ impl Task {
         if assignment.default_image.is_empty() {
             assignment.default_image = self.shared.default_image.clone();
         }
-        let start = pipe::SupervisorMessage {
+        assignment.secrets = std::mem::take(&mut self.secrets);
+        let mut start = pipe::SupervisorMessage {
             message: Some(
                 pipe::JobStart {
                     assignment: MessageField::some(assignment),
@@ -260,9 +279,9 @@ impl Task {
             ),
             ..Default::default()
         };
-        write_frame(&mut stdin, &start)
-            .await
-            .map_err(|e| format!("starting the job: {e}"))?;
+        let sent = write_frame(&mut stdin, &start).await;
+        wipe_secrets(&mut start);
+        sent.map_err(|e| format!("starting the job: {e}"))?;
 
         // Read the pipe in its own task: reading a frame isn't safe to
         // interrupt, and the loop below waits on several things at once.
@@ -825,7 +844,12 @@ fn rpc_error(what: &str, e: &connectrpc::ConnectError) -> StorageError {
 }
 
 async fn write_frame(w: &mut ChildStdin, m: &impl Message) -> std::io::Result<()> {
-    w.write_all(&encode_frame(m)?).await?;
+    use zeroize::Zeroize;
+    let mut frame = encode_frame(m)?;
+    let written = w.write_all(&frame).await;
+    // JobStart carries secret values.
+    frame.zeroize();
+    written?;
     w.flush().await
 }
 

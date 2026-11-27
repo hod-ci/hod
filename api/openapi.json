@@ -3642,6 +3642,7 @@
           "missing_output",
           "bad_output",
           "output_conflict",
+          "secret",
           "expression",
           "setup",
           "storage",

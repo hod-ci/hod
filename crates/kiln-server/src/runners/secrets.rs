@@ -1,0 +1,199 @@
+//! Releasing stored secrets to a job when it is assigned
+//! (docs/design/secrets.md, section 5). Every step the job will run that is
+//! granted a secret needs it: the run mustn't be a fork's, the secret must be
+//! set for the project or org-wide, and its rule must hold for the run's
+//! event. Otherwise the job fails with `secret` before it starts. What is
+//! released is recorded, per secret, step and attempt.
+
+use std::collections::{BTreeMap, HashMap};
+
+use kiln_api::ReasonCode;
+use kiln_pipeline::{Pipeline, Tri, VarValues, ir};
+use kiln_runner_proto::kiln::runner::v1 as rp;
+use kiln_store::OrgId;
+use kiln_store::secrets::{Release, SealedRow};
+use secrecy::ExposeSecret;
+use uuid::Uuid;
+
+use super::Refusal;
+use crate::App;
+use crate::secrets::SecretContext;
+
+/// What the job is: which job and attempt, of which project.
+pub(super) struct Job<'a> {
+    pub org: OrgId,
+    pub id: Uuid,
+    pub attempt: i32,
+    pub project_id: Uuid,
+    pub project: &'a str,
+    pub pipeline: &'a Pipeline,
+    pub def: &'a ir::Job,
+    pub event: &'a ir::Event,
+    pub results: &'a HashMap<String, ir::JobResult>,
+}
+
+/// The secrets `job`'s steps are granted, each once, or why the job can't
+/// have them.
+pub(super) async fn release(app: &App, job: &Job<'_>) -> Result<Vec<rp::SecretValue>, Refusal> {
+    if job.def.steps.iter().all(|s| s.secrets.is_empty()) {
+        return Ok(Vec::new());
+    }
+    // The job process fails on vars that don't evaluate too, the same way.
+    let vars = job.pipeline.eval_vars(job.event).map_err(|e| Refusal {
+        code: ReasonCode::Expression,
+        message: format!("vars: {e}"),
+    })?;
+    let grants = granted(job, &vars);
+    let Some((first, _)) = grants.iter().next() else {
+        return Ok(Vec::new());
+    };
+    if job
+        .event
+        .pull_request
+        .as_option()
+        .is_some_and(|pr| pr.from_fork)
+    {
+        return Err(denied(format!(
+            "runs from forks get no secrets, and {}",
+            granted_to(first, &grants[first], job.def)
+        )));
+    }
+    let Some(keyring) = app.secrets.as_ref() else {
+        return Err(denied(format!(
+            "the server has no secrets key (secrets.key_file), so it can't release secrets; {}",
+            granted_to(first, &grants[first], job.def)
+        )));
+    };
+    let mut values = Vec::new();
+    let mut releases = Vec::new();
+    for (name, steps) in &grants {
+        let row = app
+            .store
+            .find_secret(job.org, job.project_id, name)
+            .await
+            .map_err(Refusal::setup)?
+            .ok_or_else(|| {
+                denied(format!(
+                    "secret {name} isn't set for project {} or org-wide; {}",
+                    job.project,
+                    granted_to(name, steps, job.def)
+                ))
+            })?;
+        if !rule_holds(job, &row)? {
+            return Err(denied(format!(
+                "secret {name}'s rule `{}` doesn't release it to this run ({}); {}",
+                row.rule,
+                job.event.r#ref,
+                granted_to(name, steps, job.def)
+            )));
+        }
+        // The context is what this lookup asked for: a row copied into
+        // another secret fails to open.
+        let ctx = SecretContext {
+            org: job.org,
+            project: row.project_id,
+            name,
+            version: row.version,
+        };
+        let plain = keyring
+            .open(ctx, &row.sealed)
+            .await
+            .map_err(|e| Refusal::setup(format!("opening secret {name}: {e}")))?;
+        let value = std::str::from_utf8(plain.expose_secret())
+            .map_err(|_| denied(format!("secret {name} isn't UTF-8 text")))?
+            .to_string();
+        values.push(rp::SecretValue {
+            name: name.clone(),
+            value,
+            ..Default::default()
+        });
+        for &step in steps {
+            releases.push(Release {
+                job_id: job.id,
+                attempt: job.attempt,
+                step: i32::try_from(step).map_err(|_| Refusal::setup("too many steps"))?,
+                project_id: row.project_id,
+                secret_name: name.clone(),
+                version: row.version,
+            });
+        }
+    }
+    for r in &releases {
+        app.store
+            .record_secret_release(job.org, r)
+            .await
+            .map_err(Refusal::setup)?;
+    }
+    Ok(values)
+}
+
+/// The secrets the job's steps that will run are granted, by name, with the
+/// steps' indexes. A step whose `if:` is false for what the server knows
+/// (the event, vars, the results of the jobs it needs) doesn't run and needs
+/// nothing; the job process decides the same way. A step's `if:` that
+/// doesn't evaluate fails the job there, as `expression`.
+fn granted(job: &Job<'_>, vars: &VarValues) -> BTreeMap<String, Vec<usize>> {
+    let ctx = job
+        .pipeline
+        .context(Some(job.def), job.event, vars, Some(job.results));
+    let mut out: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    for (i, step) in job.def.steps.iter().enumerate() {
+        if step.secrets.is_empty()
+            || !matches!(
+                job.pipeline.condition(step.condition.as_option(), &ctx),
+                Ok(Tri::True)
+            )
+        {
+            continue;
+        }
+        for g in &step.secrets {
+            out.entry(g.name.clone()).or_default().push(i);
+        }
+    }
+    out
+}
+
+/// Whether a secret's rule holds for the job's event; an empty rule always
+/// does. The rule sees `event` only, as `kiln secrets set --rule` checked.
+fn rule_holds(job: &Job<'_>, row: &SealedRow) -> Result<bool, Refusal> {
+    if row.rule.is_empty() {
+        return Ok(true);
+    }
+    let ctx = job.pipeline.context(
+        None,
+        job.event,
+        &VarValues::default(),
+        Some(&HashMap::new()),
+    );
+    let rule = ir::Expr {
+        source: row.rule.clone(),
+        ..Default::default()
+    };
+    match job.pipeline.condition(Some(&rule), &ctx) {
+        Ok(Tri::True) => Ok(true),
+        Ok(_) => Ok(false),
+        Err(e) => Err(denied(format!(
+            "secret {}'s rule `{}` couldn't be evaluated: {e}",
+            row.name, row.rule
+        ))),
+    }
+}
+
+/// "step 2 (publish) is granted NAME", naming the first step.
+fn granted_to(name: &str, steps: &[usize], def: &ir::Job) -> String {
+    let first = steps.first().copied().unwrap_or_default();
+    let step = def.steps.get(first).map_or("", |s| s.name.as_str());
+    let more = match steps.len() {
+        0 | 1 => String::new(),
+        2 => " (and 1 more step)".into(),
+        n => format!(" (and {} more steps)", n - 1),
+    };
+    format!("step {} ({step}) is granted {name}{more}", first + 1)
+}
+
+fn denied(message: String) -> Refusal {
+    Refusal {
+        code: ReasonCode::Secret,
+        message,
+    }
+}

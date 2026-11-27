@@ -6,6 +6,7 @@
 
 mod lease_watcher;
 mod messages;
+mod secrets;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -224,13 +225,13 @@ impl Runners {
     }
 
     /// Builds the assignment for a job just leased, and remembers its step
-    /// names.
+    /// names. A job that can't be assigned ends with the refusal's code.
     async fn assignment(
         &self,
         org: OrgId,
         job: Uuid,
         lease: kiln_store::runners::Lease,
-    ) -> Result<rp::JobAssignment, crate::Error> {
+    ) -> Result<rp::JobAssignment, Refusal> {
         let app = self.app();
         let data = app
             .store
@@ -295,6 +296,21 @@ impl Runners {
             }
             files.insert(n.name, archives);
         }
+        let secrets = secrets::release(
+            app,
+            &secrets::Job {
+                org,
+                id: job,
+                attempt: lease.attempt,
+                project_id: data.project_id,
+                project: &data.project,
+                pipeline: &pipeline,
+                def,
+                event: &event,
+                results: &results,
+            },
+        )
+        .await?;
         let needs = pipeline
             .concrete_needs(def)
             .into_iter()
@@ -337,6 +353,7 @@ impl Runners {
         Ok(rp::JobAssignment {
             job_token,
             push_grants,
+            secrets,
             job_id: job.to_string(),
             lease: u64::try_from(lease.seq).unwrap_or_default(),
             attempt: u32::try_from(lease.attempt).unwrap_or_default(),
@@ -397,12 +414,13 @@ impl Runners {
                         break;
                     }
                 }
-                Err(e) => {
-                    tracing::error!(%job, error = %e, "building the job's assignment");
-                    let end = Ending::new(
-                        ReasonCode::Setup,
-                        format!("the server couldn't prepare the job: {e}"),
-                    );
+                Err(refusal) => {
+                    let end = refusal.ending();
+                    if refusal.code == ReasonCode::Secret {
+                        tracing::info!(%job, reason = %end.reason, "job refused its secrets");
+                    } else {
+                        tracing::error!(%job, error = %refusal.message, "building the job's assignment");
+                    }
                     advance::complete_job(
                         &app.store,
                         org,
@@ -423,6 +441,58 @@ impl Runners {
             }
         }
         Ok(actions)
+    }
+}
+
+/// Why a job leased to a runner wasn't assigned: it ends with `code`.
+#[derive(Debug)]
+struct Refusal {
+    code: ReasonCode,
+    message: String,
+}
+
+impl Refusal {
+    /// The server failed to prepare the job: an error, not the pipeline's
+    /// fault.
+    fn setup(e: impl std::fmt::Display) -> Refusal {
+        Refusal {
+            code: ReasonCode::Setup,
+            message: e.to_string(),
+        }
+    }
+
+    fn ending(&self) -> Ending {
+        match self.code {
+            ReasonCode::Setup => Ending::new(
+                self.code,
+                format!("the server couldn't prepare the job: {}", self.message),
+            ),
+            _ => Ending::new(self.code, self.message.clone()),
+        }
+    }
+}
+
+impl From<crate::Error> for Refusal {
+    fn from(e: crate::Error) -> Refusal {
+        Refusal::setup(e)
+    }
+}
+
+impl From<String> for Refusal {
+    fn from(e: String) -> Refusal {
+        Refusal::setup(e)
+    }
+}
+
+impl From<&str> for Refusal {
+    fn from(e: &str) -> Refusal {
+        Refusal::setup(e)
+    }
+}
+
+impl From<kiln_store::Error> for Refusal {
+    fn from(e: kiln_store::Error) -> Refusal {
+        Refusal::setup(e)
     }
 }
 

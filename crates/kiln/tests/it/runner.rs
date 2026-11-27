@@ -1246,3 +1246,95 @@ async fn outputs_a_runner_reports_decide_and_reach_the_jobs_that_need_them() {
     let log = text(&kiln(&s, &["logs", &name, "--job", "release"]).await);
     assert!(log.contains("releasing 1.2.0, first x"), "{log}");
 }
+
+const SECRETS: &str = r#"version: 0
+on: [push]
+jobs:
+  publish:
+    image: alpine:3.22
+    steps:
+      - run: test ! -e /run/kiln/secrets/NPM_TOKEN && test -z "${NPM+set}" && echo nothing before
+      - run: cat /run/kiln/secrets/NPM_TOKEN && echo && echo "env $NPM"
+        secrets: [{name: NPM_TOKEN, env: NPM}]
+      - run: test ! -e /run/kiln/secrets/NPM_TOKEN && echo nothing after
+  deploy:
+    image: alpine:3.22
+    secrets: [DEPLOY_TOKEN]
+    steps:
+      - run: echo deployed
+"#;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_runner_gets_stored_secrets_and_its_log_is_masked() {
+    let Some((s, repo)) = setup("e2e-secrets", SECRETS).await else {
+        return;
+    };
+    let project = s
+        .app
+        .store
+        .ensure_project(s.app.org, &repo.url(), "app", "trunk")
+        .await
+        .unwrap()
+        .id;
+    let value = "npm_e2e-runner-secret-0123456789";
+    for (path, body) in [
+        (
+            "projects/app/secrets/NPM_TOKEN",
+            serde_json::json!({"value": value}),
+        ),
+        // Released to tag runs only: this run's deploy job fails.
+        (
+            "secrets/DEPLOY_TOKEN",
+            serde_json::json!({"value": "deploy-e2e-0123456789", "rule": "event.type == \"tag\""}),
+        ),
+    ] {
+        let r = reqwest::Client::new()
+            .put(format!("{}/api/v1/orgs/acme/{path}", s.url))
+            .bearer_auth(TEST_TOKEN)
+            .json(&body)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 201, "{}", r.text().await.unwrap());
+    }
+    let _runner = Runner::start(&s, "e2e-secrets");
+    let run = trigger(&s, &repo).await;
+    let done = wait_for(&s, &run, Duration::from_secs(120), ended).await;
+
+    let publish = job(&done, "publish");
+    assert_eq!(publish.result, Some(JobResult::Success), "{publish:?}");
+    let deploy = job(&done, "deploy");
+    assert_eq!(
+        (deploy.result, deploy.reason_code),
+        (Some(JobResult::Failure), Some(ReasonCode::Secret)),
+        "{deploy:?}"
+    );
+    assert!(
+        deploy
+            .reason
+            .contains("secret DEPLOY_TOKEN's rule `event.type == \"tag\"` doesn't release it"),
+        "{}",
+        deploy.reason
+    );
+
+    // The stored log has the value masked, from the file and the variable.
+    let name = format!("{}#{}", run.project, run.number);
+    let log = text(&kiln(&s, &["logs", &name, "--job", "publish"]).await);
+    assert!(!log.contains(value), "{log}");
+    assert!(
+        log.contains("publish | ***") && log.contains("publish | env ***"),
+        "{log}"
+    );
+    assert!(
+        log.contains("nothing before") && log.contains("nothing after"),
+        "{log}"
+    );
+
+    let id = publish.id.parse().unwrap();
+    let releases = s.app.store.secret_releases(s.app.org, id).await.unwrap();
+    let got: Vec<_> = releases
+        .iter()
+        .map(|r| (r.secret_name.as_str(), r.step, r.attempt, r.project_id))
+        .collect();
+    assert_eq!(got, [("NPM_TOKEN", 1, 1, Some(project))]);
+}

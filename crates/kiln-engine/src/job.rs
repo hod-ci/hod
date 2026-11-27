@@ -119,13 +119,12 @@ pub(crate) fn prepare(
                     continue;
                 }
                 return Err((
-                    ReasonCode::Setup,
+                    ReasonCode::Secret,
                     format!(
-                        "secret {} isn't set; step {} ({}) is granted it{}",
+                        "secret {} isn't set; step {} ({}) is granted it",
                         g.name,
                         index + 1,
                         step.name,
-                        ctx.opts.missing_secret_hint
                     ),
                 ));
             };

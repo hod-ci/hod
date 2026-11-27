@@ -1541,7 +1541,7 @@ jobs:
 "#;
     let (r, logs) = f.run(pipeline, |_| {});
     let a = r.job("a").unwrap();
-    assert_eq!(a.code, Some(ReasonCode::Setup), "{a:#?}");
+    assert_eq!(a.code, Some(ReasonCode::Secret), "{a:#?}");
     assert!(
         a.reason.contains("secret KILN_T_NOPE isn't set; step 2"),
         "{}",

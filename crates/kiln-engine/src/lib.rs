@@ -312,9 +312,6 @@ pub struct Options {
     /// `kiln run --secret NAME=env:VAR` read its values. Containers never
     /// inherit this process's environment.
     pub hide_env: Vec<String>,
-    /// Added to the error when a granted secret has no value, to say how
-    /// to supply one here.
-    pub missing_secret_hint: String,
     /// The CA a runner checks its server's certificate with, when it isn't a
     /// system one: steps with git config reach the server's git proxy, so
     /// they get it too, scoped to the proxy's URL.
@@ -364,7 +361,6 @@ impl Options {
             step_git_config: HashMap::new(),
             secrets: BTreeMap::new(),
             hide_env: Vec::new(),
-            missing_secret_hint: String::new(),
             server_ca: None,
             job_timeout: JOB_TIMEOUT,
             max_job_timeout: None,

@@ -28,6 +28,23 @@ const VERSION: &str = match option_env!("KILN_VERSION") {
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
+/// Stops the process dumping core and other processes of the same user
+/// attaching to it or reading its memory (`PR_SET_DUMPABLE`): the supervisor
+/// and the job process hold the secrets released to jobs. It is reset by
+/// `exec`, so each process sets it. Linux only; elsewhere it does nothing.
+fn no_dumps() -> std::io::Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        // SAFETY: prctl with PR_SET_DUMPABLE takes one integer argument and
+        // touches no memory of ours.
+        let r = unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) };
+        if r != 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+    }
+    Ok(())
+}
+
 #[derive(Parser)]
 #[command(
     name = "kiln-runner",

@@ -957,6 +957,9 @@ status_enum! {
         /// instances of a matrix it needs wrote different values for an
         /// output it reads.
         OutputConflict = "output_conflict",
+        /// A step is granted a secret it can't have: it isn't set, or its
+        /// rule doesn't release it to the run, or the run is a fork's.
+        Secret = "secret",
         /// An expression (`if:`, `image`, `env`) couldn't be evaluated.
         Expression = "expression",
         /// Preparing the job failed: the image pull, the container, the
@@ -993,7 +996,9 @@ impl ReasonCode {
     pub fn result(self) -> JobResult {
         use ReasonCode::*;
         match self {
-            Script | MissingOutput | BadOutput | OutputConflict | Expression => JobResult::Failure,
+            Script | MissingOutput | BadOutput | OutputConflict | Secret | Expression => {
+                JobResult::Failure
+            }
             Setup | Storage | Checkout | RunnerError | RunnerLost | NoRunner => JobResult::Error,
             Condition | Dependency => JobResult::Skipped,
             Cancelled | Superseded => JobResult::Cancelled,

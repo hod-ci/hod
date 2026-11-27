@@ -249,6 +249,7 @@ async fn releases_outlive_the_secret() {
     tx.commit().await.unwrap();
     let release = Release {
         job_id: job,
+        attempt: 2,
         step: 2,
         project_id: Some(project),
         secret_name: "TOKEN".into(),
@@ -262,4 +263,47 @@ async fn releases_outlive_the_secret() {
             .unwrap()
     );
     assert_eq!(store.secret_releases(org, job).await.unwrap(), [release]);
+}
+
+#[tokio::test]
+async fn a_job_finds_its_projects_secret_before_the_orgs() {
+    let Some(store) = database().await else {
+        return;
+    };
+    let (org, project) = setup(&store).await;
+    assert!(
+        store
+            .find_secret(org, project, "TOKEN")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    put(&store, org, None, "TOKEN", None, 1).await;
+    let found = store
+        .find_secret(org, project, "TOKEN")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!((found.project_id, found.sealed), (None, sealed("k1", 1)));
+    put(&store, org, Some(project), "TOKEN", None, 2).await;
+    assert!(
+        store
+            .update_secret_rule(
+                org,
+                Some(project),
+                "TOKEN",
+                "event.is_default_branch",
+                "admin"
+            )
+            .await
+            .unwrap()
+    );
+    let found = store
+        .find_secret(org, project, "TOKEN")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(found.project_id, Some(project));
+    assert_eq!(found.sealed, sealed("k1", 2));
+    assert_eq!(found.rule, "event.is_default_branch");
 }

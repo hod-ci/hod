@@ -59,6 +59,10 @@ pub struct Need {
 pub struct AssignmentData {
     /// The run.
     pub run: Uuid,
+    /// The run's project.
+    pub project_id: Uuid,
+    /// The project's name.
+    pub project: String,
     /// Job name.
     pub job_name: String,
     /// The event, as encoded `kiln.v1.Event`.
@@ -99,7 +103,8 @@ impl Store {
     /// source, and the jobs it needs with their files.
     pub async fn assignment_data(&self, org: OrgId, job: Uuid) -> Result<Option<AssignmentData>> {
         let row = sqlx::query!(
-            r#"SELECT j.run_id, j.name, j.needs, r.event, r.pipeline_ir, r.sha, p.repo_url
+            r#"SELECT j.run_id, j.name, j.needs, r.event, r.pipeline_ir, r.sha, p.repo_url,
+                      p.id AS project_id, p.name AS project
                FROM jobs j
                JOIN runs r ON r.org_id = j.org_id AND r.id = j.run_id
                JOIN projects p ON p.org_id = r.org_id AND p.id = r.project_id
@@ -163,6 +168,8 @@ impl Store {
         }
         Ok(Some(AssignmentData {
             run: row.run_id,
+            project_id: row.project_id,
+            project: row.project,
             job_name: row.name,
             event: row.event,
             pipeline_ir: row.pipeline_ir,

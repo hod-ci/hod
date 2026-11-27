@@ -39,6 +39,9 @@ pub enum JobOutcome {
     /// A step wrote an output that isn't of its declared type, or is too
     /// large.
     JOB_OUTCOME_BAD_OUTPUT = 12i32,
+    /// A step is granted a secret it can't have: it isn't set, or it isn't
+    /// released to the run (docs/design/secrets.md, section 5).
+    JOB_OUTCOME_SECRET = 13i32,
 }
 impl JobOutcome {
     ///Idiomatic alias for [`Self::JOB_OUTCOME_UNSPECIFIED`]; `Debug` prints the variant name.
@@ -80,6 +83,9 @@ impl JobOutcome {
     ///Idiomatic alias for [`Self::JOB_OUTCOME_BAD_OUTPUT`]; `Debug` prints the variant name.
     #[allow(non_upper_case_globals)]
     pub const BadOutput: Self = Self::JOB_OUTCOME_BAD_OUTPUT;
+    ///Idiomatic alias for [`Self::JOB_OUTCOME_SECRET`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const Secret: Self = Self::JOB_OUTCOME_SECRET;
 }
 impl ::core::default::Default for JobOutcome {
     fn default() -> Self {
@@ -188,6 +194,7 @@ impl ::buffa::Enumeration for JobOutcome {
             10i32 => ::core::option::Option::Some(Self::JOB_OUTCOME_CANCELLED),
             11i32 => ::core::option::Option::Some(Self::JOB_OUTCOME_STORAGE),
             12i32 => ::core::option::Option::Some(Self::JOB_OUTCOME_BAD_OUTPUT),
+            13i32 => ::core::option::Option::Some(Self::JOB_OUTCOME_SECRET),
             _ => ::core::option::Option::None,
         }
     }
@@ -209,6 +216,7 @@ impl ::buffa::Enumeration for JobOutcome {
             Self::JOB_OUTCOME_CANCELLED => "JOB_OUTCOME_CANCELLED",
             Self::JOB_OUTCOME_STORAGE => "JOB_OUTCOME_STORAGE",
             Self::JOB_OUTCOME_BAD_OUTPUT => "JOB_OUTCOME_BAD_OUTPUT",
+            Self::JOB_OUTCOME_SECRET => "JOB_OUTCOME_SECRET",
         }
     }
     fn from_proto_name(name: &str) -> ::core::option::Option<Self> {
@@ -250,6 +258,9 @@ impl ::buffa::Enumeration for JobOutcome {
             "JOB_OUTCOME_BAD_OUTPUT" => {
                 ::core::option::Option::Some(Self::JOB_OUTCOME_BAD_OUTPUT)
             }
+            "JOB_OUTCOME_SECRET" => {
+                ::core::option::Option::Some(Self::JOB_OUTCOME_SECRET)
+            }
             _ => ::core::option::Option::None,
         }
     }
@@ -268,6 +279,7 @@ impl ::buffa::Enumeration for JobOutcome {
             Self::JOB_OUTCOME_CANCELLED,
             Self::JOB_OUTCOME_STORAGE,
             Self::JOB_OUTCOME_BAD_OUTPUT,
+            Self::JOB_OUTCOME_SECRET,
         ]
     }
 }
@@ -3089,6 +3101,18 @@ pub struct JobAssignment {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u64"
     )]
     pub max_job_timeout_ms: u64,
+    /// The stored secrets the job's steps are granted, released to this run
+    /// (docs/design/secrets.md, section 5). Each is sent once, whatever the
+    /// number of steps granted it: the job's steps say which get which, and
+    /// under which variable.
+    ///
+    /// Field 19: `secrets`
+    #[serde(
+        rename = "secrets",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub secrets: ::buffa::alloc::vec::Vec<SecretValue>,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -3114,6 +3138,7 @@ impl ::core::fmt::Debug for JobAssignment {
             .field("push_grants", &self.push_grants)
             .field("job_timeout_ms", &self.job_timeout_ms)
             .field("max_job_timeout_ms", &self.max_job_timeout_ms)
+            .field("secrets", &self.secrets)
             .finish()
     }
 }
@@ -3242,6 +3267,14 @@ impl ::buffa::Message for JobAssignment {
                 += 2u64
                     + ::buffa::types::uint64_encoded_len(self.max_job_timeout_ms) as u64;
         }
+        for v in &self.secrets {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 2u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -3342,6 +3375,14 @@ impl ::buffa::Message for JobAssignment {
         }
         if self.max_job_timeout_ms != 0u64 {
             ::buffa::types::put_uint64_field(18u32, self.max_job_timeout_ms, buf);
+        }
+        for v in &self.secrets {
+            ::buffa::types::put_len_delimited_header(
+                19u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            v.write_to(__cache, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -3517,6 +3558,18 @@ impl ::buffa::Message for JobAssignment {
                 )?;
                 self.max_job_timeout_ms = ::buffa::types::decode_uint64(buf)?;
             }
+            19u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let mut elem = ::core::default::Default::default();
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&elem),
+                )?;
+                ::buffa::Message::merge_length_delimited(&mut elem, buf, ctx)?;
+                self.secrets.push(elem);
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -3543,6 +3596,7 @@ impl ::buffa::Message for JobAssignment {
         self.push_grants.clear();
         self.job_timeout_ms = 0u64;
         self.max_job_timeout_ms = 0u64;
+        self.secrets.clear();
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -3573,6 +3627,159 @@ pub const __JOB_ASSIGNMENT_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::bu
     type_url: "type.googleapis.com/kiln.runner.v1.JobAssignment",
     to_json: ::buffa::type_registry::any_to_json::<JobAssignment>,
     from_json: ::buffa::type_registry::any_from_json::<JobAssignment>,
+    is_wkt: false,
+};
+/// SecretValue is a stored secret's value.
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct SecretValue {
+    /// Its name, as steps are granted it.
+    ///
+    /// Field 1: `name`
+    #[serde(
+        rename = "name",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub name: ::buffa::alloc::string::String,
+    /// Its value.
+    ///
+    /// Field 2: `value`
+    #[serde(
+        rename = "value",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub value: ::buffa::alloc::string::String,
+    #[serde(skip)]
+    #[doc(hidden)]
+    pub __buffa_unknown_fields: ::buffa::UnknownFields,
+}
+impl ::core::fmt::Debug for SecretValue {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("SecretValue")
+            .field("name", &self.name)
+            .field("value", &::core::format_args!("[REDACTED]"))
+            .finish()
+    }
+}
+impl SecretValue {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/kiln.runner.v1.SecretValue";
+}
+::buffa::impl_default_instance!(SecretValue);
+impl ::buffa::MessageName for SecretValue {
+    const PACKAGE: &'static str = "kiln.runner.v1";
+    const NAME: &'static str = "SecretValue";
+    const FULL_NAME: &'static str = "kiln.runner.v1.SecretValue";
+    const TYPE_URL: &'static str = "type.googleapis.com/kiln.runner.v1.SecretValue";
+}
+impl ::buffa::Message for SecretValue {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if !self.name.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.name) as u64;
+        }
+        if !self.value.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.value) as u64;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u64;
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if !self.name.is_empty() {
+            ::buffa::types::put_string_field(1u32, &self.name, buf);
+        }
+        if !self.value.is_empty() {
+            ::buffa::types::put_string_field(2u32, &self.value, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.name, buf)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.value, buf)?;
+            }
+            _ => {
+                self.__buffa_unknown_fields
+                    .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.name.clear();
+        self.value.clear();
+        self.__buffa_unknown_fields.clear();
+    }
+}
+impl ::buffa::ExtensionSet for SecretValue {
+    const PROTO_FQN: &'static str = "kiln.runner.v1.SecretValue";
+    fn unknown_fields(&self) -> &::buffa::UnknownFields {
+        &self.__buffa_unknown_fields
+    }
+    fn unknown_fields_mut(&mut self) -> &mut ::buffa::UnknownFields {
+        &mut self.__buffa_unknown_fields
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for SecretValue {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __SECRET_VALUE_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/kiln.runner.v1.SecretValue",
+    to_json: ::buffa::type_registry::any_to_json::<SecretValue>,
+    from_json: ::buffa::type_registry::any_from_json::<SecretValue>,
     is_wkt: false,
 };
 /// NeededJob is a job that the assigned job needs.

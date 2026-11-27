@@ -125,7 +125,7 @@ impl Runner {
     }
 
     /// Syncs reporting `running` (job ID, lease) and `free` slots.
-    async fn sync(&self, running: &[(&str, u64)], free: u32) -> rp::SyncResponse {
+    pub(crate) async fn sync(&self, running: &[(&str, u64)], free: u32) -> rp::SyncResponse {
         self.c
             .sync(rp::SyncRequest {
                 runner_id: self.id.clone(),
@@ -143,6 +143,12 @@ impl Runner {
             .await
             .unwrap()
             .into_owned()
+    }
+
+    /// Syncs once with one free slot: the job it gets, if any.
+    pub(crate) async fn try_take(&self) -> Option<rp::JobAssignment> {
+        let r = self.sync(&[], 1).await;
+        assigned(&r).into_iter().next()
     }
 
     /// Syncs with one free slot until it gets a job.
@@ -200,7 +206,7 @@ pub(crate) fn job_name(a: &rp::JobAssignment) -> &str {
     a.job.name.as_str()
 }
 
-fn assigned(r: &rp::SyncResponse) -> Vec<rp::JobAssignment> {
+pub(crate) fn assigned(r: &rp::SyncResponse) -> Vec<rp::JobAssignment> {
     r.actions
         .iter()
         .filter_map(|a| match &a.action {

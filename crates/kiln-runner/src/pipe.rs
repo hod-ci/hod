@@ -12,6 +12,7 @@ use buffa::Message;
 use kiln_engine::{StorageError, StorageErrorKind};
 use kiln_runner_proto::kiln::runner::internal::v1 as pipe;
 use pipe::__buffa::oneof::{job_message, storage_reply, supervisor_message};
+use zeroize::Zeroize;
 
 /// Messages larger than this are refused, so a corrupt length can't make us
 /// allocate gigabytes.
@@ -19,11 +20,13 @@ const MAX_MESSAGE: usize = 64 << 20;
 
 /// A message framed for the pipe: its length, then the message.
 pub(crate) fn encode_frame(m: &impl Message) -> io::Result<Vec<u8>> {
-    let bytes = m.encode_to_vec();
+    let mut bytes = m.encode_to_vec();
     let len = u32::try_from(bytes.len()).map_err(|_| io::Error::other("message too large"))?;
     let mut frame = Vec::with_capacity(4 + bytes.len());
     frame.extend_from_slice(&len.to_be_bytes());
     frame.extend_from_slice(&bytes);
+    // JobStart carries secret values: no copy is left in freed memory.
+    bytes.zeroize();
     Ok(frame)
 }
 
@@ -55,8 +58,10 @@ pub(crate) fn read_frame<M: Message>(r: &mut impl Read) -> io::Result<Option<M>>
     }
     let mut buf = vec![0u8; check_len(len)?];
     r.read_exact(&mut buf)?;
-    M::decode_from_slice(&buf)
-        .map(Some)
+    let m = M::decode_from_slice(&buf);
+    // JobStart carries secret values.
+    buf.zeroize();
+    m.map(Some)
         .map_err(|e| io::Error::other(format!("bad message: {e}")))
 }
 

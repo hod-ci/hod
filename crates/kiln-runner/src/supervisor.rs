@@ -159,6 +159,9 @@ fn lease_deadline(sent: Instant, ttl: Duration, grace: Duration) -> Instant {
 }
 
 pub(crate) fn run(args: RunnerArgs) -> Result<ExitCode> {
+    // Assignments carry the secrets released to jobs: no core dumps, and no
+    // ptrace or /proc/<pid>/mem for other processes of the same user.
+    crate::no_dumps().map_err(|e| format!("disabling core dumps: {e}"))?;
     // Needed only to register: a runner with a saved identity starts without.
     let token = std::env::var("KILN_RUNNER_TOKEN")
         .ok()

@@ -1,0 +1,329 @@
+//! Releasing stored secrets to jobs at assignment (docs/design/secrets.md,
+//! section 5), with the fake runner from `runners`: values go once per job,
+//! the project's secret before the org's, rules and forks refuse them with
+//! `secret`, steps that won't run need nothing, and every release is
+//! recorded per step and attempt. No Docker needed; skipped when no Postgres
+//! is available.
+
+use buffa::MessageField;
+use kiln_api::{JobResult, ReasonCode};
+use kiln_forge::DiffBase;
+use kiln_pipeline::ir;
+use kiln_runner_proto::kiln::runner::v1 as rp;
+use kiln_server::secrets::SecretContext;
+use kiln_server::testing::{GitRepo, TestServer};
+use kiln_server::trigger::{self, Source, Started};
+use kiln_store::secrets::{PutOutcome, PutSecret, Release};
+use uuid::Uuid;
+
+use crate::runners::{Runner, job_name};
+
+/// The repository's default branch (GitRepo's).
+const MAIN: &str = "refs/heads/trunk";
+
+const NPM: &str = "npm_project-value-0123456789";
+
+struct Fixture {
+    s: TestServer,
+    repo: GitRepo,
+    project: Uuid,
+}
+
+impl Fixture {
+    async fn new(name: &str, pipeline: &str) -> Option<Fixture> {
+        let s = TestServer::start().await?;
+        let repo = GitRepo::new(name, &[(".kiln/pipeline.yaml", pipeline)]);
+        let project = s
+            .app
+            .store
+            .ensure_project(s.app.org, &repo.url(), "app", "trunk")
+            .await
+            .unwrap()
+            .id;
+        Some(Fixture { s, repo, project })
+    }
+
+    /// Stores `value` as `name`, for the project or org-wide, with `rule`.
+    async fn set(&self, project: bool, name: &str, value: &str, rule: &str) {
+        let org = self.s.app.org;
+        let project_id = project.then_some(self.project);
+        let ctx = SecretContext {
+            org,
+            project: project_id,
+            name,
+            version: 1,
+        };
+        let keys = self.s.app.secrets.as_ref().unwrap();
+        let sealed = keys.seal(ctx, value.as_bytes()).await.unwrap();
+        let put = PutSecret {
+            project_id,
+            name: name.into(),
+            expected: None,
+            sealed,
+            rule: Some(rule.into()),
+            by: "admin".into(),
+        };
+        let out = self.s.app.store.put_secret(org, put).await.unwrap();
+        assert_eq!(out, PutOutcome::Created);
+    }
+
+    /// Starts a run for an event of `kind` on `git_ref` at HEAD.
+    async fn start(&self, kind: &str, git_ref: &str, pr: Option<ir::PullRequest>) -> Uuid {
+        let sha = self.repo.git(&["rev-parse", "HEAD"]);
+        let event = ir::Event {
+            r#type: kind.into(),
+            sha,
+            r#ref: git_ref.into(),
+            branch: git_ref.strip_prefix("refs/heads/").unwrap_or("").into(),
+            pull_request: pr.map(MessageField::some).unwrap_or_default(),
+            ..Default::default()
+        };
+        let src = Source {
+            repo_url: self.repo.url(),
+            event,
+            diff: DiffBase::None,
+            peel_tag: false,
+            origin: trigger::Origin::Api,
+            unless_sha: None,
+            default_group: None,
+        };
+        match trigger::start(&self.s.app, self.s.app.org, src)
+            .await
+            .unwrap()
+        {
+            Started::Run(run) => run,
+            other => panic!("no run: {other:?}"),
+        }
+    }
+
+    /// The job named `name` of `run`: its result, code and reason.
+    async fn ended(
+        &self,
+        run: Uuid,
+        name: &str,
+    ) -> (Option<JobResult>, Option<ReasonCode>, String) {
+        let org = self.s.app.org;
+        let mut tx = self.s.app.store.begin(org).await.unwrap();
+        let job = tx
+            .jobs(run)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|j| j.name == name)
+            .unwrap();
+        tx.commit().await.unwrap();
+        (job.result, job.reason_code, job.reason)
+    }
+
+    async fn releases(&self, job: &str) -> Vec<Release> {
+        let id = job.parse().unwrap();
+        self.s
+            .app
+            .store
+            .secret_releases(self.s.app.org, id)
+            .await
+            .unwrap()
+    }
+}
+
+fn values(a: &rp::JobAssignment) -> Vec<(&str, &str)> {
+    a.secrets
+        .iter()
+        .map(|s| (s.name.as_str(), s.value.as_str()))
+        .collect()
+}
+
+const PUBLISH: &str = r#"version: 0
+on: [push, pull_request]
+jobs:
+  publish:
+    secrets: [NPM_TOKEN]
+    steps:
+      - run: npm ci
+      - run: npm publish
+        secrets: [{name: SLACK_TOKEN, env: SLACK}]
+      - run: never
+        if: false
+        secrets: [UNSET_TOKEN]
+"#;
+
+#[tokio::test]
+async fn a_granted_job_gets_each_value_once_and_the_releases_are_recorded() {
+    let Some(f) = Fixture::new("release-values", PUBLISH).await else {
+        return;
+    };
+    // The project's NPM_TOKEN wins over the org's; SLACK_TOKEN is org-wide.
+    f.set(false, "NPM_TOKEN", "npm_org-value-0123456789", "")
+        .await;
+    f.set(true, "NPM_TOKEN", NPM, "").await;
+    f.set(false, "SLACK_TOKEN", "xoxb-org-value-0123456789", "")
+        .await;
+    f.start("manual", "", None).await;
+    let r = Runner::register(&f.s, &[]).await;
+    let a = r.take().await;
+    assert_eq!(job_name(&a), "publish");
+    // Each once, by name; UNSET_TOKEN's step won't run, so it isn't needed.
+    assert_eq!(
+        values(&a),
+        [
+            ("NPM_TOKEN", NPM),
+            ("SLACK_TOKEN", "xoxb-org-value-0123456789")
+        ]
+    );
+    let releases = f.releases(&a.job_id).await;
+    let got: Vec<_> = releases
+        .iter()
+        .map(|r| (r.secret_name.as_str(), r.step, r.attempt, r.project_id))
+        .collect();
+    let p = Some(f.project);
+    assert_eq!(
+        got,
+        [
+            ("NPM_TOKEN", 0, 1, p),
+            ("NPM_TOKEN", 1, 1, p),
+            ("SLACK_TOKEN", 1, 1, None),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_rule_releases_a_secret_to_the_default_branch_only() {
+    let Some(f) = Fixture::new("release-rule", PUBLISH).await else {
+        return;
+    };
+    f.set(true, "NPM_TOKEN", NPM, "event.is_default_branch")
+        .await;
+    f.set(true, "SLACK_TOKEN", "xoxb-project-value-0123456789", "")
+        .await;
+    let branch = f.start("push", "refs/heads/feature", None).await;
+    let r = Runner::register(&f.s, &[]).await;
+    // The job fails at assignment: the runner gets nothing.
+    let (result, code, reason) = wait_ended(&f, &r, branch, "publish").await;
+    assert_eq!(
+        (result, code),
+        (Some(JobResult::Failure), Some(ReasonCode::Secret))
+    );
+    assert!(
+        reason.contains("secret NPM_TOKEN's rule `event.is_default_branch` doesn't release it")
+            && reason.contains("refs/heads/feature")
+            && reason.contains("step 1 (npm ci) is granted NPM_TOKEN"),
+        "{reason}"
+    );
+
+    f.start("push", MAIN, None).await;
+    let a = r.take().await;
+    assert_eq!(values(&a)[0], ("NPM_TOKEN", NPM));
+}
+
+#[tokio::test]
+async fn a_missing_secret_fails_the_job_naming_it() {
+    let Some(f) = Fixture::new("release-missing", PUBLISH).await else {
+        return;
+    };
+    f.set(true, "NPM_TOKEN", NPM, "").await;
+    let run = f.start("manual", "", None).await;
+    let r = Runner::register(&f.s, &[]).await;
+    let (result, code, reason) = wait_ended(&f, &r, run, "publish").await;
+    assert_eq!(
+        (result, code),
+        (Some(JobResult::Failure), Some(ReasonCode::Secret))
+    );
+    assert!(
+        reason.contains("secret SLACK_TOKEN isn't set for project app or org-wide")
+            && reason.contains("step 2 (npm publish) is granted SLACK_TOKEN"),
+        "{reason}"
+    );
+}
+
+#[tokio::test]
+async fn a_forks_run_gets_no_secrets() {
+    let Some(f) = Fixture::new("release-fork", PUBLISH).await else {
+        return;
+    };
+    f.set(true, "NPM_TOKEN", NPM, "").await;
+    f.set(true, "SLACK_TOKEN", "xoxb-project-value-0123456789", "")
+        .await;
+    let pr = ir::PullRequest {
+        number: 7,
+        from_fork: true,
+        ..Default::default()
+    };
+    let run = f.start("pull_request", "refs/pull/7/head", Some(pr)).await;
+    let r = Runner::register(&f.s, &[]).await;
+    let (result, code, reason) = wait_ended(&f, &r, run, "publish").await;
+    assert_eq!(
+        (result, code),
+        (Some(JobResult::Failure), Some(ReasonCode::Secret))
+    );
+    assert!(
+        reason.contains("runs from forks get no secrets"),
+        "{reason}"
+    );
+    let jobs = {
+        let mut tx = f.s.app.store.begin(f.s.app.org).await.unwrap();
+        let jobs = tx.jobs(run).await.unwrap();
+        tx.commit().await.unwrap();
+        jobs
+    };
+    assert!(f.releases(&jobs[0].id.to_string()).await.is_empty());
+}
+
+#[tokio::test]
+async fn each_attempt_and_each_matrix_instance_is_recorded() {
+    let pipeline = r#"version: 0
+on: [push]
+jobs:
+  deploy:
+    matrix: {region: [eu, us]}
+    retry: 1
+    secrets: [NPM_TOKEN]
+    steps: [{run: deploy}]
+"#;
+    let Some(f) = Fixture::new("release-attempts", pipeline).await else {
+        return;
+    };
+    f.set(true, "NPM_TOKEN", NPM, "").await;
+    f.start("manual", "", None).await;
+    let r = Runner::register(&f.s, &[]).await;
+    let first = r.take().await;
+    let running = |a: &rp::JobAssignment| (a.job_id.clone(), a.lease);
+    let (id, lease) = running(&first);
+    let second = r.sync(&[(&id, lease)], 1).await;
+    let second = crate::runners::assigned(&second).remove(0);
+    assert_ne!(first.job_id, second.job_id);
+    for a in [&first, &second] {
+        assert_eq!(values(a), [("NPM_TOKEN", NPM)]);
+    }
+    // A failed attempt is retried: the next one is released again.
+    r.complete(&first, "failure").await.unwrap();
+    let (id, lease) = running(&second);
+    let retried = r.sync(&[(&id, lease)], 1).await;
+    let retried = crate::runners::assigned(&retried).remove(0);
+    assert_eq!(retried.job_id, first.job_id);
+    let attempts: Vec<_> = f
+        .releases(&first.job_id)
+        .await
+        .iter()
+        .map(|r| r.attempt)
+        .collect();
+    assert_eq!(attempts, [1, 2]);
+    assert_eq!(f.releases(&second.job_id).await.len(), 1);
+}
+
+/// Syncs until `run`'s job `name` has ended, without being assigned.
+async fn wait_ended(
+    f: &Fixture,
+    r: &Runner,
+    run: Uuid,
+    name: &str,
+) -> (Option<JobResult>, Option<ReasonCode>, String) {
+    for _ in 0..50 {
+        let assigned = r.try_take().await;
+        assert!(assigned.is_none(), "assigned {assigned:?}");
+        let ended = f.ended(run, name).await;
+        if ended.0.is_some() {
+            return ended;
+        }
+    }
+    panic!("{name} never ended");
+}
