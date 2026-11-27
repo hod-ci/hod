@@ -46,7 +46,7 @@ jobs:
 - **Names match exactly** and follow the env-name rules. A granted secret that has no value fails the job before it runs, rather than becoming an empty string as on GitHub and in act.
 - **There is no `secrets` variable in CEL.** A value can never reach `env:`, `if:`, names or outputs, and is never in the IR. The grant is the only way in (Buildkite refuses uploads that contain a secret for the same reason).
 - **A step that has a secret is never cached.** Setting `cache:` on it is a compile error, as it is for `push:`. Secrets never go into a cache key.
-- **Components will declare what they need** (`needs: { secrets: [...] }`, pipeline-format.md, section 10), and the compiler will check the step's grants against that. Components aren't built yet (KIL-96).
+- **Components will declare what they need** (`needs: { secrets: [...] }`, pipeline-format.md, section 10), and the compiler will check the step's grants against that. Components aren't built yet (KIL-96, [components.md](components.md)).
 
 ## 3. Delivery and masking
 
@@ -186,8 +186,8 @@ jobs:
 
 - KMS backends for the KEK (AWS KMS, GCP KMS, Vault Transit): the `KeyWrap` trait is ready for them.
 - Encrypting values in the CLI before they are uploaded (GitHub's sealed boxes).
-- Enforcing egress limits (a component's `network:`). That needs microVMs or a proxy.
-- Component steps in a container of their own.
+- Enforcing egress limits (a component's `network:`): planned as a guard component in components phase C3 ([components.md](components.md), section 10).
+- Component steps in a container of their own: `runs: container` components, phase C1 ([components.md](components.md), section 5).
 - Environments with required reviewers.
 - Parallel steps. If they come, they run as separate containers, so grants keep meaning something.
 - Reading secrets from external stores at run time (Vault, 1Password) in `kiln run`, beyond `cmd:`.

@@ -7,22 +7,27 @@ Teams need to share steps and whole pipelines, and Kiln itself needs a way to sh
 
 ## Decision
 Kiln has **components** (not "actions"), in two kinds:
-- **Step components:** an OCI image plus a typed `component.yaml` declaring inputs, outputs, needed secrets, network and identity, whether the step is cacheable, and an optional `post:` cleanup.
-- **Template components:** YAML with typed inputs, expanded into the IR at compile time.
+- **Step components:** a typed `component.yaml` declaring inputs, outputs, exports, needed secrets, network and identity, whether the step is cacheable, and an optional `post:` cleanup, plus the component's files. The manifest declares how it runs:
+  - `runs: container` (the default): a container of its own from the component's image, with the job's workspace mounted, so a granted secret is out of reach of earlier steps;
+  - `runs: job`: inside the job's container, for setup and auth components that change the job.
+- **Template components:** YAML with typed inputs, expanded structurally into the IR at compile time.
 
-Both are published as OCI artifacts to any registry, pinned by digest in `kiln.lock`, and verified with Sigstore. Org policy limits allowed sources. Components reach forges only through Kiln's API.
+Step components can't use other step components; templates compose them.
+
+Components come from local paths in the repo (`./.kiln/components/<name>`) or from OCI registries, never from git. Published ones are OCI artifacts, pinned by digest in `kiln.lock`, and verified with Sigstore (keyless from known issuers, or org keys). Org policy limits sources, signers and who may ship `runs: job` components, and holds third-party versions back for a cooldown. Runners fetch component files through the server. Components reach forges only through Kiln's API.
 
 Kiln maintains popular components and the data presets in a separate **`kiln-components`** repo, each versioned and released independently of Kiln.
 
-The core provides components with: a job environment interface (export `PATH`, env vars and files to later steps), a cache interface, SARIF and JUnit reports, native execution on macOS and host executors, `post:` steps that always run, and compile-time checks of grants against `needs`.
+The core provides components with: declared exports (`PATH`, env vars and files for later steps, checked at compile time; files that hold a secret exist only in steps granted it), inputs as env vars and files (never pasted into scripts), a cache interface, SARIF and JUnit reports, native execution on macOS and host executors, `post:` steps that always run, and compile-time checks of grants against `needs`.
 
-Delivery order: core primitives and presets, then first-party setup and auth components, then templates, then third-party step components.
+Delivery order ([docs/design/components.md](../design/components.md)): C1 the contract and local components; C2 publishing, the lock, trust and the first-party set; C3 templates and guard components (a pipeline-declared egress guard with `NET_ADMIN` in the job's own network). Third-party components work from C2, under policy.
 
 ## Consequences
 - Components are typed, least-privilege, cacheable when pure, and work offline and air-gapped.
 - Templates keep everything visible in `kiln plan` and the UI.
 - First-party components prove the format and give third parties real examples.
-- Pulling images for short steps is slow, so runners need aggressive image caching.
+- Pulling images for short steps is slow, so runners need aggressive image caching. `runs: job` components avoid the pull.
+- `runs: job` components have the job's full access, like `run:` steps: the job stays the security boundary.
 - Setup components on macOS and host executors must run as native binaries in the job's own environment.
 
-See [docs/design/pipeline-format.md](../design/pipeline-format.md), sections 7 and 10.
+See [docs/design/components.md](../design/components.md) and [docs/design/pipeline-format.md](../design/pipeline-format.md), sections 7 and 10. Research: [docs/research/components.md](../research/components.md).

@@ -319,7 +319,7 @@ Kiln does **not** run GitHub actions and does not offer a GitHub Actions compati
 
 ## 10. Kiln components
 
-Not built yet (KIL-96). Components are Kiln's reuse mechanism. They are called **components**, not "actions", to avoid confusion with GitHub and any expectation of compatibility. There are two kinds.
+Not built yet (KIL-96). The design and its phases (C1–C3) are in [components.md](components.md), which takes precedence where this section is less precise. Components are Kiln's reuse mechanism. They are called **components**, not "actions", to avoid confusion with GitHub and any expectation of compatibility. There are two kinds.
 
 ### Step components: an OCI image plus a typed manifest
 
@@ -327,14 +327,14 @@ Not built yet (KIL-96). Components are Kiln's reuse mechanism. They are called *
 # component.yaml (published with the image)
 name: slack-notify
 inputs:
-  channel: { type: string, required: true }
-  message: { type: string, required: true }
+  channel: string             # no default, so required
+  message: string
 outputs:
   ts: { type: string }
 needs:
   secrets: [SLACK_TOKEN]      # the step must be granted these
   network: [slack.com]        # egress allowlist
-cache: false                  # side effects, so never skipped by the cache
+cache: never                  # side effects, so never skipped by the cache (the default)
 ```
 
 Components that need an OIDC token declare `needs: { identity: { audience: ... } }`, and components that leave state behind declare a `post:` cleanup.
@@ -343,7 +343,7 @@ Components that need an OIDC token declare `needs: { identity: { audience: ... }
 # usage in a pipeline
 steps:
   - id: notify
-    uses: components.kiln.dev/slack-notify@v1    # resolved to a digest in kiln.lock
+    uses: kiln/slack-notify@v1    # resolved to a digest in kiln.lock (C2); ./.kiln/components/<name> for local ones
     with:
       channel: "#deploys"
       message: ${{ "Deployed " + vars.version }}
@@ -351,10 +351,10 @@ steps:
 ```
 
 - Inputs and outputs are typed and checked when the pipeline compiles.
-- Pure components (formatters, linters, generators) declare file inputs and outputs and set `cache: true`, so they get content-addressed caching.
+- Pure components (formatters, linters, generators) declare file inputs and outputs and set `cache: { by: [...] }`, so they get content-addressed caching.
 - Components declare the secrets, network and identity they need, and the job must grant them. Nothing gets the job's whole token.
 - Forge operations (create a release, comment on a PR) go through Kiln's API, never a forge API directly, so components stay forge-neutral.
-- Step components run as Linux or Windows containers. For macOS jobs (VM or host executor), a component can ship native binaries per OS and architecture in an OCI image index.
+- Step components run in a container of their own (`runs: container`, the default) or inside the job (`runs: job`, for setup and auth). For macOS jobs (VM or host executor), a component can ship native binaries per OS and architecture in an OCI image index.
 
 ### Template components: reusable jobs expanded at compile time
 
@@ -395,9 +395,7 @@ Kiln maintains popular components in a separate repo, outside the core:
 
 ### Order of delivery
 1. Core primitives and data presets (`cache:`, `annotate:`, `reports:`).
-2. First-party setup and auth components, because almost every real pipeline needs them.
-3. Template components, because they're cheap (compile-time expansion only) and platform teams need them.
-4. Third-party step components, once the manifest format has been proven by the first-party ones.
+2. Components in three phases ([components.md](components.md), section 11): C1 the contract and local components; C2 publishing, `kiln.lock`, trust, and the first-party setup and auth components; C3 template components and the egress guard.
 
 **Prior art:** Drone and Woodpecker plugins (container images with settings as env vars), GitLab CI/CD components (typed templates), Tekton bundles (OCI distribution), CircleCI orbs (registry, and a reminder of the security risk).
 
