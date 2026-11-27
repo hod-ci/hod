@@ -240,9 +240,9 @@ const ERROR_CASES: &[(&str, &str, &[&str])] = &[
         &["write the expression without ${{ }}"],
     ),
     (
-        "step uses is future",
-        "version: 0\non: [push]\njobs:\n  a:\n    steps:\n      - uses: kiln/setup-go@v1\n",
-        &[r#"step 1: "uses" is not supported in v0 yet"#],
+        "step reports is future",
+        "version: 0\non: [push]\njobs:\n  a:\n    steps:\n      - run: x\n        reports: [junit.xml]\n",
+        &[r#"step 1: "reports" is not supported in v0 yet"#],
     ),
     (
         "push needs full ref patterns",

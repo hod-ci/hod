@@ -256,10 +256,14 @@ impl Compiler<'_> {
                                 let scope = Scope::Job(&needs, keys, Some(&prior));
                                 let step = self.step(s, &what, i + 1, scope);
                                 if !step.id.is_empty() && !prior.iter().any(|p| p.id == step.id) {
+                                    // A component step's outputs are its component's.
+                                    let outputs = match step.component.as_option() {
+                                        Some(c) => &c.outputs,
+                                        None => &step.outputs,
+                                    };
                                     prior.push(StepDecl {
                                         id: step.id.clone(),
-                                        outputs: step
-                                            .outputs
+                                        outputs: outputs
                                             .iter()
                                             .map(|o| (o.name.clone(), o.r#type.clone()))
                                             .collect(),
@@ -282,6 +286,7 @@ impl Compiler<'_> {
                 .add(e.key_pos, format!("{what}: missing required key \"steps\""));
         }
         self.grant_secrets(&mut j, &job_secrets, &job_identities, &what, e.key_pos);
+        self.check_exports(&j, &what, e.key_pos);
         // Later steps read steps by id, so an id names one step.
         let mut ids: HashMap<&str, usize> = HashMap::new();
         for (i, step) in j.steps.iter().enumerate() {

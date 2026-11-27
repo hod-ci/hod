@@ -226,14 +226,43 @@ impl Compiler<'_> {
                 .collect();
             all.extend(own);
             step.identities = all;
-            if step.secrets.is_empty() && step.identities.is_empty() {
-                continue;
-            }
             let what = format!("{what}: step {}", i + 1);
             let pos = step.location.as_option().map_or(job_pos, |l| Pos {
                 line: l.line,
                 column: l.column,
             });
+            // A component's needs: are what its step must be granted.
+            let manifest = step
+                .component
+                .as_option()
+                .and_then(|c| self.components.get(&c.origin).cloned().flatten());
+            if let Some(m) = manifest {
+                for name in &m.secrets {
+                    if !step.secrets.iter().any(|g| &g.name == name) {
+                        self.diags.add(
+                            pos,
+                            format!(
+                                "{what}: {} needs secret {name}; grant it with secrets: [{name}]",
+                                m.ir.origin
+                            ),
+                        );
+                    }
+                }
+                for name in &m.identities {
+                    if !step.identities.iter().any(|g| &g.name == name) {
+                        self.diags.add(
+                            pos,
+                            format!(
+                                "{what}: {} needs identity {name}; grant it with identity:",
+                                m.ir.origin
+                            ),
+                        );
+                    }
+                }
+            }
+            if step.secrets.is_empty() && step.identities.is_empty() {
+                continue;
+            }
             if step.cache.is_set() {
                 let has = if step.secrets.is_empty() {
                     "identity"
@@ -441,6 +470,11 @@ impl Compiler<'_> {
         let entries = self.mapping(n, &what);
         self.check_keys(&entries, STEP_KEYS, STEP_FUTURE, &what);
         let mut have_run = false;
+        // The component first: `with:` is checked against its inputs.
+        let manifest = entries
+            .iter()
+            .find(|e| e.key == "uses")
+            .and_then(|e| self.component(&e.value, &what));
         for f in &entries {
             match f.key.as_str() {
                 "id" => {
@@ -547,13 +581,92 @@ impl Compiler<'_> {
                 format!("{what}: a step that pushes has side effects, so it can't have cache:"),
             );
         }
-        if !have_run && !entries.iter().any(|e| e.key == "uses") {
-            self.diags
-                .add(n.pos, format!("{what}: missing required key \"run\""));
+        let uses = entries.iter().find(|e| e.key == "uses");
+        let with = entries.iter().find(|e| e.key == "with");
+        match (uses, have_run) {
+            (None, false) => self.diags.add(
+                n.pos,
+                format!("{what}: missing required key \"run\" (or \"uses\")"),
+            ),
+            (Some(u), true) => self.diags.add(
+                u.key_pos,
+                format!(
+                    "{what}: a step has run: or uses:, not both; a component's code is its own"
+                ),
+            ),
+            _ => {}
+        }
+        if let (None, Some(w)) = (uses, with) {
+            self.diags.add(
+                w.key_pos,
+                format!("{what}: with: passes inputs to a component, so it needs uses:"),
+            );
+        }
+        if uses.is_some()
+            && let Some(c) = entries.iter().find(|e| e.key == "cache")
+        {
+            self.diags.add(
+                c.key_pos,
+                format!("{what}: a uses: step can't have cache:; whether a component is cached is up to its component.yaml"),
+            );
+        }
+        if let Some(m) = &manifest {
+            s.with = self.with_inputs(with.map(|w| &w.value), m, &what, n.pos, scope);
+            self.redeclared_outputs(&s, m, &what, n.pos);
+            s.component = MessageField::some(m.ir.clone());
+            if s.name.is_empty() {
+                s.name = if m.ir.name.is_empty() {
+                    m.ir.origin.clone()
+                } else {
+                    m.ir.name.clone()
+                };
+            }
         }
         if s.name.is_empty() {
             s.name = first_line(&s.run, 60);
         }
         s
+    }
+
+    /// A `uses:` step's `outputs:` re-declare component outputs, for the
+    /// jobs that need this one: each must be one of them, with its type.
+    fn redeclared_outputs(
+        &mut self,
+        s: &ir::Step,
+        m: &super::component::Manifest,
+        what: &str,
+        at: Pos,
+    ) {
+        let pos = s.location.as_option().map_or(at, |l| Pos {
+            line: l.line,
+            column: l.column,
+        });
+        for o in &s.outputs {
+            match m.ir.outputs.iter().find(|c| c.name == o.name) {
+                Some(c) if c.r#type == o.r#type => {}
+                Some(c) => self.diags.add(
+                    pos,
+                    format!(
+                        "{what}: outputs: {} is a {} in {}, not a {}",
+                        o.name, c.r#type, m.ir.origin, o.r#type
+                    ),
+                ),
+                None => {
+                    let names: Vec<&str> = m.ir.outputs.iter().map(|c| c.name.as_str()).collect();
+                    let has = if names.is_empty() {
+                        "it has none".to_string()
+                    } else {
+                        format!("it has {}", names.join(", "))
+                    };
+                    self.diags.add(
+                        pos,
+                        format!(
+                            "{what}: outputs: {} has no output {:?}; {has}",
+                            m.ir.origin, o.name
+                        ),
+                    );
+                }
+            }
+        }
     }
 }

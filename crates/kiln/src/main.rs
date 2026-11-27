@@ -291,7 +291,9 @@ pub(crate) fn load(f: &FileArg) -> Result<(PathBuf, Option<Pipeline>)> {
     let src = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut checker = kiln_cel::Checker::new(kiln_proto::DESCRIPTOR_SET)?;
     let shown = path.to_string_lossy().into_owned();
-    match kiln_pipeline::compile(&shown, &src, &mut checker) {
+    // Components (`uses: ./...`) are read from the same working tree.
+    let files = kiln_pipeline::FsFiles::new(run::project_root(&path));
+    match kiln_pipeline::compile_with_files(&shown, &src, &files, &mut checker) {
         Ok(p) => Ok((path, Some(p))),
         Err(diags) => {
             eprintln!("{diags}");

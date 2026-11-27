@@ -28,7 +28,10 @@ pub mod push;
 mod yaml;
 
 #[cfg(feature = "compile")]
-pub use compile::{MAX_JOBS, MAX_MATRIX_JOBS, MAX_RETRIES, is_service_name, parse_duration};
+pub use compile::{
+    FileKind, Files, FsFiles, MAX_JOBS, MAX_MATRIX_JOBS, MAX_RETRIES, MapFiles, NoFiles,
+    component_refs, export_problem, is_service_name, parse_duration,
+};
 pub use decide::{Decision, Skip, decide_job};
 pub use diag::{Diagnostic, Diagnostics, Pos};
 pub use eval::{Context, EvalError, Pipeline, StepEval, StepState, Tri, VarValues};
@@ -132,14 +135,28 @@ pub fn path_name(name: &str) -> String {
 }
 
 #[cfg(feature = "compile")]
-/// Compiles and type-checks a pipeline file. `path` is used in messages and
-/// stored in the IR. On failure, returns every problem found.
+/// Compiles and type-checks a pipeline file that uses no local components.
+/// `path` is used in messages and stored in the IR. On failure, returns
+/// every problem found.
 pub fn compile(
     path: &str,
     src: &str,
     checker: &mut kiln_cel::Checker,
 ) -> Result<Pipeline, Diagnostics> {
-    compile::compile(path, src, checker).map(Pipeline::new)
+    compile_with_files(path, src, &NoFiles, checker)
+}
+
+#[cfg(feature = "compile")]
+/// Compiles and type-checks a pipeline file, reading the components it uses
+/// (`uses: ./.kiln/components/<name>`) from `files`, the repository at the
+/// same commit.
+pub fn compile_with_files(
+    path: &str,
+    src: &str,
+    files: &dyn Files,
+    checker: &mut kiln_cel::Checker,
+) -> Result<Pipeline, Diagnostics> {
+    compile::compile(path, src, files, checker).map(Pipeline::new)
 }
 
 #[cfg(test)]

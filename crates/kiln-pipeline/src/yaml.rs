@@ -81,7 +81,7 @@ pub(crate) fn parse(src: &str) -> Result<Node, YamlError> {
         }),
         (Some(_), Some(second)) => Err(YamlError {
             pos: second.pos,
-            message: "a pipeline file must contain exactly one YAML document".into(),
+            message: "the file must contain exactly one YAML document".into(),
         }),
     }
 }

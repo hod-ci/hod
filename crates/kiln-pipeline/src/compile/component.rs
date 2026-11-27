@@ -1,0 +1,999 @@
+//! Step components (`uses:`, docs/design/components.md): the files the
+//! compiler reads them from, their `component.yaml`, and what a `uses:` step
+//! passes them (`with:`).
+
+use std::borrow::Cow;
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+use buffa::MessageField;
+use kiln_proto::kiln::v1 as ir;
+
+use super::names::{closest, is_ident};
+use super::steps::output_name_problem;
+use super::{Compiler, Scope, Want};
+use crate::diag::Pos;
+use crate::yaml::{self, Kind, Node, Scalar};
+
+/// What a path in the repository is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileKind {
+    /// A file without the executable bit.
+    File,
+    /// An executable file.
+    Executable,
+    /// A directory.
+    Dir,
+}
+
+/// The repository's files at the commit being compiled, for the components
+/// a pipeline uses. Paths are relative to the repository root, `/`
+/// separated, with no `.` or `..` segments.
+pub trait Files {
+    /// The file's contents, or `None` if there is no such file.
+    fn read(&self, path: &str) -> Result<Option<Vec<u8>>, String>;
+    /// What `path` is, or `None` if it doesn't exist.
+    fn kind(&self, path: &str) -> Option<FileKind>;
+}
+
+/// No files: a pipeline compiled with these can't use local components.
+pub struct NoFiles;
+
+impl Files for NoFiles {
+    fn read(&self, _: &str) -> Result<Option<Vec<u8>>, String> {
+        Ok(None)
+    }
+    fn kind(&self, _: &str) -> Option<FileKind> {
+        None
+    }
+}
+
+/// Files in memory, such as the blobs the server fetched for a commit.
+#[derive(Debug, Clone, Default)]
+pub struct MapFiles {
+    /// Each file's contents, by path.
+    pub files: BTreeMap<String, Vec<u8>>,
+    /// What each path is, files and directories both.
+    pub kinds: BTreeMap<String, FileKind>,
+}
+
+impl MapFiles {
+    /// Adds a file, and its directories.
+    pub fn insert(&mut self, path: &str, contents: impl Into<Vec<u8>>, executable: bool) {
+        self.files.insert(path.to_string(), contents.into());
+        let kind = if executable {
+            FileKind::Executable
+        } else {
+            FileKind::File
+        };
+        self.kinds.insert(path.to_string(), kind);
+        let mut dir = path;
+        while let Some((parent, _)) = dir.rsplit_once('/') {
+            self.kinds.insert(parent.to_string(), FileKind::Dir);
+            dir = parent;
+        }
+    }
+}
+
+impl Files for MapFiles {
+    fn read(&self, path: &str) -> Result<Option<Vec<u8>>, String> {
+        Ok(self.files.get(path).cloned())
+    }
+    fn kind(&self, path: &str) -> Option<FileKind> {
+        self.kinds.get(path).copied()
+    }
+}
+
+/// The files under a directory, such as a working tree.
+pub struct FsFiles {
+    root: PathBuf,
+}
+
+impl FsFiles {
+    /// The files under `root`.
+    pub fn new(root: impl Into<PathBuf>) -> Self {
+        FsFiles { root: root.into() }
+    }
+
+    fn path(&self, path: &str) -> Option<PathBuf> {
+        let safe = !path.is_empty()
+            && !path.starts_with('/')
+            && path
+                .split('/')
+                .all(|s| !s.is_empty() && s != "." && s != "..");
+        safe.then(|| self.root.join(Path::new(path)))
+    }
+}
+
+impl Files for FsFiles {
+    fn read(&self, path: &str) -> Result<Option<Vec<u8>>, String> {
+        let Some(p) = self.path(path) else {
+            return Ok(None);
+        };
+        match std::fs::read(&p) {
+            Ok(b) => Ok(Some(b)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(format!("{path}: {e}")),
+        }
+    }
+
+    fn kind(&self, path: &str) -> Option<FileKind> {
+        let meta = std::fs::metadata(self.path(path)?).ok()?;
+        if meta.is_dir() {
+            return Some(FileKind::Dir);
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if meta.permissions().mode() & 0o111 != 0 {
+                return Some(FileKind::Executable);
+            }
+        }
+        Some(FileKind::File)
+    }
+}
+
+/// The directories of the local components `src` uses (`uses: ./<dir>`),
+/// relative to the repository root, for fetching their files before
+/// compiling. Lenient: anything it can't read is left to the compiler.
+pub fn component_refs(src: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let Ok(root) = yaml::parse(src) else {
+        return out;
+    };
+    let field = |n: &Node, key: &str| -> Option<Node> {
+        let Kind::Map(pairs) = &n.kind else {
+            return None;
+        };
+        pairs.iter().find_map(|(k, v)| match &k.kind {
+            Kind::Scalar(s) if s.value == key => Some(v.clone()),
+            _ => None,
+        })
+    };
+    let Some(Node {
+        kind: Kind::Map(jobs),
+        ..
+    }) = field(&root, "jobs")
+    else {
+        return out;
+    };
+    for (_, job) in &jobs {
+        let Some(Node {
+            kind: Kind::Seq(steps),
+            ..
+        }) = field(job, "steps")
+        else {
+            continue;
+        };
+        for step in &steps {
+            if let Some(Node {
+                kind: Kind::Scalar(s),
+                ..
+            }) = field(step, "uses")
+                && let Ok(dir) = local_dir(&s.value)
+                && !out.contains(&dir)
+            {
+                out.push(dir);
+            }
+        }
+    }
+    out
+}
+
+/// The repository directory of a local component (`./<dir>`), normalized.
+fn local_dir(uses: &str) -> Result<String, String> {
+    let Some(rest) = uses.strip_prefix("./") else {
+        return Err(format!(
+            "{uses:?}: a component is a path in the repository starting with ./, such as ./.kiln/components/<name>; published components (kiln/<name>@v1) come later"
+        ));
+    };
+    let mut parts = Vec::new();
+    for seg in rest.trim_end_matches('/').split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                return Err(format!(
+                    "{uses:?}: a component's path can't leave the repository or use \"..\""
+                ));
+            }
+            s => parts.push(s),
+        }
+    }
+    if parts.is_empty() {
+        return Err(format!("{uses:?}: name the component's directory"));
+    }
+    Ok(parts.join("/"))
+}
+
+/// Why a component can't export the variable `name`, if it can't: names
+/// Kiln sets, PATH (exported with `path: true`), and variables that make
+/// programs load or run other code, such as `LD_PRELOAD` or `BASH_ENV`, which
+/// would let a component take over every later step (GitHub only refuses
+/// `NODE_OPTIONS`; `LD_PRELOAD` through `GITHUB_ENV` still works there).
+pub fn export_problem(name: &str) -> Option<String> {
+    const HOOKS: &[&str] = &[
+        "BASH_ENV",
+        "ENV",
+        "ZDOTDIR",
+        "PROMPT_COMMAND",
+        "SHELLOPTS",
+        "BASHOPTS",
+        "IFS",
+        "NODE_OPTIONS",
+        "NODE_PATH",
+        "PYTHONSTARTUP",
+        "PYTHONPATH",
+        "PYTHONHOME",
+        "PYTHONINSPECT",
+        "PERL5OPT",
+        "PERL5LIB",
+        "PERLLIB",
+        "RUBYOPT",
+        "RUBYLIB",
+        "JAVA_TOOL_OPTIONS",
+        "_JAVA_OPTIONS",
+        "JDK_JAVA_OPTIONS",
+        "GIT_SSH",
+        "GIT_SSH_COMMAND",
+        "GIT_EXEC_PATH",
+        "GIT_ASKPASS",
+        "SSH_ASKPASS",
+        "GIT_CONFIG_GLOBAL",
+        "GIT_CONFIG_SYSTEM",
+        "GIT_TEMPLATE_DIR",
+        "LUA_INIT",
+        "PHPRC",
+    ];
+    if !is_ident(name) {
+        return Some(format!("{name:?} is not a valid variable name"));
+    }
+    if name == "PATH" {
+        return Some("PATH: export directories with `path: true` instead".into());
+    }
+    if name.starts_with("KILN_") || name.starts_with("GIT_CONFIG") {
+        return Some(format!("{name}: Kiln sets this"));
+    }
+    if crate::BUILTIN_ENV.contains(&name) {
+        return Some(format!("{name}: Kiln sets this for every step"));
+    }
+    if HOOKS.contains(&name)
+        || name.starts_with("LD_")
+        || name.starts_with("DYLD_")
+        || name.starts_with("LUA_INIT")
+    {
+        return Some(format!(
+            "{name} makes programs load or run other code, so a component could take over every later step; set it in the step's own env: instead"
+        ));
+    }
+    None
+}
+
+/// A component's input, as its `component.yaml` declares it.
+pub(super) struct Input {
+    pub name: String,
+    pub ty: String,
+    /// Its default, as a literal in the output file format; `None` means
+    /// required.
+    pub default: Option<String>,
+}
+
+/// A component read from its `component.yaml`.
+pub(super) struct Manifest {
+    /// Its IR, for every step that uses it.
+    pub ir: ir::Component,
+    pub inputs: Vec<Input>,
+    /// The secrets and identities a step that uses it must be granted.
+    pub secrets: Vec<String>,
+    pub identities: Vec<String>,
+}
+
+const MANIFEST_KEYS: &[&str] = &[
+    "name",
+    "description",
+    "runs",
+    "image",
+    "entrypoint",
+    "shell",
+    "user",
+    "inputs",
+    "outputs",
+    "exports",
+    "needs",
+    "requires",
+    "cache",
+    "post",
+    "examples",
+];
+
+/// How long a `post:` may run by default.
+const POST_TIMEOUT_MS: u64 = 5 * 60 * 1000;
+
+impl Compiler<'_> {
+    /// Runs `f` with `src` as the file being compiled, so positions and
+    /// messages refer to `path`.
+    fn in_file<T>(&mut self, path: &str, src: String, f: impl FnOnce(&mut Self) -> T) -> T {
+        let old_src = std::mem::replace(&mut self.src, Cow::Owned(src));
+        let old_path = self.diags.current.replace(path.to_string());
+        let out = f(self);
+        self.src = old_src;
+        self.diags.current = old_path;
+        out
+    }
+
+    /// The component a `uses:` names, read once per pipeline; `None` after
+    /// reporting why it can't be used.
+    pub(super) fn component(&mut self, uses: &Node, what: &str) -> Option<Rc<Manifest>> {
+        let text = self.scalar(uses, &format!("{what}: uses"))?;
+        let dir = match local_dir(&text) {
+            Ok(d) => d,
+            Err(e) => {
+                self.diags.add(uses.pos, format!("{what}: uses: {e}"));
+                return None;
+            }
+        };
+        let origin = format!("./{dir}");
+        if let Some(m) = self.components.get(&origin) {
+            if m.is_none() {
+                self.diags.add(
+                    uses.pos,
+                    format!("{what}: uses: {origin} has problems, reported in its component.yaml"),
+                );
+            }
+            return m.clone();
+        }
+        let path = format!("{dir}/component.yaml");
+        let src = match self.files.read(&path) {
+            Ok(Some(b)) => String::from_utf8(b).map_err(|_| format!("{path} isn't UTF-8")),
+            Ok(None) => Err(match self.files.kind(&dir) {
+                Some(FileKind::Dir) => format!("{origin} has no component.yaml"),
+                _ => format!("there is no component at {origin}"),
+            }),
+            Err(e) => Err(format!("reading {path}: {e}")),
+        };
+        let src = match src {
+            Ok(s) => s,
+            Err(e) => {
+                self.diags.add(uses.pos, format!("{what}: uses: {e}"));
+                self.components.insert(origin, None);
+                return None;
+            }
+        };
+        let before = self.diags.items.len();
+        let manifest = self.in_file(&path, src, |c| c.manifest(&origin, &dir));
+        let manifest = manifest
+            .filter(|_| self.diags.items.len() == before)
+            .map(Rc::new);
+        if manifest.is_none() {
+            self.diags.add(
+                uses.pos,
+                format!("{what}: uses: {origin} has problems, reported in its component.yaml"),
+            );
+        }
+        self.components.insert(origin, manifest.clone());
+        manifest
+    }
+
+    /// Reads the `component.yaml` being compiled.
+    fn manifest(&mut self, origin: &str, dir: &str) -> Option<Manifest> {
+        let root = match yaml::parse(&self.src) {
+            Ok(root) => root,
+            Err(e) => {
+                self.diags
+                    .add(e.pos, format!("invalid YAML: {}", e.message));
+                return None;
+            }
+        };
+        let what = "component";
+        let entries = self.mapping(&root, what);
+        self.check_keys(&entries, MANIFEST_KEYS, &[], what);
+        let get = |k: &str| entries.iter().find(|e| e.key == k);
+        let mut c = ir::Component {
+            origin: origin.to_string(),
+            runs: ir::ComponentRuns::COMPONENT_RUNS_CONTAINER.into(),
+            ..Default::default()
+        };
+        match get("name") {
+            Some(e) => c.name = self.scalar(&e.value, "name").unwrap_or_default(),
+            None => self
+                .diags
+                .add(root.pos, "component: missing required key \"name\""),
+        }
+        if let Some(e) = get("description") {
+            self.scalar(&e.value, "description");
+        }
+        let job = match get("runs") {
+            None => false,
+            Some(e) => match self.scalar(&e.value, "runs").as_deref() {
+                Some("container") => false,
+                Some("job") => true,
+                Some(other) => {
+                    self.diags.add(
+                        e.value.pos,
+                        format!("runs: {other:?}: a component runs as \"container\" (in a container of its own, the default) or \"job\" (inside the job)"),
+                    );
+                    false
+                }
+                None => false,
+            },
+        };
+        if job {
+            c.runs = ir::ComponentRuns::COMPONENT_RUNS_JOB.into();
+        }
+        match (get("image"), job) {
+            (Some(e), true) => self.diags.add(
+                e.key_pos,
+                "image: a runs: job component runs in the job's own image; image: is for runs: container",
+            ),
+            (Some(e), false) => c.image = self.scalar(&e.value, "image").unwrap_or_default(),
+            (None, false) => self.diags.add(
+                root.pos,
+                "component: a runs: container component needs image:, a prebuilt image that has sh",
+            ),
+            (None, true) => {}
+        }
+        if let Some(e) = get("shell") {
+            let shell = self.scalar(&e.value, "shell").unwrap_or_default();
+            if shell.is_empty() || shell.contains(char::is_whitespace) || shell.contains('/') {
+                self.diags.add(
+                    e.value.pos,
+                    format!("shell: {shell:?}: name a shell the image has, such as sh or bash"),
+                );
+            }
+            c.shell = shell;
+        }
+        match get("entrypoint") {
+            Some(e) => {
+                c.entrypoint = self.entrypoint(&e.value, "entrypoint", dir, job, &c.shell);
+            }
+            None => self
+                .diags
+                .add(root.pos, "component: missing required key \"entrypoint\""),
+        }
+        if let Some(e) = get("user") {
+            match self.scalar(&e.value, "user").as_deref() {
+                Some("root") if !job => c.user = "root".into(),
+                Some("root") => self.diags.add(
+                    e.key_pos,
+                    "user: a runs: job component runs as the job's steps do",
+                ),
+                Some(other) => self.diags.add(
+                    e.value.pos,
+                    format!("user: {other:?}: the only choice is root; by default a component runs as the job's step user"),
+                ),
+                None => {}
+            }
+        }
+        let mut inputs = Vec::new();
+        if let Some(e) = get("inputs") {
+            inputs = self.inputs(&e.value);
+        }
+        c.inputs = inputs
+            .iter()
+            .map(|i| ir::StepOutput {
+                name: i.name.clone(),
+                r#type: i.ty.clone(),
+                ..Default::default()
+            })
+            .collect();
+        if let Some(e) = get("outputs") {
+            c.outputs = self.step_outputs(&e.value, what);
+        }
+        let (mut secrets, mut identities) = (Vec::new(), Vec::new());
+        if let Some(e) = get("needs") {
+            let needs = self.mapping(&e.value, "needs");
+            self.check_keys(&needs, &["secrets", "identity", "network"], &[], "needs");
+            for n in &needs {
+                let list = self.string_list(&n.value, &format!("needs: {}", n.key));
+                match n.key.as_str() {
+                    "secrets" => secrets = list,
+                    "identity" => identities = list,
+                    _ => c.network = list,
+                }
+            }
+        }
+        if let Some(e) = get("exports") {
+            c.exports = MessageField::some(self.exports(&e.value, &secrets));
+        }
+        if let Some(e) = get("requires") {
+            c.requires = self.string_list(&e.value, "requires");
+            for r in &c.requires {
+                if r.is_empty() || r.contains(char::is_whitespace) || r.contains('/') {
+                    self.diags.add(
+                        e.value.pos,
+                        format!("requires: {r:?}: name a command, such as tar"),
+                    );
+                }
+            }
+        }
+        if let Some(e) = get("cache") {
+            let never = matches!(&e.value.kind, Kind::Scalar(s) if s.value == "never");
+            if !never {
+                let entries = self.mapping(&e.value, "cache");
+                self.check_keys(&entries, &["inputs"], &[], "cache");
+                let mut cache = ir::StepCache::default();
+                for x in &entries {
+                    cache.inputs = self.string_list(&x.value, "cache: inputs");
+                }
+                if !secrets.is_empty() || !identities.is_empty() {
+                    self.diags.add(
+                        e.key_pos,
+                        "cache: a component that needs secrets or identity is never cached",
+                    );
+                }
+                c.cache = MessageField::some(cache);
+            }
+        }
+        if let Some(e) = get("post") {
+            let entries = self.mapping(&e.value, "post");
+            self.check_keys(&entries, &["entrypoint", "timeout"], &[], "post");
+            let mut post = ir::ComponentPost {
+                timeout_ms: POST_TIMEOUT_MS,
+                ..Default::default()
+            };
+            let mut have = false;
+            for x in &entries {
+                if x.key == "entrypoint" {
+                    have = true;
+                    post.entrypoint =
+                        self.entrypoint(&x.value, "post: entrypoint", dir, job, &c.shell);
+                } else if let Some(ms) = self.duration(&x.value, "post: timeout") {
+                    post.timeout_ms = ms;
+                }
+            }
+            if !have {
+                self.diags
+                    .add(e.value.pos, "post: missing required key \"entrypoint\"");
+            }
+            c.post = MessageField::some(post);
+        }
+        if let Some(e) = get("examples")
+            && !matches!(e.value.kind, Kind::Seq(_))
+        {
+            self.diags.add(
+                e.value.pos,
+                "examples must be a list, run by `kiln component test`",
+            );
+        }
+        Some(Manifest {
+            ir: c,
+            inputs,
+            secrets,
+            identities,
+        })
+    }
+
+    /// An `entrypoint`: a path in the component's directory, or for
+    /// `runs: container` an absolute path in its image.
+    fn entrypoint(&mut self, n: &Node, what: &str, dir: &str, job: bool, shell: &str) -> String {
+        let Some(e) = self.scalar(n, what) else {
+            return String::new();
+        };
+        if e.starts_with('/') {
+            if job {
+                self.diags.add(
+                    n.pos,
+                    format!("{what}: {e:?}: a runs: job component's entrypoint is a path in its own directory"),
+                );
+            }
+            return e;
+        }
+        let rel = match local_dir(&format!("./{e}")) {
+            Ok(r) => r,
+            Err(_) => {
+                self.diags.add(
+                    n.pos,
+                    format!("{what}: {e:?}: a path in the component's directory, with no \"..\""),
+                );
+                return e;
+            }
+        };
+        match self.files.kind(&format!("{dir}/{rel}")) {
+            None => self.diags.add(
+                n.pos,
+                format!("{what}: {rel} doesn't exist in the component's directory"),
+            ),
+            Some(FileKind::Dir) => {
+                self.diags
+                    .add(n.pos, format!("{what}: {rel} is a directory"))
+            }
+            Some(FileKind::File) if shell.is_empty() => self.diags.add(
+                n.pos,
+                format!("{what}: {rel} isn't executable: make it executable (git update-index --chmod=+x {dir}/{rel}), or set shell: to run it as a script"),
+            ),
+            Some(_) => {}
+        }
+        rel
+    }
+
+    /// `inputs:`: names to a type, or to `{type, default, description}`.
+    fn inputs(&mut self, n: &Node) -> Vec<Input> {
+        let mut out: Vec<Input> = Vec::new();
+        let mut env: HashMap<String, String> = HashMap::new();
+        for e in self.mapping(n, "inputs") {
+            let what = format!("inputs: {}", e.key);
+            if let Some(problem) = output_name_problem(&e.key) {
+                self.diags.add(
+                    e.key_pos,
+                    format!("inputs: {}", problem.replace("output name", "input name")),
+                );
+                continue;
+            }
+            let upper = e.key.to_ascii_uppercase();
+            if let Some(other) = env.insert(upper.clone(), e.key.clone()) {
+                self.diags.add(
+                    e.key_pos,
+                    format!(
+                        "{what}: inputs {other} and {} are both KILN_INPUT_{upper}",
+                        e.key
+                    ),
+                );
+            }
+            let (ty_node, default) = match &e.value.kind {
+                Kind::Map(_) => {
+                    let fields = self.mapping(&e.value, &what);
+                    self.check_keys(&fields, &["type", "default", "description"], &[], &what);
+                    let ty = fields
+                        .iter()
+                        .find(|f| f.key == "type")
+                        .map(|f| f.value.clone());
+                    let default = fields
+                        .iter()
+                        .find(|f| f.key == "default")
+                        .map(|f| f.value.clone());
+                    if let Some(f) = fields.iter().find(|f| f.key == "description") {
+                        self.scalar(&f.value, &format!("{what}: description"));
+                    }
+                    let Some(ty) = ty else {
+                        self.diags.add(
+                            e.value.pos,
+                            format!("{what}: missing required key \"type\""),
+                        );
+                        continue;
+                    };
+                    (ty, default)
+                }
+                _ => (e.value.clone(), None),
+            };
+            let Some(ty) = self.scalar(&ty_node, &format!("{what}: type")) else {
+                continue;
+            };
+            let Some(ty) = super::steps::output_type(&ty) else {
+                self.diags.add(
+                    ty_node.pos,
+                    format!(
+                        "{what}: unknown type {ty:?}; an input is one of {}",
+                        super::OUTPUT_TYPES.join(", ")
+                    ),
+                );
+                continue;
+            };
+            let default = default.and_then(|d| self.literal(&d, ty, &format!("{what}: default")));
+            out.push(Input {
+                name: e.key,
+                ty: ty.to_string(),
+                default,
+            });
+        }
+        out
+    }
+
+    /// A literal value of type `ty`, as it would be written to an output
+    /// file: a scalar, or a YAML list of strings for `list(string)`.
+    fn literal(&mut self, n: &Node, ty: &str, what: &str) -> Option<String> {
+        let raw = match &n.kind {
+            Kind::Seq(items) if ty == "list(string)" => {
+                let items: Vec<String> = items
+                    .iter()
+                    .filter_map(|i| self.scalar(i, &format!("{what} item")))
+                    .collect();
+                serde_json::to_string(&items).ok()?
+            }
+            _ if ty == "string" && n.is_null() => String::new(),
+            _ => self.scalar(n, what)?,
+        };
+        if let Err(e) = crate::outputs::parse(ty, raw.as_bytes()) {
+            self.diags
+                .add(n.pos, format!("{what}: {raw:?} isn't a {ty}: {e}"));
+            return None;
+        }
+        Some(raw)
+    }
+
+    /// `exports:`.
+    fn exports(&mut self, n: &Node, secrets: &[String]) -> ir::ComponentExports {
+        let mut x = ir::ComponentExports::default();
+        let entries = self.mapping(n, "exports");
+        self.check_keys(&entries, &["path", "env", "files"], &[], "exports");
+        for e in &entries {
+            match e.key.as_str() {
+                "path" => x.path = self.boolean(&e.value, "exports: path").unwrap_or_default(),
+                "env" => {
+                    for name in self.string_list(&e.value, "exports: env") {
+                        match export_problem(&name) {
+                            Some(p) => self.diags.add(e.value.pos, format!("exports: env: {p}")),
+                            None if x.env.contains(&name) => self
+                                .diags
+                                .add(e.value.pos, format!("exports: env: {name} is listed twice")),
+                            None => x.env.push(name),
+                        }
+                    }
+                }
+                _ => {
+                    let Kind::Seq(items) = &e.value.kind else {
+                        self.diags.add(
+                            e.value.pos,
+                            "exports: files must be a list of {name, path, secret}",
+                        );
+                        continue;
+                    };
+                    for item in items {
+                        if let Some(f) = self.export_file(item, secrets, &x.files) {
+                            x.files.push(f);
+                        }
+                    }
+                }
+            }
+        }
+        x
+    }
+
+    fn export_file(
+        &mut self,
+        n: &Node,
+        secrets: &[String],
+        seen: &[ir::ExportFile],
+    ) -> Option<ir::ExportFile> {
+        let what = "exports: files";
+        let fields = self.mapping(n, what);
+        self.check_keys(&fields, &["name", "path", "secret"], &[], what);
+        let get = |k: &str| fields.iter().find(|f| f.key == k).map(|f| f.value.clone());
+        let mut f = ir::ExportFile::default();
+        for key in ["name", "path", "secret"] {
+            let Some(v) = get(key) else {
+                self.diags
+                    .add(n.pos, format!("{what}: missing required key {key:?}"));
+                return None;
+            };
+            let text = self.scalar(&v, &format!("{what}: {key}"))?;
+            match key {
+                "name" if !is_ident(&text) => self.diags.add(
+                    v.pos,
+                    format!(
+                        "{what}: name {text:?}: letters, digits and _, not starting with a digit"
+                    ),
+                ),
+                "name" if seen.iter().any(|s| s.name == text) => self
+                    .diags
+                    .add(v.pos, format!("{what}: name {text} is used twice")),
+                "path" => {
+                    let ok = text
+                        .strip_prefix("~/")
+                        .and_then(|r| local_dir(&format!("./{r}")).ok())
+                        .is_some();
+                    if !ok {
+                        self.diags.add(
+                            v.pos,
+                            format!("{what}: path {text:?}: a path under the step's home, such as ~/.npmrc"),
+                        );
+                    }
+                }
+                "secret" if !secrets.contains(&text) => self.diags.add(
+                    v.pos,
+                    format!(
+                        "{what}: secret {text} must be in needs: secrets, since the file holds it"
+                    ),
+                ),
+                _ => {}
+            }
+            match key {
+                "name" => f.name = text,
+                "path" => f.path = text,
+                _ => f.secret = text,
+            }
+        }
+        Some(f)
+    }
+
+    /// A `uses:` step's `with:`: every input, defaults filled in, each
+    /// checked against its type. `n` is `None` when the step has no `with:`.
+    pub(super) fn with_inputs(
+        &mut self,
+        n: Option<&Node>,
+        m: &Manifest,
+        what: &str,
+        at: Pos,
+        scope: Scope<'_>,
+    ) -> buffa::__private::HashMap<String, ir::Template> {
+        let what = format!("{what}: with");
+        let entries = n.map(|n| self.mapping(n, &what)).unwrap_or_default();
+        let names: Vec<&str> = m.inputs.iter().map(|i| i.name.as_str()).collect();
+        for e in &entries {
+            if !names.contains(&e.key.as_str()) {
+                let hint = closest(&e.key, &names)
+                    .map(|s| format!(" (did you mean {s:?}?)"))
+                    .unwrap_or_default();
+                let has = if names.is_empty() {
+                    "it takes none".to_string()
+                } else {
+                    format!("it takes {}", names.join(", "))
+                };
+                self.diags.add(
+                    e.key_pos,
+                    format!(
+                        "{what}: {} has no input {:?}{hint}; {has}",
+                        m.ir.origin, e.key
+                    ),
+                );
+            }
+        }
+        let mut out = buffa::__private::HashMap::default();
+        for input in &m.inputs {
+            let given = entries.iter().find(|e| e.key == input.name);
+            let t = match (given, &input.default) {
+                (Some(e), _) => self.input_value(&e.value, input, &what, scope),
+                (None, Some(d)) => Some(literal_template(d)),
+                (None, None) => {
+                    self.diags.add(
+                        n.map_or(at, |n| n.pos),
+                        format!(
+                            "{what}: missing input {:?} ({}), which {} requires",
+                            input.name, input.ty, m.ir.origin
+                        ),
+                    );
+                    None
+                }
+            };
+            if let Some(t) = t {
+                out.insert(input.name.clone(), t);
+            }
+        }
+        out
+    }
+
+    /// One input's value: a template for a string; for the other types a
+    /// literal, or a single `${{ }}` of the input's type.
+    fn input_value(
+        &mut self,
+        n: &Node,
+        input: &Input,
+        what: &str,
+        scope: Scope<'_>,
+    ) -> Option<ir::Template> {
+        let what = format!("{what}: {}", input.name);
+        if input.ty == "string" {
+            return self.template(n, what, scope);
+        }
+        if let Kind::Scalar(s) = &n.kind
+            && let Some(inner) = single_expr(s, n.pos)
+        {
+            let x = self.expr(&inner, what.clone(), Want::Any, scope)?;
+            if x.result_type != input.ty && x.result_type != "dyn" {
+                self.diags.add(
+                    n.pos,
+                    format!(
+                        "{what}: the input is {}, but {:?} is {}",
+                        input.ty, x.source, x.result_type
+                    ),
+                );
+                return None;
+            }
+            return Some(ir::Template {
+                parts: vec![ir::TemplatePart {
+                    part: Some(ir::__buffa::oneof::template_part::Part::Expr(Box::new(x))),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            });
+        }
+        if let Kind::Scalar(s) = &n.kind
+            && s.value.contains("${{")
+        {
+            self.diags.add(
+                n.pos,
+                format!(
+                    "{what}: a {} input takes a literal or one ${{{{ }}}} expression, not text around one",
+                    input.ty
+                ),
+            );
+            return None;
+        }
+        self.literal(n, &input.ty, &what)
+            .map(|v| literal_template(&v))
+    }
+}
+
+/// `${{ expr }}` and nothing else: the expression, as a node positioned
+/// where it starts.
+fn single_expr(s: &Scalar, pos: Pos) -> Option<Node> {
+    let v = s.value.trim();
+    let inner = v.strip_prefix("${{")?.strip_suffix("}}")?;
+    if inner.contains("${{") || inner.contains("}}") {
+        return None;
+    }
+    let lead = s.value.len() - s.value.trim_start().len() + 3;
+    let trimmed = inner.trim_start();
+    let at = s
+        .verbatim_at
+        .map(|b| b + lead + (inner.len() - trimmed.len()));
+    Some(Node {
+        kind: Kind::Scalar(Scalar {
+            value: trimmed.trim_end().to_string(),
+            style: yaml_rust2::scanner::TScalarStyle::Plain,
+            verbatim_at: at,
+        }),
+        pos,
+    })
+}
+
+fn literal_template(v: &str) -> ir::Template {
+    ir::Template {
+        parts: vec![ir::TemplatePart {
+            part: Some(ir::__buffa::oneof::template_part::Part::Literal(
+                v.to_string(),
+            )),
+            ..Default::default()
+        }],
+        ..Default::default()
+    }
+}
+
+impl Compiler<'_> {
+    /// Checks what a job's components export against each other and the
+    /// job: one name comes from one place, so which value a step sees is
+    /// never a question of order.
+    pub(super) fn check_exports(&mut self, j: &ir::Job, what: &str, job_pos: Pos) {
+        // (name, step index) of every export so far.
+        let mut exported: Vec<(String, usize)> = Vec::new();
+        for (i, step) in j.steps.iter().enumerate() {
+            let pos = step.location.as_option().map_or(job_pos, |l| Pos {
+                line: l.line,
+                column: l.column,
+            });
+            let what = format!("{what}: step {}", i + 1);
+            // A step's own env can't set what an earlier step exports.
+            for (name, by) in &exported {
+                if step.env.contains_key(name) {
+                    self.diags.add(
+                        pos,
+                        format!("{what}: env: {name} is exported by step {}'s component; set it in one place", by + 1),
+                    );
+                }
+                if let Some(g) = step.secrets.iter().find(|g| &g.env == name) {
+                    self.diags.add(
+                        pos,
+                        format!("{what}: secret {} is mapped to {name}, which step {}'s component exports", g.name, by + 1),
+                    );
+                }
+            }
+            let Some(x) = step
+                .component
+                .as_option()
+                .and_then(|c| c.exports.as_option())
+            else {
+                continue;
+            };
+            let names = x
+                .env
+                .iter()
+                .cloned()
+                .chain(x.path.then(|| "PATH".to_string()));
+            for name in names {
+                if let Some((_, by)) = exported.iter().find(|(n, _)| *n == name) {
+                    self.diags.add(
+                        pos,
+                        format!("{what}: its component exports {name}, as step {}'s does; a name is exported by one component", by + 1),
+                    );
+                    continue;
+                }
+                if j.env.contains_key(&name) {
+                    self.diags.add(
+                        pos,
+                        format!("{what}: its component exports {name}, which the job's env: sets; set it in one place"),
+                    );
+                }
+                exported.push((name, i));
+            }
+        }
+    }
+}

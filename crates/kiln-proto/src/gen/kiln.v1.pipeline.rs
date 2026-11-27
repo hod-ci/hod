@@ -358,6 +358,160 @@ impl ::buffa::Enumeration for ConcurrencyPolicy {
         ]
     }
 }
+/// How a step component runs.
+#[allow(non_camel_case_types)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[repr(i32)]
+pub enum ComponentRuns {
+    COMPONENT_RUNS_UNSPECIFIED = 0i32,
+    /// In a container of its own, with the job's workspace mounted.
+    COMPONENT_RUNS_CONTAINER = 1i32,
+    /// Inside the job's container, or on the host, like a `run:` step.
+    COMPONENT_RUNS_JOB = 2i32,
+}
+impl ComponentRuns {
+    ///Idiomatic alias for [`Self::COMPONENT_RUNS_UNSPECIFIED`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const Unspecified: Self = Self::COMPONENT_RUNS_UNSPECIFIED;
+    ///Idiomatic alias for [`Self::COMPONENT_RUNS_CONTAINER`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const Container: Self = Self::COMPONENT_RUNS_CONTAINER;
+    ///Idiomatic alias for [`Self::COMPONENT_RUNS_JOB`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const Job: Self = Self::COMPONENT_RUNS_JOB;
+}
+impl ::core::default::Default for ComponentRuns {
+    fn default() -> Self {
+        Self::COMPONENT_RUNS_UNSPECIFIED
+    }
+}
+impl ::serde::Serialize for ComponentRuns {
+    fn serialize<S: ::serde::Serializer>(
+        &self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        s.serialize_str(::buffa::Enumeration::proto_name(self))
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for ComponentRuns {
+    fn deserialize<D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        struct _V;
+        impl ::serde::de::Visitor<'_> for _V {
+            type Value = ComponentRuns;
+            fn expecting(
+                &self,
+                f: &mut ::core::fmt::Formatter<'_>,
+            ) -> ::core::fmt::Result {
+                f.write_str(
+                    concat!("a string, integer, or null for ", stringify!(ComponentRuns)),
+                )
+            }
+            fn visit_str<E: ::serde::de::Error>(
+                self,
+                v: &str,
+            ) -> ::core::result::Result<ComponentRuns, E> {
+                <ComponentRuns as ::buffa::Enumeration>::from_proto_name(v)
+                    .ok_or_else(|| { ::serde::de::Error::unknown_variant(v, &[]) })
+            }
+            fn visit_i64<E: ::serde::de::Error>(
+                self,
+                v: i64,
+            ) -> ::core::result::Result<ComponentRuns, E> {
+                let v32 = i32::try_from(v)
+                    .map_err(|_| {
+                        ::serde::de::Error::custom(
+                            ::buffa::alloc::format!("enum value {v} out of i32 range"),
+                        )
+                    })?;
+                <ComponentRuns as ::buffa::Enumeration>::from_i32(v32)
+                    .ok_or_else(|| {
+                        ::serde::de::Error::custom(
+                            ::buffa::alloc::format!("unknown enum value {v32}"),
+                        )
+                    })
+            }
+            fn visit_u64<E: ::serde::de::Error>(
+                self,
+                v: u64,
+            ) -> ::core::result::Result<ComponentRuns, E> {
+                let v32 = i32::try_from(v)
+                    .map_err(|_| {
+                        ::serde::de::Error::custom(
+                            ::buffa::alloc::format!("enum value {v} out of i32 range"),
+                        )
+                    })?;
+                <ComponentRuns as ::buffa::Enumeration>::from_i32(v32)
+                    .ok_or_else(|| {
+                        ::serde::de::Error::custom(
+                            ::buffa::alloc::format!("unknown enum value {v32}"),
+                        )
+                    })
+            }
+            fn visit_unit<E: ::serde::de::Error>(
+                self,
+            ) -> ::core::result::Result<ComponentRuns, E> {
+                ::core::result::Result::Ok(::core::default::Default::default())
+            }
+        }
+        d.deserialize_any(_V)
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for ComponentRuns {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+impl ::buffa::Enumeration for ComponentRuns {
+    fn from_i32(value: i32) -> ::core::option::Option<Self> {
+        match value {
+            0i32 => ::core::option::Option::Some(Self::COMPONENT_RUNS_UNSPECIFIED),
+            1i32 => ::core::option::Option::Some(Self::COMPONENT_RUNS_CONTAINER),
+            2i32 => ::core::option::Option::Some(Self::COMPONENT_RUNS_JOB),
+            _ => ::core::option::Option::None,
+        }
+    }
+    fn to_i32(&self) -> i32 {
+        *self as i32
+    }
+    fn proto_name(&self) -> &'static str {
+        match self {
+            Self::COMPONENT_RUNS_UNSPECIFIED => "COMPONENT_RUNS_UNSPECIFIED",
+            Self::COMPONENT_RUNS_CONTAINER => "COMPONENT_RUNS_CONTAINER",
+            Self::COMPONENT_RUNS_JOB => "COMPONENT_RUNS_JOB",
+        }
+    }
+    fn from_proto_name(name: &str) -> ::core::option::Option<Self> {
+        match name {
+            "COMPONENT_RUNS_UNSPECIFIED" => {
+                ::core::option::Option::Some(Self::COMPONENT_RUNS_UNSPECIFIED)
+            }
+            "COMPONENT_RUNS_CONTAINER" => {
+                ::core::option::Option::Some(Self::COMPONENT_RUNS_CONTAINER)
+            }
+            "COMPONENT_RUNS_JOB" => {
+                ::core::option::Option::Some(Self::COMPONENT_RUNS_JOB)
+            }
+            _ => ::core::option::Option::None,
+        }
+    }
+    fn values() -> &'static [Self] {
+        &[
+            Self::COMPONENT_RUNS_UNSPECIFIED,
+            Self::COMPONENT_RUNS_CONTAINER,
+            Self::COMPONENT_RUNS_JOB,
+        ]
+    }
+}
 /// Pipeline is the compiled pipeline IR. Every source format compiles to it;
 /// the engine, cache, UI and AI work only on this (ARCHITECTURE.md).
 ///
@@ -4607,6 +4761,28 @@ pub struct Step {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
     )]
     pub id: ::buffa::alloc::string::String,
+    /// The component the step runs (`uses:`), in place of `run`
+    /// (docs/design/components.md). Unset for a `run:` step.
+    ///
+    /// Field 16: `component`
+    #[serde(
+        rename = "component",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub component: ::buffa::MessageField<Component, ::buffa::Inline<Component>>,
+    /// The component's inputs (`with:`), every one of them: defaults are
+    /// filled in when the pipeline compiles. A string input's template renders
+    /// to its text; a bool, int or list(string) one is a literal in the
+    /// output file format (lists as a JSON array), or one expression of the
+    /// input's type.
+    ///
+    /// Field 17: `with`
+    #[serde(
+        rename = "with",
+        skip_serializing_if = "::buffa::__private::HashMap::is_empty",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub with: ::buffa::__private::HashMap<::buffa::alloc::string::String, Template>,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -4629,6 +4805,8 @@ impl ::core::fmt::Debug for Step {
             .field("secrets", &self.secrets)
             .field("identities", &self.identities)
             .field("id", &self.id)
+            .field("component", &self.component)
+            .field("with", &self.with)
             .finish()
     }
 }
@@ -4742,6 +4920,20 @@ impl ::buffa::Message for Step {
         if !self.id.is_empty() {
             size += 1u64 + ::buffa::types::string_encoded_len(&self.id) as u64;
         }
+        if self.component.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.component.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 2u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        size
+            += ::buffa::map_codec::message_field_len::<
+                ::buffa::map_codec::Str,
+                _,
+                _,
+            >(&self.with, 2u64, __cache);
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -4834,6 +5026,19 @@ impl ::buffa::Message for Step {
         if !self.id.is_empty() {
             ::buffa::types::put_string_field(15u32, &self.id, buf);
         }
+        if self.component.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                16u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.component.write_to(__cache, buf);
+        }
+        ::buffa::map_codec::write_message_field::<
+            ::buffa::map_codec::Str,
+            _,
+            _,
+        >(&self.with, 17u32, __cache, buf);
         self.__buffa_unknown_fields.write_to(buf);
     }
     fn merge_field(
@@ -4995,6 +5200,28 @@ impl ::buffa::Message for Step {
                 )?;
                 ::buffa::types::merge_string(&mut self.id, buf)?;
             }
+            16u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.component.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            17u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::map_codec::merge_entry::<
+                    ::buffa::map_codec::Str,
+                    ::buffa::map_codec::Msg<_>,
+                    _,
+                >(&mut self.with, buf, ctx)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -5018,6 +5245,8 @@ impl ::buffa::Message for Step {
         self.secrets.clear();
         self.identities.clear();
         self.id.clear();
+        self.component = ::buffa::MessageField::none();
+        self.with.clear();
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -5048,6 +5277,1066 @@ pub const __STEP_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_
     type_url: "type.googleapis.com/kiln.v1.Step",
     to_json: ::buffa::type_registry::any_to_json::<Step>,
     from_json: ::buffa::type_registry::any_from_json::<Step>,
+    is_wkt: false,
+};
+/// A step component, from its `component.yaml`.
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct Component {
+    /// Where it comes from, as the pipeline wrote it after normalizing:
+    /// "./.kiln/components/\<name\>" for a local component.
+    ///
+    /// Field 1: `origin`
+    #[serde(
+        rename = "origin",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub origin: ::buffa::alloc::string::String,
+    /// Its `name:`.
+    ///
+    /// Field 2: `name`
+    #[serde(
+        rename = "name",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub name: ::buffa::alloc::string::String,
+    /// How it runs.
+    ///
+    /// Field 3: `runs`
+    #[serde(
+        rename = "runs",
+        with = "::buffa::json_helpers::proto_enum",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_default_enum_value"
+    )]
+    pub runs: ::buffa::EnumValue<ComponentRuns>,
+    /// Its image (`runs: container`); empty for `runs: job`.
+    ///
+    /// Field 4: `image`
+    #[serde(
+        rename = "image",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub image: ::buffa::alloc::string::String,
+    /// What runs: a path relative to the component's directory, or, for
+    /// `runs: container`, an absolute path in its image.
+    ///
+    /// Field 5: `entrypoint`
+    #[serde(
+        rename = "entrypoint",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub entrypoint: ::buffa::alloc::string::String,
+    /// The shell that runs `entrypoint` when it's a script (`sh`, `bash`);
+    /// empty to run it directly.
+    ///
+    /// Field 6: `shell`
+    #[serde(
+        rename = "shell",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub shell: ::buffa::alloc::string::String,
+    /// "root" to run as root (`runs: container`); empty for the job's step
+    /// user.
+    ///
+    /// Field 7: `user`
+    #[serde(
+        rename = "user",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub user: ::buffa::alloc::string::String,
+    /// Its inputs and their types (the output types).
+    ///
+    /// Field 8: `inputs`
+    #[serde(
+        rename = "inputs",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub inputs: ::buffa::alloc::vec::Vec<StepOutput>,
+    /// The outputs it writes and their types.
+    ///
+    /// Field 9: `outputs`
+    #[serde(
+        rename = "outputs",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub outputs: ::buffa::alloc::vec::Vec<StepOutput>,
+    /// What it may change for the steps after it.
+    ///
+    /// Field 10: `exports`
+    #[serde(
+        rename = "exports",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub exports: ::buffa::MessageField<
+        ComponentExports,
+        ::buffa::Inline<ComponentExports>,
+    >,
+    /// Commands the job's image must have (`runs: job`), checked before it
+    /// starts.
+    ///
+    /// Field 11: `requires`
+    #[serde(
+        rename = "requires",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub requires: ::buffa::alloc::vec::Vec<::buffa::alloc::string::String>,
+    /// Hosts it talks to (`needs.network`), for an egress guard (phase C3).
+    ///
+    /// Field 12: `network`
+    #[serde(
+        rename = "network",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub network: ::buffa::alloc::vec::Vec<::buffa::alloc::string::String>,
+    /// Its cache (`cache:`): unset means never cached.
+    ///
+    /// Field 13: `cache`
+    #[serde(
+        rename = "cache",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub cache: ::buffa::MessageField<StepCache, ::buffa::Inline<StepCache>>,
+    /// What runs at the end of the job, if the step started.
+    ///
+    /// Field 14: `post`
+    #[serde(
+        rename = "post",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub post: ::buffa::MessageField<ComponentPost, ::buffa::Inline<ComponentPost>>,
+    #[serde(skip)]
+    #[doc(hidden)]
+    pub __buffa_unknown_fields: ::buffa::UnknownFields,
+}
+impl ::core::fmt::Debug for Component {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("Component")
+            .field("origin", &self.origin)
+            .field("name", &self.name)
+            .field("runs", &self.runs)
+            .field("image", &self.image)
+            .field("entrypoint", &self.entrypoint)
+            .field("shell", &self.shell)
+            .field("user", &self.user)
+            .field("inputs", &self.inputs)
+            .field("outputs", &self.outputs)
+            .field("exports", &self.exports)
+            .field("requires", &self.requires)
+            .field("network", &self.network)
+            .field("cache", &self.cache)
+            .field("post", &self.post)
+            .finish()
+    }
+}
+impl Component {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/kiln.v1.Component";
+}
+::buffa::impl_default_instance!(Component);
+impl ::buffa::MessageName for Component {
+    const PACKAGE: &'static str = "kiln.v1";
+    const NAME: &'static str = "Component";
+    const FULL_NAME: &'static str = "kiln.v1.Component";
+    const TYPE_URL: &'static str = "type.googleapis.com/kiln.v1.Component";
+}
+impl ::buffa::Message for Component {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if !self.origin.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.origin) as u64;
+        }
+        if !self.name.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.name) as u64;
+        }
+        {
+            let val = self.runs.to_i32();
+            if val != 0 {
+                size += 1u64 + ::buffa::types::int32_encoded_len(val) as u64;
+            }
+        }
+        if !self.image.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.image) as u64;
+        }
+        if !self.entrypoint.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.entrypoint) as u64;
+        }
+        if !self.shell.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.shell) as u64;
+        }
+        if !self.user.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.user) as u64;
+        }
+        for v in &self.inputs {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        for v in &self.outputs {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.exports.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.exports.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        for v in &self.requires {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
+        for v in &self.network {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
+        if self.cache.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.cache.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.post.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.post.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u64;
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if !self.origin.is_empty() {
+            ::buffa::types::put_string_field(1u32, &self.origin, buf);
+        }
+        if !self.name.is_empty() {
+            ::buffa::types::put_string_field(2u32, &self.name, buf);
+        }
+        {
+            let val = self.runs.to_i32();
+            if val != 0 {
+                ::buffa::types::put_int32_field(3u32, val, buf);
+            }
+        }
+        if !self.image.is_empty() {
+            ::buffa::types::put_string_field(4u32, &self.image, buf);
+        }
+        if !self.entrypoint.is_empty() {
+            ::buffa::types::put_string_field(5u32, &self.entrypoint, buf);
+        }
+        if !self.shell.is_empty() {
+            ::buffa::types::put_string_field(6u32, &self.shell, buf);
+        }
+        if !self.user.is_empty() {
+            ::buffa::types::put_string_field(7u32, &self.user, buf);
+        }
+        for v in &self.inputs {
+            ::buffa::types::put_len_delimited_header(
+                8u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            v.write_to(__cache, buf);
+        }
+        for v in &self.outputs {
+            ::buffa::types::put_len_delimited_header(
+                9u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            v.write_to(__cache, buf);
+        }
+        if self.exports.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                10u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.exports.write_to(__cache, buf);
+        }
+        for v in &self.requires {
+            ::buffa::types::put_string_field(11u32, v, buf);
+        }
+        for v in &self.network {
+            ::buffa::types::put_string_field(12u32, v, buf);
+        }
+        if self.cache.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                13u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.cache.write_to(__cache, buf);
+        }
+        if self.post.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                14u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.post.write_to(__cache, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.origin, buf)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.name, buf)?;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.runs = ::buffa::EnumValue::from(::buffa::types::decode_int32(buf)?);
+            }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.image, buf)?;
+            }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.entrypoint, buf)?;
+            }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.shell, buf)?;
+            }
+            7u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.user, buf)?;
+            }
+            8u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let mut elem = ::core::default::Default::default();
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&elem),
+                )?;
+                ::buffa::Message::merge_length_delimited(&mut elem, buf, ctx)?;
+                self.inputs.push(elem);
+            }
+            9u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let mut elem = ::core::default::Default::default();
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&elem),
+                )?;
+                ::buffa::Message::merge_length_delimited(&mut elem, buf, ctx)?;
+                self.outputs.push(elem);
+            }
+            10u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.exports.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            11u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __elem = ::buffa::types::decode_string(buf)?;
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&__elem),
+                )?;
+                self.requires.push(__elem);
+            }
+            12u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __elem = ::buffa::types::decode_string(buf)?;
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&__elem),
+                )?;
+                self.network.push(__elem);
+            }
+            13u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.cache.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            14u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.post.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            _ => {
+                self.__buffa_unknown_fields
+                    .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.origin.clear();
+        self.name.clear();
+        self.runs = ::buffa::EnumValue::from(0);
+        self.image.clear();
+        self.entrypoint.clear();
+        self.shell.clear();
+        self.user.clear();
+        self.inputs.clear();
+        self.outputs.clear();
+        self.exports = ::buffa::MessageField::none();
+        self.requires.clear();
+        self.network.clear();
+        self.cache = ::buffa::MessageField::none();
+        self.post = ::buffa::MessageField::none();
+        self.__buffa_unknown_fields.clear();
+    }
+}
+impl ::buffa::ExtensionSet for Component {
+    const PROTO_FQN: &'static str = "kiln.v1.Component";
+    fn unknown_fields(&self) -> &::buffa::UnknownFields {
+        &self.__buffa_unknown_fields
+    }
+    fn unknown_fields_mut(&mut self) -> &mut ::buffa::UnknownFields {
+        &mut self.__buffa_unknown_fields
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for Component {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __COMPONENT_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/kiln.v1.Component",
+    to_json: ::buffa::type_registry::any_to_json::<Component>,
+    from_json: ::buffa::type_registry::any_from_json::<Component>,
+    is_wkt: false,
+};
+/// What a component may change for the steps after it (`exports:`).
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct ComponentExports {
+    /// It may add directories to PATH.
+    ///
+    /// Field 1: `path`
+    #[serde(
+        rename = "path",
+        with = "::buffa::json_helpers::proto_bool",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
+    )]
+    pub path: bool,
+    /// The environment variables it may set.
+    ///
+    /// Field 2: `env`
+    #[serde(
+        rename = "env",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub env: ::buffa::alloc::vec::Vec<::buffa::alloc::string::String>,
+    /// Files it may write that hold a secret, placed only for the steps
+    /// granted that secret.
+    ///
+    /// Field 3: `files`
+    #[serde(
+        rename = "files",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub files: ::buffa::alloc::vec::Vec<ExportFile>,
+    #[serde(skip)]
+    #[doc(hidden)]
+    pub __buffa_unknown_fields: ::buffa::UnknownFields,
+}
+impl ::core::fmt::Debug for ComponentExports {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("ComponentExports")
+            .field("path", &self.path)
+            .field("env", &self.env)
+            .field("files", &self.files)
+            .finish()
+    }
+}
+impl ComponentExports {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/kiln.v1.ComponentExports";
+}
+::buffa::impl_default_instance!(ComponentExports);
+impl ::buffa::MessageName for ComponentExports {
+    const PACKAGE: &'static str = "kiln.v1";
+    const NAME: &'static str = "ComponentExports";
+    const FULL_NAME: &'static str = "kiln.v1.ComponentExports";
+    const TYPE_URL: &'static str = "type.googleapis.com/kiln.v1.ComponentExports";
+}
+impl ::buffa::Message for ComponentExports {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if self.path {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
+        for v in &self.env {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
+        for v in &self.files {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u64;
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if self.path {
+            ::buffa::types::put_bool_field(1u32, self.path, buf);
+        }
+        for v in &self.env {
+            ::buffa::types::put_string_field(2u32, v, buf);
+        }
+        for v in &self.files {
+            ::buffa::types::put_len_delimited_header(
+                3u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            v.write_to(__cache, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.path = ::buffa::types::decode_bool(buf)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __elem = ::buffa::types::decode_string(buf)?;
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&__elem),
+                )?;
+                self.env.push(__elem);
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let mut elem = ::core::default::Default::default();
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&elem),
+                )?;
+                ::buffa::Message::merge_length_delimited(&mut elem, buf, ctx)?;
+                self.files.push(elem);
+            }
+            _ => {
+                self.__buffa_unknown_fields
+                    .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.path = false;
+        self.env.clear();
+        self.files.clear();
+        self.__buffa_unknown_fields.clear();
+    }
+}
+impl ::buffa::ExtensionSet for ComponentExports {
+    const PROTO_FQN: &'static str = "kiln.v1.ComponentExports";
+    fn unknown_fields(&self) -> &::buffa::UnknownFields {
+        &self.__buffa_unknown_fields
+    }
+    fn unknown_fields_mut(&mut self) -> &mut ::buffa::UnknownFields {
+        &mut self.__buffa_unknown_fields
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for ComponentExports {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __COMPONENT_EXPORTS_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/kiln.v1.ComponentExports",
+    to_json: ::buffa::type_registry::any_to_json::<ComponentExports>,
+    from_json: ::buffa::type_registry::any_from_json::<ComponentExports>,
+    is_wkt: false,
+};
+/// A file a component exports that holds a secret.
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct ExportFile {
+    /// The file's name in $KILN_EXPORT_FILES: an identifier.
+    ///
+    /// Field 1: `name`
+    #[serde(
+        rename = "name",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub name: ::buffa::alloc::string::String,
+    /// Where it's placed: "~/" and a path under the step's home.
+    ///
+    /// Field 2: `path`
+    #[serde(
+        rename = "path",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub path: ::buffa::alloc::string::String,
+    /// The secret it holds: steps granted it get the file.
+    ///
+    /// Field 3: `secret`
+    #[serde(
+        rename = "secret",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub secret: ::buffa::alloc::string::String,
+    #[serde(skip)]
+    #[doc(hidden)]
+    pub __buffa_unknown_fields: ::buffa::UnknownFields,
+}
+impl ::core::fmt::Debug for ExportFile {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("ExportFile")
+            .field("name", &self.name)
+            .field("path", &self.path)
+            .field("secret", &self.secret)
+            .finish()
+    }
+}
+impl ExportFile {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/kiln.v1.ExportFile";
+}
+::buffa::impl_default_instance!(ExportFile);
+impl ::buffa::MessageName for ExportFile {
+    const PACKAGE: &'static str = "kiln.v1";
+    const NAME: &'static str = "ExportFile";
+    const FULL_NAME: &'static str = "kiln.v1.ExportFile";
+    const TYPE_URL: &'static str = "type.googleapis.com/kiln.v1.ExportFile";
+}
+impl ::buffa::Message for ExportFile {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if !self.name.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.name) as u64;
+        }
+        if !self.path.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.path) as u64;
+        }
+        if !self.secret.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.secret) as u64;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u64;
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if !self.name.is_empty() {
+            ::buffa::types::put_string_field(1u32, &self.name, buf);
+        }
+        if !self.path.is_empty() {
+            ::buffa::types::put_string_field(2u32, &self.path, buf);
+        }
+        if !self.secret.is_empty() {
+            ::buffa::types::put_string_field(3u32, &self.secret, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.name, buf)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.path, buf)?;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.secret, buf)?;
+            }
+            _ => {
+                self.__buffa_unknown_fields
+                    .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.name.clear();
+        self.path.clear();
+        self.secret.clear();
+        self.__buffa_unknown_fields.clear();
+    }
+}
+impl ::buffa::ExtensionSet for ExportFile {
+    const PROTO_FQN: &'static str = "kiln.v1.ExportFile";
+    fn unknown_fields(&self) -> &::buffa::UnknownFields {
+        &self.__buffa_unknown_fields
+    }
+    fn unknown_fields_mut(&mut self) -> &mut ::buffa::UnknownFields {
+        &mut self.__buffa_unknown_fields
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for ExportFile {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __EXPORT_FILE_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/kiln.v1.ExportFile",
+    to_json: ::buffa::type_registry::any_to_json::<ExportFile>,
+    from_json: ::buffa::type_registry::any_from_json::<ExportFile>,
+    is_wkt: false,
+};
+/// A component's `post:`.
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct ComponentPost {
+    /// What runs, as `Component.entrypoint`.
+    ///
+    /// Field 1: `entrypoint`
+    #[serde(
+        rename = "entrypoint",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub entrypoint: ::buffa::alloc::string::String,
+    /// How long it may run, in milliseconds.
+    ///
+    /// Field 2: `timeout_ms`
+    #[serde(
+        rename = "timeoutMs",
+        alias = "timeout_ms",
+        with = "::buffa::json_helpers::uint64",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u64"
+    )]
+    pub timeout_ms: u64,
+    #[serde(skip)]
+    #[doc(hidden)]
+    pub __buffa_unknown_fields: ::buffa::UnknownFields,
+}
+impl ::core::fmt::Debug for ComponentPost {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("ComponentPost")
+            .field("entrypoint", &self.entrypoint)
+            .field("timeout_ms", &self.timeout_ms)
+            .finish()
+    }
+}
+impl ComponentPost {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/kiln.v1.ComponentPost";
+}
+::buffa::impl_default_instance!(ComponentPost);
+impl ::buffa::MessageName for ComponentPost {
+    const PACKAGE: &'static str = "kiln.v1";
+    const NAME: &'static str = "ComponentPost";
+    const FULL_NAME: &'static str = "kiln.v1.ComponentPost";
+    const TYPE_URL: &'static str = "type.googleapis.com/kiln.v1.ComponentPost";
+}
+impl ::buffa::Message for ComponentPost {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if !self.entrypoint.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.entrypoint) as u64;
+        }
+        if self.timeout_ms != 0u64 {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(self.timeout_ms) as u64;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u64;
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if !self.entrypoint.is_empty() {
+            ::buffa::types::put_string_field(1u32, &self.entrypoint, buf);
+        }
+        if self.timeout_ms != 0u64 {
+            ::buffa::types::put_uint64_field(2u32, self.timeout_ms, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.entrypoint, buf)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.timeout_ms = ::buffa::types::decode_uint64(buf)?;
+            }
+            _ => {
+                self.__buffa_unknown_fields
+                    .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.entrypoint.clear();
+        self.timeout_ms = 0u64;
+        self.__buffa_unknown_fields.clear();
+    }
+}
+impl ::buffa::ExtensionSet for ComponentPost {
+    const PROTO_FQN: &'static str = "kiln.v1.ComponentPost";
+    fn unknown_fields(&self) -> &::buffa::UnknownFields {
+        &self.__buffa_unknown_fields
+    }
+    fn unknown_fields_mut(&mut self) -> &mut ::buffa::UnknownFields {
+        &mut self.__buffa_unknown_fields
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for ComponentPost {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __COMPONENT_POST_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/kiln.v1.ComponentPost",
+    to_json: ::buffa::type_registry::any_to_json::<ComponentPost>,
+    from_json: ::buffa::type_registry::any_from_json::<ComponentPost>,
     is_wkt: false,
 };
 /// One OIDC identity granted to a step.

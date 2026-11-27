@@ -28,7 +28,7 @@ impl Compiler<'_> {
             Kind::Scalar(s) => s.verbatim_at.map(|b| b + lead),
             _ => None,
         };
-        let pos = start.map(|b| yaml::position(self.src, b)).unwrap_or(n.pos);
+        let pos = start.map(|b| yaml::position(&self.src, b)).unwrap_or(n.pos);
         let x = ir::Expr {
             source: source.to_string(),
             location: loc(pos),
@@ -94,7 +94,7 @@ impl Compiler<'_> {
                 return None;
             }
             let start = base.map(|b| b + open + 3 + (inner.len() - inner.trim_start().len()));
-            let pos = start.map(|b| yaml::position(self.src, b)).unwrap_or(n.pos);
+            let pos = start.map(|b| yaml::position(&self.src, b)).unwrap_or(n.pos);
             let mut x = ir::Expr {
                 source: source.to_string(),
                 location: loc(pos),
@@ -187,7 +187,7 @@ impl Compiler<'_> {
             for issue in &checked.issues {
                 let pos = site
                     .start
-                    .map(|b| yaml::position(self.src, b + issue.offset))
+                    .map(|b| yaml::position(&self.src, b + issue.offset))
                     .unwrap_or(site.pos);
                 self.diags.add(
                     pos,

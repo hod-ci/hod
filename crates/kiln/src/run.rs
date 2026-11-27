@@ -183,7 +183,7 @@ fn copy_files(report: &kiln_engine::RunReport, dir: &Path) -> Result<()> {
 
 /// The project a pipeline belongs to: `<dir>` for `<dir>/.kiln/pipeline.yaml`,
 /// else the git top level of the pipeline's directory, else that directory.
-fn project_root(pipeline: &Path) -> PathBuf {
+pub(crate) fn project_root(pipeline: &Path) -> PathBuf {
     let path = pipeline
         .canonicalize()
         .unwrap_or_else(|_| pipeline.to_path_buf());

@@ -1,4 +1,4 @@
-//! Problems found while compiling a pipeline.
+//! Problems found while compiling a pipeline and the components it uses.
 
 use std::fmt;
 
@@ -11,16 +11,23 @@ pub struct Diagnostic {
     pub column: u32,
     /// What is wrong, prefixed with where (`job build: if: ...`).
     pub message: String,
+    /// The file it is in when that isn't the pipeline file, such as a
+    /// component's `component.yaml`.
+    pub path: Option<String>,
 }
 
-/// Every problem found in one file. Displays as `path:line:col: message`
-/// lines, sorted by position.
+/// Every problem found while compiling a pipeline file and the components
+/// it uses. Displays as `path:line:col: message` lines, the pipeline file's
+/// first, each file's sorted by position.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Diagnostics {
-    /// The file the problems are in.
+    /// The pipeline file.
     pub path: String,
     /// The problems, in the order they were found.
     pub items: Vec<Diagnostic>,
+    /// The file new problems are in, when not the pipeline file.
+    #[cfg(feature = "compile")]
+    pub(crate) current: Option<String>,
 }
 
 impl Diagnostics {
@@ -29,6 +36,7 @@ impl Diagnostics {
         Diagnostics {
             path: path.to_string(),
             items: Vec::new(),
+            current: None,
         }
     }
 
@@ -38,6 +46,7 @@ impl Diagnostics {
             line: pos.line,
             column: pos.column,
             message: message.into(),
+            path: self.current.clone(),
         });
     }
 
@@ -46,11 +55,17 @@ impl Diagnostics {
         self.items.is_empty()
     }
 
-    /// The problems sorted by position.
+    /// The problems sorted by file (the pipeline file's first), then by
+    /// position.
     pub fn sorted(&self) -> Vec<&Diagnostic> {
         let mut items: Vec<&Diagnostic> = self.items.iter().collect();
-        items.sort_by_key(|d| (d.line, d.column));
+        items.sort_by_key(|d| (d.path.is_some(), d.path.clone(), d.line, d.column));
         items
+    }
+
+    /// The file `d` is in.
+    pub fn path_of<'a>(&'a self, d: &'a Diagnostic) -> &'a str {
+        d.path.as_deref().unwrap_or(&self.path)
     }
 }
 
@@ -60,7 +75,14 @@ impl fmt::Display for Diagnostics {
             if i > 0 {
                 writeln!(f)?;
             }
-            write!(f, "{}:{}:{}: {}", self.path, d.line, d.column, d.message)?;
+            write!(
+                f,
+                "{}:{}:{}: {}",
+                self.path_of(d),
+                d.line,
+                d.column,
+                d.message
+            )?;
         }
         Ok(())
     }

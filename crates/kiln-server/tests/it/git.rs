@@ -59,6 +59,49 @@ async fn fetches_without_blobs_from_remotes_that_filter() {
     assert_eq!(f.changed_note, None);
 }
 
+/// The local components a pipeline uses come with it: their
+/// `component.yaml`, and what each path under them is, even from a remote
+/// that filters blobs.
+#[tokio::test]
+async fn fetches_the_components_the_pipeline_uses() {
+    use kiln_pipeline::{FileKind, Files};
+    let pipeline = "version: 0\njobs:\n  a:\n    steps:\n      - uses: ./.kiln/components/tool\n      - uses: ./.kiln/components/gone\n";
+    let repo = Fixture::new(
+        "components",
+        &[
+            (".kiln/pipeline.yaml", pipeline),
+            (".kiln/components/tool/component.yaml", "name: tool\n"),
+            (".kiln/components/tool/bin/run", "#!/bin/sh\n"),
+            (".kiln/components/other/component.yaml", "name: other\n"),
+        ],
+    );
+    repo.git(&[
+        "update-index",
+        "--chmod=+x",
+        ".kiln/components/tool/bin/run",
+    ]);
+    repo.git(&["commit", "--quiet", "-m", "x"]);
+    repo.git(&["config", "uploadpack.allowFilter", "true"]);
+    let sha = repo.git(&["rev-parse", "HEAD"]);
+    let f = Git::new(&["file".into()])
+        .fetch_pipeline(&repo.url(), &sha, "")
+        .await
+        .unwrap();
+    let c = &f.components;
+    assert_eq!(
+        c.read(".kiln/components/tool/component.yaml").unwrap(),
+        Some(b"name: tool\n".to_vec())
+    );
+    assert_eq!(c.kind(".kiln/components/tool"), Some(FileKind::Dir));
+    assert_eq!(
+        c.kind(".kiln/components/tool/bin/run"),
+        Some(FileKind::Executable)
+    );
+    // Only what the pipeline uses.
+    assert_eq!(c.kind(".kiln/components/other/component.yaml"), None);
+    assert_eq!(c.kind(".kiln/components/gone"), None);
+}
+
 /// A tag ref with no SHA (a manual run of `refs/tags/v1`) runs the commit an
 /// annotated tag points to, not the tag object.
 #[tokio::test]

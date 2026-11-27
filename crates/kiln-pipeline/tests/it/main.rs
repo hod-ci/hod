@@ -10,5 +10,6 @@
 )]
 
 mod compile;
+mod components;
 mod plan;
 mod props;

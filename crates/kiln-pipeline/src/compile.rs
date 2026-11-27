@@ -1,5 +1,6 @@
 //! YAML → `kiln.v1.Pipeline`, with every CEL expression type-checked.
 
+mod component;
 mod exprs;
 mod failure;
 mod jobs;
@@ -11,7 +12,9 @@ mod steps;
 mod tests;
 mod triggers;
 
+use std::borrow::Cow;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use buffa::MessageField;
 use kiln_cel::{Checker, Evaluator};
@@ -23,6 +26,7 @@ use names::closest;
 use steps::declared_outputs;
 use yaml_rust2::scanner::TScalarStyle;
 
+pub use component::{FileKind, Files, FsFiles, MapFiles, NoFiles, component_refs, export_problem};
 pub use failure::parse_duration;
 pub use services::is_service_name;
 
@@ -62,6 +66,8 @@ const JOB_FUTURE: &[&str] = &[
 ];
 const STEP_KEYS: &[&str] = &[
     "id",
+    "uses",
+    "with",
     "name",
     "run",
     "dir",
@@ -77,7 +83,7 @@ const STEP_KEYS: &[&str] = &[
     "identity",
 ];
 const CONCURRENCY_KEYS: &[&str] = &["group", "policy"];
-const STEP_FUTURE: &[&str] = &["uses", "with", "reports", "annotate", "image"];
+const STEP_FUTURE: &[&str] = &["reports", "annotate", "image"];
 const RETRY_KEYS: &[&str] = &["when", "exit_codes", "max"];
 
 /// Most attempts one `retry:` rule may add (Buildkite's limit).
@@ -203,12 +209,21 @@ struct Entry {
     value: Node,
 }
 
-/// Compiles a pipeline file. `path` is used in messages and stored in the IR.
-pub fn compile(path: &str, src: &str, checker: &mut Checker) -> Result<ir::Pipeline, Diagnostics> {
+/// Compiles a pipeline file. `path` is used in messages and stored in the
+/// IR. `files` holds the repository's other files at the same commit, for
+/// the components the pipeline uses.
+pub fn compile(
+    path: &str,
+    src: &str,
+    files: &dyn Files,
+    checker: &mut Checker,
+) -> Result<ir::Pipeline, Diagnostics> {
     let mut c = Compiler {
-        src,
+        src: Cow::Borrowed(src),
         diags: Diagnostics::new(path),
         checker,
+        files,
+        components: HashMap::new(),
         var_names: Vec::new(),
         var_types: Vec::new(),
         job_names: Vec::new(),
@@ -226,9 +241,15 @@ pub fn compile(path: &str, src: &str, checker: &mut Checker) -> Result<ir::Pipel
 }
 
 struct Compiler<'a> {
-    src: &'a str,
+    /// The file being compiled: the pipeline file, or a component's
+    /// `component.yaml` while it is read ([`Compiler::in_file`]).
+    src: Cow<'a, str>,
     diags: Diagnostics,
     checker: &'a mut Checker,
+    /// The repository's files, for the components the pipeline uses.
+    files: &'a dyn Files,
+    /// The components read so far, by origin; `None` if one had problems.
+    components: HashMap<String, Option<Rc<component::Manifest>>>,
     var_names: Vec<String>,
     /// Checked vars and their types, in dependency order.
     var_types: Vec<(String, String)>,
@@ -250,7 +271,7 @@ fn loc(p: Pos) -> MessageField<ir::Location, buffa::Inline<ir::Location>> {
 
 impl Compiler<'_> {
     fn pipeline(&mut self) -> Option<ir::Pipeline> {
-        let root = match yaml::parse(self.src) {
+        let root = match yaml::parse(&self.src) {
             Ok(root) => root,
             Err(e) => {
                 self.diags

@@ -1,0 +1,268 @@
+//! Compiling pipelines that use local step components (`uses:`,
+//! docs/design/components.md), with the repository's files in memory.
+
+use kiln_cel::Checker;
+use kiln_pipeline::{MapFiles, Pipeline, compile_with_files, ir};
+
+fn checker() -> Checker {
+    Checker::new(kiln_proto::DESCRIPTOR_SET).expect("checker")
+}
+
+const SETUP: &str = r#"name: setup-tool
+runs: job
+entrypoint: bin/setup
+inputs:
+  version: string
+  verbose: {type: bool, default: "false"}
+  extra: {type: list(string), default: [a, b]}
+  retries: {type: int, default: "2"}
+outputs: {version: string, found: bool}
+exports:
+  path: true
+  env: [TOOL_HOME]
+requires: [tar]
+post: {entrypoint: bin/cleanup}
+"#;
+
+const NOTIFY: &str = r#"name: notify
+image: alpine:3.22
+entrypoint: notify.sh
+shell: sh
+inputs: {message: string}
+needs: {secrets: [SLACK_TOKEN], network: [slack.com]}
+exports:
+  env: [NOTIFIED]
+  files: [{name: rc, path: ~/.notifyrc, secret: SLACK_TOKEN}]
+"#;
+
+/// The repository: two good components and whatever `extra` adds.
+fn files(extra: &[File]) -> MapFiles {
+    let mut f = MapFiles::default();
+    f.insert(".kiln/components/setup/component.yaml", SETUP, false);
+    f.insert(".kiln/components/setup/bin/setup", "#!/bin/sh\n", true);
+    f.insert(".kiln/components/setup/bin/cleanup", "#!/bin/sh\n", true);
+    f.insert(".kiln/components/notify/component.yaml", NOTIFY, false);
+    f.insert(".kiln/components/notify/notify.sh", "echo hi\n", false);
+    for (path, contents, exec) in extra {
+        f.insert(path, *contents, *exec);
+    }
+    f
+}
+
+fn compile(src: &str, files: &MapFiles) -> Result<Pipeline, String> {
+    compile_with_files(".kiln/pipeline.yaml", src, files, &mut checker()).map_err(|d| d.to_string())
+}
+
+fn pipeline(steps: &str) -> String {
+    format!("version: 0\non: [push]\njobs:\n  a:\n    steps:\n{steps}")
+}
+
+#[test]
+fn a_component_compiles_into_its_step() {
+    let src = pipeline(
+        r#"      - id: tool
+        uses: ./.kiln/components/setup/
+        with: {version: "1.2", extra: [x]}
+      - run: echo "$V"
+        if: steps.tool.outputs.found
+        env: {V: '${{ steps.tool.outputs.version }}'}
+      - uses: ./.kiln/components/notify
+        with: {message: '${{ "built " + event.sha }}'}
+        secrets: [SLACK_TOKEN]
+"#,
+    );
+    let p = compile(&src, &files(&[])).unwrap_or_else(|d| panic!("{d}"));
+    let steps = &p.ir.jobs[0].steps;
+    let c = steps[0].component.as_option().unwrap();
+    assert_eq!(c.origin, "./.kiln/components/setup");
+    assert_eq!(c.runs, ir::ComponentRuns::COMPONENT_RUNS_JOB);
+    assert_eq!(c.entrypoint, "bin/setup");
+    assert_eq!(c.requires, ["tar"]);
+    assert_eq!(c.post.as_option().unwrap().timeout_ms, 5 * 60 * 1000);
+    let x = c.exports.as_option().unwrap();
+    assert!(x.path);
+    assert_eq!(x.env, ["TOOL_HOME"]);
+    assert_eq!(steps[0].name, "setup-tool");
+    // Every input is there: the given ones, and defaults filled in.
+    let literal = |name: &str| -> String {
+        use ir::__buffa::oneof::template_part::Part;
+        match &steps[0].with[name].parts[0].part {
+            Some(Part::Literal(s)) => s.clone(),
+            other => panic!("{name}: {other:?}"),
+        }
+    };
+    assert_eq!(literal("version"), "1.2");
+    assert_eq!(literal("verbose"), "false");
+    assert_eq!(literal("extra"), r#"["x"]"#);
+    assert_eq!(literal("retries"), "2");
+    let n = steps[2].component.as_option().unwrap();
+    assert_eq!(n.runs, ir::ComponentRuns::COMPONENT_RUNS_CONTAINER);
+    assert_eq!(n.image, "alpine:3.22");
+    assert_eq!(n.network, ["slack.com"]);
+    assert_eq!(n.exports.as_option().unwrap().files[0].path, "~/.notifyrc");
+}
+
+/// Each case: the steps of job a (or a whole pipeline, starting with
+/// "version"), extra files, and substrings the diagnostics must contain.
+/// A file in the repository: path, contents, executable.
+type File = (&'static str, &'static str, bool);
+
+const ERROR_CASES: &[(&str, &str, &[File], &[&str])] = &[
+    (
+        "not a local path",
+        "      - uses: kiln/setup-go@v1\n",
+        &[],
+        &[
+            r#"job a: step 1: uses: "kiln/setup-go@v1": a component is a path in the repository starting with ./"#,
+        ],
+    ),
+    (
+        "outside the repository",
+        "      - uses: ./../x\n",
+        &[],
+        &[r#"can't leave the repository or use "..""#],
+    ),
+    (
+        "no component there",
+        "      - uses: ./.kiln/components/none\n      - uses: ./.kiln/components/setup/bin\n",
+        &[],
+        &[
+            "job a: step 1: uses: there is no component at ./.kiln/components/none",
+            "job a: step 2: uses: ./.kiln/components/setup/bin has no component.yaml",
+        ],
+    ),
+    (
+        "problems in component.yaml",
+        "      - uses: ./.kiln/components/bad\n        with: {x: 1}\n",
+        &[
+            (
+                ".kiln/components/bad/component.yaml",
+                "name: bad\nruns: vm\nentrypoint: run.sh\nimage: alpine\nuser: admin\nshould: 1\ninputs: {x: number, X: string, 2a: int}\nexports: {env: [LD_PRELOAD, PATH, KILN_X, BASH_ENV, OK]}\n",
+                false,
+            ),
+            (".kiln/components/bad/run.sh", "echo\n", false),
+        ],
+        &[
+            r#".kiln/components/bad/component.yaml:2:7: runs: "vm": a component runs as "container""#,
+            r#".kiln/components/bad/component.yaml:3:13: entrypoint: run.sh isn't executable: make it executable (git update-index --chmod=+x .kiln/components/bad/run.sh), or set shell:"#,
+            r#".kiln/components/bad/component.yaml:5:7: user: "admin": the only choice is root"#,
+            r#".kiln/components/bad/component.yaml:6:1: component: unknown key "should""#,
+            r#"inputs: x: unknown type "number"; an input is one of string, bool, int, list(string)"#,
+            r#"inputs: "2a" is not a valid input name"#,
+            "exports: env: LD_PRELOAD makes programs load or run other code",
+            "exports: env: PATH: export directories with `path: true` instead",
+            "exports: env: KILN_X: Kiln sets this",
+            "exports: env: BASH_ENV makes programs load or run other code",
+            ".kiln/pipeline.yaml:6:15: job a: step 1: uses: ./.kiln/components/bad has problems, reported in its component.yaml",
+        ],
+    ),
+    (
+        "image and runs",
+        "      - uses: ./.kiln/components/job-image\n      - uses: ./.kiln/components/no-image\n",
+        &[
+            (
+                ".kiln/components/job-image/component.yaml",
+                "name: j\nruns: job\nimage: alpine\nentrypoint: /bin/x\n",
+                false,
+            ),
+            (
+                ".kiln/components/no-image/component.yaml",
+                "name: n\nentrypoint: /bin/x\n",
+                false,
+            ),
+        ],
+        &[
+            "image: a runs: job component runs in the job's own image",
+            r#"entrypoint: "/bin/x": a runs: job component's entrypoint is a path in its own directory"#,
+            "component: a runs: container component needs image:, a prebuilt image that has sh",
+        ],
+    ),
+    (
+        "with: checked against the inputs",
+        "      - uses: ./.kiln/components/setup\n        with: {verison: \"1\", verbose: maybe, retries: '${{ \"x\" }}', extra: 'a ${{ event.sha }}'}\n",
+        &[],
+        &[
+            r#"job a: step 1: with: ./.kiln/components/setup has no input "verison" (did you mean "version"?); it takes version, verbose, extra, retries"#,
+            r#"job a: step 1: with: missing input "version" (string), which ./.kiln/components/setup requires"#,
+            r#"job a: step 1: with: verbose: "maybe" isn't a bool"#,
+            r#"job a: step 1: with: retries: the input is int, but "\"x\"" is string"#,
+            "job a: step 1: with: extra: a list(string) input takes a literal or one ${{ }} expression, not text around one",
+        ],
+    ),
+    (
+        "uses: steps take no run: or cache:, and with: needs uses:",
+        "      - uses: ./.kiln/components/setup\n        run: x\n        cache: {inputs: [a]}\n        with: {version: \"1\"}\n      - run: y\n        with: {a: b}\n",
+        &[],
+        &[
+            "job a: step 1: a step has run: or uses:, not both",
+            "job a: step 1: a uses: step can't have cache:",
+            "job a: step 2: with: passes inputs to a component, so it needs uses:",
+        ],
+    ),
+    (
+        "a component's needs must be granted",
+        "      - uses: ./.kiln/components/notify\n        with: {message: hi}\n",
+        &[],
+        &[
+            "job a: step 1: ./.kiln/components/notify needs secret SLACK_TOKEN; grant it with secrets: [SLACK_TOKEN]",
+        ],
+    ),
+    (
+        "exports come from one place",
+        "version: 0\non: [push]\njobs:\n  a:\n    env: {TOOL_HOME: x}\n    steps:\n      - uses: ./.kiln/components/setup\n        with: {version: \"1\"}\n      - uses: ./.kiln/components/setup\n        with: {version: \"2\"}\n      - run: y\n        env: {PATH: /x}\n",
+        &[],
+        &[
+            "job a: step 1: its component exports TOOL_HOME, which the job's env: sets; set it in one place",
+            "job a: step 2: its component exports TOOL_HOME, as step 1's does",
+            "job a: step 3: env: PATH is exported by step 1's component",
+        ],
+    ),
+    (
+        "re-declared outputs match the component's",
+        "      - uses: ./.kiln/components/setup\n        with: {version: \"1\"}\n        outputs: {version: int, size: int}\n",
+        &[],
+        &[
+            "job a: step 1: outputs: version is a string in ./.kiln/components/setup, not a int",
+            r#"job a: step 1: outputs: ./.kiln/components/setup has no output "size"; it has version, found"#,
+        ],
+    ),
+    (
+        "component step outputs are typed for later steps",
+        "      - id: t\n        uses: ./.kiln/components/setup\n        with: {version: \"1\"}\n      - run: y\n        if: steps.t.outputs.version\n",
+        &[],
+        &[r#"job a: step 2: if: must be bool, but "steps.t.outputs.version" is string"#],
+    ),
+];
+
+#[test]
+fn component_errors() {
+    let mut failures = Vec::new();
+    for (name, steps, extra, want) in ERROR_CASES {
+        let src = if steps.starts_with("version") {
+            steps.to_string()
+        } else {
+            pipeline(steps)
+        };
+        let got = match compile(&src, &files(extra)) {
+            Ok(_) => String::from("<compiled without errors>"),
+            Err(d) => d,
+        };
+        for w in *want {
+            if !got.contains(w) {
+                failures.push(format!("{name}: missing {w:?} in:\n{got}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+#[test]
+fn component_refs_lists_local_components() {
+    let src = pipeline(
+        "      - uses: ./.kiln/components/setup/\n      - uses: ./.kiln/components/setup\n      - uses: kiln/x@v1\n      - uses: ./.kiln//components/notify\n",
+    );
+    assert_eq!(
+        kiln_pipeline::component_refs(&src),
+        [".kiln/components/setup", ".kiln/components/notify"]
+    );
+}

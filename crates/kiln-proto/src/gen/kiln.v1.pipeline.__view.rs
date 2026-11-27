@@ -7133,6 +7133,25 @@ pub struct StepView<'a> {
     ///
     /// Field 15: `id`
     pub id: &'a str,
+    /// The component the step runs (`uses:`), in place of `run`
+    /// (docs/design/components.md). Unset for a `run:` step.
+    ///
+    /// Field 16: `component`
+    pub component: ::buffa::MessageFieldView<
+        super::super::__buffa::view::ComponentView<'a>,
+    >,
+    /// The component's inputs (`with:`), every one of them: defaults are
+    /// filled in when the pipeline compiles. A string input's template renders
+    /// to its text; a bool, int or list(string) one is a literal in the
+    /// output file format (lists as a JSON array), or one expression of the
+    /// input's type.
+    ///
+    /// Field 17: `with` (map)
+    pub with: ::buffa::MapView<
+        'a,
+        &'a str,
+        super::super::__buffa::view::TemplateView<'a>,
+    >,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for StepView<'a> {
@@ -7284,6 +7303,27 @@ impl<'a> ::buffa::MessageView<'a> for StepView<'a> {
                 )?;
                 view.id = ::buffa::types::borrow_str(&mut cur)?;
             }
+            16u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.component.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.component = ::buffa::MessageFieldView::set(
+                            <super::super::__buffa::view::ComponentView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
+            }
             7u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
@@ -7409,6 +7449,53 @@ impl<'a> ::buffa::MessageView<'a> for StepView<'a> {
                 }
                 view.env.push(key, val);
             }
+            17u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let entry_bytes = ::buffa::types::borrow_bytes(&mut cur)?;
+                let mut entry_cur: &'a [u8] = entry_bytes;
+                let mut key = "";
+                let mut val = ::core::default::Default::default();
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&key)
+                        + ::buffa::__private::element_footprint(&val),
+                )?;
+                while !entry_cur.is_empty() {
+                    let entry_tag = ::buffa::encoding::Tag::decode(&mut entry_cur)?;
+                    match entry_tag.field_number() {
+                        1 => {
+                            ::buffa::encoding::check_wire_type(
+                                entry_tag,
+                                ::buffa::encoding::WireType::LengthDelimited,
+                            )?;
+                            key = ::buffa::types::borrow_str(&mut entry_cur)?;
+                        }
+                        2 => {
+                            ::buffa::encoding::check_wire_type(
+                                entry_tag,
+                                ::buffa::encoding::WireType::LengthDelimited,
+                            )?;
+                            let __sub_ctx = ctx.descend()?;
+                            let sub = ::buffa::types::borrow_bytes(&mut entry_cur)?;
+                            <super::super::__buffa::view::TemplateView as ::buffa::MessageView>::merge_into_view(
+                                &mut val,
+                                sub,
+                                __sub_ctx,
+                            )?;
+                        }
+                        _ => {
+                            ::buffa::encoding::skip_field_depth(
+                                entry_tag,
+                                &mut entry_cur,
+                                ctx.depth(),
+                            )?;
+                        }
+                    }
+                }
+                view.with.push(key, val);
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
                 let span_len = before_tag.len() - cur.len();
@@ -7499,6 +7586,25 @@ impl<'a> ::buffa::MessageView<'a> for StepView<'a> {
                 .map(|v| v.to_owned_from_source(__buffa_src))
                 .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
             id: self.id.to_string(),
+            component: match self.component.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        super::super::Component,
+                        ::buffa::Inline<super::super::Component>,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
+            with: self
+                .with
+                .iter()
+                .map(|(k, v)| {
+                    ::core::result::Result::<
+                        _,
+                        ::buffa::DecodeError,
+                    >::Ok((k.to_string(), v.to_owned_from_source(__buffa_src)?))
+                })
+                .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -7598,6 +7704,26 @@ impl<'a> ::buffa::ViewEncode<'a> for StepView<'a> {
         }
         if !self.id.is_empty() {
             size += 1u64 + ::buffa::types::string_encoded_len(&self.id) as u64;
+        }
+        if self.component.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.component.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 2u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        #[allow(clippy::for_kv_map)]
+        for (k, v) in &self.with {
+            let entry_size: u64 = 1u64 + ::buffa::types::string_encoded_len(k) as u64
+                + 1u64
+                + {
+                    let __slot = __cache.reserve();
+                    let inner = v.compute_size(__cache);
+                    __cache.set(__slot, inner);
+                    ::buffa::encoding::varint_len(inner as u64) as u64 + inner as u64
+                };
+            size += 2u64 + ::buffa::encoding::varint_len(entry_size) as u64 + entry_size;
         }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
@@ -7713,6 +7839,40 @@ impl<'a> ::buffa::ViewEncode<'a> for StepView<'a> {
         if !self.id.is_empty() {
             ::buffa::types::put_string_field(15u32, &self.id, buf);
         }
+        if self.component.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                16u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.component.write_to(__cache, buf);
+        }
+        for (k, v) in &self.with {
+            let __v_len = __cache.consume_next();
+            let entry_size: u64 = 1u64 + ::buffa::types::string_encoded_len(k) as u64
+                + 1u64
+                + (::buffa::encoding::varint_len(__v_len as u64) as u64
+                    + __v_len as u64);
+            ::buffa::encoding::Tag::new(
+                    17u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::encoding::encode_varint(entry_size, buf);
+            ::buffa::encoding::Tag::new(
+                    1u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::types::encode_string(k, buf);
+            ::buffa::encoding::Tag::new(
+                    2u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::encoding::encode_varint(__v_len as u64, buf);
+            v.write_to(__cache, buf);
+        }
         self.__buffa_unknown_fields.write_to(buf);
     }
 }
@@ -7811,6 +7971,35 @@ impl<'__a> ::serde::Serialize for StepView<'__a> {
         }
         if !::buffa::json_helpers::skip_if::is_empty_str(self.id) {
             __map.serialize_entry("id", self.id)?;
+        }
+        {
+            if let ::core::option::Option::Some(__v) = self.component.as_option() {
+                __map.serialize_entry("component", __v)?;
+            }
+        }
+        if !self.with.is_empty() {
+            struct _WM<'__a, '__x>(
+                &'__x ::buffa::MapView<
+                    '__x,
+                    &'__a str,
+                    super::super::__buffa::view::TemplateView<'__a>,
+                >,
+            );
+            impl<'__a> ::serde::Serialize for _WM<'__a, '_> {
+                fn serialize<__S: ::serde::Serializer>(
+                    &self,
+                    __s: __S,
+                ) -> ::core::result::Result<__S::Ok, __S::Error> {
+                    use ::serde::ser::SerializeMap as _;
+                    let mut __m = __s
+                        .serialize_map(::core::option::Option::Some(self.0.len()))?;
+                    for (k, v) in self.0.iter_unique() {
+                        __m.serialize_entry(k, v)?;
+                    }
+                    __m.end()
+                }
+            }
+            __map.serialize_entry("with", &_WM(&self.with))?;
         }
         __map.end()
     }
@@ -8032,6 +8221,29 @@ impl StepOwnedView {
     pub fn id(&self) -> &'_ str {
         self.0.reborrow().id
     }
+    /// The component the step runs (`uses:`), in place of `run`
+    /// (docs/design/components.md). Unset for a `run:` step.
+    ///
+    /// Field 16: `component`
+    #[must_use]
+    pub fn component(
+        &self,
+    ) -> &::buffa::MessageFieldView<super::super::__buffa::view::ComponentView<'_>> {
+        &self.0.reborrow().component
+    }
+    /// The component's inputs (`with:`), every one of them: defaults are
+    /// filled in when the pipeline compiles. A string input's template renders
+    /// to its text; a bool, int or list(string) one is a literal in the
+    /// output file format (lists as a JSON array), or one expression of the
+    /// input's type.
+    ///
+    /// Field 17: `with` (map)
+    #[must_use]
+    pub fn with(
+        &self,
+    ) -> &::buffa::MapView<'_, &'_ str, super::super::__buffa::view::TemplateView<'_>> {
+        &self.0.reborrow().with
+    }
 }
 impl ::core::convert::From<::buffa::OwnedView<StepView<'static>>> for StepOwnedView {
     fn from(inner: ::buffa::OwnedView<StepView<'static>>) -> Self {
@@ -8053,6 +8265,1752 @@ impl ::buffa::HasMessageView for super::super::Step {
     type ViewHandle = StepOwnedView;
 }
 impl ::serde::Serialize for StepOwnedView {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        ::serde::Serialize::serialize(&self.0, __s)
+    }
+}
+/// A step component, from its `component.yaml`.
+#[derive(Clone, Debug, Default)]
+pub struct ComponentView<'a> {
+    /// Where it comes from, as the pipeline wrote it after normalizing:
+    /// "./.kiln/components/\<name\>" for a local component.
+    ///
+    /// Field 1: `origin`
+    pub origin: &'a str,
+    /// Its `name:`.
+    ///
+    /// Field 2: `name`
+    pub name: &'a str,
+    /// How it runs.
+    ///
+    /// Field 3: `runs`
+    pub runs: ::buffa::EnumValue<super::super::ComponentRuns>,
+    /// Its image (`runs: container`); empty for `runs: job`.
+    ///
+    /// Field 4: `image`
+    pub image: &'a str,
+    /// What runs: a path relative to the component's directory, or, for
+    /// `runs: container`, an absolute path in its image.
+    ///
+    /// Field 5: `entrypoint`
+    pub entrypoint: &'a str,
+    /// The shell that runs `entrypoint` when it's a script (`sh`, `bash`);
+    /// empty to run it directly.
+    ///
+    /// Field 6: `shell`
+    pub shell: &'a str,
+    /// "root" to run as root (`runs: container`); empty for the job's step
+    /// user.
+    ///
+    /// Field 7: `user`
+    pub user: &'a str,
+    /// Its inputs and their types (the output types).
+    ///
+    /// Field 8: `inputs`
+    pub inputs: ::buffa::RepeatedView<
+        'a,
+        super::super::__buffa::view::StepOutputView<'a>,
+    >,
+    /// The outputs it writes and their types.
+    ///
+    /// Field 9: `outputs`
+    pub outputs: ::buffa::RepeatedView<
+        'a,
+        super::super::__buffa::view::StepOutputView<'a>,
+    >,
+    /// What it may change for the steps after it.
+    ///
+    /// Field 10: `exports`
+    pub exports: ::buffa::MessageFieldView<
+        super::super::__buffa::view::ComponentExportsView<'a>,
+    >,
+    /// Commands the job's image must have (`runs: job`), checked before it
+    /// starts.
+    ///
+    /// Field 11: `requires`
+    pub requires: ::buffa::RepeatedView<'a, &'a str>,
+    /// Hosts it talks to (`needs.network`), for an egress guard (phase C3).
+    ///
+    /// Field 12: `network`
+    pub network: ::buffa::RepeatedView<'a, &'a str>,
+    /// Its cache (`cache:`): unset means never cached.
+    ///
+    /// Field 13: `cache`
+    pub cache: ::buffa::MessageFieldView<super::super::__buffa::view::StepCacheView<'a>>,
+    /// What runs at the end of the job, if the step started.
+    ///
+    /// Field 14: `post`
+    pub post: ::buffa::MessageFieldView<
+        super::super::__buffa::view::ComponentPostView<'a>,
+    >,
+    pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
+}
+impl<'a> ::buffa::MessageView<'a> for ComponentView<'a> {
+    type Owned = super::super::Component;
+    fn decode_view(buf: &'a [u8]) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
+        let __elem = ::core::cell::Cell::new(::buffa::DEFAULT_ELEMENT_MEMORY_LIMIT);
+        <Self as ::buffa::MessageView>::decode_view_ctx(
+            buf,
+            ::buffa::DecodeContext::new(::buffa::RECURSION_LIMIT, &__limit)
+                .with_element_memory(&__elem),
+        )
+    }
+    fn decode_view_with_ctx(
+        buf: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        <Self as ::buffa::MessageView>::decode_view_ctx(buf, ctx)
+    }
+    #[inline]
+    fn merge_view_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        cur: &'a [u8],
+        before_tag: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<&'a [u8], ::buffa::DecodeError> {
+        let _ = ctx;
+        #[allow(unused_variables)]
+        let view = self;
+        let mut cur = cur;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.origin = ::buffa::types::borrow_str(&mut cur)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.name = ::buffa::types::borrow_str(&mut cur)?;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.runs = ::buffa::EnumValue::from(
+                    ::buffa::types::decode_int32(&mut cur)?,
+                );
+            }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.image = ::buffa::types::borrow_str(&mut cur)?;
+            }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.entrypoint = ::buffa::types::borrow_str(&mut cur)?;
+            }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.shell = ::buffa::types::borrow_str(&mut cur)?;
+            }
+            7u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.user = ::buffa::types::borrow_str(&mut cur)?;
+            }
+            10u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.exports.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.exports = ::buffa::MessageFieldView::set(
+                            <super::super::__buffa::view::ComponentExportsView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
+            }
+            13u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.cache.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.cache = ::buffa::MessageFieldView::set(
+                            <super::super::__buffa::view::StepCacheView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
+            }
+            14u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.post.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.post = ::buffa::MessageFieldView::set(
+                            <super::super::__buffa::view::ComponentPostView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
+            }
+            8u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                ctx.register_element_memory(
+                    ::core::mem::size_of::<super::super::__buffa::view::StepOutputView>(),
+                )?;
+                view.inputs
+                    .push(
+                        <super::super::__buffa::view::StepOutputView as ::buffa::MessageView>::decode_view_ctx(
+                            sub,
+                            __sub_ctx,
+                        )?,
+                    );
+            }
+            9u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                ctx.register_element_memory(
+                    ::core::mem::size_of::<super::super::__buffa::view::StepOutputView>(),
+                )?;
+                view.outputs
+                    .push(
+                        <super::super::__buffa::view::StepOutputView as ::buffa::MessageView>::decode_view_ctx(
+                            sub,
+                            __sub_ctx,
+                        )?,
+                    );
+            }
+            11u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __elem = ::buffa::types::borrow_str(&mut cur)?;
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&__elem),
+                )?;
+                view.requires.push(__elem);
+            }
+            12u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __elem = ::buffa::types::borrow_str(&mut cur)?;
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&__elem),
+                )?;
+                view.network.push(__elem);
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
+                let span_len = before_tag.len() - cur.len();
+                view.__buffa_unknown_fields.push_record(before_tag, span_len, ctx)?;
+            }
+        }
+        ::core::result::Result::Ok(cur)
+    }
+    fn to_owned_message(
+        &self,
+    ) -> ::core::result::Result<super::super::Component, ::buffa::DecodeError> {
+        self.to_owned_from_source(None)
+    }
+    #[allow(clippy::useless_conversion, clippy::needless_update)]
+    fn to_owned_from_source(
+        &self,
+        __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+    ) -> ::core::result::Result<super::super::Component, ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::alloc::string::ToString as _;
+        let _ = __buffa_src;
+        ::core::result::Result::Ok(super::super::Component {
+            origin: self.origin.to_string(),
+            name: self.name.to_string(),
+            runs: self.runs,
+            image: self.image.to_string(),
+            entrypoint: self.entrypoint.to_string(),
+            shell: self.shell.to_string(),
+            user: self.user.to_string(),
+            inputs: self
+                .inputs
+                .iter()
+                .map(|v| v.to_owned_from_source(__buffa_src))
+                .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
+            outputs: self
+                .outputs
+                .iter()
+                .map(|v| v.to_owned_from_source(__buffa_src))
+                .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
+            exports: match self.exports.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        super::super::ComponentExports,
+                        ::buffa::Inline<super::super::ComponentExports>,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
+            requires: self.requires.iter().map(|s| s.to_string()).collect(),
+            network: self.network.iter().map(|s| s.to_string()).collect(),
+            cache: match self.cache.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        super::super::StepCache,
+                        ::buffa::Inline<super::super::StepCache>,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
+            post: match self.post.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        super::super::ComponentPost,
+                        ::buffa::Inline<super::super::ComponentPost>,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
+            __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
+            ..::core::default::Default::default()
+        })
+    }
+}
+impl<'a> ::buffa::ViewEncode<'a> for ComponentView<'a> {
+    #[allow(clippy::needless_borrow, clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if !self.origin.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.origin) as u64;
+        }
+        if !self.name.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.name) as u64;
+        }
+        {
+            let val = self.runs.to_i32();
+            if val != 0 {
+                size += 1u64 + ::buffa::types::int32_encoded_len(val) as u64;
+            }
+        }
+        if !self.image.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.image) as u64;
+        }
+        if !self.entrypoint.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.entrypoint) as u64;
+        }
+        if !self.shell.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.shell) as u64;
+        }
+        if !self.user.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.user) as u64;
+        }
+        for v in &self.inputs {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        for v in &self.outputs {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.exports.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.exports.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        for v in &self.requires {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
+        for v in &self.network {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
+        if self.cache.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.cache.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.post.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.post.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u64;
+        ::buffa::saturate_size(size)
+    }
+    #[allow(clippy::needless_borrow)]
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if !self.origin.is_empty() {
+            ::buffa::types::put_string_field(1u32, &self.origin, buf);
+        }
+        if !self.name.is_empty() {
+            ::buffa::types::put_string_field(2u32, &self.name, buf);
+        }
+        {
+            let val = self.runs.to_i32();
+            if val != 0 {
+                ::buffa::types::put_int32_field(3u32, val, buf);
+            }
+        }
+        if !self.image.is_empty() {
+            ::buffa::types::put_string_field(4u32, &self.image, buf);
+        }
+        if !self.entrypoint.is_empty() {
+            ::buffa::types::put_string_field(5u32, &self.entrypoint, buf);
+        }
+        if !self.shell.is_empty() {
+            ::buffa::types::put_string_field(6u32, &self.shell, buf);
+        }
+        if !self.user.is_empty() {
+            ::buffa::types::put_string_field(7u32, &self.user, buf);
+        }
+        for v in &self.inputs {
+            ::buffa::types::put_len_delimited_header(
+                8u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            v.write_to(__cache, buf);
+        }
+        for v in &self.outputs {
+            ::buffa::types::put_len_delimited_header(
+                9u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            v.write_to(__cache, buf);
+        }
+        if self.exports.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                10u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.exports.write_to(__cache, buf);
+        }
+        for v in &self.requires {
+            ::buffa::types::put_string_field(11u32, v, buf);
+        }
+        for v in &self.network {
+            ::buffa::types::put_string_field(12u32, v, buf);
+        }
+        if self.cache.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                13u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.cache.write_to(__cache, buf);
+        }
+        if self.post.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                14u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.post.write_to(__cache, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+}
+/// Serializes this view as protobuf JSON.
+///
+/// Implicit-presence fields with default values are omitted, `required`
+/// fields are always emitted, explicit-presence (`optional`) fields are
+/// emitted only when set, bytes fields are base64-encoded, and enum
+/// values are their proto name strings.
+///
+/// This impl uses `serialize_map(None)` because the number of emitted
+/// fields depends on default-omission rules; serializers that require
+/// known map lengths (e.g. `bincode`) will return a runtime error.
+/// Use the owned message type for those formats.
+impl<'__a> ::serde::Serialize for ComponentView<'__a> {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        use ::serde::ser::SerializeMap as _;
+        let mut __map = __s.serialize_map(::core::option::Option::None)?;
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.origin) {
+            __map.serialize_entry("origin", self.origin)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.name) {
+            __map.serialize_entry("name", self.name)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_default_enum_value(&self.runs) {
+            __map.serialize_entry("runs", &self.runs)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.image) {
+            __map.serialize_entry("image", self.image)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.entrypoint) {
+            __map.serialize_entry("entrypoint", self.entrypoint)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.shell) {
+            __map.serialize_entry("shell", self.shell)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.user) {
+            __map.serialize_entry("user", self.user)?;
+        }
+        if !self.inputs.is_empty() {
+            __map.serialize_entry("inputs", &*self.inputs)?;
+        }
+        if !self.outputs.is_empty() {
+            __map.serialize_entry("outputs", &*self.outputs)?;
+        }
+        {
+            if let ::core::option::Option::Some(__v) = self.exports.as_option() {
+                __map.serialize_entry("exports", __v)?;
+            }
+        }
+        if !self.requires.is_empty() {
+            __map.serialize_entry("requires", &*self.requires)?;
+        }
+        if !self.network.is_empty() {
+            __map.serialize_entry("network", &*self.network)?;
+        }
+        {
+            if let ::core::option::Option::Some(__v) = self.cache.as_option() {
+                __map.serialize_entry("cache", __v)?;
+            }
+        }
+        {
+            if let ::core::option::Option::Some(__v) = self.post.as_option() {
+                __map.serialize_entry("post", __v)?;
+            }
+        }
+        __map.end()
+    }
+}
+impl<'a> ::buffa::MessageName for ComponentView<'a> {
+    const PACKAGE: &'static str = "kiln.v1";
+    const NAME: &'static str = "Component";
+    const FULL_NAME: &'static str = "kiln.v1.Component";
+    const TYPE_URL: &'static str = "type.googleapis.com/kiln.v1.Component";
+}
+::buffa::impl_default_view_instance!(ComponentView);
+::buffa::impl_view_reborrow!(ComponentView);
+/** Self-contained, `'static` owned view of a `Component` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`ComponentView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`ComponentView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+#[derive(Clone, Debug)]
+pub struct ComponentOwnedView(::buffa::OwnedView<ComponentView<'static>>);
+impl ComponentOwnedView {
+    /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+    ///
+    /// The view borrows directly from the buffer's data; the buffer is
+    /// retained inside the returned handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+    /// protobuf data.
+    pub fn decode(
+        bytes: ::buffa::bytes::Bytes,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            ComponentOwnedView(::buffa::OwnedView::decode(bytes)?),
+        )
+    }
+    /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+    /// max message size).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+    /// exceeds the configured limits.
+    pub fn decode_with_options(
+        bytes: ::buffa::bytes::Bytes,
+        opts: &::buffa::DecodeOptions,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            ComponentOwnedView(::buffa::OwnedView::decode_with_options(bytes, opts)?),
+        )
+    }
+    /// Build from an owned message via an encode → decode round-trip.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError::MessageTooLarge`] if the
+    /// message's encoded size exceeds the 2 GiB protobuf limit, or
+    /// another [`::buffa::DecodeError`] if the re-encoded bytes are
+    /// somehow invalid (should not happen for well-formed messages).
+    pub fn from_owned(
+        msg: &super::super::Component,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            ComponentOwnedView(::buffa::OwnedView::from_owned(msg)?),
+        )
+    }
+    /// Borrow the full [`ComponentView`] with its lifetime tied to `&self`.
+    #[must_use]
+    pub fn view(&self) -> &ComponentView<'_> {
+        self.0.reborrow()
+    }
+    /// Convert to the owned message type.
+    ///
+    /// Infallible: this type's constructors wire-decode their
+    /// buffer, and a view produced by wire decoding always
+    /// converts. Delegates to [`::buffa::OwnedView::to_owned_message`],
+    /// whose contract also governs handles converted from a raw
+    /// [`::buffa::OwnedView`].
+    #[must_use]
+    pub fn to_owned_message(&self) -> super::super::Component {
+        self.0.to_owned_message()
+    }
+    /// The underlying bytes buffer.
+    #[must_use]
+    pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+        self.0.bytes()
+    }
+    /// Consume the handle, returning the underlying bytes buffer.
+    #[must_use]
+    pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+        self.0.into_bytes()
+    }
+    /// Where it comes from, as the pipeline wrote it after normalizing:
+    /// "./.kiln/components/\<name\>" for a local component.
+    ///
+    /// Field 1: `origin`
+    #[must_use]
+    pub fn origin(&self) -> &'_ str {
+        self.0.reborrow().origin
+    }
+    /// Its `name:`.
+    ///
+    /// Field 2: `name`
+    #[must_use]
+    pub fn name(&self) -> &'_ str {
+        self.0.reborrow().name
+    }
+    /// How it runs.
+    ///
+    /// Field 3: `runs`
+    #[must_use]
+    pub fn runs(&self) -> ::buffa::EnumValue<super::super::ComponentRuns> {
+        self.0.reborrow().runs
+    }
+    /// Its image (`runs: container`); empty for `runs: job`.
+    ///
+    /// Field 4: `image`
+    #[must_use]
+    pub fn image(&self) -> &'_ str {
+        self.0.reborrow().image
+    }
+    /// What runs: a path relative to the component's directory, or, for
+    /// `runs: container`, an absolute path in its image.
+    ///
+    /// Field 5: `entrypoint`
+    #[must_use]
+    pub fn entrypoint(&self) -> &'_ str {
+        self.0.reborrow().entrypoint
+    }
+    /// The shell that runs `entrypoint` when it's a script (`sh`, `bash`);
+    /// empty to run it directly.
+    ///
+    /// Field 6: `shell`
+    #[must_use]
+    pub fn shell(&self) -> &'_ str {
+        self.0.reborrow().shell
+    }
+    /// "root" to run as root (`runs: container`); empty for the job's step
+    /// user.
+    ///
+    /// Field 7: `user`
+    #[must_use]
+    pub fn user(&self) -> &'_ str {
+        self.0.reborrow().user
+    }
+    /// Its inputs and their types (the output types).
+    ///
+    /// Field 8: `inputs`
+    #[must_use]
+    pub fn inputs(
+        &self,
+    ) -> &::buffa::RepeatedView<'_, super::super::__buffa::view::StepOutputView<'_>> {
+        &self.0.reborrow().inputs
+    }
+    /// The outputs it writes and their types.
+    ///
+    /// Field 9: `outputs`
+    #[must_use]
+    pub fn outputs(
+        &self,
+    ) -> &::buffa::RepeatedView<'_, super::super::__buffa::view::StepOutputView<'_>> {
+        &self.0.reborrow().outputs
+    }
+    /// What it may change for the steps after it.
+    ///
+    /// Field 10: `exports`
+    #[must_use]
+    pub fn exports(
+        &self,
+    ) -> &::buffa::MessageFieldView<
+        super::super::__buffa::view::ComponentExportsView<'_>,
+    > {
+        &self.0.reborrow().exports
+    }
+    /// Commands the job's image must have (`runs: job`), checked before it
+    /// starts.
+    ///
+    /// Field 11: `requires`
+    #[must_use]
+    pub fn requires(&self) -> &::buffa::RepeatedView<'_, &'_ str> {
+        &self.0.reborrow().requires
+    }
+    /// Hosts it talks to (`needs.network`), for an egress guard (phase C3).
+    ///
+    /// Field 12: `network`
+    #[must_use]
+    pub fn network(&self) -> &::buffa::RepeatedView<'_, &'_ str> {
+        &self.0.reborrow().network
+    }
+    /// Its cache (`cache:`): unset means never cached.
+    ///
+    /// Field 13: `cache`
+    #[must_use]
+    pub fn cache(
+        &self,
+    ) -> &::buffa::MessageFieldView<super::super::__buffa::view::StepCacheView<'_>> {
+        &self.0.reborrow().cache
+    }
+    /// What runs at the end of the job, if the step started.
+    ///
+    /// Field 14: `post`
+    #[must_use]
+    pub fn post(
+        &self,
+    ) -> &::buffa::MessageFieldView<super::super::__buffa::view::ComponentPostView<'_>> {
+        &self.0.reborrow().post
+    }
+}
+impl ::core::convert::From<::buffa::OwnedView<ComponentView<'static>>>
+for ComponentOwnedView {
+    fn from(inner: ::buffa::OwnedView<ComponentView<'static>>) -> Self {
+        ComponentOwnedView(inner)
+    }
+}
+impl ::core::convert::From<ComponentOwnedView>
+for ::buffa::OwnedView<ComponentView<'static>> {
+    fn from(wrapper: ComponentOwnedView) -> Self {
+        wrapper.0
+    }
+}
+impl ::core::convert::AsRef<::buffa::OwnedView<ComponentView<'static>>>
+for ComponentOwnedView {
+    fn as_ref(&self) -> &::buffa::OwnedView<ComponentView<'static>> {
+        &self.0
+    }
+}
+impl ::buffa::HasMessageView for super::super::Component {
+    type View<'a> = ComponentView<'a>;
+    type ViewHandle = ComponentOwnedView;
+}
+impl ::serde::Serialize for ComponentOwnedView {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        ::serde::Serialize::serialize(&self.0, __s)
+    }
+}
+/// What a component may change for the steps after it (`exports:`).
+#[derive(Clone, Debug, Default)]
+pub struct ComponentExportsView<'a> {
+    /// It may add directories to PATH.
+    ///
+    /// Field 1: `path`
+    pub path: bool,
+    /// The environment variables it may set.
+    ///
+    /// Field 2: `env`
+    pub env: ::buffa::RepeatedView<'a, &'a str>,
+    /// Files it may write that hold a secret, placed only for the steps
+    /// granted that secret.
+    ///
+    /// Field 3: `files`
+    pub files: ::buffa::RepeatedView<
+        'a,
+        super::super::__buffa::view::ExportFileView<'a>,
+    >,
+    pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
+}
+impl<'a> ::buffa::MessageView<'a> for ComponentExportsView<'a> {
+    type Owned = super::super::ComponentExports;
+    fn decode_view(buf: &'a [u8]) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
+        let __elem = ::core::cell::Cell::new(::buffa::DEFAULT_ELEMENT_MEMORY_LIMIT);
+        <Self as ::buffa::MessageView>::decode_view_ctx(
+            buf,
+            ::buffa::DecodeContext::new(::buffa::RECURSION_LIMIT, &__limit)
+                .with_element_memory(&__elem),
+        )
+    }
+    fn decode_view_with_ctx(
+        buf: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        <Self as ::buffa::MessageView>::decode_view_ctx(buf, ctx)
+    }
+    #[inline]
+    fn merge_view_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        cur: &'a [u8],
+        before_tag: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<&'a [u8], ::buffa::DecodeError> {
+        let _ = ctx;
+        #[allow(unused_variables)]
+        let view = self;
+        let mut cur = cur;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.path = ::buffa::types::decode_bool(&mut cur)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __elem = ::buffa::types::borrow_str(&mut cur)?;
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&__elem),
+                )?;
+                view.env.push(__elem);
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                ctx.register_element_memory(
+                    ::core::mem::size_of::<super::super::__buffa::view::ExportFileView>(),
+                )?;
+                view.files
+                    .push(
+                        <super::super::__buffa::view::ExportFileView as ::buffa::MessageView>::decode_view_ctx(
+                            sub,
+                            __sub_ctx,
+                        )?,
+                    );
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
+                let span_len = before_tag.len() - cur.len();
+                view.__buffa_unknown_fields.push_record(before_tag, span_len, ctx)?;
+            }
+        }
+        ::core::result::Result::Ok(cur)
+    }
+    fn to_owned_message(
+        &self,
+    ) -> ::core::result::Result<super::super::ComponentExports, ::buffa::DecodeError> {
+        self.to_owned_from_source(None)
+    }
+    #[allow(clippy::useless_conversion, clippy::needless_update)]
+    fn to_owned_from_source(
+        &self,
+        __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+    ) -> ::core::result::Result<super::super::ComponentExports, ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::alloc::string::ToString as _;
+        let _ = __buffa_src;
+        ::core::result::Result::Ok(super::super::ComponentExports {
+            path: self.path,
+            env: self.env.iter().map(|s| s.to_string()).collect(),
+            files: self
+                .files
+                .iter()
+                .map(|v| v.to_owned_from_source(__buffa_src))
+                .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
+            __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
+            ..::core::default::Default::default()
+        })
+    }
+}
+impl<'a> ::buffa::ViewEncode<'a> for ComponentExportsView<'a> {
+    #[allow(clippy::needless_borrow, clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if self.path {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
+        for v in &self.env {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
+        for v in &self.files {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u64;
+        ::buffa::saturate_size(size)
+    }
+    #[allow(clippy::needless_borrow)]
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if self.path {
+            ::buffa::types::put_bool_field(1u32, self.path, buf);
+        }
+        for v in &self.env {
+            ::buffa::types::put_string_field(2u32, v, buf);
+        }
+        for v in &self.files {
+            ::buffa::types::put_len_delimited_header(
+                3u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            v.write_to(__cache, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+}
+/// Serializes this view as protobuf JSON.
+///
+/// Implicit-presence fields with default values are omitted, `required`
+/// fields are always emitted, explicit-presence (`optional`) fields are
+/// emitted only when set, bytes fields are base64-encoded, and enum
+/// values are their proto name strings.
+///
+/// This impl uses `serialize_map(None)` because the number of emitted
+/// fields depends on default-omission rules; serializers that require
+/// known map lengths (e.g. `bincode`) will return a runtime error.
+/// Use the owned message type for those formats.
+impl<'__a> ::serde::Serialize for ComponentExportsView<'__a> {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        use ::serde::ser::SerializeMap as _;
+        let mut __map = __s.serialize_map(::core::option::Option::None)?;
+        if self.path {
+            __map.serialize_entry("path", &self.path)?;
+        }
+        if !self.env.is_empty() {
+            __map.serialize_entry("env", &*self.env)?;
+        }
+        if !self.files.is_empty() {
+            __map.serialize_entry("files", &*self.files)?;
+        }
+        __map.end()
+    }
+}
+impl<'a> ::buffa::MessageName for ComponentExportsView<'a> {
+    const PACKAGE: &'static str = "kiln.v1";
+    const NAME: &'static str = "ComponentExports";
+    const FULL_NAME: &'static str = "kiln.v1.ComponentExports";
+    const TYPE_URL: &'static str = "type.googleapis.com/kiln.v1.ComponentExports";
+}
+::buffa::impl_default_view_instance!(ComponentExportsView);
+::buffa::impl_view_reborrow!(ComponentExportsView);
+/** Self-contained, `'static` owned view of a `ComponentExports` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`ComponentExportsView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`ComponentExportsView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+#[derive(Clone, Debug)]
+pub struct ComponentExportsOwnedView(::buffa::OwnedView<ComponentExportsView<'static>>);
+impl ComponentExportsOwnedView {
+    /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+    ///
+    /// The view borrows directly from the buffer's data; the buffer is
+    /// retained inside the returned handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+    /// protobuf data.
+    pub fn decode(
+        bytes: ::buffa::bytes::Bytes,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            ComponentExportsOwnedView(::buffa::OwnedView::decode(bytes)?),
+        )
+    }
+    /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+    /// max message size).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+    /// exceeds the configured limits.
+    pub fn decode_with_options(
+        bytes: ::buffa::bytes::Bytes,
+        opts: &::buffa::DecodeOptions,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            ComponentExportsOwnedView(
+                ::buffa::OwnedView::decode_with_options(bytes, opts)?,
+            ),
+        )
+    }
+    /// Build from an owned message via an encode → decode round-trip.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError::MessageTooLarge`] if the
+    /// message's encoded size exceeds the 2 GiB protobuf limit, or
+    /// another [`::buffa::DecodeError`] if the re-encoded bytes are
+    /// somehow invalid (should not happen for well-formed messages).
+    pub fn from_owned(
+        msg: &super::super::ComponentExports,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            ComponentExportsOwnedView(::buffa::OwnedView::from_owned(msg)?),
+        )
+    }
+    /// Borrow the full [`ComponentExportsView`] with its lifetime tied to `&self`.
+    #[must_use]
+    pub fn view(&self) -> &ComponentExportsView<'_> {
+        self.0.reborrow()
+    }
+    /// Convert to the owned message type.
+    ///
+    /// Infallible: this type's constructors wire-decode their
+    /// buffer, and a view produced by wire decoding always
+    /// converts. Delegates to [`::buffa::OwnedView::to_owned_message`],
+    /// whose contract also governs handles converted from a raw
+    /// [`::buffa::OwnedView`].
+    #[must_use]
+    pub fn to_owned_message(&self) -> super::super::ComponentExports {
+        self.0.to_owned_message()
+    }
+    /// The underlying bytes buffer.
+    #[must_use]
+    pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+        self.0.bytes()
+    }
+    /// Consume the handle, returning the underlying bytes buffer.
+    #[must_use]
+    pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+        self.0.into_bytes()
+    }
+    /// It may add directories to PATH.
+    ///
+    /// Field 1: `path`
+    #[must_use]
+    pub fn path(&self) -> bool {
+        self.0.reborrow().path
+    }
+    /// The environment variables it may set.
+    ///
+    /// Field 2: `env`
+    #[must_use]
+    pub fn env(&self) -> &::buffa::RepeatedView<'_, &'_ str> {
+        &self.0.reborrow().env
+    }
+    /// Files it may write that hold a secret, placed only for the steps
+    /// granted that secret.
+    ///
+    /// Field 3: `files`
+    #[must_use]
+    pub fn files(
+        &self,
+    ) -> &::buffa::RepeatedView<'_, super::super::__buffa::view::ExportFileView<'_>> {
+        &self.0.reborrow().files
+    }
+}
+impl ::core::convert::From<::buffa::OwnedView<ComponentExportsView<'static>>>
+for ComponentExportsOwnedView {
+    fn from(inner: ::buffa::OwnedView<ComponentExportsView<'static>>) -> Self {
+        ComponentExportsOwnedView(inner)
+    }
+}
+impl ::core::convert::From<ComponentExportsOwnedView>
+for ::buffa::OwnedView<ComponentExportsView<'static>> {
+    fn from(wrapper: ComponentExportsOwnedView) -> Self {
+        wrapper.0
+    }
+}
+impl ::core::convert::AsRef<::buffa::OwnedView<ComponentExportsView<'static>>>
+for ComponentExportsOwnedView {
+    fn as_ref(&self) -> &::buffa::OwnedView<ComponentExportsView<'static>> {
+        &self.0
+    }
+}
+impl ::buffa::HasMessageView for super::super::ComponentExports {
+    type View<'a> = ComponentExportsView<'a>;
+    type ViewHandle = ComponentExportsOwnedView;
+}
+impl ::serde::Serialize for ComponentExportsOwnedView {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        ::serde::Serialize::serialize(&self.0, __s)
+    }
+}
+/// A file a component exports that holds a secret.
+#[derive(Clone, Debug, Default)]
+pub struct ExportFileView<'a> {
+    /// The file's name in $KILN_EXPORT_FILES: an identifier.
+    ///
+    /// Field 1: `name`
+    pub name: &'a str,
+    /// Where it's placed: "~/" and a path under the step's home.
+    ///
+    /// Field 2: `path`
+    pub path: &'a str,
+    /// The secret it holds: steps granted it get the file.
+    ///
+    /// Field 3: `secret`
+    pub secret: &'a str,
+    pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
+}
+impl<'a> ::buffa::MessageView<'a> for ExportFileView<'a> {
+    type Owned = super::super::ExportFile;
+    fn decode_view(buf: &'a [u8]) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
+        let __elem = ::core::cell::Cell::new(::buffa::DEFAULT_ELEMENT_MEMORY_LIMIT);
+        <Self as ::buffa::MessageView>::decode_view_ctx(
+            buf,
+            ::buffa::DecodeContext::new(::buffa::RECURSION_LIMIT, &__limit)
+                .with_element_memory(&__elem),
+        )
+    }
+    fn decode_view_with_ctx(
+        buf: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        <Self as ::buffa::MessageView>::decode_view_ctx(buf, ctx)
+    }
+    #[inline]
+    fn merge_view_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        cur: &'a [u8],
+        before_tag: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<&'a [u8], ::buffa::DecodeError> {
+        let _ = ctx;
+        #[allow(unused_variables)]
+        let view = self;
+        let mut cur = cur;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.name = ::buffa::types::borrow_str(&mut cur)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.path = ::buffa::types::borrow_str(&mut cur)?;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.secret = ::buffa::types::borrow_str(&mut cur)?;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
+                let span_len = before_tag.len() - cur.len();
+                view.__buffa_unknown_fields.push_record(before_tag, span_len, ctx)?;
+            }
+        }
+        ::core::result::Result::Ok(cur)
+    }
+    fn to_owned_message(
+        &self,
+    ) -> ::core::result::Result<super::super::ExportFile, ::buffa::DecodeError> {
+        self.to_owned_from_source(None)
+    }
+    #[allow(clippy::useless_conversion, clippy::needless_update)]
+    fn to_owned_from_source(
+        &self,
+        __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+    ) -> ::core::result::Result<super::super::ExportFile, ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::alloc::string::ToString as _;
+        let _ = __buffa_src;
+        ::core::result::Result::Ok(super::super::ExportFile {
+            name: self.name.to_string(),
+            path: self.path.to_string(),
+            secret: self.secret.to_string(),
+            __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
+            ..::core::default::Default::default()
+        })
+    }
+}
+impl<'a> ::buffa::ViewEncode<'a> for ExportFileView<'a> {
+    #[allow(clippy::needless_borrow, clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if !self.name.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.name) as u64;
+        }
+        if !self.path.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.path) as u64;
+        }
+        if !self.secret.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.secret) as u64;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u64;
+        ::buffa::saturate_size(size)
+    }
+    #[allow(clippy::needless_borrow)]
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if !self.name.is_empty() {
+            ::buffa::types::put_string_field(1u32, &self.name, buf);
+        }
+        if !self.path.is_empty() {
+            ::buffa::types::put_string_field(2u32, &self.path, buf);
+        }
+        if !self.secret.is_empty() {
+            ::buffa::types::put_string_field(3u32, &self.secret, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+}
+/// Serializes this view as protobuf JSON.
+///
+/// Implicit-presence fields with default values are omitted, `required`
+/// fields are always emitted, explicit-presence (`optional`) fields are
+/// emitted only when set, bytes fields are base64-encoded, and enum
+/// values are their proto name strings.
+///
+/// This impl uses `serialize_map(None)` because the number of emitted
+/// fields depends on default-omission rules; serializers that require
+/// known map lengths (e.g. `bincode`) will return a runtime error.
+/// Use the owned message type for those formats.
+impl<'__a> ::serde::Serialize for ExportFileView<'__a> {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        use ::serde::ser::SerializeMap as _;
+        let mut __map = __s.serialize_map(::core::option::Option::None)?;
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.name) {
+            __map.serialize_entry("name", self.name)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.path) {
+            __map.serialize_entry("path", self.path)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.secret) {
+            __map.serialize_entry("secret", self.secret)?;
+        }
+        __map.end()
+    }
+}
+impl<'a> ::buffa::MessageName for ExportFileView<'a> {
+    const PACKAGE: &'static str = "kiln.v1";
+    const NAME: &'static str = "ExportFile";
+    const FULL_NAME: &'static str = "kiln.v1.ExportFile";
+    const TYPE_URL: &'static str = "type.googleapis.com/kiln.v1.ExportFile";
+}
+::buffa::impl_default_view_instance!(ExportFileView);
+::buffa::impl_view_reborrow!(ExportFileView);
+/** Self-contained, `'static` owned view of a `ExportFile` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`ExportFileView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`ExportFileView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+#[derive(Clone, Debug)]
+pub struct ExportFileOwnedView(::buffa::OwnedView<ExportFileView<'static>>);
+impl ExportFileOwnedView {
+    /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+    ///
+    /// The view borrows directly from the buffer's data; the buffer is
+    /// retained inside the returned handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+    /// protobuf data.
+    pub fn decode(
+        bytes: ::buffa::bytes::Bytes,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            ExportFileOwnedView(::buffa::OwnedView::decode(bytes)?),
+        )
+    }
+    /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+    /// max message size).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+    /// exceeds the configured limits.
+    pub fn decode_with_options(
+        bytes: ::buffa::bytes::Bytes,
+        opts: &::buffa::DecodeOptions,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            ExportFileOwnedView(::buffa::OwnedView::decode_with_options(bytes, opts)?),
+        )
+    }
+    /// Build from an owned message via an encode → decode round-trip.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError::MessageTooLarge`] if the
+    /// message's encoded size exceeds the 2 GiB protobuf limit, or
+    /// another [`::buffa::DecodeError`] if the re-encoded bytes are
+    /// somehow invalid (should not happen for well-formed messages).
+    pub fn from_owned(
+        msg: &super::super::ExportFile,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            ExportFileOwnedView(::buffa::OwnedView::from_owned(msg)?),
+        )
+    }
+    /// Borrow the full [`ExportFileView`] with its lifetime tied to `&self`.
+    #[must_use]
+    pub fn view(&self) -> &ExportFileView<'_> {
+        self.0.reborrow()
+    }
+    /// Convert to the owned message type.
+    ///
+    /// Infallible: this type's constructors wire-decode their
+    /// buffer, and a view produced by wire decoding always
+    /// converts. Delegates to [`::buffa::OwnedView::to_owned_message`],
+    /// whose contract also governs handles converted from a raw
+    /// [`::buffa::OwnedView`].
+    #[must_use]
+    pub fn to_owned_message(&self) -> super::super::ExportFile {
+        self.0.to_owned_message()
+    }
+    /// The underlying bytes buffer.
+    #[must_use]
+    pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+        self.0.bytes()
+    }
+    /// Consume the handle, returning the underlying bytes buffer.
+    #[must_use]
+    pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+        self.0.into_bytes()
+    }
+    /// The file's name in $KILN_EXPORT_FILES: an identifier.
+    ///
+    /// Field 1: `name`
+    #[must_use]
+    pub fn name(&self) -> &'_ str {
+        self.0.reborrow().name
+    }
+    /// Where it's placed: "~/" and a path under the step's home.
+    ///
+    /// Field 2: `path`
+    #[must_use]
+    pub fn path(&self) -> &'_ str {
+        self.0.reborrow().path
+    }
+    /// The secret it holds: steps granted it get the file.
+    ///
+    /// Field 3: `secret`
+    #[must_use]
+    pub fn secret(&self) -> &'_ str {
+        self.0.reborrow().secret
+    }
+}
+impl ::core::convert::From<::buffa::OwnedView<ExportFileView<'static>>>
+for ExportFileOwnedView {
+    fn from(inner: ::buffa::OwnedView<ExportFileView<'static>>) -> Self {
+        ExportFileOwnedView(inner)
+    }
+}
+impl ::core::convert::From<ExportFileOwnedView>
+for ::buffa::OwnedView<ExportFileView<'static>> {
+    fn from(wrapper: ExportFileOwnedView) -> Self {
+        wrapper.0
+    }
+}
+impl ::core::convert::AsRef<::buffa::OwnedView<ExportFileView<'static>>>
+for ExportFileOwnedView {
+    fn as_ref(&self) -> &::buffa::OwnedView<ExportFileView<'static>> {
+        &self.0
+    }
+}
+impl ::buffa::HasMessageView for super::super::ExportFile {
+    type View<'a> = ExportFileView<'a>;
+    type ViewHandle = ExportFileOwnedView;
+}
+impl ::serde::Serialize for ExportFileOwnedView {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        ::serde::Serialize::serialize(&self.0, __s)
+    }
+}
+/// A component's `post:`.
+#[derive(Clone, Debug, Default)]
+pub struct ComponentPostView<'a> {
+    /// What runs, as `Component.entrypoint`.
+    ///
+    /// Field 1: `entrypoint`
+    pub entrypoint: &'a str,
+    /// How long it may run, in milliseconds.
+    ///
+    /// Field 2: `timeout_ms`
+    pub timeout_ms: u64,
+    pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
+}
+impl<'a> ::buffa::MessageView<'a> for ComponentPostView<'a> {
+    type Owned = super::super::ComponentPost;
+    fn decode_view(buf: &'a [u8]) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
+        let __elem = ::core::cell::Cell::new(::buffa::DEFAULT_ELEMENT_MEMORY_LIMIT);
+        <Self as ::buffa::MessageView>::decode_view_ctx(
+            buf,
+            ::buffa::DecodeContext::new(::buffa::RECURSION_LIMIT, &__limit)
+                .with_element_memory(&__elem),
+        )
+    }
+    fn decode_view_with_ctx(
+        buf: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        <Self as ::buffa::MessageView>::decode_view_ctx(buf, ctx)
+    }
+    #[inline]
+    fn merge_view_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        cur: &'a [u8],
+        before_tag: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<&'a [u8], ::buffa::DecodeError> {
+        let _ = ctx;
+        #[allow(unused_variables)]
+        let view = self;
+        let mut cur = cur;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.entrypoint = ::buffa::types::borrow_str(&mut cur)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.timeout_ms = ::buffa::types::decode_uint64(&mut cur)?;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
+                let span_len = before_tag.len() - cur.len();
+                view.__buffa_unknown_fields.push_record(before_tag, span_len, ctx)?;
+            }
+        }
+        ::core::result::Result::Ok(cur)
+    }
+    fn to_owned_message(
+        &self,
+    ) -> ::core::result::Result<super::super::ComponentPost, ::buffa::DecodeError> {
+        self.to_owned_from_source(None)
+    }
+    #[allow(clippy::useless_conversion, clippy::needless_update)]
+    fn to_owned_from_source(
+        &self,
+        __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+    ) -> ::core::result::Result<super::super::ComponentPost, ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::alloc::string::ToString as _;
+        let _ = __buffa_src;
+        ::core::result::Result::Ok(super::super::ComponentPost {
+            entrypoint: self.entrypoint.to_string(),
+            timeout_ms: self.timeout_ms,
+            __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
+            ..::core::default::Default::default()
+        })
+    }
+}
+impl<'a> ::buffa::ViewEncode<'a> for ComponentPostView<'a> {
+    #[allow(clippy::needless_borrow, clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if !self.entrypoint.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.entrypoint) as u64;
+        }
+        if self.timeout_ms != 0u64 {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(self.timeout_ms) as u64;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u64;
+        ::buffa::saturate_size(size)
+    }
+    #[allow(clippy::needless_borrow)]
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if !self.entrypoint.is_empty() {
+            ::buffa::types::put_string_field(1u32, &self.entrypoint, buf);
+        }
+        if self.timeout_ms != 0u64 {
+            ::buffa::types::put_uint64_field(2u32, self.timeout_ms, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+}
+/// Serializes this view as protobuf JSON.
+///
+/// Implicit-presence fields with default values are omitted, `required`
+/// fields are always emitted, explicit-presence (`optional`) fields are
+/// emitted only when set, bytes fields are base64-encoded, and enum
+/// values are their proto name strings.
+///
+/// This impl uses `serialize_map(None)` because the number of emitted
+/// fields depends on default-omission rules; serializers that require
+/// known map lengths (e.g. `bincode`) will return a runtime error.
+/// Use the owned message type for those formats.
+impl<'__a> ::serde::Serialize for ComponentPostView<'__a> {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        use ::serde::ser::SerializeMap as _;
+        let mut __map = __s.serialize_map(::core::option::Option::None)?;
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.entrypoint) {
+            __map.serialize_entry("entrypoint", self.entrypoint)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_zero_u64(&self.timeout_ms) {
+            __map
+                .serialize_entry(
+                    "timeoutMs",
+                    &::buffa::json_helpers::ProtoJson(&self.timeout_ms),
+                )?;
+        }
+        __map.end()
+    }
+}
+impl<'a> ::buffa::MessageName for ComponentPostView<'a> {
+    const PACKAGE: &'static str = "kiln.v1";
+    const NAME: &'static str = "ComponentPost";
+    const FULL_NAME: &'static str = "kiln.v1.ComponentPost";
+    const TYPE_URL: &'static str = "type.googleapis.com/kiln.v1.ComponentPost";
+}
+::buffa::impl_default_view_instance!(ComponentPostView);
+::buffa::impl_view_reborrow!(ComponentPostView);
+/** Self-contained, `'static` owned view of a `ComponentPost` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`ComponentPostView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`ComponentPostView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+#[derive(Clone, Debug)]
+pub struct ComponentPostOwnedView(::buffa::OwnedView<ComponentPostView<'static>>);
+impl ComponentPostOwnedView {
+    /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+    ///
+    /// The view borrows directly from the buffer's data; the buffer is
+    /// retained inside the returned handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+    /// protobuf data.
+    pub fn decode(
+        bytes: ::buffa::bytes::Bytes,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            ComponentPostOwnedView(::buffa::OwnedView::decode(bytes)?),
+        )
+    }
+    /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+    /// max message size).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+    /// exceeds the configured limits.
+    pub fn decode_with_options(
+        bytes: ::buffa::bytes::Bytes,
+        opts: &::buffa::DecodeOptions,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            ComponentPostOwnedView(::buffa::OwnedView::decode_with_options(bytes, opts)?),
+        )
+    }
+    /// Build from an owned message via an encode → decode round-trip.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError::MessageTooLarge`] if the
+    /// message's encoded size exceeds the 2 GiB protobuf limit, or
+    /// another [`::buffa::DecodeError`] if the re-encoded bytes are
+    /// somehow invalid (should not happen for well-formed messages).
+    pub fn from_owned(
+        msg: &super::super::ComponentPost,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            ComponentPostOwnedView(::buffa::OwnedView::from_owned(msg)?),
+        )
+    }
+    /// Borrow the full [`ComponentPostView`] with its lifetime tied to `&self`.
+    #[must_use]
+    pub fn view(&self) -> &ComponentPostView<'_> {
+        self.0.reborrow()
+    }
+    /// Convert to the owned message type.
+    ///
+    /// Infallible: this type's constructors wire-decode their
+    /// buffer, and a view produced by wire decoding always
+    /// converts. Delegates to [`::buffa::OwnedView::to_owned_message`],
+    /// whose contract also governs handles converted from a raw
+    /// [`::buffa::OwnedView`].
+    #[must_use]
+    pub fn to_owned_message(&self) -> super::super::ComponentPost {
+        self.0.to_owned_message()
+    }
+    /// The underlying bytes buffer.
+    #[must_use]
+    pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+        self.0.bytes()
+    }
+    /// Consume the handle, returning the underlying bytes buffer.
+    #[must_use]
+    pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+        self.0.into_bytes()
+    }
+    /// What runs, as `Component.entrypoint`.
+    ///
+    /// Field 1: `entrypoint`
+    #[must_use]
+    pub fn entrypoint(&self) -> &'_ str {
+        self.0.reborrow().entrypoint
+    }
+    /// How long it may run, in milliseconds.
+    ///
+    /// Field 2: `timeout_ms`
+    #[must_use]
+    pub fn timeout_ms(&self) -> u64 {
+        self.0.reborrow().timeout_ms
+    }
+}
+impl ::core::convert::From<::buffa::OwnedView<ComponentPostView<'static>>>
+for ComponentPostOwnedView {
+    fn from(inner: ::buffa::OwnedView<ComponentPostView<'static>>) -> Self {
+        ComponentPostOwnedView(inner)
+    }
+}
+impl ::core::convert::From<ComponentPostOwnedView>
+for ::buffa::OwnedView<ComponentPostView<'static>> {
+    fn from(wrapper: ComponentPostOwnedView) -> Self {
+        wrapper.0
+    }
+}
+impl ::core::convert::AsRef<::buffa::OwnedView<ComponentPostView<'static>>>
+for ComponentPostOwnedView {
+    fn as_ref(&self) -> &::buffa::OwnedView<ComponentPostView<'static>> {
+        &self.0
+    }
+}
+impl ::buffa::HasMessageView for super::super::ComponentPost {
+    type View<'a> = ComponentPostView<'a>;
+    type ViewHandle = ComponentPostOwnedView;
+}
+impl ::serde::Serialize for ComponentPostOwnedView {
     fn serialize<__S: ::serde::Serializer>(
         &self,
         __s: __S,

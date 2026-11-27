@@ -309,6 +309,90 @@ message Step {
   // Names the step for the steps after it in its job (`id:`), which read
   // `steps.<id>.result` and `steps.<id>.outputs.<name>`. Empty: no id.
   string id = 15;
+  // The component the step runs (`uses:`), in place of `run`
+  // (docs/design/components.md). Unset for a `run:` step.
+  Component component = 16;
+  // The component's inputs (`with:`), every one of them: defaults are
+  // filled in when the pipeline compiles. A string input's template renders
+  // to its text; a bool, int or list(string) one is a literal in the
+  // output file format (lists as a JSON array), or one expression of the
+  // input's type.
+  map<string, Template> with = 17;
+}
+
+// A step component, from its `component.yaml`.
+message Component {
+  // Where it comes from, as the pipeline wrote it after normalizing:
+  // "./.kiln/components/<name>" for a local component.
+  string origin = 1;
+  // Its `name:`.
+  string name = 2;
+  // How it runs.
+  ComponentRuns runs = 3;
+  // Its image (`runs: container`); empty for `runs: job`.
+  string image = 4;
+  // What runs: a path relative to the component's directory, or, for
+  // `runs: container`, an absolute path in its image.
+  string entrypoint = 5;
+  // The shell that runs `entrypoint` when it's a script (`sh`, `bash`);
+  // empty to run it directly.
+  string shell = 6;
+  // "root" to run as root (`runs: container`); empty for the job's step
+  // user.
+  string user = 7;
+  // Its inputs and their types (the output types).
+  repeated StepOutput inputs = 8;
+  // The outputs it writes and their types.
+  repeated StepOutput outputs = 9;
+  // What it may change for the steps after it.
+  ComponentExports exports = 10;
+  // Commands the job's image must have (`runs: job`), checked before it
+  // starts.
+  repeated string requires = 11;
+  // Hosts it talks to (`needs.network`), for an egress guard (phase C3).
+  repeated string network = 12;
+  // Its cache (`cache:`): unset means never cached.
+  StepCache cache = 13;
+  // What runs at the end of the job, if the step started.
+  ComponentPost post = 14;
+}
+
+// How a step component runs.
+enum ComponentRuns {
+  COMPONENT_RUNS_UNSPECIFIED = 0;
+  // In a container of its own, with the job's workspace mounted.
+  COMPONENT_RUNS_CONTAINER = 1;
+  // Inside the job's container, or on the host, like a `run:` step.
+  COMPONENT_RUNS_JOB = 2;
+}
+
+// What a component may change for the steps after it (`exports:`).
+message ComponentExports {
+  // It may add directories to PATH.
+  bool path = 1;
+  // The environment variables it may set.
+  repeated string env = 2;
+  // Files it may write that hold a secret, placed only for the steps
+  // granted that secret.
+  repeated ExportFile files = 3;
+}
+
+// A file a component exports that holds a secret.
+message ExportFile {
+  // The file's name in $KILN_EXPORT_FILES: an identifier.
+  string name = 1;
+  // Where it's placed: "~/" and a path under the step's home.
+  string path = 2;
+  // The secret it holds: steps granted it get the file.
+  string secret = 3;
+}
+
+// A component's `post:`.
+message ComponentPost {
+  // What runs, as `Component.entrypoint`.
+  string entrypoint = 1;
+  // How long it may run, in milliseconds.
+  uint64 timeout_ms = 2;
 }
 
 // One OIDC identity granted to a step.

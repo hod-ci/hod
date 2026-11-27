@@ -61,6 +61,15 @@ pub(crate) fn prepare(
     ctx: &RunCtx,
     fail_fast: Option<Arc<FailFast>>,
 ) -> Result<JobWork, (ReasonCode, String)> {
+    if let Some(step) = job.steps.iter().find(|s| s.component.is_set()) {
+        return Err((
+            ReasonCode::Setup,
+            format!(
+                "step {} uses a component, which this engine can't run yet",
+                step.name
+            ),
+        ));
+    }
     let context: Context = pipeline.context(Some(job), event, vars, Some(results));
     let image = pipeline
         .template(job.image.as_option(), &context)

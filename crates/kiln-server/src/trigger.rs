@@ -215,7 +215,7 @@ pub async fn start(app: &App, org: OrgId, src: Source) -> Result<Started, Error>
     }
     let full_name = repository.full_name.clone();
     kiln_pipeline::event::derive(&mut event);
-    let compiled = compile(fetched.pipeline, event).await?;
+    let compiled = compile(fetched.pipeline, fetched.components, event).await?;
     let (pipeline_ir, event) = match compiled {
         Compiled::Ready(ready) => *ready,
         Compiled::NotTriggered(why) => return Ok(Started::NotTriggered(why)),
@@ -308,7 +308,7 @@ pub async fn check_schedule(
         ..Default::default()
     };
     kiln_pipeline::event::derive(&mut event);
-    match compile(fetched.pipeline, event).await {
+    match compile(fetched.pipeline, fetched.components, event).await {
         Ok(_) => Ok(Vec::new()),
         Err(e @ Error::Pipeline(_)) => Ok(vec![e.to_string()]),
         Err(e) => Err(e),
@@ -328,9 +328,13 @@ enum Compiled {
 /// and the CEL checker runs wasm that can't run on a tokio thread at all
 /// (ADR-0010). Triggers come before vars: vars may read fields the events
 /// they don't fire for lack.
-async fn compile(src: String, event: ir::Event) -> Result<Compiled, Error> {
+async fn compile(
+    src: String,
+    components: kiln_pipeline::MapFiles,
+    event: ir::Event,
+) -> Result<Compiled, Error> {
     with_checker(move |checker| {
-        let pipeline = kiln_pipeline::compile(PIPELINE_FILE, &src, checker)
+        let pipeline = kiln_pipeline::compile_with_files(PIPELINE_FILE, &src, &components, checker)
             .map_err(|d| Error::Pipeline(d.to_string()))?;
         let (fires, why) = kiln_pipeline::plan::triggered(&pipeline.ir, &event);
         if !fires {
