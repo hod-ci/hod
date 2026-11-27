@@ -23,7 +23,7 @@ use crate::{Error, JobSpec, ServiceExit, ServiceSpec, Stop, nothing, stream};
 
 /// The label naming the job a service belongs to, so the job's cleanup
 /// finds its services by name ([`Docker::remove_services_of`]).
-const JOB_NAME_LABEL: &str = "dev.kiln.job-name";
+pub(super) const JOB_NAME_LABEL: &str = "dev.kiln.job-name";
 
 /// How many of its last lines a service that isn't ready shows.
 const TAIL: &str = "20";

@@ -61,19 +61,6 @@ pub(crate) fn prepare(
     ctx: &RunCtx,
     fail_fast: Option<Arc<FailFast>>,
 ) -> Result<JobWork, (ReasonCode, String)> {
-    if let Some(step) = job.steps.iter().find(|s| {
-        s.component
-            .as_option()
-            .is_some_and(|c| c.runs == ir::ComponentRuns::COMPONENT_RUNS_CONTAINER)
-    }) {
-        return Err((
-            ReasonCode::Setup,
-            format!(
-                "step {} uses a runs: container component, which this engine can't run yet",
-                step.name
-            ),
-        ));
-    }
     let context: Context = pipeline.context(Some(job), event, vars, Some(results));
     let image = pipeline
         .template(job.image.as_option(), &context)
@@ -93,6 +80,25 @@ pub(crate) fn prepare(
             return Err((
                 ReasonCode::Setup,
                 "services need a container job, and this one runs on the host".into(),
+            ));
+        }
+        Placement::Host
+            if job
+                .steps
+                .iter()
+                .any(|s| runs_in_container(s.component.as_option())) =>
+        {
+            let step = job
+                .steps
+                .iter()
+                .find(|s| runs_in_container(s.component.as_option()))
+                .map(|s| s.name.clone())
+                .unwrap_or_default();
+            return Err((
+                ReasonCode::Setup,
+                format!(
+                    "step {step} uses a runs: container component, which needs a container job, and this one runs on the host"
+                ),
             ));
         }
         Placement::Host => (ctx.opts.host.clone(), String::new()),
@@ -490,6 +496,7 @@ fn execute(
         masker: work.masker.clone(),
         components,
         steps_dir,
+        images: container_images(work),
     };
     let mut setup_log = fs::File::create(logs.join("00-setup.log")).ok();
     let mut setup = |line: &str| {
@@ -1091,6 +1098,22 @@ fn gate(
     Ok((out, inputs))
 }
 
+/// Whether `c` runs in a container of its own.
+fn runs_in_container(c: Option<&ir::Component>) -> bool {
+    c.is_some_and(|c| c.runs == ir::ComponentRuns::COMPONENT_RUNS_CONTAINER)
+}
+
+/// The images the job's `runs: container` components run in, once each.
+fn container_images(work: &JobWork) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for c in work.steps.iter().filter_map(|s| s.component.as_ref()) {
+        if runs_in_container(Some(c)) && !out.contains(&c.image) {
+            out.push(c.image.clone());
+        }
+    }
+    out
+}
+
 /// A component step's inputs with their types, sorted by name.
 fn component_inputs(step: &ir::Step) -> Vec<(String, String, ir::Template)> {
     let Some(c) = step.component.as_option() else {
@@ -1238,6 +1261,11 @@ fn run_step(
             log(Some(index), line);
         });
     }
+    if !step.identities.is_empty() && runs_in_container(step.component.as_ref()) {
+        return StepOutcome::Error(
+            "a runs: container component can't be granted identity yet; use a runs: job component, or a run: step".into(),
+        );
+    }
     let delivery = match (&ctx.opts.identities, step.identities.is_empty()) {
         (_, true) => None,
         (None, false) => {
@@ -1278,12 +1306,18 @@ fn run_step(
         timeout: step.timeout,
         grace: ctx.opts.stop_grace,
     };
-    let ran = env.run(&spec, &mut |line| {
+    let mut out = |line: &str| {
         if let Some(f) = file.as_mut() {
             let _ = writeln!(f, "{}", work.masker.mask(line));
         }
         log(Some(index), line);
-    });
+    };
+    let ran = match &step.component {
+        Some(c) if runs_in_container(Some(c)) => {
+            env.run_component(&c.image, c.user == "root", &spec, &mut out)
+        }
+        _ => env.run(&spec, &mut out),
+    };
     for warning in delivery
         .map(crate::identity::Delivery::finish)
         .unwrap_or_default()

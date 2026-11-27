@@ -803,3 +803,76 @@ fn a_job_component_runs_read_only_in_the_job_container() {
         "{out:?}"
     );
 }
+
+/// A `runs: container` component runs in a container of its own, as the
+/// job's step user, in the job's network (so services resolve), with its
+/// secret, and its outputs reach later steps.
+#[test]
+fn a_container_component_runs_in_its_own_container() {
+    let manifest = format!(
+        "name: c\nimage: {IMAGE}\nentrypoint: run.sh\nshell: sh\ninputs: {{who: string}}\noutputs: {{greeting: string}}\nneeds: {{secrets: [TOKEN]}}\n"
+    );
+    let script = "echo \"uid=$(id -u) token=$(cat \"$KILN_SECRETS/TOKEN\" | wc -c)\"\nwget -qO- http://web/ | head -c 15; echo\nps -o comm | grep -c sleep >\"$KILN_WORKSPACE/sleepers\" || true\nprintf 'hello %s' \"$KILN_INPUT_WHO\" >\"$KILN_OUTPUTS/greeting\"\n";
+    let pipeline = format!(
+        r#"version: 0
+on: [push]
+jobs:
+  a:
+    image: {IMAGE}
+    services:
+      web: {WEB}
+    steps:
+      - run: echo "job uid=$(id -u)"; sleep 300 &
+      - id: c
+        uses: ./.kiln/components/c
+        with: {{who: you}}
+        secrets: [TOKEN]
+      - run: echo "said $G"
+        env: {{G: '${{{{ steps.c.outputs.greeting }}}}'}}
+"#
+    );
+    let Some((r, logs)) = run_in_docker_files(
+        "component-container",
+        &pipeline,
+        false,
+        &[
+            (".kiln/components/c/component.yaml", &manifest, false),
+            (".kiln/components/c/run.sh", script, false),
+        ],
+        |o| {
+            o.secrets.insert(
+                "TOKEN".into(),
+                secrecy::SecretString::from("token-value-1234".to_string()),
+            );
+        },
+    ) else {
+        return;
+    };
+    let out = lines(&logs, "a");
+    assert!(r.success(), "{r:#?}\n{out:?}");
+    let job_uid = out
+        .iter()
+        .find_map(|l| l.strip_prefix("job uid="))
+        .expect("job uid");
+    assert!(
+        out.iter().any(|l| *l == format!("uid={job_uid} token=16")),
+        "{out:?}"
+    );
+    assert!(
+        out.iter().any(|l| l.starts_with("<!DOCTYPE html>")),
+        "{out:?}"
+    );
+    assert!(out.iter().any(|l| l == "said hello you"), "{out:?}");
+    // Its container is gone.
+    let left = std::process::Command::new("docker")
+        .args([
+            "ps",
+            "--all",
+            "--quiet",
+            "--filter",
+            "name=component-container",
+        ])
+        .output()
+        .unwrap();
+    assert!(left.stdout.is_empty(), "{left:?}");
+}

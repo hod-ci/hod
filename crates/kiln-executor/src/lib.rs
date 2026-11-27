@@ -116,6 +116,9 @@ pub struct JobSpec {
     /// The directory of its component steps' inputs, outputs and exports,
     /// if it has any: mounted at [`STEPS`] in containers.
     pub steps_dir: Option<PathBuf>,
+    /// The images its `runs: container` components run in, pulled before
+    /// the first step so a missing one fails the job's setup.
+    pub images: Vec<String>,
 }
 
 /// One service of a job, with its templates rendered.
@@ -337,6 +340,30 @@ pub trait JobEnv: Send {
     /// refreshed under it.
     fn identity_files(&mut self) -> Result<Arc<dyn IdentityFiles>, Error> {
         Err(Error("this executor can't hold OIDC tokens".into()))
+    }
+
+    /// Runs `step` in a container of its own from `image` (a `runs:
+    /// container` component), with the job's workspace and mounts, in its
+    /// network, as the job's step user or as root. Secrets and identity
+    /// files reach it as they reach a step, and none of the job's other
+    /// processes can see it.
+    fn run_component(
+        &mut self,
+        image: &str,
+        root: bool,
+        step: &StepSpec,
+        log: &mut dyn FnMut(&str),
+    ) -> Result<Exit, Error> {
+        let _ = (image, root, step, log);
+        Err(Error(
+            "runs: container components need a container job".into(),
+        ))
+    }
+
+    /// The image ID of `image`, one of [`JobSpec::images`], once pulled.
+    fn image_identity(&self, image: &str) -> Option<&str> {
+        let _ = image;
+        None
     }
 
     /// The PATH steps start from, which a component's PATH exports go in

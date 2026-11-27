@@ -1950,3 +1950,25 @@ fn a_component_says_what_its_image_is_missing() {
         "{lines:?}"
     );
 }
+
+#[test]
+fn a_container_component_needs_a_container_job() {
+    let f = Fixture::new("component-on-host");
+    f.file(
+        ".kiln/components/c/component.yaml",
+        "name: c\nimage: alpine:3.22\nentrypoint: /bin/true\n",
+        false,
+    );
+    // The host executor stands in for Docker here, and it has no
+    // containers to give (on macOS and Windows hosts, prepare() refuses
+    // such a job before it starts).
+    let (r, _) = f.run(
+        "version: 0\non: [push]\njobs:\n  a:\n    steps:\n      - uses: ./.kiln/components/c\n",
+        |_| {},
+    );
+    let a = r.job("a").unwrap();
+    assert!(
+        matches!(&a.steps[0].outcome, StepOutcome::Error(e) if e.contains("need a container job")),
+        "{a:#?}"
+    );
+}

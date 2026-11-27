@@ -569,6 +569,10 @@ impl Executor for Docker {
         }
         let mut id = self.image_id(&job.image, log)?;
         let service_ids = self.pull_services(job, log)?;
+        let mut images = Vec::new();
+        for image in &job.images {
+            images.push((image.clone(), self.image_id(image, log)?));
+        }
         self.remove_leftovers(&job.name);
         let mut res = Resources::default();
         let mut daemon = None;
@@ -592,9 +596,50 @@ impl Executor for Docker {
             job.name.clone(),
         ];
         args.extend(job_labels());
+        // What a component's own container gets too.
+        let mut mounts: Vec<String> = vec!["--volume".into(), workspace];
+        if let Some(git) = &job.git_dir {
+            mounts.extend([
+                "--volume".into(),
+                format!("{}:{WORKSPACE}/.git:ro", git.display()),
+            ]);
+        }
+        if let Some(outputs) = &job.outputs {
+            mounts.extend([
+                "--volume".into(),
+                format!("{}:{OUTPUTS}", outputs.display()),
+            ]);
+        }
+        // Copies taken when the job started, read-only: a step can't change
+        // the component a later step runs.
+        for (dir, name) in &job.components {
+            mounts.extend([
+                "--volume".into(),
+                format!("{}:{COMPONENTS}/{name}:ro", dir.display()),
+            ]);
+        }
+        if let Some(steps) = &job.steps_dir {
+            mounts.extend(["--volume".into(), format!("{}:{STEPS}", steps.display())]);
+        }
+        // In memory only, never in the container's layer or a volume. Root
+        // owns both directories and writes the files in them, owned by the
+        // step's user, mode 0400: a step can read and list them but can't
+        // put anything there, such as a symlink for root's next write to
+        // follow.
+        if job.secrets.is_some() {
+            mounts.extend([
+                "--tmpfs".into(),
+                format!("{SECRETS}:rw,noexec,nosuid,nodev,size=1m,mode=0755"),
+            ]);
+        }
+        if job.identity.is_some() {
+            mounts.extend([
+                "--tmpfs".into(),
+                format!("{IDENTITY}:rw,noexec,nosuid,nodev,size=1m,mode=0755"),
+            ]);
+        }
+        args.extend(mounts.iter().cloned());
         args.extend([
-            "--volume".into(),
-            workspace,
             "--workdir".into(),
             WORKSPACE.into(),
             "--entrypoint".into(),
@@ -631,46 +676,6 @@ impl Executor for Docker {
         } else if let Some(network) = &self.network {
             args.extend(["--network".into(), network.clone()]);
         }
-        if let Some(git) = &job.git_dir {
-            args.extend([
-                "--volume".into(),
-                format!("{}:{WORKSPACE}/.git:ro", git.display()),
-            ]);
-        }
-        if let Some(outputs) = &job.outputs {
-            args.extend([
-                "--volume".into(),
-                format!("{}:{OUTPUTS}", outputs.display()),
-            ]);
-        }
-        // Copies taken when the job started, read-only: a step can't change
-        // the component a later step runs.
-        for (dir, name) in &job.components {
-            args.extend([
-                "--volume".into(),
-                format!("{}:{COMPONENTS}/{name}:ro", dir.display()),
-            ]);
-        }
-        if let Some(steps) = &job.steps_dir {
-            args.extend(["--volume".into(), format!("{}:{STEPS}", steps.display())]);
-        }
-        // In memory only, never in the container's layer or a volume. Root
-        // owns both directories and writes the files in them, owned by the
-        // step's user, mode 0400: a step can read and list them but can't
-        // put anything there, such as a symlink for root's next write to
-        // follow.
-        if job.secrets.is_some() {
-            args.extend([
-                "--tmpfs".into(),
-                format!("{SECRETS}:rw,noexec,nosuid,nodev,size=1m,mode=0755"),
-            ]);
-        }
-        if job.identity.is_some() {
-            args.extend([
-                "--tmpfs".into(),
-                format!("{IDENTITY}:rw,noexec,nosuid,nodev,size=1m,mode=0755"),
-            ]);
-        }
         // Keep the container alive until it is removed; exit at once on TERM.
         args.extend([
             job.image.clone(),
@@ -706,6 +711,9 @@ impl Executor for Docker {
             masker: job.masker.clone(),
             user: None,
             path: None,
+            owner,
+            mounts,
+            images,
             finished: false,
         };
         Ok(Box::new(container))
@@ -728,6 +736,12 @@ struct Container {
     user: Option<String>,
     /// The container's PATH, once looked up.
     path: Option<String>,
+    /// The container whose network the job's other containers join.
+    owner: String,
+    /// The mounts a component's own container gets too.
+    mounts: Vec<String>,
+    /// The components' images and their IDs.
+    images: Vec<(String, String)>,
     finished: bool,
 }
 
@@ -949,6 +963,83 @@ impl JobEnv for Container {
         let exit = stream(cmd, &self.masker, log, &stop, &nothing);
         self.remove_secrets(&secrets);
         exit
+    }
+
+    fn run_component(
+        &mut self,
+        image: &str,
+        root: bool,
+        step: &StepSpec,
+        log: &mut dyn FnMut(&str),
+    ) -> Result<Exit, Error> {
+        let user = if root {
+            "0:0".to_string()
+        } else {
+            self.user()?
+        };
+        let name = format!("{}-c{}", self.name, step.index);
+        let _ = self.docker.output(&["rm", "--force", "--volumes", &name]);
+        let mut args: Vec<String> = vec![
+            "run".into(),
+            "--detach".into(),
+            "--name".into(),
+            name.clone(),
+        ];
+        args.extend(job_labels());
+        // Labelled as the job's, so removing the job's leftovers, or
+        // interrupting it, removes this one too.
+        args.extend([
+            "--label".into(),
+            format!("{}={}", services::JOB_NAME_LABEL, self.name),
+            "--network".into(),
+            format!("container:{}", self.owner),
+        ]);
+        args.extend(self.mounts.iter().cloned());
+        args.extend([
+            "--workdir".into(),
+            WORKSPACE.into(),
+            "--user".into(),
+            user.clone(),
+            "--entrypoint".into(),
+            "sh".into(),
+            image.to_string(),
+            "-c".into(),
+            "trap 'exit 0' TERM; while :; do sleep 3600 & wait; done".into(),
+        ]);
+        self.docker.output(&args).map_err(|e| {
+            Error(format!(
+                "starting the component's container from {image}: {e}"
+            ))
+        })?;
+        // The same steps as the job container's: secrets and identity
+        // written by exec, the entrypoint run through the wrapper.
+        let mut c = Container {
+            docker: self.docker.clone(),
+            name: name.clone(),
+            identity: String::new(),
+            services_identity: String::new(),
+            resources: Resources::default(),
+            secrets: self.secrets,
+            identity_dir: self.identity_dir,
+            masker: self.masker.clone(),
+            user: Some(user),
+            path: None,
+            owner: self.owner.clone(),
+            mounts: Vec::new(),
+            images: Vec::new(),
+            // Removed below, without handing the workspace back yet.
+            finished: true,
+        };
+        let exit = c.run(step, log);
+        let _ = self.docker.output(&["rm", "--force", "--volumes", &name]);
+        exit
+    }
+
+    fn image_identity(&self, image: &str) -> Option<&str> {
+        self.images
+            .iter()
+            .find(|(i, _)| i == image)
+            .map(|(_, id)| id.as_str())
     }
 
     fn base_path(&mut self) -> Result<String, Error> {
