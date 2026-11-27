@@ -275,7 +275,9 @@ pub struct Dispatched {
 /// and capabilities are covered) for `ttl`. Skips jobs whose run another
 /// transaction is changing, rather than waiting for it. A job that must run
 /// alone (secrets.md, phase S5) goes only to a runner that holds no job,
-/// and a runner that holds one gets nothing else.
+/// and a runner that holds one gets nothing else. A busy runner whose oldest
+/// candidate must run alone gets nothing newer either: it drains, so the
+/// job isn't passed over for as long as work keeps coming.
 pub async fn dispatch(
     store: &Store,
     org: OrgId,
@@ -295,7 +297,7 @@ pub async fn dispatch(
             return Ok(None);
         }
         if alone && load.jobs > 0 {
-            continue;
+            return Ok(None);
         }
         if let Some(lease) = tx.assign_job(c.job, runner.id, ttl).await? {
             // The run is running from its first assignment.

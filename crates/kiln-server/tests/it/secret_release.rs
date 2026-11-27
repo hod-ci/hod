@@ -363,6 +363,37 @@ async fn a_host_job_with_secrets_never_runs_beside_another() {
 }
 
 #[tokio::test]
+async fn a_cancelled_job_still_holds_its_runner_until_it_ends() {
+    let Some(f) = Fixture::new("alone-cancel", HOST).await else {
+        return;
+    };
+    f.set(true, "NPM_TOKEN", NPM, "").await;
+    f.start("push", MAIN, None).await;
+    let r = Runner::register(&f.s, &["macos"]).await;
+    let attest = crate::runners::assigned(&r.sync(&[], 1).await).remove(0);
+    assert_eq!(job_name(&attest), "attest");
+    // Cancelled, attest's steps run on through the grace: still alone.
+    let cancel = reqwest::Client::new()
+        .post(format!(
+            "{}/api/v1/orgs/acme/projects/app/runs/1/cancel",
+            f.s.url
+        ))
+        .bearer_auth(kiln_server::testing::TEST_TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(cancel.status(), 200);
+    f.start("push", MAIN, None).await;
+    let held = [(attest.job_id.as_str(), attest.lease)];
+    let got = crate::runners::assigned(&r.sync(&held, 1).await);
+    assert!(
+        got.is_empty(),
+        "{:?}",
+        got.iter().map(job_name).collect::<Vec<_>>()
+    );
+}
+
+#[tokio::test]
 async fn a_host_job_with_secrets_waits_for_the_runner_to_be_free() {
     let pipeline = r#"version: 0
 on: [push]
@@ -374,6 +405,9 @@ jobs:
     runs-on: [macos]
     secrets: [NPM_TOKEN]
     steps: [{run: sign}]
+  test:
+    runs-on: [macos]
+    steps: [{run: test}]
 "#;
     let Some(f) = Fixture::new("alone-second", pipeline).await else {
         return;
@@ -384,6 +418,8 @@ jobs:
     let got = crate::runners::assigned(&r.sync(&[], 2).await);
     assert_eq!(got.iter().map(job_name).collect::<Vec<_>>(), ["build"]);
     let build = &got[0];
+    // sign waits for the runner to drain, and test, queued after it, waits
+    // too: sign isn't passed over while work keeps coming.
     let held = [(build.job_id.as_str(), build.lease)];
     assert!(crate::runners::assigned(&r.sync(&held, 1).await).is_empty());
     // Another runner may take it meanwhile.

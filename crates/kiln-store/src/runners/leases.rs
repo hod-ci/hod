@@ -144,7 +144,8 @@ pub struct Candidate {
 /// What a runner holds, for a dispatch to it ([`RunTx::runner_load`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RunnerLoad {
-    /// Jobs assigned to it or running on it.
+    /// Jobs assigned to it, running on it or being cancelled there: a
+    /// cancelled job's steps run on through the cancel grace.
     pub jobs: u64,
     /// One of them must run alone.
     pub alone: bool,
@@ -479,7 +480,7 @@ impl RunTx {
             r#"SELECT count(*) AS "jobs!", coalesce(bool_or(j.alone), false) AS "alone!"
                FROM job_leases l JOIN jobs j ON j.org_id = l.org_id AND j.id = l.job_id
                WHERE l.org_id = $1 AND l.runner_id = $2 AND j.lease_seq = l.lease_seq
-                 AND j.status IN ('assigned', 'running')"#,
+                 AND j.status IN ('assigned', 'running', 'canceling')"#,
             self.org.0,
             runner
         )

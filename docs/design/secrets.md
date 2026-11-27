@@ -85,7 +85,7 @@ When the server assigns a job (`crates/kiln-server/src/runners/secrets.rs`), it 
 
 1. **Forks get nothing.** If the run's event is from a fork, no secrets are released, and the job fails with a message saying so. Forges drop fork pull requests today (forges.md), but the check stands on its own and is tested.
 2. **Find each secret,** in the project first and then in the org.
-3. **Check its rule** against the run's event. A secret that is missing, or whose rule denies the run, fails the job with `secret` before it reaches the runner, naming the secret, the rule and the first step granted it. A missing key file is the same.
+3. **Check its rule** against the run's event. A secret that is missing, or whose rule denies the run, fails the job with `secret` before it reaches the runner, naming the secret, the rule and the first step granted it. A server without a key file fails it as `setup`, an error, since the fault is the server's.
 4. **Decrypt it** and add it to the assignment once, by name (`JobAssignment.secrets`); the job's IR says which steps get it. The supervisor hands the values to the job process in `JobStart` and wipes its copies; the job process gives each step only its own grants. These are the only credentials the job process holds (execution.md, section 9). Values that aren't UTF-8 are refused.
 5. **Write `secret_releases` rows:** one per secret, step granted it and attempt. A matrix instance is a job of its own, so N instances are N sets of rows, and a retried job writes its rows again with the next attempt.
 
@@ -137,7 +137,7 @@ When the server assigns a job (`crates/kiln-server/src/runners/secrets.rs`), it 
 - the stored log is masked.
 
 ### Phase S5: Host runners, and the job boundary in the docs (done 2026-11-27)
-- [x] A job that has secrets and may run on the host executor (`kiln_pipeline::may_run_on_host`: `runs-on` names macOS or Windows, and no literal image) is marked `alone` when its run is planned (`jobs.alone`, migration `20261127000002_jobs_alone.sql`). Dispatch gives a runner such a job only when it holds no other job, and nothing else while it holds one; a per-runner lock in the leasing transaction (`RunTx::runner_load`) keeps two syncs from both finding it free. Separate OS users per job slot can come later.
+- [x] A job that has secrets and may run on the host executor (`kiln_pipeline::may_run_on_host`: `runs-on` names macOS or Windows, and no literal image) is marked `alone` when its run is planned (`jobs.alone`, migration `20261127000002_jobs_alone.sql`). Dispatch gives a runner such a job only when it holds no other job, and nothing else while it holds one; a job being cancelled still counts, since its steps run on through the grace. A busy runner whose oldest candidate must run alone gets nothing newer until it drains, so the job isn't passed over for as long as work keeps coming. A per-runner lock in the leasing transaction (`RunTx::runner_load`) keeps two syncs from both finding it free. Separate OS users per job slot can come later.
 - [x] Docs:
   - "the job is the boundary", with a build-then-publish example, `docs/examples/kiln-pipeline-secrets.yaml`, which a test compiles (`the_docs_examples_compile`);
   - pipeline-format.md and execution.md updated;

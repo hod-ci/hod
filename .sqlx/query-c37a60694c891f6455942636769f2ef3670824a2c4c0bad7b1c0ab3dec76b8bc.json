@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT count(*) AS \"jobs!\", coalesce(bool_or(j.alone), false) AS \"alone!\"\n               FROM job_leases l JOIN jobs j ON j.org_id = l.org_id AND j.id = l.job_id\n               WHERE l.org_id = $1 AND l.runner_id = $2 AND j.lease_seq = l.lease_seq\n                 AND j.status IN ('assigned', 'running')",
+  "query": "SELECT count(*) AS \"jobs!\", coalesce(bool_or(j.alone), false) AS \"alone!\"\n               FROM job_leases l JOIN jobs j ON j.org_id = l.org_id AND j.id = l.job_id\n               WHERE l.org_id = $1 AND l.runner_id = $2 AND j.lease_seq = l.lease_seq\n                 AND j.status IN ('assigned', 'running', 'canceling')",
   "describe": {
     "columns": [
       {
@@ -27,5 +27,5 @@
       null
     ]
   },
-  "hash": "1bb5b824b84c398fc9ae89bbdf1cb29427279ea207dc47f4c38172aeb93b0126"
+  "hash": "c37a60694c891f6455942636769f2ef3670824a2c4c0bad7b1c0ab3dec76b8bc"
 }

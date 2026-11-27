@@ -296,7 +296,7 @@ impl Runners {
             }
             files.insert(n.name, archives);
         }
-        let secrets = secrets::release(
+        let (secrets, releases) = secrets::release(
             app,
             &secrets::Job {
                 org,
@@ -350,6 +350,7 @@ impl Runners {
                 });
             }
         }
+        secrets::record(app, org, &releases).await?;
         Ok(rp::JobAssignment {
             job_token,
             push_grants,
@@ -421,8 +422,8 @@ impl Runners {
                 }
                 Err(refusal) => {
                     let end = refusal.ending();
-                    if refusal.code == ReasonCode::Secret {
-                        tracing::info!(%job, reason = %end.reason, "job refused its secrets");
+                    if refusal.code != ReasonCode::Setup {
+                        tracing::info!(%job, reason = %end.reason, "job refused at assignment");
                     } else {
                         tracing::error!(%job, error = %refusal.message, "building the job's assignment");
                     }

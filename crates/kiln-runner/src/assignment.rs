@@ -67,7 +67,7 @@ pub(crate) async fn run(
 ) {
     // Only the job process needs the secret values: they leave the
     // assignment the supervisor keeps, and go once, in JobStart.
-    let secrets = std::mem::take(&mut a.secrets);
+    let secrets = Wiped(std::mem::take(&mut a.secrets));
     let job = a.job_id.clone();
     let dir = shared.work_dir.join(format!("{job}-{}", a.attempt));
     // The job's RPCs take its job token, not the runner's access token.
@@ -104,7 +104,7 @@ struct Task {
     client: Arc<Client>,
     a: rp::JobAssignment,
     /// The secrets released to the job, until JobStart takes them.
-    secrets: Vec<rp::SecretValue>,
+    secrets: Wiped,
     dir: PathBuf,
     /// Events not yet accepted by the server, in order.
     events: Vec<rp::JobEvent>,
@@ -122,6 +122,19 @@ struct Task {
 /// dependency cache, whether it is the key asked for), or nothing; a put
 /// answers nothing.
 type Reply = Result<Option<(PathBuf, bool)>, StorageError>;
+
+/// Secret values, wiped when dropped: a job that ends before its process
+/// starts (a failed checkout, a cancel) never hands them on.
+struct Wiped(Vec<rp::SecretValue>);
+
+impl Drop for Wiped {
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
+        for s in &mut self.0 {
+            s.value.zeroize();
+        }
+    }
+}
 
 /// Wipes the secret values in a JobStart once it is sent.
 fn wipe_secrets(msg: &mut pipe::SupervisorMessage) {
@@ -257,7 +270,7 @@ impl Task {
         if assignment.default_image.is_empty() {
             assignment.default_image = self.shared.default_image.clone();
         }
-        assignment.secrets = std::mem::take(&mut self.secrets);
+        assignment.secrets = std::mem::take(&mut self.secrets.0);
         let mut start = pipe::SupervisorMessage {
             message: Some(
                 pipe::JobStart {

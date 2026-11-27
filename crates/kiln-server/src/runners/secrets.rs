@@ -32,11 +32,15 @@ pub(super) struct Job<'a> {
     pub results: &'a HashMap<String, ir::JobResult>,
 }
 
-/// The secrets `job`'s steps are granted, each once, or why the job can't
+/// The secrets `job`'s steps are granted, each once, with the releases to
+/// record once the assignment is built ([`record`]), or why the job can't
 /// have them.
-pub(super) async fn release(app: &App, job: &Job<'_>) -> Result<Vec<rp::SecretValue>, Refusal> {
+pub(super) async fn release(
+    app: &App,
+    job: &Job<'_>,
+) -> Result<(Vec<rp::SecretValue>, Vec<Release>), Refusal> {
     if job.def.steps.iter().all(|s| s.secrets.is_empty()) {
-        return Ok(Vec::new());
+        return Ok(Default::default());
     }
     // The job process fails on vars that don't evaluate too, the same way.
     let vars = job.pipeline.eval_vars(job.event).map_err(|e| Refusal {
@@ -45,7 +49,7 @@ pub(super) async fn release(app: &App, job: &Job<'_>) -> Result<Vec<rp::SecretVa
     })?;
     let grants = granted(job, &vars);
     let Some((first, _)) = grants.iter().next() else {
-        return Ok(Vec::new());
+        return Ok(Default::default());
     };
     if job
         .event
@@ -58,9 +62,10 @@ pub(super) async fn release(app: &App, job: &Job<'_>) -> Result<Vec<rp::SecretVa
             granted_to(first, &grants[first], job.def)
         )));
     }
+    // The server's configuration, not the pipeline's fault: an error.
     let Some(keyring) = app.secrets.as_ref() else {
-        return Err(denied(format!(
-            "the server has no secrets key (secrets.key_file), so it can't release secrets; {}",
+        return Err(Refusal::setup(format!(
+            "it has no secrets key (secrets.key_file), so it can't release secrets; {}",
             granted_to(first, &grants[first], job.def)
         )));
     };
@@ -118,13 +123,19 @@ pub(super) async fn release(app: &App, job: &Job<'_>) -> Result<Vec<rp::SecretVa
             });
         }
     }
-    for r in &releases {
+    Ok((values, releases))
+}
+
+/// Records releases in the audit trail: the job's assignment holds the
+/// values and is about to be sent.
+pub(super) async fn record(app: &App, org: OrgId, releases: &[Release]) -> Result<(), Refusal> {
+    for r in releases {
         app.store
-            .record_secret_release(job.org, r)
+            .record_secret_release(org, r)
             .await
             .map_err(Refusal::setup)?;
     }
-    Ok(values)
+    Ok(())
 }
 
 /// The secrets the job's steps that will run are granted, by name, with the
