@@ -163,6 +163,7 @@ jobs:
   - it's removed after each one, whether the step passed, failed or was cancelled;
   - the step running the component must be granted the secret too;
   - masking covers the content as it covers the secret.
+- **Any path under `~/` is allowed,** decided 2026-11-28. Hook variables are refused as exports, but files aren't: a credential component may need `~/.gitconfig` (`insteadOf` or a credential helper for private git dependencies), and a deny-list of files would never be complete. A file can carry code that later steps run, such as a `.bashrc`, or a `.gitconfig` with `core.sshCommand`, but only in steps granted its secret. A local component is the repository's own code anyway; for third-party components, C2's update diff and org policy flag `exports: files` paths.
 - **Where a tool reads its credentials from the environment,** prefer that: `${NPM_TOKEN}` in `~/.npmrc`, `${env.X}` in Maven's `settings.xml`, `CARGO_REGISTRIES_<NAME>_TOKEN`. The config file then holds no secret, and the secret is mapped to an env var only in granted steps.
 
 ## 5. Run modes and executors
@@ -216,7 +217,7 @@ jobs:
 
   There's no nesting, so the closure is one level deep. The compiler refuses a published component that isn't in the lock. Local components need no entry: the commit pins them.
 - **`kiln components update [name]`:**
-  - re-resolves and shows the manifest diff, with new secrets, new network hosts and a switch to `runs: job` called out;
+  - re-resolves and shows the manifest diff, with new secrets, new network hosts, new or changed `exports: files` paths and a switch to `runs: job` called out;
   - writes the lock;
   - `--verify` checks the lock is current, for a required check.
 - **The tag-move alarm:** a locked version whose tag now points to another digest is an error, not an update.
