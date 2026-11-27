@@ -1,6 +1,6 @@
 # Execution
 
-How Kiln runs a compiled pipeline: which jobs run, where, with which files, and when a step is skipped because its result is cached. `kiln run` uses this today. The server and runners will reuse the same engine (`crates/kiln-engine`) and executors (`crates/kiln-executor`), so there is one definition of what a run does ([pipeline-format.md](pipeline-format.md), section 8).
+How Kiln runs a compiled pipeline: which jobs run, where, with which files, and when a step is skipped because its result is cached. `kiln run` and runners use the same engine (`crates/kiln-engine`) and executors (`crates/kiln-executor`), so there is one definition of what a run does ([pipeline-format.md](pipeline-format.md), section 8).
 
 ## 1. Jobs
 
@@ -57,7 +57,7 @@ Each step's script runs with `bash -eo pipefail` if the environment has bash, el
 
 Environment, in increasing precedence:
 
-1. Kiln's variables: `CI=true`, `KILN=true`, `KILN_RUN_ID`, `KILN_RUN_ATTEMPT`, `KILN_JOB`, `KILN_EVENT`, `KILN_REF`, `KILN_SHA`, `KILN_BRANCH`, `KILN_TAG`, `KILN_SCHEDULE` (a scheduled run's schedule), `KILN_BASE_BRANCH` (a pull request's base branch), `KILN_WORKSPACE`, and `DOCKER_HOST` for `docker: true` jobs. `env:` can't set `KILN` or these `KILN_*` names (`kiln_pipeline::BUILTIN_ENV`); other `KILN_*` names, such as the CLI's `KILN_SERVER`, are free. `KILN_RUN_ATTEMPT` is the run's attempt, from 1: rerunning a run's failed jobs on the server starts its next attempt (server-state.md). It is always 1 for `kiln run`.
+1. Kiln's variables: `CI=true`, `KILN=true`, `KILN_RUN_ID`, `KILN_RUN_ATTEMPT`, `KILN_JOB`, `KILN_EVENT`, `KILN_REF`, `KILN_SHA`, `KILN_BRANCH`, `KILN_TAG`, `KILN_SCHEDULE` (a scheduled run's schedule), `KILN_BASE_BRANCH` (a pull request's base branch), `KILN_WORKSPACE`, `KILN_OUTPUTS` (the directory a step writes its outputs to), `KILN_SECRETS` (the directory of a step's granted secrets), `KILN_IDENTITY_TOKEN_FILE` (a step's first OIDC token), and `DOCKER_HOST` for `docker: true` jobs. `env:` can't set `KILN` or these `KILN_*` names (`kiln_pipeline::BUILTIN_ENV`); other `KILN_*` names, such as the CLI's `KILN_SERVER`, are free. `KILN_RUN_ATTEMPT` is the run's attempt, from 1: rerunning a run's failed jobs on the server starts its next attempt (server-state.md). It is always 1 for `kiln run`.
 2. The job's `env:`.
 3. The step's `env:`.
 
@@ -102,8 +102,8 @@ Every job gets a fresh workspace, a copy of the source:
 
 - **Locally**, the source is the working tree as it is on disk when the run starts: tracked files plus untracked files that aren't ignored. Uncommitted changes are included, so `kiln run` tests what you have. Ignored files (`target/`, `node_modules/`) are not copied.
 - `kiln run` copies the source once, into `<run dir>/source/`, before any job starts, and every job's workspace is copied from there. Editing files or committing while a run goes on doesn't reach its later jobs (act does the same unless given `--bind`).
-- The repository's `.git` is copied too, into `<run dir>/git/`: a local `git clone --mirror` (objects are hard links when the run directory is on the same file system, copies otherwise) with the original's `config`, `HEAD`, index and submodules' git directories, so remotes, the current branch, `git status` and submodules look as they did. A worktree's own `HEAD` and index are used. The copy is mounted read-only at `<workspace>/.git` in containers, so tools like `git describe` and `buf breaking` work, and steps can't change the user's repository. If the copy fails (no `git`, a broken repository), the live `.git` is mounted instead, with a warning.
-- On the server, the source will be the checkout of the run's commit ([pipeline-format.md](pipeline-format.md), section 6).
+- The repository's `.git` is copied too, into `<run dir>/git/`, by Kiln itself with no git binary: the git directory as it is (objects are hard links when the run directory is on the same file system, copies otherwise), with the original's `config`, `HEAD`, refs (files or reftable), index and submodules' git directories, so remotes, the current branch, `git status` and submodules look as they did. A worktree's own `HEAD` and index are used. The copy is mounted read-only at `<workspace>/.git` in containers, so tools like `git describe` and `buf breaking` work, and steps can't change the user's repository. If the copy fails (a broken repository), the live `.git` is mounted instead, with a warning.
+- On a runner, the source is a shallow checkout of the run's commit, which the supervisor fetches through the server's git proxy with gitoxide ([ADR-0014](../adr/0014-git-through-the-server.md); [pipeline-format.md](pipeline-format.md), section 6).
 
 A pipeline at `<dir>/.kiln/pipeline.yaml` belongs to `<dir>`. Workspaces are deleted after the job, and the copies of the source and `.git` after the run, unless `--keep-workspaces` is set.
 
@@ -156,7 +156,7 @@ An entry holds `files/` (the step's files, laid out like the workspace) and `out
 
 Each run gets a directory, `~/.cache/kiln/runs/<id>/`, with `logs/<job>/NN.log` per step (`00-setup.log` for image pulls), `logs/<job>/service-<name>.log` per service, `files/<job>/` and `outputs/<job>/`. `kiln run` keeps the 20 newest run directories.
 
-Run events (job started, step started, log line, service log line, service ready or stopped, step finished, job finished) go to a `Reporter`. The CLI prints them, and the server will turn them into stored state and live log streams.
+Run events (job started, step started, log line, service log line, service ready or stopped, step finished, job finished) go to a `Reporter`. The CLI prints them; on a runner they go to the server, which turns them into stored state and live log streams (runner-protocol.md, section 6).
 
 ## 8. Cancellation
 
@@ -164,7 +164,7 @@ The first Ctrl-C (or SIGTERM) cancels: running steps receive the interrupt, no n
 
 ## 9. One job at a time: the runner
 
-The runner doesn't run whole pipelines: the server decides which jobs run and in what order, and each runner runs one job at a time with `kiln_engine::run_job` ([ADR-0010](../adr/0010-sync-engine-async-edges.md)). It gets the job's IR snapshot, the event and the results of the jobs it needs, and doesn't re-decide the job's `if:`.
+The runner doesn't run whole pipelines: the server decides which jobs run and in what order, and each of a runner's job processes runs one job with `kiln_engine::run_job` (a runner runs as many at once as it has `--slots`) ([ADR-0010](../adr/0010-sync-engine-async-edges.md)). It gets the job's IR snapshot, the event and the results of the jobs it needs, and doesn't re-decide the job's `if:`.
 
 Job files and step-cache entries go through the engine's `Storage` trait. Every operation exchanges directories: the engine stages what it stores, and reads what it gets back from a directory the storage provides. `kiln run` uses `LocalStorage`, the layout described in sections 5 and 6.
 

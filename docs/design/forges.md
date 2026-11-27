@@ -220,10 +220,10 @@ Every run's `repository.forge` is `gitlab`, and `full_name` is the project's pat
 ## 10. Not yet
 
 - A Bitbucket adapter.
-- Webhooks created by Kiln, per-project secrets, several forges of one kind per org (org config repo; KIL-44, section 1).
+- Webhooks created by Kiln, per-repository webhook secrets, several forges of one kind per org (org config repo; KIL-44, section 1).
 - One GitHub webhook URL for every org (KIL-45, section 8).
 - Annotations on check runs from failing steps, and `requested_action` buttons.
 - The real merge base of a GitHub pull request.
 - Approving fork pull requests, and an untrusted runner pool for them.
 - Commit statuses for runs started by `kiln run`, and links to a web UI.
-- Deliveries are processed one at a time; a slow fetch delays the next.
+- Deliveries are processed one at a time within an org (up to 4 orgs at once, section 4); a slow fetch delays that org's next.

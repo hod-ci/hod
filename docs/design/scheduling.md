@@ -76,7 +76,7 @@ jobs:
 | `skip` (default) | Don't run: the slot is skipped, with the run that holds the group (`app#12 is still running`). No run is created, so its commit statuses can't hide the running one's |
 | `buffer_one` | Run after the current one; a newer one replaces it while it waits |
 | `buffer_all` | Run each one after the one before |
-| `cancel_other` | Cancel the current one (its `post:` steps run), then run |
+| `cancel_other` | Cancel the current one (its `post:` steps will run, once they exist), then run |
 | `allow` | No group: run side by side |
 
 A pipeline's own top-level `concurrency:` wins over `overlap`, as it does over the built-in group of pull requests. Jobs can still declare groups of their own:
@@ -107,10 +107,10 @@ inputs:
 
 - Runner pools inside private networks (`runs-on: [datacenter-eu]`). Runners connect outbound, so they work behind firewalls.
 - **Dedicated pools** for performance work: one job per machine, no noisy neighbours.
-- `checkout: false` for pure ops jobs.
+- `checkout: false` for pure ops jobs (not in v0 yet).
 - Credentials for SSH, Ansible and Vault come from short-lived tokens (for example SSH certificates issued through OIDC), not stored keys.
 - **Long jobs:** timeouts of hours or days, kept alive by runner leases and heartbeats.
-- **Cleanup on cancel:** `post:` steps run when a job is cancelled, not only on success or failure.
+- **Cleanup on cancel** (with `post:` steps, not built yet): `post:` steps run when a job is cancelled, not only on success or failure.
 - **Sweeps:** matrices with `max_parallel` and `fail_fast` are built ([pipeline-format.md](pipeline-format.md), section 11); matrices built from a previous job's output are still to come.
 
 ## 6. Results and alerts (later)

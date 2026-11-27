@@ -1,6 +1,6 @@
 # Web UI
 
-Nothing here is built yet. Background: [VISION.md](../../VISION.md) ("Look and feel"), [ARCHITECTURE.md](../../ARCHITECTURE.md) ("Web UI"), and [research on live updates](../research/live-updates.md).
+The UI isn't built yet. Live log streaming, which it will use, is: Server-Sent Events per job ([rest-api.md](rest-api.md), section 5). Background: [VISION.md](../../VISION.md) ("Look and feel"), [ARCHITECTURE.md](../../ARCHITECTURE.md) ("Web UI"), and [research on live updates](../research/live-updates.md).
 
 ## 1. Principles
 
@@ -22,12 +22,12 @@ What CI needs is push while someone is watching a run that changes constantly.
 
 ### How it works
 
-- **Transport:** Server-Sent Events over HTTP/2 (or HTTP/3), fanned out across servers with the `LISTEN/NOTIFY` Kiln already uses for dispatch and logs.
+- **Transport:** Server-Sent Events over HTTP/2 (or HTTP/3), fanned out across servers with the `LISTEN/NOTIFY` Kiln already uses for dispatch, webhooks and statuses (logs deliberately don't use it per chunk: walking-skeleton.md, phase 8).
 - **Events are hints.** An event names what changed and its new `version`, for example "run `app#142` is at version 9" or "job `test` is at version 4". Runs and jobs already have a `version` that every update increments ([server-state.md](server-state.md), section 1). An event may carry the changed fields so the client can apply them without a request, but the client never depends on getting every event.
 - **Order:** the client keeps the version of each row it holds and drops any event older than that.
 - **Reconnect:** after a dropped connection or a sleeping laptop, the client refetches what's on screen, then subscribes again. A missed event costs one refetch, never lost data.
 - **Topics:** a client subscribes to what it shows: an org's runs, a project's runs, or one run with its jobs. The server checks each subscription against the viewer's access, as Mercure does with per-topic authorization.
-- **Logs are separate.** Log bytes never go through this stream. They have their own reads by offset ([rest-api.md](rest-api.md), section 5), and live log streaming is designed with them.
+- **Logs are separate.** Log bytes never go through this stream. They have their own reads by offset ([rest-api.md](rest-api.md), section 5), and their own live stream (rest-api.md, section 5).
 
 ### On the client
 
@@ -51,7 +51,7 @@ What CI needs is push while someone is watching a run that changes constantly.
 
 ### Logs
 
-These shape the log read API, so they are settled together with the Durable Streams question below.
+These shape the log read API. The transport is settled (below); the row format isn't.
 
 - **Bytes or structured rows. Recommended: rows.** Each row is something like `{row, ts, step, group, stream, flags, text}`, where `stream` is stdout or stderr, plus a copy of the text with ANSI codes stripped. The reasons:
   - ARCHITECTURE.md promises a timestamp per line, which plain bytes can't carry.
@@ -83,7 +83,7 @@ These shape the log read API, so they are settled together with the Durable Stre
 
 - The UI's authentication: cookies with CSRF protection, or bearer tokens kept in the browser. It's tied to logins ([forges.md](forges.md); logins aren't designed yet).
 - The event format: hints only, or hints with the changed fields.
-- Live log streaming: implement the read side of the Durable Streams protocol (its headers, `live=long-poll` and `live=sse`, so its clients and conformance tests work against Kiln), or keep Kiln's own headers and copy only its semantics ([research](../research/live-updates.md#durable-streams)). Either way, carriage returns in logs over SSE need an answer.
+- ~~Live log streaming: Durable Streams' protocol, or Kiln's own headers?~~ Decided in phase 8 (2026-11-23): Kiln's own headers and SSE events with Durable Streams' semantics (byte offsets, `Last-Event-ID` resumes), and log text as JSON so a bare `\r` survives ([rest-api.md](rest-api.md), section 5; [research](../research/live-updates.md#durable-streams)).
 
 ## 4. Later
 
@@ -91,5 +91,5 @@ Tracked in Linear (team Kiln-app) until a phase picks them up.
 
 - **Trace view.** Runs are planned as OpenTelemetry traces, so a waterfall of jobs and steps comes almost free and shows the critical path.
 - **Status badges and embeds.** An SVG badge per project or branch, and link previews for Slack and similar tools.
-- **Tests for live updates.** An end-to-end test that drops connections mid-stream, and the Durable Streams conformance suite in `just check` if Kiln adopts the protocol.
+- **Tests for live updates.** An end-to-end test that drops connections mid-stream, (Kiln didn't adopt the Durable Streams protocol, so its conformance suite doesn't apply).
 - **Accessibility.** A live log viewer and a DAG are both hard for screen readers; design for them from the start.

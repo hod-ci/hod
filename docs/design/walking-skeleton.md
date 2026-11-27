@@ -38,14 +38,14 @@ Order (revised 2026-11-19): the shortest path to something useful comes first. R
 
 ## Phase 3: Trigger and plan
 - [x] Design the public API: REST and JSON ([rest-api.md](rest-api.md), `api/openapi.json`), to trigger, get, list and cancel runs and to read a job's log from a byte offset (polled by `kiln logs -f` at first; Phase 8 added streaming). First built as Connect RPCs, then moved to REST before Phase 4.
-- [x] The server fetches `.kiln/pipeline.yaml` at the commit with a shallow `git fetch`, compiles it in `spawn_blocking`, and stores the Run with its IR snapshot and its Jobs.
+- [x] The server fetches `.kiln/pipeline.yaml` at the commit with a shallow fetch (`git fetch` at first, gitoxide since KIL-89), compiles it in `spawn_blocking`, and stores the Run with its IR snapshot and its Jobs.
 - [x] Scheduler (no background loop: it runs inside every transaction that changes a job, server-state.md §4):
   - [x] queues jobs whose `needs` are done;
   - [x] evaluates job-level `if:`;
   - [x] derives the Run's status from its Jobs.
 - [x] `kiln trigger --repo URL --sha SHA` (with the admin token).
 
-Decisions made along the way: a new `manual` event type, always allowed for now (`on.manual` and inputs come with scheduling.md); the project is created on the first trigger for a repository URL; the ref defaults to the remote's default branch; the server shells out to `git`, fenced in by `GIT_ALLOW_PROTOCOL` and `KILN_GIT_PROTOCOLS`.
+Decisions made along the way: a new `manual` event type, always allowed for now (`on.manual` and inputs come with scheduling.md); the project is created on the first trigger for a repository URL; the ref defaults to the remote's default branch; the server fetched with `git`, fenced in by `GIT_ALLOW_PROTOCOL` and `KILN_GIT_PROTOCOLS` (since KIL-89 it uses gitoxide through `kiln-git`, with no git binary, fenced in by `KILN_GIT_PROTOCOLS`).
 
 **Demo:** `kiln trigger` creates a run whose first jobs wait in the queue. Done 2026-11-19: `crates/kiln/tests/it/trigger.rs` triggers Kiln's own pipeline (`celcheck` and `protos` queued, the rest pending); `crates/kiln-server/tests/it/advance.rs` drives runs to their end.
 
@@ -61,9 +61,9 @@ The fastest path to Kiln running its own pipeline on its own server, with the mi
   - [x] `CompleteJob`: idempotent; stale leases rejected; outputs must be the job's own uploads;
   - [x] `PrepareUpload` for job outputs.
 - [x] Lease watcher (under an advisory lock): requeue, or `lost` for running jobs that don't allow a retry and after `max_attempts` (Phase 4.5 replaced `lost` with an `error` result).
-- [x] `kiln runner` supervisor (`crates/kiln/src/runner/`):
+- [x] `kiln runner` supervisor (then `crates/kiln/src/runner/`; since 2026-11-26 the `kiln-runner` binary, `crates/kiln-runner/`):
   - [x] the register and sync loop;
-  - [x] checks out the commit and starts `kiln runner job` processes;
+  - [x] checks out the commit and starts job processes (now `kiln-runner job`);
   - [x] forwards events, uploads and downloads outputs; answers step-cache lookups with a miss;
   - [x] cancels its own jobs when their leases can't be renewed; the first Ctrl-C drains, the second abandons running jobs to lease expiry.
 - [x] Logs, the simple version:
@@ -219,9 +219,9 @@ Decisions made along the way:
 `kiln run` already works on its own: it runs Kiln pipelines locally, with the step cache. Putting it in front of a few people now tests the pipeline format, the hardest thing to change later, long before the server is ready.
 
 - [x] `kiln run` copies the working tree and `.git` once, when the run starts: edits made during a run no longer reach its later jobs (execution.md, section 4).
-- [x] `kiln run --outputs <dir>` copies each job's `outputs:` into `<dir>/<job>/` when the run ends.
-- [x] Static Linux binaries: a `dist` job in `.kiln/pipeline.yaml` (tags and manual runs) builds `kiln` for `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl` with cargo-zigbuild (`.kiln/dist.sh` pins zig and cargo-zigbuild) into `dist/kiln-<version>-<target>.tar.gz` and `dist/SHA256SUMS`. The `release` placeholder job is gone: publishing needs a GitHub token, so it's done by hand until Kiln has secrets.
-- [ ] A private GitHub repository, `itayporezky/kiln`, with releases: `just release <version>` tags, builds with `kiln run --job dist --outputs`, and publishes a GitHub release. The first is `0.0.1-alpha.1`: under 0.1, since VISION.md still allows renaming Kiln before then.
+- [x] `kiln run --files <dir>` (then `--outputs`; renamed when typed outputs came) copies each job's `files:` into `<dir>/<job>/` when the run ends.
+- [x] Static Linux binaries: a `dist` job in `.kiln/pipeline.yaml` (tags and manual runs) builds `kiln` (and, since the runner split, `kiln-runner`) for `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl` with cargo-zigbuild (`.kiln/dist.sh` pins zig and cargo-zigbuild) into `dist/kiln-<version>-<target>.tar.gz` (and `kiln-runner-…`) and `dist/SHA256SUMS`. The `release` placeholder job is gone: publishing needs a GitHub token, so it's done by hand. Kiln has secrets now (milestone 3), so publishing from the pipeline can follow.
+- [ ] A private GitHub repository, `itayporezky/kiln`, with releases: `just release <version>` tags, builds with `kiln run --job dist --files`, and publishes a GitHub release. The first is `0.0.1-alpha.1`: under 0.1, since VISION.md still allows renaming Kiln before then.
 - [x] `install.sh` (POSIX sh, shellcheck clean): downloads with `gh` when it is logged in, else with `GITHUB_TOKEN`, checks `SHA256SUMS`, installs to `~/.local/bin`.
 - [x] [docs/getting-started.md](../getting-started.md): installing, a first pipeline, `kiln validate`/`plan`/`run`, events, caches, outputs, `docker: true`, logs, troubleshooting, and a GitHub Actions table. A test validates its pipelines. The README points to it.
 - [ ] Collect feedback on the format (the "Pipeline format" issue template); record changes in `docs/design/pipeline-format.md`.

@@ -15,7 +15,7 @@ The public API of `kiln-server`: what the `kiln` CLI, the web UI, scripts and in
   - **Until Kiln 0.1, v1 may break.** Nothing outside this repository calls the API yet, so a breaking change changes v1 in place, and `just breaking` is expected to flag it once.
   - From 0.1, a breaking change means `/api/v2`, served alongside v1 for a while.
 - **Resources are named by people's names, not IDs:** `/orgs/{org}/projects/{project}/runs/{number}`, as Buildkite does. Runs still have UUIDs (`id`), but URLs use the project's run number. Org and project names are `[A-Za-z0-9._-]`, so they appear in paths unescaped.
-- **Auth:** `Authorization: Bearer <token>`. For now the only token is the admin token. Per-user and per-org tokens come later, without changing paths. `/healthz`, `/readyz`, `/api/v1/openapi.json`, the runner downloads and signed blob URLs need no token. Forge webhooks (`POST /orgs/{org}/webhooks/forgejo`) carry no token either: the forge signs their body with the webhook secret instead ([forges.md](forges.md)).
+- **Auth:** `Authorization: Bearer <token>`. For now the only token is the admin token. Per-user and per-org tokens come later, without changing paths. `/healthz`, `/readyz`, `/api/v1/openapi.json`, the runner downloads, signed blob URLs and each org's OIDC issuer (`/oidc/{org}/.well-known/openid-configuration` and `/oidc/{org}/jwks`, outside `/api/v1`, [ADR-0019](../adr/0019-oidc-issuer.md)) need no token. Forge webhooks (`POST /orgs/{org}/webhooks/{forgejo,github,gitlab}`) carry no token either: the forge signs their body with the webhook secret instead ([forges.md](forges.md)). The git proxy (`/git/{job}/…`) takes job and push tokens ([ADR-0014](../adr/0014-git-through-the-server.md)).
 - **JSON:** snake_case field names; timestamps are RFC 3339 strings in UTC, `null` when unset; statuses are lowercase strings from a fixed set. Request bodies reject unknown fields, so typos fail loudly.
 - **Actions** that aren't plain create, read, update or delete are `POST` to a verb under the resource: `POST …/runs/{number}/cancel`, `POST …/runs/{number}/rerun`.
 - **Status and result:** a run's and a job's `status` says where it is (`queued`, `waiting`, `running`, `canceling`, `ended`, ...); once `ended`, `result` says how it ended (`null` until then), and a job's `reason_code` why it didn't succeed ([server-state.md](server-state.md), section 3). `reason` is the same for people. Clients check `status == "ended"`, not a list of final statuses.
@@ -35,8 +35,9 @@ Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details, `
 | 401 | No token (with `WWW-Authenticate: Bearer`) |
 | 403 | Wrong token |
 | 404 | Unknown org, project, run, job, attempt or route |
-| 409 | The resource's state doesn't allow it: rerunning a run that hasn't ended |
+| 409 | The resource's state doesn't allow it: rerunning a run that hasn't ended, a schedule name that's taken, a secret that kept changing while it was set |
 | 422 | A well-formed request the server can't carry out: the repository, commit or pipeline file can't be fetched; a rerun with nothing to rerun |
+| 503 | The server can't do it as configured: storing a secret without a secrets key (`KILN_SECRETS_KEY_FILE`) |
 | 500 | A server failure. The detail is generic, and the cause is in the server log |
 
 `type` stays `about:blank` until clients need to tell problems apart beyond the status; then we add problem type URIs.
@@ -53,7 +54,7 @@ Lists are paginated from the start, because adding pagination later breaks clien
 
 | Method and path | Does |
 |---|---|
-| `GET /server` | `{version, org}`: the server's version and default org |
+| `GET /server` | `{version, source, org}`: the server's version, where its source is (AGPL-3.0, section 13) and its default org |
 | `GET /runner-downloads` | No token. `{version, downloads: [{target, sha256, size}]}`: the kiln-runner builds the server hands out (`KILN_RUNNER_DOWNLOADS`), for `kiln runner start` to install ([ADR-0007](../adr/0007-rust.md)) |
 | `GET /runner-downloads/{target}` | No token. One build, `application/octet-stream`; 404 for a target it has none for |
 | `POST /orgs/{org}/runs` | Trigger a manual run: `{repo_url, sha, ref?}` → 201 with the run and its jobs. The project is created on the first trigger for a repository URL |
@@ -63,10 +64,12 @@ Lists are paginated from the start, because adding pagination later breaks clien
 | `GET /orgs/{org}/projects/{project}/runs/{number}` | A run with its jobs. A queued job that no online runner can take says so in its `reason`; a succeeded job with outputs lists them in `outputs`, by name, as JSON (`{"version": "1.2.0", "publish": true}`) |
 | `POST /orgs/{org}/projects/{project}/runs/{number}/cancel` | Cancel. Idempotent; returns the run, `canceling` until its runners have stopped its jobs |
 | `POST /orgs/{org}/projects/{project}/runs/{number}/rerun` | Rerun an ended run as its next `attempt`: `{"jobs": "failed"}` (the default; an empty body works too) reruns the jobs that ended with `failure`, `error`, `cancelled` or `timed_out` and every job that needs them, keeping the others' results and files; `{"jobs": "all"}` reruns every job. Returns the run; 409 while it is still going, 422 when nothing failed |
-| `GET /orgs/{org}/projects/{project}/runs/{number}/jobs/{job}` | A job with its `outputs`, as in the run, and its `attempts`: one per assignment, with its runner, `started_at` (`null` if the runner never confirmed it), result and reason code, and its `steps` with their outcomes (`success`, `failure`, `skipped`, `cached`, `cancelled`) |
+| `GET /orgs/{org}/projects/{project}/runs/{number}/jobs/{job}` | A job with its `outputs`, as in the run, and its `attempts`: one per assignment, with its runner, `started_at` (`null` if the runner never confirmed it), result and reason code, and its `steps` with their outcomes (`success`, `failure`, `skipped`, `cached`, `cancelled`, `timed_out`) |
 | `GET /orgs/{org}/projects/{project}/runs/{number}/jobs/{job}/log?offset=&attempt=` | The job's log from a byte offset; the latest attempt's unless `attempt` names another |
 | `GET /orgs/{org}/projects/{project}/runs/{number}/jobs/{job}/log/stream?offset=&attempt=` | The same log as Server-Sent Events, live until the attempt ends (section 5) |
 | `POST /orgs/{org}/webhooks/forgejo` | A Forgejo webhook, signed (`X-Forgejo-Signature`) instead of the admin token. Stored and answered at once: 202 with the delivery (`pending`, or `ignored` with its `reason`); 200 with the stored one for a redelivery; 401 for a bad signature; 404 when no Forgejo is configured. Pushes and pull requests become runs in the background ([forges.md](forges.md)) |
+| `POST /orgs/{org}/webhooks/github` | A GitHub App's webhook, signed with the App's webhook secret (`X-Hub-Signature-256`). As Forgejo's; "Re-run" on a check run or suite reruns jobs, a redelivery of a failed delivery is processed again, and the check events Kiln's own check runs cause are answered 204 without being stored ([forges.md](forges.md), section 8) |
+| `POST /orgs/{org}/webhooks/gitlab` | A GitLab webhook, signed with `KILN_GITLAB_SIGNING_TOKEN` (`webhook-signature`, GitLab 19.0 and later) or checked against `KILN_GITLAB_WEBHOOK_SECRET` (`X-Gitlab-Token`). As Forgejo's; "Resend Request" keeps the delivery's ID, so it starts nothing new ([forges.md](forges.md), section 9) |
 | `GET /orgs/{org}/webhooks/deliveries?limit=` | Webhook deliveries, newest first: `status` (`pending`, `done`, `ignored`, `failed`), `reason`, and the `run` (`project#number`) a delivery started |
 | `GET /orgs/{org}/schedules?project=` | The org's schedules ([scheduling.md](scheduling.md)), by project and name: each with its next three fire times (none while paused) and its `last_fire` |
 | `POST /orgs/{org}/projects/{project}/schedules` | Create a schedule: `{name, cron, timezone?, branch?, overlap?, catch_up?, only_if_changed?}` (`UTC`, the default branch, `skip`, 3600 s, `false`). The cron, time zone and catch-up (60 s to a week) are checked, and the branch must exist: 400 otherwise. The pipeline at the branch's head is compiled; if it doesn't compile, or the repository can't be read now, the schedule is still created, with `warnings`. 201; 409 when the project has a schedule with that name |
@@ -77,6 +80,11 @@ Lists are paginated from the start, because adding pagination later breaks clien
 | `POST /orgs/{org}/runner-tokens` | Create a registration token: `pool` (default `default`), `one_time`, `expires_in` (seconds). The response holds the secret (`token`, `kreg_…`), the only time it is shown. 201 |
 | `GET /orgs/{org}/runner-tokens` | Registration tokens, newest first, without secrets; the server's configured token is listed as `configured` |
 | `DELETE /orgs/{org}/runner-tokens/{id}` | Delete a token created through the API; runners that used it keep running. 204 |
+| `GET /orgs/{org}/runners` | The org's runners: those not gone, then those gone in the last day |
+| `DELETE /orgs/{org}/runners/{id}` | Deregister a runner: its access tokens stop working and its key is refused, so it must register again. Its jobs are requeued when their leases expire. 204 |
+| `GET /orgs/{org}/secrets?project=` | Secrets, never with values ([secrets.md](secrets.md)): the org's, or with `project`, what that project's runs see (its own, and the org-wide ones it doesn't override) |
+| `GET`, `PUT`, `PATCH`, `DELETE /orgs/{org}/secrets/{name}` | An org-wide secret. `PUT {value, rule?}` creates it (201) or replaces its value (200): at least 8 bytes, at most 48 KiB; `rule` is a CEL bool over `event`, checked when set (400 otherwise). `PATCH {rule}` changes only the rule. `DELETE` (204) keeps its releases. 409 when it kept changing while being set, 503 without a secrets key |
+| `GET`, `PUT`, `PATCH`, `DELETE /orgs/{org}/projects/{project}/secrets/{name}` | A project's secret, the same way. It wins over an org-wide secret of the same name |
 
 ## 5. Logs
 

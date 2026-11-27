@@ -2,7 +2,7 @@
 
 Planned 2026-11-23. Phase A was built on 2026-11-23; phases B and C aren't started. The one open choice is the dashboard's name (phase C).
 
-The CLI today is a flat list of 14 commands parsed with clap derive. It does its job, but it misses conventions people now expect: it can't tell which repository you're in, has no login, no machine-readable output, no shell completion, and no live views. This plan fixes that in three phases. Each one ends with something people can use.
+Before phase A, the CLI was a flat list of 14 commands parsed with clap derive. It did its job, but it missed conventions people now expect: it couldn't tell which repository you're in, had no login, no machine-readable output, no shell completion, and no live views. This plan fixes that in three phases. Each one ends with something people can use.
 
 ## 1. Who the CLI is for
 
@@ -41,7 +41,7 @@ Sources: [dev.to: Go CLI frameworks in 2026](https://dev.to/dmaxdev/go-cli-frame
 - **Data goes to stdout and chatter to stderr.** Respect `NO_COLOR`.
 - **`-o json` and `-o yaml` are a contract.** Their fields are the REST API's types (`kiln-api`), so they're versioned with the API.
 - **Exit codes mean something:** 0 for success; 1 when a command fails, including `watch` or `run` on a run that didn't succeed; 2 for usage errors (clap's default).
-- **Errors end with the fix:** `401 → run kiln login`, `no project for github.com/x/y → kiln projects list`.
+- **Errors end with the fix:** `401 → run kiln login`, `no project for github.com/x/y → kiln runs trigger starts one`.
 - **Plain output is the reference behaviour,** and the snapshot tests keep testing it. Live views are layered on top.
 
 ## 4. Phases
@@ -76,6 +76,8 @@ The conventions in section 2, without any full-screen UI. No server changes exce
   │   │   ├── start                     ← kiln runner (runs kiln-runner start)
   │   │   ├── install                   (installs the server's kiln-runner)
   │   │   └── tokens create|list|revoke ← kiln runner-tokens
+  │   ├── schedules list|view|create|edit|delete|pause|resume|run|history   (added 2026-11-25)
+  │   ├── secrets list|set|edit|delete  (added 2026-11-25)
   │   ├── github setup
   │   └── webhooks deliveries           ← kiln deliveries
   ├── completion <shell>
@@ -89,7 +91,7 @@ The conventions in section 2, without any full-screen UI. No server changes exce
 - [x] **`kiln view [RUN]`:** a run's jobs, their states and durations, and, for a failed job, its failing step and the command that shows its log.
 - [x] **`kiln watch [RUN]`:** redraws a run's jobs in place until it ends, then leaves a summary and exits with its result, so `git push && kiln watch && deploy` works. With no run it follows the run of HEAD on this branch, and waits up to 30 s for the server to create it, since the push's webhook may not have arrived yet (decided 2026-11-23; gh, glab and bk take the newest run instead, which can be the previous push's). Piped, it prints a line per job change instead of redrawing.
 - [x] **Pickers.** On a terminal, a command that needs a run and can't infer one shows an arrow-key list of recent runs (`inquire` or `dialoguer`).
-- [x] **`-o, --output <table|json|yaml>`** (decided 2026-11-23, in kubectl's style) on every command that reads data: `runs list`, `runs view`, `runs trigger`, `runner tokens list`, `webhooks deliveries`. `table` is the default. YAML is emitted with `yaml-rust2`, which the workspace already has, from the same `serde_json::Value` as JSON, so no new dependency. More formats (`name`, `wide`, a jq filter) can come later behind the same flag.
+- [x] **`-o, --output <table|json|yaml>`** (decided 2026-11-23, in kubectl's style) on every command that reads data: `runs list`, `runs view`, `runs trigger`, `view`, `runner tokens list`, `webhooks deliveries`, every `schedules` command, and `secrets list`, `set` and `edit`. `table` is the default. YAML is emitted with `yaml-rust2`, which the workspace already has, from the same `serde_json::Value` as JSON, so no new dependency. More formats (`name`, `wide`, a jq filter) can come later behind the same flag.
 - [x] **Shell completion** with `clap_complete`'s `CompleteEnv`: commands and flags, plus projects, run numbers and job names fetched from the server. Its dynamic engine is still behind `unstable-dynamic` (clap_complete 4.6.12), so the version is pinned exactly, as jj does (decided 2026-11-23). Users add `source <(COMPLETE=bash kiln)`, which `kiln completion bash` prints; it regenerates the glue on every shell start, so upgrades can't leave it stale. Values come from `KILN_SERVER` or the saved server within a second, else none.
 - [x] **Help and docs.** An Examples section in the main commands' help, help styled with the Ember accent and grouped into sections (clap has no subcommand groups, so `help.rs` lays out the root help), man pages (`clap_mangen`), and a generated Markdown command reference, [docs/reference/cli.md](../reference/cli.md) (`just cli-docs`; a test fails when it's stale).
 - [x] **Fix:** `kiln trigger --help` shows two defaults for `--ref`.

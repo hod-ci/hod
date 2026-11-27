@@ -1,12 +1,13 @@
 # Pipeline Format
 
-The design of Kiln's pipeline format. Each section says what we chose, why, and what we rejected. This doc keeps evolving; the ADRs ([ADR-0001](../adr/0001-protobuf-ir.md) to [ADR-0006](../adr/0006-components.md)) record each decision as it was made. Worked examples live in [`docs/examples/`](../examples/):
+The design of Kiln's pipeline format. Each section says what we chose, why, and what we rejected. This doc keeps evolving; the ADRs in [`docs/adr/`](../adr/) record each decision as it was made. What v0 builds today is marked; a key from this design that v0 doesn't have yet fails with "not supported in v0 yet". Worked examples live in [`docs/examples/`](../examples/):
 
 | File | What it shows |
 |---|---|
 | `kiln-pipeline.yaml` / `github-ci.yml` | A typical Go service (test, lint, build, deploy) in Kiln and in GitHub Actions |
 | `kiln-pipeline-advanced.yaml` / `github-ci-advanced.yml` | Cross-platform CLI, npm and Maven publishing, multi-arch image |
 | `kiln-pipeline-outputs.yaml` | Typed outputs: a `plan` job decides, the jobs after it read the answer (section 15) |
+| `kiln-pipeline-secrets.yaml` | Secrets and the job boundary: build without secrets, publish in a job of its own, deploy with an OIDC identity (section 16) |
 
 ---
 
@@ -33,10 +34,30 @@ The design of Kiln's pipeline format. Each section says what we chose, why, and 
 
 ## 1. YAML in a GitHub-like shape
 
-Pipelines are YAML at `.kiln/pipeline.yaml`, with a top-level `version:`. The keys follow GitHub Actions where the meaning is the same (`on`, `jobs`, `steps`, `needs`, `runs-on`, `matrix`, `services`, `env`, `environment`) so people moving from GitHub feel at home.
+Pipelines are YAML at `.kiln/pipeline.yaml`, with a top-level `version:`. The keys follow GitHub Actions where the meaning is the same (`on`, `jobs`, `steps`, `needs`, `runs-on`, `matrix`, `services`, `env`, and later `environment`) so people moving from GitHub feel at home.
 
 - **Strict schema.** Unknown keys are errors, not silently ignored. A typo like `default:` for `defaults:` fails validation instead of doing nothing.
 - **Errors point at file, line and column.**
+- **`version: 0`** is required, and is the only version.
+
+**Triggers (`on:`)** say which forge events start runs: a list (`on: [push, pull_request]`) or a mapping with filters.
+
+```yaml
+on:
+  push:
+    branches: [main, "release/*"]   # pushes to these branches
+    tags: ["v*"]                    # and tags matching these
+  pull_request:
+    branches: [main]                # pull requests into these base branches
+```
+
+- Patterns are globs on the name (Go's `path.Match`: `*` doesn't cross `/`).
+- `push` without filters fires for every branch and tag. With filters, a branch push needs `branches` to match and a tag needs `tags` to: `push: {tags: ["v*"]}` alone starts no branch runs.
+- `pull_request` without filters fires for every pull request; `branches` filters by the base branch. Fork pull requests don't run yet ([forges.md](forges.md)).
+- Manual runs (`kiln runs trigger`) and scheduled runs ([scheduling.md](scheduling.md)) always fire, whatever `on:` says. `kiln run` runs whatever `on:` says; `kiln plan` says whether it would fire.
+- **Not yet:** `paths` and `paths-ignore` filters (use `changed()` in `if:`, section 2), pull request `types`, and `manual` and `api` triggers with typed inputs.
+
+**Steps** have `run` (a script, run with `bash -eo pipefail` where the environment has bash, else `sh -e`), `name` (shown in logs and the API), `dir` (the working directory, relative to the workspace), `env`, `if`, and the keys of the sections below: `cache`, `files`, `outputs`, `push`, `timeout`, `allow_failure`, `secrets` and `identity`.
 
 **Why:** familiarity lowers the cost of switching. The common complaints about GitHub Actions are about the expression language, silent misconfiguration and untestable logic, not about YAML's shape (see [Dan Manges, "Solving the Pain that is CI/CD"](https://www.dan-manges.com/blog/solving-the-pain-that-is-ci-cd) and [WarpBuild, "GitHub Actions challenges"](https://warpbuild.com/blog/github-actions-challenges)).
 
@@ -96,9 +117,8 @@ Notes on the non-Linux platforms:
 - **macOS has no containers of its own.** Docker on a Mac runs *Linux* containers in a Linux VM. Anything that needs Xcode, Apple SDKs, signing or simulators runs in a macOS VM or directly on the machine. macOS VM images are tens of GB, take seconds to boot, and Apple's license limits each Mac to 2 macOS VMs (verify before relying on it).
 - **Windows containers are real** (Server Core, Nano Server), but large. With process isolation the image's Windows version must match the host's; Hyper-V isolation relaxes that at a cost.
 
-- When a job has no `image:`, it runs in its runner pool's **default image**: small (git, curl, a shell), versioned, and not an everything-image.
-- The **resolved image digest** is shown for every run in the UI and in `kiln plan`.
-- An org policy, `require_image: true`, makes `image:` mandatory for teams that want strict reproducibility.
+- When a job has no `image:`, it runs in its runner's **default image** (`--default-image`, `debian:12-slim` by default), or on the host for `runs-on: [macos]` or `[windows]`. Later, pool default images: small (git, curl, a shell), versioned, and not an everything-image.
+- **Not yet:** the resolved image digest shown for every run in the UI and in `kiln plan`, and an org policy, `require_image: true`, that makes `image:` mandatory.
 
 **Why:** an image pinned by digest is byte-for-byte the same in CI and on a laptop. This is the thing `act` can never offer for GitHub workflows, because GitHub's runner image is huge, changes weekly and has no versioned contract.
 
@@ -106,7 +126,7 @@ Notes on the non-Linux platforms:
 
 Pipelines select runners with `runs-on` labels, as in GitHub. They never name an executor.
 
-Runner pools are declared once in the org config repo, and each pool declares its executor:
+**Today** a runner's pool comes from its registration token, and the executor from the job: a job with an `image:` runs in a container (the `docker` CLI), and one without on the host, or in the runner's default image on Linux. **The design:** runner pools are declared once in the org config repo, and each pool declares its executor:
 
 ```yaml
 pools:
@@ -130,7 +150,7 @@ The control plane:
 2. Checks at compile time that the image's OS and type match the pool. For example, a Linux image on the `mac` pool fails before the run starts:
    `job cli (os=macos): image golang:1.23 is linux/arm64, pool "mac" runs macOS VM images`
 3. Without `image:`, uses the pool's default image if it has one, or runs directly on host pools.
-4. Routes fork PRs to the untrusted pool regardless of what the YAML says.
+4. Routes fork PRs to the untrusted pool regardless of what the YAML says. (Until then, fork PRs don't run at all.)
 
 The `host` executor is a fallback for teams with plain Mac or Windows machines who don't want to manage images. It gives up the reproducibility of section 4, so the UI marks host-executor runs.
 
@@ -140,14 +160,14 @@ The `host` executor is a fallback for teams with plain Mac or Windows machines w
 
 ## 6. Automatic checkout; toolchains from images or setup components
 
-**Checkout is automatic.** The source at the run's commit is an input of every job. Options and opt-out:
+**Checkout is automatic.** The source at the run's commit is an input of every job, a shallow clone with `.git` read-only. Options and an opt-out are planned (not in v0 yet):
 
 ```yaml
 checkout: false                              # jobs that don't need code
 checkout: { depth: 0, submodules: true, lfs: true }
 ```
 
-**Toolchains come from the image, or from first-party setup components:**
+**Toolchains come from the image**, and later from first-party setup components (section 10, not built yet):
 
 ```yaml
 steps:
@@ -185,15 +205,15 @@ GitHub's `setup-*` actions do much more than install a binary: they cache depend
 
 | Primitive | Pipeline syntax |
 |---|---|
-| Checkout | automatic, `checkout:` |
+| Checkout | automatic (`checkout:` options later) |
 | Step cache: skip a step on a content hash hit | `cache.inputs`, `files:` (see [ARCHITECTURE.md](../../ARCHITECTURE.md#caching)) |
 | Dependency cache: restore folders so a step runs faster | `cache:` (paths and key files, or presets) |
 | Secrets and OIDC identity, granted per step ([secrets.md](secrets.md)) | `secrets:`, `identity: { audience: ... }` |
-| Test results and static-analysis reports | `reports:` (JUnit, `go test -json`, SARIF) |
-| Annotations in the UI and on the forge PR | from `reports:` and `annotate:` |
+| Test results and static-analysis reports (not yet) | `reports:` (JUnit, `go test -json`, SARIF) |
+| Annotations in the UI and on the forge PR (not yet) | from `reports:` and `annotate:` |
 | Docker daemon for the job | `docker: true` (a daemon per job, [ADR-0012](../adr/0012-docker-in-jobs.md)) |
 | Image and executor | `image:`, `runs-on` (section 5) |
-| Interfaces for components | job environment, cache, post steps (section 10) |
+| Interfaces for components (not yet) | job environment, cache, post steps (section 10) |
 
 The step cache and the dependency cache are different features and look different in YAML: the step cache skips work, the dependency cache only speeds it up.
 
@@ -230,7 +250,7 @@ cache:
 - On the host executor only paths inside the workspace are cached; the host keeps its own caches.
 - It shares the step cache's scopes and retention, and tag runs don't use it ([runner-protocol.md](runner-protocol.md), section 8).
 
-**`annotate: tsc`** applies regex patterns to the step's log as it streams, like GitHub's problem matchers:
+**`annotate: tsc`** (not built yet) applies regex patterns to the step's log as it streams, like GitHub's problem matchers:
 
 ```yaml
 # kiln-components/presets/annotate/tsc.yaml
@@ -249,6 +269,8 @@ patterns:
 - Patterns run on the runner with Rust's `regex` crate (linear time) and a per-pattern time limit.
 
 ### Everything that runs code is an explicit first-party component
+
+Not built yet: components are KIL-96. Until then, steps call tools from their image, and log in with `secrets:` or `identity:` directly (section 16).
 
 | GitHub action behaviour | Kiln component |
 |---|---|
@@ -297,7 +319,7 @@ Kiln does **not** run GitHub actions and does not offer a GitHub Actions compati
 
 ## 10. Kiln components
 
-Components are Kiln's reuse mechanism. They are called **components**, not "actions", to avoid confusion with GitHub and any expectation of compatibility. There are two kinds.
+Not built yet (KIL-96). Components are Kiln's reuse mechanism. They are called **components**, not "actions", to avoid confusion with GitHub and any expectation of compatibility. There are two kinds.
 
 ### Step components: an OCI image plus a typed manifest
 
@@ -507,7 +529,7 @@ test:
   - Postgres's image starts a temporary server on its Unix socket only while it initialises, so the ports check is right for it, and a `pg_isready` without `-h 127.0.0.1` can pass too early.
 - **Logs.** Each service's output is a log of its own, kept like the job's (rest-api.md, section 5; `kiln logs --service <name>`). `kiln run` writes it to `logs/<job>/service-<name>.log` and prints a failed job's services' last lines (`--service-logs` prints all of it as it comes). A service that stops while the job runs is noted in the step's log; the job goes on, and the step that needed it fails on its own.
 - **Where they run:** container jobs only (a host job with services fails with `setup`, as on GitHub). With `docker: true`, they share the namespace with the job's Docker daemon. They need no runner capability: they aren't privileged.
-- **Not yet:** services for a single step, Compose files, a workspace mount for init scripts, per-service memory and CPU limits, and private images' credentials (with secrets, milestone 3).
+- **Not yet:** services for a single step, Compose files, a workspace mount for init scripts, per-service memory and CPU limits, and private images' credentials (`registries:`, not in v0 yet).
 
 **Prior art (services):** GitHub's `services` (the label as hostname in container jobs but `localhost` on the runner, which is its most-asked question; a wait only if the image has a health check), GitLab's `services` (aliases, a port wait, service logs behind `CI_DEBUG_SERVICES`), CircleCI's secondary images and Tekton's sidecars (one namespace, `localhost`), Bitbucket's per-service memory, Dagger's service bindings. Research: [docs/research/services.md](../research/services.md).
 
@@ -542,7 +564,8 @@ jobs:
 - **Only a succeeded job has outputs.** A job that reads outputs and nothing else of a need is skipped when the need didn't succeed (`dependency`), as any job is. One whose `if:` also reads the need's `result` decides for itself, and reading an output of a need that failed or was skipped is then an evaluation error, which fails it with `expression`, unless guarded: `jobs.plan.result == "success" && jobs.plan.outputs.publish`. GitHub reads an empty string instead, which hides the mistake. A job allowed to fail (`allow_failure:`) reads as a success but has no outputs.
 - **Matrices:** the instances must agree, as with files. Each value read is the one every succeeded instance wrote; two different values fail the reading job with `output_conflict`, naming the instances. Per-instance values wait for needing a single instance (KIL-38).
 - **Where they show up:** `kiln run` prints each job's outputs in its summary, and `--files <dir>` writes `<dir>/<job>.outputs.json`. The REST API's run and job endpoints list them (rest-api.md), and `kiln view` prints them under the jobs. On the server they are rows of `job_output_values` (server-state.md); an assignment carries only the outputs its job reads.
-- **Not yet:** a later step reading an earlier step's value in expressions (GitHub's `steps.<id>.outputs`), a `default:` per output, matrices built from outputs (KIL-36), per-instance outputs (KIL-38), A value that contains a granted secret fails the step (`bad_output`) instead of being silently dropped, as GitHub does (section 16).
+- **Not yet:** a later step reading an earlier step's value in expressions (GitHub's `steps.<id>.outputs`), a `default:` per output, matrices built from outputs (KIL-36), per-instance outputs (KIL-38).
+- **A value that contains a granted secret fails the step** (`bad_output`) instead of being silently dropped, as GitHub does (section 16).
 
 **Prior art (outputs):** GitHub's `$GITHUB_OUTPUT` and job `outputs:` (untyped strings, declared twice, empty when the producer was skipped, silently dropped when they contain a secret, 1 MB per job), GitLab's dotenv reports (`artifacts:reports:dotenv`, 5 KB per file), Tekton's `results` (one file per value at `$(results.x.path)`, typed `string`, `array`, `object`, 4 KB by default), Argo's `outputs.parameters` (with `default`), Buildkite's `meta-data` (100 KB, over 1 KB discouraged). Research: [docs/research/job-values.md](../research/job-values.md).
 

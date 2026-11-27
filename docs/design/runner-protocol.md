@@ -1,6 +1,6 @@
 # Runner protocol
 
-How the runner (`kiln-runner`, which people start with `kiln runner start`) and `kiln-server` talk: registration, getting work, leases, events and logs, cancellation, job files and the step cache. The messages are in [`proto/kiln/runner/v1/runner.proto`](../../proto/kiln/v1/runner.proto). Background: [prior art](../research/prior-art.md) (Semaphore's sync endpoint, Woodpecker's `Extend`, Buildkite's chunked logs, GitLab's long polling, GitHub's job tokens and just-in-time runners).
+How the runner (`kiln-runner`, which people start with `kiln runner start`) and `kiln-server` talk: registration, getting work, leases, events and logs, cancellation, job files and the step cache. The messages are in [`proto/kiln/runner/v1/runner.proto`](../../proto/kiln/runner/v1/runner.proto). Background: [prior art](../research/prior-art.md) (Semaphore's sync endpoint, Woodpecker's `Extend`, Buildkite's chunked logs, GitLab's long polling, GitHub's job tokens and just-in-time runners).
 
 ## 1. Shape
 
@@ -16,13 +16,14 @@ How the runner (`kiln-runner`, which people start with `kiln runner start`) and 
 | `PushJobEvents` | while a job runs, about every 500 ms | Step events and log chunks, in order; the reply can cancel the job |
 | `CompleteJob` | when a job ends | Final result, the files manifest and the output values |
 | `LookupCache` / `CommitCache` | per cached step | Check and fill the step cache |
-| `PrepareUpload` | per output or cache entry | Get a URL to upload a blob to |
+| `PrepareUpload` | per files archive or cache entry | Get a URL to upload a blob to |
+| `MintIdentity` | per `identity:` grant, before the step and at about 80% of each token's life | A signed OIDC token for the step ([secrets.md](secrets.md), phase S6) |
 
 ## 2. Registration and credentials
 
 Background: [ADR-0013](../adr/0013-runner-identity-and-job-tokens.md).
 
-- An admin creates a **registration token** (`kreg_…`) for a pool, reusable or one-time, with an optional expiry: `POST /api/v1/runner-tokens`, or `kiln runner tokens create`. Pools and tokens belong to one org ([ADR-0011](../adr/0011-multi-org.md)). Until pools are declared in the org config repo ([ADR-0003](../adr/0003-explicit-environments-and-runner-pools.md)), a token names its pool freely; the server's `KILN_RUNNER_TOKEN`, if set, is a bootstrap token for the pool `default`.
+- An admin creates a **registration token** (`kreg_…`) for a pool, reusable or one-time, with an optional expiry: `POST /api/v1/orgs/{org}/runner-tokens`, or `kiln runner tokens create`. Pools and tokens belong to one org ([ADR-0011](../adr/0011-multi-org.md)). Until pools are declared in the org config repo ([ADR-0003](../adr/0003-explicit-environments-and-runner-pools.md)), a token names its pool freely; the server's `KILN_RUNNER_TOKEN`, if set, is a bootstrap token for the pool `default`.
 - **A runner's identity is an Ed25519 key pair.** On first start, `kiln runner start --server URL` (with the token in `KILN_RUNNER_TOKEN`) generates a key and calls `RegisterRunner` with:
   - the registration token and the public key (32 bytes);
   - its name, labels, OS and architecture;
@@ -30,8 +31,8 @@ Background: [ADR-0013](../adr/0013-runner-identity-and-job-tokens.md).
   - its number of job slots;
   - whether it is **ephemeral**.
 - The server returns a runner ID and a first **access token**. The runner keeps its ID and private key in its state directory (`--state-dir`, by default `$XDG_STATE_HOME/kiln/runner`; the key file is readable only by its user), so a restarted runner keeps its identity and the jobs it was running.
-- **Access tokens** (`kacc_…`) last 1 h. Before one expires (at two thirds of its life), the runner calls `GetAccessToken` with a JWT ([RFC 7523](https://www.rfc-editor.org/rfc/rfc7523)) signed with its key: `iss` and `sub` are the runner ID, `aud` the server's public URL, `exp` at most 5 minutes away, and a `jti` the server remembers until then, so an assertion can't be replayed. A runner registers again only when the server refuses its key: it was deregistered (`DELETE /api/v1/runners/{id}`) or marked `gone`.
-- Every RPC except `RegisterRunner` and `GetAccessToken` sends a bearer token. `Sync` takes the runner's access token. A job's own RPCs (`PushJobEvents`, `CompleteJob`, `LookupCache`, `CommitCache` and `PrepareUpload`) take only that job's **job token** (section 4): it names the job and its lease, so the requests carry no lease, and a long job finishes even if the runner's access token lapsed. A job token for another job is refused with `PERMISSION_DENIED`, a dead one (the job ended, or went to another runner) with `UNAUTHENTICATED`.
+- **Access tokens** (`kacc_…`) last 1 h. Before one expires (at two thirds of its life), the runner calls `GetAccessToken` with a JWT ([RFC 7523](https://www.rfc-editor.org/rfc/rfc7523)) signed with its key: `iss` and `sub` are the runner ID, `aud` the server's public URL, `exp` at most 5 minutes away, and a `jti` the server remembers until then, so an assertion can't be replayed. A runner registers again only when the server refuses its key: it was deregistered (`DELETE /api/v1/orgs/{org}/runners/{id}`) or marked `gone`.
+- Every RPC except `RegisterRunner` and `GetAccessToken` sends a bearer token. `Sync` takes the runner's access token. A job's own RPCs (`PushJobEvents`, `CompleteJob`, `LookupCache`, `CommitCache`, `PrepareUpload` and `MintIdentity`) take only that job's **job token** (section 4): it names the job and its lease, so the requests carry no lease, and a long job finishes even if the runner's access token lapsed. A job token for another job is refused with `PERMISSION_DENIED`, a dead one (the job ended, or went to another runner) with `UNAUTHENTICATED`.
 - Tokens are random, carry a prefix (`kreg_`, `kacc_`, `kjob_`, `kpush_`) so secret scanners can recognise them, and are stored only as SHA-256 hashes.
 - **Ephemeral runners** (`kiln runner start --ephemeral`) keep their key in memory, take one job and exit; the server marks them `gone` when that job ends, and refuses their key from then on. With a **one-time registration token**, an autoscaler can start a runner with no long-lived secret on the machine (GitHub's just-in-time runners). This is the default for untrusted pull requests and autoscaled pools. Binding a one-time token to one specific job comes with an autoscaler.
 - **Capabilities, not version checks.** The server assigns a job only to a runner whose capabilities cover what the job needs. A job with `docker: true` needs `dind`; while no online runner offers it, the queued job's reason says so. Old runners keep running the jobs they can. The server can still refuse a runner outright: `RegisterRunner` fails, or `Sync` answers `stop`.
@@ -61,7 +62,7 @@ The runner sends its full state: runner ID, free slots, and every job it is runn
 
 **Dispatch**:
 - list the oldest queued jobs of the runner's org whose `runs-on` labels and required capabilities the runner has, without locking them;
-- for each candidate in turn, in its own transaction: lock the job's run with `SKIP LOCKED` (skipping a run another transaction is changing), move the job to `assigned` with a lease if it is still queued, and advance the run. Locking the run rather than the job keeps the lock order of every other transaction (run, then its jobs; server-state.md, section 4).
+- for each candidate in turn, in its own transaction: lock the job's run with `SKIP LOCKED` (skipping a run another transaction is changing), move the job to `assigned` with a lease if it is still queued, and advance the run. A host job with secrets (`alone`, [secrets.md](secrets.md) phase S5) goes only to a runner that holds no job, and nothing else is dispatched beside it; a busy runner whose oldest candidate must run alone gets nothing newer, so it drains. Locking the run rather than the job keeps the lock order of every other transaction (run, then its jobs; server-state.md, section 4).
 
 Jobs don't name a pool. A pool is runner-side configuration (executor, default image, registration tokens); jobs reach it through the labels its runners carry, and untrusted work is routed by labels such as `untrusted`.
 
@@ -74,14 +75,14 @@ Several servers can dispatch at once. Fairness between projects (so one busy pro
 ## 4. The job assignment
 
 The runner runs one job with the same engine as `kiln run` ([ADR-0010](../adr/0010-sync-engine-async-edges.md)). The assignment carries:
-- job ID, attempt number and lease. The attempt counts every assignment of the job, across the run's attempts, so each attempt has its own log;
+- job ID, its run's ID, attempt number and lease. The attempt counts every assignment of the job, across the run's attempts, so each attempt has its own log;
 - the **run attempt** (`run_attempt`, from 1): rerunning a run's failed jobs starts its next attempt. The engine passes it to steps as `KILN_RUN_ATTEMPT`;
 - the **job** (`kiln.v1.Job`) from the run's pipeline IR snapshot, the pipeline's vars, and the event (`kiln.v1.Event`). Other jobs aren't sent: the engine evaluates vars from the vars and the event exactly as it does locally;
 - what `jobs.<name>` reads in CEL: the results of the jobs it needs, by job key, a matrix's instances already combined, with the outputs the job's expressions read (only those, so a job that needs a large matrix doesn't get 64 KiB from each instance);
-- where to get the source: the commit SHA, the repository's own URL and, for repositories on the configured forge, the server's **git proxy** URL to clone from, authenticated by the job token ([ADR-0014](../adr/0014-git-through-the-server.md)). The token goes in an `http.extraHeader` set through the environment, never in a URL or `.git/config`, and `origin` is the repository's own URL afterwards;
+- where to get the source: the commit SHA, the repository's own URL and, for repositories on the configured forge, the server's **git proxy** URL to clone from, authenticated by the job token ([ADR-0014](../adr/0014-git-through-the-server.md)). The supervisor fetches through gitoxide with the token in an `Authorization` header sent to the proxy only, never in a URL, `.git/config` or a command line, and `origin` is the repository's own URL afterwards;
 - the jobs it needs, a matrix's instances one by one, in the order their files are laid into the workspace, with their files as download URLs;
-- the pool's default image and the **cancel grace period** (section 7);
-- a **job token** (`kjob_…`): valid only while this job is assigned or running under this lease, so ending or requeueing the job revokes it. It authenticates the clone, the job's RPCs and, later, OIDC token requests. The supervisor keeps it; the job process never sees it;
+- the pool's default image, the **cancel grace period** (section 7), and the job's time limits: the server's default for a job without `timeout:` and its cap (`job_timeout_ms`, `max_job_timeout_ms`; [pipeline-format.md](pipeline-format.md), section 13);
+- a **job token** (`kjob_…`): valid only while this job is assigned or running under this lease, so ending or requeueing the job revokes it. It authenticates the clone, the job's RPCs and its OIDC token requests (`MintIdentity`). The supervisor keeps it; the job process never sees it;
 - a **push token** (`kpush_…`) for each step granted `push:`, never on pull request runs. The engine gives that step alone the git config that sends `git push origin` through the proxy with the token, and the proxy refuses refs the step's patterns don't match;
 - the **secrets** the job's steps are granted (`secrets`, a name and a value each), each once whatever the number of steps granted it: the job's IR says which steps get which, and under which variable. Only steps whose `if:` holds for what the server knows count. The server sends them only after checking that the run isn't a fork's and that each secret is set for the project or org-wide and its rule releases it to the run; otherwise the job ends with `secret` before it is sent ([secrets.md](secrets.md), section 5). The supervisor takes them out of the assignment it keeps and hands them to the job process in `JobStart`, wiping its copies; both processes disable core dumps and `ptrace` (`PR_SET_DUMPABLE`).
 
@@ -111,7 +112,7 @@ Later: secrets sent encrypted to the runner's key pair, and the job payload sign
 **What the server does with expired leases.**
 - A background watcher, guarded by an advisory lock, looks for expired leases. The attempt ends as `error` / `runner_lost`, and the job:
   - goes back to the queue for free if the attempt never started (it never reached `running`), up to 10 times per run attempt, after which it ends as `error` / `runner_error`, so a broken runner can't loop forever;
-  - goes back to the queue if it had started, the job allows it (the default for ordinary jobs) and fewer than `max_attempts` (3) of its attempts have started in this run attempt (attempts that a `retry:` rule ran again don't count); otherwise it ends as `error` / `runner_lost`. Jobs in a deploy or concurrency group ([scheduling.md](scheduling.md)) will never be retried automatically once started, unless the pipeline opts in;
+  - goes back to the queue if it had started, the job allows it (the default for ordinary jobs) and fewer than `max_attempts` (3) of its attempts have started in this run attempt (attempts that a `retry:` rule ran again don't count); otherwise it ends as `error` / `runner_lost`. Jobs in a concurrency group ([pipeline-format.md](pipeline-format.md), section 12) are never retried automatically once started, since they might still be running; deploy groups will do the same, unless the pipeline opts in;
   - ends `cancelled` if it was `canceling`.
 - A job the runner completes with `failure`, `timed_out` or `error` is retried only by its pipeline's `retry:` rules ([pipeline-format.md](pipeline-format.md), section 13; [Buildkite's automatic retry rules, GitLab's `retry: when`](../research/prior-art.md)): the server queues it again as a new attempt. People rerun failed jobs through the API (`kiln runs rerun`; server-state.md, section 4).
 - The watcher also marks runners not seen for 10 minutes `gone`, and ends jobs no runner took within 24 hours as `error` / `no_runner`.
@@ -196,14 +197,14 @@ Scopes live inside an org and project ([ADR-0011](../adr/0011-multi-org.md)). Re
 ## 10. The runner process
 
 - `kiln-runner start` is an async supervisor. It runs the `RegisterRunner`, `GetAccessToken` and `Sync` loop, makes every network call and holds the credentials: its key, its access token and its jobs' tokens.
-- Each job runs in a child process, `kiln-runner job`, using the synchronous engine ([ADR-0010](../adr/0010-sync-engine-async-edges.md)). The child has no network access and no credentials. It talks to the supervisor over a pipe with length-prefixed protobuf (`proto/kiln/runner/internal/v1/job_process.proto`): it sends events, and asks for job files and cache entries to be fetched or stored. Each request is answered `found` (a directory), `not_found`, `stored` or with an error, `unavailable` (the server or blob store was unreachable or busy) or `failed` (anything else). The supervisor retries what may pass, twice, after 1 s and 4 s (as GitHub's and Buildkite's artifact uploads do), so an `unavailable` answer is final; the job then ends with `storage`.
+- Each job runs in a child process, `kiln-runner job`, using the synchronous engine ([ADR-0010](../adr/0010-sync-engine-async-edges.md)). The child has no network access and no credentials. It talks to the supervisor over a pipe with length-prefixed protobuf (`proto/kiln/runner/internal/v1/job_process.proto`): it sends events, and asks for job files and cache entries to be fetched or stored, and for steps' OIDC tokens. A storage request is answered `found` (a directory), `not_found` or `stored`, and an identity request with the token and how long it has left. Either can get an error instead: `unavailable` (the server or blob store was unreachable or busy) or `failed` (anything else). The supervisor retries what may pass, twice, after 1 s and 4 s (as GitHub's and Buildkite's artifact uploads do), so an `unavailable` answer is final; the job then ends with `storage`.
 - A job that crashes or hangs can't take down the loop that renews other jobs' leases.
 - Each job process runs in a process group of its own. The supervisor cancels a job by sending SIGTERM to the group, and SIGKILL after the grace period. When the job process exits, the supervisor kills whatever is left in the group, such as a server a step left in the background. A terminal's Ctrl-C reaches only the supervisor, which decides what happens to its jobs.
 - Apart from its identity, the runner keeps no state between jobs: workspaces are deleted when a job ends, and a killed runner's jobs come back through lease expiry.
 
 ## 11. Not yet
 
-- Secrets and encrypted job payloads; signed pipeline IR.
+- Secrets sent encrypted to the runner's key, and signed job payloads and pipeline IR.
 - Runner autoscaling (the Kubernetes executor); pools that stop taking new work while draining. (A `draining` runner already finishes its jobs and gets no new ones, but nothing sets that status yet.)
 - Streaming dispatch over a server stream, as an optimisation over long polling.
 - Debug sessions (`kiln debug <step>`) through the runner.
