@@ -1220,6 +1220,33 @@ jobs:
 }
 
 #[test]
+fn a_host_job_that_needs_a_container_is_a_config_failure() {
+    let f = Fixture::new("host-config");
+    let os = kiln_executor::Host::os_label();
+    let src = format!(
+        r#"
+version: 0
+on: [push]
+jobs:
+  dind:
+    runs-on: [{os}]
+    docker: true
+    retry: 2
+    steps: [{{run: "true"}}]
+"#
+    );
+    let (r, _) = f.run(&src, |_| {});
+    let dind = r.job("dind").unwrap();
+    // The same on every runner: a failure, not retried.
+    assert_eq!(
+        (dind.result, dind.code, dind.attempts),
+        (JobResult::Failure, Some(ReasonCode::Config), 1),
+        "{dind:#?}"
+    );
+    assert_eq!(dind.reason, "docker: true needs a container job");
+}
+
+#[test]
 fn a_retried_instance_frees_its_max_parallel_slot() {
     let f = Fixture::new("retry-max-parallel");
     let mark = f.dir.join("failed-once");

@@ -931,6 +931,30 @@ async fn retries_requeue_a_job_until_its_rule_runs_out() {
 }
 
 #[tokio::test]
+async fn a_config_failure_is_neither_retried_nor_allowed() {
+    let Some(store) = kiln_store::testing::database().await else {
+        return;
+    };
+    let org = store.ensure_org("acme").await.unwrap();
+    let r = runner(&store, org).await;
+    let run = plan_in(&store, org, "web", FAILURES, push("main")).await;
+    // An image no runner can pull would fail the same way again.
+    finish(&store, org, run, r, "flaky", Some(ReasonCode::Config)).await;
+    finish(&store, org, run, r, "lint", Some(ReasonCode::Config)).await;
+    let (_, jobs) = state(&store, org, run).await;
+    assert_eq!(jobs["flaky"], "failure", "not retried");
+    assert_eq!(jobs["after"], "skipped");
+    let flaky = job_id(&store, org, run, "flaky").await;
+    assert_eq!(store.job_attempts(org, flaky).await.unwrap().len(), 1);
+    let (_, rows) = store.get_run(org, run).await.unwrap().unwrap();
+    let lint = rows.iter().find(|j| j.name == "lint").unwrap();
+    assert_eq!(lint.result.map(|r| r.as_str()), Some("failure"));
+    assert!(!lint.allowed, "allow_failure: doesn't take it");
+    let (code, _) = reason(&store, org, run, "lint").await;
+    assert_eq!(code.as_deref(), Some("config"));
+}
+
+#[tokio::test]
 async fn an_allowed_failure_reads_as_success() {
     let Some(store) = kiln_store::testing::database().await else {
         return;

@@ -387,12 +387,9 @@ pub async fn complete_job(
 /// whether its `allow_failure:` allows the failure.
 fn after_failure(pipeline_ir: &[u8], facts: &RetryFacts, end: &Ending) -> (Option<usize>, bool) {
     use kiln_pipeline::failure::{self, Cause};
-    // A bad output would be written the same again, as in the engine
-    // (`JobReport::cause`).
-    if matches!(
-        end.code,
-        Some(ReasonCode::BadOutput | ReasonCode::BadExport)
-    ) {
+    // A bad output or export would be written the same again, a config
+    // error would come back, as in the engine (`JobReport::cause`).
+    if end.code.is_some_and(|c| !c.retried()) {
         return (None, false);
     }
     let cause = match end.result {

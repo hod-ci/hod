@@ -970,8 +970,12 @@ status_enum! {
         Secret = "secret",
         /// An expression (`if:`, `image`, `env`) couldn't be evaluated.
         Expression = "expression",
-        /// Preparing the job failed: the image pull, the container, the
-        /// workspace.
+        /// The job asks for something that can't work, on any runner: an
+        /// image that doesn't exist or may not be pulled, `docker: true` or
+        /// services on a job that runs on the host.
+        Config = "config",
+        /// Preparing the job failed on the runner: the image pull (a
+        /// registry that didn't answer), the container, the workspace.
         Setup = "setup",
         /// Fetching the files of a job it needs, or storing its own,
         /// failed.
@@ -1005,12 +1009,22 @@ impl ReasonCode {
         use ReasonCode::*;
         match self {
             Script | MissingOutput | BadOutput | BadExport | OutputConflict | Secret
-            | Expression | Post => JobResult::Failure,
+            | Expression | Post | Config => JobResult::Failure,
             Setup | Storage | Checkout | RunnerError | RunnerLost | NoRunner => JobResult::Error,
             Condition | Dependency => JobResult::Skipped,
             Cancelled | Superseded => JobResult::Cancelled,
             Timeout => JobResult::TimedOut,
         }
+    }
+
+    /// Whether `retry:` and `allow_failure:` apply to a job that ended with
+    /// this code. Not to a bad output or export, or a config error: the
+    /// job would end the same way again.
+    pub fn retried(self) -> bool {
+        !matches!(
+            self,
+            ReasonCode::BadOutput | ReasonCode::BadExport | ReasonCode::Config
+        )
     }
 }
 

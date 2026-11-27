@@ -99,7 +99,8 @@ A job's **status** says where it is; once it has ended, its **result** says how,
 | `secret` | failure | the server, at assignment: a granted secret isn't set, its rule doesn't release it to the run, or the run is a fork's; engine: a granted secret has no value (`kiln run`) |
 | `output_conflict` | failure | engine: two needed jobs have one path with different contents; `decide_job`, engine: instances of a needed matrix wrote different values for an output the job reads |
 | `expression` | failure | `decide_job` (`if:`), engine (`image`, `env`, a step's `if:` or `env`) |
-| `setup` | error | engine: image pull, container start, workspace |
+| `config` | failure | engine: an image that doesn't exist or may not be pulled, `docker: true` or services on a host job (execution.md, section 1); never retried, never allowed |
+| `setup` | error | engine: image pull (the registry didn't answer), container start, workspace |
 | `storage` | error | engine: fetching a needed job's files or storing its own failed (on a runner, after the supervisor's retries) |
 | `checkout` | error | runner: cloning the source failed |
 | `runner_error` | error | runner: the job process died without a result; server: assigned 10 times without starting |

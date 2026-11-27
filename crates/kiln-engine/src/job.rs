@@ -73,13 +73,13 @@ pub(crate) fn prepare(
         Placement::Docker(image) => (ctx.opts.docker.clone(), image),
         Placement::Host if job.docker => {
             return Err((
-                ReasonCode::Setup,
+                ReasonCode::Config,
                 "docker: true needs a container job, and this one runs on the host".into(),
             ));
         }
         Placement::Host if !job.services.is_empty() => {
             return Err((
-                ReasonCode::Setup,
+                ReasonCode::Config,
                 "services need a container job, and this one runs on the host".into(),
             ));
         }
@@ -383,12 +383,12 @@ pub(crate) fn run_work(work: JobWork, ctx: &RunCtx) -> JobReport {
         Ok((code, reason, steps)) => (code, reason, steps),
         // Cancelling removes the job's container, which can make starting
         // it fail: that is the cancel, not a setup error.
-        Err(reason) if let Some(why) = work.cancelled(ctx) => (
+        Err(failed) if let Some(why) = work.cancelled(ctx) => (
             Some(ReasonCode::Cancelled),
-            format!("{why} ({reason})"),
+            format!("{why} ({})", failed.message),
             Vec::new(),
         ),
-        Err(reason) => (Some(ReasonCode::Setup), reason, Vec::new()),
+        Err(failed) => (Some(failed.code), failed.message, Vec::new()),
     };
     drop(done);
     // Stopped by its watchdog (and not cancelled first): it timed out.
@@ -446,12 +446,28 @@ type Log<'a> = &'a dyn Fn(Option<usize>, &str);
 /// Runs a prepared job's steps in a fresh workspace, collecting the values
 /// they write to their `outputs:` into `outputs`. An `Err` is a setup
 /// error; every other way a job ends is in the `Executed`.
+/// Why a job's environment couldn't be prepared: `setup` (the machine's
+/// fault, unless said otherwise) or `config` (the job's).
+struct SetupFailed {
+    code: ReasonCode,
+    message: String,
+}
+
+impl From<String> for SetupFailed {
+    fn from(message: String) -> SetupFailed {
+        SetupFailed {
+            code: ReasonCode::Setup,
+            message,
+        }
+    }
+}
+
 fn execute(
     work: &JobWork,
     ctx: &RunCtx,
     log: Log<'_>,
     outputs: &mut BTreeMap<String, ir::OutputValue>,
-) -> Result<Executed, String> {
+) -> Result<Executed, SetupFailed> {
     let job = &work.name;
     let path = kiln_pipeline::path_name(job);
     let workspace = ctx.dir.join("work").join(&path);
@@ -527,7 +543,14 @@ fn execute(
     let mut env = work
         .executor
         .start(&spec, &mut setup)
-        .map_err(|e| Chain(&e).to_string())?;
+        .map_err(|e| SetupFailed {
+            // The same on every runner: the image isn't there, say.
+            code: match e.kind() {
+                kiln_executor::ErrorKind::Config => ReasonCode::Config,
+                _ => ReasonCode::Setup,
+            },
+            message: Chain(&e).to_string(),
+        })?;
     for s in &work.services {
         ctx.reporter.report(RunEvent::ServiceReady {
             job: job.clone(),

@@ -47,6 +47,10 @@ pub enum JobOutcome {
     JOB_OUTCOME_BAD_EXPORT = 14i32,
     /// A component's `post:` failed in a job that had otherwise succeeded.
     JOB_OUTCOME_POST = 15i32,
+    /// The job asks for something that can't work on any runner: an image
+    /// that doesn't exist or may not be pulled, docker: true or services on a
+    /// host job. A failure, never retried.
+    JOB_OUTCOME_CONFIG = 16i32,
 }
 impl JobOutcome {
     ///Idiomatic alias for [`Self::JOB_OUTCOME_UNSPECIFIED`]; `Debug` prints the variant name.
@@ -97,6 +101,9 @@ impl JobOutcome {
     ///Idiomatic alias for [`Self::JOB_OUTCOME_POST`]; `Debug` prints the variant name.
     #[allow(non_upper_case_globals)]
     pub const Post: Self = Self::JOB_OUTCOME_POST;
+    ///Idiomatic alias for [`Self::JOB_OUTCOME_CONFIG`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const Config: Self = Self::JOB_OUTCOME_CONFIG;
 }
 impl ::core::default::Default for JobOutcome {
     fn default() -> Self {
@@ -208,6 +215,7 @@ impl ::buffa::Enumeration for JobOutcome {
             13i32 => ::core::option::Option::Some(Self::JOB_OUTCOME_SECRET),
             14i32 => ::core::option::Option::Some(Self::JOB_OUTCOME_BAD_EXPORT),
             15i32 => ::core::option::Option::Some(Self::JOB_OUTCOME_POST),
+            16i32 => ::core::option::Option::Some(Self::JOB_OUTCOME_CONFIG),
             _ => ::core::option::Option::None,
         }
     }
@@ -232,6 +240,7 @@ impl ::buffa::Enumeration for JobOutcome {
             Self::JOB_OUTCOME_SECRET => "JOB_OUTCOME_SECRET",
             Self::JOB_OUTCOME_BAD_EXPORT => "JOB_OUTCOME_BAD_EXPORT",
             Self::JOB_OUTCOME_POST => "JOB_OUTCOME_POST",
+            Self::JOB_OUTCOME_CONFIG => "JOB_OUTCOME_CONFIG",
         }
     }
     fn from_proto_name(name: &str) -> ::core::option::Option<Self> {
@@ -280,6 +289,9 @@ impl ::buffa::Enumeration for JobOutcome {
                 ::core::option::Option::Some(Self::JOB_OUTCOME_BAD_EXPORT)
             }
             "JOB_OUTCOME_POST" => ::core::option::Option::Some(Self::JOB_OUTCOME_POST),
+            "JOB_OUTCOME_CONFIG" => {
+                ::core::option::Option::Some(Self::JOB_OUTCOME_CONFIG)
+            }
             _ => ::core::option::Option::None,
         }
     }
@@ -301,6 +313,7 @@ impl ::buffa::Enumeration for JobOutcome {
             Self::JOB_OUTCOME_SECRET,
             Self::JOB_OUTCOME_BAD_EXPORT,
             Self::JOB_OUTCOME_POST,
+            Self::JOB_OUTCOME_CONFIG,
         ]
     }
 }

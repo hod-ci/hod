@@ -46,6 +46,7 @@ pub(crate) fn outcome(code: Option<ReasonCode>) -> rp::JobOutcome {
         Some(ReasonCode::OutputConflict) => O::JOB_OUTCOME_OUTPUT_CONFLICT,
         Some(ReasonCode::Secret) => O::JOB_OUTCOME_SECRET,
         Some(ReasonCode::Expression) => O::JOB_OUTCOME_EXPRESSION,
+        Some(ReasonCode::Config) => O::JOB_OUTCOME_CONFIG,
         Some(ReasonCode::Setup) => O::JOB_OUTCOME_SETUP,
         Some(ReasonCode::Storage) => O::JOB_OUTCOME_STORAGE,
         Some(ReasonCode::Checkout) => O::JOB_OUTCOME_CHECKOUT,

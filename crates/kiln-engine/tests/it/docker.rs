@@ -236,6 +236,11 @@ jobs:
   noimage:
     image: kiln.invalid/does-not-exist:never
     steps: [{{run: "true"}}]
+  badimage:
+    image: Kiln/Upper:1
+    retry: 3
+    allow_failure: true
+    steps: [{{run: "true"}}]
 "#
     );
     let Some((r, _)) = run_in_docker("fail", &pipeline, false) else {
@@ -255,6 +260,19 @@ jobs:
         noimage.reason.contains("does-not-exist"),
         "{}",
         noimage.reason
+    );
+    // An image no runner can pull is the job's fault: a failure that
+    // neither retry: nor allow_failure: takes. A registry that doesn't
+    // answer (noimage's) stays a setup error.
+    let badimage = r.job("badimage").unwrap();
+    assert_eq!(badimage.result, JobResult::Failure);
+    assert_eq!(badimage.code, Some(ReasonCode::Config));
+    assert_eq!(badimage.attempts, 1);
+    assert!(!badimage.allowed);
+    assert!(
+        badimage.reason.contains("invalid reference format"),
+        "{}",
+        badimage.reason
     );
 }
 

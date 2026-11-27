@@ -3646,6 +3646,7 @@
           "output_conflict",
           "secret",
           "expression",
+          "config",
           "setup",
           "storage",
           "checkout",

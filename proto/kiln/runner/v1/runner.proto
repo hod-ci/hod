@@ -417,6 +417,10 @@ enum JobOutcome {
   JOB_OUTCOME_BAD_EXPORT = 14;
   // A component's `post:` failed in a job that had otherwise succeeded.
   JOB_OUTCOME_POST = 15;
+  // The job asks for something that can't work on any runner: an image
+  // that doesn't exist or may not be pulled, docker: true or services on a
+  // host job. A failure, never retried.
+  JOB_OUTCOME_CONFIG = 16;
 }
 
 // CompleteJobResponse acknowledges a completed job.

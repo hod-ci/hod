@@ -222,14 +222,11 @@ impl JobReport {
     }
 
     /// Why it didn't succeed, as the failure rules see it (`None` when it
-    /// did, or was skipped or cancelled, or wrote a bad output, which
-    /// neither `retry:` nor `allow_failure:` takes: it would write the same
-    /// again).
+    /// did, or was skipped or cancelled, or ended with a code neither
+    /// `retry:` nor `allow_failure:` takes, such as a bad output: it would
+    /// end the same way again, [`ReasonCode::retried`]).
     pub fn cause(&self) -> Option<Cause> {
-        if matches!(
-            self.code,
-            Some(ReasonCode::BadOutput | ReasonCode::BadExport)
-        ) {
+        if self.code.is_some_and(|c| !c.retried()) {
             return None;
         }
         match self.result {
