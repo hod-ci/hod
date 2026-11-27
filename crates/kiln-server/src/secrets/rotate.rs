@@ -68,8 +68,10 @@ pub async fn rotate(store: &Store, keys: &Keyring) -> Result<Report, kiln_store:
             }
         }
     }
-    for key in store.all_oidc_keys().await? {
-        if key.sealed.kek_id == primary {
+    for key in store.oidc_keys().await? {
+        // One under a key the server doesn't have was replaced when it
+        // started (oidc::Issuer::ensure_key); it retires by itself.
+        if key.sealed.kek_id == primary || !keys.knows(&key.sealed.kek_id) {
             continue;
         }
         match keys.rewrap(Context::OidcKey(&key.kid), &key.sealed).await {
@@ -98,7 +100,8 @@ pub async fn rotate(store: &Store, keys: &Keyring) -> Result<Report, kiln_store:
     Ok(report)
 }
 
-/// How many data keys each KEK wrapped: secrets' and OIDC signing keys'.
+/// How many data keys each KEK wrapped: secrets' and published OIDC
+/// signing keys'.
 async fn kek_counts(store: &Store) -> Result<Vec<(String, u64)>, kiln_store::Error> {
     let mut counts = store.secret_kek_counts().await?;
     for (id, n) in store.oidc_kek_counts().await? {
@@ -110,36 +113,60 @@ async fn kek_counts(store: &Store) -> Result<Vec<(String, u64)>, kiln_store::Err
     Ok(counts)
 }
 
-/// What the server checks when it starts: every stored data key must be
+/// "1 OIDC signing key", "2 OIDC signing keys".
+fn signing_keys(n: u64) -> String {
+    if n == 1 {
+        "1 OIDC signing key".into()
+    } else {
+        format!("{n} OIDC signing keys")
+    }
+}
+
+/// What the server checks when it starts: every stored secret must be
 /// wrapped by a key it has. Returns warnings for data keys still under old
-/// keys; an error if any is under a key it doesn't have, or if secrets
-/// exist and no key is configured.
+/// keys; an error if a secret is under a key it doesn't have, or if
+/// secrets exist and no key is configured. OIDC signing keys never stop
+/// the server: one under a key it doesn't have is replaced
+/// ([`crate::oidc::Issuer::ensure_key`]), with a warning.
 pub async fn check_keys(store: &Store, keys: Option<&Keyring>) -> Result<Vec<String>, String> {
-    let counts = kek_counts(store)
-        .await
-        .map_err(|e| format!("checking stored secrets: {e}"))?;
-    let total: u64 = counts.iter().map(|(_, n)| n).sum();
+    let checking = |e: kiln_store::Error| format!("checking stored secrets: {e}");
+    let secrets = store.secret_kek_counts().await.map_err(checking)?;
+    let signing = store.oidc_kek_counts().await.map_err(checking)?;
+    let total: u64 = secrets.iter().map(|(_, n)| n).sum();
     let Some(keys) = keys else {
         if total > 0 {
             return Err(format!(
-                "{total} secrets or OIDC signing keys are stored, but no key opens them: set \
+                "{total} secrets are stored, but no key opens them: set \
                  KILN_SECRETS_KEY_FILE or secrets.key_file to the key they were stored with"
             ));
         }
         return Ok(Vec::new());
     };
     let mut warnings = Vec::new();
-    for (kek_id, n) in counts {
-        if !keys.knows(&kek_id) {
+    for (kek_id, n) in &secrets {
+        if !keys.knows(kek_id) {
             return Err(format!(
-                "{n} secrets and OIDC signing keys are wrapped by key {kek_id}, which isn't in secrets.key_file or \
+                "{n} secrets are wrapped by key {kek_id}, which isn't in secrets.key_file or \
                  secrets.old_key_files: add that key file back"
             ));
         }
         if kek_id != keys.primary_id() {
             warnings.push(format!(
-                "{n} secrets and OIDC signing keys are still wrapped by old key {kek_id}: run \
-                 kiln-server rotate-key"
+                "{n} secrets are still wrapped by old key {kek_id}: run kiln-server rotate-key"
+            ));
+        }
+    }
+    for (kek_id, n) in &signing {
+        if !keys.knows(kek_id) {
+            warnings.push(format!(
+                "{} wrapped by key {kek_id}, which isn't configured, can't sign: a new \
+                 signing key replaces them, so update keys pasted into Vault or uploaded to GCP",
+                signing_keys(*n)
+            ));
+        } else if kek_id != keys.primary_id() {
+            warnings.push(format!(
+                "{} still wrapped by old key {kek_id}: run kiln-server rotate-key",
+                signing_keys(*n)
             ));
         }
     }

@@ -643,17 +643,21 @@ impl Executor for Docker {
                 format!("{}:{OUTPUTS}", outputs.display()),
             ]);
         }
+        // In memory only, never in the container's layer or a volume. Root
+        // owns both directories and writes the files in them, owned by the
+        // step's user, mode 0400: a step can read and list them but can't
+        // put anything there, such as a symlink for root's next write to
+        // follow.
         if job.secrets.is_some() {
-            // In memory only, never in the container's layer or a volume.
             args.extend([
                 "--tmpfs".into(),
-                format!("{SECRETS}:rw,noexec,nosuid,nodev,size=1m,mode=0700"),
+                format!("{SECRETS}:rw,noexec,nosuid,nodev,size=1m,mode=0755"),
             ]);
         }
         if job.identity.is_some() {
             args.extend([
                 "--tmpfs".into(),
-                format!("{IDENTITY}:rw,noexec,nosuid,nodev,size=1m,mode=0700"),
+                format!("{IDENTITY}:rw,noexec,nosuid,nodev,size=1m,mode=0755"),
             ]);
         }
         // Keep the container alive until it is removed; exit at once on TERM.
@@ -680,7 +684,7 @@ impl Executor for Docker {
             res.remove(self);
             return Err(e);
         }
-        let mut container = Container {
+        let container = Container {
             docker: self.clone(),
             name: job.name.clone(),
             identity: id,
@@ -692,18 +696,6 @@ impl Executor for Docker {
             user: None,
             finished: false,
         };
-        if container.secrets {
-            // Every step can list the directory, empty while it has no
-            // secrets; the tmpfs starts out root's.
-            container.user().and_then(|user| {
-                self.output(&["exec", "--user", "0", &job.name, "chown", &user, SECRETS])
-            })?;
-        }
-        if container.identity_dir {
-            container.user().and_then(|user| {
-                self.output(&["exec", "--user", "0", &job.name, "chown", &user, IDENTITY])
-            })?;
-        }
         Ok(Box::new(container))
     }
 }
@@ -752,7 +744,7 @@ impl Container {
         for s in secrets {
             let path = format!("{SECRETS}/{}", s.name);
             paths.push(path.clone());
-            let script = "umask 077; rm -f \"$1\" && cat >\"$1\" && chown \"$2\" \"$1\" && chmod 0400 \"$1\"";
+            let script = "umask 077; rm -f \"$1\" && cat >\"$1\" && chown -h \"$2\" \"$1\" && chmod 0400 \"$1\"";
             let args = [
                 "exec",
                 "-i",
@@ -803,7 +795,7 @@ impl IdentityFiles for ContainerIdentity {
     fn write(&self, name: &str, token: &str) -> Result<(), Error> {
         // Written beside it, then renamed over it: a reader never sees half
         // a token.
-        let script = "umask 077; t=\"$1.new\"; rm -f \"$t\" && cat >\"$t\" && chown \"$2\" \"$t\" && chmod 0400 \"$t\" && mv -f \"$t\" \"$1\"";
+        let script = "umask 077; t=\"$1.new\"; rm -f \"$t\" && cat >\"$t\" && chown -h \"$2\" \"$t\" && chmod 0400 \"$t\" && mv -f \"$t\" \"$1\"";
         let path = format!("{IDENTITY}/{name}");
         let args = [
             "exec",

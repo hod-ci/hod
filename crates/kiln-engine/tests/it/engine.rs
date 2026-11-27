@@ -1524,7 +1524,7 @@ impl kiln_engine::Identities for FakeIdentities {
         let n = self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         Ok(kiln_engine::Token {
             value: format!("jwt-{step}-{}-{}-{n:04}", grant.name, grant.audience).into(),
-            expires_at: Some(std::time::SystemTime::now() + Duration::from_millis(1500)),
+            expires_in: Some(Duration::from_millis(1500)),
         })
     }
 }
@@ -1543,8 +1543,10 @@ jobs:
           test "$(stat -c %a "$KILN_IDENTITY_TOKEN_FILE")" = 400
           a=$(cat "$KILN_IDENTITY_TOKEN_FILE")
           echo "token $a"
-          sleep 2
-          test "$a" != "$(cat "$KILN_IDENTITY_TOKEN_FILE")" && echo refreshed
+          for i in $(seq 100); do
+            if [ "$a" != "$(cat "$KILN_IDENTITY_TOKEN_FILE")" ]; then echo refreshed; break; fi
+            sleep 0.1
+          done
         identity: {audience: sts.amazonaws.com}
       - run: test -z "${KILN_IDENTITY_TOKEN_FILE:-}" && echo after
 "#;

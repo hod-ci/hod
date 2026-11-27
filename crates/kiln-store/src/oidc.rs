@@ -30,6 +30,8 @@ pub struct OidcKey {
     pub activates_at: OffsetDateTime,
     /// When it leaves the JWKS; `None` while it is the newest key.
     pub retires_at: Option<OffsetDateTime>,
+    /// Whether it has activated, by the database's clock.
+    pub active: bool,
 }
 
 /// A key to store.
@@ -74,11 +76,11 @@ impl Store {
     /// keys a token may be signed with.
     pub async fn oidc_keys(&self) -> Result<Vec<OidcKey>> {
         let rows = sqlx::query!(
-            "SELECT kid, public_der, format, kek_id, wrapped_key, ciphertext, created_at,
-                    activates_at, retires_at
+            r#"SELECT kid, public_der, format, kek_id, wrapped_key, ciphertext, created_at,
+                    activates_at, retires_at, activates_at <= kiln_now() AS "active!"
              FROM oidc_keys
              WHERE retires_at IS NULL OR retires_at > kiln_now()
-             ORDER BY activates_at, created_at, kid"
+             ORDER BY activates_at, created_at, kid"#
         )
         .fetch_all(&self.pool)
         .await?;
@@ -96,6 +98,7 @@ impl Store {
                 created_at: r.created_at,
                 activates_at: r.activates_at,
                 retires_at: r.retires_at,
+                active: r.active,
             })
             .collect())
     }
@@ -186,10 +189,13 @@ impl Store {
         Ok(())
     }
 
-    /// How many signing keys each key-encryption key wrapped.
+    /// How many published signing keys each key-encryption key wrapped.
+    /// Retired keys don't count: nothing opens them again.
     pub async fn oidc_kek_counts(&self) -> Result<Vec<(String, u64)>> {
         let rows = sqlx::query!(
-            r#"SELECT kek_id, count(*) AS "n!" FROM oidc_keys GROUP BY kek_id ORDER BY kek_id"#
+            r#"SELECT kek_id, count(*) AS "n!" FROM oidc_keys
+               WHERE retires_at IS NULL OR retires_at > kiln_now()
+               GROUP BY kek_id ORDER BY kek_id"#
         )
         .fetch_all(&self.pool)
         .await?;
@@ -219,34 +225,6 @@ impl Store {
         .await?
         .rows_affected()
             == 1)
-    }
-
-    /// Every signing key, retired ones included: what rotating the KEK
-    /// rewraps.
-    pub async fn all_oidc_keys(&self) -> Result<Vec<OidcKey>> {
-        let rows = sqlx::query!(
-            "SELECT kid, public_der, format, kek_id, wrapped_key, ciphertext, created_at,
-                    activates_at, retires_at
-             FROM oidc_keys ORDER BY activates_at, kid"
-        )
-        .fetch_all(&self.pool)
-        .await?;
-        Ok(rows
-            .into_iter()
-            .map(|r| OidcKey {
-                kid: r.kid,
-                public_der: r.public_der,
-                sealed: Sealed {
-                    format: r.format,
-                    kek_id: r.kek_id,
-                    wrapped_key: r.wrapped_key,
-                    ciphertext: r.ciphertext,
-                },
-                created_at: r.created_at,
-                activates_at: r.activates_at,
-                retires_at: r.retires_at,
-            })
-            .collect())
     }
 
     /// Records a token signed for a step.

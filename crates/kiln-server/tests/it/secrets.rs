@@ -140,11 +140,7 @@ async fn rotation_rewraps_every_data_key_and_startup_checks_the_keys() {
 
     // Secrets exist: no key, or a key that didn't seal them, won't start.
     let err = start(&store, &k.config(&[])).await.err().unwrap();
-    // 3 secrets, and the OIDC signing key the server made.
-    assert!(
-        err.contains("4 secrets or OIDC signing keys are stored"),
-        "{err}"
-    );
+    assert!(err.contains("3 secrets are stored"), "{err}");
     let err = start(&store, &k.config(&[&c])).await.err().unwrap();
     assert!(err.contains(ring_a.primary_id()), "{err}");
     assert!(err.contains("add that key file back"), "{err}");
@@ -156,11 +152,16 @@ async fn rotation_rewraps_every_data_key_and_startup_checks_the_keys() {
     let warnings = rotate::check_keys(&store, Some(&ring_ba)).await.unwrap();
     assert_eq!(
         warnings,
-        [format!(
-            "4 secrets and OIDC signing keys are still wrapped by old key {}: run \
-             kiln-server rotate-key",
-            ring_a.primary_id()
-        )]
+        [
+            format!(
+                "3 secrets are still wrapped by old key {}: run kiln-server rotate-key",
+                ring_a.primary_id()
+            ),
+            format!(
+                "1 OIDC signing key still wrapped by old key {}: run kiln-server rotate-key",
+                ring_a.primary_id()
+            )
+        ]
     );
     let report = rotate::rotate(&store, &ring_ba).await.unwrap();
     assert_eq!(
@@ -186,6 +187,43 @@ async fn rotation_rewraps_every_data_key_and_startup_checks_the_keys() {
     // A can go: B alone opens everything.
     let app = start(&store, &k.config(&[&b])).await.unwrap();
     assert_values_open(&store, app.secrets.as_ref().unwrap(), org, project).await;
+}
+
+#[tokio::test]
+async fn signing_keys_never_stop_the_server_starting() {
+    let Some(store) = kiln_store::testing::database().await else {
+        return;
+    };
+    let k = Keys::new();
+    let (a, c) = (k.key("a.key"), k.key("c.key"));
+    // A key, no secrets: the server makes a signing key with it.
+    let app = start(&store, &k.config(&[&a])).await.unwrap();
+    let first = store.oidc_keys().await.unwrap();
+    assert_eq!(first.len(), 1);
+    drop(app);
+    // The key is gone: the server still starts, with no issuer.
+    let app = start(&store, &k.config(&[])).await.unwrap();
+    assert!(app.oidc.is_none());
+    // Another key: it starts, warns, and a new signing key replaces the one
+    // it can't open.
+    let app = start(&store, &k.config(&[&c])).await.unwrap();
+    let ring_c = app.secrets.clone().unwrap();
+    let keys = store.oidc_keys().await.unwrap();
+    assert_eq!(keys.len(), 1, "the unopenable key retired: {keys:?}");
+    assert_eq!(keys[0].sealed.kek_id, ring_c.primary_id());
+    assert_ne!(keys[0].kid, first[0].kid);
+    app.oidc
+        .as_ref()
+        .unwrap()
+        .sign(&Default::default())
+        .await
+        .unwrap();
+    assert!(
+        rotate::check_keys(&store, Some(&ring_c))
+            .await
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[tokio::test]

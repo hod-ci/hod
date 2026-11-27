@@ -91,7 +91,7 @@ async fn a_step_gets_a_token_for_each_grant_and_nothing_else() {
     assert_eq!(c["aud"], "sts.amazonaws.com");
     assert_eq!(c["exp"].as_i64().unwrap() - c["iat"].as_i64().unwrap(), 300);
     assert!(c["nbf"].as_i64().unwrap() < c["iat"].as_i64().unwrap());
-    assert_eq!(got.expires_at_ms / 1000, c["exp"].as_i64().unwrap());
+    assert_eq!(got.expires_in_ms, 300_000);
     assert_eq!(c["org"], "acme");
     assert_eq!(c["project"], "app");
     assert_eq!(c["project_id"], project.to_string());
@@ -197,4 +197,42 @@ jobs:
     let r = Runner::register(&f.s, &[]).await;
     let a = r.take().await;
     assert_eq!(a.job.as_option().map(|j| j.name.as_str()), Some("test"));
+}
+
+#[tokio::test]
+async fn a_step_whose_if_is_false_gets_no_token() {
+    let pipeline = r#"version: 0
+on: [push]
+jobs:
+  deploy:
+    steps:
+      - run: test
+        identity: {audience: x}
+      - run: deploy
+        if: event.ref == "refs/heads/release"
+        identity: {audience: sts.amazonaws.com}
+"#;
+    let Some(f) = Fixture::new("identity-if", pipeline).await else {
+        return;
+    };
+    f.start("push", MAIN, None).await;
+    let r = Runner::register(&f.s, &[]).await;
+    let a = r.take().await;
+    let job = r.job(&a);
+    job.mint_identity(mint(&a, 0, "token")).await.unwrap();
+    let err = job.mint_identity(mint(&a, 1, "token")).await.unwrap_err();
+    assert_eq!(err.code, ErrorCode::PermissionDenied, "{err:?}");
+    assert!(
+        err.message
+            .as_deref()
+            .unwrap_or("")
+            .contains("doesn't run in this run"),
+        "{err:?}"
+    );
+    // A huge step index is an error, not a panic.
+    let err = job
+        .mint_identity(mint(&a, u32::MAX, "token"))
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::InvalidArgument, "{err:?}");
 }

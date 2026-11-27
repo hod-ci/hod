@@ -3915,17 +3915,17 @@ pub struct IdentityTokenView<'a> {
     ///
     /// Field 1: `token`
     pub token: &'a str,
-    /// When it expires, in milliseconds since the Unix epoch.
+    /// How long it is valid from now, in milliseconds.
     ///
-    /// Field 2: `expires_at_ms`
-    pub expires_at_ms: i64,
+    /// Field 2: `expires_in_ms`
+    pub expires_in_ms: u64,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::core::fmt::Debug for IdentityTokenView<'a> {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("IdentityTokenView")
             .field("token", &::core::format_args!("[REDACTED]"))
-            .field("expires_at_ms", &self.expires_at_ms)
+            .field("expires_in_ms", &self.expires_in_ms)
             .finish()
     }
 }
@@ -3971,7 +3971,7 @@ impl<'a> ::buffa::MessageView<'a> for IdentityTokenView<'a> {
                     tag,
                     ::buffa::encoding::WireType::Varint,
                 )?;
-                view.expires_at_ms = ::buffa::types::decode_int64(&mut cur)?;
+                view.expires_in_ms = ::buffa::types::decode_uint64(&mut cur)?;
             }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
@@ -3996,7 +3996,7 @@ impl<'a> ::buffa::MessageView<'a> for IdentityTokenView<'a> {
         let _ = __buffa_src;
         ::core::result::Result::Ok(super::super::IdentityToken {
             token: self.token.to_string(),
-            expires_at_ms: self.expires_at_ms,
+            expires_in_ms: self.expires_in_ms,
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -4011,8 +4011,8 @@ impl<'a> ::buffa::ViewEncode<'a> for IdentityTokenView<'a> {
         if !self.token.is_empty() {
             size += 1u64 + ::buffa::types::string_encoded_len(&self.token) as u64;
         }
-        if self.expires_at_ms != 0i64 {
-            size += 1u64 + ::buffa::types::int64_encoded_len(self.expires_at_ms) as u64;
+        if self.expires_in_ms != 0u64 {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(self.expires_in_ms) as u64;
         }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
@@ -4028,8 +4028,8 @@ impl<'a> ::buffa::ViewEncode<'a> for IdentityTokenView<'a> {
         if !self.token.is_empty() {
             ::buffa::types::put_string_field(1u32, &self.token, buf);
         }
-        if self.expires_at_ms != 0i64 {
-            ::buffa::types::put_int64_field(2u32, self.expires_at_ms, buf);
+        if self.expires_in_ms != 0u64 {
+            ::buffa::types::put_uint64_field(2u32, self.expires_in_ms, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -4055,11 +4055,11 @@ impl<'__a> ::serde::Serialize for IdentityTokenView<'__a> {
         if !::buffa::json_helpers::skip_if::is_empty_str(self.token) {
             __map.serialize_entry("token", self.token)?;
         }
-        if !::buffa::json_helpers::skip_if::is_zero_i64(&self.expires_at_ms) {
+        if !::buffa::json_helpers::skip_if::is_zero_u64(&self.expires_in_ms) {
             __map
                 .serialize_entry(
-                    "expiresAtMs",
-                    &::buffa::json_helpers::ProtoJson(&self.expires_at_ms),
+                    "expiresInMs",
+                    &::buffa::json_helpers::ProtoJson(&self.expires_in_ms),
                 )?;
         }
         __map.end()
@@ -4160,12 +4160,12 @@ impl IdentityTokenOwnedView {
     pub fn token(&self) -> &'_ str {
         self.0.reborrow().token
     }
-    /// When it expires, in milliseconds since the Unix epoch.
+    /// How long it is valid from now, in milliseconds.
     ///
-    /// Field 2: `expires_at_ms`
+    /// Field 2: `expires_in_ms`
     #[must_use]
-    pub fn expires_at_ms(&self) -> i64 {
-        self.0.reborrow().expires_at_ms
+    pub fn expires_in_ms(&self) -> u64 {
+        self.0.reborrow().expires_in_ms
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<IdentityTokenView<'static>>>

@@ -2902,16 +2902,16 @@ pub struct IdentityToken {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
     )]
     pub token: ::buffa::alloc::string::String,
-    /// When it expires, in milliseconds since the Unix epoch.
+    /// How long it is valid from now, in milliseconds.
     ///
-    /// Field 2: `expires_at_ms`
+    /// Field 2: `expires_in_ms`
     #[serde(
-        rename = "expiresAtMs",
-        alias = "expires_at_ms",
-        with = "::buffa::json_helpers::int64",
-        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_i64"
+        rename = "expiresInMs",
+        alias = "expires_in_ms",
+        with = "::buffa::json_helpers::uint64",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u64"
     )]
-    pub expires_at_ms: i64,
+    pub expires_in_ms: u64,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -2920,7 +2920,7 @@ impl ::core::fmt::Debug for IdentityToken {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("IdentityToken")
             .field("token", &::core::format_args!("[REDACTED]"))
-            .field("expires_at_ms", &self.expires_at_ms)
+            .field("expires_in_ms", &self.expires_in_ms)
             .finish()
     }
 }
@@ -2954,8 +2954,8 @@ impl ::buffa::Message for IdentityToken {
         if !self.token.is_empty() {
             size += 1u64 + ::buffa::types::string_encoded_len(&self.token) as u64;
         }
-        if self.expires_at_ms != 0i64 {
-            size += 1u64 + ::buffa::types::int64_encoded_len(self.expires_at_ms) as u64;
+        if self.expires_in_ms != 0u64 {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(self.expires_in_ms) as u64;
         }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
@@ -2970,8 +2970,8 @@ impl ::buffa::Message for IdentityToken {
         if !self.token.is_empty() {
             ::buffa::types::put_string_field(1u32, &self.token, buf);
         }
-        if self.expires_at_ms != 0i64 {
-            ::buffa::types::put_int64_field(2u32, self.expires_at_ms, buf);
+        if self.expires_in_ms != 0u64 {
+            ::buffa::types::put_uint64_field(2u32, self.expires_in_ms, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -2998,7 +2998,7 @@ impl ::buffa::Message for IdentityToken {
                     tag,
                     ::buffa::encoding::WireType::Varint,
                 )?;
-                self.expires_at_ms = ::buffa::types::decode_int64(buf)?;
+                self.expires_in_ms = ::buffa::types::decode_uint64(buf)?;
             }
             _ => {
                 self.__buffa_unknown_fields
@@ -3009,7 +3009,7 @@ impl ::buffa::Message for IdentityToken {
     }
     fn clear(&mut self) {
         self.token.clear();
-        self.expires_at_ms = 0i64;
+        self.expires_in_ms = 0u64;
         self.__buffa_unknown_fields.clear();
     }
 }

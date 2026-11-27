@@ -75,9 +75,8 @@ pub(crate) enum Reply {
     NotFound,
     /// Stored.
     Stored,
-    /// A step's OIDC token, and when it expires in milliseconds since the
-    /// Unix epoch.
-    Identity(TokenValue, i64),
+    /// A step's OIDC token, and how long it is valid, in milliseconds.
+    Identity(TokenValue, u64),
 }
 
 /// An OIDC token's value: its `Debug` shows none of it.
@@ -187,7 +186,7 @@ impl<W: Write + Send> Pipe<W> {
                 Some(storage_reply::Result::Stored(_)) => Ok(Reply::Stored),
                 Some(storage_reply::Result::IdentityToken(t)) => {
                     let t = *t;
-                    Ok(Reply::Identity(TokenValue(t.token), t.expires_at_ms))
+                    Ok(Reply::Identity(TokenValue(t.token), t.expires_in_ms))
                 }
                 Some(storage_reply::Result::Error(e)) => Err(from_wire(&e)),
                 None => Err(StorageError::failed("empty reply from the runner")),

@@ -51,10 +51,6 @@ pub const ACTIVATE_IN: Duration = Duration::from_secs(24 * 60 * 60);
 /// longer than any token it signed lives, plus the JWKS's cache time.
 pub const RETIRE_AFTER: Duration = Duration::from_secs(60 * 60);
 
-/// How often a server reads the keys again, to see another server's
-/// rotation.
-const RELOAD: Duration = Duration::from_secs(60);
-
 /// Every claim a token carries, for the discovery document.
 pub const CLAIMS: &[&str] = &[
     "iss",
@@ -212,12 +208,6 @@ pub struct Signed {
 struct Signer {
     kid: String,
     pair: KeyPair,
-    activates_at: OffsetDateTime,
-}
-
-struct Loaded {
-    at: OffsetDateTime,
-    signers: Vec<Arc<Signer>>,
 }
 
 /// The server's issuer: signs tokens and publishes the keys.
@@ -225,7 +215,8 @@ pub struct Issuer {
     base: String,
     keys: Keyring,
     store: Store,
-    loaded: tokio::sync::Mutex<Option<Loaded>>,
+    /// Keys opened so far, by `kid`: opening one unwraps it with the KEK.
+    opened: tokio::sync::Mutex<std::collections::HashMap<String, Arc<Signer>>>,
 }
 
 impl std::fmt::Debug for Issuer {
@@ -244,7 +235,7 @@ impl Issuer {
             base: base.trim_end_matches('/').to_string(),
             keys,
             store,
-            loaded: tokio::sync::Mutex::new(None),
+            opened: tokio::sync::Mutex::new(std::collections::HashMap::new()),
         }
     }
 
@@ -275,14 +266,21 @@ impl Issuer {
         jwks(&self.store.oidc_keys().await?)
     }
 
-    /// Makes the first key, signing at once, unless a key exists. Returns
-    /// whether it did.
+    /// Makes a key that signs at once when no published key can: the
+    /// first key of a new server, or a replacement for keys sealed by a
+    /// secrets key this server doesn't have (a lost or replaced key file).
+    /// Returns whether it did.
     pub async fn ensure_key(&self) -> Result<bool, Error> {
-        if !self.store.oidc_keys().await?.is_empty() {
+        let keys = self.store.oidc_keys().await?;
+        if keys.iter().any(|k| self.keys.knows(&k.sealed.kek_id)) {
             return Ok(false);
         }
-        let key = generate(&self.keys).await?;
-        Ok(self.store.add_first_oidc_key(&key).await?)
+        if keys.is_empty() {
+            let key = generate(&self.keys).await?;
+            return Ok(self.store.add_first_oidc_key(&key).await?);
+        }
+        self.rotate(true).await?;
+        Ok(true)
     }
 
     /// Adds the next key: signing after [`ACTIVATE_IN`], or at once with
@@ -298,7 +296,6 @@ impl Issuer {
         self.store
             .rotate_oidc_key(&key, activate_in, retire_after)
             .await?;
-        *self.loaded.lock().await = None;
         Ok(key.kid)
     }
 
@@ -327,32 +324,25 @@ impl Issuer {
         })
     }
 
-    /// The key to sign with: the newest that has activated. Keys are read
-    /// again every [`RELOAD`], and at once when none has activated.
+    /// The key to sign with: the newest published key that has activated,
+    /// by the database's clock. The keys are read for every token, so a
+    /// rotation by another server, or `rotate-key --now` for a leaked key,
+    /// takes effect at once; only opened keys are kept.
     async fn signer(&self) -> Result<Arc<Signer>, Error> {
-        let now = self.store.clock().now();
-        let mut loaded = self.loaded.lock().await;
-        let pick = |l: &Loaded| {
-            l.signers
-                .iter()
-                .rev()
-                .find(|s| s.activates_at <= now)
-                .cloned()
-        };
-        if let Some(l) = loaded.as_ref()
-            && now - l.at < RELOAD
-            && let Some(s) = pick(l)
-        {
-            return Ok(s);
+        let keys = self.store.oidc_keys().await?;
+        let key = keys
+            .iter()
+            .rev()
+            .find(|k| k.active)
+            .ok_or_else(|| Error::Crypto("no signing key has activated".into()))?;
+        let mut opened = self.opened.lock().await;
+        opened.retain(|kid, _| keys.iter().any(|k| k.kid == *kid));
+        if let Some(s) = opened.get(&key.kid) {
+            return Ok(s.clone());
         }
-        let mut signers = Vec::new();
-        for key in self.store.oidc_keys().await? {
-            signers.push(Arc::new(self.open(&key).await?));
-        }
-        let l = Loaded { at: now, signers };
-        let s = pick(&l);
-        *loaded = Some(l);
-        s.ok_or_else(|| Error::Crypto("no signing key has activated".into()))
+        let signer = Arc::new(self.open(key).await?);
+        opened.insert(key.kid.clone(), signer.clone());
+        Ok(signer)
     }
 
     async fn open(&self, key: &OidcKey) -> Result<Signer, Error> {
@@ -366,7 +356,6 @@ impl Issuer {
         Ok(Signer {
             kid: key.kid.clone(),
             pair,
-            activates_at: key.activates_at,
         })
     }
 }

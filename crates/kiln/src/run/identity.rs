@@ -110,10 +110,13 @@ impl kiln_engine::Identities for LocalIdentities {
         if let Some(why) = kiln_engine::unmaskable(token) {
             return Err(format!("its token can't be used: {why}"));
         }
-        let expires_at = expiry(token);
+        // This machine's clock against the token's exp: both are the
+        // user's here.
+        let expires_in =
+            expiry(token).map(|at| at.duration_since(SystemTime::now()).unwrap_or_default());
         Ok(kiln_engine::Token {
             value: token.to_string().into(),
-            expires_at,
+            expires_in,
         })
     }
 }
@@ -202,7 +205,7 @@ mod tests {
         let second = ids.token("j", 0, &grant).unwrap();
         assert_eq!(first.value.expose_secret(), "token-number-1");
         assert_eq!(second.value.expose_secret(), "token-number-2");
-        assert!(first.expires_at.is_none());
+        assert!(first.expires_in.is_none());
         let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -275,11 +275,9 @@ impl kiln_engine::Identities for PipeIdentities {
             }))
             .map_err(|e| e.to_string())?;
         match reply {
-            Reply::Identity(token, expires_at_ms) => Ok(kiln_engine::Token {
+            Reply::Identity(token, expires_in_ms) => Ok(kiln_engine::Token {
                 value: token.0.into(),
-                expires_at: u64::try_from(expires_at_ms)
-                    .ok()
-                    .map(|ms| std::time::UNIX_EPOCH + std::time::Duration::from_millis(ms)),
+                expires_in: Some(std::time::Duration::from_millis(expires_in_ms)),
             }),
             other => Err(format!("the runner answered with {other:?}")),
         }

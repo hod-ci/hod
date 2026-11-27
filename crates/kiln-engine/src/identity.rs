@@ -7,8 +7,7 @@
 //! never reads an expired one. The files go when the step ends.
 
 use std::sync::{Arc, Condvar, Mutex};
-use std::thread::JoinHandle;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant};
 
 use kiln_executor::IdentityFiles;
 use kiln_pipeline::ir;
@@ -16,13 +15,15 @@ use secrecy::{ExposeSecret, SecretString};
 
 use crate::Masker;
 
-/// A signed token, and when it expires if that is known.
+/// A signed token, and how long it has left if that is known.
 pub struct Token {
     /// The compact JWT.
     pub value: SecretString,
-    /// When it expires; `None` when unknown, and then it is fetched again
-    /// every [`UNKNOWN_EXPIRY_REFRESH`].
-    pub expires_at: Option<SystemTime>,
+    /// How long it is valid from when it was fetched: relative, so a clock
+    /// that disagrees with the issuer's doesn't matter. `None` when
+    /// unknown, and then it is fetched again every
+    /// [`UNKNOWN_EXPIRY_REFRESH`].
+    pub expires_in: Option<Duration>,
 }
 
 /// Where a run's OIDC tokens come from.
@@ -35,18 +36,28 @@ pub trait Identities: Send + Sync {
 /// How often a token whose expiry is unknown is fetched again.
 pub const UNKNOWN_EXPIRY_REFRESH: Duration = Duration::from_secs(4 * 60);
 
-/// How long to wait after a failed refresh before trying again.
+/// How long to wait after a failed refresh, or after getting a token that
+/// had already expired, before trying again.
 const RETRY: Duration = Duration::from_secs(10);
 
-/// The shortest wait between refreshes.
+/// The shortest wait before refreshing a token that hasn't expired.
 const MIN_WAIT: Duration = Duration::from_millis(500);
+
+/// What the refresh thread and the step's end share.
+struct Shared {
+    /// Set when the step has ended: no token is written after it.
+    stopped: Mutex<bool>,
+    wake: Condvar,
+    /// What went wrong while refreshing, each once, with a count.
+    warnings: Mutex<Vec<(String, u32)>>,
+}
 
 /// A step's tokens, delivered and kept fresh until [`Delivery::finish`].
 pub(crate) struct Delivery {
-    stop: Arc<(Mutex<bool>, Condvar)>,
-    thread: Option<JoinHandle<Vec<String>>>,
+    shared: Arc<Shared>,
     files: Arc<dyn IdentityFiles>,
     names: Vec<String>,
+    finished: bool,
 }
 
 /// Fetches, masks and writes each of `grants`' tokens, then keeps them
@@ -60,42 +71,56 @@ pub(crate) fn deliver(
     grants: &[ir::StepIdentity],
 ) -> Result<Delivery, String> {
     let names: Vec<String> = grants.iter().map(|g| g.name.clone()).collect();
-    let mut expiries = Vec::new();
+    let shared = Arc::new(Shared {
+        stopped: Mutex::new(false),
+        wake: Condvar::new(),
+        warnings: Mutex::new(Vec::new()),
+    });
+    let mut due = Vec::new();
     for g in grants {
-        match fetch(source.as_ref(), files.as_ref(), &masker, job, step, g) {
-            Ok(at) => expiries.push(at),
+        let fetched = Instant::now();
+        match fetch(
+            source.as_ref(),
+            files.as_ref(),
+            &masker,
+            job,
+            step,
+            g,
+            &shared,
+        ) {
+            Ok(Fetched::Written(left)) => due.push(fetched + refresh_in(left)),
+            Ok(Fetched::Stopped) => unreachable!("not stopped yet"),
             Err(e) => {
                 files.remove(&names);
                 return Err(e);
             }
         }
     }
-    let stop = Arc::new((Mutex::new(false), Condvar::new()));
-    let thread = {
-        let (stop, files, grants, job) = (
-            stop.clone(),
-            files.clone(),
-            grants.to_vec(),
-            job.to_string(),
+    let (thread_shared, thread_files, grants, job) = (
+        shared.clone(),
+        files.clone(),
+        grants.to_vec(),
+        job.to_string(),
+    );
+    // Detached: the step's end doesn't wait for a fetch in flight, and
+    // nothing is written once it has stopped.
+    std::thread::spawn(move || {
+        refresh(
+            source.as_ref(),
+            thread_files.as_ref(),
+            &masker,
+            &job,
+            step,
+            &grants,
+            due,
+            &thread_shared,
         );
-        std::thread::spawn(move || {
-            refresh(
-                source.as_ref(),
-                files.as_ref(),
-                &masker,
-                &job,
-                step,
-                &grants,
-                expiries,
-                &stop,
-            )
-        })
-    };
+    });
     Ok(Delivery {
-        stop,
-        thread: Some(thread),
+        shared,
         files,
         names,
+        finished: false,
     })
 }
 
@@ -112,35 +137,55 @@ impl Delivery {
     /// Stops refreshing and removes the tokens. Returns what went wrong
     /// while refreshing, for the step's log.
     pub(crate) fn finish(mut self) -> Vec<String> {
-        self.stop_thread()
+        self.stop();
+        let warnings = std::mem::take(
+            &mut *self
+                .shared
+                .warnings
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()),
+        );
+        warnings
+            .into_iter()
+            .map(|(w, n)| match n {
+                1 => format!("refreshing {w}; tried again"),
+                n => format!("refreshing {w}; tried again ({n} times)"),
+            })
+            .collect()
     }
 
-    fn stop_thread(&mut self) -> Vec<String> {
-        {
-            let (lock, cvar) = &*self.stop;
-            *lock.lock().unwrap_or_else(|e| e.into_inner()) = true;
-            cvar.notify_all();
+    fn stop(&mut self) {
+        if self.finished {
+            return;
         }
-        let warnings = self
-            .thread
-            .take()
-            .and_then(|t| t.join().ok())
-            .unwrap_or_default();
+        self.finished = true;
+        // Taking the lock waits for a write in progress; none follows.
+        *self
+            .shared
+            .stopped
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = true;
+        self.shared.wake.notify_all();
         self.files.remove(&self.names);
-        warnings
     }
 }
 
 impl Drop for Delivery {
     fn drop(&mut self) {
-        if self.thread.is_some() {
-            self.stop_thread();
-        }
+        self.stop();
     }
 }
 
-/// Fetches grant `g`'s token, masks it, then writes it: masked before any
-/// process can read it. Returns when it expires.
+/// What [`fetch`] did.
+enum Fetched {
+    /// Wrote a token with this much left, if known.
+    Written(Option<Duration>),
+    /// The step had ended: nothing was written.
+    Stopped,
+}
+
+/// Fetches grant `g`'s token, then, unless the step has ended, masks it
+/// and writes it: masked before any process can read it.
 fn fetch(
     source: &dyn Identities,
     files: &dyn IdentityFiles,
@@ -148,27 +193,28 @@ fn fetch(
     job: &str,
     step: usize,
     g: &ir::StepIdentity,
-) -> Result<Option<SystemTime>, String> {
+    shared: &Shared,
+) -> Result<Fetched, String> {
     let token = source
         .token(job, step, g)
         .map_err(|e| format!("OIDC token {}: {e}", g.name))?;
+    let stopped = shared.stopped.lock().unwrap_or_else(|e| e.into_inner());
+    if *stopped {
+        return Ok(Fetched::Stopped);
+    }
     masker.add(token.value.expose_secret());
     files
         .write(&g.name, token.value.expose_secret())
         .map_err(|e| e.to_string())?;
-    Ok(token.expires_at)
+    Ok(Fetched::Written(token.expires_in))
 }
 
-/// When to fetch a token that expires at `at` again: at about 80% of what
-/// is left of its life.
-fn refresh_in(at: Option<SystemTime>, now: SystemTime) -> Duration {
-    match at {
+/// When to fetch a token that has `left` again: at about 80% of it.
+fn refresh_in(left: Option<Duration>) -> Duration {
+    match left {
         None => UNKNOWN_EXPIRY_REFRESH,
-        Some(at) => at
-            .duration_since(now)
-            .unwrap_or_default()
-            .mul_f64(0.8)
-            .max(MIN_WAIT),
+        Some(left) if left.is_zero() => RETRY,
+        Some(left) => left.mul_f64(0.8).max(MIN_WAIT),
     }
 }
 
@@ -180,42 +226,36 @@ fn refresh(
     job: &str,
     step: usize,
     grants: &[ir::StepIdentity],
-    mut expiries: Vec<Option<SystemTime>>,
-    stop: &(Mutex<bool>, Condvar),
-) -> Vec<String> {
-    let mut warnings = Vec::new();
-    let mut due: Vec<SystemTime> = {
-        let now = SystemTime::now();
-        expiries
-            .iter()
-            .map(|&at| now + refresh_in(at, now))
-            .collect()
-    };
+    mut due: Vec<Instant>,
+    shared: &Shared,
+) {
     loop {
-        let next = due.iter().min().copied().unwrap_or_else(SystemTime::now);
-        let wait = next.duration_since(SystemTime::now()).unwrap_or_default();
+        let next = due.iter().min().copied().unwrap_or_else(Instant::now);
+        let wait = next.saturating_duration_since(Instant::now());
         {
-            let (lock, cvar) = stop;
-            let stopped = lock.lock().unwrap_or_else(|e| e.into_inner());
-            let (stopped, _) = cvar
+            let stopped = shared.stopped.lock().unwrap_or_else(|e| e.into_inner());
+            let (stopped, _) = shared
+                .wake
                 .wait_timeout_while(stopped, wait, |s| !*s)
                 .unwrap_or_else(|e| e.into_inner());
             if *stopped {
-                return warnings;
+                return;
             }
         }
-        let now = SystemTime::now();
         for (i, g) in grants.iter().enumerate() {
+            let now = Instant::now();
             if due[i] > now {
                 continue;
             }
-            match fetch(source, files, masker, job, step, g) {
-                Ok(at) => {
-                    expiries[i] = at;
-                    due[i] = now + refresh_in(at, now);
-                }
+            match fetch(source, files, masker, job, step, g, shared) {
+                Ok(Fetched::Written(left)) => due[i] = now + refresh_in(left),
+                Ok(Fetched::Stopped) => return,
                 Err(e) => {
-                    warnings.push(format!("refreshing {e}; trying again"));
+                    let mut warnings = shared.warnings.lock().unwrap_or_else(|e| e.into_inner());
+                    match warnings.iter_mut().find(|(w, _)| *w == e) {
+                        Some((_, n)) => *n += 1,
+                        None => warnings.push((e, 1)),
+                    }
                     due[i] = now + RETRY;
                 }
             }
@@ -229,12 +269,16 @@ mod tests {
 
     #[test]
     fn a_token_is_fetched_again_at_four_fifths_of_its_life() {
-        let now = SystemTime::UNIX_EPOCH + Duration::from_secs(1000);
         assert_eq!(
-            refresh_in(Some(now + Duration::from_secs(300)), now),
+            refresh_in(Some(Duration::from_secs(300))),
             Duration::from_secs(240)
         );
-        assert_eq!(refresh_in(None, now), UNKNOWN_EXPIRY_REFRESH);
-        assert_eq!(refresh_in(Some(now), now), MIN_WAIT, "already expired");
+        assert_eq!(refresh_in(None), UNKNOWN_EXPIRY_REFRESH);
+        assert_eq!(
+            refresh_in(Some(Duration::ZERO)),
+            RETRY,
+            "an expired token isn't fetched again at once"
+        );
+        assert_eq!(refresh_in(Some(Duration::from_millis(100))), MIN_WAIT);
     }
 }

@@ -616,7 +616,7 @@ impl StorageCtx {
         .await?;
         Ok(pipe::IdentityToken {
             token: got.token,
-            expires_at_ms: got.expires_at_ms,
+            expires_in_ms: got.expires_in_ms,
             ..Default::default()
         })
     }

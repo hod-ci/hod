@@ -6,6 +6,8 @@
 //! assignment carries none, as they would expire before a long job's later
 //! steps start. Every token signed is recorded.
 
+use std::collections::HashMap;
+
 use kiln_api::ReasonCode;
 use kiln_pipeline::Tri;
 use kiln_runner_proto::kiln::runner::v1 as rp;
@@ -21,28 +23,49 @@ use super::{Refusal, internal};
 use crate::App;
 use crate::oidc::{LIFETIME, Subject};
 
+/// The steps of `def` that are granted identity and will run: whose
+/// `if:` is true for what the server knows (the event, vars, the results
+/// of the jobs it needs), as the job process decides.
+fn granted_steps(
+    pipeline: &kiln_pipeline::Pipeline,
+    def: &kiln_pipeline::ir::Job,
+    event: &kiln_pipeline::ir::Event,
+    results: &HashMap<String, kiln_pipeline::ir::JobResult>,
+) -> Result<Vec<usize>, String> {
+    if def.steps.iter().all(|s| s.identities.is_empty()) {
+        return Ok(Vec::new());
+    }
+    let vars = pipeline
+        .eval_vars(event)
+        .map_err(|e| format!("vars: {e}"))?;
+    let ctx = pipeline.context(Some(def), event, &vars, Some(results));
+    Ok(def
+        .steps
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| {
+            !s.identities.is_empty()
+                && matches!(
+                    pipeline.condition(s.condition.as_option(), &ctx),
+                    Ok(Tri::True)
+                )
+        })
+        .map(|(i, _)| i)
+        .collect())
+}
+
 /// Whether `job` may have the identities its steps that will run are
 /// granted.
 pub(super) fn check(app: &App, job: &Job<'_>) -> Result<(), Refusal> {
-    if job.def.steps.iter().all(|s| s.identities.is_empty()) {
-        return Ok(());
-    }
-    let vars = job.pipeline.eval_vars(job.event).map_err(|e| Refusal {
-        code: ReasonCode::Expression,
-        message: format!("vars: {e}"),
-    })?;
-    let ctx = job
-        .pipeline
-        .context(Some(job.def), job.event, &vars, Some(job.results));
-    let Some((i, step)) = job.def.steps.iter().enumerate().find(|(_, s)| {
-        !s.identities.is_empty()
-            && matches!(
-                job.pipeline.condition(s.condition.as_option(), &ctx),
-                Ok(Tri::True)
-            )
-    }) else {
+    let steps =
+        granted_steps(job.pipeline, job.def, job.event, job.results).map_err(|e| Refusal {
+            code: ReasonCode::Expression,
+            message: e,
+        })?;
+    let Some(&i) = steps.first() else {
         return Ok(());
     };
+    let step = &job.def.steps[i];
     let granted = format!("step {} ({}) is granted identity", i + 1, step.name);
     if from_fork(job.event) {
         return Err(Refusal {
@@ -83,16 +106,19 @@ pub(super) async fn mint(
     use buffa::Message as _;
     let pipeline = kiln_pipeline::ir::Pipeline::decode_from_slice(&data.pipeline_ir)
         .map_err(|e| internal(format!("the run's pipeline is unreadable: {e}")))?;
+    let pipeline = kiln_pipeline::Pipeline::from_ir(pipeline);
     let event = kiln_pipeline::ir::Event::decode_from_slice(&data.event)
         .map_err(|e| internal(format!("the run's event is unreadable: {e}")))?;
     let def = pipeline
+        .ir
         .jobs
         .iter()
         .find(|j| j.name == data.job_name)
         .ok_or_else(|| internal(format!("the run's pipeline has no job {:?}", data.job_name)))?;
     let index = usize::try_from(req.step).unwrap_or(usize::MAX);
+    let number = u64::from(req.step) + 1;
     let step = def.steps.get(index).ok_or_else(|| {
-        ConnectError::invalid_argument(format!("job {} has no step {}", def.name, req.step + 1))
+        ConnectError::invalid_argument(format!("job {} has no step {number}", def.name))
     })?;
     let grant = step
         .identities
@@ -100,11 +126,35 @@ pub(super) async fn mint(
         .find(|g| g.name == req.name)
         .ok_or_else(|| {
             ConnectError::permission_denied(format!(
-                "step {} isn't granted identity {:?}",
-                req.step + 1,
+                "step {number} isn't granted identity {:?}",
                 req.name
             ))
         })?;
+    // A step whose `if:` is false for this run doesn't run: it gets no
+    // token, as it gets no secrets.
+    let results: HashMap<String, kiln_pipeline::ir::JobResult> = data
+        .needs
+        .iter()
+        .filter_map(|n| {
+            let result = n.result?;
+            Some((
+                n.name.clone(),
+                kiln_pipeline::ir::JobResult {
+                    result: kiln_api::JobResult::cel(result).into(),
+                    outputs: super::messages::stored_outputs(&n.outputs)
+                        .into_iter()
+                        .collect(),
+                    ..Default::default()
+                },
+            ))
+        })
+        .collect();
+    let runs = granted_steps(&pipeline, def, &event, &results).map_err(internal)?;
+    if !runs.contains(&index) {
+        return Err(ConnectError::permission_denied(format!(
+            "step {number} doesn't run in this run, so it gets no OIDC token"
+        )));
+    }
     if from_fork(&event) {
         return Err(ConnectError::permission_denied(
             "runs from forks get no OIDC identity",
@@ -152,8 +202,7 @@ pub(super) async fn mint(
         .map_err(internal)?;
     Ok(rp::MintIdentityResponse {
         token: signed.token,
-        expires_at_ms: i64::try_from(expires_at.unix_timestamp_nanos() / 1_000_000)
-            .unwrap_or(i64::MAX),
+        expires_in_ms: u64::try_from(LIFETIME.as_millis()).unwrap_or(u64::MAX),
         ..Default::default()
     })
 }

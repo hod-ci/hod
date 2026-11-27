@@ -523,6 +523,7 @@ message MintIdentityRequest {
 message MintIdentityResponse {
   // The compact JWT.
   string token = 1 [debug_redact = true];
-  // When it expires, in milliseconds since the Unix epoch.
-  int64 expires_at_ms = 2;
+  // How long it is valid from now, in milliseconds: relative, so a runner
+  // whose clock disagrees with the server's still refreshes it in time.
+  uint64 expires_in_ms = 2;
 }

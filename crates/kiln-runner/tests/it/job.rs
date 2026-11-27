@@ -56,9 +56,11 @@ jobs:
           a=$(cat "$KILN_IDENTITY_TOKEN_FILE")
           echo "token $a"
           ls -l /run/kiln/identity | grep -c '^-r--------'
-          sleep 3
-          b=$(cat /run/kiln/identity/aws)
-          test "$a" != "$b" && echo refreshed
+          stat -c '%U %a' /run/kiln/identity
+          for i in $(seq 100); do
+            if [ "$a" != "$(cat /run/kiln/identity/aws)" ]; then echo refreshed; break; fi
+            sleep 0.1
+          done
       - run: ls /run/kiln/identity | wc -l
 "#;
 
@@ -344,7 +346,7 @@ impl Supervisor {
                     .unwrap();
                 pipe::IdentityToken {
                     token: format!("fake.jwt-{}-{}.{}", i.step, i.name, now.as_nanos()),
-                    expires_at_ms: i64::try_from(now.as_millis()).unwrap() + 2000,
+                    expires_in_ms: 2000,
                     ..Default::default()
                 }
                 .into()
@@ -465,8 +467,8 @@ fn a_step_gets_its_tokens_as_files_kept_fresh_and_masked() {
     assert_eq!(logs[&Some(0)], ["none"], "only granted steps get tokens");
     assert_eq!(
         logs[&Some(1)],
-        ["token ***", "2", "refreshed"],
-        "two 0400 files, masked, refreshed while the step ran"
+        ["token ***", "2", "root 755", "refreshed"],
+        "two 0400 files in a directory only root writes, masked, refreshed while the step ran"
     );
     assert_eq!(logs[&Some(2)], ["0"], "removed when the step ends");
     let asked: Vec<&String> = s
@@ -474,7 +476,10 @@ fn a_step_gets_its_tokens_as_files_kept_fresh_and_masked() {
         .iter()
         .filter(|r| r.starts_with("identity"))
         .collect();
-    assert!(asked.len() >= 4, "two at the start, refreshed: {asked:?}");
+    assert!(
+        asked.len() >= 3,
+        "two at the start, then refreshed: {asked:?}"
+    );
     assert_eq!(asked[..2], ["identity 1 aws", "identity 1 vault"]);
 }
 

@@ -154,8 +154,8 @@ message IdentityRequest {
 message IdentityToken {
   // The compact JWT.
   string token = 1 [debug_redact = true];
-  // When it expires, in milliseconds since the Unix epoch.
-  int64 expires_at_ms = 2;
+  // How long it is valid from now, in milliseconds.
+  uint64 expires_in_ms = 2;
 }
 
 // DepsGet looks up a dependency cache entry: its key, else the newest of its

@@ -161,3 +161,20 @@ async fn servers_starting_together_make_one_key() {
     assert!(!issuer.ensure_key().await.unwrap(), "a key exists already");
     assert_eq!(kids(&jwks(&s).await).len(), 1);
 }
+
+#[tokio::test]
+async fn another_servers_rotation_takes_effect_at_once() {
+    let Some(s) = TestServer::start().await else {
+        return;
+    };
+    let issuer = s.app.oidc.as_ref().unwrap();
+    let leaked = issuer.sign(&claims()).await.unwrap().kid;
+    // `kiln-server oidc rotate-key --now` runs in a process of its own.
+    let other =
+        kiln_server::oidc::Issuer::new(&s.url, s.app.secrets.clone().unwrap(), s.app.store.clone());
+    let next = other.rotate(true).await.unwrap();
+    let signed = issuer.sign(&claims()).await.unwrap();
+    assert_ne!(signed.kid, leaked);
+    assert_eq!(signed.kid, next);
+    verify(&signed.token, &jwks(&s).await);
+}

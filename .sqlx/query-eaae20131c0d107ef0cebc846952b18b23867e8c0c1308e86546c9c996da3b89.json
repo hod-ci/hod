@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT kek_id, count(*) AS \"n!\" FROM oidc_keys GROUP BY kek_id ORDER BY kek_id",
+  "query": "SELECT kek_id, count(*) AS \"n!\" FROM oidc_keys\n               WHERE retires_at IS NULL OR retires_at > kiln_now()\n               GROUP BY kek_id ORDER BY kek_id",
   "describe": {
     "columns": [
       {
@@ -29,5 +29,5 @@
       null
     ]
   },
-  "hash": "112703702e1d4e58a698302e6968e9abf07200de3eb72f231b9fb506c14d1d08"
+  "hash": "eaae20131c0d107ef0cebc846952b18b23867e8c0c1308e86546c9c996da3b89"
 }
