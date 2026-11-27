@@ -73,6 +73,16 @@ pub const STEPS: &str = "/kiln/steps";
 /// The PATH when a container's image sets none: Docker's default.
 pub const DEFAULT_PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 
+/// Puts a component's exported file (docs/design/components.md, section 4)
+/// at `$1` for one step, as the step's user: `~/` is that user's home. A
+/// file already there is moved aside to `<path>.kiln-saved`. The contents
+/// come on stdin; the file is mode 0600, writable, since tools such as
+/// `docker` update their config.
+pub const PLACE_FILE: &str = r#"umask 077; case "$1" in "~/"*) f="$HOME/${1#"~/"}";; *) f="$1";; esac; mkdir -p "$(dirname "$f")" && { { [ ! -e "$f" ] && [ ! -L "$f" ]; } || mv -f "$f" "$f.kiln-saved"; } && cat >"$f" && chmod 600 "$f""#;
+
+/// Removes what [`PLACE_FILE`] put at `$1`, and puts back what was there.
+pub const UNPLACE_FILE: &str = r#"case "$1" in "~/"*) f="$HOME/${1#"~/"}";; *) f="$1";; esac; rm -f "$f"; { [ ! -e "$f.kiln-saved" ] && [ ! -L "$f.kiln-saved" ]; } || mv -f "$f.kiln-saved" "$f""#;
+
 /// What a job needs from an executor.
 #[derive(Debug, Clone, Default)]
 pub struct JobSpec {
@@ -364,6 +374,37 @@ pub trait JobEnv: Send {
     fn image_identity(&self, image: &str) -> Option<&str> {
         let _ = image;
         None
+    }
+
+    /// Makes an empty directory, readable by the step's user only and kept
+    /// with the job's secrets (in memory in containers), for a component to
+    /// write the files it exports (`$KILN_EXPORT_FILES`). Returns its path
+    /// where steps run.
+    fn export_files_dir(&mut self) -> Result<String, Error> {
+        Err(Error("this executor can't hold exported files".into()))
+    }
+
+    /// The file `name` a component wrote to [`JobEnv::export_files_dir`],
+    /// or `None` if it wrote none.
+    fn take_export_file(&mut self, name: &str) -> Result<Option<secrecy::SecretString>, Error> {
+        let _ = name;
+        Err(Error("this executor can't hold exported files".into()))
+    }
+
+    /// Removes [`JobEnv::export_files_dir`] and what is in it.
+    fn clear_export_files(&mut self) {}
+
+    /// Puts `contents` at `path` (`~/` is the step user's home) for the next
+    /// step, as that user ([`PLACE_FILE`]).
+    fn place_file(&mut self, path: &str, contents: &secrecy::SecretString) -> Result<(), Error> {
+        let _ = (path, contents);
+        Err(Error("this executor can't place files".into()))
+    }
+
+    /// Removes what [`JobEnv::place_file`] put at `path` and puts back what
+    /// was there ([`UNPLACE_FILE`]).
+    fn unplace_file(&mut self, path: &str) {
+        let _ = path;
     }
 
     /// The PATH steps start from, which a component's PATH exports go in

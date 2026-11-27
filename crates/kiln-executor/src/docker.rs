@@ -1035,6 +1035,84 @@ impl JobEnv for Container {
         exit
     }
 
+    fn export_files_dir(&mut self) -> Result<String, Error> {
+        if !self.secrets {
+            return Err(Error("the job has no secrets directory".into()));
+        }
+        let user = self.user()?;
+        let dir = format!("{SECRETS}/.exports");
+        self.docker.output(&[
+            "exec",
+            "--user",
+            "0",
+            &self.name,
+            "sh",
+            "-c",
+            r#"rm -rf "$1" && mkdir -m 700 "$1" && chown "$2" "$1""#,
+            "kiln-exports",
+            &dir,
+            &user,
+        ])?;
+        Ok(dir)
+    }
+
+    fn take_export_file(&mut self, name: &str) -> Result<Option<secrecy::SecretString>, Error> {
+        let path = format!("{SECRETS}/.exports/{name}");
+        let out = self
+            .docker
+            .cli()
+            .args(["exec", "--user", "0", &self.name, "sh", "-c"])
+            .args([r#"[ -f "$1" ] || exit 3; cat "$1""#, "kiln-export", &path])
+            .stdin(Stdio::null())
+            .output()
+            .map_err(|e| Error(format!("running docker: {e}")))?;
+        match out.status.code() {
+            Some(0) => String::from_utf8(out.stdout)
+                .map(|s| Some(secrecy::SecretString::from(s)))
+                .map_err(|_| Error(format!("{name} isn't UTF-8"))),
+            Some(3) => Ok(None),
+            _ => Err(Error(format!(
+                "reading {name}: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ))),
+        }
+    }
+
+    fn clear_export_files(&mut self) {
+        let dir = format!("{SECRETS}/.exports");
+        let _ = self
+            .docker
+            .output(&["exec", "--user", "0", &self.name, "rm", "-rf", "--", &dir]);
+    }
+
+    fn place_file(&mut self, path: &str, contents: &secrecy::SecretString) -> Result<(), Error> {
+        self.docker.with_input(
+            &[
+                "exec",
+                "-i",
+                &self.name,
+                "sh",
+                "-c",
+                crate::PLACE_FILE,
+                "kiln-place",
+                path,
+            ],
+            contents.expose_secret().as_bytes(),
+        )
+    }
+
+    fn unplace_file(&mut self, path: &str) {
+        let _ = self.docker.output(&[
+            "exec",
+            &self.name,
+            "sh",
+            "-c",
+            crate::UNPLACE_FILE,
+            "kiln-unplace",
+            path,
+        ]);
+    }
+
     fn image_identity(&self, image: &str) -> Option<&str> {
         self.images
             .iter()

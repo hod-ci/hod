@@ -876,3 +876,54 @@ jobs:
         .unwrap();
     assert!(left.stdout.is_empty(), "{left:?}");
 }
+
+/// A file a component exports for a secret is in place only while a step
+/// granted that secret runs; a file already there comes back after.
+#[test]
+fn an_exported_credential_file_is_there_only_for_granted_steps() {
+    let manifest = "name: auth\nruns: job\nentrypoint: run.sh\nshell: sh\nneeds: {secrets: [TOKEN]}\nexports:\n  files: [{name: rc, path: ~/.testrc, secret: TOKEN}]\n";
+    let script =
+        "printf 'token=%s\\n' \"$(cat \"$KILN_SECRETS/TOKEN\")\" >\"$KILN_EXPORT_FILES/rc\"\n";
+    let pipeline = format!(
+        r#"version: 0
+on: [push]
+jobs:
+  a:
+    image: {IMAGE}
+    steps:
+      - run: echo old >~/.testrc
+      - uses: ./.kiln/components/auth
+        secrets: [TOKEN]
+      - run: echo "ungranted $(cat ~/.testrc)"
+      - run: echo "granted $(stat -c %a ~/.testrc) $(cat ~/.testrc)"
+        secrets: [TOKEN]
+      - run: echo "after $(cat ~/.testrc)"
+"#
+    );
+    let Some((r, logs)) = run_in_docker_files(
+        "component-files",
+        &pipeline,
+        false,
+        &[
+            (".kiln/components/auth/component.yaml", manifest, false),
+            (".kiln/components/auth/run.sh", script, false),
+        ],
+        |o| {
+            o.secrets.insert(
+                "TOKEN".into(),
+                secrecy::SecretString::from("token-value-1234".to_string()),
+            );
+        },
+    ) else {
+        return;
+    };
+    let out = lines(&logs, "a");
+    assert!(r.success(), "{r:#?}\n{out:?}");
+    assert!(out.iter().any(|l| l == "ungranted old"), "{out:?}");
+    assert!(out.iter().any(|l| l.starts_with("granted 600 ")), "{out:?}");
+    assert!(
+        !out.iter().any(|l| l.contains("token-value")),
+        "the token is masked: {out:?}"
+    );
+    assert!(out.iter().any(|l| l == "after old"), "{out:?}");
+}

@@ -493,7 +493,14 @@ impl Compiler<'_> {
             }
         }
         if let Some(e) = get("exports") {
-            c.exports = MessageField::some(self.exports(&e.value, &secrets));
+            let x = self.exports(&e.value, &secrets);
+            if !job && !x.files.is_empty() {
+                self.diags.add(
+                    e.key_pos,
+                    "exports: files are for runs: job components; a runs: container component's files go away with its container",
+                );
+            }
+            c.exports = MessageField::some(x);
         }
         if let Some(e) = get("requires") {
             c.requires = self.string_list(&e.value, "requires");

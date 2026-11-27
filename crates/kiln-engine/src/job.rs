@@ -542,6 +542,7 @@ fn execute(
         started: std::cell::RefCell::new(vec![false; work.steps.len()]),
         slots,
         exports: std::cell::RefCell::new(crate::component::Exports::default()),
+        files: std::cell::RefCell::new(Vec::new()),
     };
     let (reports, failed) = run.steps(env.as_mut(), &mut deps, outputs);
     let cancelled = reports.iter().any(|s| s.outcome == StepOutcome::Cancelled);
@@ -637,6 +638,9 @@ struct JobRun<'a> {
     slots: Vec<Option<crate::component::Slot>>,
     /// What components exported so far.
     exports: std::cell::RefCell<crate::component::Exports>,
+    /// The files components exported, each with what's in it: placed for
+    /// the steps granted its secret.
+    files: std::cell::RefCell<Vec<(ir::ExportFile, secrecy::SecretString)>>,
 }
 
 impl JobRun<'_> {
@@ -658,6 +662,8 @@ impl JobRun<'_> {
             let index = i + 1;
             let start = Instant::now();
             let mut gate_failed = false;
+            // The files the step's component exported, if it has any.
+            let mut collected: Result<Vec<_>, String> = Ok(Vec::new());
             let mut outcome = if work.cancelled(ctx).is_some() {
                 StepOutcome::Cancelled
             } else if let Some((f, _)) = &failed {
@@ -676,12 +682,15 @@ impl JobRun<'_> {
                             name: step.name.clone(),
                         });
                         let exports = self.exports.borrow();
+                        let files = self.files.borrow();
                         run_step(
                             work,
                             step,
                             &step_env,
                             self.slots[i].as_ref().map(|s| (s, inputs.as_slice())),
                             &exports,
+                            &files,
+                            &mut collected,
                             index,
                             env,
                             &self.workspace,
@@ -703,6 +712,13 @@ impl JobRun<'_> {
             // writes the same.
             let mut bad_output = None;
             let mut own = BTreeMap::new();
+            if let Err(why) = &collected
+                && matches!(outcome, StepOutcome::Success)
+            {
+                (self.log)(Some(index), &format!("kiln: {why}"));
+                outcome = StepOutcome::Error(why.clone());
+                bad_output = Some(ReasonCode::BadExport);
+            }
             if matches!(outcome, StepOutcome::Success | StepOutcome::Cached)
                 && let Err((code, why)) = self.read_outputs(i, step, outputs, &mut own)
             {
@@ -733,6 +749,14 @@ impl JobRun<'_> {
                     Some(index),
                     "kiln: the step failed, which allow_failure allows: going on",
                 );
+            }
+            if let (StepOutcome::Success, Ok(new)) = (&outcome, collected) {
+                for (f, contents) in new {
+                    self.work.masker.add(contents.expose_secret());
+                    let mut files = self.files.borrow_mut();
+                    files.retain(|(g, _)| g.path != f.path);
+                    files.push((f, contents));
+                }
             }
             if !step.id.is_empty() {
                 states.insert(step.id.clone(), step_state(&outcome, own));
@@ -1141,6 +1165,8 @@ fn run_step(
     step_env: &[(String, String)],
     component: Option<(&crate::component::Slot, &[StepInput])>,
     exports: &crate::component::Exports,
+    files: &[(ir::ExportFile, secrecy::SecretString)],
+    collected: &mut Result<Vec<(ir::ExportFile, secrecy::SecretString)>, String>,
     index: usize,
     env: &mut dyn kiln_executor::JobEnv,
     workspace: &Path,
@@ -1166,6 +1192,12 @@ fn run_step(
         }
         extra.extend(crate::component::env(slot, inputs));
         script = crate::component::script(c, &c.entrypoint);
+        if c.exports.as_option().is_some_and(|x| !x.files.is_empty()) {
+            match env.export_files_dir() {
+                Ok(dir) => extra.push(("KILN_EXPORT_FILES".into(), dir)),
+                Err(e) => return StepOutcome::Error(format!("exported files: {e}")),
+            }
+        }
     }
     extra.extend(step_env.iter().cloned());
     if !exports.path.is_empty() {
@@ -1312,12 +1344,57 @@ fn run_step(
         }
         log(Some(index), line);
     };
+    // Files components exported for a secret this step is granted are
+    // there while it runs, and only then.
+    let mut placed: Vec<String> = Vec::new();
+    for (f, contents) in files {
+        if !step.secrets.iter().any(|g| g.name == f.secret) {
+            continue;
+        }
+        if let Err(e) = env.place_file(&f.path, contents) {
+            for p in &placed {
+                env.unplace_file(p);
+            }
+            return StepOutcome::Error(format!("placing {}: {e}", f.path));
+        }
+        placed.push(f.path.clone());
+    }
     let ran = match &step.component {
         Some(c) if runs_in_container(Some(c)) => {
             env.run_component(&c.image, c.user == "root", &spec, &mut out)
         }
         _ => env.run(&spec, &mut out),
     };
+    for p in &placed {
+        env.unplace_file(p);
+    }
+    if let Some(x) = step.component.as_ref().and_then(|c| c.exports.as_option())
+        && !x.files.is_empty()
+    {
+        if matches!(&ran, Ok(e) if e.code == 0 && !e.timed_out) {
+            let mut got = Vec::new();
+            for f in &x.files {
+                match env.take_export_file(&f.name) {
+                    Ok(Some(v)) => got.push((f.clone(), v)),
+                    Ok(None) => {
+                        *collected = Err(format!(
+                            "the component declares the file {} in exports: files, but didn't write $KILN_EXPORT_FILES/{}",
+                            f.name, f.name
+                        ));
+                        break;
+                    }
+                    Err(e) => {
+                        *collected = Err(format!("exported file {}: {e}", f.name));
+                        break;
+                    }
+                }
+            }
+            if collected.is_ok() {
+                *collected = Ok(got);
+            }
+        }
+        env.clear_export_files();
+    }
     for warning in delivery
         .map(crate::identity::Delivery::finish)
         .unwrap_or_default()

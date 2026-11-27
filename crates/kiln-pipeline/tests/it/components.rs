@@ -32,7 +32,6 @@ inputs: {message: string}
 needs: {secrets: [SLACK_TOKEN], network: [slack.com]}
 exports:
   env: [NOTIFIED]
-  files: [{name: rc, path: ~/.notifyrc, secret: SLACK_TOKEN}]
 "#;
 
 /// The repository: two good components and whatever `extra` adds.
@@ -99,7 +98,7 @@ fn a_component_compiles_into_its_step() {
     assert_eq!(n.runs, ir::ComponentRuns::COMPONENT_RUNS_CONTAINER);
     assert_eq!(n.image, "alpine:3.22");
     assert_eq!(n.network, ["slack.com"]);
-    assert_eq!(n.exports.as_option().unwrap().files[0].path, "~/.notifyrc");
+    assert_eq!(n.exports.as_option().unwrap().env, ["NOTIFIED"]);
 }
 
 /// Each case: the steps of job a (or a whole pipeline, starting with
@@ -154,6 +153,29 @@ const ERROR_CASES: &[(&str, &str, &[File], &[&str])] = &[
             "exports: env: KILN_X: Kiln sets this",
             "exports: env: BASH_ENV makes programs load or run other code",
             ".kiln/pipeline.yaml:6:15: job a: step 1: uses: ./.kiln/components/bad has problems, reported in its component.yaml",
+        ],
+    ),
+    (
+        "exported files",
+        "      - uses: ./.kiln/components/files-c\n      - uses: ./.kiln/components/files-j\n",
+        &[
+            (
+                ".kiln/components/files-c/component.yaml",
+                "name: c\nimage: alpine\nentrypoint: /bin/x\nneeds: {secrets: [T]}\nexports: {files: [{name: rc, path: ~/.rc, secret: T}]}\n",
+                false,
+            ),
+            (
+                ".kiln/components/files-j/component.yaml",
+                "name: j\nruns: job\nentrypoint: x\nshell: sh\nexports: {files: [{name: 1rc, path: /etc/rc, secret: U}]}\n",
+                false,
+            ),
+            (".kiln/components/files-j/x", "", false),
+        ],
+        &[
+            "exports: files are for runs: job components",
+            r#"exports: files: name "1rc": letters, digits and _"#,
+            r#"exports: files: path "/etc/rc": a path under the step's home, such as ~/.npmrc"#,
+            "exports: files: secret U must be in needs: secrets",
         ],
     ),
     (

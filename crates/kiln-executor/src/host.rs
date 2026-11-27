@@ -1,10 +1,10 @@
 //! Jobs directly on this machine.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 
-use secrecy::ExposeSecret;
+use secrecy::{ExposeSecret, SecretString};
 
 use crate::{
     Error, Executor, Exit, IdentityFiles, JobEnv, JobSpec, Leftover, Masker, Proc, SecretFile,
@@ -179,6 +179,17 @@ impl IdentityFiles for HostIdentity {
     }
 }
 
+impl HostEnv {
+    /// Where components write the files they export: in the job's private
+    /// secrets directory.
+    fn export_dir(&self) -> Result<PathBuf, Error> {
+        self.secrets
+            .as_ref()
+            .map(|d| d.join(".exports"))
+            .ok_or_else(|| Error("the job has no secrets directory".into()))
+    }
+}
+
 /// A step's secret files, removed when it is dropped.
 struct WrittenSecrets(Vec<PathBuf>);
 
@@ -215,6 +226,64 @@ impl Drop for WrittenSecrets {
 impl JobEnv for HostEnv {
     fn identity(&self) -> &str {
         &self.identity
+    }
+
+    fn export_files_dir(&mut self) -> Result<String, Error> {
+        let dir = self.export_dir()?;
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut b = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+        b.create(&dir)
+            .map_err(|e| Error(format!("{}: {e}", dir.display())))?;
+        Ok(dir.to_string_lossy().into_owned())
+    }
+
+    fn take_export_file(&mut self, name: &str) -> Result<Option<SecretString>, Error> {
+        let path = self.export_dir()?.join(name);
+        match std::fs::read_to_string(&path) {
+            Ok(s) => Ok(Some(SecretString::from(s))),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(Error(format!("reading {name}: {e}"))),
+        }
+    }
+
+    fn clear_export_files(&mut self) {
+        if let Ok(dir) = self.export_dir() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    fn place_file(&mut self, path: &str, contents: &SecretString) -> Result<(), Error> {
+        use std::io::Write;
+        let mut child = Command::new("sh")
+            .args(["-c", crate::PLACE_FILE, "kiln-place", path])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| Error(format!("placing {path}: {e}")))?;
+        let written = child
+            .stdin
+            .take()
+            .map(|mut w| w.write_all(contents.expose_secret().as_bytes()));
+        let out = child
+            .wait_with_output()
+            .map_err(|e| Error(format!("placing {path}: {e}")))?;
+        if out.status.success() && !matches!(written, Some(Err(_))) {
+            return Ok(());
+        }
+        Err(Error(format!(
+            "placing {path}: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        )))
+    }
+
+    fn unplace_file(&mut self, path: &str) {
+        let _ = Command::new("sh")
+            .args(["-c", crate::UNPLACE_FILE, "kiln-unplace", path])
+            .stdin(Stdio::null())
+            .output();
     }
 
     fn identity_files(&mut self) -> Result<Arc<dyn IdentityFiles>, Error> {
