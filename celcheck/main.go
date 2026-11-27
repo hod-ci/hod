@@ -175,8 +175,9 @@ func check(req request) response {
 	return resp
 }
 
-// rewriteJobIndexes turns `jobs["build-linux"]`, and any `["<literal>"]`
-// further along a path that starts at `jobs`, into a field selection.
+// rewriteJobIndexes turns `jobs["build-linux"]` (or `steps["scan"]`), and
+// any `["<literal>"]` further along a path that starts at `jobs` or
+// `steps`, into a field selection.
 // Kiln declares what a job reads of the jobs it needs as dotted variables
 // (`jobs.build-linux.outputs.version`), which cel-go resolves by name; an
 // index wouldn't resolve, and a job name with "-" can't be written as a
@@ -230,15 +231,17 @@ func rewriteJobIndexes(e ast.Expr, fac ast.ExprFactory, shadow []string) {
 	}
 }
 
-// rootedAtJobs reports whether e is the global `jobs` or a selection from it.
+// rootedAtJobs reports whether e is the global `jobs` or `steps` (a job's
+// earlier steps, declared the same way), or a selection from it.
 func rootedAtJobs(e ast.Expr, shadow []string) bool {
 	switch e.Kind() {
 	case ast.IdentKind:
-		if e.AsIdent() != "jobs" {
+		root := e.AsIdent()
+		if root != "jobs" && root != "steps" {
 			return false
 		}
 		for _, s := range shadow {
-			if s == "jobs" {
+			if s == root {
 				return false
 			}
 		}
@@ -302,7 +305,7 @@ func outputSize(n checker.AstNode, path []string) *checker.SizeEstimate {
 type kilnSizes struct{}
 
 func (kilnSizes) EstimateSize(n checker.AstNode) *checker.SizeEstimate {
-	if p := n.Path(); len(p) > 0 && strings.HasPrefix(p[0], "jobs.") && strings.Contains(p[0], ".outputs.") {
+	if p := n.Path(); len(p) > 0 && (strings.HasPrefix(p[0], "jobs.") || strings.HasPrefix(p[0], "steps.")) && strings.Contains(p[0], ".outputs.") {
 		return outputSize(n, p)
 	}
 	switch n.Type().Kind() {

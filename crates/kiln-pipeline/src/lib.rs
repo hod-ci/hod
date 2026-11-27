@@ -131,7 +131,7 @@ pub fn post_ms(job: &ir::Job) -> u64 {
         .into_iter()
         .filter_map(|i| job.steps[i].component.as_option()?.post.as_option())
         .map(|p| p.timeout_ms)
-        .sum()
+        .fold(0, u64::saturating_add)
 }
 
 /// Whether any step of `job` is granted a secret or an OIDC identity:

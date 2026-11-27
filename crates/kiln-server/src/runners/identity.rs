@@ -117,8 +117,17 @@ pub(super) async fn mint(
         .iter()
         .find(|j| j.name == data.job_name)
         .ok_or_else(|| internal(format!("the run's pipeline has no job {:?}", data.job_name)))?;
-    let index = usize::try_from(req.step).unwrap_or(usize::MAX);
+    let shown = usize::try_from(req.step).unwrap_or(usize::MAX);
     let number = u64::from(req.step) + 1;
+    // A component's post is numbered after the job's steps and runs with
+    // its own step's grants.
+    let index = match shown.checked_sub(def.steps.len()) {
+        Some(k) => kiln_pipeline::post_steps(def)
+            .get(k)
+            .copied()
+            .unwrap_or(usize::MAX),
+        None => shown,
+    };
     let step = def.steps.get(index).ok_or_else(|| {
         ConnectError::invalid_argument(format!("job {} has no step {number}", def.name))
     })?;

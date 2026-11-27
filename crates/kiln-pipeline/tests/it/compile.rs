@@ -1037,3 +1037,11 @@ fn steps_read_the_steps_before_them() {
     assert_eq!(steps[1].id, "");
     assert_eq!(steps[1].condition.as_option().unwrap().result_type, "bool");
 }
+
+#[test]
+fn steps_read_by_index() {
+    let src = "version: 0\non: [push]\njobs:\n  a:\n    steps:\n      - id: scan\n        run: x\n        outputs: {found: bool}\n      - run: y\n        if: steps[\"scan\"][\"outputs\"][\"found\"] && steps[\"scan\"].result == \"success\"\n";
+    let p = compile_src(src).unwrap_or_else(|d| panic!("{d}"));
+    let x = p.ir.jobs[0].steps[1].condition.as_option().unwrap();
+    assert_eq!(x.result_type, "bool");
+}

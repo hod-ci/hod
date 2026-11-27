@@ -522,6 +522,12 @@ impl Compiler<'_> {
                 for x in &entries {
                     cache.inputs = self.string_list(&x.value, "cache: inputs");
                 }
+                if cache.inputs.is_empty() {
+                    self.diags.add(
+                        e.value.pos,
+                        "cache needs at least one entry in inputs, or is never",
+                    );
+                }
                 if !secrets.is_empty() || !identities.is_empty() {
                     self.diags.add(
                         e.key_pos,
