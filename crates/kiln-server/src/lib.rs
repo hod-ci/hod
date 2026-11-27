@@ -1,7 +1,10 @@
-//! The Kiln server (ARCHITECTURE.md, kiln-server): it owns its org, answers
-//! health checks, serves blobs and the REST API (api.rs,
-//! docs/design/rest-api.md), and plans runs (docs/design/walking-skeleton.md,
-//! phases 2 and 3).
+//! The Kiln server (ARCHITECTURE.md, kiln-server): it serves the REST API
+//! (api.rs, docs/design/rest-api.md), the runner protocol (runners.rs,
+//! docs/design/runner-protocol.md), blobs, the git proxy, log streams and
+//! each org's OIDC issuer; it takes forge webhooks and posts statuses
+//! (forges.rs), plans and advances runs (trigger.rs, advance.rs), admits
+//! concurrency groups, fires schedules, and keeps secrets
+//! (docs/design/server-state.md).
 
 use std::future::Future;
 use std::sync::Arc;

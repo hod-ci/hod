@@ -1,4 +1,5 @@
-//! The kiln binary: the Kiln CLI and the runner (`kiln runner`, ADR-0007).
+//! The kiln binary: the Kiln CLI. `kiln runner start` finds or installs the
+//! `kiln-runner` binary and hands over to it (ADR-0007).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};

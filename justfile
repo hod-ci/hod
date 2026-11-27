@@ -100,7 +100,7 @@ dev-server *args:
     cargo run -p kiln-server -- {{args}}
 
 # Register a GitHub App for the dev server (kiln github setup) whose webhooks
-# go to RELAY, a public URL that forwards them to the dev server (README)
+# go to RELAY, a public URL that forwards them to the dev server (CONTRIBUTING.md)
 [positional-arguments]
 dev-github-setup relay *args:
     . .dev/env && relay="$1" && shift && cargo run --quiet -p kiln -- github setup --server "$KILN_PUBLIC_URL" --webhook-url "$relay" --out .dev "$@"
