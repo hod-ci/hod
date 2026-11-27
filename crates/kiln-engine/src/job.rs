@@ -92,30 +92,27 @@ pub(crate) fn prepare(
             .map_err(|e| (ReasonCode::Expression, format!("env.{e}")))?,
     );
 
+    let eval = pipeline.step_eval(context);
     let mut steps = Vec::new();
     for (index, step) in job.steps.iter().enumerate() {
-        let mut gate = match pipeline.condition(step.condition.as_option(), &context) {
-            Ok(Tri::True) => Ok(()),
-            Ok(_) => Err(StepOutcome::Skipped(format!(
-                "if: {} is false",
-                step.condition.as_option().map_or("", |c| c.source.as_str())
-            ))),
-            Err(e) => Err(StepOutcome::Error(format!("if: {e}"))),
-        };
-        // A skipped step's env is never evaluated: it may read fields its
-        // `if:` guards, such as `event.pull_request` behind `has(...)`.
-        let mut env = Vec::new();
-        if gate.is_ok() {
-            match render_env(pipeline, &step.env, &context) {
-                Ok(e) => env = e,
-                Err(e) => gate = Err(StepOutcome::Error(format!("env.{e}"))),
-            }
-        }
+        // A step's `if:` and env are evaluated when it's reached, since they
+        // may read the steps before it. Here it only decides whether the
+        // step may run, and so needs its secrets: unknown means it may.
+        let may_run = matches!(
+            eval.condition_now(step.condition.as_option()),
+            Ok(Tri::True | Tri::Unknown)
+        );
+        let mut env: Vec<(String, ir::Template)> = step
+            .env
+            .iter()
+            .map(|(k, t)| (k.clone(), t.clone()))
+            .collect();
+        env.sort_by(|a, b| a.0.cmp(&b.0));
         let mut secrets = Vec::new();
         for g in &step.secrets {
             let Some(value) = ctx.opts.secrets.get(&g.name) else {
                 // A step that won't run doesn't need its secrets.
-                if gate.is_err() {
+                if !may_run {
                     continue;
                 }
                 return Err((
@@ -134,7 +131,7 @@ pub(crate) fn prepare(
                 env: g.env.clone(),
             });
         }
-        if !step.identities.is_empty() && gate.is_ok() && ctx.opts.identities.is_none() {
+        if !step.identities.is_empty() && may_run && ctx.opts.identities.is_none() {
             return Err((
                 ReasonCode::Secret,
                 format!(
@@ -148,8 +145,8 @@ pub(crate) fn prepare(
             name: step.name.clone(),
             script: step.run.clone(),
             dir: step.dir.clone(),
+            condition: step.condition.as_option().cloned(),
             env,
-            gate,
             cache_inputs: step.cache.as_option().map(|c| c.inputs.clone()),
             files: step.files.clone(),
             outputs: step
@@ -202,6 +199,7 @@ pub(crate) fn prepare(
         retry_used: Vec::new(),
         allow: job.allow_failure.as_option().cloned(),
         masker,
+        eval,
     })
 }
 
@@ -506,6 +504,7 @@ fn execute(
         logs,
         upstream,
         log,
+        started: std::cell::RefCell::new(vec![false; work.steps.len()]),
     };
     let (reports, failed) = run.steps(env.as_mut(), &mut deps, outputs);
     let cancelled = reports.iter().any(|s| s.outcome == StepOutcome::Cancelled);
@@ -595,6 +594,8 @@ struct JobRun<'a> {
     /// The hash of the needed jobs' files, for step cache keys.
     upstream: Vec<u8>,
     log: Log<'a>,
+    /// Which steps passed their `if:` and started.
+    started: std::cell::RefCell<Vec<bool>>,
 }
 
 impl JobRun<'_> {
@@ -610,34 +611,44 @@ impl JobRun<'_> {
         let (work, ctx, job) = (self.work, self.ctx, &self.work.name);
         let mut reports = Vec::new();
         let mut failed: Option<(String, ReasonCode)> = None;
+        let states = BTreeMap::new();
         for (i, step) in work.steps.iter().enumerate() {
             let index = i + 1;
             let start = Instant::now();
+            let mut gate_failed = false;
             let mut outcome = if work.cancelled(ctx).is_some() {
                 StepOutcome::Cancelled
             } else if let Some((f, _)) = &failed {
                 StepOutcome::Skipped(format!("{f} failed"))
-            } else if let Err(outcome) = &step.gate {
-                outcome.clone()
             } else {
-                ctx.reporter.report(RunEvent::StepStarted {
-                    job: job.clone(),
-                    index,
-                    name: step.name.clone(),
-                });
-                run_step(
-                    work,
-                    step,
-                    index,
-                    env,
-                    &self.workspace,
-                    &self.outputs_dir,
-                    &self.logs,
-                    &self.upstream,
-                    deps,
-                    ctx,
-                    self.log,
-                )
+                match gate(work, step, &states) {
+                    Err(outcome) => {
+                        gate_failed = matches!(outcome, StepOutcome::Error(_));
+                        outcome
+                    }
+                    Ok(step_env) => {
+                        self.started.borrow_mut()[i] = true;
+                        ctx.reporter.report(RunEvent::StepStarted {
+                            job: job.clone(),
+                            index,
+                            name: step.name.clone(),
+                        });
+                        run_step(
+                            work,
+                            step,
+                            &step_env,
+                            index,
+                            env,
+                            &self.workspace,
+                            &self.outputs_dir,
+                            &self.logs,
+                            &self.upstream,
+                            deps,
+                            ctx,
+                            self.log,
+                        )
+                    }
+                }
             };
             let duration = start.elapsed();
             self.service_exits(env, index);
@@ -668,7 +679,7 @@ impl JobRun<'_> {
             if let Some(cause) = cause.filter(|_| !allowed && failed.is_none()) {
                 failed = Some((
                     format!("step {index} ({})", step.name),
-                    self.failed(step, cause),
+                    self.failed(gate_failed, cause),
                 ));
             }
             if allowed {
@@ -752,14 +763,14 @@ impl JobRun<'_> {
     /// The reason code of `step`'s failure, which fails the job. A failure
     /// that ends the job (not one a retry or allow_failure takes care of)
     /// cancels its matrix's other instances with `fail_fast`.
-    fn failed(&self, step: &StepWork, cause: Cause) -> ReasonCode {
+    fn failed(&self, gate_failed: bool, cause: Cause) -> ReasonCode {
         if let Some(f) = &self.work.fail_fast
             && self.work.final_failure(cause)
         {
             f.fail(&self.work.name, self.ctx.reporter.as_ref());
         }
         // A step whose `if:` or env couldn't be evaluated never ran.
-        if step.gate.is_err() {
+        if gate_failed {
             ReasonCode::Expression
         } else if cause == Cause::TimedOut {
             ReasonCode::Timeout
@@ -774,11 +785,12 @@ impl JobRun<'_> {
     /// error; returns how. Otherwise it stores what exists.
     fn store_files(&self, strict: bool) -> Result<Option<(ReasonCode, String)>, String> {
         let (work, ctx) = (self.work, self.ctx);
+        let started = self.started.borrow();
         let ran: Vec<(usize, &StepWork)> = work
             .steps
             .iter()
             .enumerate()
-            .filter(|(_, s)| s.gate.is_ok() && !s.files.is_empty())
+            .filter(|(i, s)| started[*i] && !s.files.is_empty())
             .collect();
         if ran.is_empty() {
             return Ok(None);
@@ -938,10 +950,42 @@ fn stage_files(
     Ok(missing)
 }
 
+/// Decides whether `step` runs, now that the steps before it have ended,
+/// and renders its env: `Err` with its outcome if its `if:` is false
+/// (skipped) or its `if:` or env couldn't be evaluated.
+fn gate(
+    work: &JobWork,
+    step: &StepWork,
+    states: &BTreeMap<String, kiln_pipeline::StepState>,
+) -> Result<Vec<(String, String)>, StepOutcome> {
+    match work.eval.condition(step.condition.as_ref(), states) {
+        Ok(Tri::True) => {}
+        Ok(_) => {
+            return Err(StepOutcome::Skipped(format!(
+                "if: {} is false",
+                step.condition.as_ref().map_or("", |c| c.source.as_str())
+            )));
+        }
+        Err(e) => return Err(StepOutcome::Error(format!("if: {e}"))),
+    }
+    // A skipped step's env is never evaluated: it may read fields its `if:`
+    // guards, such as `event.pull_request` behind `has(...)`.
+    let mut out = Vec::with_capacity(step.env.len());
+    for (k, t) in &step.env {
+        let (v, _) = work
+            .eval
+            .template(Some(t), states)
+            .map_err(|e| StepOutcome::Error(format!("env.{k}: {e}")))?;
+        out.push((k.clone(), v));
+    }
+    Ok(out)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run_step(
     work: &JobWork,
     step: &StepWork,
+    step_env: &[(String, String)],
     index: usize,
     env: &mut dyn kiln_executor::JobEnv,
     workspace: &Path,
@@ -953,7 +997,7 @@ fn run_step(
     log: Log<'_>,
 ) -> StepOutcome {
     let mut user_env: Vec<(String, String)> = work.env.clone();
-    for (k, v) in &step.env {
+    for (k, v) in step_env {
         user_env.retain(|(ek, _)| ek != k);
         user_env.push((k.clone(), v.clone()));
     }

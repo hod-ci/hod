@@ -23,9 +23,10 @@ use super::{Refusal, internal};
 use crate::App;
 use crate::oidc::{LIFETIME, Subject};
 
-/// The steps of `def` that are granted identity and will run: whose
-/// `if:` is true for what the server knows (the event, vars, the results
-/// of the jobs it needs), as the job process decides.
+/// The steps of `def` that are granted identity and may run: whose `if:`
+/// is true for what the server knows (the event, vars, the results of the
+/// jobs it needs), or unknown because it reads earlier steps; the job
+/// process decides those when it gets to them.
 fn granted_steps(
     pipeline: &kiln_pipeline::Pipeline,
     def: &kiln_pipeline::ir::Job,
@@ -47,7 +48,8 @@ fn granted_steps(
             !s.identities.is_empty()
                 && matches!(
                     pipeline.condition(s.condition.as_option(), &ctx),
-                    Ok(Tri::True)
+                    // Unknown: it reads earlier steps, so it may run.
+                    Ok(Tri::True | Tri::Unknown)
                 )
         })
         .map(|(i, _)| i)

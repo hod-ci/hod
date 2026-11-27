@@ -138,11 +138,13 @@ pub(super) async fn record(app: &App, org: OrgId, releases: &[Release]) -> Resul
     Ok(())
 }
 
-/// The secrets the job's steps that will run are granted, by name, with the
+/// The secrets the job's steps that may run are granted, by name, with the
 /// steps' indexes. A step whose `if:` is false for what the server knows
 /// (the event, vars, the results of the jobs it needs) doesn't run and needs
-/// nothing; the job process decides the same way. A step's `if:` that
-/// doesn't evaluate fails the job there, as `expression`.
+/// nothing; the job process decides the same way. One whose `if:` reads
+/// earlier steps (`steps.<id>`) is unknown here and may run, so it gets its
+/// secrets and the job process decides. A step's `if:` that doesn't
+/// evaluate fails the job there, as `expression`.
 fn granted(job: &Job<'_>, vars: &VarValues) -> BTreeMap<String, Vec<usize>> {
     let ctx = job
         .pipeline
@@ -152,7 +154,7 @@ fn granted(job: &Job<'_>, vars: &VarValues) -> BTreeMap<String, Vec<usize>> {
         if step.secrets.is_empty()
             || !matches!(
                 job.pipeline.condition(step.condition.as_option(), &ctx),
-                Ok(Tri::True)
+                Ok(Tri::True | Tri::Unknown)
             )
         {
             continue;

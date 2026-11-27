@@ -567,3 +567,46 @@ fn plans_show_services_with_rendered_images() {
             .contains("services postgres (postgres:17), redis (redis:7)")
     );
 }
+
+#[test]
+fn step_expressions_wait_for_the_steps_they_read() {
+    let p = Pipeline::from_ir(ir::Pipeline::default());
+    let ctx = p.context(
+        None,
+        &push("main"),
+        &kiln_pipeline::VarValues::default(),
+        None,
+    );
+    let found = ir::Expr {
+        source: r#"steps.scan.result == "success" && steps.scan.outputs.found"#.into(),
+        ..Default::default()
+    };
+    // Before the job runs, nothing is known about its steps.
+    assert_eq!(
+        p.condition(Some(&found), &ctx),
+        Ok(kiln_pipeline::Tri::Unknown)
+    );
+    let eval = p.step_eval(ctx);
+    assert_eq!(
+        eval.condition_now(Some(&found)),
+        Ok(kiln_pipeline::Tri::Unknown)
+    );
+    // Once the step ran, its result and outputs are.
+    let mut steps = std::collections::BTreeMap::new();
+    steps.insert(
+        "scan".to_string(),
+        kiln_pipeline::StepState {
+            result: "success".into(),
+            outputs: [("found".to_string(), output("bool", "true"))].into(),
+        },
+    );
+    assert_eq!(
+        eval.condition(Some(&found), &steps),
+        Ok(kiln_pipeline::Tri::True)
+    );
+    steps.get_mut("scan").unwrap().result = "failure".into();
+    assert_eq!(
+        eval.condition(Some(&found), &steps),
+        Ok(kiln_pipeline::Tri::False)
+    );
+}

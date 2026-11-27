@@ -440,6 +440,8 @@ struct JobWork {
     allow: Option<ir::AllowFailure>,
     /// Masks the values of every secret its steps are granted.
     masker: Masker,
+    /// Evaluates its steps' `if:` and env as they're reached.
+    eval: kiln_pipeline::StepEval,
 }
 
 impl JobWork {
@@ -483,9 +485,10 @@ struct StepWork {
     name: String,
     script: String,
     dir: String,
-    env: Vec<(String, String)>,
-    /// `Err` if the step's `if:` is false (skip) or failed to evaluate.
-    gate: Result<(), StepOutcome>,
+    /// Its `if:`, evaluated when the step is reached.
+    condition: Option<ir::Expr>,
+    /// Its env templates, sorted by name, rendered when the step is reached.
+    env: Vec<(String, ir::Template)>,
     cache_inputs: Option<Vec<String>>,
     files: Vec<String>,
     /// Its `outputs:`, as (name, type).

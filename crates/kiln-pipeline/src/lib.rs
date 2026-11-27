@@ -31,7 +31,7 @@ mod yaml;
 pub use compile::{MAX_JOBS, MAX_MATRIX_JOBS, MAX_RETRIES, is_service_name, parse_duration};
 pub use decide::{Decision, Skip, decide_job};
 pub use diag::{Diagnostic, Diagnostics, Pos};
-pub use eval::{Context, EvalError, Pipeline, Tri, VarValues};
+pub use eval::{Context, EvalError, Pipeline, StepEval, StepState, Tri, VarValues};
 pub use kiln_proto::kiln::v1 as ir;
 
 /// The environment variables Kiln sets in every job. A pipeline's `env:`

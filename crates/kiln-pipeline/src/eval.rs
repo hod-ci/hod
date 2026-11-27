@@ -1,6 +1,6 @@
 //! Evaluating a compiled pipeline's expressions against an event.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use buffa::Message;
@@ -12,7 +12,7 @@ use kiln_proto::kiln::v1 as ir;
 pub struct Pipeline {
     /// The pipeline IR.
     pub ir: ir::Pipeline,
-    evaluator: Evaluator,
+    evaluator: Arc<Evaluator>,
     reflector: Reflector,
     /// Each job key's jobs (indexes into `ir.jobs`): one, or a matrix's
     /// instances in order.
@@ -76,11 +76,80 @@ impl VarValues {
 }
 
 /// The values expressions are evaluated against.
+#[derive(Clone)]
 pub struct Context {
     activation: Activation,
     /// The needed jobs' results and output names by job key, to explain a
     /// missing output.
     results: HashMap<String, (String, Vec<String>)>,
+}
+
+/// What a step that has an `id` left for the steps after it:
+/// `steps.<id>.result` and `steps.<id>.outputs`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct StepState {
+    /// `success`, `failure` or `skipped`, before `allow_failure:` applies.
+    pub result: String,
+    /// Its outputs: none unless it succeeded.
+    pub outputs: BTreeMap<String, ir::OutputValue>,
+}
+
+/// Evaluates a job's step expressions while it runs, once the steps before
+/// them have ended ([`Pipeline::step_eval`]). Owned, so the job's thread can
+/// hold it.
+pub struct StepEval {
+    evaluator: Arc<Evaluator>,
+    ctx: Context,
+}
+
+impl StepEval {
+    /// The job's context with `steps` set to the steps that ran so far.
+    fn with_steps(&self, steps: &BTreeMap<String, StepState>) -> Context {
+        let map = steps
+            .iter()
+            .map(|(id, s)| {
+                let step: HashMap<Key, Value> = HashMap::from([
+                    (Key::from("result"), Value::from(s.result.clone())),
+                    (Key::from("outputs"), crate::outputs::to_cel_map(&s.outputs)),
+                ]);
+                (
+                    Key::from(id.clone()),
+                    Value::Map(Map {
+                        map: Arc::new(step),
+                    }),
+                )
+            })
+            .collect();
+        let mut ctx = self.ctx.clone();
+        ctx.activation = ctx
+            .activation
+            .set("steps", Value::Map(Map { map: Arc::new(map) }));
+        ctx
+    }
+
+    /// Evaluates a step's `if:` after `steps` ran. `None` means "always".
+    pub fn condition(
+        &self,
+        x: Option<&ir::Expr>,
+        steps: &BTreeMap<String, StepState>,
+    ) -> Result<Tri, EvalError> {
+        condition(&self.evaluator, x, &self.with_steps(steps))
+    }
+
+    /// Renders a step's template after `steps` ran.
+    pub fn template(
+        &self,
+        t: Option<&ir::Template>,
+        steps: &BTreeMap<String, StepState>,
+    ) -> Result<(String, bool), EvalError> {
+        template(&self.evaluator, t, &self.with_steps(steps))
+    }
+
+    /// Evaluates a step's `if:` before the job starts, with no step known:
+    /// [`Tri::Unknown`] when it depends on earlier steps.
+    pub fn condition_now(&self, x: Option<&ir::Expr>) -> Result<Tri, EvalError> {
+        condition(&self.evaluator, x, &self.ctx)
+    }
 }
 
 impl Pipeline {
@@ -102,7 +171,7 @@ impl Pipeline {
         }
         Pipeline {
             ir,
-            evaluator: Evaluator::new(),
+            evaluator: Arc::new(Evaluator::new()),
             reflector,
             instances,
             keys,
@@ -307,6 +376,9 @@ impl Pipeline {
                 .collect();
             act = act.set("matrix", Value::Map(Map { map: Arc::new(map) }));
         }
+        // A step's expressions may read earlier steps; those are known only
+        // while the job runs ([`StepEval`]).
+        act = act.unknown("steps");
         let mut results = HashMap::new();
         act = match jobs {
             Some(jobs) => {
@@ -334,16 +406,7 @@ impl Pipeline {
 
     /// Evaluates an `if:`. `None` means "always".
     pub fn condition(&self, x: Option<&ir::Expr>, ctx: &Context) -> Result<Tri, EvalError> {
-        let Some(x) = x else { return Ok(Tri::True) };
-        match self.eval_in(x, ctx)? {
-            Outcome::Unknown => Ok(Tri::Unknown),
-            Outcome::Value(Value::Bool(true)) => Ok(Tri::True),
-            Outcome::Value(Value::Bool(false)) => Ok(Tri::False),
-            Outcome::Value(v) => Err(EvalError {
-                source: x.source.clone(),
-                message: format!("evaluated to {}, not bool", kiln_cel::display(&v)),
-            }),
-        }
+        condition(&self.evaluator, x, ctx)
     }
 
     /// Renders a template. The flag is false if a part depends on values not
@@ -353,43 +416,83 @@ impl Pipeline {
         t: Option<&ir::Template>,
         ctx: &Context,
     ) -> Result<(String, bool), EvalError> {
-        use ir::__buffa::oneof::template_part::Part;
-        let Some(t) = t else {
-            return Ok((String::new(), true));
-        };
-        let (mut out, mut known) = (String::new(), true);
-        for part in &t.parts {
-            match &part.part {
-                Some(Part::Literal(s)) => out.push_str(s),
-                Some(Part::Expr(x)) => match self.eval_in(x, ctx)? {
-                    Outcome::Unknown => {
-                        known = false;
-                        out.push_str(&format!("${{{{ {} }}}}", x.source));
-                    }
-                    Outcome::Value(v) => match kiln_cel::to_text(&v) {
-                        Some(s) => out.push_str(&s),
-                        None => {
-                            return Err(EvalError {
-                                source: x.source.clone(),
-                                message: format!(
-                                    "{} can't be put into text",
-                                    kiln_cel::display(&v)
-                                ),
-                            });
-                        }
-                    },
-                },
-                None => {}
-            }
-        }
-        Ok((out, known))
+        template(&self.evaluator, t, ctx)
     }
 
-    /// Evaluates `x` in `ctx`. When it reads an output its job doesn't
-    /// have, which cel-rust reports as a missing key, the error says why:
-    /// only a job that succeeded has outputs.
-    fn eval_in(&self, x: &ir::Expr, ctx: &Context) -> Result<Outcome, EvalError> {
-        self.eval(x, &ctx.activation).map_err(|mut e| {
+    /// An evaluator for the expressions of a job's steps while it runs, with
+    /// the values of the steps before them. `ctx` is the job's context.
+    pub fn step_eval(&self, ctx: Context) -> StepEval {
+        StepEval {
+            evaluator: self.evaluator.clone(),
+            ctx,
+        }
+    }
+
+    fn eval(&self, x: &ir::Expr, act: &Activation) -> Result<Outcome, EvalError> {
+        self.evaluator.eval(&x.source, act).map_err(|e| EvalError {
+            source: x.source.clone(),
+            message: e.0,
+        })
+    }
+}
+
+/// Evaluates an `if:` in `ctx`. `None` means "always".
+fn condition(ev: &Evaluator, x: Option<&ir::Expr>, ctx: &Context) -> Result<Tri, EvalError> {
+    let Some(x) = x else { return Ok(Tri::True) };
+    match eval_in(ev, x, ctx)? {
+        Outcome::Unknown => Ok(Tri::Unknown),
+        Outcome::Value(Value::Bool(true)) => Ok(Tri::True),
+        Outcome::Value(Value::Bool(false)) => Ok(Tri::False),
+        Outcome::Value(v) => Err(EvalError {
+            source: x.source.clone(),
+            message: format!("evaluated to {}, not bool", kiln_cel::display(&v)),
+        }),
+    }
+}
+
+/// Renders a template in `ctx`; see [`Pipeline::template`].
+fn template(
+    ev: &Evaluator,
+    t: Option<&ir::Template>,
+    ctx: &Context,
+) -> Result<(String, bool), EvalError> {
+    use ir::__buffa::oneof::template_part::Part;
+    let Some(t) = t else {
+        return Ok((String::new(), true));
+    };
+    let (mut out, mut known) = (String::new(), true);
+    for part in &t.parts {
+        match &part.part {
+            Some(Part::Literal(s)) => out.push_str(s),
+            Some(Part::Expr(x)) => match eval_in(ev, x, ctx)? {
+                Outcome::Unknown => {
+                    known = false;
+                    out.push_str(&format!("${{{{ {} }}}}", x.source));
+                }
+                Outcome::Value(v) => match kiln_cel::to_text(&v) {
+                    Some(s) => out.push_str(&s),
+                    None => {
+                        return Err(EvalError {
+                            source: x.source.clone(),
+                            message: format!("{} can't be put into text", kiln_cel::display(&v)),
+                        });
+                    }
+                },
+            },
+            None => {}
+        }
+    }
+    Ok((out, known))
+}
+
+/// Evaluates `x` in `ctx`. When it reads an output its job doesn't
+/// have, which cel-rust reports as a missing key, the error says why:
+/// only a job that succeeded has outputs.
+fn eval_in(ev: &Evaluator, x: &ir::Expr, ctx: &Context) -> Result<Outcome, EvalError> {
+    ev.eval(&x.source, &ctx.activation).map_err(|e| EvalError {
+            source: x.source.clone(),
+            message: e.0,
+        }).map_err(|mut e| {
             let missing = kiln_cel::references(&x.source)
                 .map(|r| r.outputs)
                 .unwrap_or_default()
@@ -411,12 +514,4 @@ impl Pipeline {
             }
             e
         })
-    }
-
-    fn eval(&self, x: &ir::Expr, act: &Activation) -> Result<Outcome, EvalError> {
-        self.evaluator.eval(&x.source, act).map_err(|e| EvalError {
-            source: x.source.clone(),
-            message: e.0,
-        })
-    }
 }
