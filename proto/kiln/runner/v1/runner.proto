@@ -418,8 +418,8 @@ enum JobOutcome {
   // A component's `post:` failed in a job that had otherwise succeeded.
   JOB_OUTCOME_POST = 15;
   // The job asks for something that can't work on any runner: an image
-  // that doesn't exist or may not be pulled, docker: true or services on a
-  // host job. A failure, never retried.
+  // tag its registry doesn't have, an invalid image reference, docker: true
+  // or services on a host job. A failure, never retried.
   JOB_OUTCOME_CONFIG = 16;
 }
 

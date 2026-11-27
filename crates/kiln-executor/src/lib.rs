@@ -300,8 +300,9 @@ pub struct Error {
 #[non_exhaustive]
 pub enum ErrorKind {
     /// The job asks for something that can't work, and would fail the same
-    /// way again: an image that doesn't exist or may not be pulled, a step
-    /// `dir` outside the workspace, `docker: true` on a host job.
+    /// way again: an image tag its registry doesn't have, an invalid image
+    /// reference, a step `dir` outside the workspace, `docker: true` on a
+    /// host job. Not a pull the registry refuses: logins are each runner's.
     Config,
     /// The machine failed: Docker isn't there or doesn't answer, a file
     /// couldn't be written. Another attempt, maybe on another runner, may

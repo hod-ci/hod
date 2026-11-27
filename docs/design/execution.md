@@ -25,14 +25,14 @@ A job that runs and doesn't succeed ends with one of these reason codes:
 | `secret` | a step is granted a secret it can't have: it isn't set, or the server doesn't release it to the run ([secrets.md](secrets.md), section 5) |
 | `output_conflict` | two jobs it needs have the same path with different contents, or instances of a matrix it needs wrote different values for an output it reads (section 5) |
 | `timeout` | the job, or one of its steps, ran out of time (`timed_out`; [pipeline-format.md](pipeline-format.md), section 13) |
-| `config` | the job asks for something that can't work on any runner: an image that doesn't exist or may not be pulled, `docker: true` or services on a host job |
+| `config` | the job asks for something that can't work on any runner: an image tag its registry doesn't have, an invalid image reference, `docker: true` or services on a host job |
 | `setup` | preparing the job failed on this machine: the image pull (a registry that didn't answer), the container, the workspace |
 | `storage` | fetching the files of a job it needs, or storing its own, failed |
 | `cancelled` | the run was cancelled while it ran |
 
 The code is for programs, the reason text for people. On the server, `setup` and `storage` end the job as an `error` rather than a `failure`: it is Kiln's or the infrastructure's fault, not the pipeline's (server-state.md, section 3). Runners add `checkout` and `runner_error`, the server `runner_lost` and `no_runner`.
 
-**`config` or `setup`.** The executor says whose fault a failure to start is (`kiln_executor::ErrorKind`). A failed `docker pull` is classified from what Docker printed: `manifest unknown`, `not found`, `pull access denied`, `invalid reference format` or `unauthorized` is `config`, unless the output also shows a daemon or registry that is down or busy (`toomanyrequests`, a timeout, a refused connection, `no such host`, a 5xx); anything else is `setup`, so an unknown message is retried as before. `config` is a failure that neither `retry:` nor `allow_failure:` takes, as `bad_output`: the job would fail the same way again (GitLab keeps `script_failure` apart from `runner_system_failure` for the same reason).
+**`config` or `setup`.** The executor says whose fault a failure to start is (`kiln_executor::ErrorKind`). A failed `docker pull` is classified from what Docker printed: `manifest unknown` (a tag the registry doesn't have) and `invalid reference format` are `config`; everything else is `setup`, so an unknown message is retried as before. That includes a pull the registry refuses (`unauthorized`, `pull access denied`, a credential helper that fails): logins are each runner's own, and Docker Hub says `pull access denied` both for a repository that doesn't exist and for a private one without a login, so another runner may pull it. `config` is a failure that neither `retry:` nor `allow_failure:` takes, as `bad_output`: the job would fail the same way again (GitLab keeps `script_failure` apart from `runner_system_failure` for the same reason).
 
 A job whose `if:` reads a needed job's `result` decides for itself, so it can react to failures. Reading only outputs (`jobs.plan.outputs.publish`) doesn't count, as on GitHub: a job whose need failed is skipped, since that need has no outputs. For example:
 

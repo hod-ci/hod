@@ -1266,10 +1266,13 @@ unsafe extern "C" {
     fn libc_getgid() -> u32;
 }
 
-/// Whose fault a failed `docker pull` is, from what it printed. An image
-/// that isn't in its registry, or that the runner may not pull, fails the
-/// same way on every runner: [`ErrorKind::Config`]. Anything else, or
-/// anything unrecognised, may pass on another try: [`ErrorKind::Infra`].
+/// Whose fault a failed `docker pull` is, from what it printed. A tag the
+/// registry doesn't have, or a reference that isn't one, fails the same way
+/// on every runner: [`ErrorKind::Config`]. Anything else, or anything
+/// unrecognised, may pass on another try: [`ErrorKind::Infra`]. That
+/// includes a pull the registry refuses: logins and credential helpers are
+/// each runner's own, and Docker Hub says "pull access denied" both for a
+/// repository that doesn't exist and for a private one without a login.
 fn pull_failure_kind(output: &[String]) -> ErrorKind {
     // Checked first: a daemon or registry that is down or busy says so,
     // whatever else the message holds.
@@ -1287,16 +1290,16 @@ fn pull_failure_kind(output: &[String]) -> ErrorKind {
         // This runner's credential helper is missing or broken.
         "error getting credentials",
         "executable file not found",
+        // This runner's login: missing, expired or not allowed.
+        "unauthorized",
+        "pull access denied",
+        "may require 'docker login'",
+        "denied",
         "bad gateway",
     ];
-    const LASTING: &[&str] = &[
-        "manifest unknown",
-        "not found",
-        "repository does not exist",
-        "pull access denied",
-        "invalid reference format",
-        "unauthorized",
-    ];
+    // A registry's "not found" page can be a mirror's: only the manifest
+    // the registry itself says it lacks counts.
+    const LASTING: &[&str] = &["manifest unknown", "invalid reference format"];
     let text = output.join("\n").to_lowercase();
     if PASSING.iter().any(|m| text.contains(m)) {
         ErrorKind::Infra
@@ -1317,9 +1320,7 @@ mod tests {
         // What Docker 27 prints.
         for lasting in [
             "Error response from daemon: manifest for alpine:nope not found: manifest unknown: manifest unknown",
-            "Error response from daemon: pull access denied for nosuchimage, repository does not exist or may require 'docker login': denied: requested access to the resource is denied",
             "invalid reference format: repository name (library/Alpine) must be lowercase",
-            "Error response from daemon: Head \"https://ghcr.io/v2/acme/private/manifests/1\": unauthorized",
         ] {
             assert_eq!(kind(lasting), ErrorKind::Config, "{lasting}");
         }
@@ -1330,6 +1331,12 @@ mod tests {
             "Error response from daemon: Get \"https://kiln.invalid/v2/\": dial tcp: lookup kiln.invalid: no such host",
             "Error response from daemon: received unexpected HTTP status: 503 Service Unavailable",
             "error getting credentials - err: exec: \"docker-credential-ecr-login\": executable file not found in $PATH, out: ``",
+            // A login is each runner's own: another may have one.
+            "Error response from daemon: pull access denied for nosuchimage, repository does not exist or may require 'docker login': denied: requested access to the resource is denied",
+            "Error response from daemon: Head \"https://ghcr.io/v2/acme/private/manifests/1\": unauthorized",
+            "Error response from daemon: manifest for ghcr.io/acme/private:1 not found: manifest unknown: denied",
+            // A mirror's 404, not the registry's.
+            "Error response from daemon: Get \"https://mirror.internal/v2/library/alpine/manifests/3\": 404 not found",
             "something new",
         ] {
             assert_eq!(kind(passing), ErrorKind::Infra, "{passing}");

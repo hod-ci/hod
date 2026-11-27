@@ -971,8 +971,9 @@ status_enum! {
         /// An expression (`if:`, `image`, `env`) couldn't be evaluated.
         Expression = "expression",
         /// The job asks for something that can't work, on any runner: an
-        /// image that doesn't exist or may not be pulled, `docker: true` or
-        /// services on a job that runs on the host.
+        /// image tag its registry doesn't have, an image reference that
+        /// isn't one, `docker: true` or services on a job that runs on the
+        /// host.
         Config = "config",
         /// Preparing the job failed on the runner: the image pull (a
         /// registry that didn't answer), the container, the workspace.
