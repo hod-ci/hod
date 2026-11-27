@@ -187,3 +187,62 @@ async fn a_pipeline_file_that_cant_be_used_is_a_pipeline_error() {
         "{e:?}"
     );
 }
+
+/// Symlinks in a component come with their targets inside the repository,
+/// so the server resolves them as `kiln run` does.
+#[tokio::test]
+async fn fetches_the_links_in_components_and_their_targets() {
+    use kiln_pipeline::{FileKind, Files};
+    let pipeline =
+        "version: 0\non: [push]\njobs:\n  a:\n    steps:\n      - uses: ./.kiln/components/tool\n";
+    let repo = Fixture::new(
+        "component-links",
+        &[
+            (".kiln/pipeline.yaml", pipeline),
+            (
+                ".kiln/components/tool/component.yaml",
+                "name: tool\nruns: job\nentrypoint: run\n",
+            ),
+            (".kiln/components/tool/bin/tool", "#!/bin/sh\n"),
+            ("scripts/common.sh", "echo hi\n"),
+        ],
+    );
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let tool = repo.dir.join(".kiln/components/tool/bin/tool");
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    std::os::unix::fs::symlink("bin/tool", repo.dir.join(".kiln/components/tool/run")).unwrap();
+    std::os::unix::fs::symlink(
+        "../../../scripts/common.sh",
+        repo.dir.join(".kiln/components/tool/common.sh"),
+    )
+    .unwrap();
+    repo.git(&["add", "."]);
+    repo.git(&["commit", "--quiet", "-m", "links"]);
+    repo.git(&["config", "uploadpack.allowFilter", "true"]);
+    let sha = repo.git(&["rev-parse", "HEAD"]);
+    let f = Git::new(&["file".into()])
+        .fetch_pipeline(&repo.url(), &sha, "")
+        .await
+        .unwrap();
+    let c = &f.components;
+    assert_eq!(c.kind(".kiln/components/tool/run"), Some(FileKind::Link));
+    assert_eq!(
+        c.link(".kiln/components/tool/run").as_deref(),
+        Some("bin/tool")
+    );
+    assert_eq!(
+        kiln_pipeline::files::resolve(c, ".kiln/components/tool/common.sh").unwrap(),
+        Some(("scripts/common.sh".into(), FileKind::File))
+    );
+    // The checker runs wasm, which can't run on a tokio thread.
+    let c = c.clone();
+    std::thread::spawn(move || {
+        let mut checker = kiln_cel::Checker::new(kiln_proto::DESCRIPTOR_SET).unwrap();
+        kiln_pipeline::compile_with_files(".kiln/pipeline.yaml", pipeline, &c, &mut checker)
+            .unwrap_or_else(|d| panic!("{d}"));
+    })
+    .join()
+    .unwrap();
+}

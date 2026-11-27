@@ -361,9 +361,11 @@ impl Git {
     }
 
     /// The files of the local components `pipeline` uses, from the commit's
-    /// tree: every path under each one's directory, with its kind, and its
-    /// `component.yaml`. A component that isn't there is left to the
-    /// compiler to report.
+    /// tree: every path under each one's directory, with its kind, each
+    /// `component.yaml`, and the symlinks there with what they point to
+    /// inside the repository, followed as `kiln run` follows them
+    /// (`kiln_pipeline::files::resolve`). A component that isn't there is
+    /// left to the compiler to report.
     fn components(
         &self,
         repo: &gix::Repository,
@@ -372,7 +374,7 @@ impl Git {
         tree: &gix::Tree<'_>,
         pipeline: &str,
     ) -> Result<kiln_pipeline::MapFiles, Error> {
-        use kiln_pipeline::FileKind;
+        use kiln_pipeline::Files as _;
         let mut files = kiln_pipeline::MapFiles::default();
         let dirs = kiln_pipeline::component_refs(pipeline);
         if dirs.len() > MAX_COMPONENTS {
@@ -380,69 +382,68 @@ impl Git {
                 "{PIPELINE_FILE} uses more than {MAX_COMPONENTS} local components"
             )));
         }
-        let d = |e: &dyn std::fmt::Display| Error::Fetch(format!("components: {e}"));
-        let mut manifests = Vec::new();
-        for dir in dirs {
-            let Some(entry) = tree
-                .lookup_entry_by_path(&dir)
-                .map_err(|e| d(&kiln_git::describe(&e)))?
-                .filter(|e| e.mode().is_tree())
-            else {
-                continue;
-            };
-            files.kinds.insert(dir.clone(), FileKind::Dir);
-            let sub = entry
-                .object()
-                .map_err(|e| d(&kiln_git::describe(&e)))?
-                .into_tree();
-            let mut rec = gix::traverse::tree::Recorder::default();
-            sub.traverse()
-                .breadthfirst(&mut rec)
-                .map_err(|e| d(&kiln_git::describe(&e)))?;
-            for r in rec.records {
-                let path = format!("{dir}/{}", r.filepath);
-                let kind = if r.mode.is_tree() {
-                    FileKind::Dir
-                } else if r.mode.is_executable() {
-                    FileKind::Executable
-                } else {
-                    FileKind::File
-                };
-                if r.filepath == "component.yaml" && r.mode.is_blob() {
-                    manifests.push((path.clone(), r.oid));
+        let mut found = Found::default();
+        let mut todo = dirs;
+        // Each round records paths, then reads the links found, whose
+        // targets are the next round's paths.
+        for _ in 0..=MAX_LINKS {
+            for path in std::mem::take(&mut todo) {
+                record(tree, &path, &mut files, &mut found)?;
+            }
+            let links = std::mem::take(&mut found.links);
+            if links.is_empty() && found.manifests.is_empty() {
+                break;
+            }
+            let blobs = links.iter().chain(&found.manifests).map(|(_, id)| *id);
+            self.fetch_blobs(repo, url, interrupt, blobs)?;
+            for (path, id) in links {
+                let target = String::from_utf8_lossy(&read_blob(repo, &path, id, MAX_LINK_BYTES)?)
+                    .into_owned();
+                if let Some(to) = kiln_pipeline::files::link_target(&path, &target)
+                    && files.kind(&to).is_none()
+                {
+                    // The target and the directories on the way, which
+                    // may be links themselves.
+                    let mut prefix = String::new();
+                    for seg in to.split('/') {
+                        prefix = if prefix.is_empty() {
+                            seg.to_string()
+                        } else {
+                            format!("{prefix}/{seg}")
+                        };
+                        if files.kind(&prefix).is_none() {
+                            todo.push(prefix.clone());
+                        }
+                    }
                 }
-                files.kinds.insert(path, kind);
+                files.insert_link(&path, &target);
             }
-        }
-        let missing: Vec<ObjectId> = manifests
-            .iter()
-            .map(|(_, id)| *id)
-            .filter(|id| !repo.has_object(*id))
-            .collect();
-        if !missing.is_empty() {
-            self.connect(url, interrupt)?
-                .fetch(repo, &missing, Fetch::default(), interrupt)
-                .map_err(|e| {
-                    Error::Fetch(format!("fetching components: {}", plain(interrupt, e)))
-                })?;
-        }
-        for (path, id) in manifests {
-            let size = repo
-                .find_header(id)
-                .map_err(|e| Error::Fetch(format!("{path}: {}", kiln_git::describe(&e))))?
-                .size();
-            if size > MAX_MANIFEST_BYTES {
-                return Err(Error::Pipeline(format!(
-                    "{path} is larger than {MAX_MANIFEST_BYTES} bytes"
-                )));
+            for (path, id) in std::mem::take(&mut found.manifests) {
+                let data = read_blob(repo, &path, id, MAX_MANIFEST_BYTES)?;
+                files.files.insert(path, data);
             }
-            let data = repo
-                .find_blob(id)
-                .map_err(|e| Error::Fetch(format!("{path}: {}", kiln_git::describe(&e))))?
-                .take_data();
-            files.files.insert(path, data);
+            if todo.is_empty() {
+                break;
+            }
         }
         Ok(files)
+    }
+
+    /// Fetches the blobs not here yet.
+    fn fetch_blobs(
+        &self,
+        repo: &gix::Repository,
+        url: &str,
+        interrupt: &Interrupt,
+        ids: impl Iterator<Item = ObjectId>,
+    ) -> Result<(), Error> {
+        let missing: Vec<ObjectId> = ids.filter(|id| !repo.has_object(*id)).collect();
+        if missing.is_empty() {
+            return Ok(());
+        }
+        self.connect(url, interrupt)?
+            .fetch(repo, &missing, Fetch::default(), interrupt)
+            .map_err(|e| Error::Fetch(format!("fetching components: {}", plain(interrupt, e))))
     }
 
     fn check_url(&self, repo_url: &str) -> Result<(), Error> {
@@ -602,6 +603,98 @@ impl Changed<'_> {
 /// The error for a failed remote operation: a timeout says so.
 fn timed_out(interrupt: &Interrupt, e: String) -> Error {
     Error::Fetch(plain(interrupt, e))
+}
+
+/// The largest symlink target read for a component.
+const MAX_LINK_BYTES: u64 = 4 << 10;
+/// Most links followed for one path, as `kiln_pipeline::files::resolve`.
+const MAX_LINKS: usize = 40;
+/// Most paths recorded for a pipeline's components.
+const MAX_COMPONENT_PATHS: usize = 10_000;
+
+/// What recording components' paths found that needs a blob.
+#[derive(Default)]
+struct Found {
+    /// `component.yaml` files.
+    manifests: Vec<(String, ObjectId)>,
+    /// Symlinks, whose blobs hold their targets.
+    links: Vec<(String, ObjectId)>,
+}
+
+/// Records what `path` is in `tree`, and everything under it for a
+/// directory; links and `component.yaml` files go to `found`.
+fn record(
+    tree: &gix::Tree<'_>,
+    path: &str,
+    files: &mut kiln_pipeline::MapFiles,
+    found: &mut Found,
+) -> Result<(), Error> {
+    use kiln_pipeline::FileKind;
+    let d = |e: &dyn std::fmt::Display| Error::Fetch(format!("components: {e}"));
+    let Some(entry) = tree
+        .lookup_entry_by_path(path)
+        .map_err(|e| d(&kiln_git::describe(&e)))?
+    else {
+        return Ok(());
+    };
+    let mode = entry.mode();
+    let mut add = |files: &mut kiln_pipeline::MapFiles,
+                   path: String,
+                   mode: gix::object::tree::EntryMode,
+                   id: ObjectId| {
+        let kind = if mode.is_tree() {
+            FileKind::Dir
+        } else if mode.is_link() {
+            found.links.push((path.clone(), id));
+            FileKind::Link
+        } else if mode.is_executable() {
+            FileKind::Executable
+        } else {
+            FileKind::File
+        };
+        if kind != FileKind::Link && kind != FileKind::Dir && path.ends_with("/component.yaml") {
+            found.manifests.push((path.clone(), id));
+        }
+        files.add_kind(&path, kind);
+    };
+    add(files, path.to_string(), mode, entry.object_id());
+    if !mode.is_tree() {
+        return Ok(());
+    }
+    let sub = entry
+        .object()
+        .map_err(|e| d(&kiln_git::describe(&e)))?
+        .into_tree();
+    let mut rec = gix::traverse::tree::Recorder::default();
+    sub.traverse()
+        .breadthfirst(&mut rec)
+        .map_err(|e| d(&kiln_git::describe(&e)))?;
+    if files.kinds.len() + rec.records.len() > MAX_COMPONENT_PATHS {
+        return Err(Error::Pipeline(format!(
+            "the components {PIPELINE_FILE} uses reach more than {MAX_COMPONENT_PATHS} paths"
+        )));
+    }
+    for r in rec.records {
+        add(files, format!("{path}/{}", r.filepath), r.mode, r.oid);
+    }
+    Ok(())
+}
+
+/// A blob's contents, refused when over `max` bytes.
+fn read_blob(repo: &gix::Repository, path: &str, id: ObjectId, max: u64) -> Result<Vec<u8>, Error> {
+    let size = repo
+        .find_header(id)
+        .map_err(|e| Error::Fetch(format!("{path}: {}", kiln_git::describe(&e))))?
+        .size();
+    if size > max {
+        return Err(Error::Pipeline(format!(
+            "{path} is larger than {max} bytes"
+        )));
+    }
+    Ok(repo
+        .find_blob(id)
+        .map_err(|e| Error::Fetch(format!("{path}: {}", kiln_git::describe(&e))))?
+        .take_data())
 }
 
 fn plain(interrupt: &Interrupt, e: String) -> String {

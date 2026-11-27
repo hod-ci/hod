@@ -316,3 +316,38 @@ fn posts_are_named_after_the_steps() {
     );
     assert_eq!(kiln_pipeline::post_ms(job), 5 * 60 * 1000 + 60 * 1000);
 }
+
+/// Links in a component resolve inside the repository: to the component's
+/// own files or anywhere else in the repo, never outside it.
+#[test]
+fn links_in_components_stay_in_the_repository() {
+    let mut f = files(&[]);
+    f.insert("scripts/tool.sh", "echo hi\n", true);
+    f.insert(
+        ".kiln/components/linked/component.yaml",
+        "name: linked\nruns: job\nentrypoint: run\n",
+        false,
+    );
+    f.insert_link(".kiln/components/linked/run", "lib/tool.sh");
+    f.insert_link(".kiln/components/linked/lib", "../../../scripts");
+    f.insert_link(".kiln/components/alias", "setup");
+    let src = pipeline(
+        "      - uses: ./.kiln/components/linked\n      - uses: ./.kiln/components/alias\n        with: {version: \"1\"}\n",
+    );
+    let p = compile(&src, &f).unwrap_or_else(|d| panic!("{d}"));
+    let c = p.ir.jobs[0].steps[1].component.as_option().unwrap();
+    assert_eq!(c.origin, "./.kiln/components/alias");
+    assert_eq!(c.name, "setup-tool");
+
+    f.insert_link(".kiln/components/linked/out", "../../../../etc/passwd");
+    f.insert_link(".kiln/components/linked/abs", "/etc/passwd");
+    f.insert_link(".kiln/components/linked/gone", "nothing");
+    let got = compile(&src, &f).err().unwrap_or_default();
+    for want in [
+        ".kiln/components/linked/out -> ../../../../etc/passwd: a link in a component must point inside the repository",
+        ".kiln/components/linked/abs -> /etc/passwd: a link in a component must point inside the repository",
+        ".kiln/components/linked/gone -> nothing: the link points at nothing",
+    ] {
+        assert!(got.contains(want), "missing {want:?} in:\n{got}");
+    }
+}

@@ -85,16 +85,50 @@ pub(crate) fn prepare(
     Ok((slots, mounts, Some(steps_dir.to_path_buf())))
 }
 
-/// Copies the source's files under `dir` to `to`, keeping their modes.
-/// Symlinks are copied as links, never followed: one pointing out of the
-/// repository mustn't copy a file of this machine's into the job.
-fn snapshot(source: &crate::files::Source, dir: &Path, to: &Path) -> std::io::Result<()> {
-    fs::create_dir_all(to)?;
+/// Copies the source's files under the component's directory `dir` to
+/// `to`, keeping their modes. The directory may be a link inside the
+/// repository. A link that points inside the component stays a link; one
+/// that points elsewhere in the repository is followed and its target
+/// copied in, since only the component's directory is mounted; one that
+/// leaves the repository is refused (the compiler refuses it first).
+fn snapshot(source: &crate::files::Source, dir: &Path, to: &Path) -> Result<(), String> {
+    use kiln_pipeline::files::{FileKind, FsFiles, link_target, resolve};
+    let repo = FsFiles::new(&source.root);
+    let dir = dir.to_string_lossy();
+    let real = match resolve(&repo, &dir)? {
+        Some((p, FileKind::Dir)) => p,
+        _ => return Err(format!("{dir} isn't a directory in the source")),
+    };
+    let io = |e: std::io::Error| e.to_string();
+    fs::create_dir_all(to).map_err(io)?;
     for f in &source.files {
-        let Ok(rel) = f.strip_prefix(dir) else {
+        let Ok(rel) = f.strip_prefix(&real) else {
             continue;
         };
-        crate::files::copy_entry(&source.root.join(f), &to.join(rel))?;
+        let (src, dst) = (source.root.join(f), to.join(rel));
+        let is_link = src
+            .symlink_metadata()
+            .is_ok_and(|m| m.file_type().is_symlink());
+        if !is_link {
+            crate::files::copy_entry(&src, &dst).map_err(io)?;
+            continue;
+        }
+        let path = f.to_string_lossy();
+        let target = fs::read_link(&src)
+            .map_err(io)?
+            .to_string_lossy()
+            .into_owned();
+        let inside = link_target(&path, &target).ok_or_else(|| {
+            format!("{path} -> {target}: a link in a component must point inside the repository")
+        })?;
+        if inside.starts_with(&format!("{real}/")) {
+            crate::files::copy_entry(&src, &dst).map_err(io)?;
+        } else {
+            let Some((resolved, _)) = resolve(&repo, &path)? else {
+                return Err(format!("{path} -> {target}: the link points at nothing"));
+            };
+            crate::files::copy_entry(&source.root.join(resolved), &dst).map_err(io)?;
+        }
     }
     Ok(())
 }

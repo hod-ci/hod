@@ -58,6 +58,27 @@ fn run_in_docker_files(
     files: &[SourceFile<'_>],
     tweak: impl FnOnce(&mut Options),
 ) -> Option<(RunReport, Vec<(String, String)>)> {
+    run_in_docker_source(name, pipeline, with_git, files, &[], tweak)
+}
+
+/// [`run_in_docker_files`] with symlinks too: (path, target).
+fn run_in_docker_files_with_links(
+    name: &str,
+    pipeline: &str,
+    files: &[SourceFile<'_>],
+    links: &[(&str, &str)],
+) -> Option<(RunReport, Vec<(String, String)>)> {
+    run_in_docker_source(name, pipeline, false, files, links, |_| {})
+}
+
+fn run_in_docker_source(
+    name: &str,
+    pipeline: &str,
+    with_git: bool,
+    files: &[SourceFile<'_>],
+    links: &[(&str, &str)],
+    tweak: impl FnOnce(&mut Options),
+) -> Option<(RunReport, Vec<(String, String)>)> {
     if !Docker::available_for_tests() {
         return None;
     }
@@ -73,6 +94,11 @@ fn run_in_docker_files(
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
         }
+    }
+    for (path, target) in links {
+        let p = dir.join("src").join(path);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(target, &p).unwrap();
     }
     let mut source = Source::from_dir(&dir.join("src")).unwrap();
     if with_git {
@@ -960,4 +986,28 @@ fn a_post_runs_in_the_container_after_a_timeout() {
     assert_eq!(a.result, JobResult::TimedOut, "{a:#?}\n{out:?}");
     assert!(out.iter().any(|l| l == "post cancelled made"), "{out:?}");
     assert!(started.elapsed() < std::time::Duration::from_secs(40));
+}
+
+/// In a container only the component is mounted: a link to a file
+/// elsewhere in the repository is copied in, so it still works there.
+#[test]
+fn a_component_link_into_the_repository_works_in_a_container() {
+    let manifest = "name: x\nruns: job\nentrypoint: run.sh\nshell: sh\n";
+    let pipeline = format!(
+        "version: 0\non: [push]\njobs:\n  a:\n    image: {IMAGE}\n    steps:\n      - uses: ./.kiln/components/x\n"
+    );
+    let Some((r, logs)) = run_in_docker_files_with_links(
+        "component-links",
+        &pipeline,
+        &[
+            (".kiln/components/x/component.yaml", manifest, false),
+            ("scripts/common.sh", "echo from common\n", false),
+        ],
+        &[(".kiln/components/x/run.sh", "../../../scripts/common.sh")],
+    ) else {
+        return;
+    };
+    let out = lines(&logs, "a");
+    assert!(r.success(), "{r:#?}\n{out:?}");
+    assert!(out.iter().any(|l| l == "from common"), "{out:?}");
 }

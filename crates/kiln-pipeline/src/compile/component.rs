@@ -3,8 +3,7 @@
 //! passes them (`with:`).
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap};
-use std::path::{Path, PathBuf};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use buffa::MessageField;
@@ -14,125 +13,8 @@ use super::names::{closest, is_ident};
 use super::steps::output_name_problem;
 use super::{Compiler, Scope, Want};
 use crate::diag::Pos;
+use crate::files::FileKind;
 use crate::yaml::{self, Kind, Node, Scalar};
-
-/// What a path in the repository is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FileKind {
-    /// A file without the executable bit.
-    File,
-    /// An executable file.
-    Executable,
-    /// A directory.
-    Dir,
-}
-
-/// The repository's files at the commit being compiled, for the components
-/// a pipeline uses. Paths are relative to the repository root, `/`
-/// separated, with no `.` or `..` segments.
-pub trait Files {
-    /// The file's contents, or `None` if there is no such file.
-    fn read(&self, path: &str) -> Result<Option<Vec<u8>>, String>;
-    /// What `path` is, or `None` if it doesn't exist.
-    fn kind(&self, path: &str) -> Option<FileKind>;
-}
-
-/// No files: a pipeline compiled with these can't use local components.
-pub struct NoFiles;
-
-impl Files for NoFiles {
-    fn read(&self, _: &str) -> Result<Option<Vec<u8>>, String> {
-        Ok(None)
-    }
-    fn kind(&self, _: &str) -> Option<FileKind> {
-        None
-    }
-}
-
-/// Files in memory, such as the blobs the server fetched for a commit.
-#[derive(Debug, Clone, Default)]
-pub struct MapFiles {
-    /// Each file's contents, by path.
-    pub files: BTreeMap<String, Vec<u8>>,
-    /// What each path is, files and directories both.
-    pub kinds: BTreeMap<String, FileKind>,
-}
-
-impl MapFiles {
-    /// Adds a file, and its directories.
-    pub fn insert(&mut self, path: &str, contents: impl Into<Vec<u8>>, executable: bool) {
-        self.files.insert(path.to_string(), contents.into());
-        let kind = if executable {
-            FileKind::Executable
-        } else {
-            FileKind::File
-        };
-        self.kinds.insert(path.to_string(), kind);
-        let mut dir = path;
-        while let Some((parent, _)) = dir.rsplit_once('/') {
-            self.kinds.insert(parent.to_string(), FileKind::Dir);
-            dir = parent;
-        }
-    }
-}
-
-impl Files for MapFiles {
-    fn read(&self, path: &str) -> Result<Option<Vec<u8>>, String> {
-        Ok(self.files.get(path).cloned())
-    }
-    fn kind(&self, path: &str) -> Option<FileKind> {
-        self.kinds.get(path).copied()
-    }
-}
-
-/// The files under a directory, such as a working tree.
-pub struct FsFiles {
-    root: PathBuf,
-}
-
-impl FsFiles {
-    /// The files under `root`.
-    pub fn new(root: impl Into<PathBuf>) -> Self {
-        FsFiles { root: root.into() }
-    }
-
-    fn path(&self, path: &str) -> Option<PathBuf> {
-        let safe = !path.is_empty()
-            && !path.starts_with('/')
-            && path
-                .split('/')
-                .all(|s| !s.is_empty() && s != "." && s != "..");
-        safe.then(|| self.root.join(Path::new(path)))
-    }
-}
-
-impl Files for FsFiles {
-    fn read(&self, path: &str) -> Result<Option<Vec<u8>>, String> {
-        let Some(p) = self.path(path) else {
-            return Ok(None);
-        };
-        match std::fs::read(&p) {
-            Ok(b) => Ok(Some(b)),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(format!("{path}: {e}")),
-        }
-    }
-
-    fn kind(&self, path: &str) -> Option<FileKind> {
-        let meta = std::fs::metadata(self.path(path)?).ok()?;
-        if meta.is_dir() {
-            return Some(FileKind::Dir);
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            if meta.permissions().mode() & 0o111 != 0 {
-                return Some(FileKind::Executable);
-            }
-        }
-        Some(FileKind::File)
-    }
-}
 
 /// The directories of the local components `src` uses (`uses: ./<dir>`),
 /// relative to the repository root, for fetching their files before
@@ -343,15 +225,29 @@ impl Compiler<'_> {
             return m.clone();
         }
         let path = format!("{dir}/component.yaml");
-        let src = match self.files.read(&path) {
-            Ok(Some(b)) => String::from_utf8(b).map_err(|_| format!("{path} isn't UTF-8")),
-            Ok(None) => Err(match self.files.kind(&dir) {
-                Some(FileKind::Dir) => format!("{origin} has no component.yaml"),
-                _ => format!("there is no component at {origin}"),
-            }),
-            Err(e) => Err(format!("reading {path}: {e}")),
+        // The directory, or component.yaml, may be a link inside the
+        // repository.
+        let src = match crate::files::resolve(self.files, &dir) {
+            Err(e) => Err(e),
+            Ok(Some((real, FileKind::Dir))) => {
+                match crate::files::resolve(self.files, &format!("{real}/component.yaml")) {
+                    Err(e) => Err(e),
+                    Ok(Some((file, FileKind::File | FileKind::Executable))) => {
+                        match self.files.read(&file) {
+                            Ok(Some(b)) => {
+                                String::from_utf8(b).map_err(|_| format!("{path} isn't UTF-8"))
+                            }
+                            Ok(None) => Err(format!("{origin} has no component.yaml")),
+                            Err(e) => Err(format!("reading {path}: {e}")),
+                        }
+                    }
+                    _ => Err(format!("{origin} has no component.yaml")),
+                }
+                .map(|src| (src, real))
+            }
+            _ => Err(format!("there is no component at {origin}")),
         };
-        let src = match src {
+        let (src, dir) = match src {
             Ok(s) => s,
             Err(e) => {
                 self.diags.add(uses.pos, format!("{what}: uses: {e}"));
@@ -385,6 +281,7 @@ impl Compiler<'_> {
             }
         };
         let what = "component";
+        self.check_links(dir, root.pos);
         let entries = self.mapping(&root, what);
         self.check_keys(&entries, MANIFEST_KEYS, &[], what);
         let get = |k: &str| entries.iter().find(|e| e.key == k);
@@ -601,22 +498,42 @@ impl Compiler<'_> {
                 return e;
             }
         };
-        match self.files.kind(&format!("{dir}/{rel}")) {
-            None => self.diags.add(
+        match crate::files::resolve(self.files, &format!("{dir}/{rel}")).map(|r| r.map(|(_, k)| k)) {
+            Err(e) => self.diags.add(n.pos, format!("{what}: {e}")),
+            Ok(None) => self.diags.add(
                 n.pos,
                 format!("{what}: {rel} doesn't exist in the component's directory"),
             ),
-            Some(FileKind::Dir) => {
+            Ok(Some(FileKind::Dir)) => {
                 self.diags
                     .add(n.pos, format!("{what}: {rel} is a directory"))
             }
-            Some(FileKind::File) if shell.is_empty() => self.diags.add(
+            Ok(Some(FileKind::File)) if shell.is_empty() => self.diags.add(
                 n.pos,
                 format!("{what}: {rel} isn't executable: make it executable (git update-index --chmod=+x {dir}/{rel}), or set shell: to run it as a script"),
             ),
-            Some(_) => {}
+            Ok(Some(_)) => {}
         }
         rel
+    }
+
+    /// Reports the links under the component's directory that leave the
+    /// repository, or point at nothing: the job couldn't follow them.
+    fn check_links(&mut self, dir: &str, at: Pos) {
+        for path in self.files.list(dir) {
+            if self.files.kind(&path) != Some(FileKind::Link) {
+                continue;
+            }
+            let target = self.files.link(&path).unwrap_or_default();
+            match crate::files::resolve(self.files, &path) {
+                Err(e) => self.diags.add(at, format!("component: {e}")),
+                Ok(None) => self.diags.add(
+                    at,
+                    format!("component: {path} -> {target}: the link points at nothing"),
+                ),
+                Ok(Some(_)) => {}
+            }
+        }
     }
 
     /// `inputs:`: names to a type, or to `{type, default, description}`.

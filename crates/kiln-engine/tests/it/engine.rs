@@ -2086,3 +2086,37 @@ fn a_cached_component_restores_its_outputs_and_exports() {
     });
     assert_eq!(r.job("a").unwrap().steps[0].outcome, StepOutcome::Success);
 }
+
+/// A component's links: one to elsewhere in the repository is copied in,
+/// one inside the component stays a link.
+#[test]
+fn links_in_a_component_resolve_in_the_repository() {
+    let f = Fixture::new("component-links");
+    f.file(
+        "scripts/common.sh",
+        "echo from common $(cat \"$KILN_COMPONENT_DIR/data/v\")\n",
+        false,
+    );
+    f.file(".kiln/components/x/real/v.txt", "v1\n", false);
+    f.file(
+        ".kiln/components/x/component.yaml",
+        "name: x\nruns: job\nentrypoint: run.sh\nshell: sh\n",
+        false,
+    );
+    let link = |path: &str, target: &str| {
+        std::os::unix::fs::symlink(target, f.src().join(path)).unwrap();
+    };
+    link(".kiln/components/x/run.sh", "../../../scripts/common.sh");
+    fs::create_dir_all(f.src().join(".kiln/components/x/data")).unwrap();
+    link(".kiln/components/x/data/v", "../real/v.txt");
+    let (r, logs) = f.run(
+        "version: 0\non: [push]\njobs:\n  a:\n    steps:\n      - uses: ./.kiln/components/x\n",
+        |_| {},
+    );
+    assert!(r.success(), "{r:#?}\n{:?}", logs.logs("a"));
+    assert!(
+        logs.logs("a").iter().any(|l| l == "from common v1"),
+        "{:?}",
+        logs.logs("a")
+    );
+}

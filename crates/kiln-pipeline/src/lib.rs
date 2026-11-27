@@ -20,6 +20,7 @@ mod diag;
 mod eval;
 pub mod event;
 pub mod failure;
+pub mod files;
 pub mod outputs;
 pub mod plan;
 pub mod presets;
@@ -29,12 +30,13 @@ mod yaml;
 
 #[cfg(feature = "compile")]
 pub use compile::{
-    FileKind, Files, FsFiles, MAX_JOBS, MAX_MATRIX_JOBS, MAX_RETRIES, MapFiles, NoFiles,
-    component_refs, export_problem, is_service_name, parse_duration,
+    MAX_JOBS, MAX_MATRIX_JOBS, MAX_RETRIES, component_refs, export_problem, is_service_name,
+    parse_duration,
 };
 pub use decide::{Decision, Skip, decide_job};
 pub use diag::{Diagnostic, Diagnostics, Pos};
 pub use eval::{Context, EvalError, Pipeline, StepEval, StepState, Tri, VarValues};
+pub use files::{FileKind, Files, FsFiles, MapFiles, NoFiles};
 pub use kiln_proto::kiln::v1 as ir;
 
 /// The environment variables Kiln sets in every job. A pipeline's `env:`

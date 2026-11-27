@@ -21,12 +21,13 @@ use kiln_cel::{Checker, Evaluator};
 use kiln_proto::kiln::v1 as ir;
 
 use crate::diag::{Diagnostics, Pos};
+use crate::files::Files;
 use crate::yaml::{self, Kind, Node};
 use names::closest;
 use steps::declared_outputs;
 use yaml_rust2::scanner::TScalarStyle;
 
-pub use component::{FileKind, Files, FsFiles, MapFiles, NoFiles, component_refs, export_problem};
+pub use component::{component_refs, export_problem};
 pub use failure::parse_duration;
 pub use services::is_service_name;
 

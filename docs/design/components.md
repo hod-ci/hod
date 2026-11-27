@@ -105,6 +105,7 @@ needs:   { secrets: [SLACK_TOKEN], network: [slack.com] }
 - **A `runs: job` entrypoint** is a static binary, or a script with a `shell:` that the image has. That's how one component runs in any image, Alpine included, and later on macOS hosts.
 - **`$KILN_COMPONENT_DIR`** is the component's own directory, read-only, so an entrypoint can find its files.
 - **`runs: container` needs `image:`,** and the image needs `sh`: Kiln writes secrets and runs the entrypoint through it, as in the job container.
+- **Symlinks** resolve inside the repository, the same way in `kiln run`, on the server and on a runner (`kiln_pipeline::files::resolve`). A link inside the component stays a link in its copy. One pointing elsewhere in the repository, such as `common.sh -> ../../scripts/common.sh`, is followed when the job starts and its target copied in, since only the component's directory is mounted. One that leaves the repository (absolute, or `..` past the root), or points at nothing, is a compile error naming the link. The component's directory and its `component.yaml` may be links too.
 - **Unknown keys are errors,** as in the pipeline file.
 
 ## 3. Pipeline syntax
