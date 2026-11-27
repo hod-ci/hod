@@ -77,8 +77,10 @@ pub const DEFAULT_PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bi
 /// at `$1` for one step, as the step's user: `~/` is that user's home. A
 /// file already there is moved aside to `<path>.kiln-saved`. The contents
 /// come on stdin; the file is mode 0600, writable, since tools such as
-/// `docker` update their config.
-pub const PLACE_FILE: &str = r#"umask 077; case "$1" in "~/"*) f="$HOME/${1#"~/"}";; *) f="$1";; esac; mkdir -p "$(dirname "$f")" && { { [ ! -e "$f" ] && [ ! -L "$f" ]; } || mv -f "$f" "$f.kiln-saved"; } && cat >"$f" && chmod 600 "$f""#;
+/// `docker` update their config. It fails if `<path>.kiln-saved` is there
+/// already: another step (a parallel job on the host) has the path, and
+/// moving its file aside would lose the one it saved.
+pub const PLACE_FILE: &str = r#"umask 077; case "$1" in "~/"*) f="$HOME/${1#"~/"}";; *) f="$1";; esac; { { [ ! -e "$f.kiln-saved" ] && [ ! -L "$f.kiln-saved" ]; } || { echo "$f.kiln-saved is there: another step has $f placed, or was stopped before it put it back" >&2; exit 1; }; } && mkdir -p "$(dirname "$f")" && { { [ ! -e "$f" ] && [ ! -L "$f" ]; } || mv -f "$f" "$f.kiln-saved"; } && cat >"$f" && chmod 600 "$f""#;
 
 /// Removes what [`PLACE_FILE`] put at `$1`, and puts back what was there.
 pub const UNPLACE_FILE: &str = r#"case "$1" in "~/"*) f="$HOME/${1#"~/"}";; *) f="$1";; esac; rm -f "$f"; { [ ! -e "$f.kiln-saved" ] && [ ! -L "$f.kiln-saved" ]; } || mv -f "$f.kiln-saved" "$f""#;
@@ -362,16 +364,18 @@ pub trait JobEnv: Send {
     /// Runs `step` in a container of its own from `image` (a `runs:
     /// container` component), with the job's workspace and mounts, in its
     /// network, as the job's step user or as root. Secrets and identity
-    /// files reach it as they reach a step, and none of the job's other
-    /// processes can see it.
+    /// files reach it as they reach a step, as do `files` (path, contents:
+    /// [`JobEnv::place_file`]), and none of the job's other processes can
+    /// see it.
     fn run_component(
         &mut self,
         image: &str,
         root: bool,
+        files: &[(&str, &secrecy::SecretString)],
         step: &StepSpec,
         log: &mut dyn FnMut(&str),
     ) -> Result<Exit, Error> {
-        let _ = (image, root, step, log);
+        let _ = (image, root, files, step, log);
         Err(Error(
             "runs: container components need a container job".into(),
         ))

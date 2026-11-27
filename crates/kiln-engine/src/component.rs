@@ -86,17 +86,15 @@ pub(crate) fn prepare(
 }
 
 /// Copies the source's files under `dir` to `to`, keeping their modes.
+/// Symlinks are copied as links, never followed: one pointing out of the
+/// repository mustn't copy a file of this machine's into the job.
 fn snapshot(source: &crate::files::Source, dir: &Path, to: &Path) -> std::io::Result<()> {
     fs::create_dir_all(to)?;
     for f in &source.files {
         let Ok(rel) = f.strip_prefix(dir) else {
             continue;
         };
-        let dst = to.join(rel);
-        if let Some(parent) = dst.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        fs::copy(source.root.join(f), &dst)?;
+        crate::files::copy_entry(&source.root.join(f), &to.join(rel))?;
     }
     Ok(())
 }

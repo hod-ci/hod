@@ -1000,6 +1000,7 @@ impl JobEnv for Container {
         &mut self,
         image: &str,
         root: bool,
+        files: &[(&str, &secrecy::SecretString)],
         step: &StepSpec,
         log: &mut dyn FnMut(&str),
     ) -> Result<Exit, Error> {
@@ -1061,7 +1062,15 @@ impl JobEnv for Container {
             // Removed below, without handing the workspace back yet.
             finished: true,
         };
-        let exit = c.run(step, log);
+        // Exported files, as the container's user (its default for exec),
+        // go with the container: nothing to put back.
+        let exit = files
+            .iter()
+            .try_for_each(|(path, contents)| {
+                c.place_file(path, contents)
+                    .map_err(|e| Error(format!("placing {path}: {e}")))
+            })
+            .and_then(|()| c.run(step, log));
         let _ = self.docker.output(&["rm", "--force", "--volumes", &name]);
         exit
     }
@@ -1227,8 +1236,9 @@ impl JobEnv for Container {
         }
         self.finished = true;
         // With rootful Docker, files the steps wrote belong to root; hand them
-        // back so the engine can delete the workspace and the outputs
-        // directory. Harmless when rootless, and when there are no outputs.
+        // back so the engine can delete the workspace, the outputs
+        // directory and the component steps' directories. Harmless when
+        // rootless, and when there are no outputs.
         #[cfg(unix)]
         {
             // SAFETY: getuid and getgid can't fail and have no preconditions.
@@ -1240,7 +1250,7 @@ impl JobEnv for Container {
                 &self.name,
                 "sh",
                 "-c",
-                &format!("chown -R {uid}:{gid} {WORKSPACE}; [ ! -d {OUTPUTS} ] || chown -R {uid}:{gid} {OUTPUTS}"),
+                &format!("chown -R {uid}:{gid} {WORKSPACE}; [ ! -d {OUTPUTS} ] || chown -R {uid}:{gid} {OUTPUTS}; [ ! -d {STEPS} ] || chown -R {uid}:{gid} {STEPS}"),
             ]);
         }
         // Services first: they lose their network with the job container.

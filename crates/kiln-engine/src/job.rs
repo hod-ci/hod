@@ -221,6 +221,7 @@ pub(crate) fn prepare(
         retried: 0,
         timeout,
         timed_out: Arc::new(AtomicBool::new(false)),
+        posting: Arc::new(AtomicBool::new(false)),
         retry: job.retry.clone(),
         retry_used: Vec::new(),
         allow: job.allow_failure.as_option().cloned(),
@@ -349,15 +350,18 @@ pub(crate) fn run_work(work: JobWork, ctx: &RunCtx) -> JobReport {
     // job's running step, and no later step starts.
     let (done, watch) = mpsc::channel::<()>();
     {
-        let (flag, executor, posts) = (
+        let (flag, executor, posts, posting) = (
             work.timed_out.clone(),
             work.executor.clone(),
             work.has_posts,
+            work.posting.clone(),
         );
         let (container, timeout) = (container_name(ctx, &job, work.attempt), work.timeout);
         let (reporter, name, why) = (ctx.reporter.clone(), job.clone(), work.timeout_reason());
         thread::spawn(move || {
-            if watch.recv_timeout(timeout) == Err(mpsc::RecvTimeoutError::Timeout) {
+            if watch.recv_timeout(timeout) == Err(mpsc::RecvTimeoutError::Timeout)
+                && !posting.load(Ordering::SeqCst)
+            {
                 flag.store(true, Ordering::SeqCst);
                 reporter.report(RunEvent::Log {
                     job: name,
@@ -568,6 +572,10 @@ fn execute(
         (Some(_), _) => "failure",
         (None, false) => "success",
     };
+    // Posts run beyond the job's timeout: its watchdog lets them be.
+    if work.has_posts {
+        work.posting.store(true, Ordering::SeqCst);
+    }
     let (posts, post_failed) = run.posts(env.as_mut(), &mut deps, status);
     reports.extend(posts);
     if let (None, false, Some(which)) = (&failed, cancelled, post_failed) {
@@ -1500,23 +1508,27 @@ fn run_step(
         log(Some(index), line);
     };
     // Files components exported for a secret this step is granted are
-    // there while it runs, and only then.
+    // there while it runs, and only then: in the container a `runs:
+    // container` component runs in, else in the job's environment.
+    let granted: Vec<(&str, &secrecy::SecretString)> = files
+        .iter()
+        .filter(|(f, _)| step.secrets.iter().any(|g| g.name == f.secret))
+        .map(|(f, contents)| (f.path.as_str(), contents))
+        .collect();
+    let own_container = runs_in_container(step.component.as_ref());
     let mut placed: Vec<String> = Vec::new();
-    for (f, contents) in files {
-        if !step.secrets.iter().any(|g| g.name == f.secret) {
-            continue;
-        }
-        if let Err(e) = env.place_file(&f.path, contents) {
+    for (path, contents) in granted.iter().filter(|_| !own_container) {
+        if let Err(e) = env.place_file(path, contents) {
             for p in &placed {
                 env.unplace_file(p);
             }
-            return StepOutcome::Error(format!("placing {}: {e}", f.path));
+            return StepOutcome::Error(format!("placing {path}: {e}"));
         }
-        placed.push(f.path.clone());
+        placed.push((*path).to_string());
     }
     let ran = match &step.component {
-        Some(c) if runs_in_container(Some(c)) => {
-            env.run_component(&c.image, c.user == "root", &spec, &mut out)
+        Some(c) if own_container => {
+            env.run_component(&c.image, c.user == "root", &granted, &spec, &mut out)
         }
         _ => env.run(&spec, &mut out),
     };

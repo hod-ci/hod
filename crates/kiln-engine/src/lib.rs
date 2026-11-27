@@ -437,6 +437,9 @@ struct JobWork {
     timeout: Duration,
     /// Set by its watchdog once it ran out of time.
     timed_out: Arc<AtomicBool>,
+    /// Set once its posts start: they run beyond the job's timeout, so its
+    /// watchdog no longer stops anything.
+    posting: Arc<AtomicBool>,
     /// Its `retry:` rules, and the attempts each has added in this run.
     retry: Vec<ir::RetryRule>,
     retry_used: Vec<u32>,

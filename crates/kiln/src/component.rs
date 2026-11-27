@@ -202,7 +202,11 @@ fn test(args: TestArgs) -> Result<ExitCode> {
     let mut failed = 0;
     for (i, ex) in examples.iter().enumerate() {
         let job = format!("example-{}", i + 1);
-        let Some(r) = report.job(&job) else { continue };
+        let Some(r) = report.job(&job) else {
+            failed += 1;
+            println!("{job}: didn't run");
+            continue;
+        };
         let mut problems = Vec::new();
         if r.result != kiln_engine::JobResult::Success {
             problems.push(format!("ended with {}: {}", r.result.as_str(), r.reason));
