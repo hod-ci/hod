@@ -109,6 +109,7 @@ KILN_RUNNER_TOKEN=<token> kiln runner start --server https://ci.example.com
 - **Ephemeral runners.** `kiln runner start --ephemeral` takes one job and exits, keeping its key in memory. With a one-time token, no long-lived secret stays on the machine.
 - **Docker in jobs.** Jobs with `docker: true` get a Docker daemon of their own in a privileged container, and only run on runners started with `--allow-docker` ([ADR-0012](adr/0012-docker-in-jobs.md)). The Compose runner allows it.
 - **Lost jobs.** If a runner crashes or loses its network, its job goes back to the queue once its lease expires (about a minute), up to three attempts.
+- **Host jobs and secrets.** Jobs that run on the host (macOS and Windows runners, `runs-on: [macos]` without an image) share the runner's OS user. A host job that has secrets runs alone on its runner, whatever its `--slots`. A host job without secrets can still run beside a Docker job that has some and reach its container through Docker: if that matters, keep host jobs on runners of their own (`--labels`).
 
 ## Forgejo and Gitea
 

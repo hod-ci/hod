@@ -94,7 +94,7 @@ The step cache key includes the daemon's image. On a server, only runners starte
 
 The step cache key includes each service's image ID and settings; dependency caches don't, so a new Postgres version keeps the cargo cache.
 
-The **host executor** runs steps with the user's shell in the job's workspace directory. It provides no isolation beyond the separate directory and exists for macOS and Windows jobs, which have no container images.
+The **host executor** runs steps with the user's shell in the job's workspace directory. It provides no isolation beyond the separate directory and exists for macOS and Windows jobs, which have no container images. Jobs on it share the runner's OS user and can read each other's files, so the server runs a host job that has secrets alone on its runner: it is dispatched only to a runner with no other job, and nothing else is until it ends ([secrets.md](secrets.md), phase S5). A host job without secrets may still run beside a Docker job that has some, and can reach its container through Docker: give host jobs runners of their own when that matters.
 
 ## 4. Workspaces
 

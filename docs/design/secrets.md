@@ -1,6 +1,6 @@
 # Secrets (milestone 3): design and phases
 
-Tracks the secrets work for milestone 3 (ARCHITECTURE.md, Milestones): pipelines get credentials for private registries, publishing, deploys and notifications, in `kiln run` and on the server, plus short-lived OIDC identity for clouds and Vault. Planned 2026-11-25, from the research in [docs/research/secrets.md](../research/secrets.md): a dozen CI systems, eight incidents, and Postgres and Rust specifics. Phase S1 (grants and local secrets in `kiln run`) was built on 2026-11-25, S2 (masking hardening and leftover processes) and S3 (storage, API and CLI on the server) on 2026-11-26, S4 (releasing secrets to jobs) on 2026-11-27; the rest is not built yet.
+Tracks the secrets work for milestone 3 (ARCHITECTURE.md, Milestones): pipelines get credentials for private registries, publishing, deploys and notifications, in `kiln run` and on the server, plus short-lived OIDC identity for clouds and Vault. Planned 2026-11-25, from the research in [docs/research/secrets.md](../research/secrets.md): a dozen CI systems, eight incidents, and Postgres and Rust specifics. Phase S1 (grants and local secrets in `kiln run`) was built on 2026-11-25, S2 (masking hardening and leftover processes) and S3 (storage, API and CLI on the server) on 2026-11-26, S4 (releasing secrets to jobs) and S5 (host runners, the job boundary) on 2026-11-27; S6 (OIDC) is not built yet.
 
 Decided with the user on 2026-11-25:
 - **Kinds:** local secrets (`kiln run`), then static secrets stored on the server, then OIDC identity as the last phase. OIDC moves into milestone 3 from milestone 4.
@@ -136,12 +136,13 @@ When the server assigns a job (`crates/kiln-server/src/runners/secrets.rs`), it 
 - the audit rows are written;
 - the stored log is masked.
 
-### Phase S5: Host runners, and the job boundary in the docs
-- [ ] The host executor runs a job that has secrets only when no other job is running on that runner, and runs no other job beside it. Separate OS users per job slot can come later.
-- [ ] Docs:
-  - "the job is the boundary", with a build-then-publish example in `docs/examples/`;
+### Phase S5: Host runners, and the job boundary in the docs (done 2026-11-27)
+- [x] A job that has secrets and may run on the host executor (`kiln_pipeline::may_run_on_host`: `runs-on` names macOS or Windows, and no literal image) is marked `alone` when its run is planned (`jobs.alone`, migration `20261127000002_jobs_alone.sql`). Dispatch gives a runner such a job only when it holds no other job, and nothing else while it holds one; a per-runner lock in the leasing transaction (`RunTx::runner_load`) keeps two syncs from both finding it free. Separate OS users per job slot can come later.
+- [x] Docs:
+  - "the job is the boundary", with a build-then-publish example, `docs/examples/kiln-pipeline-secrets.yaml`, which a test compiles (`the_docs_examples_compile`);
   - pipeline-format.md and execution.md updated;
-  - `kiln secrets` in the reference.
+  - `kiln secrets` in the reference (`docs/reference/cli.md`, generated).
+- Left as it is: a host job *without* secrets may still run beside a Docker job that has some, and the runner's user can reach that job's container through Docker. Run host jobs on runners of their own when that matters.
 
 **Done when:** two host jobs, one with secrets, never overlap; and the examples pass `kiln validate`.
 
@@ -156,7 +157,7 @@ When the server assigns a job (`crates/kiln-server/src/runners/secrets.rs`), it 
 
 ## 7. The job is the boundary
 
-Every system in the research either gives secrets to the whole job (GitHub, GitLab, CircleCI) or gets real per-step isolation from a container per step (Woodpecker, Dagger, BuildKit). Kiln's per-step grants keep a secret away from the steps that don't need it, which stops the common install-time attacks. They don't isolate steps from each other. For high-value secrets, the docs teach this pattern:
+Every system in the research either gives secrets to the whole job (GitHub, GitLab, CircleCI) or gets real per-step isolation from a container per step (Woodpecker, Dagger, BuildKit). Kiln's per-step grants keep a secret away from the steps that don't need it, which stops the common install-time attacks. They don't isolate steps from each other. For high-value secrets, the docs teach this pattern ([docs/examples/kiln-pipeline-secrets.yaml](../examples/kiln-pipeline-secrets.yaml)):
 
 ```yaml
 jobs:
@@ -171,6 +172,8 @@ jobs:
     steps:
       - run: npm publish --ignore-scripts ./*.tgz
 ```
+
+**Host runners.** Jobs on the host executor all run as the runner's OS user, so they can read each other's files. A host job that has secrets therefore runs alone on its runner: dispatch gives it a runner with no other job, and nothing else until it ends (phase S5).
 
 ## 8. Not in milestone 3
 
