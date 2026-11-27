@@ -473,3 +473,79 @@ fn component_init_then_test() {
         "{s}"
     );
 }
+
+#[test]
+fn component_publish_pins_signs_and_refuses_a_second_publish() {
+    let Some(host) = kiln_oci::testing::zot() else {
+        return;
+    };
+    let dir = crate::tmp("publish");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let key = kiln_oci::SigningKey::generate().unwrap();
+    std::fs::write(dir.join("key.pem"), &key).unwrap();
+    let out = crate::kiln_cmd()
+        .args(["component", "init", "notify", "--runs", "container"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    // The image is pinned through the registry: use one the test registry has.
+    let manifest = dir.join("notify/component.yaml");
+    let m = std::fs::read_to_string(&manifest).unwrap();
+    let image = format!("{}/library/alpine:3.22", kiln_oci::testing::DISTRIBUTION);
+    std::fs::write(
+        &manifest,
+        m.replace("image: alpine:3.22", &format!("image: {image}")),
+    )
+    .unwrap();
+
+    let repo = format!("{host}/{}", kiln_oci::testing::unique("notify"));
+    let publish = |extra: &[&str]| {
+        crate::kiln_cmd()
+            .args([
+                "component",
+                "publish",
+                "notify",
+                "--to",
+                &format!("{repo}:1.0.0"),
+            ])
+            .args(extra)
+            .env("DOCKER_CONFIG", dir.join("no-docker"))
+            .current_dir(&dir)
+            .output()
+            .unwrap()
+    };
+    let out = publish(&["--key", "key.pem"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let printed = text(&out.stdout);
+    let digest = printed.trim().rsplit_once('@').unwrap().1.to_owned();
+
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let reg = kiln_oci::Registry::new(kiln_oci::Auths::anonymous());
+    let artifact = rt.block_on(reg.pull(&repo, &digest)).unwrap();
+    let config = String::from_utf8(artifact.config).unwrap();
+    assert!(
+        config.contains(&format!("image: {image}@sha256:")),
+        "{config}"
+    );
+    let bundles = rt.block_on(reg.bundles(&repo, &digest)).unwrap();
+    let signer = kiln_oci::Signer::key(
+        "test",
+        &kiln_oci::SigningKey::from_pem(&key)
+            .unwrap()
+            .public_pem()
+            .unwrap(),
+    )
+    .unwrap();
+    let trust = kiln_oci::Trust::production().unwrap();
+    assert!(trust.verify(&bundles[0], &digest, &[signer]).is_ok());
+
+    let out = publish(&["--no-sign"]);
+    assert!(!out.status.success());
+    assert!(
+        text(&out.stderr).contains("already exists"),
+        "{}",
+        text(&out.stderr)
+    );
+}

@@ -2204,9 +2204,10 @@ Write and test step components: `kiln component init`, `kiln component test`
 Usage: kiln component [OPTIONS] <COMMAND>
 
 Commands:
-  init  Write a new component: a component.yaml with an example, and an entrypoint script
-  test  Run a component's examples (`examples:` in its component.yaml) on this machine, and check the outputs and exports they expect
-  help  Print this message or the help of the given subcommand(s)
+  init     Write a new component: a component.yaml with an example, and an entrypoint script
+  test     Run a component's examples (`examples:` in its component.yaml) on this machine, and check the outputs and exports they expect
+  publish  Publish a component to an OCI registry, signed with a P-256 key (docs/design/components.md, section 8)
+  help     Print this message or the help of the given subcommand(s)
 
 Options:
   -h, --help
@@ -2336,6 +2337,63 @@ Server options:
 Examples:
   kiln component test .kiln/components/setup-tool
   kiln component test .kiln/components/notify --secret SLACK_TOKEN=env:SLACK_TOKEN
+```
+
+## kiln component publish
+
+```text
+Publish a component to an OCI registry, signed with a P-256 key (docs/design/components.md, section 8)
+
+Usage: kiln component publish [OPTIONS] --to <REPOSITORY:VERSION> [DIR]
+
+Arguments:
+  [DIR]
+          The component's directory, in the repository
+
+          [default: .]
+
+Options:
+      --to <REPOSITORY:VERSION>
+          Where to publish: a repository with its registry host, and an exact semver version
+
+      --key <FILE>
+          A P-256 private key in PEM to sign with
+
+      --no-sign
+          Publish without a signature (for cosign sign, or a source policy allows unsigned)
+
+  -h, --help
+          Print help
+
+Server options:
+      --server <URL>
+          Kiln server URL
+
+          [env: KILN_SERVER]
+
+      --org <ORG>
+          Org [default: the server's org]
+
+          [env: KILN_ORG]
+
+      --ca-cert <FILE>
+          A CA certificate (PEM) to trust for the server, besides the system's
+
+          [env: KILN_CA_CERT]
+
+      --insecure-http
+          Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
+
+          [env: KILN_INSECURE_HTTP]
+
+Examples:
+  kiln component publish components/setup-go --to ghcr.io/acme/components/setup-go:1.2.0 --key signing.pem
+  kiln component publish . --to localhost:5000/tools/notify:0.1.0 --no-sign
+
+The key is a P-256 key in PEM (openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256).
+For a keyless signature, publish with --no-sign from GitHub or GitLab CI and run
+`cosign sign` (v3) on the printed digest. Credentials come from ~/.docker/config.json
+(without credential helpers), or KILN_REGISTRY_AUTH=user:token for the --to registry.
 ```
 
 ## kiln completion

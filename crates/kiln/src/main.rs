@@ -21,6 +21,7 @@ mod help;
 mod login;
 mod logs;
 mod output;
+mod publish;
 mod run;
 mod runner;
 mod runner_tokens;

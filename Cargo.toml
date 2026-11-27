@@ -20,6 +20,7 @@ kiln-store = { path = "crates/kiln-store" }
 kiln-server = { path = "crates/kiln-server" }
 kiln-forge = { path = "crates/kiln-forge" }
 kiln-git = { path = "crates/kiln-git" }
+kiln-oci = { path = "crates/kiln-oci" }
 # Secret masking: every needle in one pass (kiln-executor's mask.rs).
 aho-corasick = "1.1.5"
 # Errors in the binaries (kiln, kiln-runner, kiln-server main):

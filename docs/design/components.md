@@ -306,7 +306,7 @@ What C1 left for later:
 - **Building a local component's Dockerfile** (KIL-115).
 
 ### Phase C2: Publishing, lock and trust
-- [ ] The artifact format, and `kiln component publish` (push, attach the signature).
+- [x] The artifact format, and `kiln component publish` (push, attach the signature): `crates/kiln-oci` (references, versions, the artifact, registries through `oci-client`, key signing and verification of key and keyless bundles through `sigstore-verify`), `kiln component publish --key | --no-sign`. Tested against zot (referrers API) and registry:3 (the referrers tag).
 - [ ] `kiln.lock`, the compiler's check against it, and `kiln components update` (diff, tag-move alarm, cooldown, `--now --reason`, `--verify`).
 - [ ] Server:
   - registry credentials in the server config (`[[components.registries]]`);

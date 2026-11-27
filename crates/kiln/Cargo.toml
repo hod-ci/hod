@@ -26,6 +26,7 @@ kiln-api = { workspace = true, features = ["client"] }
 kiln-cel.workspace = true
 kiln-engine.workspace = true
 kiln-executor.workspace = true
+kiln-oci.workspace = true
 kiln-pipeline.workspace = true
 kiln-proto.workspace = true
 reqwest = { workspace = true, features = ["blocking", "json"] }
@@ -37,8 +38,11 @@ sha2.workspace = true
 time.workspace = true
 url.workspace = true
 yaml-rust2.workspace = true
+# kiln-oci's registry calls (kiln component publish).
+tokio.workspace = true
 
 [dev-dependencies]
+kiln-oci = { workspace = true, features = ["testing"] }
 insta.workspace = true
 kiln-server = { workspace = true, features = ["testing"] }
 reqwest = { workspace = true, features = ["json"] }

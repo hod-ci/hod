@@ -30,6 +30,17 @@ pub(crate) enum ComponentCmd {
   kiln component test .kiln/components/setup-tool
   kiln component test .kiln/components/notify --secret SLACK_TOKEN=env:SLACK_TOKEN")]
     Test(TestArgs),
+    /// Publish a component to an OCI registry, signed with a P-256 key
+    /// (docs/design/components.md, section 8)
+    #[command(after_help = "Examples:
+  kiln component publish components/setup-go --to ghcr.io/acme/components/setup-go:1.2.0 --key signing.pem
+  kiln component publish . --to localhost:5000/tools/notify:0.1.0 --no-sign
+
+The key is a P-256 key in PEM (openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256).
+For a keyless signature, publish with --no-sign from GitHub or GitLab CI and run
+`cosign sign` (v3) on the printed digest. Credentials come from ~/.docker/config.json
+(without credential helpers), or KILN_REGISTRY_AUTH=user:token for the --to registry.")]
+    Publish(PublishArgs),
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -66,11 +77,61 @@ pub(crate) struct TestArgs {
     secrets: Vec<secrets::SecretArg>,
 }
 
+#[derive(Args)]
+pub(crate) struct PublishArgs {
+    /// The component's directory, in the repository
+    #[arg(default_value = ".")]
+    dir: PathBuf,
+    /// Where to publish: a repository with its registry host, and an exact
+    /// semver version
+    #[arg(long, value_name = "REPOSITORY:VERSION")]
+    to: String,
+    /// A P-256 private key in PEM to sign with
+    #[arg(
+        long,
+        value_name = "FILE",
+        required_unless_present = "no_sign",
+        conflicts_with = "no_sign"
+    )]
+    key: Option<PathBuf>,
+    /// Publish without a signature (for cosign sign, or a source policy
+    /// allows unsigned)
+    #[arg(long)]
+    no_sign: bool,
+}
+
 pub(crate) fn run(cmd: ComponentCmd) -> Result<ExitCode> {
     match cmd {
         ComponentCmd::Init(args) => init(&args),
         ComponentCmd::Test(args) => test(args),
+        ComponentCmd::Publish(args) => {
+            crate::publish::run(&args.dir, &args.to, args.key.as_deref())
+        }
     }
+}
+
+/// The component's directory, the repository it's in, and its path there.
+pub(crate) fn locate(dir: &Path) -> Result<(PathBuf, PathBuf, String)> {
+    let dir = dir
+        .canonicalize()
+        .with_context(|| dir.display().to_string())?;
+    let root = crate::git(&["-C", &dir.to_string_lossy(), "rev-parse", "--show-toplevel"])
+        .map(PathBuf::from)
+        .or_else(|| dir.parent().map(Path::to_path_buf))
+        .ok_or_else(|| anyhow::anyhow!("the component's directory has no parent"))?
+        .canonicalize()?;
+    let rel = dir
+        .strip_prefix(&root)
+        .map_err(|_| {
+            anyhow::anyhow!(
+                "{} isn't in the repository at {}",
+                dir.display(),
+                root.display()
+            )
+        })?
+        .to_string_lossy()
+        .into_owned();
+    Ok((dir, root, rel))
 }
 
 fn init(args: &InitArgs) -> Result<ExitCode> {
@@ -131,27 +192,7 @@ struct Example {
 }
 
 fn test(args: TestArgs) -> Result<ExitCode> {
-    let dir = args
-        .dir
-        .canonicalize()
-        .with_context(|| args.dir.display().to_string())?;
-    let root = crate::git(&["-C", &dir.to_string_lossy(), "rev-parse", "--show-toplevel"])
-        .map(PathBuf::from)
-        .or_else(|| dir.parent().map(Path::to_path_buf))
-        .ok_or_else(|| anyhow::anyhow!("the component's directory has no parent"))?
-        .canonicalize()?;
-    let rel = dir
-        .strip_prefix(&root)
-        .map_err(|_| {
-            format!(
-                "{} isn't in the repository at {}",
-                dir.display(),
-                root.display()
-            )
-        })
-        .map_err(anyhow::Error::msg)?
-        .to_string_lossy()
-        .into_owned();
+    let (dir, root, rel) = locate(&args.dir)?;
     let path = dir.join("component.yaml");
     let text = std::fs::read_to_string(&path).with_context(|| path.display().to_string())?;
     let docs = YamlLoader::load_from_str(&text).with_context(|| path.display().to_string())?;

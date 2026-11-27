@@ -19,6 +19,7 @@ kiln-engine 52
 kiln-executor 0
 kiln-forge 2
 kiln-git 0
+kiln-oci 0
 kiln-pipeline 15
 kiln-runner-proto 0
 kiln-server 55
