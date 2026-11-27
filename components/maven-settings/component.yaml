@@ -1,0 +1,26 @@
+# kiln/maven-settings: ~/.m2/settings.xml with a server's credentials,
+# present only while the steps granted MAVEN_PASSWORD run.
+#
+#   - uses: kiln/maven-settings@v1
+#     with: {server_id: central, username: acme}
+#     secrets: [MAVEN_PASSWORD]
+#   - run: mvn deploy
+#     secrets: [MAVEN_PASSWORD]
+name: maven-settings
+description: Write ~/.m2/settings.xml for a server, only for the steps granted MAVEN_PASSWORD
+runs: job
+entrypoint: settings.sh
+shell: sh
+inputs:
+  server_id: string
+  username: string
+outputs:
+  server_id: string
+needs:
+  secrets: [MAVEN_PASSWORD]
+exports:
+  files: [{name: settings, path: ~/.m2/settings.xml, secret: MAVEN_PASSWORD}]
+examples:
+  - with: {server_id: central, username: bot}
+    expect:
+      outputs: {server_id: central}

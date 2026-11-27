@@ -1,0 +1,26 @@
+# kiln/slack-notify: a message to a Slack channel, sent from a container
+# of its own, so nothing the job's earlier steps left running can read
+# SLACK_TOKEN. Publishing pins the image to its digest.
+#
+#   - uses: kiln/slack-notify@v1
+#     with: {channel: "#builds", message: '${{ "Built " + event.sha }}'}
+#     secrets: [SLACK_TOKEN]
+name: slack-notify
+description: Post a message to a Slack channel
+runs: container
+image: alpine:3.22
+entrypoint: notify.sh
+shell: sh
+inputs:
+  channel: string
+  message: string
+  dry_run: {type: bool, default: "false"}
+outputs:
+  ts: string
+needs:
+  secrets: [SLACK_TOKEN]
+  network: [slack.com]
+examples:
+  - with: {channel: "#test", message: hello, dry_run: "true"}
+    expect:
+      outputs: {ts: dry-run}

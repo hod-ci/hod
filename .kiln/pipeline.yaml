@@ -5,11 +5,13 @@ version: 0
 on:
   push:
     branches: [main]
-    tags: ["v*"]
+    # v1.2.0 releases Kiln; <component>/v1.2.0 publishes components/<component>.
+    tags: ["v*", "*/v*"]
   pull_request: {}
 
 vars:
-  is_release: has(event.semver) && event.semver.prerelease == ""
+  is_release: has(event.semver) && event.semver.prerelease == "" && !event.tag.contains("/")
+  component_release: has(event.semver) && event.tag.contains("/")
   version: 'has(event.semver) ? event.semver.version : "0.0.0-" + event.short_sha'
   protos_changed: changed("proto/**", "buf.yaml")
   migrations_changed: changed("crates/kiln-store/migrations/**", ".squawk.toml", ".kiln/components/install-squawk/**")
@@ -343,3 +345,27 @@ jobs:
           sh .kiln/trim-target.sh target/x86_64-unknown-linux-musl/release
           sh .kiln/trim-target.sh target/aarch64-unknown-linux-musl/release
         files: [dist/]
+
+  # A first-party component's release: the tag <name>/v1.2.0 publishes
+  # components/<name> as kiln/<name> 1.2.0, signed with the Kiln project key
+  # (components/README.md). KILN_COMPONENTS_KEY and KILN_REGISTRY_AUTH
+  # (user:token for the registry) should carry a release rule such as
+  # `event.tag != ""` on the server.
+  publish-components:
+    needs: [build]
+    if: vars.component_release
+    image: debian:12-slim
+    env:
+      TAG: ${{ event.tag }}
+      KILN_COMPONENTS_REPO: ghcr.io/itayporezky/kiln/components
+    steps:
+      - run: |
+          name=${TAG%%/*}
+          version=${TAG#*/v}
+          test -f "components/$name/component.yaml"
+          dist/kiln component publish "components/$name" \
+            --to "$KILN_COMPONENTS_REPO/$name:$version" \
+            --key "$KILN_SECRETS/KILN_COMPONENTS_KEY"
+        secrets:
+          - KILN_COMPONENTS_KEY
+          - {name: KILN_REGISTRY_AUTH, env: KILN_REGISTRY_AUTH}

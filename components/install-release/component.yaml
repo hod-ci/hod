@@ -1,0 +1,41 @@
+# kiln/install-release: a prebuilt release binary, checked against its
+# SHA-256 before anything runs it, on PATH for the steps after it.
+#
+#   - uses: kiln/install-release@v1
+#     with:
+#       name: squawk
+#       version: "2.74.0"
+#       url: https://github.com/sbdchd/squawk/releases/download/v{version}/{asset}
+#       assets: [linux-x86_64=squawk-linux-x64, linux-aarch64=squawk-linux-arm64]
+#       sha256: [linux-x86_64=62e2…, linux-aarch64=89aa…]
+name: install-release
+description: Install a release binary, checked against its SHA-256, on PATH
+runs: job
+entrypoint: install.sh
+shell: sh
+inputs:
+  name: {type: string, description: The binary's name}
+  version: {type: string, description: "The version: {version} in url and path"}
+  url: {type: string, description: "The download URL; {version} and {asset} are filled in"}
+  assets: {type: list(string), default: [], description: "<os>-<arch>=<asset> per platform (uname -s and -m, lowercase): {asset}"}
+  sha256: {type: list(string), description: "<os>-<arch>=<hex> per platform: the download's SHA-256"}
+  path: {type: string, default: "", description: "The binary inside a .tar.gz, .tgz or .zip; {version} and {asset} are filled in. Empty: the download is the binary, or the archive holds it at the top as <name>"}
+outputs:
+  version: string
+  bin: string
+exports: {path: true}
+requires: [curl, sha256sum, tar]
+needs:
+  network: [github.com, objects.githubusercontent.com]
+cache: never
+examples:
+  - with:
+      name: squawk
+      version: "2.74.0"
+      url: https://github.com/sbdchd/squawk/releases/download/v{version}/{asset}
+      assets: [linux-x86_64=squawk-linux-x64, linux-aarch64=squawk-linux-arm64]
+      sha256:
+        - linux-x86_64=62e2df12169cfdc77bb5f151261cdce419db9b72c49816d6fbcc421314bf1083
+        - linux-aarch64=89aacf30e03ab578b4c750a111fbfc9eb9077ea5a485b22cc5d8f8be03aa815d
+    expect:
+      outputs: {version: "2.74.0"}

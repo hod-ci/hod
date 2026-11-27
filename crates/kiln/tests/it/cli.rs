@@ -549,3 +549,36 @@ fn component_publish_pins_signs_and_refuses_a_second_publish() {
         text(&out.stderr)
     );
 }
+
+/// The first-party components' examples that need no network
+/// (components/README.md); install-release and setup-go download releases,
+/// and aws-credentials needs a server's identity.
+#[test]
+fn first_party_component_examples_pass() {
+    if !kiln_executor::Docker::available_for_tests() {
+        return;
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../components");
+    for (c, secret) in [
+        ("npm-auth", "NPM_TOKEN=cmd:echo npm_dummy_token"),
+        ("oci-login", "OCI_PASSWORD=cmd:echo dummy-password"),
+        ("maven-settings", "MAVEN_PASSWORD=cmd:echo dummy-password"),
+        ("slack-notify", "SLACK_TOKEN=cmd:echo xoxb-dummy-token"),
+    ] {
+        let mut cmd = crate::kiln_cmd();
+        cmd.args(["component", "test"])
+            .arg(root.join(c))
+            .args(["--secret", secret])
+            .env("NO_COLOR", "1");
+        if let Ok(n) = std::env::var("KILN_DOCKER_NETWORK") {
+            cmd.args(["--network", &n]);
+        }
+        let out = cmd.output().unwrap();
+        assert!(
+            out.status.success(),
+            "{c}: {}{}",
+            text(&out.stdout),
+            text(&out.stderr)
+        );
+    }
+}

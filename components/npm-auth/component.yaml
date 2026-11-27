@@ -1,0 +1,27 @@
+# kiln/npm-auth: ~/.npmrc with a registry token, present only while the
+# steps granted NPM_TOKEN run, so install scripts of other steps never see
+# it (docs/design/components.md, section 4).
+#
+#   - uses: kiln/npm-auth@v1
+#     with: {registry: "https://npm.pkg.github.com/", scope: "@acme"}
+#     secrets: [NPM_TOKEN]
+#   - run: npm publish
+#     secrets: [NPM_TOKEN]
+name: npm-auth
+description: Write ~/.npmrc for a registry, only for the steps granted NPM_TOKEN
+runs: job
+entrypoint: auth.sh
+shell: sh
+inputs:
+  registry: {type: string, default: "https://registry.npmjs.org/"}
+  scope: {type: string, default: "", description: "A scope (@acme) to point at the registry"}
+outputs:
+  registry: string
+needs:
+  secrets: [NPM_TOKEN]
+exports:
+  files: [{name: npmrc, path: ~/.npmrc, secret: NPM_TOKEN}]
+examples:
+  - with: {scope: "@acme"}
+    expect:
+      outputs: {registry: "https://registry.npmjs.org/"}

@@ -1,0 +1,28 @@
+# kiln/oci-login: ~/.docker/config.json with a registry's credentials,
+# present only while the steps granted OCI_PASSWORD run, and gone after
+# each of them: that is the logout (docs/design/components.md, section 4).
+#
+#   - uses: kiln/oci-login@v1
+#     with: {registry: ghcr.io, username: acme-bot}
+#     secrets: [OCI_PASSWORD]
+#   - run: docker push ghcr.io/acme/app:1.0
+#     secrets: [OCI_PASSWORD]
+name: oci-login
+description: Log in to an OCI registry, only for the steps granted OCI_PASSWORD
+runs: job
+entrypoint: login.sh
+shell: sh
+requires: [base64]
+inputs:
+  registry: string
+  username: string
+outputs:
+  registry: string
+needs:
+  secrets: [OCI_PASSWORD]
+exports:
+  files: [{name: docker_config, path: ~/.docker/config.json, secret: OCI_PASSWORD}]
+examples:
+  - with: {registry: ghcr.io, username: bot}
+    expect:
+      outputs: {registry: ghcr.io}

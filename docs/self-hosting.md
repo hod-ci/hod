@@ -235,6 +235,54 @@ vault write auth/jwt/role/web-main role_type=jwt user_claim=sub token_ttl=15m \
 
 Registries' trusted publishing (npm, PyPI, crates.io) and Sigstore's keyless signing trust only a list of hosted CI issuers, so a self-hosted Kiln's tokens don't reach them: use a stored secret.
 
+## Components
+
+Pipelines use published components (`uses: kiln/setup-go@v1`) pinned in
+`kiln.lock` ([docs/reference/lock.md](reference/lock.md)). Before a run
+compiles, the server fetches each locked digest with its own registry
+credentials, caches the files, and checks the org's policy: the source is
+allowed, the version isn't blocked, and the signature is the source's.
+Runners get the files from the server, never from the registry. `kiln
+components update` on a machine logged in to the server resolves through
+it, under the same policy.
+
+```toml
+[components]
+cooldown_days = 3                                  # third-party versions wait this long
+prefixes = { "acme/" = "registry.acme.com/ci/" }   # short names; kiln/ is built in
+own = ["registry.acme.com/ci/**"]                  # the org's own: no cooldown, runs: job allowed
+runs_job = ["ghcr.io/vendor/setup-*"]              # third-party runs: job components allowed
+blocked = ["ghcr.io/vendor/tool@1.2.3", "sha256:…", "ghcr.io/evil/**"]
+
+[[components.sources]]                             # the first match decides
+repository = "ghcr.io/vendor/**"
+keyless = { issuer = "https://token.actions.githubusercontent.com", identity = "https://github.com/vendor/*/.github/workflows/release.yml@refs/tags/*" }
+
+[[components.sources]]
+repository = "registry.acme.com/ci/**"
+name = "acme"
+key_file = "/etc/kiln/acme-components.pub"         # a P-256 public key, PEM
+
+[[components.registries]]                          # the server's credentials
+host = "registry.acme.com"
+username = "kiln"
+password_file = "/run/secrets/registry-token"
+```
+
+- **Globs** are anchored: `*` stays within a `/`-separated segment, `**`
+  crosses segments. Identities are matched the same way, never as regexes.
+- **`kiln/`** components are signed with the Kiln project key, built into
+  Kiln. `kiln_prefix` and `kiln_key_file` point `kiln/` at a mirror signed
+  with a key of your own.
+- **The cooldown** counts from the signature's proved time, or from when
+  the server first saw the version; never from a date the publisher wrote.
+- **The policy** is stored per org in Postgres and replaced from this file on
+  every start. Blocking a version stops the next run that uses it, even if
+  it is already locked.
+- **A secret sealed to components** (`kiln secrets set DEPLOY_KEY
+  --component kiln/deploy`) is released only to steps running one of them,
+  and those steps can't set `env:` or `dir:`.
+
 ## REST API
 
 The CLI uses the server's REST API, and scripts can too ([rest-api.md](design/rest-api.md); the OpenAPI document is in `api/openapi.json` and at `/api/v1/openapi.json`):

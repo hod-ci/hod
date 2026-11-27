@@ -1,6 +1,6 @@
 # Components (milestone 3): design and phases
 
-Tracks the components work for milestone 3 (ARCHITECTURE.md, Milestones; KIL-96). Components are how Kiln reuses steps and jobs, in place of GitHub actions (ADR-0004). Kiln's first-party setup and auth logic ships as components too (ADR-0005, ADR-0006). Planned 2026-11-27 from the research in [docs/research/components.md](../research/components.md): prior art, StepSecurity harden-runner read from source, and the 2025–2026 incidents. Phase C1 (local components) was built on 2026-11-27 and 2026-11-28; C2 was planned on 2026-11-28 and isn't built yet, nor is C3.
+Tracks the components work for milestone 3 (ARCHITECTURE.md, Milestones; KIL-96). Components are how Kiln reuses steps and jobs, in place of GitHub actions (ADR-0004). Kiln's first-party setup and auth logic ships as components too (ADR-0005, ADR-0006). Planned 2026-11-27 from the research in [docs/research/components.md](../research/components.md): prior art, StepSecurity harden-runner read from source, and the 2025–2026 incidents. Phase C1 (local components) was built on 2026-11-27 and 2026-11-28; C2 (publishing, the lock, trust and the first-party set) was built on 2026-11-28; C3 isn't built yet.
 
 Decided with the user on 2026-11-27:
 - **Three phases.**
@@ -305,7 +305,7 @@ What C1 left for later:
 - **Identity for `runs: container` components:** tokens are delivered into the job's container; a `runs: container` step that is granted identity fails with a message, for now.
 - **Building a local component's Dockerfile** (KIL-115).
 
-### Phase C2: Publishing, lock and trust
+### Phase C2: Publishing, lock and trust (built 2026-11-28)
 - [x] The artifact format, and `kiln component publish` (push, attach the signature): `crates/kiln-oci` (references, versions, the artifact, registries through `oci-client`, key signing and verification of key and keyless bundles through `sigstore-verify`), `kiln component publish --key | --no-sign`. Tested against zot (referrers API) and registry:3 (the referrers tag).
 - [x] `kiln.lock` (`crates/kiln-pipeline/src/lock.rs`), the compiler's check against it (`compile_with_published`, IR `Component.published`), and `kiln components update` (diff, tag-move alarm, cooldown, `--now --reason`, `--verify`), without a server so far: registries directly, `kiln/` verified with the project key, third-party signers with `--signer`. `kiln run` fetches locked digests into `<cache>/components/`, pruned after 7 days unused. The digest pins the content, so a run doesn't re-verify the signature.
 - [x] Server (built 2026-11-28):
@@ -317,19 +317,27 @@ What C1 left for later:
   - the seal: a secret set with `--component kiln/deploy` goes only to steps running it, and those steps can't set `env:` or `dir:` (reason code `config`); refused at assignment;
   - the CLI through the server when logged in: `POST /orgs/{org}/components/resolve` for `kiln components update`, `GET /orgs/{org}/components/{digest}/files` for `kiln run`.
 - [x] Runner: fetch components by digest from the server, and pull images by digest. The files come through the assignment (`JobAssignment.components`, presigned blob URLs, checked against their SHA-256), so a runner never talks to a component's registry.
-- [ ] `components/` in the Kiln repo:
-  - `install-release`, `setup-go`, `npm-auth`, `oci-login` (`post:` logs out) and `maven-settings` (`runs: job`);
+- [x] `components/` in the Kiln repo (components/README.md):
+  - `install-release`, `setup-go`, `npm-auth`, `oci-login` and `maven-settings` (`runs: job`). The credential files are exported tied to their secret, so removing them after each granted step is oci-login's logout;
   - `slack-notify` (`runs: container`);
-  - `aws-credentials` and `vault` on OIDC identity (S6);
+  - `aws-credentials` on OIDC identity (S6): web-identity env for the AWS SDKs. `vault` needs exports tied to an identity grant (KIL-131);
+  - every example passes `kiln component test`; the offline ones run in `just test`;
+  - a `publish-components` job publishes `components/<name>` on a `<name>/v1.2.0` tag;
   - the cache presets move here later (KIL-129): they're Rust today.
-- [ ] Docs: the lock format (for a Renovate manager), policy in self-hosting.md.
+- [x] Docs: the lock format ([docs/reference/lock.md](../reference/lock.md), for a Renovate manager), `[components]` in [self-hosting.md](../self-hosting.md).
 
-**Done when:**
-- Kiln's own pipeline uses `kiln/install-release` from a registry, locked by digest, in place of install-squawk and the cargo-deny and nextest scripts;
-- a tag moved in a test registry stops `update` with the alarm;
-- a version under 3 days old isn't taken;
-- an unsigned or wrongly signed component is refused;
-- a runner with no registry access runs the job.
+**Done when** (status 2026-11-28):
+- [ ] Kiln's own pipeline uses `kiln/install-release` from a registry, locked by digest, in place of install-squawk and the cargo-deny and nextest scripts. This waits for publishing to ghcr.io and the real project key (KIL-130); the same path is tested end to end against zot;
+- [x] a tag moved in a test registry stops `update` with the alarm;
+- [x] a version under 3 days old isn't taken;
+- [x] an unsigned or wrongly signed component is refused;
+- [x] a runner with no registry access runs the job.
+
+What C2 left for later:
+- **Publishing the first-party set** and the real project key (KIL-130). `KILN_PROJECT_KEY` is a placeholder whose private half was thrown away.
+- **`kiln/vault`** (KIL-131).
+- **`publish --keyless`** (KIL-126), pipeline `registries:` (KIL-127), per-platform artifacts (KIL-128), presets as components (KIL-129).
+- **Credential helpers:** the CLI reads `~/.docker/config.json` `auths` only, not `credsStore` or `credHelpers`; `KILN_REGISTRY_AUTH` covers one host.
 
 ### Phase C3: Templates and the egress guard
 - [ ] Templates: job-level `uses:` and `with:`, structural expansion with origins, `kiln plan --expand`, locked like step components.
