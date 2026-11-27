@@ -1,0 +1,32 @@
+# A `runs: container` component (docs/design/components.md): it runs in a
+# container of its own, out of reach of what the job's earlier steps left
+# running, gets the secret it needs as a file, and returns an output.
+#
+#   steps:
+#     - id: notify
+#       uses: ./docs/examples/components/notify
+#       with: {channel: "#builds", message: '${{ "Built " + event.sha }}'}
+#       secrets: [WEBHOOK_URL]
+#     - run: echo "sent at $AT"
+#       env: {AT: '${{ steps.notify.outputs.sent_at }}'}
+#
+# Try it: kiln component test docs/examples/components/notify
+#   --secret WEBHOOK_URL=env:WEBHOOK_URL
+name: notify
+description: Post a message to a chat webhook
+image: alpine:3.22          # pin a digest in real use
+entrypoint: notify.sh
+shell: sh
+inputs:
+  channel: string
+  message: string
+  dry_run: {type: bool, default: "false"}
+outputs:
+  sent_at: string
+needs:
+  secrets: [WEBHOOK_URL]
+  network: [hooks.example.com]
+examples:
+  - with: {channel: "#test", message: hello, dry_run: "true"}
+    expect:
+      outputs: {sent_at: dry-run}

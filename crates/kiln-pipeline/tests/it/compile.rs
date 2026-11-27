@@ -19,7 +19,9 @@ fn compiles_kilns_own_pipeline() {
         "/../../.kiln/pipeline.yaml"
     ))
     .unwrap();
-    let p = compile(".kiln/pipeline.yaml", &src, &mut checker()).unwrap_or_else(|d| panic!("{d}"));
+    let files = kiln_pipeline::FsFiles::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
+    let p = kiln_pipeline::compile_with_files(".kiln/pipeline.yaml", &src, &files, &mut checker())
+        .unwrap_or_else(|d| panic!("{d}"));
     let jobs: Vec<&str> = p.ir.jobs.iter().map(|j| j.name.as_str()).collect();
     // Kiln's own jobs come and go: they are sorted by name, and `test` is
     // one of them.
@@ -28,8 +30,13 @@ fn compiles_kilns_own_pipeline() {
     assert_eq!(jobs, sorted, "sorted by name");
     assert!(jobs.contains(&"test"), "{jobs:?}");
     let vars: Vec<&str> = p.ir.vars.iter().map(|v| v.name.as_str()).collect();
-    assert_eq!(vars, ["is_release", "protos_changed", "version"]);
-    assert_eq!(p.ir.vars[2].expr.as_option().unwrap().result_type, "string");
+    // Kiln's own vars come and go too; version is one of them.
+    let version =
+        p.ir.vars
+            .iter()
+            .find(|v| v.name == "version")
+            .unwrap_or_else(|| panic!("no var version: {vars:?}"));
+    assert_eq!(version.expr.as_option().unwrap().result_type, "string");
     assert_eq!(p.ir.source_path, ".kiln/pipeline.yaml");
 
     let mut ev = ir::Event {

@@ -17,7 +17,10 @@ fn kiln_pipeline() -> Pipeline {
         "/../../.kiln/pipeline.yaml"
     ))
     .unwrap();
-    compile(".kiln/pipeline.yaml", &src, &mut checker()).unwrap_or_else(|d| panic!("{d}"))
+    // Its local components come from the repository.
+    let files = kiln_pipeline::FsFiles::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
+    kiln_pipeline::compile_with_files(".kiln/pipeline.yaml", &src, &files, &mut checker())
+        .unwrap_or_else(|d| panic!("{d}"))
 }
 
 fn statuses(p: &Plan) -> HashMap<String, Status> {

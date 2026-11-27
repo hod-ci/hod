@@ -1,0 +1,14 @@
+# squawk, the Postgres migration linter, for the steps after this one: the
+# prebuilt release, checked against its SHA-256 (install.sh, which
+# `just lint-migrations` runs too). docs/design/components.md
+name: install-squawk
+description: Install squawk, the Postgres migration linter
+runs: job
+entrypoint: install.sh
+shell: sh
+requires: [curl, sha256sum, install]
+outputs: {version: string}
+exports: {path: true}
+examples:                 # kiln component test .kiln/components/install-squawk
+  - expect:
+      outputs: {version: "2.74.0"}

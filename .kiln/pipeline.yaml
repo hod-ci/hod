@@ -12,6 +12,7 @@ vars:
   is_release: has(event.semver) && event.semver.prerelease == ""
   version: 'has(event.semver) ? event.semver.version : "0.0.0-" + event.short_sha'
   protos_changed: changed("proto/**", "buf.yaml")
+  migrations_changed: changed("crates/kiln-store/migrations/**", ".squawk.toml", ".kiln/components/install-squawk/**")
 
 jobs:
   protos:
@@ -36,12 +37,15 @@ jobs:
   migrations:
     image: debian:13-slim
     steps:
+      - name: curl
+        if: vars.migrations_changed
+        run: apt-get update -qq && apt-get install -qq -y curl ca-certificates >/dev/null
+      # A local component: puts squawk on PATH for the next step.
+      - uses: ./.kiln/components/install-squawk
+        if: vars.migrations_changed
       - name: squawk
-        if: changed("crates/kiln-store/migrations/**", ".squawk.toml", ".kiln/install-squawk.sh")
-        run: |
-          apt-get update -qq && apt-get install -qq -y curl ca-certificates >/dev/null
-          sh .kiln/install-squawk.sh /usr/local/bin
-          squawk crates/kiln-store/migrations/*.sql
+        if: vars.migrations_changed
+        run: squawk crates/kiln-store/migrations/*.sql
 
   # The licence rules of LICENSE (deny.toml): permissive dependencies only,
   # and the Apache-2.0 CLI never links the AGPL server crates.

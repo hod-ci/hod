@@ -19,7 +19,7 @@ const EMBER: Color = Color::Rgb(RgbColor(0xFF, 0x7A, 0x45));
 pub(crate) const SECTIONS: &[(&str, &[&str])] = &[
     (
         "Pipelines, on this machine",
-        &["validate", "plan", "run", "compile"],
+        &["validate", "plan", "run", "compile", "component"],
     ),
     (
         "Runs on a server",

@@ -28,7 +28,23 @@ async fn trigger_queues_the_first_jobs() {
         "/../../.kiln/pipeline.yaml"
     ))
     .unwrap();
-    let repo = GitRepo::new("cli", &[(".kiln/pipeline.yaml", &pipeline)]);
+    // With the local components it uses.
+    let component = |f: &str| {
+        std::fs::read_to_string(format!(
+            "{}/../../.kiln/components/install-squawk/{f}",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap()
+    };
+    let (manifest, script) = (component("component.yaml"), component("install.sh"));
+    let repo = GitRepo::new(
+        "cli",
+        &[
+            (".kiln/pipeline.yaml", &pipeline),
+            (".kiln/components/install-squawk/component.yaml", &manifest),
+            (".kiln/components/install-squawk/install.sh", &script),
+        ],
+    );
     let sha = repo.git(&["rev-parse", "HEAD"]);
     let url = repo.url();
 

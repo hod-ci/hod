@@ -319,7 +319,30 @@ Kiln does **not** run GitHub actions and does not offer a GitHub Actions compati
 
 ## 10. Kiln components
 
-Not built yet (KIL-96). The design and its phases (C1–C3) are in [components.md](components.md), which takes precedence where this section is less precise. Components are Kiln's reuse mechanism. They are called **components**, not "actions", to avoid confusion with GitHub and any expectation of compatibility. There are two kinds.
+Local step components are built (phase C1); published ones, template components and guards are not (C2, C3; KIL-96). The design is in [components.md](components.md), which takes precedence where this section is less precise. Components are Kiln's reuse mechanism.
+
+What runs today, a component in the repository:
+
+```yaml
+# .kiln/components/install-squawk/component.yaml
+name: install-squawk
+runs: job                  # inside the job; `container` (the default) gives it one of its own
+entrypoint: install.sh
+shell: sh
+requires: [curl, sha256sum]
+outputs: {version: string}
+exports: {path: true}      # it may add to PATH for the steps after it
+```
+
+```yaml
+# .kiln/pipeline.yaml
+steps:
+  - id: squawk
+    uses: ./.kiln/components/install-squawk
+  - run: squawk --version   # on PATH now; steps.squawk.outputs.version holds its version
+```
+
+`kiln component init <dir>` writes a skeleton, and `kiln component test <dir>` runs the `examples:` in its `component.yaml`. [docs/examples/components/notify](../examples/components/notify) is a `runs: container` component with a secret. They are called **components**, not "actions", to avoid confusion with GitHub and any expectation of compatibility. There are two kinds.
 
 ### Step components: an OCI image plus a typed manifest
 

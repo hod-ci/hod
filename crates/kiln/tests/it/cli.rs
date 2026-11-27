@@ -119,7 +119,11 @@ fn plan_tag() {
     assert!(out.status.success(), "{}", text(&out.stderr));
     let s = text(&out.stdout);
     assert!(s.contains("trigger: on.push.tags matches \"v*\""), "{s}");
-    assert!(s.contains("version        = \"1.0.0\""), "{s}");
+    assert!(
+        s.lines()
+            .any(|l| l.trim_start().starts_with("version ") && l.ends_with("= \"1.0.0\"")),
+        "{s}"
+    );
     assert!(s.contains("✓ dist"), "{s}");
 }
 
@@ -140,7 +144,11 @@ fn plan_event_file() {
     let out = kiln(&["plan", "--event-file", &f]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     let s = text(&out.stdout);
-    assert!(s.contains("protos_changed = true"), "{s}");
+    assert!(
+        s.lines()
+            .any(|l| l.trim_start().starts_with("protos_changed ") && l.ends_with("= true")),
+        "{s}"
+    );
     assert!(s.contains("✓ buf breaking"), "{s}");
 }
 
@@ -420,4 +428,48 @@ fn run_without_a_granted_secret_fails_before_it_starts() {
         "{err}"
     );
     assert!(!text(&out.stdout).contains("ran"));
+}
+
+/// `kiln component init` writes a component whose example passes `kiln
+/// component test`; a wrong expectation fails it, naming what differs.
+#[test]
+fn component_init_then_test() {
+    if !kiln_executor::Docker::available_for_tests() {
+        return;
+    }
+    let dir = crate::tmp("component");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let run = |args: &[&str]| {
+        let mut cmd = crate::kiln_cmd();
+        cmd.args(args)
+            .env("KILN_CACHE_DIR", dir.join("cache"))
+            .env("NO_COLOR", "1")
+            .current_dir(&dir);
+        if let Ok(n) = std::env::var("KILN_DOCKER_NETWORK") {
+            cmd.args(["--network", &n]);
+        }
+        cmd.output().unwrap()
+    };
+    let out = crate::kiln_cmd()
+        .args(["component", "init", "hello"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    let out = run(&["component", "test", "hello", "--image", "alpine:3.22"]);
+    let s = text(&out.stdout);
+    assert!(out.status.success(), "{s}\n{}", text(&out.stderr));
+    assert!(s.contains("example-1: ok"), "{s}");
+
+    let manifest = dir.join("hello/component.yaml");
+    let m = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(&manifest, m.replace("message: hi world", "message: bye")).unwrap();
+    let out = run(&["component", "test", "hello", "--image", "alpine:3.22"]);
+    let s = text(&out.stdout);
+    assert!(!out.status.success(), "{s}");
+    assert!(
+        s.contains(r#"example-1: output message: expected "bye", got "hi world""#),
+        "{s}"
+    );
 }

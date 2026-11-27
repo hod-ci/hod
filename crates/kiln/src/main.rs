@@ -10,6 +10,7 @@ use kiln_pipeline::{Pipeline, ir};
 
 mod api;
 mod complete;
+mod component;
 mod config;
 mod console;
 mod context;
@@ -114,6 +115,10 @@ enum Cmd {
     /// delete them; values are never shown
     #[command(subcommand)]
     Secrets(secrets::SecretsCmd),
+    /// Write and test step components: `kiln component init`, `kiln
+    /// component test`
+    #[command(subcommand)]
+    Component(component::ComponentCmd),
     /// Print the line that turns on shell completion, with run numbers and
     /// job names from the server
     #[command(after_help = "Examples:
@@ -248,6 +253,7 @@ fn run(cmd: Cmd, server: &api::ServerArgs) -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         Cmd::Run(args) => run::run(args),
+        Cmd::Component(cmd) => component::run(cmd),
         Cmd::Login(args) => login::login(args, server),
         Cmd::Logout(args) => login::logout(args),
         Cmd::Runs(cmd) => runs::runs_cmd(cmd, server),

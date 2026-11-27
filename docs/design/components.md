@@ -1,6 +1,6 @@
 # Components (milestone 3): design and phases
 
-Tracks the components work for milestone 3 (ARCHITECTURE.md, Milestones; KIL-96). Components are how Kiln reuses steps and jobs, in place of GitHub actions (ADR-0004). Kiln's first-party setup and auth logic ships as components too (ADR-0005, ADR-0006). Planned 2026-11-27 from the research in [docs/research/components.md](../research/components.md): prior art, StepSecurity harden-runner read from source, and the 2025–2026 incidents. Nothing here is built yet.
+Tracks the components work for milestone 3 (ARCHITECTURE.md, Milestones; KIL-96). Components are how Kiln reuses steps and jobs, in place of GitHub actions (ADR-0004). Kiln's first-party setup and auth logic ships as components too (ADR-0005, ADR-0006). Planned 2026-11-27 from the research in [docs/research/components.md](../research/components.md): prior art, StepSecurity harden-runner read from source, and the 2025–2026 incidents. Phase C1 (local components) was built on 2026-11-27 and 2026-11-28; C2 and C3 aren't built yet.
 
 Decided with the user on 2026-11-27:
 - **Three phases.**
@@ -36,7 +36,7 @@ Decided for C1 on 2026-11-27, after more research ([research](../research/compon
 - **A `runs: container` component runs as the job's step user,** so the files it writes match the job's. `user: root` in the manifest opts into root. GitHub's Docker actions run as root, which leaves root-owned files in the workspace.
 - **`steps.<id>.outputs` and `steps.<id>.result` work in later steps' `env:`, `with:` and `if:`,** so a step's `if:` and env are evaluated when the step is reached.
 - **Credential files go where the tools look** (`~/.npmrc`, `~/.docker/config.json`), but only while a step granted the secret runs. Host runners should run as a dedicated system user, as Buildkite's and GitLab's packages do.
-- **`post:` runs after a job timeout or cancel too.** It runs beyond the job's timeout, with its own timeout of 5 minutes by default.
+- **`post:` runs after a failure or a job timeout too.** It runs beyond the job's timeout, with its own timeout of 5 minutes by default. After a run cancel it doesn't yet (KIL-125).
 
 Each phase ends with something that runs. After every phase, `just test` (with `KILN_REQUIRE_DOCKER` and `KILN_REQUIRE_DB` on) and `kiln run --network host` on Kiln's own pipeline must pass.
 
@@ -78,7 +78,7 @@ needs:
   identity: []                     # OIDC audiences the step must be granted
   network: [go.dev, dl.google.com] # recorded in C1, enforced by a guard in C3
 requires: [tar]                    # tools the job image must have (runs: job)
-cache: never                       # or { by: [inputs] }
+cache: never                       # or { inputs: [go.mod, "**/*.go"] }
 post:
   entrypoint: bin/cleanup          # runs at the end of the job, even after a failure or timeout
   timeout: 5m                      # the default
@@ -188,7 +188,7 @@ jobs:
 
 ## 6. `post:`
 
-- **When:** a component's `post:` runs after the job's steps, **in reverse order**, if its own step started. It runs whatever happened next: success, failure, a timeout or a cancel. A step skipped by its `if:`, or never reached, has no post.
+- **When:** a component's `post:` runs after the job's steps, **in reverse order**, if its own step started. It runs whatever happened next: success, failure, a step or job timeout, or `fail_fast`; after a run cancel, which removes the job's containers, it is skipped for now (KIL-125). A timeout's `KILN_JOB_STATUS` is `cancelled`. A step skipped by its `if:`, or never reached, has no post.
 - **Timeouts and cancels stop only the running step** when the job has posts; the job's container stays until the posts are done. Posts run beyond the job's timeout, as GitHub's do (GitLab's `after_script` has to fit inside it). A second Ctrl-C in `kiln run` removes everything at once.
 - **How:** in the component's run mode, with the step's grants, file exports and every export, plus `KILN_JOB_STATUS` (`success`, `failure` or `cancelled`), and a timeout of its own (5 minutes by default, `post.timeout`).
 - **Result:** logged as a step of its own (`post: <name>`). A failed `post:` doesn't change the job's result unless the job had succeeded; the job then fails with `post` as the reason.
@@ -197,7 +197,7 @@ jobs:
 ## 7. Caching
 
 - The step cache key gets the component's content hash (C1, computed by the engine from the snapshot it runs) or digest (C2), its inputs, and the image identity it already has.
-- Only components that declare `cache: { by: [...] }` are cached, and their outputs and exports are stored with the entry, so a hit restores both.
+- Only components that declare `cache: { inputs: [...] }` are cached: the files those globs match are part of the key, as for a step's `cache:`. Their outputs and exports are stored with the entry, so a hit restores both. A `post:` is never cached.
 - A component with secrets or identity is never cached, as today.
 
 ## 8. Lock and trust (C2)
@@ -278,44 +278,20 @@ jobs:
 
 ## 11. Phases
 
-### Phase C1: The contract and local components
-- [ ] Compiler (`crates/kiln-pipeline`):
-  - step `id:`, `uses:` and `with:` leave `STEP_FUTURE`;
-  - a source loader passed to `compile` reads files at the same commit: the filesystem for `kiln run`, the gix tree for the server (`crates/kiln-server/src/git/fetch.rs`);
-  - `component.yaml` is parsed with locations for errors;
-  - `with:` is type-checked against the inputs;
-  - grants are checked against `needs:`, in `grant_secrets()`;
-  - export clashes and reserved names are refused;
-  - the origin and content hash are recorded on the step.
-- [ ] `steps.<id>.outputs` (KIL-73): a step scope in CEL, and evaluation in the engine at step time for `env:` and `with:`.
-- [ ] IR (`proto/kiln/v1/pipeline.proto`):
-  - `Step.id`;
-  - `Step.component { origin, name, runs, image, entrypoint, shell, user, inputs, outputs, exports, requires, network, cache, post }`;
-  - `Step.with` (typed templates).
-- [ ] Reason codes `bad_export` and `post`: a migration, the API and the runner proto.
-- [ ] Engine (`crates/kiln-engine/src/job.rs`):
-  - copy component directories at job start;
-  - inputs and the `$KILN_INPUTS` dir;
-  - read and check exports, and apply them to later steps (PATH from the image's `Config.Env`);
-  - secret-tied file exports, placed per granted step;
-  - `post:` in reverse order with a grace timeout;
-  - cache keys.
-- [ ] Executors (`crates/kiln-executor`):
-  - read-only component mounts on the job container;
-  - the `runs: container` path (`docker run` with the job's mounts, `--network container:<owner>`, a secrets tmpfs, labels and `Resources`);
-  - the `requires:` check;
-  - `runs: container` refused on the host executor.
-- [ ] CLI: `kiln component init <dir> [--runs job|container]` and `kiln component test <dir>`, which runs `examples:` through the engine and checks outputs and exports.
-- [ ] Kiln's own pipeline uses a local `runs: job` component. `docs/examples/` gets a `runs: container` component with a secret.
-- [ ] Docs: pipeline-format.md section 10, the reference, and ADR-0006 where it changes.
+### Phase C1: The contract and local components (done 2026-11-28)
+- [x] Compiler (`crates/kiln-pipeline`): step `id:`, `uses:` and `with:`; a `Files` loader (`compile_with_files`: `FsFiles` for `kiln`, `MapFiles` with the fetched tree for the server, `git/fetch.rs`); `component.yaml` read with its own path in diagnostics (`compile/component.rs`); `with:` typed against the inputs, defaults filled in; `needs:` checked against the grants; exports checked against each other, `env:`, and the hook-variable list (`export_problem`).
+- [x] `steps.<id>.outputs` and `steps.<id>.result` (KIL-73): a step's `if:` and env are evaluated when it is reached (`StepEval`); the server releases secrets to a step whose `if:` reads earlier steps.
+- [x] IR: `Step.id`, `Step.component`, `Step.with`; reason codes `bad_export` and `post`; `jobs.post_ms`.
+- [x] Engine (`crates/kiln-engine/src/component.rs`, `job.rs`): copies at job start, inputs three ways, per-step outputs, exports with PATH built on the container's own, secret-tied file exports, `post:` in reverse order, component cache keys.
+- [x] Executors: read-only mounts at `/kiln/components/<n>`, `/kiln/steps`, `run_component` (`runs: container`), `base_path`, exported files, `stop_step`.
+- [x] CLI: `kiln component init` and `kiln component test`.
+- [x] Kiln's own pipeline uses `.kiln/components/install-squawk` (`runs: job`, PATH export); `docs/examples/components/notify` is a `runs: container` component with a secret.
 
-**Done when:**
-- a local `runs: job` component sets PATH and an env var that the next `run:` step sees;
-- a local `runs: container` component reads its secret and writes an output that `steps.<id>.outputs` reads in a later step's `env:`;
-- `post:` runs after a failing step;
-- a secret-tied `.npmrc` is present only in granted steps;
-- the same pipeline passes in `kiln run` and on a runner;
-- the compile errors have tests.
+What C1 left for later:
+- **Posts after a run cancel** (Ctrl-C, or a cancel from the server): the first signal still removes the job's containers, so posts are skipped then (KIL-125). They run after failures, timeouts and `fail_fast`.
+- **Exported files are for `runs: job` components only:** a `runs: container` component's files would go away with its container.
+- **Identity for `runs: container` components:** tokens are delivered into the job's container; a `runs: container` step that is granted identity fails with a message, for now.
+- **Building a local component's Dockerfile** (KIL-115).
 
 ### Phase C2: Publishing, lock and trust
 - [ ] The artifact format, and `kiln component publish` (push, attach the signature).

@@ -12,7 +12,7 @@ use crate::console::Console;
 use crate::{EventArgs, FileArg, Result, event, git, load};
 
 mod identity;
-mod secrets;
+pub(crate) mod secrets;
 
 /// How many old run directories (logs, files) to keep.
 const KEEP_RUNS: usize = 20;

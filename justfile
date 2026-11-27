@@ -154,7 +154,7 @@ runner-deps:
 # Lint the Postgres migrations with squawk (.squawk.toml; CONTRIBUTING.md,
 # Migrations): locks that would block traffic on a big table
 lint-migrations:
-    sh .kiln/install-squawk.sh tools/rust/bin >/dev/null
+    sh .kiln/components/install-squawk/install.sh tools/rust/bin >/dev/null
     tools/rust/bin/squawk crates/kiln-store/migrations/*.sql
 
 # Check the licence rules (deny.toml, LICENSE): permissive dependencies

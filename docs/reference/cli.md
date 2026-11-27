@@ -16,6 +16,7 @@ Pipelines, on this machine:
   plan        Show what a pipeline would do for an event, without running it
   run         Run a pipeline on this machine, in Docker containers
   compile     Print the compiled pipeline IR (kiln.v1.Pipeline) as JSON
+  component   Write and test step components: `kiln component init`, `kiln component test`
 
 Runs on a server:
   login       Save a server and its admin token, so other commands need neither
@@ -2193,6 +2194,148 @@ Server options:
           Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
 
           [env: KILN_INSECURE_HTTP]
+```
+
+## kiln component
+
+```text
+Write and test step components: `kiln component init`, `kiln component test`
+
+Usage: kiln component [OPTIONS] <COMMAND>
+
+Commands:
+  init  Write a new component: a component.yaml with an example, and an entrypoint script
+  test  Run a component's examples (`examples:` in its component.yaml) on this machine, and check the outputs and exports they expect
+  help  Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help
+
+Server options:
+      --server <URL>
+          Kiln server URL
+
+          [env: KILN_SERVER]
+
+      --org <ORG>
+          Org [default: the server's org]
+
+          [env: KILN_ORG]
+
+      --ca-cert <FILE>
+          A CA certificate (PEM) to trust for the server, besides the system's
+
+          [env: KILN_CA_CERT]
+
+      --insecure-http
+          Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
+
+          [env: KILN_INSECURE_HTTP]
+```
+
+## kiln component init
+
+```text
+Write a new component: a component.yaml with an example, and an entrypoint script
+
+Usage: kiln component init [OPTIONS] <DIR>
+
+Arguments:
+  <DIR>
+          The component's directory, in the repository
+
+Options:
+      --runs <RUNS>
+          How it runs
+
+          Possible values:
+          - job:       Inside the job's container, so it can change the job (setup, auth)
+          - container: In a container of its own, out of reach of the job's other steps
+
+          [default: job]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Server options:
+      --server <URL>
+          Kiln server URL
+
+          [env: KILN_SERVER]
+
+      --org <ORG>
+          Org [default: the server's org]
+
+          [env: KILN_ORG]
+
+      --ca-cert <FILE>
+          A CA certificate (PEM) to trust for the server, besides the system's
+
+          [env: KILN_CA_CERT]
+
+      --insecure-http
+          Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
+
+          [env: KILN_INSECURE_HTTP]
+
+Examples:
+  kiln component init .kiln/components/setup-tool
+  kiln component init .kiln/components/notify --runs container
+```
+
+## kiln component test
+
+```text
+Run a component's examples (`examples:` in its component.yaml) on this machine, and check the outputs and exports they expect
+
+Usage: kiln component test [OPTIONS] [DIR]
+
+Arguments:
+  [DIR]
+          The component's directory, in the repository
+
+          [default: .]
+
+Options:
+      --image <IMAGE>
+          The image the example jobs run in
+
+          [default: debian:12-slim]
+
+      --network <NAME>
+          Docker network for the containers, e.g. `host`
+
+      --secret <NAME=SOURCE>
+          Where a secret the component needs comes from: NAME=env:VAR, NAME=file:PATH or NAME=cmd:COMMAND; repeat for several
+
+  -h, --help
+          Print help
+
+Server options:
+      --server <URL>
+          Kiln server URL
+
+          [env: KILN_SERVER]
+
+      --org <ORG>
+          Org [default: the server's org]
+
+          [env: KILN_ORG]
+
+      --ca-cert <FILE>
+          A CA certificate (PEM) to trust for the server, besides the system's
+
+          [env: KILN_CA_CERT]
+
+      --insecure-http
+          Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
+
+          [env: KILN_INSECURE_HTTP]
+
+Examples:
+  kiln component test .kiln/components/setup-tool
+  kiln component test .kiln/components/notify --secret SLACK_TOKEN=env:SLACK_TOKEN
 ```
 
 ## kiln completion
