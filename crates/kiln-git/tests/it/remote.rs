@@ -212,7 +212,8 @@ fn a_missing_commit_is_an_error() {
         .fetch(&repo, &[id], Fetch::default(), &i)
         .unwrap_err();
     assert!(
-        err.starts_with("the remote says: upload-pack: not our ref"),
+        err.to_string()
+            .starts_with("the remote says: upload-pack: not our ref"),
         "{err}"
     );
 }

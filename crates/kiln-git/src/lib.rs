@@ -18,7 +18,7 @@
 mod checkout;
 mod remote;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -26,6 +26,51 @@ use std::time::{Duration, Instant};
 pub use checkout::{add_origin, checkout_detached};
 pub use gix;
 pub use remote::{Fetch, Http, RemoteRef, Session};
+
+/// A git operation that failed.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum Error {
+    /// gix failed, or the remote refused. gix's types are internal to this
+    /// crate and its chains are long and repeat themselves, so the message
+    /// is the chain cut to its last causes ([`describe`]), with no source.
+    #[error("{0}")]
+    Git(String),
+    /// Reading or writing a file of the repository.
+    #[error("{}", path.display())]
+    Io {
+        /// The file.
+        path: PathBuf,
+        /// What went wrong.
+        #[source]
+        source: std::io::Error,
+    },
+    /// The certificates to trust can't be used.
+    #[error("{0}")]
+    Tls(String),
+    /// The deadline ([`Interrupt`]) passed.
+    #[error("timed out")]
+    TimedOut,
+}
+
+impl Error {
+    /// A gix error, described.
+    fn git(e: &(dyn std::error::Error + 'static)) -> Error {
+        Error::Git(describe(e))
+    }
+
+    /// A gix error while doing `what`, described.
+    fn git_in(what: impl std::fmt::Display, e: &(dyn std::error::Error + 'static)) -> Error {
+        Error::Git(format!("{what}: {}", describe(e)))
+    }
+
+    fn io(path: &Path, source: std::io::Error) -> Error {
+        Error::Io {
+            path: path.to_path_buf(),
+            source,
+        }
+    }
+}
 
 /// A short description of `e` and its causes, for logs and run errors: the
 /// last three, the way the git CLI's stderr was cut.
@@ -45,7 +90,7 @@ pub fn describe(e: &(dyn std::error::Error + 'static)) -> String {
 
 /// A rustls client config with the system's roots, plus the certificates in
 /// `extra_ca` if given. ring, as everywhere else in Kiln.
-pub fn tls_config(extra_ca: Option<&Path>) -> Result<Arc<rustls::ClientConfig>, String> {
+pub fn tls_config(extra_ca: Option<&Path>) -> Result<Arc<rustls::ClientConfig>, Error> {
     let mut roots = rustls::RootCertStore::empty();
     for c in rustls_native_certs::load_native_certs().certs {
         let _ = roots.add(c);
@@ -53,20 +98,25 @@ pub fn tls_config(extra_ca: Option<&Path>) -> Result<Arc<rustls::ClientConfig>, 
     if let Some(ca) = extra_ca {
         use rustls_pki_types::pem::PemObject;
         let certs: Vec<_> = rustls_pki_types::CertificateDer::pem_file_iter(ca)
-            .map_err(|e| format!("{}: {e}", ca.display()))?
+            .map_err(|e| Error::Tls(format!("{}: {e}", ca.display())))?
             .collect::<Result<_, _>>()
-            .map_err(|e| format!("{}: {e}", ca.display()))?;
+            .map_err(|e| Error::Tls(format!("{}: {e}", ca.display())))?;
         if certs.is_empty() {
-            return Err(format!("{}: no PEM certificates in it", ca.display()));
+            return Err(Error::Tls(format!(
+                "{}: no PEM certificates in it",
+                ca.display()
+            )));
         }
         for c in certs {
-            roots.add(c).map_err(|e| format!("{}: {e}", ca.display()))?;
+            roots
+                .add(c)
+                .map_err(|e| Error::Tls(format!("{}: {e}", ca.display())))?;
         }
     }
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let config = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
-        .map_err(|e| format!("TLS: {e}"))?
+        .map_err(|e| Error::Tls(format!("TLS: {e}")))?
         .with_root_certificates(roots)
         .with_no_client_auth();
     Ok(Arc::new(config))
@@ -79,17 +129,17 @@ fn isolated() -> gix::open::Options {
 }
 
 /// A new bare repository at `dir`, which must be empty or missing.
-pub fn init_bare(dir: &Path) -> Result<gix::Repository, String> {
+pub fn init_bare(dir: &Path) -> Result<gix::Repository, Error> {
     init_kind(dir, gix::create::Kind::Bare)
 }
 
 /// A new repository with a work tree at `dir`, which must be empty or
 /// missing.
-pub fn init(dir: &Path) -> Result<gix::Repository, String> {
+pub fn init(dir: &Path) -> Result<gix::Repository, Error> {
     init_kind(dir, gix::create::Kind::WithWorktree)
 }
 
-fn init_kind(dir: &Path, kind: gix::create::Kind) -> Result<gix::Repository, String> {
+fn init_kind(dir: &Path, kind: gix::create::Kind) -> Result<gix::Repository, Error> {
     let repo = gix::ThreadSafeRepository::init_opts(
         dir,
         kind,
@@ -100,10 +150,9 @@ fn init_kind(dir: &Path, kind: gix::create::Kind) -> Result<gix::Repository, Str
         isolated(),
     )
     .map_err(|e| {
-        format!(
-            "creating a repository in {}: {}",
-            dir.display(),
-            describe(&e)
+        Error::git_in(
+            format_args!("creating a repository in {}", dir.display()),
+            &e,
         )
     })?;
     Ok(repo.to_thread_local())

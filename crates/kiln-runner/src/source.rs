@@ -17,6 +17,7 @@ use std::num::NonZeroU32;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use kiln_api::Chain;
 use kiln_git::gix::ObjectId;
 use kiln_git::{Fetch, Http, Interrupt, Session};
 
@@ -60,16 +61,17 @@ pub(crate) async fn checkout(
         .ok_or_else(|| format!("{sha:?} is not a full commit SHA"))?;
     let http = Http {
         header: via_proxy.then(|| format!("Authorization: Bearer {}", src.job_token)),
-        tls: kiln_git::tls_config(if via_proxy { src.ca_cert } else { None })?,
+        tls: kiln_git::tls_config(if via_proxy { src.ca_cert } else { None })
+            .map_err(|e| Chain(&e).to_string())?,
     };
     let (url, origin, dir) = (url.to_string(), src.url.to_string(), dir.to_path_buf());
     tokio::task::spawn_blocking(move || {
         let interrupt = Interrupt::at(Instant::now() + DEADLINE);
-        let timed_out = |e: String| {
+        let timed_out = |e: kiln_git::Error| {
             if interrupt.timed_out() {
                 format!("timed out after {}s", DEADLINE.as_secs())
             } else {
-                e
+                Chain(&e).to_string()
             }
         };
         // gix makes repositories in empty directories only: clear what a
@@ -80,7 +82,7 @@ pub(crate) async fn checkout(
             }
             _ => {}
         }
-        let repo = kiln_git::init(&dir)?;
+        let repo = kiln_git::init(&dir).map_err(|e| Chain(&e).to_string())?;
         Session::connect(&url, &http, &interrupt)
             .and_then(|s| {
                 s.fetch(
@@ -95,7 +97,7 @@ pub(crate) async fn checkout(
             })
             .map_err(|e| format!("fetching commit {id}: {}", timed_out(e)))?;
         kiln_git::checkout_detached(&repo, id, &interrupt).map_err(timed_out)?;
-        kiln_git::add_origin(&repo, &origin)
+        kiln_git::add_origin(&repo, &origin).map_err(|e| Chain(&e).to_string())
     })
     .await
     .map_err(|e| format!("checking out: {e}"))?

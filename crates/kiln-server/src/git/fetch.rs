@@ -23,6 +23,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use kiln_api::Chain;
 use kiln_forge::DiffBase;
 use kiln_git::gix::{self, ObjectId};
 use kiln_git::{Fetch, Http, Interrupt, RemoteRef, Session};
@@ -223,7 +224,7 @@ impl Git {
     fn fetch_blocking(&self, req: &Owned) -> Result<Fetched, Error> {
         let interrupt = Interrupt::at(Instant::now() + DEADLINE);
         let dir = TempRepo::new()?;
-        let repo = kiln_git::init_bare(&dir.0).map_err(Error::Fetch)?;
+        let repo = kiln_git::init_bare(&dir.0).map_err(|e| Error::Fetch(Chain(&e).to_string()))?;
         let url = req.repo_url.as_str();
 
         // One listing for every ref this fetch may need.
@@ -601,7 +602,7 @@ impl Changed<'_> {
 }
 
 /// The error for a failed remote operation: a timeout says so.
-fn timed_out(interrupt: &Interrupt, e: String) -> Error {
+fn timed_out(interrupt: &Interrupt, e: kiln_git::Error) -> Error {
     Error::Fetch(plain(interrupt, e))
 }
 
@@ -697,11 +698,11 @@ fn read_blob(repo: &gix::Repository, path: &str, id: ObjectId, max: u64) -> Resu
         .take_data())
 }
 
-fn plain(interrupt: &Interrupt, e: String) -> String {
+fn plain(interrupt: &Interrupt, e: kiln_git::Error) -> String {
     if interrupt.timed_out() {
         format!("timed out after {}s", DEADLINE.as_secs())
     } else {
-        e
+        Chain(&e).to_string()
     }
 }
 

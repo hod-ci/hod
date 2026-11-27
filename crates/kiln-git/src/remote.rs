@@ -16,7 +16,7 @@ use gix::protocol::transport::client::blocking_io::http::options::FollowRedirect
 use gix::protocol::transport::client::blocking_io::http::reqwest::Options as ReqwestOptions;
 use gix::protocol::transport::{Protocol, Service};
 
-use crate::{Interrupt, describe};
+use crate::{Error, Interrupt, describe};
 
 /// How to reach a remote over HTTP(S).
 #[derive(Clone)]
@@ -91,7 +91,7 @@ fn agent() -> gix::protocol::command::Feature {
 impl Session {
     /// Connects to `url` and shakes hands. The caller has checked the URL's
     /// scheme; `file://` and `ssh://` run `git-upload-pack` and `ssh`.
-    pub fn connect(url: &str, http: &Http, interrupt: &Interrupt) -> Result<Session, String> {
+    pub fn connect(url: &str, http: &Http, interrupt: &Interrupt) -> Result<Session, Error> {
         let mut transport = gix::protocol::transport::client::blocking_io::connect::connect(
             url,
             gix::protocol::transport::client::blocking_io::connect::Options {
@@ -99,11 +99,11 @@ impl Session {
                 ..Default::default()
             },
         )
-        .map_err(|e| describe(&e))?;
+        .map_err(|e| Error::git(&e))?;
         if url.starts_with("http://") || url.starts_with("https://") {
             transport
                 .configure(&http.options(interrupt.left()))
-                .map_err(|e| format!("configuring HTTP: {e}"))?;
+                .map_err(|e| Error::Git(format!("configuring HTTP: {e}")))?;
         }
         let handshake = gix::protocol::handshake(
             &mut transport,
@@ -112,7 +112,7 @@ impl Session {
             Vec::new(),
             &mut gix::progress::Discard,
         )
-        .map_err(|e| describe(&e))?;
+        .map_err(|e| Error::git(&e))?;
         Ok(Session {
             transport,
             handshake,
@@ -121,7 +121,7 @@ impl Session {
 
     /// The remote's refs whose names start with one of `prefixes`, and
     /// `HEAD` if asked for.
-    pub fn ls_refs(&mut self, prefixes: &[&str]) -> Result<Vec<RemoteRef>, String> {
+    pub fn ls_refs(&mut self, prefixes: &[&str]) -> Result<Vec<RemoteRef>, Error> {
         let refs = match self.handshake.refs.take() {
             Some(refs) => refs,
             None => {
@@ -129,7 +129,7 @@ impl Session {
                 p.extend(prefixes.iter().map(|s| (*s).into()));
                 gix::protocol::LsRefsCommand::new(Some(p), &self.handshake.capabilities, agent())
                     .invoke_blocking(&mut self.transport, &mut gix::progress::Discard, false)
-                    .map_err(|e| describe(&e))?
+                    .map_err(|e| Error::git(&e))?
             }
         };
         Ok(refs
@@ -181,12 +181,12 @@ impl Session {
         wants: &[ObjectId],
         how: Fetch,
         interrupt: &Interrupt,
-    ) -> Result<(), String> {
+    ) -> Result<(), Error> {
         let shallow = match how.depth {
             Some(d) => Shallow::DepthAtRemote(d),
             None => Shallow::NoChange,
         };
-        let shallow_file = repo.shallow_file().map_err(|e| describe(&e))?;
+        let shallow_file = repo.shallow_file().map_err(|e| Error::git(&e))?;
         let mut negotiate = Wants {
             wants,
             no_blobs: how.no_blobs,
@@ -230,9 +230,9 @@ impl Session {
         );
         // A fetch that finished just after the deadline still counts.
         if res.is_err() && interrupt.timed_out() {
-            return Err("timed out".into());
+            return Err(Error::TimedOut);
         }
-        res.map_err(|e| remote_says(describe(&e)))?;
+        res.map_err(|e| Error::Git(remote_says(describe(&e))))?;
         if self.handshake.server_protocol_version == Protocol::V2 {
             let _ = gix::protocol::indicate_end_of_interaction(&mut self.transport, false);
         }
