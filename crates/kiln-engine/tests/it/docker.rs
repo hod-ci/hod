@@ -134,6 +134,34 @@ jobs:
 }
 
 #[test]
+fn a_job_image_s_volumes_go_with_its_container() {
+    // registry:3 declares VOLUME /var/lib/registry; dev/start-test-services.sh
+    // pulls it. Its unnamed volume's name shows in the container's mounts.
+    let pipeline = r#"
+version: 0
+on: [push]
+jobs:
+  vol:
+    image: registry:3
+    steps:
+      - run: grep -o 'volumes/[0-9a-f]\{64\}/_data' /proc/self/mountinfo | cut -d/ -f2
+"#;
+    let Some((r, logs)) = run_in_docker("volumes", pipeline, false) else {
+        return;
+    };
+    assert!(r.success(), "{r:#?}\n{logs:#?}");
+    let names = lines(&logs, "vol");
+    assert!(!names.is_empty(), "{logs:#?}");
+    for name in names {
+        let inspect = std::process::Command::new("docker")
+            .args(["volume", "inspect", &name])
+            .output()
+            .unwrap();
+        assert!(!inspect.status.success(), "volume {name} was left behind");
+    }
+}
+
+#[test]
 fn git_dir_is_mounted_read_only() {
     let pipeline = format!(
         "version: 0\non: [push]\njobs:\n  a:\n    image: {IMAGE}\n    steps:\n      - run: cat .git/HEAD && ! touch .git/x 2>/dev/null && echo read-only\n"

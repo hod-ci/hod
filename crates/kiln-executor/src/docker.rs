@@ -667,7 +667,7 @@ impl Executor for Docker {
             "trap 'exit 0' TERM; while :; do sleep 3600 & wait; done".into(),
         ]);
         if let Err(e) = self.output(&args) {
-            let _ = self.output(&["rm", "--force", &job.name]);
+            let _ = self.output(&["rm", "--force", "--volumes", &job.name]);
             res.remove(self);
             return Err(Error(format!(
                 "starting a container from {}: {e}",
@@ -680,7 +680,7 @@ impl Executor for Docker {
             .and_then(|()| self.wait_ready(job, &job.name, log))
         {
             res.services.remove(self);
-            let _ = self.output(&["rm", "--force", &job.name]);
+            let _ = self.output(&["rm", "--force", "--volumes", &job.name]);
             res.remove(self);
             return Err(e);
         }
@@ -1014,7 +1014,9 @@ impl JobEnv for Container {
         }
         // Services first: they lose their network with the job container.
         self.resources.services.remove(&self.docker);
-        let _ = self.docker.output(&["rm", "--force", &self.name]);
+        let _ = self
+            .docker
+            .output(&["rm", "--force", "--volumes", &self.name]);
         self.resources.remove(&self.docker);
     }
 }

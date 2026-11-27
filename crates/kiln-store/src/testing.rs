@@ -351,7 +351,7 @@ fn container_url() -> Option<String> {
     if config.as_deref().is_some_and(|c| c != CONFIG) {
         // Made by older code, with other settings: replace it. Its
         // databases are all throwaway.
-        let _ = docker(&["rm", "--force", CONTAINER]);
+        let _ = docker(&["rm", "--force", "--volumes", CONTAINER]);
     }
     let running = docker(&["inspect", "--format", "{{.State.Running}}", CONTAINER]);
     match running.as_deref() {

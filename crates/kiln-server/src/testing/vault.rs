@@ -148,7 +148,12 @@ fn shared_vault() {
         "{{{{index .Config.Labels \"{VAULT_IMAGE_LABEL}\"}}}}"
     ));
     if image.as_deref().is_some_and(|i| i != VAULT_IMAGE) {
-        let _ = docker(&["rm".into(), "--force".into(), VAULT_CONTAINER.into()]);
+        let _ = docker(&[
+            "rm".into(),
+            "--force".into(),
+            "--volumes".into(),
+            VAULT_CONTAINER.into(),
+        ]);
     }
     match inspect("{{.State.Running}}").as_deref() {
         Some("true") => {}

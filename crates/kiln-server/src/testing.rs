@@ -918,7 +918,12 @@ impl ForgejoServer {
 impl Drop for ForgejoServer {
     fn drop(&mut self) {
         if self.fresh {
-            let _ = docker(&["rm".into(), "--force".into(), self.container.clone()]);
+            let _ = docker(&[
+                "rm".into(),
+                "--force".into(),
+                "--volumes".into(),
+                self.container.clone(),
+            ]);
             return;
         }
         // Newest first: a fork goes before the repository it came from.
@@ -993,7 +998,12 @@ fn shared_forgejo() {
         "{{{{index .Config.Labels \"{FORGEJO_IMAGE_LABEL}\"}}}}"
     ));
     if image.as_deref().is_some_and(|i| i != FORGEJO_IMAGE) {
-        let _ = docker(&["rm".into(), "--force".into(), FORGEJO_CONTAINER.into()]);
+        let _ = docker(&[
+            "rm".into(),
+            "--force".into(),
+            "--volumes".into(),
+            FORGEJO_CONTAINER.into(),
+        ]);
     }
     match inspect("{{.State.Running}}").as_deref() {
         Some("true") => {}
