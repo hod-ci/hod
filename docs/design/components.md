@@ -1,6 +1,6 @@
 # Components (milestone 3): design and phases
 
-Tracks the components work for milestone 3 (ARCHITECTURE.md, Milestones; KIL-96). Components are how Kiln reuses steps and jobs, in place of GitHub actions (ADR-0004). Kiln's first-party setup and auth logic ships as components too (ADR-0005, ADR-0006). Planned 2026-11-27 from the research in [docs/research/components.md](../research/components.md): prior art, StepSecurity harden-runner read from source, and the 2025–2026 incidents. Phase C1 (local components) was built on 2026-11-27 and 2026-11-28; C2 (publishing, the lock, trust and the first-party set) was built on 2026-11-28; C3 isn't built yet.
+Tracks the components work for milestone 3 (ARCHITECTURE.md, Milestones; KIL-96). Components are how Kiln reuses steps and jobs, in place of GitHub actions (ADR-0004). Kiln's first-party setup and auth logic ships as components too (ADR-0005, ADR-0006). Planned 2026-11-27 from the research in [docs/research/components.md](../research/components.md): prior art, StepSecurity harden-runner read from source, and the 2025–2026 incidents. Phase C1 (local components) was built on 2026-11-27 and 2026-11-28; C2 (publishing, the lock, trust and the first-party set) was built on 2026-11-28; C3 (templates and the egress guard) was planned on 2026-11-28 and isn't built yet.
 
 Decided with the user on 2026-11-27:
 - **Three phases.**
@@ -48,6 +48,26 @@ Decided for C2 on 2026-11-28, after more research ([research](../research/compon
 - **The first-party set lives in `components/` in the Kiln repo,** tagged `<name>/vX.Y.Z`, published by Kiln's own pipeline and signed with a Kiln project key whose public half is built into Kiln. Rotating it takes a Kiln release.
 - **Pipeline `registries:`** (credentials for private job, service and component images) is not in C2. Components need only the server's registry credentials, since runners fetch them through the server.
 
+Decided for C3 on 2026-11-28, after more research ([research](../research/components.md), "C3 deep-dive: templates" and "C3 deep-dive: the egress guard"):
+- **A template makes any number of jobs.** A one-job template takes the caller's key as its name. In a template with several jobs, each is named `<key>/<job>`, and `needs: [<key>]` means all of them, as with a matrix key.
+- **Next to `uses:`, a caller may set only `needs`, `if`, `matrix`, `with` and `secrets`.** Nothing is merged into the template's jobs (GitLab's deep merge silently replaces lists). Anything else a template wants to vary, it exposes as an input.
+- **A `steps` input type,** placed in the template's steps with `- steps: ${{ inputs.<name> }}`, as Azure's `stepList` and CircleCI's `steps` are. That's how a platform template sets up, runs the caller's steps, then scans.
+- **Secrets are mapped, never inherited.** A template's grants use the template's own names, and the caller maps them to the org's (`secrets: {registry: CRATES_TOKEN}`). An unmapped name is a compile error. GitHub's `secrets: inherit` passes every secret, even ones the template never declared.
+- **No nesting:** a template uses step components, not other templates.
+- **No structural conditionals:** inputs can't add or drop jobs or steps (Azure's `${{ if }}` and `${{ each }}`). A template varies through `if:` on its jobs and steps and through `steps` inputs, so `kiln plan --expand` shows the same jobs for every caller.
+- **A template is a `component.yaml` with `jobs:`** in place of `runs:`, locked, published and signed exactly as a step component.
+- **A guard is the job's gateway,** not a peer in its network namespace. With `docker: true` the job shares the namespace of a privileged dind sidecar, and a privileged container started there flushed a guard's firewall rules in a test. The job goes on a network of its own with the guard as its only route out, and the guard filters in its own namespace.
+- **Block mode** allows addresses from the guard's own DNS answers, and on TCP 443 and 80 also checks the TLS SNI or the `Host` header against the allowlist. UDP 443 is refused, so QUIC falls back to TCP. TLS isn't intercepted, so domain fronting and Encrypted Client Hello are documented limits.
+- **The guard is the job's only resolver.** In block mode a name that isn't allowed is refused, so DNS exfiltration through a public resolver (harden-runner's CVE-2026-32946 and -32947) has nowhere to go.
+- **`kiln/egress-guard` is one Rust binary** in the Kiln repo, published as a first-party component.
+- **Allowed hosts:**
+  - the job's `allow:` plus its components' `network:` lists, with nothing implicit;
+  - presets for common groups (`preset:npm`);
+  - `*.example.com` matches subdomains only.
+- **A per-step report:** the runner matches the guard's connection log to the steps by time. Audit mode ends with an `allow:` list to paste.
+- **Blocked connections are rejected,** not dropped, so tools fail fast.
+- **A guard asks for `needs: { gateway: true }`.** Only first-party guards get it unless policy names others, and a job has at most one gateway guard.
+
 Each phase ends with something that runs. After every phase, `just test` (with `KILN_REQUIRE_DOCKER` and `KILN_REQUIRE_DB` on) and `kiln run --network host` on Kiln's own pipeline must pass.
 
 ## 1. What this protects, and what it doesn't
@@ -58,7 +78,7 @@ Each phase ends with something that runs. After every phase, `just test` (with `
 - **A malicious new version** that looks like a normal release. A 3-day cooldown holds third-party versions back, and the update diff calls out new secrets, new hosts and a switch to `runs: job` (C2).
 - **Earlier steps reading a component's secret.** A `runs: container` component runs in its own container and PID namespace. Processes left behind by earlier steps can't read its environment or memory.
 - **Install scripts stealing registry credentials.** The `.npmrc` that `npm-auth` writes is only there during the steps granted `NPM_TOKEN`, so `npm ci` without the grant doesn't see it.
-- **Egress to unknown hosts** (C3). `kiln/egress-guard` in block mode allows only the hosts listed by the job and its components.
+- **Egress to unknown hosts** (C3). `kiln/egress-guard` in block mode is the job's only route out, and allows only the hosts listed by the job and its components, also from containers started with `docker: true`.
 
 **Doesn't protect against:**
 - **A `runs: job` component, or code that ran earlier in the job.** Both have the job's full access, as `run:` steps do. **The job stays the boundary** ([secrets.md](secrets.md), section 7). Policy decides who may ship `runs: job` components.
@@ -255,38 +275,110 @@ jobs:
 ## 9. Templates (C3)
 
 ```yaml
+# kiln.yaml
 jobs:
-  service:
-    uses: acme/templates/go-service@v3
+  svc:
+    uses: ./.kiln/components/rust-service     # or acme/templates/rust-service@v3
     with:
-      go_version_file: go.mod
+      toolchain: stable
+      test: [ { run: cargo test --all } ]       # a `steps` input
+    needs: [lint]
+    secrets: { registry: CRATES_TOKEN }       # template name: org secret
+
+# .kiln/components/rust-service/component.yaml
+name: rust-service
+inputs:
+  toolchain: { type: string, default: stable }
+  test: { type: steps, default: [] }
+secrets: [registry]
+jobs:
+  build:
+    image: 'rust:${{ inputs.toolchain }}'
+    steps:
+      - run: cargo build --locked
+      - steps: ${{ inputs.test }}
+  publish:
+    needs: [build]
+    if: event.tag != ""
+    steps:
+      - run: cargo publish
+        secrets: [registry]
 ```
 
-- **Inputs are typed and substituted into IR nodes,** never into text, so an input can't add keys or jobs. Expansion happens when the pipeline compiles.
-- **Every expanded job carries an origin** (`acme/templates/go-service@3.1.0`), as cache presets already do. `kiln plan --expand` shows the result.
-- **Templates may use step components.** They're locked in the same `kiln.lock`, from local paths or OCI like step components.
+- **A template is a `component.yaml` with `jobs:`** in place of `runs:`. Its jobs take every job key except `uses:` and `with:`, since templates don't nest. It has no `on:`, `vars:` or top-level `concurrency:`.
+- **Names:** a one-job template takes the caller's key. Otherwise each job is `<key>/<job>` (`svc/build`, `svc/publish`).
+  - `needs:` between a template's jobs use the template's own names.
+  - The caller's `needs:` applies to every job of the template.
+  - `needs: [svc]` in the pipeline waits for all of them, as with a matrix key.
+  - CEL reads them as `jobs["svc/build"]`.
+  - On disk and in URLs the `/` becomes `.`.
+- **The caller sets only `needs`, `if`, `matrix`, `with` and `secrets`.** Its `if:` is ANDed into each job's. Its `matrix:` applies to each job, and a template job with a matrix of its own is then an error.
+- **Inputs are typed:** `string`, `bool`, `int`, `list(string)` and `steps`.
+  - `with:` is checked in the caller's scope, with CEL included.
+  - In the template, `inputs.<name>` is a CEL variable, evaluated with the job's other values, never pasted into text. A literal is folded when the pipeline compiles. Scripts get inputs through `env:`, as everywhere in Kiln.
+  - A site that is chosen when the run is planned (`runs-on`, `concurrency.group`) refuses an input whose value reads `jobs.*`.
+- **`steps` inputs** are placed with `- steps: ${{ inputs.<name> }}` in a template's `steps:` list, and nowhere else. The caller's steps are compiled in the pipeline's file, can read earlier steps' `steps.<id>`, and can't use `inputs.*`.
+- **Secrets:** the template lists the names its grants use in `secrets:`. The caller maps each one to an org secret; a name left unmapped, or a mapping the template doesn't declare, is a compile error. Inside the template, each grant keeps the template's env var name, so its scripts don't change with the caller. There's no `inherit`.
+- **Every expanded job carries an origin** (`./.kiln/components/rust-service`, or `acme/templates/rust-service@3.1.0` with its digest). `kiln plan` notes it on each job, and `kiln plan --expand` also shows the inputs and which steps came from the pipeline. Diagnostics point at the file a job or step came from.
+- **Locked like step components.** A published template's steps may use published step components, which are locked in the caller's `kiln.lock` with the template, as one flat closure. It can't use `./` components: those have to be published on their own.
 
 ## 10. Guards (C3)
 
 ```yaml
 jobs:
   build:
+    docker: true
     guards:
       - uses: kiln/egress-guard@v1
-        with: { mode: block, allow: [registry.npmjs.org] }
+        with: { mode: block, allow: [preset:npm, api.example.com] }
+    steps:
+      - run: npm ci && npm test
 ```
 
-- **Lifetime.** A guard is a `runs: container` component with `lifetime: job`. It starts before the first step and stops after `post:`, using the service code.
-- **Privileges.** It gets `CAP_NET_ADMIN` **in the job's own network namespace only**. A job with a guard always gets a namespace of its own, never the host's.
-- **DNS.** With `needs: { dns: true }`, the runner points the job's resolver, and with `docker: true` the sidecar daemon's `--dns`, at the guard.
+```yaml
+# component.yaml of kiln/egress-guard
+runs: container
+lifetime: job                 # from before the first step to after the last post:
+needs: { gateway: true }      # becomes the job's route out and its DNS
+inputs:
+  mode: { type: string, default: audit }
+  allow: { type: list(string), default: [] }
+```
+
+- **A gateway guard is the job's only way out.**
+  - The job gets an `--internal` network of its own, so the job container, or the dind sidecar with `docker: true`, and the services that share its namespace can reach only the guard.
+  - The guard is also on the outgoing network, with `NET_ADMIN` in **its own** namespace only, and forwards what it allows.
+  - Nothing in the job can reach the guard's rules, not even a privileged container started through dind, which is why the guard isn't in the job's namespace.
+- **The route contract:**
+  1. The runner starts the guard and waits for `/kiln/guard/ready`.
+  2. It runs the guard's image once more in the job's namespace, with `NET_ADMIN` and `KILN_GUARD_PHASE=route` and `KILN_GUARD_GATEWAY=<address>`, to set the default route.
+  3. It points the job's DNS at the guard: the job container's `--dns`, and dind's `dockerd --dns`.
+
+  The job's image needs nothing for this.
 - **Fails closed:**
-  - on the host executor, or when the runner can't give what the guard asks for, the job fails before its first step and says why;
-  - the run lists the guards that were active.
-- **`kiln/egress-guard`** has two modes:
-  - `audit` records the hosts each step contacted;
-  - `block` allows the union of the job's `allow:` and its components' `network:` lists.
-- **The report** is shown by the CLI and the API until the web UI exists.
-- **`NET_ADMIN` and `dns`** are allowed only for first-party guards unless policy names others.
+  - On the host executor a job with a guard fails before it starts (reason code `config`).
+  - If the guard exits during the job, the job has no route out, and it fails with `setup` and the guard's last log lines.
+  - The run lists the guards that were active.
+- **What the runner hands the guard:** its inputs as for any component, and `KILN_GUARD_HOSTS`, the `network:` lists of the job's components with their origins.
+- **The report:** the guard writes one JSON line per connection or lookup to `/kiln/guard/report.jsonl`. After the job, the runner matches them to the steps by time; steps in a job run one at a time, and a service's traffic shows under the step it happened during. `kiln run`, `kiln view` and the API show the hosts per step. In audit mode the report ends with an `allow:` list to paste.
+- **Who may be a gateway:**
+  - `kiln/*` guards, and those named in the org's `[components] gateway` policy;
+  - `kiln run` also takes local ones, for developing a guard.
+
+  A job has at most one gateway guard, and a `lifetime: job` component can't be used as a step.
+- **`kiln/egress-guard`:**
+  - **audit** mode resolves and allows everything, and records it.
+  - **block** mode allows the union of `allow:` and `KILN_GUARD_HOSTS`:
+    - DNS answers only for allowed names and refuses the rest;
+    - addresses from its answers are allowed for the rest of the job;
+    - on TCP 443 and 80 the TLS SNI or the `Host` header must be an allowed name, so another site on a shared CDN address isn't reachable;
+    - UDP 443 is refused, so QUIC falls back to TCP;
+    - everything else is rejected, so tools fail fast.
+  - **Names:** `*.example.com` matches subdomains, not `example.com` itself. Presets (`preset:npm`, `preset:docker-hub`, …) are lists kept in the guard.
+  - **Limits:**
+    - TLS isn't intercepted, so domain fronting (an allowed SNI with another site's `Host` inside TLS) and Encrypted Client Hello get through to an allowed address;
+    - IPv6 is dropped;
+    - a raw IP address is reachable only if an allowed name resolved to it.
 
 ## 11. Phases
 
@@ -340,9 +432,24 @@ What C2 left for later:
 - **Credential helpers:** the CLI reads `~/.docker/config.json` `auths` only, not `credsStore` or `credHelpers`; `KILN_REGISTRY_AUTH` covers one host.
 
 ### Phase C3: Templates and the egress guard
-- [ ] Templates: job-level `uses:` and `with:`, structural expansion with origins, `kiln plan --expand`, locked like step components.
-- [ ] Guards: `guards:`, `lifetime: job`, `NET_ADMIN` in the job's own namespace, `dns: true` (job resolver and dind `--dns`), failing closed, and the active guards listed on the run.
-- [ ] `kiln/egress-guard`: a DNS proxy plus nftables in the namespace; audit and block modes; the per-step hosts report in the CLI and API.
+Built in four commits after the docs (plan approved 2026-11-28):
+- [ ] **A. Local templates.**
+  - Compiler: `compile/template.rs`, expansion at the YAML node level before jobs compile, `<key>/<job>` names, the caller key allowlist, `inputs.*` in CEL, the `steps` input, the secrets mapping.
+  - IR: `Job.template`, `Job.inputs`, `Location.file`.
+  - Runtime: `inputs` bound when expressions are evaluated.
+  - `kiln plan --expand`.
+- [ ] **B. Published templates:** refs collected in two passes (the pipeline's, then its templates'), in the CLI, the server and `kiln components update`; one flat closure in `kiln.lock`.
+- [ ] **C. Guards:**
+  - `guards:`, `lifetime: job`, `needs: { gateway: true }` and the policy;
+  - the gateway network, the route contract and dind's `--dns`;
+  - failing closed on the host executor and when the guard exits;
+  - the report: step times, `job_guard_hosts`, the API, `kiln run` and `kiln view`.
+
+  Tested with a test guard (alpine and an nft script).
+- [ ] **D. `kiln/egress-guard`:**
+  - `crates/kiln-egress-guard`: DNS, nftables, the SNI and `Host` proxy, presets, the report;
+  - `components/egress-guard` and its image;
+  - the done-when tests, against fixture containers, with no internet.
 
 **Done when:**
 - a repo's jobs come from a template, and `kiln plan --expand` shows them with origins;
@@ -371,4 +478,4 @@ What C2 left for later:
 - How `kiln component test` provides secrets to examples (probably `--secret`, as in `kiln run`).
 - Whether `post:` gets the job's result as an input.
 - The exact JSON shape of `$KILN_EXPORTS` lines, and whether `files` exports without a secret are needed.
-- The guard's firewall: nftables or iptables-legacy, depending on what the runner hosts' kernels have.
+- Whether a job behind a gateway can reach the runner host through its internal network's bridge address (to check with `com.docker.network.bridge.inhibit_ipv4` while building C).

@@ -388,9 +388,12 @@ jobs:
     with:
       go: go.mod
       deploy_to: '${{ vars.is_release ? "production" : "staging" }}'
+      test: [ { run: go test ./... } ]     # a `steps` input
+    needs: [lint]
+    secrets: { deploy: PROD_DEPLOY }       # the template's name: the org's secret
 ```
 
-Templates are YAML with typed inputs (like GitLab CI/CD components). They expand into the IR when the pipeline compiles, so `kiln plan` and the UI show every job and nothing is hidden at runtime. This is how platform teams give many repos one standard pipeline.
+Templates are a `component.yaml` with `jobs:` and typed inputs. They expand into the IR when the pipeline compiles, so `kiln plan` and the UI show every job and nothing is hidden at runtime; every job they make records its origin. This is how platform teams give many repos one standard pipeline. The rules (names, which keys a caller may set, `inputs.*`, `steps` inputs, secrets) are in [components.md](components.md), section 9.
 
 ### Distribution and trust
 - Both kinds are published as OCI artifacts to any registry. There is no hosted marketplace.

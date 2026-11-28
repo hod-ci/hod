@@ -10,7 +10,7 @@ Kiln has **components** (not "actions"), in two kinds:
 - **Step components:** a typed `component.yaml` declaring inputs, outputs, exports, needed secrets, network and identity, whether the step is cacheable, and an optional `post:` cleanup, plus the component's files. The manifest declares how it runs:
   - `runs: container` (the default): a container of its own from the component's image, with the job's workspace mounted, so a granted secret is out of reach of earlier steps;
   - `runs: job`: inside the job's container, for setup and auth components that change the job.
-- **Template components:** YAML with typed inputs, expanded structurally into the IR at compile time.
+- **Template components:** a `component.yaml` with `jobs:` and typed inputs (including a `steps` input), expanded structurally into the IR at compile time. Every job they make records its origin, and a caller maps the template's secret names to its own; nothing is inherited or merged.
 
 Step components can't use other step components; templates compose them.
 
@@ -20,7 +20,7 @@ Kiln maintains popular components and the data presets in **`components/`** in t
 
 The core provides components with: declared exports (`PATH`, env vars and files for later steps, checked at compile time; files that hold a secret exist only in steps granted it), inputs as env vars and files (never pasted into scripts), a cache interface, SARIF and JUnit reports, native execution on macOS and host executors, `post:` steps that always run, and compile-time checks of grants against `needs`.
 
-Delivery order ([docs/design/components.md](../design/components.md)): C1 the contract and local components; C2 publishing, the lock, trust and the first-party set; C3 templates and guard components (a pipeline-declared egress guard with `NET_ADMIN` in the job's own network). Third-party components work from C2, under policy.
+Delivery order ([docs/design/components.md](../design/components.md)): C1 the contract and local components; C2 publishing, the lock, trust and the first-party set; C3 templates and guard components: a pipeline-declared egress guard that is the job's gateway. The job sits on a network of its own with the guard as its only route out and its only DNS, and the guard filters in its own namespace, where nothing in the job can reach its rules. A guard in the job's own namespace would be bypassed by any `docker: true` step, which can start a privileged container there. Third-party components work from C2, under policy.
 
 ## Consequences
 - Components are typed, least-privilege, cacheable when pure, and work offline and air-gapped.
