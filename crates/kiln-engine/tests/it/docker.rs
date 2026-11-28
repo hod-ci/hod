@@ -1259,3 +1259,183 @@ fn a_guard_on_the_host_fails_the_job_first() {
     assert!(a.steps.is_empty(), "nothing ran: {a:#?}");
     let _ = fs::remove_dir_all(&dir);
 }
+
+/// kiln/egress-guard's image, as `just egress-guard-image` builds it.
+const EGRESS_GUARD: &str = "kiln-egress-guard:dev";
+
+/// Builds [`EGRESS_GUARD`] if it isn't here yet.
+fn build_egress_guard() {
+    if !docker_cmd(&["images", "-q", EGRESS_GUARD]).is_empty() {
+        return;
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let out = std::process::Command::new("just")
+        .arg("egress-guard-image")
+        .current_dir(&root)
+        .output()
+        .expect("just");
+    assert!(
+        out.status.success(),
+        "just egress-guard-image: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// The done-when of components C3 for kiln/egress-guard, against web
+/// servers on a test network (names Docker's DNS resolves for the guard,
+/// so no internet): block mode reaches an allowed name and not another,
+/// refuses a name that isn't allowed, and another site's Host on an
+/// allowed address; so do a `docker: true` job's containers; audit mode
+/// lets everything through and lists it.
+#[test]
+fn the_egress_guard_blocks_and_audits() {
+    if !Docker::available_for_tests() {
+        return;
+    }
+    build_egress_guard();
+    let pid = std::process::id();
+    let net = format!("kiln-egress-test-{pid}");
+    let _ = std::process::Command::new("docker")
+        .args(["network", "rm", &net])
+        .output();
+    docker_cmd(&["network", "create", &net]);
+    let mut web = Vec::new();
+    for aliases in [
+        &["allowed.test"][..],
+        &["blocked.test"],
+        &["shared-a.test", "shared-b.test"],
+    ] {
+        let c = format!("kiln-egress-{}-{pid}", aliases[0].replace('.', "-"));
+        let _ = std::process::Command::new("docker")
+            .args(["rm", "-f", &c])
+            .output();
+        let mut args = vec!["run", "-d", "--name", &c, "--network", &net];
+        for a in aliases {
+            args.extend(["--network-alias", a]);
+        }
+        args.push(WEB);
+        docker_cmd(&args);
+        web.push(c);
+    }
+    let dir = std::env::temp_dir().join(format!("kiln-docker-egress-{pid}"));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("src/.kiln/components/egress")).unwrap();
+    let manifest = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../components/egress-guard/component.yaml"),
+    )
+    .unwrap();
+    let manifest: String = manifest
+        .lines()
+        .map(|l| {
+            if l.starts_with("image:") {
+                format!("image: {EGRESS_GUARD}")
+            } else {
+                l.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    fs::write(
+        dir.join("src/.kiln/components/egress/component.yaml"),
+        manifest,
+    )
+    .unwrap();
+    docker_cmd(&[
+        "save",
+        "-o",
+        &dir.join("src/guard.tar").display().to_string(),
+        EGRESS_GUARD,
+    ]);
+    let block = "    guards: [{uses: ./.kiln/components/egress, with: {mode: block, allow: [allowed.test, shared-a.test]}}]\n";
+    let get = |url: &str| format!("wget -q -T 5 -O /dev/null {url}");
+    let pipeline = format!(
+        r#"version: 0
+on: [push]
+jobs:
+  block:
+    image: {IMAGE}
+{block}    steps:
+      - run: {} && echo ok-allowed
+      - run: if {}; then exit 1; fi; echo no-blocked
+      - run: |
+          if wget -q -T 5 -O /dev/null --header 'Host: shared-b.test' http://shared-a.test/; then exit 1; fi; echo no-shared
+      - run: if nslookup data.evil.test; then exit 1; fi; echo no-exfil
+  dind:
+    image: {IMAGE}
+    docker: true
+{block}    steps:
+      - run: docker load -q -i guard.tar
+      - run: docker run --rm --entrypoint wget {EGRESS_GUARD} -q -T 5 -O /dev/null http://allowed.test/ && echo inner-allowed
+      - run: if docker run --rm --entrypoint wget {EGRESS_GUARD} -q -T 5 -O /dev/null http://blocked.test/; then exit 1; fi; echo inner-blocked
+  audit:
+    image: {IMAGE}
+    guards: [{{uses: ./.kiln/components/egress}}]
+    steps:
+      - run: {} && echo audit-reached
+"#,
+        get("http://allowed.test/"),
+        get("http://blocked.test/"),
+        get("http://blocked.test/"),
+    );
+    let mut checker = kiln_cel::Checker::new(kiln_proto::DESCRIPTOR_SET).unwrap();
+    let files = kiln_pipeline::FsFiles::new(dir.join("src"));
+    let p = kiln_pipeline::compile_with_files("p.yaml", &pipeline, &files, &mut checker)
+        .unwrap_or_else(|d| panic!("{d}"));
+    let mut opts = Options::new(
+        Source::from_dir(&dir.join("src")).unwrap(),
+        dir.join("state"),
+    );
+    opts.docker = Arc::new(Docker::new().with_network(Some(net.clone())));
+    let reporter = Arc::new(Collect::default());
+    let ev = ir::Event {
+        r#type: "push".into(),
+        branch: "main".into(),
+        ..Default::default()
+    };
+    let report = run(&p, &ev, &opts, reporter.clone()).unwrap();
+    let logs = reporter.0.lock().unwrap().clone();
+    for c in &web {
+        let _ = std::process::Command::new("docker")
+            .args(["rm", "-f", c])
+            .output();
+    }
+    let _ = std::process::Command::new("docker")
+        .args(["network", "rm", &net])
+        .output();
+    let _ = fs::remove_dir_all(&dir);
+
+    let (b, d, a) = (
+        lines(&logs, "block"),
+        lines(&logs, "dind"),
+        lines(&logs, "audit"),
+    );
+    assert!(report.success(), "{report:#?}\n{b:?}\n{d:?}\n{a:?}");
+    for want in ["ok-allowed", "no-blocked", "no-shared", "no-exfil"] {
+        assert!(b.iter().any(|l| l == want), "{want}: {b:?}");
+    }
+    for want in ["inner-allowed", "inner-blocked"] {
+        assert!(d.iter().any(|l| l == want), "{want}: {d:?}");
+    }
+    assert!(a.iter().any(|l| l == "audit-reached"), "{a:?}");
+
+    let g = report.job("block").unwrap().guard.clone().unwrap();
+    assert_eq!(g.mode, "block");
+    let seen = |step: u32, name: &str, proto: &str, verdict: &str| {
+        g.hosts.iter().any(|h| {
+            h.step == step && h.name == name && h.protocol == proto && h.verdict == verdict
+        })
+    };
+    assert!(seen(1, "allowed.test", "tcp", "allowed"), "{g:#?}");
+    assert!(seen(2, "blocked.test", "dns", "blocked"), "{g:#?}");
+    assert!(seen(3, "shared-b.test", "tcp", "blocked"), "{g:#?}");
+    assert!(seen(4, "data.evil.test", "dns", "blocked"), "{g:#?}");
+    let g = report.job("audit").unwrap().guard.clone().unwrap();
+    assert_eq!(g.mode, "audit");
+    assert!(
+        g.hosts
+            .iter()
+            .any(|h| h.step == 1 && h.name == "blocked.test" && h.verdict == "allowed"),
+        "{g:#?}"
+    );
+}

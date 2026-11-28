@@ -15,6 +15,7 @@ each versioned on its own: the tag `<name>/v1.2.0` publishes
 | `maven-settings` | job | `~/.m2/settings.xml` with a server's credentials, only in the steps granted `MAVEN_PASSWORD` |
 | `slack-notify` | container | Posts a message to Slack with `SLACK_TOKEN` |
 | `aws-credentials` | job | Points the AWS SDKs and CLI at the step's OIDC token (web identity) |
+| `egress-guard` | guard | The job's only way out: block mode allows only the hosts it lists; audit mode records every host each step reached ([README](egress-guard/README.md)). Its image is built from `crates/kiln-egress-guard` (`just egress-guard-image`) and published with it (KIL-130) |
 
 Each has `examples:`: `kiln component test components/<name>`.
 

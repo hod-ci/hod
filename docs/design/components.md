@@ -450,7 +450,7 @@ Built in four commits after the docs (plan approved 2026-11-28):
   - the report: step times, `job_guard_hosts`, the API, `kiln run` and `kiln view`.
 
   Tested with a test guard (alpine and an nft script).
-- [ ] **D. `kiln/egress-guard`:**
+- [x] **D. `kiln/egress-guard`** (built 2026-11-29; nftables through the `nft` program in an Alpine image, since the netlink crates are GPL or link GPL libraries):
   - `crates/kiln-egress-guard`: DNS, nftables, the SNI and `Host` proxy, presets, the report;
   - `components/egress-guard` and its image;
   - the done-when tests, against fixture containers, with no internet.

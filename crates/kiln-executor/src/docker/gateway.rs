@@ -180,8 +180,21 @@ impl Docker {
         }
         args.push(gw.image.clone());
         self.output(&args)
-            .map(|_| ())
-            .map_err(|e| e.context("routing the job through its guard"))
+            .map_err(|e| e.context("routing the job through its guard"))?;
+        // Straight to the guard, not through Docker's own resolver, which
+        // doesn't forward from an internal network. Containers that join
+        // the namespace share this file.
+        self.output(&[
+            "exec",
+            "--user",
+            "0",
+            owner,
+            "sh",
+            "-c",
+            &format!("printf 'nameserver {}\\n' >/etc/resolv.conf", gw.ip),
+        ])
+        .map(|_| ())
+        .map_err(|e| e.context("pointing the job's DNS at its guard"))
     }
 
     /// Removes the guard, then the networks.
