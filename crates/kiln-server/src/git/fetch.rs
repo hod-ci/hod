@@ -388,6 +388,8 @@ impl Git {
             )));
         }
         let mut found = Found::default();
+        // Templates' own local components count towards the limit too.
+        let (dirs_len, mut nested) = (dirs.len(), 0usize);
         let mut todo = dirs;
         // Each round records paths, then reads the links found, whose
         // targets are the next round's paths.
@@ -430,7 +432,13 @@ impl Git {
                 for dir in kiln_pipeline::component_refs(&String::from_utf8_lossy(&data)) {
                     if files.kind(&dir).is_none() && !todo.contains(&dir) {
                         todo.push(dir);
+                        nested += 1;
                     }
+                }
+                if dirs_len + nested > MAX_COMPONENTS {
+                    return Err(Error::Pipeline(format!(
+                        "{PIPELINE_FILE} and its templates use more than {MAX_COMPONENTS} local components"
+                    )));
                 }
                 files.files.insert(path, data);
             }

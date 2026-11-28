@@ -35,6 +35,11 @@ pub(crate) struct GuardWork {
 /// gets the first ones.
 const MAX_LINES: usize = 100_000;
 
+/// The most rows a report keeps (what a server stores): a job that reached
+/// more distinct hosts gets its first ones, so the report stays small
+/// enough to send.
+const MAX_HOSTS: usize = 2000;
+
 /// Writes the guard's starting files into `dir`, and returns its spec.
 pub(crate) fn prepare(g: &GuardWork, dir: &Path) -> std::io::Result<kiln_executor::GuardSpec> {
     let _ = fs::remove_dir_all(dir);
@@ -90,7 +95,8 @@ pub(crate) fn prepare(g: &GuardWork, dir: &Path) -> std::io::Result<kiln_executo
 /// The guard's report in `dir`, each line counted under the step it
 /// happened during (from 1; 0 outside every step). `None` if it wrote none.
 pub(crate) fn report(dir: &Path, origin: &str, steps: &[StepReport]) -> Option<ir::GuardReport> {
-    let text = fs::read_to_string(dir.join("report.jsonl")).ok()?;
+    use std::io::BufRead as _;
+    let file = fs::File::open(dir.join("report.jsonl")).ok()?;
     let spans: Vec<(u128, u128)> = steps
         .iter()
         .map(|s| {
@@ -107,7 +113,12 @@ pub(crate) fn report(dir: &Path, origin: &str, steps: &[StepReport]) -> Option<i
         .collect();
     let mut mode = String::new();
     let mut counts: BTreeMap<(u32, String, String, u32, String, String), u32> = BTreeMap::new();
-    for line in text.lines().take(MAX_LINES) {
+    for line in std::io::BufReader::new(file)
+        .lines()
+        .map_while(Result::ok)
+        .take(MAX_LINES)
+    {
+        let line = line.as_str();
         let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
             continue;
         };
@@ -136,9 +147,11 @@ pub(crate) fn report(dir: &Path, origin: &str, steps: &[StepReport]) -> Option<i
             .and_then(serde_json::Value::as_u64)
             .and_then(|p| u32::try_from(p).ok())
             .unwrap_or(0);
-        *counts
-            .entry((step, s("name"), s("ip"), port, s("proto"), s("verdict")))
-            .or_default() += 1;
+        let key = (step, s("name"), s("ip"), port, s("proto"), s("verdict"));
+        if counts.len() >= MAX_HOSTS && !counts.contains_key(&key) {
+            continue;
+        }
+        *counts.entry(key).or_default() += 1;
     }
     Some(ir::GuardReport {
         origin: origin.to_string(),

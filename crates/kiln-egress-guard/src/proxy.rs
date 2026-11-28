@@ -27,6 +27,12 @@ async fn handle(mut conn: TcpStream, state: Arc<State>) {
     let Some(dst) = original_dst(&conn) else {
         return;
     };
+    // Made straight to the proxy, not redirected: splicing it on would
+    // connect the proxy to itself.
+    if conn.local_addr().ok() == Some(std::net::SocketAddr::V4(dst)) {
+        let _ = conn.set_zero_linger();
+        return;
+    }
     let (ip, port) = (*dst.ip(), dst.port());
     let mut buf = Vec::new();
     let named = if port == 443 || port == 80 {

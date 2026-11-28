@@ -329,16 +329,7 @@ impl Compiler<'_> {
                                 let Some(p) = template::placeholder(s) else {
                                     index += 1;
                                     let scope = Scope::Job(&needs, keys, Some(&prior));
-                                    let mut step = self.step(s, &what, index, scope);
-                                    if let Some(t) = t {
-                                        let w = format!("{what}: step {index}");
-                                        let mut grants = std::mem::take(&mut step.secrets);
-                                        self.rename_grants(&mut grants, t, &w, s.pos);
-                                        step.secrets = grants;
-                                        if let Some(l) = step.location.as_option_mut() {
-                                            l.file = t.file.to_string();
-                                        }
-                                    }
+                                    let step = self.own_step(s, &what, index, scope, t);
                                     declare_step(&mut prior, &step);
                                     j.steps.push(step);
                                     continue;
@@ -362,7 +353,8 @@ impl Compiler<'_> {
                                         continue;
                                     }
                                 };
-                                let Some(nodes) = tmpl.steps.get(&input).cloned() else {
+                                let Some((nodes, from_caller)) = tmpl.steps.get(&input).cloned()
+                                else {
                                     let names: Vec<&String> = tmpl.steps.keys().collect();
                                     let hint = closest(&input, &names)
                                         .map(|s| format!(" (did you mean {s:?}?)"))
@@ -376,6 +368,14 @@ impl Compiler<'_> {
                                 for node in &nodes {
                                     index += 1;
                                     let scope = Scope::Job(&needs, keys, Some(&prior));
+                                    // The input's default: the template's own
+                                    // steps, in its file.
+                                    if !from_caller {
+                                        let step = self.own_step(node, &what, index, scope, t);
+                                        declare_step(&mut prior, &step);
+                                        j.steps.push(step);
+                                        continue;
+                                    }
                                     tmpl.in_caller_steps.set(true);
                                     let step = self.with_src(
                                         tmpl.caller_path.clone(),
@@ -585,6 +585,32 @@ impl Compiler<'_> {
                 format!("jobs: needs cycle: {}", path.join(" -> ")),
             );
         }
+    }
+}
+
+impl Compiler<'_> {
+    /// A step written in the job's own file: for a template's job, its
+    /// grants renamed to the caller's secrets and its location in the
+    /// template's file.
+    fn own_step(
+        &mut self,
+        s: &Node,
+        what: &str,
+        index: usize,
+        scope: Scope<'_>,
+        t: Option<&template::Job<'_>>,
+    ) -> ir::Step {
+        let mut step = self.step(s, what, index, scope);
+        if let Some(t) = t {
+            let w = format!("{what}: step {index}");
+            let mut grants = std::mem::take(&mut step.secrets);
+            self.rename_grants(&mut grants, t, &w, s.pos);
+            step.secrets = grants;
+            if let Some(l) = step.location.as_option_mut() {
+                l.file = t.file.to_string();
+            }
+        }
+        step
     }
 }
 

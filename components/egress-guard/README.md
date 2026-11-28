@@ -35,6 +35,8 @@ Limits:
 - TLS isn't intercepted, so domain fronting (an allowed SNI with another
   site's `Host` inside TLS) and Encrypted Client Hello get through to an
   allowed address.
+- On port 80 only a connection's first request's `Host` is checked; later
+  requests on the same keep-alive connection to that address aren't yet.
 - IPv6 is dropped, and AAAA lookups get no answer.
 - A raw IP address is reachable only if an allowed name resolved to it.
 - A DNS-over-HTTPS resolver in `allow:` (dns.google, cloudflare-dns.com)

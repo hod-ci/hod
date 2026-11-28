@@ -42,6 +42,10 @@ use anyhow::{Context as _, bail};
 /// Where the proxy listens for the job's TCP connections.
 const PROXY_PORT: u16 = 15001;
 
+/// The most lines the report holds: Kiln reads no more, and a job that
+/// makes connections in a loop mustn't fill the machine's disk.
+const MAX_REPORT_LINES: usize = 100_000;
+
 /// What every part of the guard shares.
 pub(crate) struct State {
     /// Block mode; audit mode otherwise.
@@ -49,7 +53,8 @@ pub(crate) struct State {
     pub allow: allow::Allow,
     /// Addresses allowed names resolved to, and those names.
     pub addrs: Mutex<HashMap<Ipv4Addr, BTreeSet<String>>>,
-    report: Mutex<std::fs::File>,
+    /// The report, and how many lines it has.
+    report: Mutex<(std::fs::File, usize)>,
     /// The guard's own resolver.
     pub upstream: SocketAddr,
 }
@@ -68,8 +73,11 @@ impl State {
             "port": port,
             "verdict": if allowed { "allowed" } else { "blocked" },
         });
-        if let Ok(mut f) = self.report.lock() {
-            let _ = writeln!(f, "{line}");
+        if let Ok(mut r) = self.report.lock()
+            && r.1 < MAX_REPORT_LINES
+        {
+            r.1 += 1;
+            let _ = writeln!(r.0, "{line}");
         }
     }
 
@@ -148,11 +156,19 @@ async fn run() -> anyhow::Result<()> {
         .and_then(|p| read(Path::new(&p)))
     {
         let hosts: Vec<serde_json::Value> = serde_json::from_str(&t).context("hosts.json")?;
-        entries.extend(
-            hosts
-                .iter()
-                .filter_map(|h| h.get("host")?.as_str().map(str::to_string)),
-        );
+        // Nothing checks a component's `network:` list when it compiles:
+        // one that isn't a host name is skipped, not fatal to the job.
+        for h in &hosts {
+            let Some(host) = h.get("host").and_then(|v| v.as_str()) else {
+                continue;
+            };
+            if let Err(e) = allow::Allow::parse([host]) {
+                let origin = h.get("origin").and_then(|v| v.as_str()).unwrap_or("?");
+                eprintln!("egress-guard: warning: {origin}: needs: network: {e}; skipped");
+                continue;
+            }
+            entries.push(host.to_string());
+        }
     }
     let allow =
         allow::Allow::parse(entries.iter().map(String::as_str)).map_err(anyhow::Error::msg)?;
@@ -173,11 +189,13 @@ async fn run() -> anyhow::Result<()> {
         block,
         allow,
         addrs: Mutex::new(HashMap::new()),
-        report: Mutex::new(report),
+        report: Mutex::new((report, 1)),
         upstream,
     });
     let dns = dns::bind(guard_ip).await?;
-    let proxy = tokio::net::TcpListener::bind((Ipv4Addr::UNSPECIFIED, PROXY_PORT))
+    // On the job's network only: the outgoing one is shared, and a
+    // connection made straight to the proxy would be spliced to itself.
+    let proxy = tokio::net::TcpListener::bind((guard_ip, PROXY_PORT))
         .await
         .context("the proxy's port")?;
     tokio::spawn(dns::serve(dns, state.clone()));

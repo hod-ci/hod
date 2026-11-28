@@ -41,8 +41,9 @@ pub(super) struct Call {
 /// compile.
 pub(super) struct Scope {
     pub inputs: Vec<InputInfo>,
-    /// The caller's steps for each `steps` input, in the pipeline's file.
-    pub steps: HashMap<String, Vec<Node>>,
+    /// The steps for each `steps` input: the caller's, in the pipeline's
+    /// file (true), or the input's default, in the template's (false).
+    pub steps: HashMap<String, (Vec<Node>, bool)>,
     /// The pipeline file, for the caller's steps.
     pub caller_src: String,
     pub caller_path: Option<String>,
@@ -280,7 +281,7 @@ impl Compiler<'_> {
         scope: super::Scope<'_>,
     ) -> (
         Vec<ir::JobInput>,
-        HashMap<String, Vec<Node>>,
+        HashMap<String, (Vec<Node>, bool)>,
         Vec<InputInfo>,
     ) {
         let what = format!("{what}: with");
@@ -292,8 +293,8 @@ impl Compiler<'_> {
             if input.ty == "steps" {
                 let nodes = match (given, &input.steps_default) {
                     (Some(e), _) => match &e.value.kind {
-                        Kind::Seq(items) => Some(items.clone()),
-                        _ if e.value.is_null() => Some(Vec::new()),
+                        Kind::Seq(items) => Some((items.clone(), true)),
+                        _ if e.value.is_null() => Some((Vec::new(), true)),
                         _ => {
                             self.diags.add(
                                 e.value.pos,
@@ -305,7 +306,8 @@ impl Compiler<'_> {
                             None
                         }
                     },
-                    (None, Some(d)) => Some(d.clone()),
+                    // The template's own steps, in its file.
+                    (None, Some(d)) => Some((d.clone(), false)),
                     (None, None) => {
                         self.missing_input(n, at, &what, &input.name, &input.ty, &m.ir.origin);
                         None

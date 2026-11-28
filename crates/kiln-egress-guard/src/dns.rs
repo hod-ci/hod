@@ -81,6 +81,11 @@ async fn tcp(mut conn: TcpStream, state: Arc<State>) {
 /// then allowed.
 async fn answer(state: &State, query: &[u8]) -> Option<Vec<u8>> {
     let msg = Message::from_vec(query).ok()?;
+    // The whole query goes upstream, so every name in it would: only one
+    // question, the one checked, is answered.
+    if msg.queries.len() != 1 {
+        return reply(&msg, ResponseCode::FormErr);
+    }
     let q = msg.queries.first()?.clone();
     let name = q.name().to_ascii();
     let name = name.trim_end_matches('.').to_ascii_lowercase();

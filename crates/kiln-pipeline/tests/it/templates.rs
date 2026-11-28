@@ -587,5 +587,15 @@ fn the_example_template_compiles() {
         let p = compile(&src, &f).unwrap_or_else(|d| panic!("{d}"));
         let names: Vec<&str> = p.ir.jobs.iter().map(|j| j.name.as_str()).collect();
         assert_eq!(names, ["svc/build", "svc/publish"]);
+        // A steps input's default is the template's: in its file. The
+        // caller's steps are in the pipeline's.
+        let test = &job(&p, "svc/build").steps[1];
+        let file = &test.location.as_option().unwrap().file;
+        if with.is_empty() {
+            assert_eq!(test.run, "cargo test --locked");
+            assert_eq!(file, ".kiln/components/rust-service/component.yaml");
+        } else {
+            assert_eq!(file, "");
+        }
     }
 }
