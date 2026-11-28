@@ -240,7 +240,9 @@ Kiln looks like GitHub Actions on purpose, but it isn't compatible with it, and 
 | `concurrency: {group: ..., cancel-in-progress: true}` | `concurrency: {group: ..., policy: cancel_other}` |
 | `on: schedule: - cron: ...` | `kiln schedules create nightly --cron '...'` on the server |
 | job `outputs:` from `$GITHUB_OUTPUT` | `outputs: {version: string}` on a step, written to `$KILN_OUTPUTS/version` |
-| `environment:`, `uses:` | not in v0 yet |
+| a step's `uses:` of a third-party action | a component: `uses: ./.kiln/components/<name>` or a published one such as `kiln/setup-go@v1` ([components.md](design/components.md)) |
+| a reusable workflow (`uses: org/repo/.github/workflows/x.yml@v1` on a job) | a template: `uses:` on the job, `with:` for its inputs, `secrets: {its_name: YOUR_SECRET}` ([components.md](design/components.md), section 9) |
+| `environment:` | not in v0 yet |
 
 The workflow in [docs/examples/github-ci.yml](examples/github-ci.yml), without its deploy environment (not in v0 yet), becomes:
 
@@ -300,7 +302,7 @@ jobs:
           SHA: ${{ event.sha }}
 ```
 
-[docs/examples/kiln-pipeline.yaml](examples/kiln-pipeline.yaml) shows where the format is going: it also uses `environment:` and `uses:` components, which v0 doesn't have yet.
+[docs/examples/kiln-pipeline.yaml](examples/kiln-pipeline.yaml) shows where the format is going: it also uses `environment:`, which v0 doesn't have yet.
 
 ## Feedback
 

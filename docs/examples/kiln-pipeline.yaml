@@ -1,5 +1,5 @@
-# Where the format is going. Everything here is built except `environment:` and the
-# `uses:`/`with:` components (kiln-components, not built yet), which v0 rejects.
+# Where the format is going. Everything here is built except `environment:`, which v0
+# rejects. The `kiln/*` components it uses are published from components/ in the Kiln repo.
 version: 0
 on:
   push:

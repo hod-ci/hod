@@ -11,7 +11,7 @@ use kiln_proto::kiln::v1 as ir;
 
 use super::names::{closest, is_ident};
 use super::steps::output_name_problem;
-use super::{Compiler, Scope, Want};
+use super::{Compiler, Entry, Scope, Want};
 use crate::diag::Pos;
 use crate::files::FileKind;
 use crate::yaml::{self, Kind, Node, Scalar};
@@ -43,7 +43,8 @@ pub fn published_refs(src: &str) -> Vec<String> {
     out
 }
 
-/// Every step's `uses:` value.
+/// Every job's and step's `uses:` value. A template's `component.yaml` has
+/// `jobs:` too, so this reads the components a template uses as well.
 fn uses_values(src: &str) -> Vec<String> {
     let mut out = Vec::new();
     let Ok(root) = yaml::parse(src) else {
@@ -66,6 +67,13 @@ fn uses_values(src: &str) -> Vec<String> {
         return out;
     };
     for (_, job) in &jobs {
+        if let Some(Node {
+            kind: Kind::Scalar(s),
+            ..
+        }) = field(job, "uses")
+        {
+            out.push(s.value.clone());
+        }
         let Some(Node {
             kind: Kind::Seq(steps),
             ..
@@ -181,6 +189,8 @@ pub(super) struct Input {
     /// Its default, as a literal in the output file format; `None` means
     /// required.
     pub default: Option<String>,
+    /// A `steps` input's default: the steps (a template's only).
+    pub steps_default: Option<Vec<Node>>,
 }
 
 /// A component read from its `component.yaml`.
@@ -191,6 +201,8 @@ pub(super) struct Manifest {
     /// The secrets and identities a step that uses it must be granted.
     pub secrets: Vec<String>,
     pub identities: Vec<String>,
+    /// Set for a template (`jobs:`).
+    pub template: Option<super::template::Def>,
 }
 
 const MANIFEST_KEYS: &[&str] = &[
@@ -209,7 +221,13 @@ const MANIFEST_KEYS: &[&str] = &[
     "cache",
     "post",
     "examples",
+    "jobs",
+    "secrets",
 ];
+
+/// The keys a template's `component.yaml` takes; the others are a step
+/// component's.
+const TEMPLATE_KEYS: &[&str] = &["name", "description", "inputs", "secrets", "jobs"];
 
 /// How long a `post:` may run by default.
 const POST_TIMEOUT_MS: u64 = 5 * 60 * 1000;
@@ -217,9 +235,24 @@ const POST_TIMEOUT_MS: u64 = 5 * 60 * 1000;
 impl Compiler<'_> {
     /// Runs `f` with `src` as the file being compiled, so positions and
     /// messages refer to `path`.
-    fn in_file<T>(&mut self, path: &str, src: String, f: impl FnOnce(&mut Self) -> T) -> T {
+    pub(super) fn in_file<T>(
+        &mut self,
+        path: &str,
+        src: String,
+        f: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        self.with_src(Some(path.to_string()), src, f)
+    }
+
+    /// Like [`Self::in_file`]; `None` is the pipeline file.
+    pub(super) fn with_src<T>(
+        &mut self,
+        path: Option<String>,
+        src: String,
+        f: impl FnOnce(&mut Self) -> T,
+    ) -> T {
         let old_src = std::mem::replace(&mut self.src, Cow::Owned(src));
-        let old_path = self.diags.current.replace(path.to_string());
+        let old_path = std::mem::replace(&mut self.diags.current, path);
         let out = f(self);
         self.src = old_src;
         self.diags.current = old_path;
@@ -434,6 +467,15 @@ impl Compiler<'_> {
         self.check_links(dir, root.pos);
         let entries = self.mapping(&root, what);
         self.check_keys(&entries, MANIFEST_KEYS, &[], what);
+        if entries.iter().any(|e| e.key == "jobs") {
+            return self.template_manifest(origin, &root, &entries);
+        }
+        if let Some(e) = entries.iter().find(|e| e.key == "secrets") {
+            self.diags.add(
+                e.key_pos,
+                "secrets: is for templates (a component.yaml with jobs:); a step component lists the secrets its step must be granted in needs: secrets",
+            );
+        }
         let get = |k: &str| entries.iter().find(|e| e.key == k);
         let mut c = ir::Component {
             origin: origin.to_string(),
@@ -513,7 +555,7 @@ impl Compiler<'_> {
         }
         let mut inputs = Vec::new();
         if let Some(e) = get("inputs") {
-            inputs = self.inputs(&e.value);
+            inputs = self.inputs(&e.value, false);
         }
         c.inputs = inputs
             .iter()
@@ -620,6 +662,105 @@ impl Compiler<'_> {
             inputs,
             secrets,
             identities,
+            template: None,
+        })
+    }
+
+    /// A template's `component.yaml`: `name`, `inputs` (which may be
+    /// `steps`), the names its grants use (`secrets`), and its `jobs`,
+    /// compiled for each pipeline job that uses it.
+    fn template_manifest(
+        &mut self,
+        origin: &str,
+        root: &Node,
+        entries: &[Entry],
+    ) -> Option<Manifest> {
+        let mut c = ir::Component {
+            origin: origin.to_string(),
+            ..Default::default()
+        };
+        for e in entries {
+            if !TEMPLATE_KEYS.contains(&e.key.as_str()) {
+                self.diags.add(
+                    e.key_pos,
+                    format!(
+                        "component: {} is for step components; a template (a component.yaml with jobs:) takes {}",
+                        e.key,
+                        TEMPLATE_KEYS.join(", ")
+                    ),
+                );
+            }
+        }
+        let get = |k: &str| entries.iter().find(|e| e.key == k);
+        match get("name") {
+            Some(e) => c.name = self.scalar(&e.value, "name").unwrap_or_default(),
+            None => self
+                .diags
+                .add(root.pos, "component: missing required key \"name\""),
+        }
+        if let Some(e) = get("description") {
+            self.scalar(&e.value, "description");
+        }
+        let inputs = get("inputs")
+            .map(|e| self.inputs(&e.value, true))
+            .unwrap_or_default();
+        c.inputs = inputs
+            .iter()
+            .filter(|i| i.ty != "steps")
+            .map(|i| ir::StepOutput {
+                name: i.name.clone(),
+                r#type: i.ty.clone(),
+                ..Default::default()
+            })
+            .collect();
+        let mut secrets: Vec<String> = Vec::new();
+        if let Some(e) = get("secrets") {
+            for name in self.string_list(&e.value, "secrets") {
+                if !super::names::is_ident(&name) {
+                    self.diags.add(
+                        e.value.pos,
+                        format!(
+                            "secrets: {name:?} is not a valid secret name (letters, digits, _)"
+                        ),
+                    );
+                } else if secrets.contains(&name) {
+                    self.diags
+                        .add(e.value.pos, format!("secrets: {name} is listed twice"));
+                } else {
+                    secrets.push(name);
+                }
+            }
+        }
+        let jobs_entry = get("jobs").expect("a template has jobs:");
+        let jobs = self.mapping(&jobs_entry.value, "jobs");
+        if jobs.is_empty() {
+            self.diags.add(
+                jobs_entry.key_pos,
+                "jobs: a template makes at least one job",
+            );
+        }
+        for j in &jobs {
+            if !super::names::is_job_name(&j.key) {
+                self.diags.add(
+                    j.key_pos,
+                    format!(
+                        "jobs: {:?} is not a valid job name (letters, digits, _ and -)",
+                        j.key
+                    ),
+                );
+            }
+        }
+        Some(Manifest {
+            ir: c,
+            inputs,
+            secrets: Vec::new(),
+            identities: Vec::new(),
+            template: Some(super::template::Def {
+                jobs,
+                secrets,
+                src: self.src.to_string(),
+                path: self.diags.current.clone().unwrap_or_default(),
+            }),
         })
     }
 
@@ -687,7 +828,8 @@ impl Compiler<'_> {
     }
 
     /// `inputs:`: names to a type, or to `{type, default, description}`.
-    fn inputs(&mut self, n: &Node) -> Vec<Input> {
+    /// A template's inputs may also be `steps`.
+    fn inputs(&mut self, n: &Node, template: bool) -> Vec<Input> {
         let mut out: Vec<Input> = Vec::new();
         let mut env: HashMap<String, String> = HashMap::new();
         for e in self.mapping(n, "inputs") {
@@ -738,12 +880,40 @@ impl Compiler<'_> {
             let Some(ty) = self.scalar(&ty_node, &format!("{what}: type")) else {
                 continue;
             };
+            if ty == "steps" {
+                if !template {
+                    self.diags.add(
+                        ty_node.pos,
+                        format!("{what}: steps inputs are for templates (a component.yaml with jobs:); a step component's inputs are {}", super::OUTPUT_TYPES.join(", ")),
+                    );
+                    continue;
+                }
+                let steps_default = match default.as_ref().map(|d| &d.kind) {
+                    None => None,
+                    Some(Kind::Seq(items)) => Some(items.clone()),
+                    Some(_) => {
+                        self.diags.add(
+                            default.as_ref().map_or(e.value.pos, |d| d.pos),
+                            format!("{what}: default: a steps input's default is a list of steps, such as []"),
+                        );
+                        continue;
+                    }
+                };
+                out.push(Input {
+                    name: e.key,
+                    ty: "steps".into(),
+                    default: None,
+                    steps_default,
+                });
+                continue;
+            }
             let Some(ty) = super::steps::output_type(&ty) else {
                 self.diags.add(
                     ty_node.pos,
                     format!(
-                        "{what}: unknown type {ty:?}; an input is one of {}",
-                        super::OUTPUT_TYPES.join(", ")
+                        "{what}: unknown type {ty:?}; an input is one of {}{}",
+                        super::OUTPUT_TYPES.join(", "),
+                        if template { ", steps" } else { "" }
                     ),
                 );
                 continue;
@@ -753,6 +923,7 @@ impl Compiler<'_> {
                 name: e.key,
                 ty: ty.to_string(),
                 default,
+                steps_default: None,
             });
         }
         out
@@ -887,26 +1058,7 @@ impl Compiler<'_> {
     ) -> buffa::__private::HashMap<String, ir::Template> {
         let what = format!("{what}: with");
         let entries = n.map(|n| self.mapping(n, &what)).unwrap_or_default();
-        let names: Vec<&str> = m.inputs.iter().map(|i| i.name.as_str()).collect();
-        for e in &entries {
-            if !names.contains(&e.key.as_str()) {
-                let hint = closest(&e.key, &names)
-                    .map(|s| format!(" (did you mean {s:?}?)"))
-                    .unwrap_or_default();
-                let has = if names.is_empty() {
-                    "it takes none".to_string()
-                } else {
-                    format!("it takes {}", names.join(", "))
-                };
-                self.diags.add(
-                    e.key_pos,
-                    format!(
-                        "{what}: {} has no input {:?}{hint}; {has}",
-                        m.ir.origin, e.key
-                    ),
-                );
-            }
-        }
+        self.unknown_inputs(&entries, m, &what);
         let mut out = buffa::__private::HashMap::default();
         for input in &m.inputs {
             let given = entries.iter().find(|e| e.key == input.name);
@@ -931,9 +1083,33 @@ impl Compiler<'_> {
         out
     }
 
+    /// Reports `with:` keys that name none of the component's inputs.
+    pub(super) fn unknown_inputs(&mut self, entries: &[Entry], m: &Manifest, what: &str) {
+        let names: Vec<&str> = m.inputs.iter().map(|i| i.name.as_str()).collect();
+        for e in entries {
+            if !names.contains(&e.key.as_str()) {
+                let hint = closest(&e.key, &names)
+                    .map(|s| format!(" (did you mean {s:?}?)"))
+                    .unwrap_or_default();
+                let has = if names.is_empty() {
+                    "it takes none".to_string()
+                } else {
+                    format!("it takes {}", names.join(", "))
+                };
+                self.diags.add(
+                    e.key_pos,
+                    format!(
+                        "{what}: {} has no input {:?}{hint}; {has}",
+                        m.ir.origin, e.key
+                    ),
+                );
+            }
+        }
+    }
+
     /// One input's value: a template for a string; for the other types a
     /// literal, or a single `${{ }}` of the input's type.
-    fn input_value(
+    pub(super) fn input_value(
         &mut self,
         n: &Node,
         input: &Input,
@@ -1006,7 +1182,7 @@ fn single_expr(s: &Scalar, pos: Pos) -> Option<Node> {
     })
 }
 
-fn literal_template(v: &str) -> ir::Template {
+pub(super) fn literal_template(v: &str) -> ir::Template {
     ir::Template {
         parts: vec![ir::TemplatePart {
             part: Some(ir::__buffa::oneof::template_part::Part::Literal(

@@ -29,6 +29,9 @@ pub struct References {
     /// `steps.<id>.outputs.<name>` references as `(id, name)`. Their ids
     /// are in `steps` too.
     pub step_outputs: Vec<(String, String)>,
+    /// `inputs.<name>` references (a template's inputs), in order of
+    /// appearance, without duplicates.
+    pub inputs: Vec<String>,
 }
 
 /// The references in `source`, or `None` if it doesn't parse (the checker
@@ -51,8 +54,10 @@ fn add(list: &mut Vec<String>, name: &str) {
 fn global<'a>(e: &'a IdedExpr, scope: &[String]) -> Option<&'a str> {
     match &e.expr {
         Expr::Ident(name)
-            if matches!(name.as_str(), "vars" | "jobs" | "matrix" | "steps")
-                && !scope.iter().any(|s| s == name) =>
+            if matches!(
+                name.as_str(),
+                "vars" | "jobs" | "matrix" | "steps" | "inputs"
+            ) && !scope.iter().any(|s| s == name) =>
         {
             Some(name)
         }
@@ -132,6 +137,7 @@ fn walk(e: &IdedExpr, scope: &mut Vec<String>, refs: &mut References) {
             Some("vars") => add(&mut refs.vars, &s.field),
             Some("matrix") => add(&mut refs.matrix, &s.field),
             Some("steps") => add(&mut refs.steps, &s.field),
+            Some("inputs") => add(&mut refs.inputs, &s.field),
             Some(_) => {
                 add(&mut refs.jobs, &s.field);
                 add(&mut refs.results, &s.field);
@@ -141,7 +147,8 @@ fn walk(e: &IdedExpr, scope: &mut Vec<String>, refs: &mut References) {
         Expr::Call(c) => {
             if c.func_name == "_[_]"
                 && c.args.len() == 2
-                && let Some(g @ ("jobs" | "matrix" | "steps")) = global(&c.args[0], scope)
+                && let Some(g @ ("jobs" | "matrix" | "steps" | "inputs")) =
+                    global(&c.args[0], scope)
                 && let Expr::Literal(LiteralValue::String(name)) = &c.args[1].expr
             {
                 match g {
@@ -150,6 +157,7 @@ fn walk(e: &IdedExpr, scope: &mut Vec<String>, refs: &mut References) {
                         add(&mut refs.results, name.inner());
                     }
                     "steps" => add(&mut refs.steps, name.inner()),
+                    "inputs" => add(&mut refs.inputs, name.inner()),
                     _ => add(&mut refs.matrix, name.inner()),
                 }
                 return;
@@ -194,6 +202,16 @@ fn walk(e: &IdedExpr, scope: &mut Vec<String>, refs: &mut References) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_inputs() {
+        let r = references(
+            r#"inputs.toolchain == "stable" && inputs["deploy"] && [1].all(inputs, inputs > 0)"#,
+        )
+        .unwrap();
+        assert_eq!(r.inputs, ["toolchain", "deploy"]);
+        assert!(r.jobs.is_empty());
+    }
 
     #[test]
     fn finds_changed_patterns() {

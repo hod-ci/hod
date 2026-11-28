@@ -301,11 +301,13 @@ func outputSize(n checker.AstNode, path []string) *checker.SizeEstimate {
 	return nil
 }
 
-// kilnSizes bounds every list, map and string an expression reads.
+// kilnSizes bounds every list, map and string an expression reads. A
+// template's input (inputs.<name>) is held to an output's size when it is
+// evaluated, so it is bounded as one.
 type kilnSizes struct{}
 
 func (kilnSizes) EstimateSize(n checker.AstNode) *checker.SizeEstimate {
-	if p := n.Path(); len(p) > 0 && (strings.HasPrefix(p[0], "jobs.") || strings.HasPrefix(p[0], "steps.")) && strings.Contains(p[0], ".outputs.") {
+	if p := n.Path(); len(p) > 0 && ((strings.HasPrefix(p[0], "jobs.") || strings.HasPrefix(p[0], "steps.")) && strings.Contains(p[0], ".outputs.") || strings.HasPrefix(p[0], "inputs.")) {
 		return outputSize(n, p)
 	}
 	switch n.Type().Kind() {

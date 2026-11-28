@@ -98,7 +98,7 @@ Options:
           Pipeline file [default: .kiln/pipeline.yaml in the current directory or the repository root]
 
       --expand
-          Also show what cache presets expand to
+          Also show what cache presets and templates expand to: a template's inputs, and which of its steps came from the pipeline
 
       --event-file <FILE>
           JSON file with a kiln.v1.Event; overrides the event flags below
@@ -153,7 +153,7 @@ Server options:
 Examples:
   kiln plan                                     a push of this branch
   kiln plan --event pull_request --base main    a pull request into main
-  kiln plan --event tag --ref v1.2.0 --expand   a tag, with cache presets expanded
+  kiln plan --event tag --ref v1.2.0 --expand   a tag, with cache presets and templates expanded
 ```
 
 ## kiln run

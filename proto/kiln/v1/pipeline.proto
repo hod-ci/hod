@@ -130,6 +130,37 @@ message Job {
   // (`services:`), in the order written. They share the job's network
   // namespace: steps reach them at localhost and at their name.
   repeated Service services = 16;
+  // Set for a job made by a template component (job-level `uses:`).
+  JobTemplate template = 17;
+  // The template's inputs, as the caller gave them (`with:`), defaults
+  // filled in. Its expressions read them as `inputs.<name>`; each is
+  // evaluated in the job's context, so it may read what the job may.
+  repeated JobInput inputs = 18;
+}
+
+// JobTemplate records where a job made by a template comes from.
+message JobTemplate {
+  // The pipeline's job key that uses the template. A template with one job
+  // names it after the key; with several, each is "<key>/<job>".
+  string key = 1;
+  // The template's job this one is.
+  string job = 2;
+  // Where the template comes from: "./.kiln/components/<name>" for a local
+  // one, the reference for a published one ("acme/templates/svc@v3").
+  string origin = 3;
+  // A published template, from `kiln.lock` (empty for a local one).
+  PublishedComponent published = 4;
+}
+
+// JobInput is one input of a template, for the jobs it makes.
+message JobInput {
+  // Its name, a CEL identifier.
+  string name = 1;
+  // Its CEL type: "string", "bool", "int" or "list(string)".
+  string type = 2;
+  // Its value: text for a string, otherwise a literal in the output file
+  // format or a single expression of the type.
+  Template value = 3;
 }
 
 // Service is one `services:` entry: a container, such as a database, that
@@ -427,6 +458,10 @@ message StepSecret {
   string name = 1;
   // An environment variable the value is also put in. Empty: file only.
   string env = 2;
+  // The file's name in $KILN_SECRETS; empty means `name`. A template's
+  // grants keep the template's own name here when the caller maps them to
+  // one of its secrets.
+  string file = 3;
 }
 
 // StepOutput is a typed value a step declares in `outputs:`.
@@ -479,4 +514,7 @@ message Location {
   uint32 line = 1;
   // 1-based column.
   uint32 column = 2;
+  // The file, relative to the repository's root, when it isn't the
+  // pipeline file: a template's component.yaml.
+  string file = 3;
 }

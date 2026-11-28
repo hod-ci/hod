@@ -33,7 +33,7 @@ pub struct Plan {
     pub group: Option<Group>,
     /// Jobs, in an order where needed jobs come first.
     pub jobs: Vec<JobPlan>,
-    /// Show what presets expand to (`kiln plan --expand`).
+    /// Show what presets and templates expand to (`kiln plan --expand`).
     pub expand: bool,
 }
 
@@ -72,6 +72,11 @@ pub struct JobPlan {
     pub caches: Vec<ir::DependencyCache>,
     /// Plans for the steps, if the job isn't skipped.
     pub steps: Vec<StepPlan>,
+    /// The template it comes from, if any: its origin, and the version
+    /// `kiln.lock` pins for a published one.
+    pub template: Option<String>,
+    /// The template's inputs, rendered where they can be.
+    pub inputs: Vec<(String, String)>,
 }
 
 /// The plan for one step.
@@ -93,6 +98,8 @@ pub struct StepPlan {
     pub timeout_ms: u64,
     /// Its `allow_failure:`.
     pub allow_failure: Option<ir::AllowFailure>,
+    /// In a template's job, a step the pipeline gave it (a `steps` input).
+    pub from_pipeline: bool,
 }
 
 /// An error planning: an expression failed to evaluate.
@@ -174,6 +181,34 @@ pub fn plan(pipeline: &Pipeline, event: &ir::Event) -> Result<Plan, PlanError> {
             services: Vec::new(),
             caches: job.dependency_caches.clone(),
             steps: Vec::new(),
+            template: job.template.as_option().map(|t| {
+                match t.published.as_option().filter(|p| !p.version.is_empty()) {
+                    Some(p) => format!("{} = {}", t.origin, p.version),
+                    None => t.origin.clone(),
+                }
+            }),
+            inputs: job
+                .inputs
+                .iter()
+                .map(|i| {
+                    let v = pipeline
+                        .template(i.value.as_option(), &ctx)
+                        .map(|(v, _)| v)
+                        .unwrap_or_else(|_| {
+                            i.value
+                                .as_option()
+                                .and_then(|t| t.parts.first())
+                                .and_then(|p| match &p.part {
+                                    Some(ir::__buffa::oneof::template_part::Part::Expr(x)) => {
+                                        Some(format!("${{{{ {} }}}}", x.source))
+                                    }
+                                    _ => None,
+                                })
+                                .unwrap_or_default()
+                        });
+                    (i.name.clone(), v)
+                })
+                .collect(),
         };
         for n in &job.needs {
             // A matrix is skipped only if all its instances are.
@@ -250,6 +285,8 @@ pub fn plan(pipeline: &Pipeline, event: &ir::Event) -> Result<Plan, PlanError> {
                     push_withheld: !step.push.is_empty() && event.pull_request.is_set(),
                     timeout_ms: step.timeout_ms,
                     allow_failure: step.allow_failure.as_option().cloned(),
+                    from_pipeline: job.template.is_set()
+                        && step.location.as_option().is_some_and(|l| l.file.is_empty()),
                 };
                 let what = format!("job {}: step {}: if", job.name, i + 1);
                 let cond = step.condition.as_option();
@@ -514,6 +551,9 @@ impl fmt::Display for Plan {
         for j in &self.jobs {
             let mut line = format!("  {} {:<width$}", mark(j.status), j.name);
             let mut notes = Vec::new();
+            if let Some(t) = &j.template {
+                notes.push(format!("from {t}"));
+            }
             if !j.needs.is_empty() {
                 notes.push(format!("needs {}", j.needs.join(", ")));
             }
@@ -568,6 +608,11 @@ impl fmt::Display for Plan {
             }
             writeln!(f, "{}", line.trim_end())?;
             if self.expand {
+                if !j.inputs.is_empty() {
+                    let list: Vec<String> =
+                        j.inputs.iter().map(|(n, v)| format!("{n} = {v}")).collect();
+                    writeln!(f, "      inputs: {}", list.join(", "))?;
+                }
                 for c in &j.caches {
                     let from = if c.origin.is_empty() {
                         String::new()
@@ -583,6 +628,9 @@ impl fmt::Display for Plan {
                 let mut sl = format!("      {} {}", mark(s.status), s.name);
                 if s.cached {
                     sl.push_str("  (cached by inputs)");
+                }
+                if self.expand && s.from_pipeline {
+                    sl.push_str("  (from the pipeline)");
                 }
                 if s.push_withheld {
                     write!(sl, "  (no push: pull requests can't push)")?;

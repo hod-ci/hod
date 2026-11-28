@@ -237,8 +237,10 @@ impl Compiler<'_> {
                 .as_option()
                 .and_then(|c| self.components.get(&c.origin).cloned().flatten());
             if let Some(m) = manifest {
+                // Matched on the file name: a template's grant keeps the
+                // template's name there when the caller maps it.
                 for name in &m.secrets {
-                    if !step.secrets.iter().any(|g| &g.name == name) {
+                    if !step.secrets.iter().any(|g| crate::secret_file(g) == name) {
                         self.diags.add(
                             pos,
                             format!(
@@ -474,7 +476,20 @@ impl Compiler<'_> {
         let manifest = entries
             .iter()
             .find(|e| e.key == "uses")
-            .and_then(|e| self.component(&e.value, &what));
+            .and_then(|e| {
+                let m = self.component(&e.value, &what)?;
+                if m.template.is_some() {
+                    self.diags.add(
+                        e.value.pos,
+                        format!(
+                            "{what}: uses: {} is a template, which makes jobs: use it as a job's uses:, not a step's",
+                            m.ir.origin
+                        ),
+                    );
+                    return None;
+                }
+                Some(m)
+            });
         for f in &entries {
             match f.key.as_str() {
                 "id" => {

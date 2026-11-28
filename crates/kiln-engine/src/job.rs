@@ -146,7 +146,8 @@ pub(crate) fn prepare(
                 ));
             };
             secrets.push(kiln_executor::SecretFile {
-                name: g.name.clone(),
+                // A template's grant keeps the template's name for its file.
+                name: kiln_pipeline::secret_file(g).to_string(),
                 value: value.clone(),
                 env: g.env.clone(),
             });
@@ -1537,6 +1538,8 @@ fn run_step(
     // container` component runs in, else in the job's environment.
     let granted: Vec<(&str, &secrecy::SecretString)> = files
         .iter()
+        // Matched on the file's name, which for a template's grant is the
+        // template's name for the secret, as the component knows it.
         .filter(|(f, _)| step.secrets.iter().any(|g| g.name == f.secret))
         .map(|(f, contents)| (f.path.as_str(), contents))
         .collect();

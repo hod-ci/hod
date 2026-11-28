@@ -2147,3 +2147,77 @@ fn links_in_a_component_resolve_in_the_repository() {
         logs.logs("a")
     );
 }
+
+#[test]
+fn a_template_runs_its_jobs_with_the_callers_steps_and_secrets() {
+    let f = Fixture::new("template");
+    f.file(
+        ".kiln/components/svc/component.yaml",
+        r#"name: svc
+inputs:
+  greeting: {type: string, default: hello}
+  loud: {type: bool, default: "false"}
+  extra: {type: steps, default: []}
+secrets: [token]
+jobs:
+  build:
+    env: {GREETING: '${{ inputs.greeting }}', LOUD: '${{ inputs.loud }}'}
+    steps:
+      - id: say
+        run: echo "build says $GREETING loud=$LOUD" && echo 1.2.3 >"$KILN_OUTPUTS/version"
+        outputs: {version: string}
+      - steps: ${{ inputs.extra }}
+  publish:
+    needs: [build]
+    if: inputs.loud
+    steps:
+      - run: echo "publish has $(cat "$KILN_SECRETS/token") and $TOKEN"
+        secrets: [{name: token, env: TOKEN}]
+"#,
+        false,
+    );
+    let (r, logs) = f.run(
+        r#"
+version: 0
+on: [push]
+jobs:
+  svc:
+    uses: ./.kiln/components/svc
+    with:
+      greeting: '${{ "hi from " + event.branch }}'
+      loud: true
+      extra:
+        - run: echo "extra sees $V"
+          env: {V: '${{ steps.say.outputs.version }}'}
+    secrets: {token: ORG_TOKEN}
+  after:
+    needs: [svc]
+    env: {V: '${{ jobs["svc/build"].outputs.version }}'}
+    steps: [{run: echo "after sees $V"}]
+"#,
+        |o| {
+            o.secrets.insert(
+                "ORG_TOKEN".into(),
+                secrecy::SecretString::from("abc".to_string()),
+            );
+        },
+    );
+    assert!(r.success(), "{r:#?}");
+    let build = logs.logs("svc/build");
+    assert!(
+        build
+            .iter()
+            .any(|l| l == "build says hi from main loud=true"),
+        "{build:?}"
+    );
+    assert!(build.iter().any(|l| l == "extra sees 1.2.3"), "{build:?}");
+    // The secret's value is masked in the log; the file and the env var
+    // both have it, under the template's names.
+    let publish = logs.logs("svc/publish");
+    assert!(
+        publish.iter().any(|l| l == "publish has *** and ***"),
+        "{publish:?}"
+    );
+    let after = logs.logs("after");
+    assert!(after.iter().any(|l| l == "after sees 1.2.3"), "{after:?}");
+}

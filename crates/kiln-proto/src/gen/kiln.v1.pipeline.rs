@@ -2258,6 +2258,25 @@ pub struct Job {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub services: ::buffa::alloc::vec::Vec<Service>,
+    /// Set for a job made by a template component (job-level `uses:`).
+    ///
+    /// Field 17: `template`
+    #[serde(
+        rename = "template",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub template: ::buffa::MessageField<JobTemplate, ::buffa::Inline<JobTemplate>>,
+    /// The template's inputs, as the caller gave them (`with:`), defaults
+    /// filled in. Its expressions read them as `inputs.<name>`; each is
+    /// evaluated in the job's context, so it may read what the job may.
+    ///
+    /// Field 18: `inputs`
+    #[serde(
+        rename = "inputs",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub inputs: ::buffa::alloc::vec::Vec<JobInput>,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -2281,6 +2300,8 @@ impl ::core::fmt::Debug for Job {
             .field("retry", &self.retry)
             .field("allow_failure", &self.allow_failure)
             .field("services", &self.services)
+            .field("template", &self.template)
+            .field("inputs", &self.inputs)
             .finish()
     }
 }
@@ -2412,6 +2433,22 @@ impl ::buffa::Message for Job {
                 += 2u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if self.template.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.template.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 2u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        for v in &self.inputs {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 2u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -2517,6 +2554,22 @@ impl ::buffa::Message for Job {
         for v in &self.services {
             ::buffa::types::put_len_delimited_header(
                 16u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            v.write_to(__cache, buf);
+        }
+        if self.template.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                17u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.template.write_to(__cache, buf);
+        }
+        for v in &self.inputs {
+            ::buffa::types::put_len_delimited_header(
+                18u32,
                 u64::from(__cache.consume_next()),
                 buf,
             );
@@ -2703,6 +2756,29 @@ impl ::buffa::Message for Job {
                 ::buffa::Message::merge_length_delimited(&mut elem, buf, ctx)?;
                 self.services.push(elem);
             }
+            17u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.template.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            18u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let mut elem = ::core::default::Default::default();
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&elem),
+                )?;
+                ::buffa::Message::merge_length_delimited(&mut elem, buf, ctx)?;
+                self.inputs.push(elem);
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -2727,6 +2803,8 @@ impl ::buffa::Message for Job {
         self.retry.clear();
         self.allow_failure = ::buffa::MessageField::none();
         self.services.clear();
+        self.template = ::buffa::MessageField::none();
+        self.inputs.clear();
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -2757,6 +2835,416 @@ pub const __JOB_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_r
     type_url: "type.googleapis.com/kiln.v1.Job",
     to_json: ::buffa::type_registry::any_to_json::<Job>,
     from_json: ::buffa::type_registry::any_from_json::<Job>,
+    is_wkt: false,
+};
+/// JobTemplate records where a job made by a template comes from.
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct JobTemplate {
+    /// The pipeline's job key that uses the template. A template with one job
+    /// names it after the key; with several, each is "\<key\>/\<job\>".
+    ///
+    /// Field 1: `key`
+    #[serde(
+        rename = "key",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub key: ::buffa::alloc::string::String,
+    /// The template's job this one is.
+    ///
+    /// Field 2: `job`
+    #[serde(
+        rename = "job",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub job: ::buffa::alloc::string::String,
+    /// Where the template comes from: "./.kiln/components/\<name\>" for a local
+    /// one, the reference for a published one ("acme/templates/svc@v3").
+    ///
+    /// Field 3: `origin`
+    #[serde(
+        rename = "origin",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub origin: ::buffa::alloc::string::String,
+    /// A published template, from `kiln.lock` (empty for a local one).
+    ///
+    /// Field 4: `published`
+    #[serde(
+        rename = "published",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub published: ::buffa::MessageField<
+        PublishedComponent,
+        ::buffa::Inline<PublishedComponent>,
+    >,
+    #[serde(skip)]
+    #[doc(hidden)]
+    pub __buffa_unknown_fields: ::buffa::UnknownFields,
+}
+impl ::core::fmt::Debug for JobTemplate {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("JobTemplate")
+            .field("key", &self.key)
+            .field("job", &self.job)
+            .field("origin", &self.origin)
+            .field("published", &self.published)
+            .finish()
+    }
+}
+impl JobTemplate {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/kiln.v1.JobTemplate";
+}
+::buffa::impl_default_instance!(JobTemplate);
+impl ::buffa::MessageName for JobTemplate {
+    const PACKAGE: &'static str = "kiln.v1";
+    const NAME: &'static str = "JobTemplate";
+    const FULL_NAME: &'static str = "kiln.v1.JobTemplate";
+    const TYPE_URL: &'static str = "type.googleapis.com/kiln.v1.JobTemplate";
+}
+impl ::buffa::Message for JobTemplate {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if !self.key.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.key) as u64;
+        }
+        if !self.job.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.job) as u64;
+        }
+        if !self.origin.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.origin) as u64;
+        }
+        if self.published.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.published.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u64;
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if !self.key.is_empty() {
+            ::buffa::types::put_string_field(1u32, &self.key, buf);
+        }
+        if !self.job.is_empty() {
+            ::buffa::types::put_string_field(2u32, &self.job, buf);
+        }
+        if !self.origin.is_empty() {
+            ::buffa::types::put_string_field(3u32, &self.origin, buf);
+        }
+        if self.published.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                4u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.published.write_to(__cache, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.key, buf)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.job, buf)?;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.origin, buf)?;
+            }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.published.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            _ => {
+                self.__buffa_unknown_fields
+                    .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.key.clear();
+        self.job.clear();
+        self.origin.clear();
+        self.published = ::buffa::MessageField::none();
+        self.__buffa_unknown_fields.clear();
+    }
+}
+impl ::buffa::ExtensionSet for JobTemplate {
+    const PROTO_FQN: &'static str = "kiln.v1.JobTemplate";
+    fn unknown_fields(&self) -> &::buffa::UnknownFields {
+        &self.__buffa_unknown_fields
+    }
+    fn unknown_fields_mut(&mut self) -> &mut ::buffa::UnknownFields {
+        &mut self.__buffa_unknown_fields
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for JobTemplate {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __JOB_TEMPLATE_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/kiln.v1.JobTemplate",
+    to_json: ::buffa::type_registry::any_to_json::<JobTemplate>,
+    from_json: ::buffa::type_registry::any_from_json::<JobTemplate>,
+    is_wkt: false,
+};
+/// JobInput is one input of a template, for the jobs it makes.
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct JobInput {
+    /// Its name, a CEL identifier.
+    ///
+    /// Field 1: `name`
+    #[serde(
+        rename = "name",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub name: ::buffa::alloc::string::String,
+    /// Its CEL type: "string", "bool", "int" or "list(string)".
+    ///
+    /// Field 2: `type`
+    #[serde(
+        rename = "type",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub r#type: ::buffa::alloc::string::String,
+    /// Its value: text for a string, otherwise a literal in the output file
+    /// format or a single expression of the type.
+    ///
+    /// Field 3: `value`
+    #[serde(
+        rename = "value",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub value: ::buffa::MessageField<Template, ::buffa::Inline<Template>>,
+    #[serde(skip)]
+    #[doc(hidden)]
+    pub __buffa_unknown_fields: ::buffa::UnknownFields,
+}
+impl ::core::fmt::Debug for JobInput {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("JobInput")
+            .field("name", &self.name)
+            .field("type", &self.r#type)
+            .field("value", &self.value)
+            .finish()
+    }
+}
+impl JobInput {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/kiln.v1.JobInput";
+}
+::buffa::impl_default_instance!(JobInput);
+impl ::buffa::MessageName for JobInput {
+    const PACKAGE: &'static str = "kiln.v1";
+    const NAME: &'static str = "JobInput";
+    const FULL_NAME: &'static str = "kiln.v1.JobInput";
+    const TYPE_URL: &'static str = "type.googleapis.com/kiln.v1.JobInput";
+}
+impl ::buffa::Message for JobInput {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if !self.name.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.name) as u64;
+        }
+        if !self.r#type.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.r#type) as u64;
+        }
+        if self.value.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.value.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u64;
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if !self.name.is_empty() {
+            ::buffa::types::put_string_field(1u32, &self.name, buf);
+        }
+        if !self.r#type.is_empty() {
+            ::buffa::types::put_string_field(2u32, &self.r#type, buf);
+        }
+        if self.value.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                3u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.value.write_to(__cache, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.name, buf)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.r#type, buf)?;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.value.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            _ => {
+                self.__buffa_unknown_fields
+                    .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.name.clear();
+        self.r#type.clear();
+        self.value = ::buffa::MessageField::none();
+        self.__buffa_unknown_fields.clear();
+    }
+}
+impl ::buffa::ExtensionSet for JobInput {
+    const PROTO_FQN: &'static str = "kiln.v1.JobInput";
+    fn unknown_fields(&self) -> &::buffa::UnknownFields {
+        &self.__buffa_unknown_fields
+    }
+    fn unknown_fields_mut(&mut self) -> &mut ::buffa::UnknownFields {
+        &mut self.__buffa_unknown_fields
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for JobInput {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __JOB_INPUT_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/kiln.v1.JobInput",
+    to_json: ::buffa::type_registry::any_to_json::<JobInput>,
+    from_json: ::buffa::type_registry::any_from_json::<JobInput>,
     is_wkt: false,
 };
 /// Service is one `services:` entry: a container, such as a database, that
@@ -6760,6 +7248,17 @@ pub struct StepSecret {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
     )]
     pub env: ::buffa::alloc::string::String,
+    /// The file's name in $KILN_SECRETS; empty means `name`. A template's
+    /// grants keep the template's own name here when the caller maps them to
+    /// one of its secrets.
+    ///
+    /// Field 3: `file`
+    #[serde(
+        rename = "file",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub file: ::buffa::alloc::string::String,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -6769,6 +7268,7 @@ impl ::core::fmt::Debug for StepSecret {
         f.debug_struct("StepSecret")
             .field("name", &self.name)
             .field("env", &self.env)
+            .field("file", &self.file)
             .finish()
     }
 }
@@ -6805,6 +7305,9 @@ impl ::buffa::Message for StepSecret {
         if !self.env.is_empty() {
             size += 1u64 + ::buffa::types::string_encoded_len(&self.env) as u64;
         }
+        if !self.file.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.file) as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -6820,6 +7323,9 @@ impl ::buffa::Message for StepSecret {
         }
         if !self.env.is_empty() {
             ::buffa::types::put_string_field(2u32, &self.env, buf);
+        }
+        if !self.file.is_empty() {
+            ::buffa::types::put_string_field(3u32, &self.file, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -6848,6 +7354,13 @@ impl ::buffa::Message for StepSecret {
                 )?;
                 ::buffa::types::merge_string(&mut self.env, buf)?;
             }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.file, buf)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -6858,6 +7371,7 @@ impl ::buffa::Message for StepSecret {
     fn clear(&mut self) {
         self.name.clear();
         self.env.clear();
+        self.file.clear();
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -7836,6 +8350,16 @@ pub struct Location {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u32"
     )]
     pub column: u32,
+    /// The file, relative to the repository's root, when it isn't the
+    /// pipeline file: a template's component.yaml.
+    ///
+    /// Field 3: `file`
+    #[serde(
+        rename = "file",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub file: ::buffa::alloc::string::String,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -7845,6 +8369,7 @@ impl ::core::fmt::Debug for Location {
         f.debug_struct("Location")
             .field("line", &self.line)
             .field("column", &self.column)
+            .field("file", &self.file)
             .finish()
     }
 }
@@ -7881,6 +8406,9 @@ impl ::buffa::Message for Location {
         if self.column != 0u32 {
             size += 1u64 + ::buffa::types::uint32_encoded_len(self.column) as u64;
         }
+        if !self.file.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.file) as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -7896,6 +8424,9 @@ impl ::buffa::Message for Location {
         }
         if self.column != 0u32 {
             ::buffa::types::put_uint32_field(2u32, self.column, buf);
+        }
+        if !self.file.is_empty() {
+            ::buffa::types::put_string_field(3u32, &self.file, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -7924,6 +8455,13 @@ impl ::buffa::Message for Location {
                 )?;
                 self.column = ::buffa::types::decode_uint32(buf)?;
             }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.file, buf)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -7934,6 +8472,7 @@ impl ::buffa::Message for Location {
     fn clear(&mut self) {
         self.line = 0u32;
         self.column = 0u32;
+        self.file.clear();
         self.__buffa_unknown_fields.clear();
     }
 }

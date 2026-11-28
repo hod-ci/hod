@@ -446,10 +446,58 @@ impl Pipeline {
             }
             None => act.unknown("jobs"),
         };
-        Context {
+        let mut ctx = Context {
             activation: act,
             results,
+        };
+        // A template's job reads its inputs, which are evaluated in the
+        // job's own context: they may read what the job may.
+        if let Some(job) = job.filter(|j| !j.inputs.is_empty()) {
+            let inputs = self.inputs(job, &ctx);
+            ctx.activation = match inputs {
+                Some(v) => ctx.activation.set("inputs", v),
+                None => ctx.activation.unknown("inputs"),
+            };
         }
+        ctx
+    }
+
+    /// A template job's `inputs`, typed: `None` while one depends on values
+    /// not known yet, doesn't evaluate, or is larger than an output may be
+    /// (16 KiB, which cost estimates assume): the job's expressions that
+    /// read them then can't be evaluated.
+    fn inputs(&self, job: &ir::Job, ctx: &Context) -> Option<Value> {
+        use ir::__buffa::oneof::template_part::Part;
+        let mut values = HashMap::new();
+        for input in &job.inputs {
+            let t = input.value.as_option()?;
+            // A list is one expression of type list(string), or a literal
+            // JSON array.
+            let raw = match t.parts.as_slice() {
+                [part] if input.r#type != "string" => match &part.part {
+                    Some(Part::Expr(x)) => match eval_in(&self.evaluator, x, ctx).ok()? {
+                        Outcome::Value(v) => {
+                            if kiln_cel::display(&v).len() > crate::outputs::MAX_OUTPUT_BYTES {
+                                return None;
+                            }
+                            values.insert(Key::from(input.name.clone()), v);
+                            continue;
+                        }
+                        Outcome::Unknown => return None,
+                    },
+                    _ => template(&self.evaluator, Some(t), ctx).ok()?,
+                },
+                _ => template(&self.evaluator, Some(t), ctx).ok()?,
+            };
+            if !raw.1 || raw.0.len() > crate::outputs::MAX_OUTPUT_BYTES {
+                return None;
+            }
+            let v = crate::outputs::parse(&input.r#type, raw.0.as_bytes()).ok()?;
+            values.insert(Key::from(input.name.clone()), crate::outputs::to_cel(&v));
+        }
+        Some(Value::Map(Map {
+            map: Arc::new(values),
+        }))
     }
 
     /// Evaluates an `if:`. `None` means "always".

@@ -377,10 +377,11 @@ impl Git {
     ) -> Result<kiln_pipeline::MapFiles, Error> {
         use kiln_pipeline::Files as _;
         let mut files = kiln_pipeline::MapFiles::default();
-        if !kiln_pipeline::published_refs(pipeline).is_empty() {
+        let dirs = kiln_pipeline::component_refs(pipeline);
+        // A local template may use published components too.
+        if !kiln_pipeline::published_refs(pipeline).is_empty() || !dirs.is_empty() {
             self.lock_file(repo, url, interrupt, tree, &mut files)?;
         }
-        let dirs = kiln_pipeline::component_refs(pipeline);
         if dirs.len() > MAX_COMPONENTS {
             return Err(Error::Pipeline(format!(
                 "{PIPELINE_FILE} uses more than {MAX_COMPONENTS} local components"
@@ -424,6 +425,13 @@ impl Git {
             }
             for (path, id) in std::mem::take(&mut found.manifests) {
                 let data = read_blob(repo, &path, id, MAX_MANIFEST_BYTES)?;
+                // A template's component.yaml names the components its
+                // steps use (templates don't nest, so one level).
+                for dir in kiln_pipeline::component_refs(&String::from_utf8_lossy(&data)) {
+                    if files.kind(&dir).is_none() && !todo.contains(&dir) {
+                        todo.push(dir);
+                    }
+                }
                 files.files.insert(path, data);
             }
             if todo.is_empty() {

@@ -7,7 +7,9 @@ use kiln_proto::kiln::v1 as ir;
 
 use super::matrix::{instance_index, instance_name};
 use super::names::{closest, is_ident, is_job_name};
-use super::{Compiler, Entry, JOB_FUTURE, JOB_KEYS, MAX_JOBS, Scope, Site, StepDecl, Want, loc};
+use super::{
+    Compiler, Entry, JOB_FUTURE, JOB_KEYS, MAX_JOBS, Scope, Site, StepDecl, Want, loc, template,
+};
 use crate::diag::Pos;
 use crate::yaml::{Kind, Node};
 
@@ -141,6 +143,10 @@ impl Compiler<'_> {
                 );
                 continue;
             }
+            if self.templates.contains_key(&je.key) {
+                jobs.extend(self.template_call(je));
+                continue;
+            }
             jobs.extend(self.job(je));
         }
         if jobs.len() > MAX_JOBS {
@@ -165,23 +171,83 @@ impl Compiler<'_> {
 
     /// A job, or one job per instance of its matrix.
     pub(super) fn job(&mut self, e: &Entry) -> Vec<ir::Job> {
-        let what = format!("job {}", e.key);
+        self.job_with(e, None)
+    }
+
+    /// A job; `t` is set for one of a template's jobs, compiled in the
+    /// template's file for the pipeline job that uses it.
+    pub(super) fn job_with(&mut self, e: &Entry, t: Option<&template::Job<'_>>) -> Vec<ir::Job> {
+        let name = t.map_or_else(|| e.key.clone(), |t| t.name.clone());
+        let what = format!("job {name}");
         let mut j = ir::Job {
-            name: e.key.clone(),
+            name: name.clone(),
             location: loc(e.key_pos),
             ..Default::default()
         };
-        let entries = self.mapping(&e.value, &what);
+        let mut entries = self.mapping(&e.value, &what);
+        if t.is_some() {
+            entries.retain(|f| {
+                let nested = matches!(f.key.as_str(), "uses" | "with");
+                if nested {
+                    self.diags.add(
+                        f.key_pos,
+                        format!("{what}: {}: a template's job can't use another template; templates don't nest", f.key),
+                    );
+                }
+                !nested
+            });
+        }
         self.check_keys(&entries, JOB_KEYS, JOB_FUTURE, &what);
         // needs first: expressions anywhere in the job may read jobs.<needed>.
         if let Some(f) = entries.iter().find(|f| f.key == "needs") {
-            j.needs = self.string_list(&f.value, &format!("{what}: needs"));
+            let list = self.string_list(&f.value, &format!("{what}: needs"));
+            j.needs = match t {
+                None => self.expand_needs(list),
+                Some(t) => {
+                    let mut out = Vec::new();
+                    for n in list {
+                        match t.siblings.get(&n) {
+                            Some(x) => out.push(x.clone()),
+                            None => {
+                                let names: Vec<&String> = t.siblings.keys().collect();
+                                let hint = closest(&n, &names)
+                                    .map(|s| format!(" (did you mean {s:?}?)"))
+                                    .unwrap_or_default();
+                                self.diags.add(
+                                    f.value.pos,
+                                    format!(
+                                        "{what}: needs {n:?}, which isn't one of the template's jobs{hint}; the needs: of the job that uses the template apply to all of them"
+                                    ),
+                                );
+                            }
+                        }
+                    }
+                    out
+                }
+            };
+        }
+        if let Some(t) = t {
+            for n in t.caller_needs {
+                if !j.needs.contains(n) {
+                    j.needs.push(n.clone());
+                }
+            }
         }
         let needs = j.needs.clone();
-        let matrix = entries
-            .iter()
-            .find(|f| f.key == "matrix")
-            .map(|f| self.matrix(&f.value, &e.key));
+        let own_matrix = entries.iter().find(|f| f.key == "matrix");
+        let matrix = match (t.and_then(|t| t.caller_matrix), own_matrix) {
+            (Some(m), own) => {
+                if let Some(f) = own {
+                    self.diags.add(
+                        f.key_pos,
+                        format!("{what}: matrix: the job that uses the template has a matrix:, which applies to each of the template's jobs, so they can't have their own"),
+                    );
+                }
+                Some(m.clone())
+            }
+            (None, Some(f)) => Some(self.matrix(&f.value, &name)),
+            (None, None) => None,
+        };
         let keys = matrix.as_ref().map(|m| &m.keys);
         let scope = Scope::Job(&needs, keys, None);
         let mut have_steps = false;
@@ -242,7 +308,12 @@ impl Compiler<'_> {
                 }
                 "cache" => j.dependency_caches = self.dependency_caches(&f.value, &what),
                 "services" => j.services = self.services(&f.value, &what, scope),
-                "secrets" => job_secrets = self.secrets(&f.value, &format!("{what}: secrets")),
+                "secrets" => {
+                    job_secrets = self.secrets(&f.value, &format!("{what}: secrets"));
+                    if let Some(t) = t {
+                        self.rename_grants(&mut job_secrets, t, &what, f.key_pos);
+                    }
+                }
                 "identity" => {
                     job_identities = self.identities(&f.value, &format!("{what}: identity"))
                 }
@@ -252,24 +323,74 @@ impl Compiler<'_> {
                         Kind::Seq(items) if !items.is_empty() => {
                             // Each step reads the steps before it that have an id.
                             let mut prior: Vec<StepDecl> = Vec::new();
-                            for (i, s) in items.iter().enumerate() {
-                                let scope = Scope::Job(&needs, keys, Some(&prior));
-                                let step = self.step(s, &what, i + 1, scope);
-                                if !step.id.is_empty() && !prior.iter().any(|p| p.id == step.id) {
-                                    // A component step's outputs are its component's.
-                                    let outputs = match step.component.as_option() {
-                                        Some(c) => &c.outputs,
-                                        None => &step.outputs,
-                                    };
-                                    prior.push(StepDecl {
-                                        id: step.id.clone(),
-                                        outputs: outputs
-                                            .iter()
-                                            .map(|o| (o.name.clone(), o.r#type.clone()))
-                                            .collect(),
-                                    });
+                            let mut index = 0;
+                            for s in items {
+                                let Some(p) = template::placeholder(s) else {
+                                    index += 1;
+                                    let scope = Scope::Job(&needs, keys, Some(&prior));
+                                    let mut step = self.step(s, &what, index, scope);
+                                    if let Some(t) = t {
+                                        let w = format!("{what}: step {index}");
+                                        let mut grants = std::mem::take(&mut step.secrets);
+                                        self.rename_grants(&mut grants, t, &w, s.pos);
+                                        step.secrets = grants;
+                                        if let Some(l) = step.location.as_option_mut() {
+                                            l.file = t.file.to_string();
+                                        }
+                                    }
+                                    declare_step(&mut prior, &step);
+                                    j.steps.push(step);
+                                    continue;
+                                };
+                                // A template's `- steps: ${{ inputs.<name> }}`:
+                                // the caller's steps, in the pipeline's file.
+                                let Some(tmpl) = self.tmpl.clone().filter(|_| t.is_some()) else {
+                                    self.diags.add(
+                                        s.pos,
+                                        format!("{what}: step {}: steps: places a template's steps input, so only a template's jobs can have it", index + 1),
+                                    );
+                                    continue;
+                                };
+                                let (input, pos) = match p {
+                                    Ok(x) => x,
+                                    Err(pos) => {
+                                        self.diags.add(
+                                            pos,
+                                            format!("{what}: steps: write ${{{{ inputs.<name> }}}}, naming one of the template's steps inputs"),
+                                        );
+                                        continue;
+                                    }
+                                };
+                                let Some(nodes) = tmpl.steps.get(&input).cloned() else {
+                                    let names: Vec<&String> = tmpl.steps.keys().collect();
+                                    let hint = closest(&input, &names)
+                                        .map(|s| format!(" (did you mean {s:?}?)"))
+                                        .unwrap_or_default();
+                                    self.diags.add(
+                                        pos,
+                                        format!("{what}: steps: {input:?} isn't one of the template's steps inputs{hint}"),
+                                    );
+                                    continue;
+                                };
+                                for node in &nodes {
+                                    index += 1;
+                                    let scope = Scope::Job(&needs, keys, Some(&prior));
+                                    tmpl.in_caller_steps.set(true);
+                                    let step = self.with_src(
+                                        tmpl.caller_path.clone(),
+                                        tmpl.caller_src.clone(),
+                                        |c| c.step(node, &what, index, scope),
+                                    );
+                                    tmpl.in_caller_steps.set(false);
+                                    declare_step(&mut prior, &step);
+                                    j.steps.push(step);
                                 }
-                                j.steps.push(step);
+                            }
+                            if j.steps.is_empty() {
+                                self.diags.add(
+                                    f.value.pos,
+                                    format!("{what}: has no steps once the template's steps inputs are placed"),
+                                );
                             }
                         }
                         _ => self.diags.add(
@@ -328,6 +449,25 @@ impl Compiler<'_> {
                 }
             }
         }
+        if let Some(t) = t {
+            j.template = MessageField::some(t.template.clone());
+            j.inputs = t.inputs.to_vec();
+            if let Some(l) = j.location.as_option_mut() {
+                l.file = t.file.to_string();
+            }
+            // The caller's `if:` applies to each of the template's jobs.
+            if let Some(c) = t.caller_if {
+                j.condition = MessageField::some(match j.condition.take() {
+                    None => c.clone(),
+                    Some(own) => ir::Expr {
+                        source: format!("({}) && ({})", c.source, own.source),
+                        result_type: "bool".into(),
+                        location: own.location.clone(),
+                        ..Default::default()
+                    },
+                });
+            }
+        }
         let instances = matrix.map(|m| m.instances).unwrap_or_default();
         if instances.is_empty() {
             j.runs_on = self.resolve_runs_on(&runs_on, &[], &what);
@@ -336,10 +476,10 @@ impl Compiler<'_> {
         let mut out = Vec::with_capacity(instances.len());
         for (i, values) in instances.into_iter().enumerate() {
             let mut inst = j.clone();
-            inst.name = instance_name(&e.key, &values);
+            inst.name = instance_name(&name, &values);
             inst.runs_on = self.resolve_runs_on(&runs_on, &values, &format!("job {}", inst.name));
             inst.matrix = MessageField::some(ir::MatrixInstance {
-                job: e.key.clone(),
+                job: name.clone(),
                 values: values
                     .into_iter()
                     .map(|(key, value)| ir::MatrixValue {
@@ -445,4 +585,23 @@ impl Compiler<'_> {
             );
         }
     }
+}
+
+/// Records `step` for the steps after it, if it has an id.
+fn declare_step(prior: &mut Vec<StepDecl>, step: &ir::Step) {
+    if step.id.is_empty() || prior.iter().any(|p| p.id == step.id) {
+        return;
+    }
+    // A component step's outputs are its component's.
+    let outputs = match step.component.as_option() {
+        Some(c) => &c.outputs,
+        None => &step.outputs,
+    };
+    prior.push(StepDecl {
+        id: step.id.clone(),
+        outputs: outputs
+            .iter()
+            .map(|o| (o.name.clone(), o.r#type.clone()))
+            .collect(),
+    });
 }

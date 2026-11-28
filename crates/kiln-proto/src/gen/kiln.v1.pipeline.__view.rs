@@ -2859,6 +2859,18 @@ pub struct JobView<'a> {
         'a,
         super::super::__buffa::view::ServiceView<'a>,
     >,
+    /// Set for a job made by a template component (job-level `uses:`).
+    ///
+    /// Field 17: `template`
+    pub template: ::buffa::MessageFieldView<
+        super::super::__buffa::view::JobTemplateView<'a>,
+    >,
+    /// The template's inputs, as the caller gave them (`with:`), defaults
+    /// filled in. Its expressions read them as `inputs.<name>`; each is
+    /// evaluated in the job's context, so it may read what the job may.
+    ///
+    /// Field 18: `inputs`
+    pub inputs: ::buffa::RepeatedView<'a, super::super::__buffa::view::JobInputView<'a>>,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for JobView<'a> {
@@ -3038,6 +3050,27 @@ impl<'a> ::buffa::MessageView<'a> for JobView<'a> {
                     }
                 }
             }
+            17u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.template.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.template = ::buffa::MessageFieldView::set(
+                            <super::super::__buffa::view::JobTemplateView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
+            }
             2u32 => {
                 ::buffa::encoding::check_wire_type(
                     tag,
@@ -3129,6 +3162,24 @@ impl<'a> ::buffa::MessageView<'a> for JobView<'a> {
                 view.services
                     .push(
                         <super::super::__buffa::view::ServiceView as ::buffa::MessageView>::decode_view_ctx(
+                            sub,
+                            __sub_ctx,
+                        )?,
+                    );
+            }
+            18u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                ctx.register_element_memory(
+                    ::core::mem::size_of::<super::super::__buffa::view::JobInputView>(),
+                )?;
+                view.inputs
+                    .push(
+                        <super::super::__buffa::view::JobInputView as ::buffa::MessageView>::decode_view_ctx(
                             sub,
                             __sub_ctx,
                         )?,
@@ -3292,6 +3343,20 @@ impl<'a> ::buffa::MessageView<'a> for JobView<'a> {
                 .iter()
                 .map(|v| v.to_owned_from_source(__buffa_src))
                 .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
+            template: match self.template.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        super::super::JobTemplate,
+                        ::buffa::Inline<super::super::JobTemplate>,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
+            inputs: self
+                .inputs
+                .iter()
+                .map(|v| v.to_owned_from_source(__buffa_src))
+                .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -3403,6 +3468,22 @@ impl<'a> ::buffa::ViewEncode<'a> for JobView<'a> {
                     + inner_size as u64;
         }
         for v in &self.services {
+            let __slot = __cache.reserve();
+            let inner_size = v.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 2u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.template.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.template.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 2u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        for v in &self.inputs {
             let __slot = __cache.reserve();
             let inner_size = v.compute_size(__cache);
             __cache.set(__slot, inner_size);
@@ -3542,6 +3623,22 @@ impl<'a> ::buffa::ViewEncode<'a> for JobView<'a> {
             );
             v.write_to(__cache, buf);
         }
+        if self.template.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                17u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.template.write_to(__cache, buf);
+        }
+        for v in &self.inputs {
+            ::buffa::types::put_len_delimited_header(
+                18u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            v.write_to(__cache, buf);
+        }
         self.__buffa_unknown_fields.write_to(buf);
     }
 }
@@ -3647,6 +3744,14 @@ impl<'__a> ::serde::Serialize for JobView<'__a> {
         }
         if !self.services.is_empty() {
             __map.serialize_entry("services", &*self.services)?;
+        }
+        {
+            if let ::core::option::Option::Some(__v) = self.template.as_option() {
+                __map.serialize_entry("template", __v)?;
+            }
+        }
+        if !self.inputs.is_empty() {
+            __map.serialize_entry("inputs", &*self.inputs)?;
         }
         __map.end()
     }
@@ -3883,6 +3988,26 @@ impl JobOwnedView {
     ) -> &::buffa::RepeatedView<'_, super::super::__buffa::view::ServiceView<'_>> {
         &self.0.reborrow().services
     }
+    /// Set for a job made by a template component (job-level `uses:`).
+    ///
+    /// Field 17: `template`
+    #[must_use]
+    pub fn template(
+        &self,
+    ) -> &::buffa::MessageFieldView<super::super::__buffa::view::JobTemplateView<'_>> {
+        &self.0.reborrow().template
+    }
+    /// The template's inputs, as the caller gave them (`with:`), defaults
+    /// filled in. Its expressions read them as `inputs.<name>`; each is
+    /// evaluated in the job's context, so it may read what the job may.
+    ///
+    /// Field 18: `inputs`
+    #[must_use]
+    pub fn inputs(
+        &self,
+    ) -> &::buffa::RepeatedView<'_, super::super::__buffa::view::JobInputView<'_>> {
+        &self.0.reborrow().inputs
+    }
 }
 impl ::core::convert::From<::buffa::OwnedView<JobView<'static>>> for JobOwnedView {
     fn from(inner: ::buffa::OwnedView<JobView<'static>>) -> Self {
@@ -3904,6 +4029,726 @@ impl ::buffa::HasMessageView for super::super::Job {
     type ViewHandle = JobOwnedView;
 }
 impl ::serde::Serialize for JobOwnedView {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        ::serde::Serialize::serialize(&self.0, __s)
+    }
+}
+/// JobTemplate records where a job made by a template comes from.
+#[derive(Clone, Debug, Default)]
+pub struct JobTemplateView<'a> {
+    /// The pipeline's job key that uses the template. A template with one job
+    /// names it after the key; with several, each is "\<key\>/\<job\>".
+    ///
+    /// Field 1: `key`
+    pub key: &'a str,
+    /// The template's job this one is.
+    ///
+    /// Field 2: `job`
+    pub job: &'a str,
+    /// Where the template comes from: "./.kiln/components/\<name\>" for a local
+    /// one, the reference for a published one ("acme/templates/svc@v3").
+    ///
+    /// Field 3: `origin`
+    pub origin: &'a str,
+    /// A published template, from `kiln.lock` (empty for a local one).
+    ///
+    /// Field 4: `published`
+    pub published: ::buffa::MessageFieldView<
+        super::super::__buffa::view::PublishedComponentView<'a>,
+    >,
+    pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
+}
+impl<'a> ::buffa::MessageView<'a> for JobTemplateView<'a> {
+    type Owned = super::super::JobTemplate;
+    fn decode_view(buf: &'a [u8]) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
+        let __elem = ::core::cell::Cell::new(::buffa::DEFAULT_ELEMENT_MEMORY_LIMIT);
+        <Self as ::buffa::MessageView>::decode_view_ctx(
+            buf,
+            ::buffa::DecodeContext::new(::buffa::RECURSION_LIMIT, &__limit)
+                .with_element_memory(&__elem),
+        )
+    }
+    fn decode_view_with_ctx(
+        buf: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        <Self as ::buffa::MessageView>::decode_view_ctx(buf, ctx)
+    }
+    #[inline]
+    fn merge_view_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        cur: &'a [u8],
+        before_tag: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<&'a [u8], ::buffa::DecodeError> {
+        let _ = ctx;
+        #[allow(unused_variables)]
+        let view = self;
+        let mut cur = cur;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.key = ::buffa::types::borrow_str(&mut cur)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.job = ::buffa::types::borrow_str(&mut cur)?;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.origin = ::buffa::types::borrow_str(&mut cur)?;
+            }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.published.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.published = ::buffa::MessageFieldView::set(
+                            <super::super::__buffa::view::PublishedComponentView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
+                let span_len = before_tag.len() - cur.len();
+                view.__buffa_unknown_fields.push_record(before_tag, span_len, ctx)?;
+            }
+        }
+        ::core::result::Result::Ok(cur)
+    }
+    fn to_owned_message(
+        &self,
+    ) -> ::core::result::Result<super::super::JobTemplate, ::buffa::DecodeError> {
+        self.to_owned_from_source(None)
+    }
+    #[allow(clippy::useless_conversion, clippy::needless_update)]
+    fn to_owned_from_source(
+        &self,
+        __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+    ) -> ::core::result::Result<super::super::JobTemplate, ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::alloc::string::ToString as _;
+        let _ = __buffa_src;
+        ::core::result::Result::Ok(super::super::JobTemplate {
+            key: self.key.to_string(),
+            job: self.job.to_string(),
+            origin: self.origin.to_string(),
+            published: match self.published.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        super::super::PublishedComponent,
+                        ::buffa::Inline<super::super::PublishedComponent>,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
+            __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
+            ..::core::default::Default::default()
+        })
+    }
+}
+impl<'a> ::buffa::ViewEncode<'a> for JobTemplateView<'a> {
+    #[allow(clippy::needless_borrow, clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if !self.key.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.key) as u64;
+        }
+        if !self.job.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.job) as u64;
+        }
+        if !self.origin.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.origin) as u64;
+        }
+        if self.published.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.published.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u64;
+        ::buffa::saturate_size(size)
+    }
+    #[allow(clippy::needless_borrow)]
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if !self.key.is_empty() {
+            ::buffa::types::put_string_field(1u32, &self.key, buf);
+        }
+        if !self.job.is_empty() {
+            ::buffa::types::put_string_field(2u32, &self.job, buf);
+        }
+        if !self.origin.is_empty() {
+            ::buffa::types::put_string_field(3u32, &self.origin, buf);
+        }
+        if self.published.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                4u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.published.write_to(__cache, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+}
+/// Serializes this view as protobuf JSON.
+///
+/// Implicit-presence fields with default values are omitted, `required`
+/// fields are always emitted, explicit-presence (`optional`) fields are
+/// emitted only when set, bytes fields are base64-encoded, and enum
+/// values are their proto name strings.
+///
+/// This impl uses `serialize_map(None)` because the number of emitted
+/// fields depends on default-omission rules; serializers that require
+/// known map lengths (e.g. `bincode`) will return a runtime error.
+/// Use the owned message type for those formats.
+impl<'__a> ::serde::Serialize for JobTemplateView<'__a> {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        use ::serde::ser::SerializeMap as _;
+        let mut __map = __s.serialize_map(::core::option::Option::None)?;
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.key) {
+            __map.serialize_entry("key", self.key)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.job) {
+            __map.serialize_entry("job", self.job)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.origin) {
+            __map.serialize_entry("origin", self.origin)?;
+        }
+        {
+            if let ::core::option::Option::Some(__v) = self.published.as_option() {
+                __map.serialize_entry("published", __v)?;
+            }
+        }
+        __map.end()
+    }
+}
+impl<'a> ::buffa::MessageName for JobTemplateView<'a> {
+    const PACKAGE: &'static str = "kiln.v1";
+    const NAME: &'static str = "JobTemplate";
+    const FULL_NAME: &'static str = "kiln.v1.JobTemplate";
+    const TYPE_URL: &'static str = "type.googleapis.com/kiln.v1.JobTemplate";
+}
+::buffa::impl_default_view_instance!(JobTemplateView);
+::buffa::impl_view_reborrow!(JobTemplateView);
+/** Self-contained, `'static` owned view of a `JobTemplate` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`JobTemplateView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`JobTemplateView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+#[derive(Clone, Debug)]
+pub struct JobTemplateOwnedView(::buffa::OwnedView<JobTemplateView<'static>>);
+impl JobTemplateOwnedView {
+    /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+    ///
+    /// The view borrows directly from the buffer's data; the buffer is
+    /// retained inside the returned handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+    /// protobuf data.
+    pub fn decode(
+        bytes: ::buffa::bytes::Bytes,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            JobTemplateOwnedView(::buffa::OwnedView::decode(bytes)?),
+        )
+    }
+    /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+    /// max message size).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+    /// exceeds the configured limits.
+    pub fn decode_with_options(
+        bytes: ::buffa::bytes::Bytes,
+        opts: &::buffa::DecodeOptions,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            JobTemplateOwnedView(::buffa::OwnedView::decode_with_options(bytes, opts)?),
+        )
+    }
+    /// Build from an owned message via an encode → decode round-trip.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError::MessageTooLarge`] if the
+    /// message's encoded size exceeds the 2 GiB protobuf limit, or
+    /// another [`::buffa::DecodeError`] if the re-encoded bytes are
+    /// somehow invalid (should not happen for well-formed messages).
+    pub fn from_owned(
+        msg: &super::super::JobTemplate,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            JobTemplateOwnedView(::buffa::OwnedView::from_owned(msg)?),
+        )
+    }
+    /// Borrow the full [`JobTemplateView`] with its lifetime tied to `&self`.
+    #[must_use]
+    pub fn view(&self) -> &JobTemplateView<'_> {
+        self.0.reborrow()
+    }
+    /// Convert to the owned message type.
+    ///
+    /// Infallible: this type's constructors wire-decode their
+    /// buffer, and a view produced by wire decoding always
+    /// converts. Delegates to [`::buffa::OwnedView::to_owned_message`],
+    /// whose contract also governs handles converted from a raw
+    /// [`::buffa::OwnedView`].
+    #[must_use]
+    pub fn to_owned_message(&self) -> super::super::JobTemplate {
+        self.0.to_owned_message()
+    }
+    /// The underlying bytes buffer.
+    #[must_use]
+    pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+        self.0.bytes()
+    }
+    /// Consume the handle, returning the underlying bytes buffer.
+    #[must_use]
+    pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+        self.0.into_bytes()
+    }
+    /// The pipeline's job key that uses the template. A template with one job
+    /// names it after the key; with several, each is "\<key\>/\<job\>".
+    ///
+    /// Field 1: `key`
+    #[must_use]
+    pub fn key(&self) -> &'_ str {
+        self.0.reborrow().key
+    }
+    /// The template's job this one is.
+    ///
+    /// Field 2: `job`
+    #[must_use]
+    pub fn job(&self) -> &'_ str {
+        self.0.reborrow().job
+    }
+    /// Where the template comes from: "./.kiln/components/\<name\>" for a local
+    /// one, the reference for a published one ("acme/templates/svc@v3").
+    ///
+    /// Field 3: `origin`
+    #[must_use]
+    pub fn origin(&self) -> &'_ str {
+        self.0.reborrow().origin
+    }
+    /// A published template, from `kiln.lock` (empty for a local one).
+    ///
+    /// Field 4: `published`
+    #[must_use]
+    pub fn published(
+        &self,
+    ) -> &::buffa::MessageFieldView<
+        super::super::__buffa::view::PublishedComponentView<'_>,
+    > {
+        &self.0.reborrow().published
+    }
+}
+impl ::core::convert::From<::buffa::OwnedView<JobTemplateView<'static>>>
+for JobTemplateOwnedView {
+    fn from(inner: ::buffa::OwnedView<JobTemplateView<'static>>) -> Self {
+        JobTemplateOwnedView(inner)
+    }
+}
+impl ::core::convert::From<JobTemplateOwnedView>
+for ::buffa::OwnedView<JobTemplateView<'static>> {
+    fn from(wrapper: JobTemplateOwnedView) -> Self {
+        wrapper.0
+    }
+}
+impl ::core::convert::AsRef<::buffa::OwnedView<JobTemplateView<'static>>>
+for JobTemplateOwnedView {
+    fn as_ref(&self) -> &::buffa::OwnedView<JobTemplateView<'static>> {
+        &self.0
+    }
+}
+impl ::buffa::HasMessageView for super::super::JobTemplate {
+    type View<'a> = JobTemplateView<'a>;
+    type ViewHandle = JobTemplateOwnedView;
+}
+impl ::serde::Serialize for JobTemplateOwnedView {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        ::serde::Serialize::serialize(&self.0, __s)
+    }
+}
+/// JobInput is one input of a template, for the jobs it makes.
+#[derive(Clone, Debug, Default)]
+pub struct JobInputView<'a> {
+    /// Its name, a CEL identifier.
+    ///
+    /// Field 1: `name`
+    pub name: &'a str,
+    /// Its CEL type: "string", "bool", "int" or "list(string)".
+    ///
+    /// Field 2: `type`
+    pub r#type: &'a str,
+    /// Its value: text for a string, otherwise a literal in the output file
+    /// format or a single expression of the type.
+    ///
+    /// Field 3: `value`
+    pub value: ::buffa::MessageFieldView<super::super::__buffa::view::TemplateView<'a>>,
+    pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
+}
+impl<'a> ::buffa::MessageView<'a> for JobInputView<'a> {
+    type Owned = super::super::JobInput;
+    fn decode_view(buf: &'a [u8]) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        let __limit = ::core::cell::Cell::new(::buffa::DEFAULT_UNKNOWN_FIELD_LIMIT);
+        let __elem = ::core::cell::Cell::new(::buffa::DEFAULT_ELEMENT_MEMORY_LIMIT);
+        <Self as ::buffa::MessageView>::decode_view_ctx(
+            buf,
+            ::buffa::DecodeContext::new(::buffa::RECURSION_LIMIT, &__limit)
+                .with_element_memory(&__elem),
+        )
+    }
+    fn decode_view_with_ctx(
+        buf: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        <Self as ::buffa::MessageView>::decode_view_ctx(buf, ctx)
+    }
+    #[inline]
+    fn merge_view_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        cur: &'a [u8],
+        before_tag: &'a [u8],
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<&'a [u8], ::buffa::DecodeError> {
+        let _ = ctx;
+        #[allow(unused_variables)]
+        let view = self;
+        let mut cur = cur;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.name = ::buffa::types::borrow_str(&mut cur)?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.r#type = ::buffa::types::borrow_str(&mut cur)?;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.value.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.value = ::buffa::MessageFieldView::set(
+                            <super::super::__buffa::view::TemplateView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
+                let span_len = before_tag.len() - cur.len();
+                view.__buffa_unknown_fields.push_record(before_tag, span_len, ctx)?;
+            }
+        }
+        ::core::result::Result::Ok(cur)
+    }
+    fn to_owned_message(
+        &self,
+    ) -> ::core::result::Result<super::super::JobInput, ::buffa::DecodeError> {
+        self.to_owned_from_source(None)
+    }
+    #[allow(clippy::useless_conversion, clippy::needless_update)]
+    fn to_owned_from_source(
+        &self,
+        __buffa_src: ::core::option::Option<&::buffa::bytes::Bytes>,
+    ) -> ::core::result::Result<super::super::JobInput, ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::alloc::string::ToString as _;
+        let _ = __buffa_src;
+        ::core::result::Result::Ok(super::super::JobInput {
+            name: self.name.to_string(),
+            r#type: self.r#type.to_string(),
+            value: match self.value.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        super::super::Template,
+                        ::buffa::Inline<super::super::Template>,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
+            __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
+            ..::core::default::Default::default()
+        })
+    }
+}
+impl<'a> ::buffa::ViewEncode<'a> for JobInputView<'a> {
+    #[allow(clippy::needless_borrow, clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if !self.name.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.name) as u64;
+        }
+        if !self.r#type.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.r#type) as u64;
+        }
+        if self.value.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.value.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        size += self.__buffa_unknown_fields.encoded_len() as u64;
+        ::buffa::saturate_size(size)
+    }
+    #[allow(clippy::needless_borrow)]
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if !self.name.is_empty() {
+            ::buffa::types::put_string_field(1u32, &self.name, buf);
+        }
+        if !self.r#type.is_empty() {
+            ::buffa::types::put_string_field(2u32, &self.r#type, buf);
+        }
+        if self.value.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                3u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.value.write_to(__cache, buf);
+        }
+        self.__buffa_unknown_fields.write_to(buf);
+    }
+}
+/// Serializes this view as protobuf JSON.
+///
+/// Implicit-presence fields with default values are omitted, `required`
+/// fields are always emitted, explicit-presence (`optional`) fields are
+/// emitted only when set, bytes fields are base64-encoded, and enum
+/// values are their proto name strings.
+///
+/// This impl uses `serialize_map(None)` because the number of emitted
+/// fields depends on default-omission rules; serializers that require
+/// known map lengths (e.g. `bincode`) will return a runtime error.
+/// Use the owned message type for those formats.
+impl<'__a> ::serde::Serialize for JobInputView<'__a> {
+    fn serialize<__S: ::serde::Serializer>(
+        &self,
+        __s: __S,
+    ) -> ::core::result::Result<__S::Ok, __S::Error> {
+        use ::serde::ser::SerializeMap as _;
+        let mut __map = __s.serialize_map(::core::option::Option::None)?;
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.name) {
+            __map.serialize_entry("name", self.name)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.r#type) {
+            __map.serialize_entry("type", self.r#type)?;
+        }
+        {
+            if let ::core::option::Option::Some(__v) = self.value.as_option() {
+                __map.serialize_entry("value", __v)?;
+            }
+        }
+        __map.end()
+    }
+}
+impl<'a> ::buffa::MessageName for JobInputView<'a> {
+    const PACKAGE: &'static str = "kiln.v1";
+    const NAME: &'static str = "JobInput";
+    const FULL_NAME: &'static str = "kiln.v1.JobInput";
+    const TYPE_URL: &'static str = "type.googleapis.com/kiln.v1.JobInput";
+}
+::buffa::impl_default_view_instance!(JobInputView);
+::buffa::impl_view_reborrow!(JobInputView);
+/** Self-contained, `'static` owned view of a `JobInput` message.
+
+ Wraps [`::buffa::OwnedView`]`<`[`JobInputView`]`<'static>>`: the decoded view and the [`::buffa::bytes::Bytes`] buffer it borrows from travel together, so the handle is `'static` and `Send + Sync` — suitable for async handlers, spawned tasks, and anywhere a `'static` bound is required.
+
+ Field accessors return borrows tied to `&self`. Use [`Self::view`] to get the full [`JobInputView`] when you need struct patterns, iteration helpers, or to pass the view to lifetime-parameterised code.*/
+#[derive(Clone, Debug)]
+pub struct JobInputOwnedView(::buffa::OwnedView<JobInputView<'static>>);
+impl JobInputOwnedView {
+    /// Decode an owned view from a [`::buffa::bytes::Bytes`] buffer.
+    ///
+    /// The view borrows directly from the buffer's data; the buffer is
+    /// retained inside the returned handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer contains invalid
+    /// protobuf data.
+    pub fn decode(
+        bytes: ::buffa::bytes::Bytes,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(JobInputOwnedView(::buffa::OwnedView::decode(bytes)?))
+    }
+    /// Decode with custom [`::buffa::DecodeOptions`] (recursion limit,
+    /// max message size).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError`] if the buffer is invalid or
+    /// exceeds the configured limits.
+    pub fn decode_with_options(
+        bytes: ::buffa::bytes::Bytes,
+        opts: &::buffa::DecodeOptions,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            JobInputOwnedView(::buffa::OwnedView::decode_with_options(bytes, opts)?),
+        )
+    }
+    /// Build from an owned message via an encode → decode round-trip.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`::buffa::DecodeError::MessageTooLarge`] if the
+    /// message's encoded size exceeds the 2 GiB protobuf limit, or
+    /// another [`::buffa::DecodeError`] if the re-encoded bytes are
+    /// somehow invalid (should not happen for well-formed messages).
+    pub fn from_owned(
+        msg: &super::super::JobInput,
+    ) -> ::core::result::Result<Self, ::buffa::DecodeError> {
+        ::core::result::Result::Ok(
+            JobInputOwnedView(::buffa::OwnedView::from_owned(msg)?),
+        )
+    }
+    /// Borrow the full [`JobInputView`] with its lifetime tied to `&self`.
+    #[must_use]
+    pub fn view(&self) -> &JobInputView<'_> {
+        self.0.reborrow()
+    }
+    /// Convert to the owned message type.
+    ///
+    /// Infallible: this type's constructors wire-decode their
+    /// buffer, and a view produced by wire decoding always
+    /// converts. Delegates to [`::buffa::OwnedView::to_owned_message`],
+    /// whose contract also governs handles converted from a raw
+    /// [`::buffa::OwnedView`].
+    #[must_use]
+    pub fn to_owned_message(&self) -> super::super::JobInput {
+        self.0.to_owned_message()
+    }
+    /// The underlying bytes buffer.
+    #[must_use]
+    pub fn bytes(&self) -> &::buffa::bytes::Bytes {
+        self.0.bytes()
+    }
+    /// Consume the handle, returning the underlying bytes buffer.
+    #[must_use]
+    pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
+        self.0.into_bytes()
+    }
+    /// Its name, a CEL identifier.
+    ///
+    /// Field 1: `name`
+    #[must_use]
+    pub fn name(&self) -> &'_ str {
+        self.0.reborrow().name
+    }
+    /// Its CEL type: "string", "bool", "int" or "list(string)".
+    ///
+    /// Field 2: `type`
+    #[must_use]
+    pub fn r#type(&self) -> &'_ str {
+        self.0.reborrow().r#type
+    }
+    /// Its value: text for a string, otherwise a literal in the output file
+    /// format or a single expression of the type.
+    ///
+    /// Field 3: `value`
+    #[must_use]
+    pub fn value(
+        &self,
+    ) -> &::buffa::MessageFieldView<super::super::__buffa::view::TemplateView<'_>> {
+        &self.0.reborrow().value
+    }
+}
+impl ::core::convert::From<::buffa::OwnedView<JobInputView<'static>>>
+for JobInputOwnedView {
+    fn from(inner: ::buffa::OwnedView<JobInputView<'static>>) -> Self {
+        JobInputOwnedView(inner)
+    }
+}
+impl ::core::convert::From<JobInputOwnedView>
+for ::buffa::OwnedView<JobInputView<'static>> {
+    fn from(wrapper: JobInputOwnedView) -> Self {
+        wrapper.0
+    }
+}
+impl ::core::convert::AsRef<::buffa::OwnedView<JobInputView<'static>>>
+for JobInputOwnedView {
+    fn as_ref(&self) -> &::buffa::OwnedView<JobInputView<'static>> {
+        &self.0
+    }
+}
+impl ::buffa::HasMessageView for super::super::JobInput {
+    type View<'a> = JobInputView<'a>;
+    type ViewHandle = JobInputOwnedView;
+}
+impl ::serde::Serialize for JobInputOwnedView {
     fn serialize<__S: ::serde::Serializer>(
         &self,
         __s: __S,
@@ -10721,6 +11566,12 @@ pub struct StepSecretView<'a> {
     ///
     /// Field 2: `env`
     pub env: &'a str,
+    /// The file's name in $KILN_SECRETS; empty means `name`. A template's
+    /// grants keep the template's own name here when the caller maps them to
+    /// one of its secrets.
+    ///
+    /// Field 3: `file`
+    pub file: &'a str,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for StepSecretView<'a> {
@@ -10767,6 +11618,13 @@ impl<'a> ::buffa::MessageView<'a> for StepSecretView<'a> {
                 )?;
                 view.env = ::buffa::types::borrow_str(&mut cur)?;
             }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.file = ::buffa::types::borrow_str(&mut cur)?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
                 let span_len = before_tag.len() - cur.len();
@@ -10791,6 +11649,7 @@ impl<'a> ::buffa::MessageView<'a> for StepSecretView<'a> {
         ::core::result::Result::Ok(super::super::StepSecret {
             name: self.name.to_string(),
             env: self.env.to_string(),
+            file: self.file.to_string(),
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -10808,6 +11667,9 @@ impl<'a> ::buffa::ViewEncode<'a> for StepSecretView<'a> {
         if !self.env.is_empty() {
             size += 1u64 + ::buffa::types::string_encoded_len(&self.env) as u64;
         }
+        if !self.file.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.file) as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -10824,6 +11686,9 @@ impl<'a> ::buffa::ViewEncode<'a> for StepSecretView<'a> {
         }
         if !self.env.is_empty() {
             ::buffa::types::put_string_field(2u32, &self.env, buf);
+        }
+        if !self.file.is_empty() {
+            ::buffa::types::put_string_field(3u32, &self.file, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -10851,6 +11716,9 @@ impl<'__a> ::serde::Serialize for StepSecretView<'__a> {
         }
         if !::buffa::json_helpers::skip_if::is_empty_str(self.env) {
             __map.serialize_entry("env", self.env)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.file) {
+            __map.serialize_entry("file", self.file)?;
         }
         __map.end()
     }
@@ -10956,6 +11824,15 @@ impl StepSecretOwnedView {
     #[must_use]
     pub fn env(&self) -> &'_ str {
         self.0.reborrow().env
+    }
+    /// The file's name in $KILN_SECRETS; empty means `name`. A template's
+    /// grants keep the template's own name here when the caller maps them to
+    /// one of its secrets.
+    ///
+    /// Field 3: `file`
+    #[must_use]
+    pub fn file(&self) -> &'_ str {
+        self.0.reborrow().file
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<StepSecretView<'static>>>
@@ -12568,6 +13445,11 @@ pub struct LocationView<'a> {
     ///
     /// Field 2: `column`
     pub column: u32,
+    /// The file, relative to the repository's root, when it isn't the
+    /// pipeline file: a template's component.yaml.
+    ///
+    /// Field 3: `file`
+    pub file: &'a str,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for LocationView<'a> {
@@ -12614,6 +13496,13 @@ impl<'a> ::buffa::MessageView<'a> for LocationView<'a> {
                 )?;
                 view.column = ::buffa::types::decode_uint32(&mut cur)?;
             }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.file = ::buffa::types::borrow_str(&mut cur)?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
                 let span_len = before_tag.len() - cur.len();
@@ -12638,6 +13527,7 @@ impl<'a> ::buffa::MessageView<'a> for LocationView<'a> {
         ::core::result::Result::Ok(super::super::Location {
             line: self.line,
             column: self.column,
+            file: self.file.to_string(),
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -12655,6 +13545,9 @@ impl<'a> ::buffa::ViewEncode<'a> for LocationView<'a> {
         if self.column != 0u32 {
             size += 1u64 + ::buffa::types::uint32_encoded_len(self.column) as u64;
         }
+        if !self.file.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.file) as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -12671,6 +13564,9 @@ impl<'a> ::buffa::ViewEncode<'a> for LocationView<'a> {
         }
         if self.column != 0u32 {
             ::buffa::types::put_uint32_field(2u32, self.column, buf);
+        }
+        if !self.file.is_empty() {
+            ::buffa::types::put_string_field(3u32, &self.file, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -12703,6 +13599,9 @@ impl<'__a> ::serde::Serialize for LocationView<'__a> {
                     "column",
                     &::buffa::json_helpers::ProtoJson(&self.column),
                 )?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.file) {
+            __map.serialize_entry("file", self.file)?;
         }
         __map.end()
     }
@@ -12806,6 +13705,14 @@ impl LocationOwnedView {
     #[must_use]
     pub fn column(&self) -> u32 {
         self.0.reborrow().column
+    }
+    /// The file, relative to the repository's root, when it isn't the
+    /// pipeline file: a template's component.yaml.
+    ///
+    /// Field 3: `file`
+    #[must_use]
+    pub fn file(&self) -> &'_ str {
+        self.0.reborrow().file
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<LocationView<'static>>>

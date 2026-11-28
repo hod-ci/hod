@@ -72,7 +72,7 @@ enum Cmd {
     #[command(after_help = "Examples:
   kiln plan                                     a push of this branch
   kiln plan --event pull_request --base main    a pull request into main
-  kiln plan --event tag --ref v1.2.0 --expand   a tag, with cache presets expanded")]
+  kiln plan --event tag --ref v1.2.0 --expand   a tag, with cache presets and templates expanded")]
     Plan(PlanArgs),
     /// Run a pipeline on this machine, in Docker containers
     #[command(after_help = "Examples:
@@ -151,7 +151,8 @@ pub(crate) struct FileArg {
 struct PlanArgs {
     #[command(flatten)]
     file: FileArg,
-    /// Also show what cache presets expand to
+    /// Also show what cache presets and templates expand to: a template's
+    /// inputs, and which of its steps came from the pipeline
     #[arg(long)]
     expand: bool,
     #[command(flatten)]

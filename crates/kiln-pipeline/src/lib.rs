@@ -146,16 +146,26 @@ pub fn has_secrets(job: &ir::Job) -> bool {
         .any(|s| !s.secrets.is_empty() || !s.identities.is_empty())
 }
 
+/// The name a granted secret's file has in `$KILN_SECRETS`: the secret's
+/// own name, or, for a template's grant that the caller mapped to one of
+/// its secrets, the template's name for it.
+pub fn secret_file(g: &ir::StepSecret) -> &str {
+    if g.file.is_empty() { &g.name } else { &g.file }
+}
+
 /// A job name that is safe as a file name and in a container name. Plain
-/// job names are already; a matrix instance's, such as `test (linux, 1.22)`,
+/// job names are already, but for the `/` of a template's jobs
+/// (`svc/build`), which becomes `.`: a job key can't hold one, so the name
+/// stays unique. A matrix instance's, such as `test (linux, 1.22)`,
 /// becomes `test.linux-1.22.<hash>`: its values with anything but letters,
 /// digits, `_`, `.` and `-` replaced, and a hash of the whole name, so two
 /// instances never share one. Only the name is needed, so the engine, the
 /// runner and storage agree without the pipeline.
 pub fn path_name(name: &str) -> String {
     let Some((key, values)) = name.split_once(" (") else {
-        return name.to_string();
+        return name.replace('/', ".");
     };
+    let key = key.replace('/', ".");
     let values = values.strip_suffix(')').unwrap_or(values);
     let mut safe: String = values
         .split(", ")
@@ -261,6 +271,8 @@ mod tests {
     #[test]
     fn path_names_are_safe_and_distinct() {
         assert_eq!(path_name("build"), "build");
+        assert_eq!(path_name("svc/build"), "svc.build");
+        assert!(path_name("svc/build (linux)").starts_with("svc.build.linux."));
         let a = path_name("test (linux, 1.22)");
         assert!(a.starts_with("test.linux-1.22."), "{a}");
         let b = path_name("test (node:20, ubuntu/22.04)");

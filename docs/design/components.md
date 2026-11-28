@@ -433,11 +433,15 @@ What C2 left for later:
 
 ### Phase C3: Templates and the egress guard
 Built in four commits after the docs (plan approved 2026-11-28):
-- [ ] **A. Local templates.**
+- [x] **A. Local templates** (built 2026-11-28).
   - Compiler: `compile/template.rs`, expansion at the YAML node level before jobs compile, `<key>/<job>` names, the caller key allowlist, `inputs.*` in CEL, the `steps` input, the secrets mapping.
   - IR: `Job.template`, `Job.inputs`, `Location.file`.
   - Runtime: `inputs` bound when expressions are evaluated.
   - `kiln plan --expand`.
+  - What A left for later:
+    - `inputs.*` in `runs-on`;
+    - `kiln component test` examples for templates;
+    - outputs of the caller's steps, read from other jobs.
 - [ ] **B. Published templates:** refs collected in two passes (the pipeline's, then its templates'), in the CLI, the server and `kiln components update`; one flat closure in `kiln.lock`.
 - [ ] **C. Guards:**
   - `guards:`, `lifetime: job`, `needs: { gateway: true }` and the policy;

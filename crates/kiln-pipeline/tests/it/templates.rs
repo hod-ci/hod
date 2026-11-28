@@ -1,0 +1,467 @@
+//! Compiling pipelines whose jobs come from templates (job-level `uses:`,
+//! docs/design/components.md, section 9), with the repository's files in
+//! memory.
+
+use std::collections::HashMap;
+
+use kiln_cel::Checker;
+use kiln_pipeline::{MapFiles, Pipeline, compile_with_files, ir};
+
+fn checker() -> Checker {
+    Checker::new(kiln_proto::DESCRIPTOR_SET).expect("checker")
+}
+
+/// A two-job template with every kind of input, a steps input and a
+/// secret.
+const SERVICE: &str = r#"name: rust-service
+inputs:
+  toolchain: {type: string, default: stable}
+  release: {type: bool, default: "false"}
+  features: {type: list(string), default: []}
+  test: {type: steps, default: []}
+secrets: [registry]
+jobs:
+  build:
+    image: 'rust:${{ inputs.toolchain }}'
+    env:
+      FEATURES: '${{ inputs.features.join(",") }}'
+    steps:
+      - id: compile
+        run: cargo build
+        outputs: {version: string}
+      - steps: ${{ inputs.test }}
+  publish:
+    needs: [build]
+    if: inputs.release
+    steps:
+      - run: cargo publish
+        secrets: [registry]
+"#;
+
+/// A one-job template.
+const LINT: &str = r#"name: lint
+inputs: {strict: {type: bool, default: "true"}}
+jobs:
+  lint:
+    env: {STRICT: '${{ inputs.strict }}'}
+    steps: [{run: cargo clippy}]
+"#;
+
+/// A step component a template's step uses.
+const SETUP: &str = r#"name: setup
+runs: job
+entrypoint: setup.sh
+shell: sh
+needs: {secrets: [registry]}
+"#;
+
+/// A file in the repository: path, contents.
+type File = (&'static str, &'static str);
+
+fn files(extra: &[File]) -> MapFiles {
+    let mut f = MapFiles::default();
+    f.insert(
+        ".kiln/components/rust-service/component.yaml",
+        SERVICE,
+        false,
+    );
+    f.insert(".kiln/components/lint/component.yaml", LINT, false);
+    f.insert(".kiln/components/setup/component.yaml", SETUP, false);
+    f.insert(".kiln/components/setup/setup.sh", "true\n", false);
+    for (path, contents) in extra {
+        f.insert(path, *contents, false);
+    }
+    f
+}
+
+fn compile(src: &str, files: &MapFiles) -> Result<Pipeline, String> {
+    compile_with_files(".kiln/pipeline.yaml", src, files, &mut checker()).map_err(|d| d.to_string())
+}
+
+fn job<'a>(p: &'a Pipeline, name: &str) -> &'a ir::Job {
+    p.ir.jobs
+        .iter()
+        .find(|j| j.name == name)
+        .unwrap_or_else(|| {
+            let names: Vec<&str> = p.ir.jobs.iter().map(|j| j.name.as_str()).collect();
+            panic!("no job {name}; jobs are {names:?}")
+        })
+}
+
+const PIPELINE: &str = r#"version: 0
+on: [push]
+jobs:
+  lint:
+    uses: ./.kiln/components/lint
+  svc:
+    uses: ./.kiln/components/rust-service
+    needs: [lint]
+    if: event.branch == "main"
+    with:
+      toolchain: '1.${{ 80 + 2 }}'
+      release: true
+      test:
+        - run: cargo test
+          name: tests
+        - run: echo "$V"
+          env: {V: '${{ steps.compile.outputs.version }}'}
+    secrets: {registry: CRATES_TOKEN}
+  report:
+    needs: [svc]
+    env:
+      V: '${{ jobs["svc/build"].outputs.version }}'
+    steps: [{run: echo "$V"}]
+"#;
+
+#[test]
+fn a_template_makes_its_jobs() {
+    let p = compile(PIPELINE, &files(&[])).unwrap_or_else(|d| panic!("{d}"));
+    let names: Vec<&str> = p.ir.jobs.iter().map(|j| j.name.as_str()).collect();
+    assert_eq!(names, ["lint", "report", "svc/build", "svc/publish"]);
+
+    // A one-job template takes the caller's key.
+    let lint = job(&p, "lint");
+    let t = lint.template.as_option().unwrap();
+    assert_eq!(
+        (t.key.as_str(), t.job.as_str(), t.origin.as_str()),
+        ("lint", "lint", "./.kiln/components/lint")
+    );
+
+    let build = job(&p, "svc/build");
+    let t = build.template.as_option().unwrap();
+    assert_eq!((t.key.as_str(), t.job.as_str()), ("svc", "build"));
+    assert_eq!(
+        build.location.as_option().unwrap().file,
+        ".kiln/components/rust-service/component.yaml"
+    );
+    // The caller's needs apply to every job; siblings are renamed.
+    assert_eq!(build.needs, ["lint"]);
+    let publish = job(&p, "svc/publish");
+    assert_eq!(publish.needs, ["svc/build", "lint"]);
+    // A need on the caller's key waits for all of its jobs.
+    assert_eq!(job(&p, "report").needs, ["svc/build", "svc/publish"]);
+
+    // The caller's steps are placed, in the pipeline's file.
+    let steps: Vec<&str> = build.steps.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(steps, ["cargo build", "tests", "echo \"$V\""]);
+    assert_eq!(
+        build.steps[0].location.as_option().unwrap().file,
+        ".kiln/components/rust-service/component.yaml"
+    );
+    assert_eq!(build.steps[1].location.as_option().unwrap().file, "");
+
+    // The caller's if: is ANDed into each job's.
+    assert_eq!(
+        publish.condition.as_option().unwrap().source,
+        r#"(event.branch == "main") && (inputs.release)"#
+    );
+    assert_eq!(
+        build.condition.as_option().unwrap().source,
+        r#"event.branch == "main""#
+    );
+
+    // The template's secret is renamed to the caller's; its file keeps
+    // the template's name.
+    let g = &publish.steps[0].secrets[0];
+    assert_eq!(
+        (g.name.as_str(), kiln_pipeline::secret_file(g)),
+        ("CRATES_TOKEN", "registry")
+    );
+
+    // Inputs are kept as given, defaults filled in, and read at run time.
+    let inputs: Vec<(&str, &str)> = build
+        .inputs
+        .iter()
+        .map(|i| (i.name.as_str(), i.r#type.as_str()))
+        .collect();
+    assert_eq!(
+        inputs,
+        [
+            ("toolchain", "string"),
+            ("release", "bool"),
+            ("features", "list(string)")
+        ]
+    );
+    let ev = ir::Event {
+        r#type: "push".into(),
+        branch: "main".into(),
+        ..Default::default()
+    };
+    let vars = p.eval_vars(&ev).unwrap();
+    let ctx = p.context(Some(build), &ev, &vars, Some(&HashMap::new()));
+    let image = p.template(build.image.as_option(), &ctx).unwrap();
+    assert_eq!(image, ("rust:1.82".to_string(), true));
+    let features = p.template(build.env.get("FEATURES"), &ctx).unwrap();
+    assert_eq!(features.0, "");
+    let ctx = p.context(Some(publish), &ev, &vars, Some(&HashMap::new()));
+    assert_eq!(
+        p.condition(publish.condition.as_option(), &ctx).unwrap(),
+        kiln_pipeline::Tri::True
+    );
+}
+
+#[test]
+fn a_template_job_takes_the_callers_matrix() {
+    let src = r#"version: 0
+on: [push]
+jobs:
+  lint:
+    uses: ./.kiln/components/lint
+    matrix: {os: [linux, macos]}
+  after:
+    needs: [lint]
+    steps: [{run: x}]
+"#;
+    let p = compile(src, &files(&[])).unwrap_or_else(|d| panic!("{d}"));
+    let names: Vec<&str> = p.ir.jobs.iter().map(|j| j.name.as_str()).collect();
+    assert_eq!(names, ["after", "lint (linux)", "lint (macos)"]);
+    assert_eq!(
+        job(&p, "lint (linux)").matrix.as_option().unwrap().job,
+        "lint"
+    );
+    assert_eq!(job(&p, "after").needs, ["lint"]);
+}
+
+#[test]
+fn a_template_step_uses_a_component_granted_by_the_template() {
+    let t = r#"name: t
+secrets: [registry]
+jobs:
+  j:
+    secrets: [registry]
+    steps: [{uses: ./.kiln/components/setup}]
+"#;
+    let src = r#"version: 0
+on: [push]
+jobs:
+  x:
+    uses: ./.kiln/components/t
+    secrets: {registry: ORG_REGISTRY}
+"#;
+    let p = compile(src, &files(&[(".kiln/components/t/component.yaml", t)]))
+        .unwrap_or_else(|d| panic!("{d}"));
+    let g = &job(&p, "x").steps[0].secrets[0];
+    assert_eq!(
+        (g.name.as_str(), g.file.as_str()),
+        ("ORG_REGISTRY", "registry")
+    );
+}
+
+/// Each case: the pipeline's jobs, extra files, and substrings the
+/// diagnostics must contain.
+const ERROR_CASES: &[(&str, &str, &[File], &[&str])] = &[
+    (
+        "a key the caller can't set",
+        "  x:\n    uses: ./.kiln/components/lint\n    image: alpine\n    env: {A: b}\n",
+        &[],
+        &[
+            "job x: image can't be set on a job that uses a template",
+            "job x: env can't be set on a job that uses a template",
+        ],
+    ),
+    (
+        "an unknown input and a missing required one",
+        "  x:\n    uses: ./.kiln/components/req\n    with: {colour: red}\n",
+        &[(
+            ".kiln/components/req/component.yaml",
+            "name: req\ninputs: {color: string}\njobs:\n  j:\n    steps: [{run: x}]\n",
+        )],
+        &[
+            r#"job x: with: ./.kiln/components/req has no input "colour" (did you mean "color"?)"#,
+            r#"missing input "color" (string)"#,
+        ],
+    ),
+    (
+        "an input of the wrong type",
+        "  x:\n    uses: ./.kiln/components/lint\n    with: {strict: '${{ event.branch }}'}\n",
+        &[],
+        &["job x: with: strict: the input is bool"],
+    ),
+    (
+        "inputs outside a template",
+        "  x:\n    env: {A: '${{ inputs.a }}'}\n    steps: [{run: x}]\n",
+        &[],
+        &["inputs.a: inputs.* exist only in a template's component.yaml"],
+    ),
+    (
+        "the caller's steps reading the template's inputs",
+        "  svc:\n    uses: ./.kiln/components/rust-service\n    secrets: {registry: R}\n    with:\n      test: [{run: x, env: {A: '${{ inputs.toolchain }}'}}]\n",
+        &[],
+        &["the steps you give a template can't read its inputs"],
+    ),
+    (
+        "an input the template doesn't have",
+        "  x:\n    uses: ./.kiln/components/typo\n",
+        &[(
+            ".kiln/components/typo/component.yaml",
+            "name: typo\ninputs: {strict: {type: bool, default: \"true\"}}\njobs:\n  j:\n    if: inputs.stric\n    steps: [{run: x}]\n",
+        )],
+        &[r#"inputs.stric: the template has no input "stric" (did you mean "inputs.strict"?)"#],
+    ),
+    (
+        "an unmapped secret, and one the template doesn't take",
+        "  svc:\n    uses: ./.kiln/components/rust-service\n    secrets: {token: X}\n",
+        &[],
+        &[
+            r#"job svc: secrets: ./.kiln/components/rust-service has no secret "token""#,
+            r#"needs its secret "registry" mapped to one of yours"#,
+        ],
+    ),
+    (
+        "secrets as a list",
+        "  svc:\n    uses: ./.kiln/components/rust-service\n    secrets: [registry]\n",
+        &[],
+        &["secrets: maps the template's names to yours, such as {registry: MY_SECRET}"],
+    ),
+    (
+        "a grant the template doesn't declare",
+        "  x:\n    uses: ./.kiln/components/undeclared\n",
+        &[(
+            ".kiln/components/undeclared/component.yaml",
+            "name: u\njobs:\n  j:\n    steps: [{run: x, secrets: [OTHER]}]\n",
+        )],
+        &["secrets: OTHER isn't in the template's secrets:"],
+    ),
+    (
+        "a template's job needing a job outside it",
+        "  x:\n    uses: ./.kiln/components/outside\n  other:\n    steps: [{run: x}]\n",
+        &[(
+            ".kiln/components/outside/component.yaml",
+            "name: o\njobs:\n  a:\n    steps: [{run: x}]\n  b:\n    needs: [other]\n    steps: [{run: x}]\n",
+        )],
+        &[r#"job x/b: needs "other", which isn't one of the template's jobs"#],
+    ),
+    (
+        "nesting",
+        "  x:\n    uses: ./.kiln/components/nest\n",
+        &[(
+            ".kiln/components/nest/component.yaml",
+            "name: n\njobs:\n  j:\n    uses: ./.kiln/components/lint\n    steps: [{run: x}]\n",
+        )],
+        &["job x: uses: a template's job can't use another template; templates don't nest"],
+    ),
+    (
+        "a step component as a job's uses",
+        "  x:\n    uses: ./.kiln/components/setup\n",
+        &[],
+        &["job x: uses: ./.kiln/components/setup is a step component"],
+    ),
+    (
+        "a template as a step's uses",
+        "  x:\n    steps: [{uses: ./.kiln/components/lint}]\n",
+        &[],
+        &["job x: step 1: uses: ./.kiln/components/lint is a template"],
+    ),
+    (
+        "a matrix on both sides",
+        "  x:\n    uses: ./.kiln/components/m\n    matrix: {os: [a, b]}\n",
+        &[(
+            ".kiln/components/m/component.yaml",
+            "name: m\njobs:\n  j:\n    matrix: {v: [1, 2]}\n    steps: [{run: x}]\n",
+        )],
+        &["job x: matrix: the job that uses the template has a matrix:"],
+    ),
+    (
+        "a step component's keys in a template",
+        "  x:\n    uses: ./.kiln/components/mixed\n",
+        &[(
+            ".kiln/components/mixed/component.yaml",
+            "name: m\nruns: job\njobs:\n  j:\n    steps: [{run: x}]\n",
+        )],
+        &["component: runs is for step components; a template"],
+    ),
+    (
+        "a steps input in a step component",
+        "  x:\n    steps: [{uses: ./.kiln/components/stepin}]\n",
+        &[
+            (
+                ".kiln/components/stepin/component.yaml",
+                "name: s\nruns: job\nentrypoint: run.sh\nshell: sh\ninputs: {more: steps}\n",
+            ),
+            (".kiln/components/stepin/run.sh", "true\n"),
+        ],
+        &["inputs: more: steps inputs are for templates"],
+    ),
+    (
+        "a placeholder outside a template",
+        "  x:\n    steps: [{steps: '${{ inputs.test }}'}]\n",
+        &[],
+        &["job x: step 1: steps: places a template's steps input"],
+    ),
+    (
+        "a placeholder for an input that isn't steps",
+        "  x:\n    uses: ./.kiln/components/badplace\n",
+        &[(
+            ".kiln/components/badplace/component.yaml",
+            "name: b\ninputs: {more: {type: steps, default: []}}\njobs:\n  j:\n    steps:\n      - run: x\n      - steps: ${{ inputs.mroe }}\n",
+        )],
+        &[
+            r#"job x: steps: "mroe" isn't one of the template's steps inputs (did you mean "more"?)"#,
+        ],
+    ),
+    (
+        "an input in runs-on",
+        "  x:\n    uses: ./.kiln/components/ro\n    matrix: {os: [a]}\n    with: {pool: big}\n",
+        &[(
+            ".kiln/components/ro/component.yaml",
+            "name: r\ninputs: {pool: string}\njobs:\n  j:\n    runs-on: '${{ inputs.pool }}'\n    steps: [{run: x}]\n",
+        )],
+        &["runs-on is resolved when the pipeline compiles"],
+    ),
+];
+
+#[test]
+fn template_errors() {
+    for (name, jobs, extra, want) in ERROR_CASES {
+        let src = format!("version: 0\non: [push]\njobs:\n{jobs}");
+        let err = match compile(&src, &files(extra)) {
+            Ok(_) => panic!("{name}: compiled"),
+            Err(e) => e,
+        };
+        for w in *want {
+            assert!(err.contains(w), "{name}: missing {w:?} in:\n{err}");
+        }
+    }
+}
+
+#[test]
+fn diagnostics_point_at_the_templates_file() {
+    let bad = "name: b\njobs:\n  j:\n    if: event.nope\n    steps: [{run: x}]\n";
+    let src = "version: 0\non: [push]\njobs:\n  x:\n    uses: ./.kiln/components/bad\n";
+    let Err(err) = compile(src, &files(&[(".kiln/components/bad/component.yaml", bad)])) else {
+        panic!("compiled");
+    };
+    assert!(
+        err.contains(".kiln/components/bad/component.yaml:4:"),
+        "the error names the template's file and line:\n{err}"
+    );
+}
+
+#[test]
+fn the_plan_shows_where_jobs_come_from() {
+    let p = compile(PIPELINE, &files(&[])).unwrap_or_else(|d| panic!("{d}"));
+    let ev = ir::Event {
+        r#type: "push".into(),
+        branch: "main".into(),
+        r#ref: "refs/heads/main".into(),
+        ..Default::default()
+    };
+    let mut plan = kiln_pipeline::plan::plan(&p, &ev).unwrap();
+    let short = plan.to_string();
+    assert!(
+        short.contains("svc/build") && short.contains("from ./.kiln/components/rust-service"),
+        "{short}"
+    );
+    assert!(
+        !short.contains("inputs:"),
+        "inputs only with --expand:\n{short}"
+    );
+    plan.expand = true;
+    let long = plan.to_string();
+    assert!(
+        long.contains("inputs: toolchain = 1.82, release = true, features = []"),
+        "{long}"
+    );
+    assert!(long.contains("tests  (from the pipeline)"), "{long}");
+    assert!(!long.contains("cargo build  (from the pipeline)"), "{long}");
+}

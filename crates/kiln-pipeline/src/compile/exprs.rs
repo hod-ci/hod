@@ -158,6 +158,21 @@ impl Compiler<'_> {
                 }
             }
         }
+        // A template's inputs, in its own file: all of them in a job, those
+        // that don't read jobs.* in a concurrency group (chosen when the run
+        // is planned). Never in runs-on, resolved when the pipeline compiles.
+        if let Some(t) = self.tmpl.as_ref().filter(|t| !t.in_caller_steps.get()) {
+            for i in &t.inputs {
+                let ok = match scope {
+                    Scope::Job(..) => true,
+                    Scope::Group(_) => !i.reads_jobs,
+                    Scope::RunsOn(_) | Scope::Var => false,
+                };
+                if ok {
+                    decls.push(Decl::new(format!("inputs.{}", i.name), i.ty.clone()));
+                }
+            }
+        }
         let keys = match scope {
             Scope::Job(_, keys, _) | Scope::Group(keys) => keys,
             Scope::RunsOn(keys) => Some(keys),
@@ -298,6 +313,36 @@ impl Compiler<'_> {
         };
         let what = &site.what;
         let mut ok = true;
+        if let Some(first) = refs.inputs.first() {
+            let problem = match self.tmpl.as_ref() {
+                None => Some(format!("inputs.{first}: inputs.* exist only in a template's component.yaml")),
+                Some(t) if t.in_caller_steps.get() => Some(format!(
+                    "inputs.{first}: the steps you give a template can't read its inputs; they're the template's"
+                )),
+                Some(t) => refs.inputs.iter().find_map(|name| {
+                    let Some(i) = t.inputs.iter().find(|i| &i.name == name) else {
+                        let names: Vec<&str> = t.inputs.iter().map(|i| i.name.as_str()).collect();
+                        let hint = closest(name, &names)
+                            .map(|s| format!(" (did you mean \"inputs.{s}\"?)"))
+                            .unwrap_or_default();
+                        return Some(format!("inputs.{name}: the template has no input {name:?}{hint}"));
+                    };
+                    match scope {
+                        Scope::RunsOn(_) => Some(format!(
+                            "inputs.{name}: runs-on is resolved when the pipeline compiles, so it can only read matrix.*"
+                        )),
+                        Scope::Group(_) if i.reads_jobs => Some(format!(
+                            "inputs.{name}: its value reads jobs.*, which a concurrency group can't: the group is chosen when the run is planned"
+                        )),
+                        _ => None,
+                    }
+                }),
+            };
+            if let Some(problem) = problem {
+                self.diags.add(site.pos, format!("{what}: {problem}"));
+                return false;
+            }
+        }
         for p in &refs.patterns {
             let problem = match p {
                 None => {

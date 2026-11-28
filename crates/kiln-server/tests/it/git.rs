@@ -102,6 +102,40 @@ async fn fetches_the_components_the_pipeline_uses() {
     assert_eq!(c.kind(".kiln/components/gone"), None);
 }
 
+/// A local template comes with the components its own steps use, which
+/// only its component.yaml names.
+#[tokio::test]
+async fn fetches_the_components_a_template_uses() {
+    use kiln_pipeline::{FileKind, Files};
+    let pipeline = "version: 0\njobs:\n  svc:\n    uses: ./.kiln/components/svc\n";
+    let template = "name: svc\njobs:\n  j:\n    steps: [{uses: ./.kiln/components/tool}]\n";
+    let repo = Fixture::new(
+        "template",
+        &[
+            (".kiln/pipeline.yaml", pipeline),
+            (".kiln/components/svc/component.yaml", template),
+            (".kiln/components/tool/component.yaml", "name: tool\n"),
+            (".kiln/components/other/component.yaml", "name: other\n"),
+        ],
+    );
+    let sha = repo.git(&["rev-parse", "HEAD"]);
+    let f = Git::new(&["file".into()])
+        .fetch_pipeline(&repo.url(), &sha, "")
+        .await
+        .unwrap();
+    let c = &f.components;
+    assert_eq!(
+        c.read(".kiln/components/svc/component.yaml").unwrap(),
+        Some(template.as_bytes().to_vec())
+    );
+    assert_eq!(
+        c.read(".kiln/components/tool/component.yaml").unwrap(),
+        Some(b"name: tool\n".to_vec())
+    );
+    assert_eq!(c.kind(".kiln/components/other"), None);
+    assert_eq!(c.kind(".kiln/components/tool"), Some(FileKind::Dir));
+}
+
 /// A tag ref with no SHA (a manual run of `refs/tags/v1`) runs the commit an
 /// annotated tag points to, not the tag object.
 #[tokio::test]
