@@ -442,7 +442,7 @@ Built in four commits after the docs (plan approved 2026-11-28):
     - `inputs.*` in `runs-on`;
     - `kiln component test` examples for templates;
     - outputs of the caller's steps, read from other jobs.
-- [ ] **B. Published templates:** refs collected in two passes (the pipeline's, then its templates'), in the CLI, the server and `kiln components update`; one flat closure in `kiln.lock`.
+- [x] **B. Published templates** (built 2026-11-28): refs collected in two passes (the pipeline's, then its templates'), in the CLI, the server and `kiln components update`; one flat closure in `kiln.lock`.
 - [ ] **C. Guards:**
   - `guards:`, `lifetime: job`, `needs: { gateway: true }` and the policy;
   - the gateway network, the route contract and dind's `--dns`;

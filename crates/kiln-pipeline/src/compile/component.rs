@@ -43,6 +43,25 @@ pub fn published_refs(src: &str) -> Vec<String> {
     out
 }
 
+/// The published components `src` uses, and those the local templates it
+/// uses name in their own steps (read from `files`), in order and without
+/// repeats. A published template's own components come from its
+/// `component.yaml` once it is fetched: [`published_refs`] of that.
+pub fn published_refs_with(src: &str, files: &dyn crate::files::Files) -> Vec<String> {
+    let mut out = published_refs(src);
+    for dir in component_refs(src) {
+        let Ok(Some(bytes)) = files.read(&format!("{dir}/component.yaml")) else {
+            continue;
+        };
+        for r in published_refs(&String::from_utf8_lossy(&bytes)) {
+            if !out.contains(&r) {
+                out.push(r);
+            }
+        }
+    }
+    out
+}
+
 /// Every job's and step's `uses:` value. A template's `component.yaml` has
 /// `jobs:` too, so this reads the components a template uses as well.
 fn uses_values(src: &str) -> Vec<String> {
@@ -265,6 +284,18 @@ impl Compiler<'_> {
         let text = self.scalar(uses, &format!("{what}: uses"))?;
         if !text.starts_with("./") && text.contains('@') {
             return self.published_component(uses, &text, what);
+        }
+        if let Some(t) = &self.tmpl
+            && t.published
+            && !t.in_caller_steps.get()
+        {
+            self.diags.add(
+                uses.pos,
+                format!(
+                    "{what}: uses: {text}: a published template's steps can't use ./ components, which would be paths in the caller's repository; publish it as a component of its own"
+                ),
+            );
+            return None;
         }
         let dir = match local_dir(&text) {
             Ok(d) => d,

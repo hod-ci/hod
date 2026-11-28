@@ -1428,6 +1428,15 @@ async fn published_hello(
     name: &str,
     pipeline: &str,
 ) -> Option<(String, kiln_server::components::Policy)> {
+    published_hello_and(name, pipeline, None).await
+}
+
+/// [`published_hello`], and `template` published as `kiln/svc`.
+async fn published_hello_and(
+    name: &str,
+    pipeline: &str,
+    template: Option<&str>,
+) -> Option<(String, kiln_server::components::Policy)> {
     if !Docker::available_for_tests() {
         return None;
     }
@@ -1480,6 +1489,19 @@ async fn published_hello(
         "--key",
         "kiln.pem",
     ]);
+    if let Some(t) = template {
+        std::fs::create_dir_all(dir.join("svc")).unwrap();
+        std::fs::write(dir.join("svc/component.yaml"), t).unwrap();
+        cli(&[
+            "component",
+            "publish",
+            "svc",
+            "--to",
+            &format!("{prefix}svc:1.0.0"),
+            "--key",
+            "kiln.pem",
+        ]);
+    }
     cli(&["components", "update"]);
     let lock = std::fs::read_to_string(dir.join("kiln.lock")).unwrap();
     let policy = kiln_server::components::Policy {
@@ -1488,6 +1510,57 @@ async fn published_hello(
         ..Default::default()
     };
     Some((lock, policy))
+}
+
+/// A published template, locked with the component its step uses, runs on
+/// the server; the CLI logged in to it locks the same.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_published_template_runs_on_the_server() {
+    let template = "name: svc\njobs:\n  build:\n    image: alpine:3.22\n    steps:\n      - id: h\n        uses: kiln/hello@v1\n      - run: echo \"svc got $M\"\n        env: {M: '${{ steps.h.outputs.message }}'}\n";
+    let pipeline = "version: 0\non: [push]\njobs:\n  svc:\n    uses: kiln/svc@v1\n";
+    let Some((lock, policy)) = published_hello_and("e2e-template", pipeline, Some(template)).await
+    else {
+        return;
+    };
+    assert!(
+        lock.contains("kiln/hello@v1") && lock.contains("kiln/svc@v1"),
+        "{lock}"
+    );
+    let Some(s) = published_server(&policy).await else {
+        return;
+    };
+    let repo = GitRepo::new(
+        "e2e-template",
+        &[(".kiln/pipeline.yaml", pipeline), ("kiln.lock", &lock)],
+    );
+    let _runner = Runner::start(&s, "e2e-template");
+    let run = trigger(&s, &repo).await;
+    let done = wait_for(&s, &run, Duration::from_secs(120), ended).await;
+    let name = format!("{}#{}", run.project, run.number);
+    let log = text(&kiln(&s, &["logs", &name]).await);
+    assert_eq!(done.result, Some(RunResult::Success), "{log}");
+    assert!(log.contains("svc got hi from the cache"), "{log}");
+
+    let dir = crate::tmp("e2e-template-cli");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join(".kiln")).unwrap();
+    std::fs::write(dir.join(".kiln/pipeline.yaml"), pipeline).unwrap();
+    let out = crate::kiln_cmd()
+        .args(["components", "update"])
+        .current_dir(&dir)
+        .env("KILN_SERVER", &s.url)
+        .env("KILN_TOKEN", TEST_TOKEN)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("kiln.lock")).unwrap(),
+        lock
+    );
 }
 
 async fn published_server(policy: &kiln_server::components::Policy) -> Option<TestServer> {

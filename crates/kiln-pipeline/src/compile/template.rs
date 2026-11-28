@@ -48,6 +48,9 @@ pub(super) struct Scope {
     pub caller_path: Option<String>,
     /// True while the caller's steps compile: they can't read `inputs.*`.
     pub in_caller_steps: std::cell::Cell<bool>,
+    /// The template is published, so its own steps can't use `./`
+    /// components: those are paths in the caller's repository.
+    pub published: bool,
 }
 
 /// One input, as the template's expressions see it.
@@ -235,6 +238,7 @@ impl Compiler<'_> {
             caller_src: self.src.to_string(),
             caller_path: self.diags.current.clone(),
             in_caller_steps: std::cell::Cell::new(false),
+            published: published.is_set(),
         }));
         let mut out = Vec::new();
         for (j, (tname, name)) in t.jobs.iter().zip(&call.names) {

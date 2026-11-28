@@ -1,0 +1,35 @@
+# A template: a platform team's standard jobs for a Rust service
+# (docs/design/components.md, section 9). A repository uses it as
+#
+#   jobs:
+#     svc:
+#       uses: acme/templates/rust-service@v1
+#       with:
+#         toolchain: "1.91"
+#         test: [ { run: cargo test --all } ]
+#       secrets: { registry: CRATES_TOKEN }
+#
+# and gets the jobs svc/build and svc/publish.
+name: rust-service
+description: Builds, tests and, on a tag, publishes a Rust crate
+inputs:
+  toolchain: { type: string, default: stable, description: The rust image's tag }
+  features: { type: list(string), default: [], description: Cargo features to build with }
+  test: { type: steps, default: [ { run: cargo test --locked } ], description: How the crate is tested }
+secrets: [registry]
+jobs:
+  build:
+    image: 'rust:${{ inputs.toolchain }}'
+    cache: [rust]
+    env:
+      FEATURES: '${{ inputs.features.join(",") }}'
+    steps:
+      - run: cargo build --locked --features "$FEATURES"
+      - steps: ${{ inputs.test }}
+  publish:
+    needs: [build]
+    if: event.tag != ""
+    image: 'rust:${{ inputs.toolchain }}'
+    steps:
+      - run: cargo publish --locked
+        secrets: [{ name: registry, env: CARGO_REGISTRY_TOKEN }]

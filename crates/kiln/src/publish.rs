@@ -1,7 +1,10 @@
 //! `kiln component publish`: push a component to an OCI registry and sign
 //! it (docs/design/components.md, section 8).
 //!
-//! - The manifest must compile, as a step using it would.
+//! - The manifest must compile, as a step using it would, or for a
+//!   template (a `component.yaml` with `jobs:`) as a job using it would.
+//!   A template's steps can't use `./` components: they'd be paths in the
+//!   caller's repository.
 //! - A `runs: container` component's `image:` is pinned to the digest its
 //!   tag has now, in the published `component.yaml`, so the lock pins the
 //!   image too.
@@ -128,9 +131,11 @@ fn pin(text: &str, image: &str, pinned: &str) -> String {
     out
 }
 
-/// Compiles a pipeline with one step using the component, its required
-/// inputs filled in and its needs granted, and prints the diagnostics.
+/// Compiles a pipeline with one step using the component (or for a
+/// template, one job), its required inputs filled in and its needs
+/// granted, and prints the diagnostics.
 fn compiles(m: &Yaml, root: &Path, rel: &str) -> Result<bool> {
+    let template = !m["jobs"].is_badvalue();
     let mut with = serde_json::Map::new();
     if let Some(inputs) = m["inputs"].as_hash() {
         for (name, spec) in inputs {
@@ -147,7 +152,7 @@ fn compiles(m: &Yaml, root: &Path, rel: &str) -> Result<bool> {
             let value = match ty {
                 "bool" => serde_json::Value::Bool(false),
                 "int" => serde_json::Value::from(0),
-                "list(string)" => serde_json::Value::Array(Vec::new()),
+                "list(string)" | "steps" => serde_json::Value::Array(Vec::new()),
                 _ => serde_json::Value::String("x".into()),
             };
             with.insert(name.as_str().unwrap_or_default().to_owned(), value);
@@ -162,6 +167,9 @@ fn compiles(m: &Yaml, root: &Path, rel: &str) -> Result<bool> {
             })
             .unwrap_or_default()
     };
+    if template {
+        return template_compiles(root, rel, with, list(&m["secrets"]));
+    }
     let secrets = list(&m["needs"]["secrets"]);
     let identities = list(&m["needs"]["identity"]);
     let mut src = format!(
@@ -198,6 +206,66 @@ fn compiles(m: &Yaml, root: &Path, rel: &str) -> Result<bool> {
             Ok(false)
         }
     }
+}
+
+/// [`compiles`] for a template: a job using it, each of its secrets mapped
+/// to a secret of the same name. Its steps' published components aren't in
+/// this repository's lock but the caller's, so those errors don't count.
+fn template_compiles(
+    root: &Path,
+    rel: &str,
+    with: serde_json::Map<String, serde_json::Value>,
+    secrets: Vec<String>,
+) -> Result<bool> {
+    let path = format!("{rel}/component.yaml");
+    let text = std::fs::read_to_string(root.join(&path))?;
+    let local = kiln_pipeline::component_refs(&text);
+    if !local.is_empty() {
+        eprintln!(
+            "{path}: a published template's steps can't use ./ components ({}), which would be paths in the caller's repository; publish them as components of their own",
+            local.join(", ")
+        );
+        return Ok(false);
+    }
+    let mut src = format!(
+        "version: 0\non: [push]\njobs:\n  publish:\n    uses: ./{rel}\n    with: {}\n",
+        serde_json::Value::Object(with)
+    );
+    if !secrets.is_empty() {
+        let map: serde_json::Map<String, serde_json::Value> = secrets
+            .iter()
+            .map(|n| (n.clone(), serde_json::Value::String(n.clone())))
+            .collect();
+        src.push_str(&format!(
+            "    secrets: {}\n",
+            serde_json::Value::Object(map)
+        ));
+    }
+    let mut checker = kiln_cel::Checker::new(kiln_proto::DESCRIPTOR_SET)?;
+    let files = kiln_pipeline::FsFiles::new(root);
+    let Err(d) = kiln_pipeline::compile_with_files(&path, &src, &files, &mut checker) else {
+        return Ok(true);
+    };
+    let unlocked = |m: &str| {
+        m.contains("isn't locked")
+            || m.contains(&format!("isn't in {}", kiln_pipeline::lock::FILE))
+            || m.contains("weren't fetched")
+    };
+    let mut ok = true;
+    for item in d.sorted() {
+        if unlocked(&item.message) {
+            continue;
+        }
+        ok = false;
+        eprintln!(
+            "{}:{}:{}: {}",
+            d.path_of(item),
+            item.line,
+            item.column,
+            item.message
+        );
+    }
+    Ok(ok)
 }
 
 #[cfg(test)]

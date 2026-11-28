@@ -348,8 +348,9 @@ pub struct Fetched {
 
 /// The published components `pipeline` uses, from the lock in `files`, each
 /// fetched and verified under `org`'s policy; for the compiler, and by
-/// manifest digest for the assignment. A component the lock lacks is left
-/// to the compiler to report.
+/// manifest digest for the assignment. Those its templates' steps use
+/// too: local templates' from `files`, published ones' once fetched. A
+/// component the lock lacks is left to the compiler to report.
 pub async fn prepare(
     app: &App,
     org: OrgId,
@@ -359,7 +360,7 @@ pub async fn prepare(
     use kiln_pipeline::Files as _;
     let mut published = kiln_pipeline::Published::default();
     let mut fetched = BTreeMap::new();
-    let refs = kiln_pipeline::published_refs(pipeline);
+    let mut refs = kiln_pipeline::published_refs_with(pipeline, files);
     if refs.is_empty() {
         return Ok((published, fetched));
     }
@@ -368,7 +369,10 @@ pub async fn prepare(
     };
     let lock = Lock::parse(&String::from_utf8_lossy(&bytes)).map_err(|e| e.to_string())?;
     let policy = policy(app, org).await?;
-    for r in &refs {
+    let mut i = 0;
+    while let Some(r) = refs.get(i).cloned() {
+        i += 1;
+        let r = &r;
         let Some(e) = lock.components.get(r) else {
             continue;
         };
@@ -404,6 +408,16 @@ pub async fn prepare(
         published = one;
         unpacked?;
         fetched.insert(e.digest.clone(), f);
+        // A published template's steps use components of their own.
+        for more in published
+            .manifest(&e.digest)
+            .map(|m| kiln_pipeline::published_refs(&m))
+            .unwrap_or_default()
+        {
+            if !refs.contains(&more) {
+                refs.push(more);
+            }
+        }
     }
     Ok((published, fetched))
 }

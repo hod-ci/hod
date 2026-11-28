@@ -207,30 +207,33 @@ pub(crate) fn published(
 ) -> Result<(kiln_pipeline::Published, BTreeMap<String, PathBuf>)> {
     let mut published = kiln_pipeline::Published::default();
     let mut dirs = BTreeMap::new();
-    let refs = kiln_pipeline::published_refs(src);
+    let mut refs = kiln_pipeline::published_refs_with(src, &kiln_pipeline::FsFiles::new(root));
     if refs.is_empty() {
         return Ok((published, dirs));
     }
     let Some(lock) = read_lock(root)? else {
         return Ok((published, dirs));
     };
-    let entries: Vec<(&String, &Entry)> = refs
-        .iter()
-        .filter_map(|r| lock.components.get(r).map(|e| (r, e)))
-        .collect();
-    if entries.is_empty() {
+    if !refs.iter().any(|r| lock.components.contains_key(r)) {
         return Ok((published, dirs));
     }
     let rt = runtime()?;
     let registry = Registry::new(auths(None)?);
     let server = logged_in_env();
-    // kiln.lock is in the repository, so a change can point an entry at
-    // another repository or version than its `uses:` says. A server checks
-    // this under its own prefixes; here the local ones decide.
-    if server.is_none() {
-        let prefixes = prefixes();
-        for (written, e) in &entries {
-            let r = Ref::parse(written, &prefixes)?;
+    let prefixes = prefixes();
+    // Each component, then those a published template's steps use.
+    let mut i = 0;
+    while let Some(written) = refs.get(i).cloned() {
+        i += 1;
+        let Some(e) = lock.components.get(&written) else {
+            continue;
+        };
+        // kiln.lock is in the repository, so a change can point an entry
+        // at another repository or version than its `uses:` says. A
+        // server checks this under its own prefixes; here the local ones
+        // decide.
+        if server.is_none() {
+            let r = Ref::parse(&written, &prefixes)?;
             if r.repository != e.repository {
                 anyhow::bail!(
                     "{}: {written} names {}, and its entry locks {}; run kiln components update",
@@ -248,12 +251,18 @@ pub(crate) fn published(
                 );
             }
         }
-    }
-    let entries: Vec<&Entry> = entries.into_iter().map(|(_, e)| e).collect();
-    for e in entries {
         let dir = fetch(&rt, &registry, server.as_ref(), e)?;
         published.insert_dir(&e.digest, &dir)?;
         dirs.insert(e.digest.clone(), dir);
+        for more in published
+            .manifest(&e.digest)
+            .map(|m| kiln_pipeline::published_refs(&m))
+            .unwrap_or_default()
+        {
+            if !refs.contains(&more) {
+                refs.push(more);
+            }
+        }
     }
     prune();
     Ok((published, dirs))
@@ -374,19 +383,59 @@ fn update(args: &UpdateArgs, server: Option<crate::api::Api>) -> Result<ExitCode
     };
     let root = crate::run::project_root(&path);
     let src = std::fs::read_to_string(&path).with_context(|| path.display().to_string())?;
-    let mut refs = kiln_pipeline::published_refs(&src);
+    // What the pipeline uses, and what its local templates' steps use;
+    // published templates' own components are found as they're locked.
+    let refs = kiln_pipeline::published_refs_with(&src, &kiln_pipeline::FsFiles::new(&root));
+    let old = read_lock(&root)?.unwrap_or_default();
+    let rt = runtime()?;
+    let registry = Registry::new(auths(None)?);
+    let out = match &server {
+        Some(api) => update_via_server(args, api, &rt, &registry, refs, &old)?,
+        None => update_direct(args, &rt, &registry, refs, &old)?,
+    };
+    let Some((new, known)) = out else {
+        return Ok(ExitCode::FAILURE);
+    };
     for r in &args.refs {
-        if !refs.contains(r) {
+        if !known.contains(r) {
             anyhow::bail!("{} doesn't use {r}", path.display());
         }
     }
-    if !args.refs.is_empty() {
-        refs.retain(|r| args.refs.contains(r));
+    finish(args, &root, &old, &new)
+}
+
+/// The published components the components in `lock` use (a published
+/// template's steps), not in `known` yet.
+fn used_by(
+    rt: &tokio::runtime::Runtime,
+    registry: &Registry,
+    server: Option<&crate::api::Api>,
+    lock: &Lock,
+    known: &[String],
+) -> Result<Vec<String>> {
+    let mut out = Vec::new();
+    for (written, e) in &lock.components {
+        let dir = fetch(rt, registry, server, e)?;
+        let manifest = std::fs::read_to_string(dir.join("component.yaml"))
+            .with_context(|| format!("reading {written}'s component.yaml"))?;
+        for r in kiln_pipeline::published_refs(&manifest) {
+            if !known.contains(&r) && !out.contains(&r) {
+                out.push(r);
+            }
+        }
     }
-    let old = read_lock(&root)?.unwrap_or_default();
-    if let Some(api) = server {
-        return update_via_server(args, &api, &root, &src, &refs, &old);
-    }
+    Ok(out)
+}
+
+/// [`update`] straight to the registries, with `--signer`. `None` after
+/// reporting failures.
+fn update_direct(
+    args: &UpdateArgs,
+    rt: &tokio::runtime::Runtime,
+    registry: &Registry,
+    refs: Vec<String>,
+    old: &Lock,
+) -> Result<Option<(Lock, Vec<String>)>> {
     let prefixes = prefixes();
     let (signers, unsigned) = parse_signers(&args.signers)?;
     let kiln = kiln_signer()?;
@@ -395,83 +444,120 @@ fn update(args: &UpdateArgs, server: Option<crate::api::Api>) -> Result<ExitCode
         Ok(t) => t.parse().context("KILN_TEST_NOW")?,
         Err(_) => jiff::Timestamp::now(),
     };
-    let rt = runtime()?;
-    let registry = Registry::new(auths(None)?);
     let mut seen = Seen::load()?;
 
     let mut new = Lock::default();
-    // Components the pipeline uses and that aren't being updated keep their
-    // entries; ones it no longer uses go.
-    for r in kiln_pipeline::published_refs(&src) {
-        if !refs.contains(&r)
-            && let Some(e) = old.components.get(&r)
-        {
-            new.components.insert(r, e.clone());
-        }
-    }
+    let mut known: Vec<String> = Vec::new();
+    let mut todo = refs;
     let mut failed = false;
-    for written in &refs {
-        let r = Ref::parse(written, &prefixes)?;
+    while !todo.is_empty() {
+        for written in &todo {
+            known.push(written.clone());
+            // Components the pipeline uses and that aren't being updated
+            // keep their entries; ones it no longer uses go.
+            if !args.refs.is_empty() && !args.refs.contains(written) {
+                if let Some(e) = old.components.get(written) {
+                    new.components.insert(written.clone(), e.clone());
+                }
+                continue;
+            }
+            if !update_one(
+                args, rt, registry, &prefixes, &signers, unsigned, &kiln, &trust, now, old,
+                &mut seen, written, &mut new,
+            ) {
+                failed = true;
+            }
+        }
+        todo = used_by(rt, registry, None, &new, &known)?;
+    }
+    seen.save()?;
+    if failed {
+        return Ok(None);
+    }
+    Ok(Some((new, known)))
+}
+
+/// Resolves one reference into `new`; false after reporting why it can't.
+#[allow(clippy::too_many_arguments)]
+fn update_one(
+    args: &UpdateArgs,
+    rt: &tokio::runtime::Runtime,
+    registry: &Registry,
+    prefixes: &kiln_oci::reference::Prefixes,
+    signers: &[Signer],
+    unsigned: bool,
+    kiln: &Signer,
+    trust: &Trust,
+    now: jiff::Timestamp,
+    old: &Lock,
+    seen: &mut Seen,
+    written: &String,
+    new: &mut Lock,
+) -> bool {
+    {
+        let r = match Ref::parse(written, prefixes) {
+            Ok(r) => r,
+            Err(e) => {
+                eprintln!("{written}: {e:#}");
+                return false;
+            }
+        };
         let first_party = prefixes.is_kiln(&r.repository);
         let trusted = if first_party {
             Trusted::Signers(vec![kiln.clone()])
         } else if !signers.is_empty() {
-            Trusted::Signers(signers.clone())
+            Trusted::Signers(signers.to_vec())
         } else if unsigned {
             Trusted::Unsigned
         } else {
             eprintln!(
                 "{written}: name who signs it with --signer key:<PEM file> or --signer keyless:<issuer>=<identity glob> (or --signer unsigned); a Kiln server's policy does this for you when you're logged in"
             );
-            failed = true;
-            continue;
+            return false;
         };
         let ctx = Resolve {
-            rt: &rt,
-            registry: &registry,
-            trust: &trust,
+            rt,
+            registry,
+            trust,
             trusted: &trusted,
             cooldown: !first_party && !args.now,
             now,
         };
-        match resolve(&ctx, &r, old.components.get(written), &mut seen) {
+        match resolve(&ctx, &r, old.components.get(written), seen) {
             Ok(out) => {
                 let mut entry = out.entry;
                 if args.now && !first_party {
                     entry.reason.clone_from(&args.reason);
                 }
                 report(
-                    &rt,
-                    &registry,
+                    rt,
+                    registry,
                     written,
                     old.components.get(written),
                     &entry,
                     &out.held,
                 );
                 new.components.insert(written.clone(), entry);
+                true
             }
             Err(e) => {
                 eprintln!("{written}: {e:#}");
-                failed = true;
+                false
             }
         }
     }
-    seen.save()?;
-    if failed {
-        return Ok(ExitCode::FAILURE);
-    }
-    finish(args, &root, &old, &new)
 }
 
 /// [`update`] through the server: its policy, credentials and cache.
+/// `None` after reporting failures.
 fn update_via_server(
     args: &UpdateArgs,
     api: &crate::api::Api,
-    root: &Path,
-    src: &str,
-    refs: &[String],
+    rt: &tokio::runtime::Runtime,
+    registry: &Registry,
+    refs: Vec<String>,
     old: &Lock,
-) -> Result<ExitCode> {
+) -> Result<Option<(Lock, Vec<String>)>> {
     if !args.signers.is_empty() {
         eprintln!(
             "note: --signer is for updating without a server; the server's component policy names the signers"
@@ -485,28 +571,54 @@ fn update_via_server(
         signed_at: e.signed_at.clone(),
         reason: e.reason.clone(),
     };
-    let req = kiln_api::ResolveComponents {
-        refs: refs.to_vec(),
-        lock: old
-            .components
-            .iter()
-            .map(|(k, v)| (k.clone(), to_api(v)))
-            .collect(),
-        now: args.now,
-    };
     let org = api.org()?;
-    let resolved: kiln_api::ResolvedComponents = api.send(
-        api.post(&format!("/orgs/{org}/components/resolve"))
-            .json(&req),
-    )?;
     let mut new = Lock::default();
-    for r in kiln_pipeline::published_refs(src) {
-        if !refs.contains(&r)
-            && let Some(e) = old.components.get(&r)
-        {
-            new.components.insert(r, e.clone());
+    let mut known: Vec<String> = Vec::new();
+    let mut todo = refs;
+    let mut failed = false;
+    while !todo.is_empty() {
+        known.extend(todo.iter().cloned());
+        // Components the pipeline uses and that aren't being updated keep
+        // their entries; ones it no longer uses go.
+        let (wanted, kept): (Vec<String>, Vec<String>) = std::mem::take(&mut todo)
+            .into_iter()
+            .partition(|r| args.refs.is_empty() || args.refs.contains(r));
+        for r in kept {
+            if let Some(e) = old.components.get(&r) {
+                new.components.insert(r, e.clone());
+            }
         }
+        if !wanted.is_empty() {
+            let req = kiln_api::ResolveComponents {
+                refs: wanted,
+                lock: old
+                    .components
+                    .iter()
+                    .map(|(k, v)| (k.clone(), to_api(v)))
+                    .collect(),
+                now: args.now,
+            };
+            let resolved: kiln_api::ResolvedComponents = api.send(
+                api.post(&format!("/orgs/{org}/components/resolve"))
+                    .json(&req),
+            )?;
+            failed |= !take_resolved(args, old, resolved, &mut new);
+        }
+        todo = used_by(rt, registry, Some(api), &new, &known)?;
     }
+    if failed {
+        return Ok(None);
+    }
+    Ok(Some((new, known)))
+}
+
+/// The server's answer into `new`; false if it refused any.
+fn take_resolved(
+    args: &UpdateArgs,
+    old: &Lock,
+    resolved: kiln_api::ResolvedComponents,
+    new: &mut Lock,
+) -> bool {
     let mut failed = false;
     let yaml = |s: &Option<String>| {
         s.as_deref()
@@ -546,10 +658,7 @@ fn update_via_server(
         }
         new.components.insert(c.reference, entry);
     }
-    if failed {
-        return Ok(ExitCode::FAILURE);
-    }
-    finish(args, root, old, &new)
+    !failed
 }
 
 /// Writes the lock, or with `--verify` only checks it.

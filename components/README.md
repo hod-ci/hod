@@ -17,3 +17,9 @@ each versioned on its own: the tag `<name>/v1.2.0` publishes
 | `aws-credentials` | job | Points the AWS SDKs and CLI at the step's OIDC token (web identity) |
 
 Each has `examples:`: `kiln component test components/<name>`.
+
+Templates (a `component.yaml` with `jobs:`, docs/design/components.md,
+section 9) are published the same way. Their steps may use published
+components, which callers lock with the template, but not `./` ones:
+`kiln component publish` refuses them. An example is in
+[docs/examples/templates/rust-service](../docs/examples/templates/rust-service).

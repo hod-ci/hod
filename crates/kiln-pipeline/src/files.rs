@@ -133,6 +133,16 @@ impl Published {
         self.files.kind(&Published::dir(digest)) == Some(FileKind::Dir)
     }
 
+    /// The `component.yaml` of the component with this digest, if it's
+    /// here: for the components a published template's steps use.
+    pub fn manifest(&self, digest: &str) -> Option<String> {
+        let bytes = self
+            .files
+            .read(&format!("{}/component.yaml", Published::dir(digest)))
+            .ok()??;
+        String::from_utf8(bytes).ok()
+    }
+
     /// Adds the component unpacked at `path`.
     pub fn insert_dir(&mut self, digest: &str, path: &std::path::Path) -> std::io::Result<()> {
         fn walk(files: &mut MapFiles, at: &std::path::Path, rel: &str) -> std::io::Result<()> {

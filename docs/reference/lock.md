@@ -4,6 +4,9 @@
 pipeline uses (docs/design/components.md, section 8). `kiln components
 update` writes it; the compiler refuses a published `uses:` that isn't in
 it. Local components (`uses: ./…`) need no entry: the commit pins them.
+Templates (a job's `uses:`) are locked the same way, and so are the
+published components a template's steps use: one flat list for the whole
+pipeline, found by reading each template's `component.yaml`.
 
 ```yaml
 # kiln.lock: written by `kiln components update`; don't edit by hand

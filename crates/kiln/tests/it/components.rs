@@ -266,3 +266,90 @@ fn a_wrong_signature_is_refused() {
         text(&out.stderr)
     );
 }
+
+/// A published template whose step uses a published component: update
+/// locks both from the pipeline's one `uses:`, and the run uses both.
+/// Publishing refuses a template whose steps use `./` components.
+#[test]
+fn a_published_template_and_what_it_uses_are_locked_together() {
+    let Some((r, _)) = setup("components-template") else {
+        return;
+    };
+    component(&r.dir, "tool", "tool says hi");
+    r.publish("tool", &format!("{}tool", r.prefix), "1.0.0", "kiln.pem");
+    let svc = r.dir.join("svc");
+    std::fs::create_dir_all(&svc).unwrap();
+    std::fs::write(
+        svc.join("component.yaml"),
+        "name: svc\ninputs: {greeting: {type: string, default: hello}}\njobs:\n  build:\n    image: alpine:3.22\n    steps:\n      - id: t\n        uses: kiln/tool@v1\n      - run: echo \"$G, $M\"\n        env: {G: '${{ inputs.greeting }}', M: '${{ steps.t.outputs.message }}'}\n",
+    )
+    .unwrap();
+    r.publish("svc", &format!("{}svc", r.prefix), "1.0.0", "kiln.pem");
+    std::fs::write(
+        r.dir.join(".kiln/pipeline.yaml"),
+        "version: 0\non: [push]\njobs:\n  svc:\n    uses: kiln/svc@v1\n    with: {greeting: howdy}\n",
+    )
+    .unwrap();
+
+    let out = r.kiln(&["components", "update"], None);
+    assert!(
+        out.status.success(),
+        "{}\n{}",
+        text(&out.stdout),
+        text(&out.stderr)
+    );
+    let lock = std::fs::read_to_string(r.dir.join("kiln.lock")).unwrap();
+    assert!(
+        lock.contains("kiln/svc@v1") && lock.contains("kiln/tool@v1"),
+        "{lock}"
+    );
+    let out = r.kiln(&["components", "update", "--verify"], None);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+
+    let out = r.kiln(&["plan", "--expand"], None);
+    let plan = text(&out.stdout);
+    assert!(
+        plan.contains("from kiln/svc@v1 = 1.0.0") && plan.contains("inputs: greeting = howdy"),
+        "{plan}\n{}",
+        text(&out.stderr)
+    );
+
+    if kiln_executor::Docker::available_for_tests() {
+        let mut args = vec!["run"];
+        let network = std::env::var("KILN_DOCKER_NETWORK").ok();
+        if let Some(n) = &network {
+            args.extend(["--network", n.as_str()]);
+        }
+        let out = r.kiln(&args, None);
+        let all = format!("{}{}", text(&out.stdout), text(&out.stderr));
+        assert!(out.status.success(), "{all}");
+        assert!(all.contains("howdy, tool says hi"), "{all}");
+    }
+
+    // A template whose steps use ./ components can't be published.
+    let local = r.dir.join("local");
+    std::fs::create_dir_all(&local).unwrap();
+    std::fs::write(
+        local.join("component.yaml"),
+        "name: local\njobs:\n  j:\n    steps: [{uses: ./tool}]\n",
+    )
+    .unwrap();
+    let out = r.kiln(
+        &[
+            "component",
+            "publish",
+            "local",
+            "--to",
+            &format!("{}local:1.0.0", r.prefix),
+            "--key",
+            "kiln.pem",
+        ],
+        None,
+    );
+    assert!(!out.status.success());
+    assert!(
+        text(&out.stderr).contains("a published template's steps can't use ./ components"),
+        "{}",
+        text(&out.stderr)
+    );
+}

@@ -465,3 +465,127 @@ fn the_plan_shows_where_jobs_come_from() {
     assert!(long.contains("tests  (from the pipeline)"), "{long}");
     assert!(!long.contains("cargo build  (from the pipeline)"), "{long}");
 }
+
+const T_DIGEST: &str = "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+const S_DIGEST: &str = "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
+
+/// kiln.lock with each (reference, digest).
+fn lock(entries: &[(&str, &str)]) -> String {
+    let mut l = kiln_pipeline::lock::Lock::default();
+    for (name, digest) in entries {
+        l.components.insert(
+            (*name).to_owned(),
+            kiln_pipeline::lock::Entry {
+                version: "3.1.0".into(),
+                repository: format!("ghcr.io/acme/{}", name.split('@').next().unwrap()),
+                digest: (*digest).to_owned(),
+                signer: "key:acme".into(),
+                ..Default::default()
+            },
+        );
+    }
+    l.to_yaml()
+}
+
+/// A published template whose step uses a published step component, both
+/// fetched.
+#[test]
+fn a_published_template_compiles_from_the_lock() {
+    let template = "name: svc\njobs:\n  build:\n    steps:\n      - uses: kiln/tool@v1\n";
+    let tool = "name: tool\nruns: job\nentrypoint: run.sh\nshell: sh\n";
+    let mut p = kiln_pipeline::Published::default();
+    let tdir = kiln_pipeline::Published::dir(T_DIGEST);
+    p.files
+        .insert(&format!("{tdir}/component.yaml"), template, false);
+    let s = kiln_pipeline::Published::dir(S_DIGEST);
+    p.files.insert(&format!("{s}/component.yaml"), tool, false);
+    p.files.insert(&format!("{s}/run.sh"), "true\n", false);
+    let mut f = files(&[]);
+    f.insert(
+        "kiln.lock",
+        lock(&[("acme/svc@v3", T_DIGEST), ("kiln/tool@v1", S_DIGEST)]),
+        false,
+    );
+    let src = "version: 0\non: [push]\njobs:\n  svc:\n    uses: acme/svc@v3\n";
+    // The template's own refs come from its component.yaml.
+    assert_eq!(kiln_pipeline::published_refs(src), ["acme/svc@v3"]);
+    assert_eq!(kiln_pipeline::published_refs(template), ["kiln/tool@v1"]);
+    let pl =
+        kiln_pipeline::compile_with_published(".kiln/pipeline.yaml", src, &f, &p, &mut checker())
+            .unwrap_or_else(|d| panic!("{d}"));
+    let j = job(&pl, "svc");
+    let t = j.template.as_option().unwrap();
+    assert_eq!(t.origin, "acme/svc@v3");
+    assert_eq!(t.published.as_option().unwrap().digest, T_DIGEST);
+    let c = j.steps[0].component.as_option().unwrap();
+    assert_eq!(c.published.as_option().unwrap().digest, S_DIGEST);
+    let plan = kiln_pipeline::plan::plan(
+        &pl,
+        &ir::Event {
+            r#type: "push".into(),
+            branch: "main".into(),
+            r#ref: "refs/heads/main".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap()
+    .to_string();
+    assert!(plan.contains("from acme/svc@v3 = 3.1.0"), "{plan}");
+
+    // Its steps can't use ./ components: those are the caller's paths.
+    let local = "name: svc\njobs:\n  build:\n    steps:\n      - uses: ./.kiln/components/setup\n";
+    let mut p2 = kiln_pipeline::Published::default();
+    p2.files
+        .insert(&format!("{tdir}/component.yaml"), local, false);
+    let mut f = files(&[]);
+    f.insert("kiln.lock", lock(&[("acme/svc@v3", T_DIGEST)]), false);
+    let Err(e) =
+        kiln_pipeline::compile_with_published(".kiln/pipeline.yaml", src, &f, &p2, &mut checker())
+    else {
+        panic!("compiled");
+    };
+    let e = e.to_string();
+    assert!(
+        e.contains("a published template's steps can't use ./ components"),
+        "{e}"
+    );
+    assert!(e.contains("acme/svc@v3 (component.yaml)"), "{e}");
+}
+
+/// The components a local template's steps use count as the pipeline's,
+/// for the lock and for fetching.
+#[test]
+fn a_local_templates_published_components_are_the_pipelines() {
+    let t = "name: t\njobs:\n  j:\n    steps: [{uses: kiln/tool@v1}, {uses: ./.kiln/components/setup}]\n";
+    let f = files(&[(".kiln/components/t/component.yaml", t)]);
+    let src = "version: 0\non: [push]\njobs:\n  x:\n    uses: ./.kiln/components/t\n  y:\n    steps: [{uses: kiln/other@v2}]\n";
+    assert_eq!(
+        kiln_pipeline::published_refs_with(src, &f),
+        ["kiln/other@v2", "kiln/tool@v1"]
+    );
+    assert_eq!(kiln_pipeline::component_refs(src), [".kiln/components/t"]);
+}
+
+/// docs/examples/templates/rust-service compiles as a pipeline would use
+/// it, with its default test steps and with the caller's.
+#[test]
+fn the_example_template_compiles() {
+    let path = format!(
+        "{}/../../docs/examples/templates/rust-service/component.yaml",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let t = std::fs::read_to_string(&path).unwrap();
+    let mut f = MapFiles::default();
+    f.insert(".kiln/components/rust-service/component.yaml", t, false);
+    for with in [
+        "",
+        "\n    with: {toolchain: \"1.91\", test: [{run: cargo test --all}]}",
+    ] {
+        let src = format!(
+            "version: 0\non: [push]\njobs:\n  svc:\n    uses: ./.kiln/components/rust-service{with}\n    secrets: {{registry: CRATES_TOKEN}}\n"
+        );
+        let p = compile(&src, &f).unwrap_or_else(|d| panic!("{d}"));
+        let names: Vec<&str> = p.ir.jobs.iter().map(|j| j.name.as_str()).collect();
+        assert_eq!(names, ["svc/build", "svc/publish"]);
+    }
+}
