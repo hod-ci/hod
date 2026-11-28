@@ -5883,6 +5883,12 @@ pub struct JobDoneView<'a> {
         &'a str,
         ::kiln_proto::kiln::v1::__buffa::view::OutputValueView<'a>,
     >,
+    /// What the job's gateway guard saw, if it had one.
+    ///
+    /// Field 5: `guard`
+    pub guard: ::buffa::MessageFieldView<
+        ::kiln_proto::kiln::v1::__buffa::view::GuardReportView<'a>,
+    >,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for JobDoneView<'a> {
@@ -5937,6 +5943,27 @@ impl<'a> ::buffa::MessageView<'a> for JobDoneView<'a> {
                     ::buffa::encoding::WireType::Varint,
                 )?;
                 view.last_seq = ::buffa::types::decode_uint64(&mut cur)?;
+            }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __sub_ctx = ctx.descend()?;
+                let sub = ::buffa::types::borrow_bytes(&mut cur)?;
+                match view.guard.as_mut() {
+                    Some(existing) => {
+                        ::buffa::MessageView::merge_into_view(existing, sub, __sub_ctx)?
+                    }
+                    None => {
+                        view.guard = ::buffa::MessageFieldView::set(
+                            <::kiln_proto::kiln::v1::__buffa::view::GuardReportView as ::buffa::MessageView>::decode_view_ctx(
+                                sub,
+                                __sub_ctx,
+                            )?,
+                        );
+                    }
+                }
             }
             4u32 => {
                 ::buffa::encoding::check_wire_type(
@@ -6020,6 +6047,15 @@ impl<'a> ::buffa::MessageView<'a> for JobDoneView<'a> {
                     >::Ok((k.to_string(), v.to_owned_from_source(__buffa_src)?))
                 })
                 .collect::<::core::result::Result<_, ::buffa::DecodeError>>()?,
+            guard: match self.guard.as_option() {
+                Some(v) => {
+                    ::buffa::MessageField::<
+                        ::kiln_proto::kiln::v1::GuardReport,
+                        ::buffa::Inline<::kiln_proto::kiln::v1::GuardReport>,
+                    >::some(v.to_owned_from_source(__buffa_src)?)
+                }
+                None => ::buffa::MessageField::none(),
+            },
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -6054,6 +6090,14 @@ impl<'a> ::buffa::ViewEncode<'a> for JobDoneView<'a> {
                     ::buffa::encoding::varint_len(inner as u64) as u64 + inner as u64
                 };
             size += 1u64 + ::buffa::encoding::varint_len(entry_size) as u64 + entry_size;
+        }
+        if self.guard.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.guard.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
         }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
@@ -6103,6 +6147,14 @@ impl<'a> ::buffa::ViewEncode<'a> for JobDoneView<'a> {
                 .encode(buf);
             ::buffa::encoding::encode_varint(__v_len as u64, buf);
             v.write_to(__cache, buf);
+        }
+        if self.guard.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                5u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.guard.write_to(__cache, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -6161,6 +6213,11 @@ impl<'__a> ::serde::Serialize for JobDoneView<'__a> {
                 }
             }
             __map.serialize_entry("outputs", &_WM(&self.outputs))?;
+        }
+        {
+            if let ::core::option::Option::Some(__v) = self.guard.as_option() {
+                __map.serialize_entry("guard", __v)?;
+            }
         }
         __map.end()
     }
@@ -6287,6 +6344,17 @@ impl JobDoneOwnedView {
         ::kiln_proto::kiln::v1::__buffa::view::OutputValueView<'_>,
     > {
         &self.0.reborrow().outputs
+    }
+    /// What the job's gateway guard saw, if it had one.
+    ///
+    /// Field 5: `guard`
+    #[must_use]
+    pub fn guard(
+        &self,
+    ) -> &::buffa::MessageFieldView<
+        ::kiln_proto::kiln::v1::__buffa::view::GuardReportView<'_>,
+    > {
+        &self.0.reborrow().guard
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<JobDoneView<'static>>>

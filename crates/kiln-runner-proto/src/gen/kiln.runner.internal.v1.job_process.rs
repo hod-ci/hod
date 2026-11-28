@@ -4007,6 +4007,17 @@ pub struct JobDone {
         ::buffa::alloc::string::String,
         ::kiln_proto::kiln::v1::OutputValue,
     >,
+    /// What the job's gateway guard saw, if it had one.
+    ///
+    /// Field 5: `guard`
+    #[serde(
+        rename = "guard",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub guard: ::buffa::MessageField<
+        ::kiln_proto::kiln::v1::GuardReport,
+        ::buffa::Inline<::kiln_proto::kiln::v1::GuardReport>,
+    >,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -4018,6 +4029,7 @@ impl ::core::fmt::Debug for JobDone {
             .field("reason", &self.reason)
             .field("last_seq", &self.last_seq)
             .field("outputs", &self.outputs)
+            .field("guard", &self.guard)
             .finish()
     }
 }
@@ -4066,6 +4078,14 @@ impl ::buffa::Message for JobDone {
                 _,
                 _,
             >(&self.outputs, 1u64, __cache);
+        if self.guard.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.guard.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -4093,6 +4113,14 @@ impl ::buffa::Message for JobDone {
             _,
             _,
         >(&self.outputs, 4u32, __cache, buf);
+        if self.guard.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                5u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.guard.write_to(__cache, buf);
+        }
         self.__buffa_unknown_fields.write_to(buf);
     }
     fn merge_field(
@@ -4140,6 +4168,17 @@ impl ::buffa::Message for JobDone {
                     _,
                 >(&mut self.outputs, buf, ctx)?;
             }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.guard.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -4152,6 +4191,7 @@ impl ::buffa::Message for JobDone {
         self.reason.clear();
         self.last_seq = 0u64;
         self.outputs.clear();
+        self.guard = ::buffa::MessageField::none();
         self.__buffa_unknown_fields.clear();
     }
 }

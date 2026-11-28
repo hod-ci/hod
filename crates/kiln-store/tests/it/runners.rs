@@ -1179,3 +1179,39 @@ async fn a_job_cancelled_before_its_first_renewal_still_starts() {
             .is_some()
     );
 }
+
+#[tokio::test]
+async fn a_guards_report_is_stored_per_attempt() {
+    use kiln_store::guards::GuardHost;
+    let Some(store) = database().await else {
+        return;
+    };
+    let (org, _, _) = setup(&store, &[("a", &[])]).await;
+    let (_, r) = store
+        .register_runner(b"token", runner("r", &[], b"c1"))
+        .await
+        .unwrap()
+        .unwrap();
+    let (job, _, _) = dispatch(&store, org, r, &[]).await.unwrap();
+    let host = |step, name: &str, verdict: &str| GuardHost {
+        origin: "kiln/egress-guard@v1".into(),
+        mode: "block".into(),
+        step,
+        name: name.into(),
+        address: "10.0.0.1".into(),
+        port: 443,
+        protocol: "tcp".into(),
+        verdict: verdict.into(),
+        count: 2,
+    };
+    let hosts = vec![host(1, "a.test", "allowed"), host(2, "b.test", "blocked")];
+    store.set_guard_hosts(org, job, 1, &hosts).await.unwrap();
+    assert_eq!(store.guard_hosts(org, job, 1).await.unwrap(), hosts);
+    // Sent again, it replaces what was there.
+    store
+        .set_guard_hosts(org, job, 1, &hosts[..1])
+        .await
+        .unwrap();
+    assert_eq!(store.guard_hosts(org, job, 1).await.unwrap(), hosts[..1]);
+    assert!(store.guard_hosts(org, job, 2).await.unwrap().is_empty());
+}

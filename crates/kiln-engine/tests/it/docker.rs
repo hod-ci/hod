@@ -1029,3 +1029,233 @@ fn a_component_link_into_the_repository_works_in_a_container() {
     assert!(r.success(), "{r:#?}\n{out:?}");
     assert!(out.iter().any(|l| l == "from common"), "{out:?}");
 }
+
+/// A gateway guard for tests: nftables in its own namespace, forwarding
+/// only to the addresses in its `allow` input, with the route phase.
+const TEST_GUARD: &str = "kiln-test-guard:1";
+
+const TEST_GUARD_SH: &str = r#"#!/bin/sh
+set -eu
+if [ "${KILN_GUARD_PHASE:-}" = route ]; then
+  exec ip route replace default via "$KILN_GUARD_GATEWAY"
+fi
+out=$(ip route show default | awk '{print $5; exit}')
+cat >/tmp/rules.nft <<RULES
+table ip g {
+  set ok { type ipv4_addr; }
+  chain nat_out { type nat hook postrouting priority 100; oifname "$out" masquerade; }
+  chain filt {
+    type filter hook forward priority 0; policy drop;
+    ct state established,related accept
+    ip daddr @ok accept
+  }
+}
+RULES
+nft -f /tmp/rules.nft
+for ip in $(tr -d '[]" ' <"$KILN_INPUTS/allow" | tr ',' ' '); do
+  nft add element ip g ok "{ $ip }"
+done
+echo '{"mode":"block"}' >"$KILN_GUARD_DIR/report.jsonl"
+echo "{\"t_ms\":$(date +%s)000,\"proto\":\"tcp\",\"ip\":\"10.9.9.9\",\"port\":80,\"verdict\":\"blocked\"}" >>"$KILN_GUARD_DIR/report.jsonl"
+touch "$KILN_GUARD_DIR/ready"
+trap 'exit 0' TERM
+while :; do sleep 3600 & wait; done
+"#;
+
+const TEST_GUARD_YAML: &str = r#"name: test-guard
+runs: container
+image: kiln-test-guard:1
+entrypoint: /guard.sh
+lifetime: job
+inputs: {allow: {type: list(string), default: []}}
+needs: {gateway: true}
+"#;
+
+fn docker_cmd(args: &[&str]) -> String {
+    let out = std::process::Command::new("docker")
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "docker {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+/// Builds [`TEST_GUARD`] once per machine.
+fn build_test_guard() {
+    if !docker_cmd(&["images", "-q", TEST_GUARD]).is_empty() {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("kiln-test-guard-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("guard.sh"), TEST_GUARD_SH).unwrap();
+    fs::write(
+        dir.join("Dockerfile"),
+        "FROM alpine:3.22\nRUN apk add --no-cache nftables iproute2\nCOPY --chmod=755 guard.sh /guard.sh\n",
+    )
+    .unwrap();
+    let mut args = vec!["build", "--quiet", "--tag", TEST_GUARD];
+    // As the other tests: bridge networking may not work here.
+    if std::env::var("KILN_DOCKER_NETWORK").as_deref() == Ok("host") {
+        args.extend(["--network", "host"]);
+    }
+    let d = dir.display().to_string();
+    args.push(&d);
+    docker_cmd(&args);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A job behind a gateway guard reaches only what it allows, also from a
+/// privileged container started through its own daemon that flushes the
+/// rules in the job's namespace and tries again: the rules are in the
+/// guard's namespace. The guard's report comes back.
+#[test]
+fn a_gateway_guard_is_the_jobs_only_way_out() {
+    if !Docker::available_for_tests() {
+        return;
+    }
+    build_test_guard();
+    let pid = std::process::id();
+    let net = format!("kiln-gw-test-{pid}");
+    let _ = std::process::Command::new("docker")
+        .args(["network", "rm", &net])
+        .output();
+    docker_cmd(&["network", "create", &net]);
+    let mut web = Vec::new();
+    for name in ["allowed", "blocked"] {
+        let c = format!("kiln-gw-{name}-{pid}");
+        let _ = std::process::Command::new("docker")
+            .args(["rm", "-f", &c])
+            .output();
+        docker_cmd(&["run", "-d", "--name", &c, "--network", &net, WEB]);
+        let ip = docker_cmd(&[
+            "inspect",
+            "--format",
+            &format!("{{{{(index .NetworkSettings.Networks \"{net}\").IPAddress}}}}"),
+            &c,
+        ]);
+        web.push((c, ip));
+    }
+    let (a, b) = (web[0].1.clone(), web[1].1.clone());
+    let dir = std::env::temp_dir().join(format!("kiln-docker-gateway-{pid}"));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("src/.kiln/components/guard")).unwrap();
+    fs::write(
+        dir.join("src/.kiln/components/guard/component.yaml"),
+        TEST_GUARD_YAML,
+    )
+    .unwrap();
+    docker_cmd(&[
+        "save",
+        "-o",
+        &dir.join("src/guard.tar").display().to_string(),
+        TEST_GUARD,
+    ]);
+    let guard =
+        format!("    guards: [{{uses: ./.kiln/components/guard, with: {{allow: [\"{a}\"]}}}}]\n");
+    let pipeline = format!(
+        r#"version: 0
+on: [push]
+jobs:
+  plain:
+    image: {IMAGE}
+{guard}    steps:
+      - run: wget -q -T 5 -O /dev/null http://{a}/ && echo reached-allowed
+      - run: if wget -q -T 5 -O /dev/null http://{b}/; then echo reached-blocked; exit 1; fi; echo stopped-blocked
+  dind:
+    image: {IMAGE}
+    docker: true
+{guard}    steps:
+      - run: docker load -q -i guard.tar
+      - run: docker run --rm {TEST_GUARD} wget -q -T 5 -O /dev/null http://{a}/ && echo inner-reached-allowed
+      - run: |
+          docker run --rm --privileged --network host {TEST_GUARD} sh -c 'nft flush ruleset; if wget -q -T 5 -O /dev/null http://{b}/; then echo bypassed; exit 1; fi; echo still-blocked'
+"#
+    );
+    let mut checker = kiln_cel::Checker::new(kiln_proto::DESCRIPTOR_SET).unwrap();
+    let files = kiln_pipeline::FsFiles::new(dir.join("src"));
+    let p = kiln_pipeline::compile_with_files("p.yaml", &pipeline, &files, &mut checker)
+        .unwrap_or_else(|d| panic!("{d}"));
+    let mut opts = Options::new(
+        Source::from_dir(&dir.join("src")).unwrap(),
+        dir.join("state"),
+    );
+    opts.docker = Arc::new(Docker::new().with_network(Some(net.clone())));
+    let reporter = Arc::new(Collect::default());
+    let ev = ir::Event {
+        r#type: "push".into(),
+        branch: "main".into(),
+        ..Default::default()
+    };
+    let report = run(&p, &ev, &opts, reporter.clone()).unwrap();
+    let logs = reporter.0.lock().unwrap().clone();
+    for (c, _) in &web {
+        let _ = std::process::Command::new("docker")
+            .args(["rm", "-f", c])
+            .output();
+    }
+    let _ = std::process::Command::new("docker")
+        .args(["network", "rm", &net])
+        .output();
+    let _ = fs::remove_dir_all(&dir);
+
+    let plain = lines(&logs, "plain");
+    let dind = lines(&logs, "dind");
+    assert!(report.success(), "{report:#?}\n{plain:?}\n{dind:?}");
+    assert!(plain.iter().any(|l| l == "reached-allowed"), "{plain:?}");
+    assert!(plain.iter().any(|l| l == "stopped-blocked"), "{plain:?}");
+    assert!(
+        dind.iter().any(|l| l == "inner-reached-allowed"),
+        "{dind:?}"
+    );
+    assert!(dind.iter().any(|l| l == "still-blocked"), "{dind:?}");
+    let g = report.job("plain").unwrap().guard.clone().unwrap();
+    assert_eq!(
+        (g.origin.as_str(), g.mode.as_str()),
+        ("./.kiln/components/guard", "block")
+    );
+    assert_eq!(g.hosts.len(), 1, "{g:?}");
+    assert_eq!(g.hosts[0].address, "10.9.9.9");
+}
+
+/// A guard on the host executor fails the job before anything starts.
+#[test]
+fn a_guard_on_the_host_fails_the_job_first() {
+    let dir = std::env::temp_dir().join(format!("kiln-host-guard-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(dir.join("src/.kiln/components/guard")).unwrap();
+    fs::write(
+        dir.join("src/.kiln/components/guard/component.yaml"),
+        TEST_GUARD_YAML,
+    )
+    .unwrap();
+    let pipeline = "version: 0\non: [push]\njobs:\n  a:\n    guards: [{uses: ./.kiln/components/guard}]\n    steps: [{run: touch ran}]\n";
+    let mut checker = kiln_cel::Checker::new(kiln_proto::DESCRIPTOR_SET).unwrap();
+    let files = kiln_pipeline::FsFiles::new(dir.join("src"));
+    let p = kiln_pipeline::compile_with_files("p.yaml", pipeline, &files, &mut checker)
+        .unwrap_or_else(|d| panic!("{d}"));
+    let mut opts = Options::new(
+        Source::from_dir(&dir.join("src")).unwrap(),
+        dir.join("state"),
+    );
+    opts.docker = Arc::new(kiln_executor::Host::new());
+    let report = run(
+        &p,
+        &ir::Event::default(),
+        &opts,
+        Arc::new(Collect::default()),
+    )
+    .unwrap();
+    let a = report.job("a").unwrap();
+    assert_eq!(a.code, Some(ReasonCode::Config), "{a:#?}");
+    assert!(
+        a.reason.contains("guards need a container job"),
+        "{}",
+        a.reason
+    );
+    assert!(a.steps.is_empty(), "nothing ran: {a:#?}");
+    let _ = fs::remove_dir_all(&dir);
+}

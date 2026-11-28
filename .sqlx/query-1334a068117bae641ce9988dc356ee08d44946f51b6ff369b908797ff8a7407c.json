@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM job_guard_hosts WHERE org_id = $1 AND job_id = $2 AND attempt = $3",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "1334a068117bae641ce9988dc356ee08d44946f51b6ff369b908797ff8a7407c"
+}

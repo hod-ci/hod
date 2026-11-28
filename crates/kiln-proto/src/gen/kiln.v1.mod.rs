@@ -50,6 +50,7 @@ pub mod __buffa {
         reg.register_json_any(super::__TEMPLATE_JSON_ANY);
         reg.register_json_any(super::__TEMPLATE_PART_JSON_ANY);
         reg.register_json_any(super::__JOB_JSON_ANY);
+        reg.register_json_any(super::__GUARD_JSON_ANY);
         reg.register_json_any(super::__JOB_TEMPLATE_JSON_ANY);
         reg.register_json_any(super::__JOB_INPUT_JSON_ANY);
         reg.register_json_any(super::__SERVICE_JSON_ANY);
@@ -78,6 +79,8 @@ pub mod __buffa {
         reg.register_json_any(super::__SERVICE_EXITED_JSON_ANY);
         reg.register_json_any(super::__STEP_STARTED_JSON_ANY);
         reg.register_json_any(super::__STEP_FINISHED_JSON_ANY);
+        reg.register_json_any(super::__GUARD_REPORT_JSON_ANY);
+        reg.register_json_any(super::__GUARD_HOST_JSON_ANY);
     }
 }
 #[doc(inline)]
@@ -136,6 +139,10 @@ pub use self::__buffa::view::TemplatePartOwnedView;
 pub use self::__buffa::view::JobView;
 #[doc(inline)]
 pub use self::__buffa::view::JobOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::GuardView;
+#[doc(inline)]
+pub use self::__buffa::view::GuardOwnedView;
 #[doc(inline)]
 pub use self::__buffa::view::JobTemplateView;
 #[doc(inline)]
@@ -248,5 +255,13 @@ pub use self::__buffa::view::StepStartedOwnedView;
 pub use self::__buffa::view::StepFinishedView;
 #[doc(inline)]
 pub use self::__buffa::view::StepFinishedOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::GuardReportView;
+#[doc(inline)]
+pub use self::__buffa::view::GuardReportOwnedView;
+#[doc(inline)]
+pub use self::__buffa::view::GuardHostView;
+#[doc(inline)]
+pub use self::__buffa::view::GuardHostOwnedView;
 #[doc(inline)]
 pub use self::__buffa::register_types;

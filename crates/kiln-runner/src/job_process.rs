@@ -98,7 +98,7 @@ pub(crate) fn run() -> Result<ExitCode> {
 
     let secrets = take_secrets(&mut start);
     let reporter = Arc::new(Events::new(out.clone()));
-    let (ended, reason, outputs) = match run_job(
+    let (ended, reason, outputs, guard) = match run_job(
         &start,
         secrets,
         cancel.clone(),
@@ -110,12 +110,14 @@ pub(crate) fn run() -> Result<ExitCode> {
             outcome(report.code),
             report.reason,
             report.outputs.into_iter().collect(),
+            report.guard,
         ),
         // The job couldn't be set up: a bad assignment, a broken checkout.
         Err(e) => (
             outcome(Some(ReasonCode::Setup)),
             kiln_api::Chain(&*e).to_string(),
             Default::default(),
+            None,
         ),
     };
     // A cancelled job's containers are being removed by another thread
@@ -130,6 +132,7 @@ pub(crate) fn run() -> Result<ExitCode> {
             reason,
             last_seq: reporter.last_seq(),
             outputs,
+            guard: guard.into(),
             ..Default::default()
         }
         .into(),

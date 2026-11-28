@@ -272,6 +272,44 @@ pub struct JobAttempt {
     /// they got. Each has a log: `…/jobs/{job}/services/{service}/log`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub services: Vec<Service>,
+    /// What its gateway guard (`guards:`) saw, if it had one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guard: Option<Guard>,
+}
+
+/// What a job attempt's gateway guard saw (docs/design/components.md,
+/// section 10).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Guard {
+    /// The guard's component (`kiln/egress-guard@v1`).
+    pub origin: String,
+    /// `audit` (everything allowed and recorded) or `block`.
+    pub mode: String,
+    /// Each host it saw, by step.
+    pub hosts: Vec<GuardHost>,
+}
+
+/// One host a guard saw, during one step.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct GuardHost {
+    /// The step it happened during, from 1; 0 outside every step (while
+    /// services start, say).
+    pub step: i32,
+    /// The name looked up, or sent as the TLS SNI or HTTP Host; empty for
+    /// an address used without one.
+    pub name: String,
+    /// The address connected to; empty for a lookup alone.
+    pub address: String,
+    /// The port; 0 for a lookup.
+    pub port: i32,
+    /// `tcp`, `udp` or `dns`.
+    pub protocol: String,
+    /// `allowed` or `blocked`.
+    pub verdict: String,
+    /// How many times.
+    pub count: i32,
 }
 
 /// A service of a job attempt: a container that ran beside it.

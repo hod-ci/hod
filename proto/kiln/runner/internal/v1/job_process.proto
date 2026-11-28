@@ -4,6 +4,7 @@ package kiln.runner.internal.v1;
 
 import "kiln/runner/v1/runner.proto";
 import "kiln/v1/pipeline.proto";
+import "kiln/v1/step.proto";
 
 // The pipe between `kiln runner` (the supervisor) and `kiln runner job` (one
 // job's process), ADR-0010 and docs/design/runner-protocol.md, section 10.
@@ -219,4 +220,6 @@ message JobDone {
   // The values its steps wrote to their `outputs:`, by name: only when it
   // succeeded.
   map<string, kiln.v1.OutputValue> outputs = 4;
+  // What the job's gateway guard saw, if it had one.
+  kiln.v1.GuardReport guard = 5;
 }

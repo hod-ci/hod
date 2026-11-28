@@ -488,7 +488,7 @@ impl Compiler<'_> {
                     );
                     return None;
                 }
-                Some(m)
+                self.not_a_guard(&m, &what, e.value.pos).then_some(m)
             });
         for f in &entries {
             match f.key.as_str() {

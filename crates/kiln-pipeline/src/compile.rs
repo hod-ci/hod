@@ -3,6 +3,7 @@
 mod component;
 mod exprs;
 mod failure;
+mod guards;
 mod jobs;
 mod matrix;
 mod names;
@@ -57,6 +58,7 @@ const JOB_KEYS: &[&str] = &[
     "services",
     "secrets",
     "identity",
+    "guards",
 ];
 const JOB_FUTURE: &[&str] = &["environment", "resources", "checkout", "post"];
 const STEP_KEYS: &[&str] = &[

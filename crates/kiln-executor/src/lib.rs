@@ -131,7 +131,33 @@ pub struct JobSpec {
     /// The images its `runs: container` components run in, pulled before
     /// the first step so a missing one fails the job's setup.
     pub images: Vec<String>,
+    /// Its gateway guard (`guards:`), if it has one. Only [`Docker`]
+    /// supports it.
+    pub guard: Option<GuardSpec>,
 }
+
+/// A job's gateway guard (docs/design/components.md, section 10): a
+/// container on the job's internal network and on the outgoing one, the
+/// job's only way out and its DNS. Started before the namespace owner,
+/// it's ready once it writes `ready` in [`GuardSpec::dir`].
+#[derive(Debug, Clone, Default)]
+pub struct GuardSpec {
+    /// Its component's origin, for messages.
+    pub origin: String,
+    /// Its image, pinned by digest when it's published.
+    pub image: String,
+    /// What runs in its image: an absolute path in it.
+    pub entrypoint: String,
+    /// Its variables: its inputs, and where its files are.
+    pub env: Vec<(String, String)>,
+    /// A directory of this machine's, mounted at [`GUARD`]: its inputs and
+    /// the hosts the job's components name, written before it starts;
+    /// `ready` and `report.jsonl`, which it writes.
+    pub dir: PathBuf,
+}
+
+/// Where a guard's directory is ([`GuardSpec::dir`]).
+pub const GUARD: &str = "/kiln/guard";
 
 /// One service of a job, with its templates rendered.
 #[derive(Clone, Default)]
@@ -406,6 +432,12 @@ pub trait JobEnv: Send {
     /// Services that have stopped since the last call, each reported once.
     fn service_exits(&mut self) -> Vec<ServiceExit> {
         Vec::new()
+    }
+
+    /// Why the job's gateway guard isn't running any more, with its last
+    /// lines, if it stopped; reported once.
+    fn guard_exited(&mut self) -> Option<String> {
+        None
     }
 
     /// Processes that steps left running, such as `server &`: before a

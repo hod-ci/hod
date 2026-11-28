@@ -240,6 +240,7 @@ const MANIFEST_KEYS: &[&str] = &[
     "cache",
     "post",
     "examples",
+    "lifetime",
     "jobs",
     "secrets",
 ];
@@ -600,16 +601,63 @@ impl Compiler<'_> {
             c.outputs = self.step_outputs(&e.value, what);
         }
         let (mut secrets, mut identities) = (Vec::new(), Vec::new());
+        if let Some(e) = get("lifetime") {
+            match self.scalar(&e.value, "lifetime").as_deref() {
+                Some("job") if !job => c.lifetime = "job".into(),
+                Some("job") => self.diags.add(
+                    e.key_pos,
+                    "lifetime: job is for guards, which run in a container of their own: runs: container",
+                ),
+                Some(other) => self.diags.add(
+                    e.value.pos,
+                    format!("lifetime: {other:?}: the only choice is job, for a guard that runs for the whole job; a step component runs for its step"),
+                ),
+                None => {}
+            }
+        }
         if let Some(e) = get("needs") {
             let needs = self.mapping(&e.value, "needs");
-            self.check_keys(&needs, &["secrets", "identity", "network"], &[], "needs");
+            self.check_keys(
+                &needs,
+                &["secrets", "identity", "network", "gateway"],
+                &[],
+                "needs",
+            );
             for n in &needs {
+                if n.key == "gateway" {
+                    c.gateway = self.boolean(&n.value, "needs: gateway").unwrap_or_default();
+                    if c.gateway && c.lifetime != "job" {
+                        self.diags.add(
+                            n.key_pos,
+                            "needs: gateway: only a guard (lifetime: job) can be the job's gateway",
+                        );
+                    }
+                    continue;
+                }
                 let list = self.string_list(&n.value, &format!("needs: {}", n.key));
                 match n.key.as_str() {
                     "secrets" => secrets = list,
                     "identity" => identities = list,
                     _ => c.network = list,
                 }
+            }
+        }
+        if c.lifetime == "job" {
+            for k in ["outputs", "exports", "post", "cache"] {
+                if let Some(e) = get(k) {
+                    self.diags.add(
+                        e.key_pos,
+                        format!(
+                            "{k}: a guard (lifetime: job) runs beside the steps, so it has no {k}"
+                        ),
+                    );
+                }
+            }
+            if !secrets.is_empty() || !identities.is_empty() {
+                self.diags.add(
+                    root.pos,
+                    "needs: a guard (lifetime: job) can't be granted secrets or identity",
+                );
             }
         }
         if let Some(e) = get("exports") {

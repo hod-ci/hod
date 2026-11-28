@@ -53,6 +53,10 @@ pub struct Policy {
     pub own: Vec<String>,
     /// Third-party repositories (globs) allowed to ship `runs: job`.
     pub runs_job: Vec<String>,
+    /// Guards allowed to be a job's gateway (`needs: {gateway: true}`)
+    /// besides `kiln/*`: repository globs, or a local guard's path
+    /// (`./.kiln/components/<name>`).
+    pub gateway: Vec<String>,
     /// Refused: `repository@version`, a digest, or a repository glob.
     pub blocked: Vec<String>,
     /// Where components may come from, and who must sign them; the first
@@ -149,7 +153,13 @@ impl Policy {
             glob(&s.repository)?;
             source_signer(s).map_err(|e| ComponentError(format!("{}: {e}", s.repository)))?;
         }
-        for g in self.own.iter().chain(&self.runs_job).chain(&self.blocked) {
+        for g in self
+            .own
+            .iter()
+            .chain(&self.runs_job)
+            .chain(&self.blocked)
+            .chain(self.gateway.iter().filter(|g| !g.starts_with("./")))
+        {
             glob(g.split('@').next().unwrap_or(g))?;
         }
         if let Some(k) = &self.kiln_key {
@@ -785,12 +795,31 @@ async fn resolve_one(
 }
 
 /// Refuses a compiled pipeline whose third-party `runs: job` components the
-/// policy doesn't allow to run inside the job.
+/// policy doesn't allow to run inside the job, or whose gateway guards it
+/// doesn't allow: a gateway sees all of a job's traffic.
 pub fn check_runs_job(
     policy: &Policy,
     p: &kiln_pipeline::ir::Pipeline,
 ) -> Result<(), ComponentError> {
     for job in &p.jobs {
+        for g in &job.guards {
+            let Some(c) = g.component.as_option().filter(|c| c.gateway) else {
+                continue;
+            };
+            let allowed = match c.published.as_option() {
+                Some(pc) => {
+                    policy.prefixes().is_ok_and(|p| p.is_kiln(&pc.repository))
+                        || policy.gateway.iter().any(|g| matches(g, &pc.repository))
+                }
+                None => policy.gateway.contains(&c.origin),
+            };
+            if !allowed {
+                return Err(ComponentError(format!(
+                    "job {}: guards: {} would be the job's gateway, which sees all its traffic; only kiln/* guards may, unless the org's component policy names it (gateway)",
+                    job.name, c.origin
+                )));
+            }
+        }
         for step in &job.steps {
             let Some(c) = step.component.as_option() else {
                 continue;
@@ -864,6 +893,44 @@ mod tests {
         assert!(!p.may_run_in_job("ghcr.io/vendor/tool"));
         assert!(p.may_run_in_job("registry.acme.com/ci/a/b"));
         assert!(p.may_run_in_job(&format!("{}setup-go", kiln_oci::KILN_PREFIX)));
+    }
+
+    #[test]
+    fn a_gateway_guard_needs_kiln_or_an_entry() {
+        use kiln_pipeline::ir;
+        let pipeline = |origin: &str, repository: Option<&str>| ir::Pipeline {
+            jobs: vec![ir::Job {
+                name: "a".into(),
+                guards: vec![ir::Guard {
+                    component: buffa::MessageField::some(ir::Component {
+                        origin: origin.into(),
+                        gateway: true,
+                        lifetime: "job".into(),
+                        published: repository
+                            .map(|r| ir::PublishedComponent {
+                                repository: r.into(),
+                                ..Default::default()
+                            })
+                            .into(),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut p = policy();
+        let kiln = format!("{}egress-guard", kiln_oci::KILN_PREFIX);
+        assert!(check_runs_job(&p, &pipeline("kiln/egress-guard@v1", Some(&kiln))).is_ok());
+        let vendor = pipeline("ghcr.io/vendor/guard@v1", Some("ghcr.io/vendor/guard"));
+        let local = pipeline("./.kiln/components/guard", None);
+        let e = check_runs_job(&p, &vendor).unwrap_err();
+        assert!(e.0.contains("only kiln/* guards may"), "{}", e.0);
+        assert!(check_runs_job(&p, &local).is_err());
+        p.gateway = vec!["ghcr.io/vendor/*".into(), "./.kiln/components/guard".into()];
+        assert!(check_runs_job(&p, &vendor).is_ok());
+        assert!(check_runs_job(&p, &local).is_ok());
     }
 
     #[test]

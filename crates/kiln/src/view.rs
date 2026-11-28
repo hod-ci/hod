@@ -67,10 +67,11 @@ pub(crate) fn view(args: ViewArgs, server: &ServerArgs) -> Result<ExitCode> {
     let failures = failures(&api, &org, &run)?;
     let now = OffsetDateTime::now_utc();
     print_out(&format!(
-        "{}{}{}{}",
+        "{}{}{}{}{}",
         header(&run, now),
         jobs(&run, now, false),
         outputs(&run),
+        guards(&api, &org, &run)?,
         explain(&run, &failures)
     ))?;
     Ok(ExitCode::SUCCESS)
@@ -146,6 +147,51 @@ pub(crate) fn watch(args: WatchArgs, server: &ServerArgs) -> Result<ExitCode> {
 
 fn get_run(api: &Api, org: &str, (project, number): &RunRef) -> Result<Run> {
     api.send(api.get(&format!("/orgs/{org}/projects/{project}/runs/{number}")))
+}
+
+/// The most jobs whose guard reports `kiln view` fetches, one request each.
+const MAX_GUARD_JOBS: usize = 50;
+
+/// What the jobs' gateway guards saw, in their last attempts.
+fn guards(api: &Api, org: &str, run: &Run) -> Result<String> {
+    let mut out = String::new();
+    for j in run
+        .jobs
+        .iter()
+        .filter(|j| j.result.is_some())
+        .take(MAX_GUARD_JOBS)
+    {
+        let job: Job = api.send(api.get(&format!(
+            "/orgs/{org}/projects/{}/runs/{}/jobs/{}",
+            run.project,
+            run.number,
+            kiln_api::path_segment(&j.name)
+        )))?;
+        let Some(a) = job.attempts.last() else {
+            continue;
+        };
+        let Some(g) = &a.guard else {
+            continue;
+        };
+        let steps: Vec<String> = a.steps.iter().map(|s| s.name.clone()).collect();
+        let hosts: Vec<crate::console::GuardLine> = g
+            .hosts
+            .iter()
+            .map(|h| crate::console::GuardLine {
+                step: u32::try_from(h.step).unwrap_or(0),
+                name: h.name.clone(),
+                address: h.address.clone(),
+                port: u32::try_from(h.port).unwrap_or(0),
+                verdict: h.verdict.clone(),
+                count: u32::try_from(h.count).unwrap_or(0),
+            })
+            .collect();
+        out.push_str(&format!("\n{}\n", j.name));
+        out.push_str(&crate::console::guard_text(
+            &g.origin, &g.mode, &hosts, &steps,
+        ));
+    }
+    Ok(out)
 }
 
 /// The failed jobs and their failing steps (one request per failed job).

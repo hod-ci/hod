@@ -384,6 +384,8 @@ message CompleteJobRequest {
   // succeeded. The server refuses names the job doesn't declare, values of
   // another type and values over the size limits.
   map<string, kiln.v1.OutputValue> outputs = 6;
+  // What the job's gateway guard saw, if it had one.
+  kiln.v1.GuardReport guard = 7;
 }
 
 // JobOutcome is how a job on a runner ended: success, or why not

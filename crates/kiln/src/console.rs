@@ -201,6 +201,22 @@ impl Console {
                     kiln_pipeline::outputs::to_json(value)
                 );
             }
+            if let Some(g) = &j.guard {
+                let steps: Vec<String> = j.steps.iter().map(|s| s.name.clone()).collect();
+                let hosts: Vec<GuardLine> = g
+                    .hosts
+                    .iter()
+                    .map(|h| GuardLine {
+                        step: h.step,
+                        name: h.name.clone(),
+                        address: h.address.clone(),
+                        port: h.port,
+                        verdict: h.verdict.clone(),
+                        count: h.count,
+                    })
+                    .collect();
+                let _ = write!(out, "{}", guard_text(&g.origin, &g.mode, &hosts, &steps));
+            }
         }
         let _ = writeln!(out, "logs: {}", report.dir.join("logs").display());
     }
@@ -336,4 +352,75 @@ fn fmt_duration(d: Duration) -> String {
     } else {
         format!("{}m{:02}s", d.as_secs() / 60, d.as_secs() % 60)
     }
+}
+
+/// One host a guard saw, for [`guard_text`].
+pub(crate) struct GuardLine {
+    pub step: u32,
+    pub name: String,
+    pub address: String,
+    pub port: u32,
+    pub verdict: String,
+    pub count: u32,
+}
+
+/// What a job's guard saw, indented under the job: each step's hosts, and
+/// in audit mode the `allow:` list that would let them all through.
+pub(crate) fn guard_text(
+    origin: &str,
+    mode: &str,
+    hosts: &[GuardLine],
+    steps: &[String],
+) -> String {
+    let mut out = format!("      guard {origin} ({mode})\n");
+    if hosts.is_empty() {
+        out.push_str("        no lookups or connections\n");
+    }
+    let mut last = None;
+    for h in hosts {
+        if last != Some(h.step) {
+            last = Some(h.step);
+            let which = match h.step {
+                0 => "outside the steps".to_string(),
+                n => match steps.get(n as usize - 1) {
+                    Some(name) => format!("step {n} ({name})"),
+                    None => format!("step {n}"),
+                },
+            };
+            out.push_str(&format!("        {which}:\n"));
+        }
+        let mut what = if h.name.is_empty() {
+            h.address.clone()
+        } else {
+            h.name.clone()
+        };
+        if !h.address.is_empty() && !h.name.is_empty() {
+            what.push_str(&format!(" ({})", h.address));
+        }
+        if h.port > 0 {
+            what.push_str(&format!(" port {}", h.port));
+        }
+        let times = if h.count > 1 {
+            format!(" ×{}", h.count)
+        } else {
+            String::new()
+        };
+        out.push_str(&format!("          {} {what}{times}\n", h.verdict));
+    }
+    if mode == "audit" {
+        let mut names: Vec<&str> = hosts
+            .iter()
+            .map(|h| h.name.as_str())
+            .filter(|n| !n.is_empty())
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        if !names.is_empty() {
+            out.push_str(&format!(
+                "        to block the rest: with: {{mode: block, allow: [{}]}}\n",
+                names.join(", ")
+            ));
+        }
+    }
+    out
 }

@@ -22,6 +22,7 @@ use kiln_pipeline::{Pipeline, ir};
 mod component;
 mod dep_caches;
 mod files;
+mod guard;
 mod identity;
 mod job;
 mod log_file;
@@ -183,6 +184,9 @@ pub struct StepReport {
     pub allowed: bool,
     /// How long it ran.
     pub duration: Duration,
+    /// When it started, by the clock: a guard's report is matched to the
+    /// steps by time.
+    pub started: std::time::SystemTime,
 }
 
 /// What happened to one job.
@@ -209,6 +213,8 @@ pub struct JobReport {
     /// The values its steps wrote to their `outputs:`, by name: only when it
     /// succeeded.
     pub outputs: BTreeMap<String, ir::OutputValue>,
+    /// What its gateway guard saw, if it had one (in its last attempt).
+    pub guard: Option<ir::GuardReport>,
 }
 
 impl JobReport {
@@ -466,6 +472,8 @@ struct JobWork {
     /// Some step's component has a `post:`: a timeout or `fail_fast` stops
     /// only the running step, so the posts can still run.
     has_posts: bool,
+    /// Its gateway guard (`guards:`), if it has one.
+    guard: Option<guard::GuardWork>,
 }
 
 impl JobWork {
@@ -571,6 +579,7 @@ impl RunCtx {
             duration: Duration::ZERO,
             steps: Vec::new(),
             outputs: BTreeMap::new(),
+            guard: None,
         }
     }
 }

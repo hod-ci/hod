@@ -101,6 +101,11 @@ impl Executor for Host {
         if !job.services.is_empty() {
             return Err(Error::config("services need a container job"));
         }
+        if job.guard.is_some() {
+            return Err(Error::config(
+                "guards need a container job: on the host there is no network of the job's own to guard",
+            ));
+        }
         Ok(Box::new(HostEnv {
             name: job.name.clone(),
             groups: Vec::new(),

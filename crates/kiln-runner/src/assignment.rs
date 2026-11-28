@@ -201,6 +201,7 @@ impl Task {
                 &format!("checkout failed: {e}"),
                 1,
                 [],
+                None,
             )
             .await;
             return;
@@ -227,18 +228,26 @@ impl Task {
                 &format!("fetching components: {e}"),
                 1,
                 [],
+                None,
             )
             .await;
             return;
         }
 
-        let (outcome, reason, last_seq, outputs) = match self.supervise(&src).await {
-            Ok(done) => (done.outcome, done.reason, done.last_seq, done.outputs),
+        let (outcome, reason, last_seq, outputs, guard) = match self.supervise(&src).await {
+            Ok(done) => (
+                done.outcome,
+                done.reason,
+                done.last_seq,
+                done.outputs,
+                done.guard.into_option(),
+            ),
             Err(e) if self.cancelled => (
                 outcome(Some(ReasonCode::Cancelled)).into(),
                 e,
                 self.last_seq(),
                 Default::default(),
+                None,
             ),
             // The job process died without a result.
             Err(e) => (
@@ -246,6 +255,7 @@ impl Task {
                 e,
                 self.last_seq(),
                 Default::default(),
+                None,
             ),
         };
         self.flush_all().await;
@@ -253,7 +263,8 @@ impl Task {
             eprintln!("kiln-runner: stopped {name} without completing it");
             return;
         }
-        self.complete(outcome, &reason, last_seq, outputs).await;
+        self.complete(outcome, &reason, last_seq, outputs, guard)
+            .await;
         eprintln!(
             "kiln-runner: {name} ended: {}",
             match outcome {
@@ -517,6 +528,7 @@ impl Task {
         reason: &str,
         last_seq: u64,
         outputs: impl IntoIterator<Item = (String, ir::OutputValue)>,
+        guard: Option<ir::GuardReport>,
     ) {
         let req = rp::CompleteJobRequest {
             job_id: self.a.job_id.clone(),
@@ -528,6 +540,7 @@ impl Task {
             }),
             last_seq,
             outputs: outputs.into_iter().collect(),
+            guard: guard.into(),
             ..Default::default()
         };
         let deadline = tokio::time::Instant::now() + RETRY_FOR;

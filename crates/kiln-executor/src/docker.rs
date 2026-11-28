@@ -20,6 +20,7 @@ use crate::{
     WORKSPACE, WRAPPER, join_dir, nothing, parse_stat, stream,
 };
 
+mod gateway;
 mod services;
 
 /// Where a step's shell records its process ID in the container, so a
@@ -402,8 +403,17 @@ impl Docker {
     /// [`Docker::start_daemon`]).
     fn remove_leftovers(&self, name: &str) {
         self.remove_services_of(name);
-        let _ = self.output(&["rm", "--force", "--volumes", name, &format!("{name}-dind")]);
+        let [guard, internal, out] = Docker::gateway_names(name);
+        let _ = self.output(&[
+            "rm",
+            "--force",
+            "--volumes",
+            name,
+            &format!("{name}-dind"),
+            &guard,
+        ]);
         let _ = self.output(&["network", "rm", name]);
+        let _ = self.output(&["network", "rm", &internal, &out]);
         let _ = self.output(&["volume", "rm", "--force", &format!("{name}-tmp")]);
     }
 
@@ -412,6 +422,10 @@ impl Docker {
     /// or a service never runs in the host's network namespace, so the job
     /// then gets a network of its own.
     fn job_network(&self, job: &JobSpec, res: &mut Resources) -> Result<String, Error> {
+        // Behind a gateway, the job's network is its internal one.
+        if let Some(gw) = &res.gateway {
+            return Ok(gw.internal.clone());
+        }
         match self.network.as_deref() {
             Some(n) if n != "host" => Ok(n.to_string()),
             _ => {
@@ -460,9 +474,16 @@ impl Docker {
         // The sidecar owns the job's network namespace: services' names go
         // in its /etc/hosts, which the job and the services share.
         args.extend(services::add_hosts(job));
+        args.extend(["--network".into(), network]);
+        // Its containers ask the guard too, not dockerd's fallback
+        // resolvers.
+        let dns: Vec<String> = res
+            .gateway
+            .as_ref()
+            .map(|gw| vec!["--dns".into(), gw.ip.clone()])
+            .unwrap_or_default();
+        args.extend(dns.iter().cloned());
         args.extend([
-            "--network".into(),
-            network,
             "--env".into(),
             "DOCKER_TLS_CERTDIR=".into(),
             "--volume".into(),
@@ -482,6 +503,9 @@ impl Docker {
             format!("--host={DOCKER_HOST}"),
             "--tls=false".into(),
         ]);
+        if let Some(gw) = &res.gateway {
+            args.push(format!("--dns={}", gw.ip));
+        }
         self.output(&args)
             .map_err(|e| e.context("starting the job's Docker daemon"))?;
         res.sidecar = Some(sidecar.clone());
@@ -526,6 +550,7 @@ struct Resources {
     sidecar: Option<String>,
     tmp: Option<String>,
     network: Option<String>,
+    gateway: Option<gateway::Gateway>,
 }
 
 impl Resources {
@@ -533,6 +558,10 @@ impl Resources {
         self.services.remove(docker);
         if let Some(sidecar) = self.sidecar.take() {
             let _ = docker.output(&["rm", "--force", "--volumes", &sidecar]);
+        }
+        // After the containers on its network.
+        if let Some(gw) = self.gateway.take() {
+            docker.remove_gateway(gw);
         }
         if let Some(tmp) = self.tmp.take() {
             let _ = docker.output(&["volume", "rm", "--force", &tmp]);
@@ -601,6 +630,12 @@ impl Executor for Docker {
         }
         self.remove_leftovers(&job.name);
         let mut res = Resources::default();
+        if let Some(g) = &job.guard
+            && let Err(e) = self.start_gateway(job, g, &mut res.gateway, log)
+        {
+            res.remove(self);
+            return Err(e);
+        }
         let mut daemon = None;
         if job.docker {
             match self
@@ -699,8 +734,15 @@ impl Executor for Docker {
                 }
             }
             args.extend(services::add_hosts(job));
+        } else if let Some(gw) = &res.gateway {
+            args.extend(["--network".into(), gw.internal.clone()]);
         } else if let Some(network) = &self.network {
             args.extend(["--network".into(), network.clone()]);
+        }
+        // The owner of the job's namespace resolves through the guard; a
+        // container that joins the namespace shares its resolv.conf.
+        if let (Some(gw), None) = (&res.gateway, &res.sidecar) {
+            args.extend(["--dns".into(), gw.ip.clone()]);
         }
         // Keep the container alive until it is removed; exit at once on TERM.
         args.extend([
@@ -714,8 +756,12 @@ impl Executor for Docker {
             return Err(e.context(format!("starting a container from {}", job.image)));
         }
         let owner = res.sidecar.clone().unwrap_or_else(|| job.name.clone());
-        if let Err(e) = self
-            .start_services(job, &owner, &mut res.services, log)
+        let routed = match &res.gateway {
+            Some(gw) => self.route_through(&owner, gw),
+            None => Ok(()),
+        };
+        if let Err(e) = routed
+            .and_then(|()| self.start_services(job, &owner, &mut res.services, log))
             .and_then(|()| self.wait_ready(job, &job.name, log))
         {
             res.services.remove(self);
@@ -913,6 +959,11 @@ impl JobEnv for Container {
 
     fn service_exits(&mut self) -> Vec<ServiceExit> {
         self.docker.service_exits(&mut self.resources.services)
+    }
+
+    fn guard_exited(&mut self) -> Option<String> {
+        let gw = self.resources.gateway.as_mut()?;
+        self.docker.gateway_exited(gw)
     }
 
     fn leftovers(&mut self) -> Vec<Leftover> {

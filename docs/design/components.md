@@ -443,7 +443,7 @@ Built in four commits after the docs (plan approved 2026-11-28):
     - `kiln component test` examples for templates;
     - outputs of the caller's steps, read from other jobs.
 - [x] **B. Published templates** (built 2026-11-28): refs collected in two passes (the pipeline's, then its templates'), in the CLI, the server and `kiln components update`; one flat closure in `kiln.lock`.
-- [ ] **C. Guards:**
+- [x] **C. Guards** (built 2026-11-29; `crates/kiln-executor/src/docker/gateway.rs`, `crates/kiln-engine/src/guard.rs`, table `job_guard_hosts`):
   - `guards:`, `lifetime: job`, `needs: { gateway: true }` and the policy;
   - the gateway network, the route contract and dind's `--dns`;
   - failing closed on the host executor and when the guard exits;

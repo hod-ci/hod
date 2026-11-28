@@ -62,3 +62,35 @@ enum StepOutcome {
   // Ran out of time (its `timeout:`) and was stopped.
   STEP_OUTCOME_TIMED_OUT = 6;
 }
+
+// GuardReport is what a job's gateway guard saw (`guards:`,
+// docs/design/components.md, section 10): each host the job contacted or
+// looked up, matched to the step it happened during.
+message GuardReport {
+  // The guard: its component's origin ("kiln/egress-guard@v1").
+  string origin = 1;
+  // Its mode, as it reported it: "audit" or "block".
+  string mode = 2;
+  // What it saw, by step, then name, address and port.
+  repeated GuardHost hosts = 3;
+}
+
+// GuardHost is one host a guard saw, during one step.
+message GuardHost {
+  // The step it happened during, from 1 (0: before the first step or
+  // after the last, as while services start).
+  uint32 step = 1;
+  // The name looked up or sent (the TLS SNI or the HTTP Host); empty for
+  // an address used without one.
+  string name = 2;
+  // The address connected to; empty for a lookup alone.
+  string address = 3;
+  // The port; 0 for a lookup.
+  uint32 port = 4;
+  // "tcp", "udp" or "dns".
+  string protocol = 5;
+  // "allowed" or "blocked".
+  string verdict = 6;
+  // How many times.
+  uint32 count = 7;
+}

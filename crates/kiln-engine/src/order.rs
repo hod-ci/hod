@@ -275,6 +275,7 @@ impl<'a> Schedule<'a> {
                 duration: Duration::ZERO,
                 steps: Vec::new(),
                 outputs: Default::default(),
+                guard: None,
             });
         }
     }

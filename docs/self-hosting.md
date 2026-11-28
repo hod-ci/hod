@@ -252,6 +252,7 @@ cooldown_days = 3                                  # third-party versions wait t
 prefixes = { "acme/" = "registry.acme.com/ci/" }   # short names; kiln/ is built in
 own = ["registry.acme.com/ci/**"]                  # the org's own: no cooldown, runs: job allowed
 runs_job = ["ghcr.io/vendor/setup-*"]              # third-party runs: job components allowed
+gateway = ["ghcr.io/vendor/guard"]                # guards that may be a job's gateway, besides kiln/*
 blocked = ["ghcr.io/vendor/tool@1.2.3", "sha256:…", "ghcr.io/evil/**"]
 
 [[components.sources]]                             # the first match decides

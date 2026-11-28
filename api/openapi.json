@@ -3374,6 +3374,78 @@
           "failed"
         ]
       },
+      "Guard": {
+        "type": "object",
+        "description": "What a job attempt's gateway guard saw (docs/design/components.md,\nsection 10).",
+        "required": [
+          "origin",
+          "mode",
+          "hosts"
+        ],
+        "properties": {
+          "hosts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GuardHost"
+            },
+            "description": "Each host it saw, by step."
+          },
+          "mode": {
+            "type": "string",
+            "description": "`audit` (everything allowed and recorded) or `block`."
+          },
+          "origin": {
+            "type": "string",
+            "description": "The guard's component (`kiln/egress-guard@v1`)."
+          }
+        }
+      },
+      "GuardHost": {
+        "type": "object",
+        "description": "One host a guard saw, during one step.",
+        "required": [
+          "step",
+          "name",
+          "address",
+          "port",
+          "protocol",
+          "verdict",
+          "count"
+        ],
+        "properties": {
+          "address": {
+            "type": "string",
+            "description": "The address connected to; empty for a lookup alone."
+          },
+          "count": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many times."
+          },
+          "name": {
+            "type": "string",
+            "description": "The name looked up, or sent as the TLS SNI or HTTP Host; empty for\nan address used without one."
+          },
+          "port": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The port; 0 for a lookup."
+          },
+          "protocol": {
+            "type": "string",
+            "description": "`tcp`, `udp` or `dns`."
+          },
+          "step": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The step it happened during, from 1; 0 outside every step (while\nservices start, say)."
+          },
+          "verdict": {
+            "type": "string",
+            "description": "`allowed` or `blocked`."
+          }
+        }
+      },
       "Job": {
         "type": "object",
         "description": "A job of a run.",
@@ -3529,6 +3601,17 @@
             ],
             "format": "date-time",
             "description": "When it ended."
+          },
+          "guard": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Guard",
+                "description": "What its gateway guard (`guards:`) saw, if it had one."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "reason": {
             "type": "string",

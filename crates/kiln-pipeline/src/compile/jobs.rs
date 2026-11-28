@@ -314,6 +314,7 @@ impl Compiler<'_> {
                         self.rename_grants(&mut job_secrets, t, &what, f.key_pos);
                     }
                 }
+                "guards" => j.guards = self.guards(&f.value, &what, scope),
                 "identity" => {
                     job_identities = self.identities(&f.value, &format!("{what}: identity"))
                 }

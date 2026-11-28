@@ -136,6 +136,17 @@ message Job {
   // filled in. Its expressions read them as `inputs.<name>`; each is
   // evaluated in the job's context, so it may read what the job may.
   repeated JobInput inputs = 18;
+  // Containers that watch or limit the job for as long as it runs
+  // (`guards:`). At most one is the job's gateway.
+  repeated Guard guards = 19;
+}
+
+// Guard is one `guards:` entry: a `lifetime: job` component.
+message Guard {
+  // The component.
+  Component component = 1;
+  // Its inputs (`with:`), defaults filled in.
+  map<string, Template> with = 2;
 }
 
 // JobTemplate records where a job made by a template comes from.
@@ -389,6 +400,12 @@ message Component {
   ComponentPost post = 14;
   // A published component, from `kiln.lock` (empty for a local one).
   PublishedComponent published = 15;
+  // "job" for a guard, which runs for the whole job (`lifetime: job`);
+  // empty for a step component.
+  string lifetime = 16;
+  // A guard that is the job's gateway: its only route out and its DNS
+  // (`needs: {gateway: true}`).
+  bool gateway = 17;
 }
 
 // Where a published component's files come from, as `kiln.lock` pins them.

@@ -970,6 +970,11 @@ impl RunnerService for Runners {
         .await
         .map_err(internal)?;
         if done != Completed::Stale
+            && let Some(g) = req.guard.as_option()
+        {
+            store_guard(app, org, job, state.attempt, g).await;
+        }
+        if done != Completed::Stale
             && let Err(e) = logs::store_log(app, org, job, state.attempt).await
         {
             // Readers find it in the database until the archiver stores it.
@@ -1160,4 +1165,30 @@ async fn component_files(
         });
     }
     Ok(out)
+}
+
+/// Stores what the attempt's gateway guard saw. Best effort: the job is
+/// complete either way. Rows with a verdict this server doesn't know are
+/// dropped, and long strings cut, so a runner can't fill the table.
+async fn store_guard(app: &App, org: OrgId, job: Uuid, attempt: i32, g: &ir::GuardReport) {
+    let cut = |s: &str| s.chars().take(253).collect::<String>();
+    let hosts: Vec<kiln_store::guards::GuardHost> = g
+        .hosts
+        .iter()
+        .filter(|h| matches!(h.verdict.as_str(), "allowed" | "blocked"))
+        .map(|h| kiln_store::guards::GuardHost {
+            origin: cut(&g.origin),
+            mode: cut(&g.mode),
+            step: i32::try_from(h.step).unwrap_or(i32::MAX),
+            name: cut(&h.name),
+            address: cut(&h.address),
+            port: i32::try_from(h.port).unwrap_or(0),
+            protocol: cut(&h.protocol),
+            verdict: h.verdict.clone(),
+            count: i32::try_from(h.count).unwrap_or(i32::MAX),
+        })
+        .collect();
+    if let Err(e) = app.store.set_guard_hosts(org, job, attempt, &hosts).await {
+        tracing::warn!(%job, attempt, error = %Chain(&e), "storing the job's guard report");
+    }
 }

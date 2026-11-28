@@ -83,6 +83,12 @@ pub(crate) fn prepare(
                 "services need a container job, and this one runs on the host".into(),
             ));
         }
+        Placement::Host if !job.guards.is_empty() => {
+            return Err((
+                ReasonCode::Config,
+                "guards need a container job, and this one runs on the host: there is no network of the job's own to guard".into(),
+            ));
+        }
         Placement::Host
             if job
                 .steps
@@ -96,7 +102,7 @@ pub(crate) fn prepare(
                 .map(|s| s.name.clone())
                 .unwrap_or_default();
             return Err((
-                ReasonCode::Setup,
+                ReasonCode::Config,
                 format!(
                     "step {step} uses a runs: container component, which needs a container job, and this one runs on the host"
                 ),
@@ -113,6 +119,7 @@ pub(crate) fn prepare(
     );
 
     let eval = pipeline.step_eval(context);
+    let guard = guard_work(job, &eval)?;
     let mut steps = Vec::new();
     for (index, step) in job.steps.iter().enumerate() {
         // A step's `if:` and env are evaluated when it's reached, since they
@@ -230,7 +237,50 @@ pub(crate) fn prepare(
         masker,
         eval,
         has_posts: !kiln_pipeline::post_steps(job).is_empty(),
+        guard,
     })
+}
+
+/// The job's gateway guard: its inputs evaluated in the job's context, and
+/// the hosts its components name.
+fn guard_work(
+    job: &ir::Job,
+    eval: &kiln_pipeline::StepEval,
+) -> Result<Option<crate::guard::GuardWork>, (ReasonCode, String)> {
+    let Some((g, c)) = job.guards.iter().find_map(|g| {
+        let c = g.component.as_option()?;
+        c.gateway.then_some((g, c))
+    }) else {
+        return Ok(None);
+    };
+    let mut inputs = Vec::new();
+    for i in &c.inputs {
+        let Some(t) = g.with.get(&i.name) else {
+            continue;
+        };
+        let value = eval.input(t, &i.r#type, &BTreeMap::new()).map_err(|e| {
+            (
+                ReasonCode::Expression,
+                format!("guards: {}: with: {}: {e}", c.origin, i.name),
+            )
+        })?;
+        inputs.push((i.name.clone(), i.r#type.clone(), value));
+    }
+    let mut hosts = Vec::new();
+    for s in &job.steps {
+        if let Some(sc) = s.component.as_option() {
+            for h in &sc.network {
+                hosts.push((h.clone(), sc.origin.clone()));
+            }
+        }
+    }
+    Ok(Some(crate::guard::GuardWork {
+        origin: c.origin.clone(),
+        image: c.image.clone(),
+        entrypoint: c.entrypoint.clone(),
+        inputs,
+        hosts,
+    }))
 }
 
 /// The variables Kiln sets for every step of `job`.
@@ -380,7 +430,8 @@ pub(crate) fn run_work(work: JobWork, ctx: &RunCtx) -> JobReport {
         });
     }
     let mut outputs = BTreeMap::new();
-    let (mut code, mut reason, steps) = match execute(&work, ctx, &log, &mut outputs) {
+    let mut guard = None;
+    let (mut code, mut reason, steps) = match execute(&work, ctx, &log, &mut outputs, &mut guard) {
         Ok((code, reason, steps)) => (code, reason, steps),
         // Cancelling removes the job's container, which can make starting
         // it fail: that is the cancel, not a setup error.
@@ -415,6 +466,7 @@ pub(crate) fn run_work(work: JobWork, ctx: &RunCtx) -> JobReport {
         } else {
             BTreeMap::new()
         },
+        guard,
     };
     report.allowed = report
         .cause()
@@ -427,6 +479,7 @@ pub(crate) fn run_work(work: JobWork, ctx: &RunCtx) -> JobReport {
     // Kept workspaces or not, secrets and tokens never outlive their job.
     let _ = fs::remove_dir_all(ctx.dir.join("secrets").join(&path));
     let _ = fs::remove_dir_all(ctx.dir.join("identity").join(&path));
+    let _ = fs::remove_dir_all(ctx.dir.join("guards").join(&path));
     report.duration = start.elapsed();
     reporter.report(RunEvent::JobFinished {
         job,
@@ -468,6 +521,7 @@ fn execute(
     ctx: &RunCtx,
     log: Log<'_>,
     outputs: &mut BTreeMap<String, ir::OutputValue>,
+    guard: &mut Option<ir::GuardReport>,
 ) -> Result<Executed, SetupFailed> {
     let job = &work.name;
     let path = kiln_pipeline::path_name(job);
@@ -488,6 +542,7 @@ fn execute(
         Err(ended) => return Ok(ended),
     };
 
+    let guard_dir = ctx.dir.join("guards").join(&path);
     let mut logs = ctx.dir.join("logs").join(&path);
     if work.retried > 0 {
         logs = logs.join(format!("attempt-{}", work.retried + 1));
@@ -534,6 +589,10 @@ fn execute(
         components,
         steps_dir,
         images: container_images(work),
+        guard: match &work.guard {
+            Some(g) => Some(crate::guard::prepare(g, &guard_dir).map_err(guard_dir_failed)?),
+            None => None,
+        },
     };
     let mut setup_log = LogFile::create(logs.join("00-setup.log"));
     let mut setup = |line: &str| {
@@ -616,7 +675,12 @@ fn execute(
             &mut setup,
         );
     }
+    // A guard that stopped took the job's only way out with it.
+    let guard_gone = env.guard_exited();
     env.finish();
+    if let Some(g) = &work.guard {
+        *guard = crate::guard::report(&guard_dir, &g.origin, &reports);
+    }
 
     if cancelled {
         let why = work
@@ -624,6 +688,10 @@ fn execute(
             .unwrap_or_else(|| "the run was cancelled".into());
         run.keep_files();
         return Ok((Some(ReasonCode::Cancelled), why, reports));
+    }
+    if let Some(why) = guard_gone {
+        run.keep_files();
+        return Ok((Some(ReasonCode::Setup), why, reports));
     }
     if let Some((f, code)) = failed {
         let detail = reports
@@ -642,6 +710,14 @@ fn execute(
     match run.store_files(true)? {
         Some((code, why)) => Ok((Some(code), why, reports)),
         None => Ok((None, String::new(), reports)),
+    }
+}
+
+/// The guard's directory couldn't be written: the machine's fault.
+fn guard_dir_failed(e: std::io::Error) -> SetupFailed {
+    SetupFailed {
+        code: ReasonCode::Setup,
+        message: format!("the guard's directory: {e}"),
     }
 }
 
@@ -725,6 +801,7 @@ impl JobRun<'_> {
         for (i, step) in work.steps.iter().enumerate() {
             let index = i + 1;
             let start = Instant::now();
+            let wall = std::time::SystemTime::now();
             let mut gate_failed = false;
             // The files the step's component exported, if it has any.
             let mut collected: Result<Vec<_>, String> = Ok(Vec::new());
@@ -840,6 +917,7 @@ impl JobRun<'_> {
                 outcome,
                 allowed,
                 duration,
+                started: wall,
             });
         }
         (reports, failed)
@@ -870,6 +948,7 @@ impl JobRun<'_> {
             let name = format!("post: {}", step.name);
             let gated = self.gated.borrow()[i].clone();
             let start = Instant::now();
+            let wall = std::time::SystemTime::now();
             // A run cancel removed the job's containers already (signals.rs):
             // posts run after failures, timeouts and fail_fast, not then.
             let run_cancelled = ctx.opts.cancel.load(Ordering::SeqCst);
@@ -926,6 +1005,7 @@ impl JobRun<'_> {
                 outcome,
                 allowed: false,
                 duration,
+                started: wall,
             });
         }
         (reports, failed)
@@ -1286,6 +1366,11 @@ fn container_images(work: &JobWork) -> Vec<String> {
         if runs_in_container(Some(c)) && !out.contains(&c.image) {
             out.push(c.image.clone());
         }
+    }
+    if let Some(g) = &work.guard
+        && !out.contains(&g.image)
+    {
+        out.push(g.image.clone());
     }
     out
 }

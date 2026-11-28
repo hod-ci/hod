@@ -397,6 +397,23 @@ pub(super) async fn get_job(
             .map(service_to_api)
             .collect::<Result<_, _>>()
             .map_err(ApiError::internal)?;
+        let hosts = app.store.guard_hosts(org_id, job_id, a.attempt).await?;
+        let guard = hosts.first().map(|first| kiln_api::Guard {
+            origin: first.origin.clone(),
+            mode: first.mode.clone(),
+            hosts: hosts
+                .iter()
+                .map(|h| kiln_api::GuardHost {
+                    step: h.step,
+                    name: h.name.clone(),
+                    address: h.address.clone(),
+                    port: h.port,
+                    protocol: h.protocol.clone(),
+                    verdict: h.verdict.clone(),
+                    count: h.count,
+                })
+                .collect(),
+        });
         out.push(JobAttempt {
             attempt: a.attempt,
             run_attempt: a.run_attempt,
@@ -409,6 +426,7 @@ pub(super) async fn get_job(
             reason: a.reason,
             steps,
             services,
+            guard,
         });
     }
     api.attempts = out;
