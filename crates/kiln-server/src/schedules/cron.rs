@@ -165,7 +165,14 @@ fn expand(cron: &str, seed: &str) -> Result<String, String> {
 /// `H/n` or `H(a-b)/n`. Parts without `H` stay as they are.
 fn expand_h(part: &str, lo: u32, hi: u32, hash: u64) -> Result<String, String> {
     let Some(rest) = part.strip_prefix('H') else {
-        if part.contains('H') {
+        // An `H` next to a letter is part of a day or month name (`THU`),
+        // which croner reads.
+        let b = part.as_bytes();
+        let in_name = |i: usize| {
+            (i > 0 && b[i - 1].is_ascii_alphabetic())
+                || b.get(i + 1).is_some_and(u8::is_ascii_alphabetic)
+        };
+        if (0..b.len()).any(|i| b[i] == b'H' && !in_name(i)) {
             return Err(format!("{part:?}: H must start the value"));
         }
         return Ok(part.to_string());

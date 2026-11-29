@@ -63,6 +63,22 @@ fn h_is_stable_per_seed_and_in_range() {
 }
 
 #[test]
+fn day_and_month_names_with_an_h_in_them() {
+    // THU and thu name Thursday; they aren't a misplaced H.
+    let s = spec("0 9 * * MON-THU", "UTC");
+    // 2026-12-03 is a Thursday, 2026-12-04 a Friday.
+    assert_eq!(
+        s.next_n(datetime!(2026-12-03 10:00 UTC), 2),
+        [
+            datetime!(2026-12-07 09:00 UTC),
+            datetime!(2026-12-08 09:00 UTC)
+        ]
+    );
+    spec("0 9 * * thu", "UTC");
+    spec("H 9 * * THU,SAT", "UTC");
+}
+
+#[test]
 fn h_steps_and_lists() {
     let s = spec("H/15 * * * *", "UTC");
     let (start, rest) = s.expanded().split_once('-').unwrap();
@@ -84,6 +100,8 @@ fn bad_expressions_say_why() {
     assert!(err("H(5-90) * * * *").contains("minute: \"H(5-90)\": the range must be within 0-59"));
     assert!(err("H/0 * * * *").contains("positive"));
     assert!(err("1H * * * *").contains("H must start"));
+    assert!(err("0 9 * * MON-H").contains("H must start"));
+    assert!(err("0 9 * * 1,5H").contains("H must start"));
     assert!(err("61 * * * *").starts_with("cron \"61 * * * *\""));
     assert!(
         err("0 0 30 2 *").contains("never fires"),
