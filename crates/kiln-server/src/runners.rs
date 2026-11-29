@@ -614,13 +614,29 @@ impl RunnerService for Runners {
         let public = identity::VerifyingKey::from_bytes(&public)
             .map_err(|_| internal(format!("runner {id}: stored key is invalid")))?;
         let now = time::OffsetDateTime::now_utc();
+        // Signed with the runner's key, but not usable now: its times (a
+        // clock that is off), its audience, or a reused ID. The caller holds
+        // the key, so saying so tells it nothing about other runners, and
+        // the runner keeps its key and tries again.
+        let not_now = |why: String| {
+            tracing::info!(runner = %id, %why, "access token refused for now");
+            let at = now
+                .format(&time::format_description::well_known::Rfc3339)
+                .unwrap_or_default();
+            ConnectError::failed_precondition(format!(
+                "{why} (the server's time is {at}); the runner's key is fine: check this machine's clock and the server URL"
+            ))
+        };
         let claims = identity::verify(
             &req.assertion,
             &public,
             &self.app().public_url,
             now.unix_timestamp(),
         )
-        .map_err(|e| refuse(format!("runner {id}: {e}")))?;
+        .map_err(|e| match e {
+            identity::Error::Invalid(_) => not_now(e.to_string()),
+            e => refuse(format!("runner {id}: {e}")),
+        })?;
         let jti_expires = time::OffsetDateTime::from_unix_timestamp(claims.expires_at)
             .map_err(|_| refuse("exp out of range".into()))?;
         let info = runner_info(req.info.as_option())?;
@@ -642,9 +658,12 @@ impl RunnerService for Runners {
             )
             .await
             .map_err(internal)?;
+        // The runner was there just now (runner_key), so most likely the
+        // assertion was used before; if it was deregistered meanwhile, the
+        // next try is refused outright.
         if !issued {
-            return Err(refuse(format!(
-                "runner {id}: assertion {:?} used before, or the runner is gone",
+            return Err(not_now(format!(
+                "assertion {:?} was used before, or the runner was deregistered just now",
                 claims.id
             )));
         }

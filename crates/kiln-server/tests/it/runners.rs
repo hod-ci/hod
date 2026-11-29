@@ -545,23 +545,31 @@ async fn access_tokens_need_the_runners_key() {
     assert_eq!(list.runners.len(), 1);
     assert_eq!(list.runners[0].labels, ["linux", "gpu"]);
 
-    // A replayed assertion, another key, another audience, an expired one:
-    // all refused alike.
+    // Another key or garbage: refused alike, saying nothing about which
+    // runners exist.
     let unauthenticated = |r: Result<String, ConnectError>| {
         assert_eq!(r.unwrap_err().code, ErrorCode::Unauthenticated);
     };
-    unauthenticated(r.token(&f.s, r.assertion("j1"), &[]).await);
     let other = kiln_runner_proto::identity::generate().unwrap();
     let forged =
         kiln_runner_proto::identity::sign(&other, &r.id, &r.audience, now_secs(), 60, "j2");
     unauthenticated(r.token(&f.s, forged, &[]).await);
+    unauthenticated(r.token(&f.s, "garbage".into(), &[]).await);
+    // Signed with the runner's key but not usable now: a replay, another
+    // audience, a clock that is off. The runner keeps its key and tries
+    // again (bug sweep 2026-11-29, #23).
+    let not_now = |r: Result<String, ConnectError>| {
+        let err = r.unwrap_err();
+        assert_eq!(err.code, ErrorCode::FailedPrecondition, "{err}");
+        assert!(err.to_string().contains("the server's time is"), "{err}");
+    };
+    not_now(r.token(&f.s, r.assertion("j1"), &[]).await);
     let elsewhere =
         kiln_runner_proto::identity::sign(&r.key, &r.id, "http://other", now_secs(), 60, "j3");
-    unauthenticated(r.token(&f.s, elsewhere, &[]).await);
+    not_now(r.token(&f.s, elsewhere, &[]).await);
     let old =
         kiln_runner_proto::identity::sign(&r.key, &r.id, &r.audience, now_secs() - 600, 60, "j4");
-    unauthenticated(r.token(&f.s, old, &[]).await);
-    unauthenticated(r.token(&f.s, "garbage".into(), &[]).await);
+    not_now(r.token(&f.s, old, &[]).await);
 
     // Deregistered: its tokens stop working and its key is refused.
     let del = |id: String| {

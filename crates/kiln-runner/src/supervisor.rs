@@ -283,23 +283,47 @@ async fn refresh(server: &str, identity: Identity, info: &rp::RunnerInfo) -> Res
         info: buffa::MessageField::some(info.clone()),
         ..Default::default()
     };
-    Ok(match client(server, None)?.get_access_token(req).await {
-        Ok(r) => {
-            let r = r.into_owned();
-            Refreshed::Ok(Box::new(Session::new(
-                identity,
-                server,
-                r.credential.as_option(),
-            )?))
-        }
-        Err(e) if e.code == ErrorCode::Unauthenticated => Refreshed::Refused(identity),
-        Err(e) => Refreshed::Failed(identity, e.to_string()),
-    })
+    let call = CallOptions::default().with_timeout(RPC_TIMEOUT);
+    Ok(
+        match client(server, None)?
+            .get_access_token_with_options(req, call)
+            .await
+        {
+            Ok(r) => {
+                let r = r.into_owned();
+                Refreshed::Ok(Box::new(Session::new(
+                    identity,
+                    server,
+                    r.credential.as_option(),
+                )?))
+            }
+            Err(e) if e.code == ErrorCode::Unauthenticated => Refreshed::Refused(identity),
+            // Signed with this runner's key, but not usable now: the server
+            // says why (most often this machine's clock). The key is fine.
+            Err(e) => Refreshed::Failed(identity, e.to_string()),
+        },
+    )
+}
+
+/// How long `GetAccessToken` and `RegisterRunner` may take: a hung call
+/// mustn't hold up the next Sync for long.
+const RPC_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Why a runner whose key the server refused can't register again: no
+/// registration token. Its identity stays where it is, so a restart works
+/// once the cause is fixed.
+fn refused_without_token(server: &str, id: &Identity, dir: &std::path::Path) -> anyhow::Error {
+    anyhow::anyhow!(
+        "{server} refused runner {}'s key: it was deregistered, or gone for too long. Its identity in {} is kept; set KILN_RUNNER_TOKEN to a registration token to register it again",
+        id.runner_id,
+        dir.display()
+    )
 }
 
 /// Registers a new identity with the registration token, retrying while the
 /// server is unreachable, and saves it in `state_dir` (`None`: an ephemeral
-/// runner, which keeps it in memory).
+/// runner, which keeps it in memory), over the old one only once the
+/// server has registered it.
 async fn register(
     server: &str,
     token: Option<&str>,
@@ -324,7 +348,8 @@ async fn register(
     let anon = client(server, None)?;
     let mut wait = Duration::from_secs(1);
     loop {
-        match anon.register_runner(req.clone()).await {
+        let call = CallOptions::default().with_timeout(RPC_TIMEOUT);
+        match anon.register_runner_with_options(req.clone(), call).await {
             Ok(r) => {
                 let r = r.into_owned();
                 let identity = Identity::new(r.runner_id.clone(), r.audience.clone(), key);
@@ -364,11 +389,13 @@ async fn connect(
         match refresh(server, identity, info).await? {
             Refreshed::Ok(s) => return Ok(*s),
             Refreshed::Refused(id) => {
+                if token.is_none() {
+                    return Err(refused_without_token(server, &id, dir));
+                }
                 eprintln!(
                     "kiln-runner: {server} refused runner {}'s key (deregistered, or gone for too long); registering again",
                     id.runner_id
                 );
-                Identity::forget(dir);
                 return register(server, token, state_dir, info).await;
             }
             Refreshed::Failed(id, e) => {
@@ -553,6 +580,9 @@ impl Supervisor {
         };
         if Instant::now() >= self.refresh_at {
             self.renew().await?;
+            if self.stops > 1 {
+                return Ok(false);
+            }
         }
         let sent = Instant::now();
         let listed: Vec<String> = self.jobs.keys().cloned().collect();
@@ -588,23 +618,40 @@ impl Supervisor {
 
     /// Renews the access token, and the identity with it if the server
     /// refused it, except for an ephemeral runner that took its job: then
-    /// it has been retired.
+    /// it has been retired. Meanwhile it keeps watching leases and signals,
+    /// as a Sync does: registering again can take a while, and a job whose
+    /// lease runs out must still be stopped (bug sweep 2026-11-29, #25).
+    /// Stopped twice meanwhile, it gives up.
     async fn renew(&mut self) -> Result<()> {
-        let id = self
-            .identity
-            .take()
-            .expect("the identity is back after each refresh");
-        match renew(
-            &self.server,
-            id,
-            &self.info,
-            &self.shared,
-            self.token.as_deref(),
-            self.state_dir.as_deref(),
-            !self.took_one,
-        )
-        .await?
-        {
+        let Some(id) = self.identity.take() else {
+            // Given up on while stopping: nothing more to renew.
+            return Ok(());
+        };
+        // In a block of its own, so the call's borrows end before `retire`.
+        let renewed = {
+            let renewing = renew(
+                &self.server,
+                id,
+                &self.info,
+                &self.shared,
+                self.token.as_deref(),
+                self.state_dir.as_deref(),
+                !self.took_one,
+            );
+            tokio::pin!(renewing);
+            loop {
+                tokio::select! {
+                    r = &mut renewing => break r?,
+                    _ = self.watchdog.tick() => fence(&mut self.jobs),
+                    _ = self.sigint.recv() => stop(&mut self.stops, &self.jobs),
+                    _ = self.sigterm.recv() => stop(&mut self.stops, &self.jobs),
+                }
+                if self.stops > 1 {
+                    return Ok(());
+                }
+            }
+        };
+        match renewed {
             Renewed::Ok(id, at) => {
                 self.runner_id.clone_from(&id.runner_id);
                 self.identity = Some(id);
@@ -790,13 +837,13 @@ async fn renew(
         Refreshed::Ok(s) => *s,
         Refreshed::Refused(id) if !register_again => return Ok(Renewed::Retired(id)),
         Refreshed::Refused(id) => {
+            if let (None, Some(dir)) = (token, state_dir) {
+                return Err(refused_without_token(server, &id, dir));
+            }
             eprintln!(
                 "kiln-runner: {server} refused runner {}'s key; registering again (the server gives the jobs it was running to another runner)",
                 id.runner_id
             );
-            if let Some(dir) = state_dir {
-                Identity::forget(dir);
-            }
             register(server, token, state_dir, info).await?
         }
         Refreshed::Failed(id, e) => {

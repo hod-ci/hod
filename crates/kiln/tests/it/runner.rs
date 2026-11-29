@@ -1792,3 +1792,51 @@ async fn files_go_between_jobs_through_s3_storage() {
             .collect::<Vec<_>>()
     );
 }
+
+/// A runner whose key the server refuses keeps its identity: without a
+/// registration token it exits saying why, and its key is still there for
+/// a restart once the cause is fixed (bug sweep 2026-11-29, #23).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_runner_keeps_its_identity() {
+    let Some(s) = TestServer::start().await else {
+        return;
+    };
+    let state = crate::tmp("runner-refused-state");
+    let _ = std::fs::remove_dir_all(&state);
+    let start = |token: Option<&str>| {
+        let mut c = crate::kiln_cmd();
+        c.args(["runner", "start", "--server", &s.url, "--name", "refused"])
+            .arg("--state-dir")
+            .arg(&state)
+            .env_remove("KILN_RUNNER_TOKEN")
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped());
+        if let Some(t) = token {
+            c.env("KILN_RUNNER_TOKEN", t);
+        }
+        if let Some(ca) = &s.ca_cert {
+            c.arg("--ca-cert").arg(ca);
+        }
+        c.spawn().unwrap()
+    };
+    let mut first = start(Some(TEST_RUNNER_TOKEN));
+    let saved = state.join("runner.json");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !saved.exists() {
+        assert!(Instant::now() < deadline, "the runner didn't register");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let _ = first.kill();
+    let _ = first.wait();
+    let json: serde_json::Value = serde_json::from_slice(&std::fs::read(&saved).unwrap()).unwrap();
+    let id = json["runner_id"].as_str().unwrap().parse().unwrap();
+    assert!(s.app.store.deregister_runner(s.app.org, id).await.unwrap());
+
+    let out = exits(start(None), Duration::from_secs(30)).await;
+    assert!(!out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("is kept"), "{err}");
+    assert!(state.join("runner.key").exists(), "{err}");
+    assert!(saved.exists());
+    let _ = std::fs::remove_dir_all(&state);
+}

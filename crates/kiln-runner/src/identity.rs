@@ -115,7 +115,9 @@ impl Identity {
         write_new(&dir.join("runner.json"), &state)
     }
 
-    /// Forgets the saved identity, so the runner registers again.
+    /// Forgets the saved identity. The runner never does this itself: a
+    /// new registration replaces it ([`Identity::save`]).
+    #[cfg(test)]
     pub(crate) fn forget(dir: &Path) {
         let _ = std::fs::remove_file(dir.join("runner.json"));
         let _ = std::fs::remove_file(dir.join("runner.key"));
