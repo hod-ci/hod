@@ -294,6 +294,19 @@ password_file = "/run/secrets/registry-token"
   --component kiln/deploy`) is released only to steps running one of them,
   and those steps can't set `env:` or `dir:`.
 
+## Web UI
+
+The server serves the web UI at its root, `http://localhost:8080/` in the quick start: the org's projects and latest runs, kept live as they change ([ui.md](design/ui.md)). It's early: the run page, run lists and the log viewer come next.
+
+```sh
+kiln ui                       # opens the UI in a browser, already signed in
+kiln ui --no-open             # prints the link instead: it works once, within a minute
+```
+
+Without the CLI, open the server's URL and paste the admin token. Either way the browser gets a session cookie (`HttpOnly`, `SameSite=Strict`, `Secure` when `KILN_PUBLIC_URL` is https); sessions end after 7 days unused, after 30 days, on sign-out, and when `KILN_ADMIN_TOKEN` changes ([rest-api.md](design/rest-api.md), section 7). Behind a reverse proxy, keep `KILN_PUBLIC_URL` the address people open, and pass the `Origin` and `Sec-Fetch-*` headers through. The org can't be named after the server's own paths (`api`, `assets`, `git`, `login`, ...).
+
+The image has the UI built in. A server built from source has it only with `just ui-build` and then `cargo build -p kiln-server --features ui`; without it, pages say so and the API works as before.
+
 ## REST API
 
 The CLI uses the server's REST API, and scripts can too ([rest-api.md](design/rest-api.md); the OpenAPI document is in `api/openapi.json` and at `/api/v1/openapi.json`):
@@ -310,6 +323,6 @@ The server is under the GNU AGPL, version 3 only, and the `kiln` command line an
 
 What the image ships, and where its licences are:
 
-- **Kiln** (`kiln-server`, `kiln`, `kiln-runner`): `/usr/share/doc/kiln/` holds LICENSE, the licence texts, and `THIRD-PARTY-NOTICES.txt` with the licences of the Rust crates and Go modules compiled in. The release archives of the CLI and the runner carry the same files.
+- **Kiln** (`kiln-server`, `kiln`, `kiln-runner`): `/usr/share/doc/kiln/` holds LICENSE, the licence texts, and `THIRD-PARTY-NOTICES.txt` with the licences of the Rust crates and Go modules compiled in, and of the npm packages in the web UI. The release archives of the CLI and the runner carry the same files.
 - **The docker CLI** (Apache-2.0, from [docker/cli](https://github.com/docker/cli) at the tag in the Dockerfile): `/usr/share/doc/docker-cli/`.
 - **Debian 13 packages** of the base image, [`gcr.io/distroless/cc-debian13`](https://github.com/GoogleContainerTools/distroless) (glibc, libgcc, ca-certificates, tzdata and the like; some under the GPL or LGPL): each one's licence is in `/usr/share/doc/<package>/copyright`, and its version in `/var/lib/dpkg/status.d/`. Their sources, at those versions, are on [sources.debian.org](https://sources.debian.org) and [snapshot.debian.org](https://snapshot.debian.org). There is no shell, package manager or git in the image.

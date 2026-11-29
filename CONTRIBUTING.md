@@ -93,6 +93,15 @@ just dev-push       # push HEAD: starts a run through the webhook, and the commi
 just dev-trigger    # or start a run by hand
 ```
 
+The web UI (`ui/`, Node and pnpm):
+
+```sh
+just ui-dev         # Vite on localhost:5173, forwarding /api to just dev-server; sign in with the token, or kiln ui --no-open with the port changed to 5173
+just ui-check       # lint, types, tests, licences, API types up to date
+just ui-e2e         # Chromium against the server with the UI built in, on a fresh test database
+just ui-types       # after just openapi
+```
+
 To remove it all:
 
 ```sh

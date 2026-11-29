@@ -68,7 +68,7 @@ A binary of its own, which people start with `kiln runner start` ([ADR-0007](doc
 - Planned: `kiln debug <step>` and `kiln migrate <file>`.
 - Talks to the server over the same public API as the UI.
 
-### Web UI (not built yet)
+### Web UI (app shell built)
 - React 19 with TanStack Router, Query and DB, Tailwind v4, Base UI and TanStack Table, built with Vite and embedded into the server binary at build time ([docs/design/ui.md](docs/design/ui.md), [research](docs/research/ui.md)).
 - Rendered in the browser. The server puts the first screen's data and link-preview tags into the page; there's no JavaScript server.
 - Only uses the public API, so there are no private endpoints. Endpoints are marked stable or experimental, so new UI features can start before their API settles.
