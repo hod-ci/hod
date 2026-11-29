@@ -29,7 +29,7 @@ Chosen 2026-11-29; the options looked at and the reasons are in [the research](.
 | Kiln's code in the browser | `kiln-pipeline` and `kiln-cel` compiled to WebAssembly: the job graph from the real compiler, why a job was skipped, what a diff would run |
 | Tooling | Vite, Vitest, Biome, pnpm (with `minimumReleaseAge` and install scripts off), Playwright |
 
-**The look:** Ember accent and cyan for running (in the FigCraft file), Railway and Buildkite as references. No Inter; a distinctive monospace for logs and data; Buildkite-level density; colour only for state, and always with an icon or text beside it; motion only for state changes, and none when the OS asks for reduced motion.
+**The look:** Ember accent and cyan for running (in the FigCraft file), Railway and Buildkite as references. Type is IBM Plex Sans for the interface and IBM Plex Mono for logs and data (chosen 2026-11-29: one family, technical without being the default look; OFL, served from the binary, never from a font CDN). No Inter, though the mockups use it; Buildkite-level density; colour only for state, and always with an icon or text beside it; motion only for state changes, and none when the OS asks for reduced motion.
 
 **Speed** comes from the data layer, not the framework: fetching on hover and focus, cached data shown at once, actions that show their result immediately, virtual lists, and a budget of 100 ms per interaction checked in CI.
 
@@ -40,7 +40,9 @@ Chosen 2026-11-29; the options looked at and the reasons are in [the research](.
 - **Link previews.** The same pages carry Open Graph tags (run title, status, branch, duration), because Slack's and other crawlers don't run JavaScript.
 - **Embedded behind a cargo feature.** `ui/` is built by Vite into `ui/dist`, pre-compressed, and embedded by `kiln-server` with the `ui` feature. Without it, the server serves a page saying the UI isn't built, so working on the Rust code never needs Node. The Dockerfile and the release `dist` job build the UI in a Node stage first.
 - **In development,** Vite's dev server forwards `/api` to `just dev`. `just ui-types` regenerates the API types after `just openapi`, and CI fails when they're stale.
-- **Licences:** the UI ships inside the AGPL server, so npm packages get a licence check alongside `cargo-deny`.
+- **Licences:** `ui/` is AGPL-3.0-only, like the server it ships in (decided 2026-11-29). npm packages get a licence check alongside `cargo-deny`, and their notices join the server's.
+- **Signing in:** an `HttpOnly` session cookie, never a token kept in the browser (decided 2026-11-29). `kiln ui` opens the browser already signed in, through a one-time code; without the CLI, the admin token is pasted once on `/login`. Requests that change something are refused when they come from another site ([rest-api.md](rest-api.md), section 7).
+- **Paths:** the UI is served at `/`, so links read `/acme/app/runs/142`. The server's own top-level paths (`api`, `assets`, `git`, `oidc`, `blobs`, `login`, `healthz`, `readyz`) can't be org names.
 - **Public API, with stability marks.** Every endpoint is marked `stable` or `experimental` in the OpenAPI document. Experimental endpoints are public and documented but may change; new UI features start there, and a CI check keeps stable ones from breaking. Endpoints shaped for whole screens (a run with its jobs, steps and failure summary) are public too, because agents want the same data. Field selection and `include=` let the UI and agents fetch a screen in one request.
 
 ## 4. Live updates
@@ -102,9 +104,9 @@ Designed in [logs.md](logs.md): the server's log hub turns terminal output into 
 
 ### Other
 
-- The UI's authentication: cookies with CSRF protection, or bearer tokens kept in the browser. It's tied to logins ([forges.md](forges.md); logins aren't designed yet). Until accounts exist (KIL-46), either `kiln ui` hands the CLI's token to the browser once, or the user pastes a token.
+- ~~The UI's authentication: cookies with CSRF protection, or bearer tokens kept in the browser.~~ Decided 2026-11-29: a session cookie, checked against cross-site requests by `Sec-Fetch-Site` (section 3). Until accounts exist (KIL-46), `kiln ui` signs the browser in with a one-time code, or the admin token is pasted; logins through forges ([forges.md](forges.md)) will create the same sessions.
 - ~~Where the UI sits in the milestones.~~ Decided 2026-11-29: in milestone 3, after components and before failure triage, whose results the UI shows ([ARCHITECTURE.md](../../ARCHITECTURE.md), milestones).
-- ~~The order of the first phases.~~ Decided 2026-11-29, backend first so each UI phase has its data: (1) run and job events over SSE (section 4); (2) log rows ([logs.md](logs.md), done 2026-11-29); (3) the app shell: `ui/`, the `ui` cargo feature, API types, the token handoff, tokens and base components; (4) the run page: job graph, job list, log viewer; (5) run lists and ⌘K. Agent sessions and the fleet view follow.
+- ~~The order of the first phases.~~ Decided 2026-11-29, backend first so each UI phase has its data: (1) run and job events over SSE (section 4); (2) log rows ([logs.md](logs.md), done 2026-11-29); (3) the app shell: `ui/`, the `ui` cargo feature, API types, sessions and `kiln ui`, tokens, fonts and base components, the layout, and the org's projects kept live by the event stream (the first screen's data and link previews wait for the run page); (4) the run page: job graph, job list, log viewer; (5) run lists and ⌘K. Agent sessions and the fleet view follow.
 - ~~The event format: hints only, or hints with the changed fields.~~ Decided 2026-11-29: hints with the fields a list shows (status, result, attempt, times), so run lists stay live without a request; anything more is fetched.
 - ~~Live log streaming: Durable Streams' protocol, or Kiln's own headers?~~ Decided in phase 8 (2026-11-23): Kiln's own headers and SSE events with Durable Streams' semantics (byte offsets, `Last-Event-ID` resumes), and log text as JSON so a bare `\r` survives ([rest-api.md](rest-api.md), section 5; [research](../research/live-updates.md#durable-streams)).
 

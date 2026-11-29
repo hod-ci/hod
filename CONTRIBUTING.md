@@ -19,6 +19,7 @@ You need:
 - **Go 1.27+**, as a build tool only: it runs buf and builds the CEL checker module. buf and the protoc plugins are pinned in `tools/go.mod` and installed by `just tools`.
 - **[just](https://github.com/casey/just)**
 - **Docker**, for the tests and `kiln run`
+- **Node 24+ and [pnpm](https://pnpm.io) 11+**, only for the web UI (`ui/`): `just ui-dev`, `just ui-check`, and server builds with `--features ui`. Rust work never needs them.
 - **[prek](https://prek.j178.dev)** 0.5.11 or later, for the git hooks: `cargo binstall prek`, `mise use prek`, `brew install prek` or `cargo install --locked prek`
 
 ```sh
