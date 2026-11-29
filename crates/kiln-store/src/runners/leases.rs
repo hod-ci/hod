@@ -70,6 +70,26 @@ pub enum Released {
     Stale,
 }
 
+/// What happens to a job whose attempt ended without success, as its
+/// pipeline's `retry:` and `allow_failure:` decide (pipeline-format.md,
+/// section 13). The server decides; the store asks it when a job would end
+/// ([`RunTx::release_job`], [`RunTx::expire_queued_job`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AfterFailure {
+    /// `retry:` rule `n` runs it again.
+    Retry(usize),
+    /// It ends; `allowed` when `allow_failure:` allows the failure.
+    End {
+        /// Whether `allow_failure:` allows it.
+        allowed: bool,
+    },
+}
+
+impl AfterFailure {
+    /// It ends, and the failure isn't allowed.
+    pub const FAIL: AfterFailure = AfterFailure::End { allowed: false };
+}
+
 /// What deciding whether to retry a job needs ([`RunTx::retry_facts`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RetryFacts {
@@ -81,6 +101,11 @@ pub struct RetryFacts {
     pub exit_code: Option<i32>,
     /// Attempts each `retry:` rule added in this run attempt, by rule.
     pub used: Vec<u32>,
+    /// Why it is being cancelled, while `canceling`: `timeout` when the
+    /// lease watcher stopped it.
+    pub cancel_code: Option<ReasonCode>,
+    /// The cancel's reason, while `canceling`.
+    pub cancel_reason: String,
 }
 
 /// A running job past its time limit ([`Store::overdue_jobs`]).
@@ -609,7 +634,7 @@ impl RunTx {
     /// rule has added in this run attempt. Lock its run first.
     pub async fn retry_facts(&mut self, job: Uuid) -> Result<Option<RetryFacts>> {
         let row = sqlx::query!(
-            r#"SELECT j.name, j.status,
+            r#"SELECT j.name, j.status, j.cancel_code, j.cancel_reason,
                       (SELECT s.exit_code FROM steps s
                        WHERE s.org_id = j.org_id AND s.job_id = j.id AND s.attempt = j.attempt
                          AND s.outcome = 'failure' AND NOT s.allowed
@@ -637,6 +662,8 @@ impl RunTx {
                 status: parse(&r.status)?,
                 exit_code: r.exit_code,
                 used,
+                cancel_code: parse_opt(r.cancel_code.as_deref())?,
+                cancel_reason: r.cancel_reason,
             })
         })
         .transpose()
@@ -644,8 +671,10 @@ impl RunTx {
 
     /// Ends the attempt of a leased job as `end` says and queues the job
     /// again: `retry:` rule `rule` matched. Fenced like
-    /// [`RunTx::finish_leased_job`]; never for a job being cancelled.
-    /// Returns `false` when the lease is stale. Lock its run first.
+    /// [`RunTx::finish_leased_job`]; never for a job being cancelled, except
+    /// one the lease watcher timed out (`cancel_code = timeout`), whose
+    /// runner has stopped it. Returns `false` when the lease is stale. Lock
+    /// its run first.
     pub async fn retry_leased_job(
         &mut self,
         job: Uuid,
@@ -656,9 +685,10 @@ impl RunTx {
     ) -> Result<bool> {
         let attempt = sqlx::query_scalar!(
             r#"UPDATE jobs SET status = 'queued', queued_at = kiln_now(), started_at = NULL,
-                   version = version + 1
+                   cancel_code = NULL, cancel_reason = '', version = version + 1
                WHERE org_id = $1 AND id = $2 AND lease_seq = $4
-                 AND status IN ('assigned', 'running')
+                 AND (status IN ('assigned', 'running')
+                      OR (status = 'canceling' AND cancel_code = 'timeout'))
                  AND EXISTS (SELECT 1 FROM job_leases l
                              WHERE l.org_id = $1 AND l.job_id = $2 AND l.runner_id = $3
                                AND l.lease_seq = $4)
@@ -737,8 +767,18 @@ impl RunTx {
     ///   error. Attempts that a `retry:` rule ran again don't count: they
     ///   ended, and the rule's own limit already applied to them.
     ///
+    /// A job that would end is `decide`d with its ending and whether it may
+    /// run again (it never started, or may be retried while running): a
+    /// `retry:` rule queues it again, else it ends, allowed or not.
+    ///
     /// Lock its run first.
-    pub async fn release_job(&mut self, job: Uuid, lease_seq: i64, why: &str) -> Result<Released> {
+    pub async fn release_job(
+        &mut self,
+        job: Uuid,
+        lease_seq: i64,
+        why: &str,
+        decide: impl FnOnce(&Ending, bool) -> AfterFailure,
+    ) -> Result<Released> {
         let row = sqlx::query!(
             r#"SELECT j.status, j.attempt, j.run_attempt, j.max_attempts, j.retry_running,
                       j.cancel_code, j.cancel_reason,
@@ -792,29 +832,38 @@ impl RunTx {
         } else {
             (lost, None)
         };
+        // A job that may still be running somewhere is never queued again.
+        let may_retry = !started || row.retry_running;
+        let after = job_end.as_ref().map(|end| decide(end, may_retry));
+        let rule = match after {
+            Some(AfterFailure::Retry(rule)) => Some(i16::try_from(rule).unwrap_or(i16::MAX)),
+            _ => None,
+        };
         self.end_lease(job).await?;
-        self.close_attempt(job, row.attempt, &attempt_end, None)
+        self.close_attempt(job, row.attempt, &attempt_end, rule)
             .await?;
-        match job_end {
-            Some(end) => {
+        match (job_end, after) {
+            (Some(end), Some(AfterFailure::End { allowed })) => {
                 sqlx::query!(
                     r#"UPDATE jobs SET status = 'ended', result = $3, reason_code = $4,
-                           reason = $5, finished_at = kiln_now(), version = version + 1
+                           reason = $5, allowed_failure = $6, finished_at = kiln_now(),
+                           version = version + 1
                        WHERE org_id = $1 AND id = $2"#,
                     self.org.0,
                     job,
                     end.result.as_str(),
                     end.code.map(ReasonCode::as_str),
-                    end.reason
+                    end.reason,
+                    allowed
                 )
                 .execute(&mut *self.tx)
                 .await?;
                 Ok(Released::Ended(end))
             }
-            None => {
+            _ => {
                 sqlx::query!(
                     r#"UPDATE jobs SET status = 'queued', queued_at = kiln_now(), started_at = NULL,
-                           version = version + 1
+                           cancel_code = NULL, cancel_reason = '', version = version + 1
                        WHERE org_id = $1 AND id = $2"#,
                     self.org.0,
                     job
@@ -827,15 +876,23 @@ impl RunTx {
     }
 
     /// Ends a job queued for longer than `older_than` as an error
-    /// (`no_runner`), if it is still queued. Lock its run first.
-    pub async fn expire_queued_job(&mut self, job: Uuid, older_than: Duration) -> Result<bool> {
+    /// (`no_runner`), if it is still queued: allowed if `allowed` says so
+    /// for that ending. It is never retried: no runner would take it now
+    /// either. Lock its run first.
+    pub async fn expire_queued_job(
+        &mut self,
+        job: Uuid,
+        older_than: Duration,
+        allowed: impl FnOnce(&Ending) -> bool,
+    ) -> Result<bool> {
         let end = Ending::new(
             ReasonCode::NoRunner,
             format!("no runner took the job within {}", human(older_than)),
         );
+        let allowed = allowed(&end);
         let done = sqlx::query!(
             r#"UPDATE jobs SET status = 'ended', result = $3, reason_code = $4, reason = $5,
-                   finished_at = kiln_now(), version = version + 1
+                   allowed_failure = $7, finished_at = kiln_now(), version = version + 1
                WHERE org_id = $1 AND id = $2 AND status = 'queued'
                  AND queued_at < kiln_now() - $6::interval"#,
             self.org.0,
@@ -843,7 +900,8 @@ impl RunTx {
             end.result.as_str(),
             end.code.map(ReasonCode::as_str),
             end.reason,
-            interval(older_than)
+            interval(older_than),
+            allowed
         )
         .execute(&mut *self.tx)
         .await?;

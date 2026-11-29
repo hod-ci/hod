@@ -10,7 +10,7 @@ use std::time::Duration;
 use buffa::Message;
 use kiln_api::{JobResult, JobStatus, ReasonCode, RunResult, RunStatus};
 use kiln_pipeline::{Decision, Pipeline, Skip, decide_job, ir};
-use kiln_store::runners::{JobFile, Lease, Released, RetryFacts};
+use kiln_store::runners::{AfterFailure, JobFile, Lease, Released, RetryFacts};
 use kiln_store::{Ending, Job, LockedRun, NewRun, OrgId, RunTx, Store};
 use uuid::Uuid;
 
@@ -330,14 +330,26 @@ pub async fn complete_job(
     let mut tx = store.begin(org).await?;
     let locked = tx.lock_run(run).await?.ok_or(Error::NotFound)?;
     // `retry:` runs a job that didn't succeed again, before `allow_failure:`
-    // lets it go (pipeline-format.md, section 13).
-    let (retry, allowed) = match tx.retry_facts(job).await? {
-        Some(f) if !locked.cancelled && f.status != JobStatus::Canceling => {
-            after_failure(&locked.pipeline_ir, &f, end)
+    // lets it go (pipeline-format.md, section 13). A job being cancelled
+    // isn't, unless the lease watcher stopped it for running out of time:
+    // then it ended as a timeout.
+    let facts = tx.retry_facts(job).await?;
+    let timed_out;
+    let (end, after) = match &facts {
+        Some(_) if locked.cancelled => (end, AfterFailure::FAIL),
+        Some(f) if f.status != JobStatus::Canceling => {
+            (end, after_failure(&locked.pipeline_ir, f, end, true))
         }
-        _ => (None, false),
+        Some(f) if f.cancel_code == Some(ReasonCode::Timeout) => {
+            timed_out = watcher_timeout(f, end);
+            (
+                &timed_out,
+                after_failure(&locked.pipeline_ir, f, &timed_out, true),
+            )
+        }
+        _ => (end, AfterFailure::FAIL),
     };
-    if let Some(rule) = retry {
+    if let AfterFailure::Retry(rule) = after {
         if tx
             .retry_leased_job(job, runner, lease_seq, end, rule)
             .await?
@@ -347,9 +359,10 @@ pub async fn complete_job(
             tx.commit().await?;
             return Ok(Completed::Done);
         }
-    } else if tx
-        .finish_leased_job(job, runner, lease_seq, end, allowed)
-        .await?
+    } else if let AfterFailure::End { allowed } = after
+        && tx
+            .finish_leased_job(job, runner, lease_seq, end, allowed)
+            .await?
     {
         tx.put_files(job, files).await?;
         tx.put_output_values(job, outputs).await?;
@@ -383,36 +396,69 @@ pub async fn complete_job(
 }
 
 /// What happens to a job whose attempt ended as `end` says: the `retry:`
-/// rule that runs it again, if one matches with attempts left, else
-/// whether its `allow_failure:` allows the failure.
-fn after_failure(pipeline_ir: &[u8], facts: &RetryFacts, end: &Ending) -> (Option<usize>, bool) {
+/// rule that runs it again, if one matches with attempts left and the job
+/// `may_retry`, else whether its `allow_failure:` allows the failure. Every
+/// way a job ends asks this: its runner completing it, losing its runner,
+/// the lease watcher's timeout and no runner taking it.
+fn after_failure(
+    pipeline_ir: &[u8],
+    facts: &RetryFacts,
+    end: &Ending,
+    may_retry: bool,
+) -> AfterFailure {
     use kiln_pipeline::failure::{self, Cause};
     // A bad output or export would be written the same again, a config
     // error would come back, as in the engine (`JobReport::cause`).
     if end.code.is_some_and(|c| !c.retried()) {
-        return (None, false);
+        return AfterFailure::FAIL;
     }
     let cause = match end.result {
         JobResult::Failure => Cause::Failure(facts.exit_code),
         JobResult::TimedOut => Cause::TimedOut,
         JobResult::Error => Cause::Error,
-        _ => return (None, false),
+        _ => return AfterFailure::FAIL,
     };
     let Ok(ir) = ir::Pipeline::decode_from_slice(pipeline_ir) else {
-        return (None, false);
+        return AfterFailure::FAIL;
     };
     let Some(def) = ir.jobs.iter().find(|j| j.name == facts.name) else {
-        return (None, false);
+        return AfterFailure::FAIL;
     };
     match failure::retry_rule(&def.retry, cause, &facts.used) {
-        Some(rule) => (Some(rule), false),
-        None => (None, failure::allowed(def.allow_failure.as_option(), cause)),
+        Some(rule) if may_retry => AfterFailure::Retry(rule),
+        _ => AfterFailure::End {
+            allowed: failure::allowed(def.allow_failure.as_option(), cause),
+        },
+    }
+}
+
+/// How a job the lease watcher timed out ended, once its runner reports
+/// it stopped (`cancelled`) as `end` says: a timeout, with the watcher's
+/// reason. `finish_leased_job` stores it so.
+fn watcher_timeout(facts: &RetryFacts, end: &Ending) -> Ending {
+    if end.result == JobResult::Cancelled {
+        Ending::new(ReasonCode::Timeout, facts.cancel_reason.clone())
+    } else {
+        end.clone()
+    }
+}
+
+/// The [`RunTx::release_job`] and [`RunTx::expire_queued_job`] decision for
+/// a job with `facts`: none while its run is cancelled.
+fn decide<'a>(
+    locked: &'a LockedRun,
+    facts: Option<&'a RetryFacts>,
+) -> impl FnOnce(&Ending, bool) -> AfterFailure + 'a {
+    move |end, may_retry| match facts {
+        Some(f) if !locked.cancelled => after_failure(&locked.pipeline_ir, f, end, may_retry),
+        _ => AfterFailure::FAIL,
     }
 }
 
 /// Stops a running job its runner let run past its time limit (the lease
 /// watcher's backstop): it becomes `canceling`, and ends `timed_out` once
-/// its runner has stopped it or lost it.
+/// its runner has stopped it or lost it, unless a `retry:` rule for
+/// timeouts runs it again.
 pub async fn time_out(
     store: &Store,
     org: OrgId,
@@ -449,7 +495,10 @@ pub async fn release_job(
 ) -> Result<Released, Error> {
     let mut tx = store.begin(org).await?;
     let locked = tx.lock_run(run).await?.ok_or(Error::NotFound)?;
-    let released = tx.release_job(job, lease_seq, why).await?;
+    let facts = tx.retry_facts(job).await?;
+    let released = tx
+        .release_job(job, lease_seq, why, decide(&locked, facts.as_ref()))
+        .await?;
     if released == Released::Requeued {
         tx.notify_queued().await?;
     }
@@ -471,7 +520,13 @@ pub async fn expire_queued(
 ) -> Result<bool, Error> {
     let mut tx = store.begin(org).await?;
     let locked = tx.lock_run(run).await?.ok_or(Error::NotFound)?;
-    let expired = tx.expire_queued_job(job, timeout).await?;
+    let facts = tx.retry_facts(job).await?;
+    let decide = decide(&locked, facts.as_ref());
+    let expired = tx
+        .expire_queued_job(job, timeout, |end| {
+            matches!(decide(end, false), AfterFailure::End { allowed: true })
+        })
+        .await?;
     if expired {
         advance(&mut tx, run, &locked).await?;
     }

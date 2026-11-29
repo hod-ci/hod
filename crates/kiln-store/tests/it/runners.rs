@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use kiln_api::{JobStatus, ReasonCode};
 use kiln_store::logs::Event;
-use kiln_store::runners::{JobFile, MAX_UNSTARTED, Released};
+use kiln_store::runners::{AfterFailure, JobFile, MAX_UNSTARTED, Released};
 use kiln_store::testing::database;
 use kiln_store::{AssertionId, Ending, NewJob, NewRun, NewRunner, OrgId, RunnerInfo, Store};
 use uuid::Uuid;
@@ -394,10 +394,15 @@ async fn lose(store: &Store, org: OrgId, run: Uuid, r: Uuid, start: bool) -> (Uu
     tx.lock_run(run).await.unwrap();
     // A stale lease releases nothing.
     assert_eq!(
-        tx.release_job(job, lease - 1, "gone").await.unwrap(),
+        tx.release_job(job, lease - 1, "gone", |_, _| AfterFailure::FAIL)
+            .await
+            .unwrap(),
         Released::Stale
     );
-    let released = tx.release_job(job, lease, "gone").await.unwrap();
+    let released = tx
+        .release_job(job, lease, "gone", |_, _| AfterFailure::FAIL)
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
     (job, released)
 }
@@ -549,7 +554,11 @@ async fn a_canceling_job_that_loses_its_runner_ends_cancelled() {
 
     let mut tx = store.begin(org).await.unwrap();
     tx.lock_run(run).await.unwrap();
-    let Released::Ended(end) = tx.release_job(job, lease, "gone").await.unwrap() else {
+    let Released::Ended(end) = tx
+        .release_job(job, lease, "gone", |_, _| AfterFailure::FAIL)
+        .await
+        .unwrap()
+    else {
         panic!("a canceling job is never requeued")
     };
     tx.commit().await.unwrap();
@@ -627,8 +636,16 @@ async fn unseen_runners_are_gone_and_stuck_jobs_expire() {
     assert_eq!((stuck[0].job, stuck[0].run), (jobs[0], run));
     let mut tx = store.begin(org).await.unwrap();
     tx.lock_run(run).await.unwrap();
-    assert!(tx.expire_queued_job(jobs[0], timeout).await.unwrap());
-    assert!(!tx.expire_queued_job(jobs[0], timeout).await.unwrap());
+    assert!(
+        tx.expire_queued_job(jobs[0], timeout, |_| false)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !tx.expire_queued_job(jobs[0], timeout, |_| false)
+            .await
+            .unwrap()
+    );
     tx.commit().await.unwrap();
     let (_, js) = store.get_run(org, run).await.unwrap().unwrap();
     assert_eq!(
@@ -799,7 +816,9 @@ async fn log_chunks_are_stored_once_and_archived() {
     // The attempt ends; its log waits for archiving.
     let mut tx = store.begin(org).await.unwrap();
     tx.lock_run(run).await.unwrap();
-    tx.release_job(job, lease, "test").await.unwrap();
+    tx.release_job(job, lease, "test", |_, _| AfterFailure::FAIL)
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
     assert!(store.log_state(org, job, 1).await.unwrap().unwrap().ended);
     assert!(

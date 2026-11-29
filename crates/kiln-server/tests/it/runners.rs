@@ -979,7 +979,11 @@ async fn the_archiver_stores_logs_left_behind() {
     tx.lock_run(Uuid::parse_str(&run.id).unwrap())
         .await
         .unwrap();
-    tx.release_job(job, lease, "test").await.unwrap();
+    tx.release_job(job, lease, "test", |_, _| {
+        kiln_store::runners::AfterFailure::FAIL
+    })
+    .await
+    .unwrap();
     tx.commit().await.unwrap();
     assert!(!store.log_state(org, job, 1).await.unwrap().unwrap().stored);
     // Readers still find it in the database meanwhile.

@@ -1,0 +1,20 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE jobs SET status = 'ended', result = $3, reason_code = $4, reason = $5,\n                   allowed_failure = $7, finished_at = kiln_now(), version = version + 1\n               WHERE org_id = $1 AND id = $2 AND status = 'queued'\n                 AND queued_at < kiln_now() - $6::interval",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text",
+        "Text",
+        "Text",
+        "Interval",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "72f02967ff18e00a2dfb18e6a6a0634d728e0079dbbc3b8cda70c07fe66c1ae3"
+}

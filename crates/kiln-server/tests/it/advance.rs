@@ -1011,3 +1011,194 @@ async fn a_job_its_runner_lets_run_too_long_is_stopped() {
         (Some("timeout"), "the job ran out of time (1s)")
     );
 }
+
+/// Jobs that end without their runner completing them (bug sweep
+/// 2026-11-29, #4): `allow_failure:` and `retry:` still apply.
+const LOSSES: &str = r#"version: 0
+on: [push]
+jobs:
+  lint:
+    allow_failure: true
+    steps: [{run: x}]
+  needs-lint:
+    needs: [lint]
+    if: jobs.lint.result == "success"
+    steps: [{run: x}]
+  sturdy:
+    retry: [{when: error, max: 1}]
+    steps: [{run: x}]
+  deploy:
+    concurrency: {group: 'deploy-${{ event.branch }}'}
+    allow_failure: true
+    retry: [{when: error}]
+    steps: [{run: x}]
+  slow:
+    timeout: 1s
+    retry: [{when: timeout, max: 1}]
+    allow_failure: true
+    steps: [{run: x}]
+"#;
+
+/// Starts `job` on `runner` and loses it: what [`advance::release_job`]
+/// did.
+async fn lose(
+    store: &Store,
+    org: OrgId,
+    run: Uuid,
+    runner: Uuid,
+    job: &str,
+) -> kiln_store::runners::Released {
+    let lease = start(store, org, run, runner, job).await;
+    let id = job_id(store, org, run, job).await;
+    advance::release_job(store, org, run, id, lease, "the runner stopped renewing")
+        .await
+        .unwrap()
+}
+
+/// Whether `job` ended as a failure its `allow_failure:` allows.
+async fn allowed(store: &Store, org: OrgId, run: Uuid, job: &str) -> bool {
+    let (_, rows) = store.get_run(org, run).await.unwrap().unwrap();
+    rows.iter().find(|j| j.name == job).unwrap().allowed
+}
+
+#[tokio::test]
+async fn a_lost_runner_s_failure_can_be_allowed() {
+    let Some(store) = kiln_store::testing::database().await else {
+        return;
+    };
+    let org = store.ensure_org("acme").await.unwrap();
+    let r = runner(&store, org).await;
+    let run = plan_in(&store, org, "web", LOSSES, push("main")).await;
+    for _ in 0..2 {
+        lose(&store, org, run, r, "lint").await;
+        assert_eq!(
+            state(&store, org, run).await.1["lint"],
+            "queued",
+            "free retry"
+        );
+    }
+    lose(&store, org, run, r, "lint").await;
+    assert_eq!(state(&store, org, run).await.1["lint"], "error");
+    assert!(allowed(&store, org, run, "lint").await);
+    assert_eq!(
+        state(&store, org, run).await.1["needs-lint"],
+        "queued",
+        "jobs.lint.result reads success"
+    );
+}
+
+#[tokio::test]
+async fn retry_rules_for_errors_follow_a_lost_runner_s_free_retries() {
+    let Some(store) = kiln_store::testing::database().await else {
+        return;
+    };
+    let org = store.ensure_org("acme").await.unwrap();
+    let r = runner(&store, org).await;
+    let run = plan_in(&store, org, "web", LOSSES, push("main")).await;
+    for _ in 0..3 {
+        lose(&store, org, run, r, "sturdy").await;
+        assert_eq!(state(&store, org, run).await.1["sturdy"], "queued");
+    }
+    lose(&store, org, run, r, "sturdy").await;
+    assert_eq!(
+        state(&store, org, run).await.1["sturdy"],
+        "error",
+        "the rule's one retry is used up"
+    );
+    assert!(!allowed(&store, org, run, "sturdy").await);
+    let id = job_id(&store, org, run, "sturdy").await;
+    assert_eq!(store.job_attempts(org, id).await.unwrap().len(), 4);
+}
+
+#[tokio::test]
+async fn a_job_that_may_still_be_running_is_allowed_but_not_retried() {
+    let Some(store) = kiln_store::testing::database().await else {
+        return;
+    };
+    let org = store.ensure_org("acme").await.unwrap();
+    let r = runner(&store, org).await;
+    let run = plan_in(&store, org, "web", LOSSES, push("main")).await;
+    // A job in a concurrency group is never retried once started.
+    kiln_server::concurrency::admit_waiting(&store)
+        .await
+        .unwrap();
+    lose(&store, org, run, r, "deploy").await;
+    assert_eq!(state(&store, org, run).await.1["deploy"], "error");
+    assert!(allowed(&store, org, run, "deploy").await);
+}
+
+#[tokio::test]
+async fn a_job_no_runner_takes_can_be_allowed() {
+    let Some(store) = kiln_store::testing::database().await else {
+        return;
+    };
+    let org = store.ensure_org("acme").await.unwrap();
+    let run = plan_in(&store, org, "web", LOSSES, push("main")).await;
+    let lint = job_id(&store, org, run, "lint").await;
+    let sturdy = job_id(&store, org, run, "sturdy").await;
+    sqlx::query("UPDATE jobs SET queued_at = now() - interval '2 days' WHERE id = ANY($1)")
+        .bind(vec![lint, sturdy])
+        .execute(store.pool())
+        .await
+        .unwrap();
+    let day = Duration::from_secs(24 * 3600);
+    for job in [lint, sturdy] {
+        assert!(
+            advance::expire_queued(&store, org, run, job, day)
+                .await
+                .unwrap()
+        );
+    }
+    let (_, jobs) = state(&store, org, run).await;
+    assert_eq!(jobs["lint"], "error");
+    assert!(allowed(&store, org, run, "lint").await);
+    assert_eq!(
+        jobs["sturdy"], "error",
+        "no retry: no runner would take it now either"
+    );
+    assert!(!allowed(&store, org, run, "sturdy").await);
+}
+
+#[tokio::test]
+async fn the_lease_watcher_s_timeout_is_retried_and_allowed() {
+    let Some(store) = kiln_store::testing::database().await else {
+        return;
+    };
+    let org = store.ensure_org("acme").await.unwrap();
+    let r = runner(&store, org).await;
+    let run = plan_in(&store, org, "web", LOSSES, push("main")).await;
+    let slow = job_id(&store, org, run, "slow").await;
+    let cancelled = Ending::new(ReasonCode::Cancelled, "the job was cancelled");
+    let first = start(&store, org, run, r, "slow").await;
+    advance::time_out(&store, org, run, slow, "the job ran out of time (1s)")
+        .await
+        .unwrap();
+    let done = advance::complete_job(&store, org, run, slow, r, first, &cancelled, &[], &[])
+        .await
+        .unwrap();
+    assert_eq!(done, Completed::Done);
+    assert_eq!(
+        state(&store, org, run).await.1["slow"],
+        "queued",
+        "retry: when: timeout"
+    );
+    let attempts = store.job_attempts(org, slow).await.unwrap();
+    assert_eq!(attempts[0].reason_code, Some(ReasonCode::Timeout));
+    // The runner sends its reply again: the attempt ended so.
+    let again = advance::complete_job(&store, org, run, slow, r, first, &cancelled, &[], &[])
+        .await
+        .unwrap();
+    assert_eq!(again, Completed::Again);
+
+    let second = start(&store, org, run, r, "slow").await;
+    advance::time_out(&store, org, run, slow, "the job ran out of time (1s)")
+        .await
+        .unwrap();
+    advance::complete_job(&store, org, run, slow, r, second, &cancelled, &[], &[])
+        .await
+        .unwrap();
+    assert_eq!(state(&store, org, run).await.1["slow"], "timed_out");
+    assert!(allowed(&store, org, run, "slow").await);
+    let (code, _) = reason(&store, org, run, "slow").await;
+    assert_eq!(code.as_deref(), Some("timeout"));
+}

@@ -1,0 +1,79 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT j.name, j.status, j.cancel_code, j.cancel_reason,\n                      (SELECT s.exit_code FROM steps s\n                       WHERE s.org_id = j.org_id AND s.job_id = j.id AND s.attempt = j.attempt\n                         AND s.outcome = 'failure' AND NOT s.allowed\n                       ORDER BY s.idx LIMIT 1) AS exit_code,\n                      coalesce((SELECT array_agg(a.retry_rule ORDER BY a.attempt)\n                                FROM job_attempts a\n                                WHERE a.org_id = j.org_id AND a.job_id = j.id\n                                  AND a.run_attempt = j.run_attempt\n                                  AND a.retry_rule IS NOT NULL), '{}') AS \"rules!: Vec<i16>\"\n               FROM jobs j WHERE j.org_id = $1 AND j.id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "name"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "cancel_code",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "cancel_code"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "cancel_reason",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "cancel_reason"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "exit_code",
+        "type_info": "Int4",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 5,
+        "name": "rules!: Vec<i16>",
+        "type_info": "Int2Array",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false,
+      null,
+      null
+    ]
+  },
+  "hash": "bd70863ffdc99f891bce5d2b82cff3dcce2a4fdc3eee87d7031e03484dd8ee49"
+}
