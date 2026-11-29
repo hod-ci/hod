@@ -630,3 +630,86 @@ jobs:
     assert_eq!(read("deploy"), [("plan".to_string(), "tag".to_string())]);
     assert_eq!(read("lint"), [("plan".to_string(), "strict".to_string())]);
 }
+
+/// A template whose inputs are partly known when the run is planned:
+/// `version` and `count` read a need's outputs, `env` doesn't.
+const DEPLOYER: &str = r#"name: deployer
+inputs:
+  env: {type: string}
+  version: {type: string}
+  count: {type: int}
+jobs:
+  deploy:
+    concurrency: {group: 'deploy-${{ inputs.env }}'}
+    if: jobs.plan.result == "success" || inputs.count > 0
+    env: {V: '${{ inputs.version }}'}
+    steps: [{run: x}]
+"#;
+
+const DEPLOYS: &str = r#"version: 0
+on: [push]
+jobs:
+  plan:
+    steps:
+      - run: x
+        outputs: {v: string, count: int}
+  prod:
+    uses: ./.kiln/components/deployer
+    needs: [plan]
+    with: {env: prod, version: '${{ jobs.plan.outputs.v }}', count: '${{ jobs.plan.outputs.count }}'}
+  staging:
+    uses: ./.kiln/components/deployer
+    needs: [plan]
+    with: {env: staging, version: '${{ jobs.plan.outputs.v }}', count: '${{ jobs.plan.outputs.count }}'}
+"#;
+
+fn deploys() -> Pipeline {
+    let f = files(&[(".kiln/components/deployer/component.yaml", DEPLOYER)]);
+    compile(DEPLOYS, &f).unwrap_or_else(|d| panic!("{d}"))
+}
+
+fn push_main() -> ir::Event {
+    ir::Event {
+        r#type: "push".into(),
+        branch: "main".into(),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn an_input_not_known_yet_leaves_the_others_known() {
+    let p = deploys();
+    let ev = push_main();
+    let vars = p.eval_vars(&ev).unwrap();
+    let group = |n: &str| p.job_group(job(&p, n), &ev, &vars).unwrap().unwrap().name;
+    assert_eq!(group("prod"), "deploy-prod");
+    assert_eq!(group("staging"), "deploy-staging");
+    // What reads the unknown input waits for it.
+    let ctx = p.context(Some(job(&p, "prod")), &ev, &vars, None);
+    let env = &job(&p, "prod").env;
+    assert!(!p.template(env.get("V"), &ctx).unwrap().1);
+}
+
+#[test]
+fn an_input_that_fails_fails_the_job_instead_of_skipping_it() {
+    use kiln_pipeline::{Decision, decide_job};
+    let p = deploys();
+    let ev = push_main();
+    let vars = p.eval_vars(&ev).unwrap();
+    // plan failed, so it has no outputs: `count` can't be read, and the
+    // `if:` that reads it is an error, not false.
+    let failed = HashMap::from([(
+        "plan".to_string(),
+        ir::JobResult {
+            result: "failure".into(),
+            ..Default::default()
+        },
+    )]);
+    match decide_job(&p, job(&p, "prod"), &ev, &vars, &failed) {
+        Decision::Fail(r) => assert!(
+            r.contains("inputs.count") && r.contains("plan ended with failure"),
+            "{r}"
+        ),
+        d => panic!("{d:?}"),
+    }
+}

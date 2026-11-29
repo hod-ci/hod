@@ -39,7 +39,7 @@ pub enum Skip {
 ///   failures; reading only outputs doesn't count, as on GitHub, since a
 ///   job that didn't succeed has none;
 /// - an `if:` that is false skips it;
-/// - an `if:` that fails to evaluate fails it;
+/// - an `if:` that fails to evaluate, or can't be known, fails it;
 /// - an output it reads that a needed matrix's instances wrote with
 ///   different values fails it.
 pub fn decide_job(
@@ -70,7 +70,13 @@ pub fn decide_job(
     let context = pipeline.context(Some(job), event, vars, Some(raw));
     match pipeline.condition(cond, &context) {
         Ok(Tri::True) => Decision::Run,
-        Ok(_) => Decision::Skip(
+        // Every need has ended, so nothing should be left unknown; never
+        // read an unknown as false.
+        Ok(Tri::Unknown) => Decision::Fail(format!(
+            "if: {} depends on values that aren't known",
+            cond.map_or("", |c| c.source.as_str())
+        )),
+        Ok(Tri::False) => Decision::Skip(
             Skip::Condition,
             format!("if: {} is false", cond.map_or("", |c| c.source.as_str())),
         ),

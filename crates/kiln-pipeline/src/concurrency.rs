@@ -127,10 +127,9 @@ impl Pipeline {
             return Ok(None);
         };
         let ctx = self.context(job, event, vars, None);
-        let (name, _) = self.template(c.group.as_option(), &ctx)?;
-        if name.trim().is_empty() {
-            let source = c
-                .group
+        let (name, known) = self.template(c.group.as_option(), &ctx)?;
+        let source = || {
+            c.group
                 .as_option()
                 .map(|t| {
                     t.parts
@@ -146,9 +145,19 @@ impl Pipeline {
                         })
                         .collect::<String>()
                 })
-                .unwrap_or_default();
+                .unwrap_or_default()
+        };
+        // The compiler refuses a group that reads what isn't known when the
+        // run is planned; never join a group named by the raw text.
+        if !known {
             return Err(EvalError {
-                source,
+                source: source(),
+                message: "the concurrency group's name depends on values not known when the run is planned".into(),
+            });
+        }
+        if name.trim().is_empty() {
+            return Err(EvalError {
+                source: source(),
                 message: "the concurrency group's name is empty".into(),
             });
         }

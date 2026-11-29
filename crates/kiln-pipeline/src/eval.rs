@@ -82,6 +82,12 @@ pub struct Context {
     /// The needed jobs' results and output names by job key, to explain a
     /// missing output.
     results: HashMap<String, (String, Vec<String>)>,
+    /// A template job's inputs that depend on values not known yet: an
+    /// expression that reads one is unknown.
+    unknown_inputs: Vec<String>,
+    /// A template job's inputs that failed to evaluate: an expression that
+    /// reads one fails with the input's error.
+    failed_inputs: Vec<(String, EvalError)>,
 }
 
 /// What a step that has an `id` left for the steps after it:
@@ -455,55 +461,87 @@ impl Pipeline {
         let mut ctx = Context {
             activation: act,
             results,
+            unknown_inputs: Vec::new(),
+            failed_inputs: Vec::new(),
         };
         // A template's job reads its inputs, which are evaluated in the
-        // job's own context: they may read what the job may.
+        // job's own context: they may read what the job may. Each is
+        // evaluated on its own, so one that isn't known yet (it reads
+        // jobs.* before they ran) leaves the others usable.
         if let Some(job) = job.filter(|j| !j.inputs.is_empty()) {
-            let inputs = self.inputs(job, &ctx);
-            ctx.activation = match inputs {
-                Some(v) => ctx.activation.set("inputs", v),
-                None => ctx.activation.unknown("inputs"),
-            };
+            let mut known = HashMap::new();
+            let (mut unknown, mut failed) = (Vec::new(), Vec::new());
+            for input in &job.inputs {
+                match self.input(input, &ctx) {
+                    Ok(Some(v)) => {
+                        known.insert(Key::from(input.name.clone()), v);
+                    }
+                    Ok(None) => unknown.push(input.name.clone()),
+                    Err(e) => failed.push((input.name.clone(), e)),
+                }
+            }
+            ctx.activation = ctx.activation.set(
+                "inputs",
+                Value::Map(Map {
+                    map: Arc::new(known),
+                }),
+            );
+            ctx.unknown_inputs = unknown;
+            ctx.failed_inputs = failed;
         }
         ctx
     }
 
-    /// A template job's `inputs`, typed: `None` while one depends on values
-    /// not known yet, doesn't evaluate, or is larger than an output may be
-    /// (16 KiB, which cost estimates assume): the job's expressions that
-    /// read them then can't be evaluated.
-    fn inputs(&self, job: &ir::Job, ctx: &Context) -> Option<Value> {
+    /// One of a template job's inputs, typed: `None` while it depends on
+    /// values not known yet. An error when it doesn't evaluate, doesn't
+    /// parse as its type, or is larger than an output may be (16 KiB, which
+    /// cost estimates assume).
+    fn input(&self, input: &ir::JobInput, ctx: &Context) -> Result<Option<Value>, EvalError> {
         use ir::__buffa::oneof::template_part::Part;
-        let mut values = HashMap::new();
-        for input in &job.inputs {
-            let t = input.value.as_option()?;
-            // A list is one expression of type list(string), or a literal
-            // JSON array.
-            let raw = match t.parts.as_slice() {
-                [part] if input.r#type != "string" => match &part.part {
-                    Some(Part::Expr(x)) => match eval_in(&self.evaluator, x, ctx).ok()? {
-                        Outcome::Value(v) => {
-                            if kiln_cel::display(&v).len() > crate::outputs::MAX_OUTPUT_BYTES {
-                                return None;
-                            }
-                            values.insert(Key::from(input.name.clone()), v);
-                            continue;
-                        }
-                        Outcome::Unknown => return None,
-                    },
-                    _ => template(&self.evaluator, Some(t), ctx).ok()?,
-                },
-                _ => template(&self.evaluator, Some(t), ctx).ok()?,
+        let what = || format!("inputs.{}", input.name);
+        let too_large = |n: usize| EvalError {
+            source: what(),
+            message: format!(
+                "the value is {n} bytes; an input may be at most {} bytes",
+                crate::outputs::MAX_OUTPUT_BYTES
+            ),
+        };
+        let Some(t) = input.value.as_option() else {
+            return Err(EvalError {
+                source: what(),
+                message: "it has no value".into(),
+            });
+        };
+        // A list is one expression of type list(string), or a literal JSON
+        // array.
+        if input.r#type != "string"
+            && let [part] = t.parts.as_slice()
+            && let Some(Part::Expr(x)) = &part.part
+        {
+            return match eval_in(&self.evaluator, x, ctx)? {
+                Outcome::Value(v) => {
+                    let n = kiln_cel::display(&v).len();
+                    if n > crate::outputs::MAX_OUTPUT_BYTES {
+                        return Err(too_large(n));
+                    }
+                    Ok(Some(v))
+                }
+                Outcome::Unknown => Ok(None),
             };
-            if !raw.1 || raw.0.len() > crate::outputs::MAX_OUTPUT_BYTES {
-                return None;
-            }
-            let v = crate::outputs::parse(&input.r#type, raw.0.as_bytes()).ok()?;
-            values.insert(Key::from(input.name.clone()), crate::outputs::to_cel(&v));
         }
-        Some(Value::Map(Map {
-            map: Arc::new(values),
-        }))
+        let (raw, known) = template(&self.evaluator, Some(t), ctx)?;
+        if !known {
+            return Ok(None);
+        }
+        if raw.len() > crate::outputs::MAX_OUTPUT_BYTES {
+            return Err(too_large(raw.len()));
+        }
+        let v =
+            crate::outputs::parse(&input.r#type, raw.as_bytes()).map_err(|message| EvalError {
+                source: what(),
+                message,
+            })?;
+        Ok(Some(crate::outputs::to_cel(&v)))
     }
 
     /// Evaluates an `if:`. `None` means "always".
@@ -589,8 +627,24 @@ fn template(
 
 /// Evaluates `x` in `ctx`. When it reads an output its job doesn't
 /// have, which cel-rust reports as a missing key, the error says why:
-/// only a job that succeeded has outputs.
+/// only a job that succeeded has outputs. When it reads a template input
+/// that failed it fails with that input's error, and when it reads one
+/// that isn't known yet it is unknown.
 fn eval_in(ev: &Evaluator, x: &ir::Expr, ctx: &Context) -> Result<Outcome, EvalError> {
+    if !ctx.unknown_inputs.is_empty() || !ctx.failed_inputs.is_empty() {
+        let read = kiln_cel::references(&x.source)
+            .map(|r| r.inputs)
+            .unwrap_or_default();
+        if let Some((name, e)) = ctx.failed_inputs.iter().find(|(n, _)| read.contains(n)) {
+            return Err(EvalError {
+                source: x.source.clone(),
+                message: format!("inputs.{name}: {e}"),
+            });
+        }
+        if ctx.unknown_inputs.iter().any(|n| read.contains(n)) {
+            return Ok(Outcome::Unknown);
+        }
+    }
     ev.eval(&x.source, &ctx.activation).map_err(|e| EvalError {
             source: x.source.clone(),
             message: e.0,
