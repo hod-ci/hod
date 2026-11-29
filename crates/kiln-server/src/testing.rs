@@ -255,11 +255,7 @@ impl TestServer {
             app.forges.set(forge);
         }
         let app = std::sync::Arc::new(app);
-        let extra = opts
-            .extra_task
-            .map(|(name, task)| (name, task()))
-            .into_iter()
-            .collect();
+        let extra = opts.extra_task.into_iter().collect();
         let (task, stop) = spawn_serve(app.clone(), listener, extra);
         Some(TestServer {
             url: format!("{scheme}://{addr}"),
@@ -418,9 +414,6 @@ impl Drop for TestServer {
     }
 }
 
-/// Makes a background task for [`TestOptions::extra_task`].
-pub type MakeTask = fn() -> futures_util::future::BoxFuture<'static, ()>;
-
 /// How to start a [`TestServer`].
 pub struct TestOptions {
     /// Runner timings.
@@ -452,7 +445,7 @@ pub struct TestOptions {
     pub shutdown_timeout: std::time::Duration,
     /// A background task to run beside the server's own, by name: one that
     /// ends stops the server.
-    pub extra_task: Option<(&'static str, MakeTask)>,
+    pub extra_task: Option<(&'static str, futures_util::future::BoxFuture<'static, ()>)>,
     /// Where blobs go: a directory of the test's own by default.
     pub storage: TestStorage,
 }

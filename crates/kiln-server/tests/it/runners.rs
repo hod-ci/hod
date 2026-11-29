@@ -1897,22 +1897,19 @@ async fn stopping_ends_log_streams_and_long_polls_at_once() {
 
 #[tokio::test]
 async fn a_background_task_that_ends_stops_the_server() {
-    fn boom() -> futures_util::future::BoxFuture<'static, ()> {
-        Box::pin(async {
-            tokio::time::sleep(Duration::from_millis(500)).await;
-            panic!("boom");
-        })
-    }
-    fn returns() -> futures_util::future::BoxFuture<'static, ()> {
-        Box::pin(tokio::time::sleep(Duration::from_millis(500)))
-    }
-    for (task, want) in [
-        (
-            boom as fn() -> _,
-            "background task test::loop panicked: boom",
-        ),
-        (returns, "background task test::loop returned"),
-    ] {
+    // The task ends when the test says, once a stream is open: on a timer
+    // it could end before the test got that far, on a busy machine.
+    for panics in [true, false] {
+        let (end, ended) = tokio::sync::oneshot::channel::<()>();
+        let task: futures_util::future::BoxFuture<'static, ()> = Box::pin(async move {
+            let _ = ended.await;
+            assert!(!panics, "boom");
+        });
+        let want = if panics {
+            "background task test::loop panicked: boom"
+        } else {
+            "background task test::loop returned"
+        };
         let Some(s) = TestServer::start_opts(TestOptions {
             extra_task: Some(("test::loop", task)),
             shutdown_timeout: Duration::from_secs(20),
@@ -1933,6 +1930,7 @@ async fn a_background_task_that_ends_stops_the_server() {
         r.push(&a, vec![log(1, 0, 0, "a\n")]).await.unwrap();
         let mut stream = LogStream::open(&f, &run, "build", None).await;
         assert_eq!(stream.text(0).await, "a\n");
+        end.send(()).unwrap();
         // The server stops on its own: the stream ends, well before the
         // deadline, and the server's task ends with the reason.
         assert_eq!(stream.next().await, None, "the log stream ended");
