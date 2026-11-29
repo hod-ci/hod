@@ -11,8 +11,9 @@ mod rows;
 mod tls;
 pub use error::Chain;
 pub use rows::{
-    GroupKind, LIVE_EVENT, LogColor, LogGroup, LogGroups, LogLive, LogMark, LogRow, LogRows,
-    LogRowsEvent, LogSpan, LogStyle, MarkLevel, ROWS_EVENT,
+    GroupKind, LIVE_EVENT, LogBucket, LogColor, LogGroup, LogGroups, LogHit, LogLive, LogMark,
+    LogOverview, LogRow, LogRows, LogRowsEvent, LogSearch, LogSpan, LogStyle, MarkLevel,
+    ROWS_EVENT,
 };
 #[cfg(feature = "client")]
 pub use tls::TlsArgs;

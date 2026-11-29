@@ -5,7 +5,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use kiln_api::{GroupKind, JobStatus, LogGroup, LogRow, LogStyle};
+use kiln_api::{
+    GroupKind, JobStatus, LogBucket, LogGroup, LogHit, LogOverview, LogRow, LogSearch, LogStyle,
+    MarkLevel,
+};
 use kiln_store::OrgId;
 use kiln_store::rows::decode;
 use uuid::Uuid;
@@ -186,6 +189,144 @@ impl LogRef {
             }
         }
         Ok(groups)
+    }
+}
+
+/// Rows a search scans per request at most; it says where to go on.
+const SEARCH_BUDGET: u64 = 500_000;
+/// Rows read from the store at a time while searching.
+const SEARCH_BATCH: u64 = 20_000;
+/// Matches reported per row at most.
+const MAX_RANGES: usize = 100;
+/// The most buckets an overview has.
+pub const MAX_BUCKETS: u64 = 2000;
+
+/// What a search looks for.
+pub struct Query {
+    /// The text, or a regular expression.
+    pub q: String,
+    /// `q` is a regular expression (Rust's `regex` syntax).
+    pub regex: bool,
+    /// Upper and lower case differ.
+    pub case: bool,
+}
+
+impl Query {
+    /// The matcher, or why the expression is no good.
+    pub fn matcher(&self) -> Result<regex::Regex, String> {
+        let pattern = if self.regex {
+            self.q.clone()
+        } else {
+            regex::escape(&self.q)
+        };
+        regex::RegexBuilder::new(&pattern)
+            .case_insensitive(!self.case)
+            // Patterns come from anyone who can read the log: bounded.
+            .size_limit(1 << 20)
+            .dfa_size_limit(1 << 20)
+            .build()
+            .map_err(|e| e.to_string())
+    }
+}
+
+/// Where `re` matches `text`, in characters.
+fn ranges(re: &regex::Regex, text: &str) -> Vec<[u32; 2]> {
+    let char_at = |byte: usize| u32::try_from(text[..byte].chars().count()).unwrap_or(u32::MAX);
+    re.find_iter(text)
+        .filter(|m| !m.is_empty())
+        .take(MAX_RANGES)
+        .map(|m| [char_at(m.start()), char_at(m.end())])
+        .collect()
+}
+
+impl LogRef {
+    /// The final rows from `from` on that match `re`: at most `limit`, and
+    /// at most [`SEARCH_BUDGET`] rows scanned.
+    pub async fn search(
+        &self,
+        app: &App,
+        re: &regex::Regex,
+        from: u64,
+        limit: usize,
+    ) -> Result<LogSearch, crate::Error> {
+        let total = self.state(app).await?.total;
+        let mut hits = Vec::new();
+        let mut at = from.max(1);
+        let stop = total.min(at.saturating_add(SEARCH_BUDGET - 1));
+        while at <= stop {
+            let to = stop.min(at + SEARCH_BATCH - 1);
+            for r in self.rows(app, at, to).await? {
+                let ranges = ranges(re, &r.plain);
+                if !ranges.is_empty() {
+                    hits.push(LogHit { n: r.n, ranges });
+                    if hits.len() == limit {
+                        let next = (r.n < total).then_some(r.n + 1);
+                        return Ok(LogSearch { hits, next, total });
+                    }
+                }
+            }
+            at = to + 1;
+        }
+        let next = (stop < total).then_some(stop + 1);
+        Ok(LogSearch { hits, next, total })
+    }
+
+    /// The log in `buckets` runs of rows: their times, marks and steps.
+    pub async fn overview(&self, app: &App, buckets: u64) -> Result<LogOverview, crate::Error> {
+        let total = self.state(app).await?.total;
+        let segments = app
+            .store
+            .log_segment_summaries(self.org, self.job, self.attempt, self.service())
+            .await?;
+        let marks = app
+            .store
+            .log_marks(self.org, self.job, self.attempt, self.service())
+            .await?;
+        let steps: Vec<LogGroup> = self
+            .groups(app)
+            .await?
+            .into_iter()
+            .filter(|g| g.kind == GroupKind::Step)
+            .collect();
+        let first_error = marks
+            .iter()
+            .find(|(_, l)| *l == MarkLevel::Error)
+            .map(|(n, _)| *n);
+        let buckets = buckets.clamp(1, MAX_BUCKETS).min(total);
+        let mut out = Vec::new();
+        for i in 0..buckets {
+            // Rows 1..=total split as evenly as whole rows allow.
+            let first = i * total / buckets + 1;
+            let last = (i + 1) * total / buckets;
+            let over: Vec<_> = segments
+                .iter()
+                .filter(|s| s.first_n <= last && s.last_n() >= first)
+                .collect();
+            let count = |level| {
+                let n = marks
+                    .iter()
+                    .filter(|(n, l)| *l == level && (first..=last).contains(n))
+                    .count();
+                u32::try_from(n).unwrap_or(u32::MAX)
+            };
+            out.push(LogBucket {
+                first,
+                last,
+                first_ts: over.iter().map(|s| s.first_ts).min().unwrap_or(0),
+                last_ts: over.iter().map(|s| s.last_ts).max().unwrap_or(0),
+                errors: count(MarkLevel::Error),
+                warnings: count(MarkLevel::Warning),
+                step: steps
+                    .iter()
+                    .find(|g| g.first <= first && g.last.is_none_or(|l| first <= l))
+                    .and_then(|g| g.step),
+            });
+        }
+        Ok(LogOverview {
+            total,
+            buckets: out,
+            first_error,
+        })
     }
 }
 

@@ -246,3 +246,93 @@ async fn rows_stream_live_and_resume_by_row() {
     assert_eq!(e.data["result"], "success");
     assert!(s.next().await.is_none());
 }
+
+#[tokio::test]
+async fn search_and_overview() {
+    let Some(f) = Fixture::new("rows-search").await else {
+        return;
+    };
+    let run = f.trigger().await;
+    let r = Runner::register(&f.s, &["linux"]).await;
+    let a = r.take().await;
+    let step = "::group::Deps\nfetching\n::endgroup::\nBoom here and boom there\n::warning::careful\n::error::BOOM\ndone\n";
+    r.push(
+        &a,
+        vec![
+            chunk(1, None, 0, SETUP, true),
+            started(2, 0),
+            chunk(3, Some(0), SETUP.len() as u64, step, false),
+        ],
+    )
+    .await
+    .unwrap();
+    r.complete(&a, "failure").await.unwrap();
+    // Rows: 1 setup, 2 Deps, 3 fetching, 4 Boom..., 5 careful, 6 BOOM, 7 done.
+    let get = |query: String| {
+        let f = &f;
+        let run = &run;
+        async move {
+            f.get(&format!(
+                "/api/v1/orgs/acme/projects/{}/runs/{}/jobs/build/rows/{query}",
+                run.project, run.number
+            ))
+            .await
+        }
+    };
+    let search = |query: &'static str| {
+        let get = &get;
+        async move {
+            let r = get(format!("search?{query}")).await;
+            assert_eq!(r.status(), 200, "{query}");
+            r.json::<kiln_api::LogSearch>().await.unwrap()
+        }
+    };
+
+    // Inside a folded group too.
+    let s = search("q=fetch").await;
+    assert_eq!((s.hits.len(), s.hits[0].n, s.total), (1, 3, 7));
+    // Case is ignored unless asked for; ranges are in characters.
+    let s = search("q=boom").await;
+    let hits: Vec<(u64, Vec<[u32; 2]>)> = s.hits.iter().map(|h| (h.n, h.ranges.clone())).collect();
+    assert_eq!(hits, [(4, vec![[0, 4], [14, 18]]), (6, vec![[0, 4]])]);
+    let s = search("q=boom&case=true").await;
+    assert_eq!(s.hits.iter().map(|h| h.n).collect::<Vec<_>>(), [4]);
+    let s = search("q=%5Ef.*g%24&regex=true").await;
+    assert_eq!(s.hits.iter().map(|h| h.n).collect::<Vec<_>>(), [3]);
+    // A page at a time.
+    let s = search("q=boom&limit=1").await;
+    assert_eq!((s.hits[0].n, s.next), (4, Some(5)));
+    let s = search("q=boom&limit=1&from=5").await;
+    assert_eq!((s.hits[0].n, s.next), (6, Some(7)));
+    assert_eq!(get("search?q=(&regex=true".into()).await.status(), 400);
+    assert_eq!(get("search?q=".into()).await.status(), 400);
+
+    let o: kiln_api::LogOverview = get("overview?buckets=3".into()).await.json().await.unwrap();
+    assert_eq!((o.total, o.first_error), (7, Some(6)));
+    let b: Vec<(u64, u64, u32, u32, Option<u32>)> = o
+        .buckets
+        .iter()
+        .map(|b| (b.first, b.last, b.errors, b.warnings, b.step))
+        .collect();
+    assert_eq!(
+        b,
+        [
+            (1, 2, 0, 0, None),
+            (3, 4, 0, 0, Some(0)),
+            (5, 7, 1, 1, Some(0))
+        ]
+    );
+    assert!(
+        o.buckets
+            .iter()
+            .all(|b| b.first_ts > 0 && b.last_ts >= b.first_ts)
+    );
+    assert_eq!(get("overview?buckets=0".into()).await.status(), 400);
+    // More buckets than rows: one row each.
+    let o: kiln_api::LogOverview = get("overview?buckets=50".into())
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(o.buckets.len(), 7);
+}

@@ -45,7 +45,8 @@ object_store.workspace = true
 reqwest = { workspace = true, features = ["json"] }
 rustls.workspace = true
 rcgen = { workspace = true, optional = true }
-regex = { workspace = true, optional = true }
+# Log search (rows/search).
+regex.workspace = true
 secrecy.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -68,7 +69,7 @@ zeroize.workspace = true
 [features]
 # The test helpers in testing.rs, for this crate's and the kiln CLI's tests.
 # Not in release builds.
-testing = ["dep:rcgen", "dep:regex", "kiln-store/testing"]
+testing = ["dep:rcgen", "kiln-store/testing"]
 
 [dev-dependencies]
 proptest.workspace = true

@@ -286,3 +286,67 @@ pub struct LogLive {
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub styles: std::collections::BTreeMap<u16, LogStyle>,
 }
+
+/// `GET …/rows/search`: rows whose text matches, in order.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct LogSearch {
+    /// Matching rows.
+    pub hits: Vec<LogHit>,
+    /// Where to go on from (`from`), if the search stopped before the last
+    /// final row: at `limit` hits, or after scanning its share of rows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<u64>,
+    /// Final rows in the log when it searched; the live area isn't
+    /// searched.
+    pub total: u64,
+}
+
+/// A row that matches a search.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct LogHit {
+    /// The row.
+    pub n: u64,
+    /// Where it matches in its `plain` text: start and end, in characters
+    /// (Unicode scalar values), end excluded.
+    pub ranges: Vec<[u32; 2]>,
+}
+
+/// `GET …/rows/overview`: a log summarised in buckets of rows, for a
+/// minimap.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct LogOverview {
+    /// Final rows so far.
+    pub total: u64,
+    /// The rows in order, in at most the buckets asked for, of about the
+    /// same number of rows each.
+    pub buckets: Vec<LogBucket>,
+    /// The first row marked as an error, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_error: Option<u64>,
+}
+
+/// A run of rows in a [`LogOverview`].
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct LogBucket {
+    /// Its first row.
+    pub first: u64,
+    /// Its last row.
+    pub last: u64,
+    /// When its rows' first bytes arrived, in Unix milliseconds: about
+    /// the earliest and the latest.
+    pub first_ts: i64,
+    /// See `first_ts`.
+    pub last_ts: i64,
+    /// Rows marked as errors.
+    pub errors: u32,
+    /// Rows marked as warnings.
+    pub warnings: u32,
+    /// The step its first row belongs to; absent for the setup and for
+    /// services' logs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<u32>,
+}

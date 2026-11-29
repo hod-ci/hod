@@ -585,6 +585,41 @@ impl crate::Store {
             .collect())
     }
 
+    /// A log's segments without their rows (`data` and `blob` are
+    /// `None`): their ranges, times and counts, for an overview.
+    pub async fn log_segment_summaries(
+        &self,
+        org: OrgId,
+        job: Uuid,
+        attempt: i32,
+        service: Option<&str>,
+    ) -> Result<Vec<Segment>> {
+        let rows = sqlx::query!(
+            r#"SELECT first_n, count, first_ts, last_ts, errors, warnings FROM log_segments
+               WHERE org_id = $1 AND job_id = $2 AND attempt = $3 AND log = $4
+               ORDER BY first_n"#,
+            org.0,
+            job,
+            attempt,
+            log_name(service)
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|r| Segment {
+                first_n: from_db(r.first_n),
+                count: u32_of(r.count),
+                first_ts: r.first_ts,
+                last_ts: r.last_ts,
+                errors: u32_of(r.errors),
+                warnings: u32_of(r.warnings),
+                data: None,
+                blob: None,
+            })
+            .collect())
+    }
+
     /// The styles of a log's style table with these indexes.
     pub async fn log_styles(
         &self,

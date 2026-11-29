@@ -966,6 +966,249 @@
         "x-kiln-stability": "experimental"
       }
     },
+    "/api/v1/orgs/{org}/projects/{project}/runs/{number}/jobs/{job}/rows/overview": {
+      "get": {
+        "tags": [
+          "runs"
+        ],
+        "summary": "Summarise a job's log for a minimap. Experimental.",
+        "description": "The rows in `buckets` runs of about the same size, each with its time\nrange, its rows marked as errors and warnings, and its step; and the\nfirst row marked as an error.",
+        "operationId": "get_overview",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Org name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "description": "Project name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "description": "Run number within the project",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "job",
+            "in": "path",
+            "description": "Job name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "buckets",
+            "in": "query",
+            "description": "How many buckets: 200 by default, at most 2,000.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "attempt",
+            "in": "query",
+            "description": "Which attempt's log: the latest by default.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The log in buckets",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogOverview"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`buckets` out of range",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such org, project, run, job or attempt",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-kiln-stability": "experimental"
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/runs/{number}/jobs/{job}/rows/search": {
+      "get": {
+        "tags": [
+          "runs"
+        ],
+        "summary": "Search a job's log. Experimental.",
+        "description": "Finds rows whose `plain` text matches `q`, across the whole log,\nfolded groups included; the live area isn't searched. Plain text by\ndefault, ignoring case; `regex` and `case` change that. Hits come in\norder with where they match; `next` says where to go on from.",
+        "operationId": "search_rows",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Org name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "description": "Project name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "description": "Run number within the project",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "job",
+            "in": "path",
+            "description": "Job name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "The text to find.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "regex",
+            "in": "query",
+            "description": "`q` is a regular expression (Rust's `regex` syntax); false by\ndefault.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "case",
+            "in": "query",
+            "description": "Upper and lower case differ; false by default.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "The first row to search, from 1; 1 by default. Go on from a\nresponse's `next`.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "The most hits to return: 100 by default, at most 1,000.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "attempt",
+            "in": "query",
+            "description": "Which attempt's log: the latest by default.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Matching rows",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogSearch"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An empty `q`, or a regular expression that isn't one",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such org, project, run, job or attempt",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-kiln-stability": "experimental"
+      }
+    },
     "/api/v1/orgs/{org}/projects/{project}/runs/{number}/jobs/{job}/rows/stream": {
       "get": {
         "tags": [
@@ -1536,6 +1779,267 @@
           },
           "400": {
             "description": "`tail` with `from` or `to`, or an unknown `fields`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such org, project, run, job, service or attempt",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-kiln-stability": "experimental"
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/runs/{number}/jobs/{job}/services/{service}/rows/overview": {
+      "get": {
+        "tags": [
+          "runs"
+        ],
+        "summary": "Summarise a job's service's log for a minimap. Experimental.",
+        "description": "Like the job's (`…/jobs/{job}/rows/overview`).",
+        "operationId": "get_service_overview",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Org name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "description": "Project name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "description": "Run number within the project",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "job",
+            "in": "path",
+            "description": "Job name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "service",
+            "in": "path",
+            "description": "Service name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "buckets",
+            "in": "query",
+            "description": "How many buckets: 200 by default, at most 2,000.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "attempt",
+            "in": "query",
+            "description": "Which attempt's log: the latest by default.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The log in buckets",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogOverview"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`buckets` out of range",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such org, project, run, job, service or attempt",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-kiln-stability": "experimental"
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/runs/{number}/jobs/{job}/services/{service}/rows/search": {
+      "get": {
+        "tags": [
+          "runs"
+        ],
+        "summary": "Search a job's service's log. Experimental.",
+        "description": "Like the job's (`…/jobs/{job}/rows/search`).",
+        "operationId": "search_service_rows",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Org name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "description": "Project name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "description": "Run number within the project",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "job",
+            "in": "path",
+            "description": "Job name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "service",
+            "in": "path",
+            "description": "Service name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "The text to find.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "regex",
+            "in": "query",
+            "description": "`q` is a regular expression (Rust's `regex` syntax); false by\ndefault.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "case",
+            "in": "query",
+            "description": "Upper and lower case differ; false by default.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "description": "The first row to search, from 1; 1 by default. Go on from a\nresponse's `next`.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "The most hits to return: 100 by default, at most 1,000.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "attempt",
+            "in": "query",
+            "description": "Which attempt's log: the latest by default.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Matching rows",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogSearch"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An empty `q`, or a regular expression that isn't one",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -4621,6 +5125,63 @@
           }
         }
       },
+      "LogBucket": {
+        "type": "object",
+        "description": "A run of rows in a [`LogOverview`].",
+        "required": [
+          "first",
+          "last",
+          "first_ts",
+          "last_ts",
+          "errors",
+          "warnings"
+        ],
+        "properties": {
+          "errors": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Rows marked as errors.",
+            "minimum": 0
+          },
+          "first": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Its first row.",
+            "minimum": 0
+          },
+          "first_ts": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When its rows' first bytes arrived, in Unix milliseconds: about\nthe earliest and the latest."
+          },
+          "last": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Its last row.",
+            "minimum": 0
+          },
+          "last_ts": {
+            "type": "integer",
+            "format": "int64",
+            "description": "See `first_ts`."
+          },
+          "step": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The step its first row belongs to; absent for the setup and for\nservices' logs.",
+            "minimum": 0
+          },
+          "warnings": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Rows marked as warnings.",
+            "minimum": 0
+          }
+        }
+      },
       "LogColor": {
         "oneOf": [
           {
@@ -4744,6 +5305,34 @@
           }
         }
       },
+      "LogHit": {
+        "type": "object",
+        "description": "A row that matches a search.",
+        "required": [
+          "n",
+          "ranges"
+        ],
+        "properties": {
+          "n": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The row.",
+            "minimum": 0
+          },
+          "ranges": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "format": "int32",
+                "minimum": 0
+              }
+            },
+            "description": "Where it matches in its `plain` text: start and end, in characters\n(Unicode scalar values), end excluded."
+          }
+        }
+      },
       "LogMark": {
         "type": "object",
         "description": "What a program said about a row with a workflow command\n(`::error file=src/a.rs,line=3::message`). The row's text is the message.",
@@ -4804,6 +5393,38 @@
               "null"
             ],
             "description": "A title."
+          }
+        }
+      },
+      "LogOverview": {
+        "type": "object",
+        "description": "`GET …/rows/overview`: a log summarised in buckets of rows, for a\nminimap.",
+        "required": [
+          "total",
+          "buckets"
+        ],
+        "properties": {
+          "buckets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LogBucket"
+            },
+            "description": "The rows in order, in at most the buckets asked for, of about the\nsame number of rows each."
+          },
+          "first_error": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The first row marked as an error, if any.",
+            "minimum": 0
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Final rows so far.",
+            "minimum": 0
           }
         }
       },
@@ -4931,6 +5552,38 @@
             "type": "integer",
             "format": "int64",
             "description": "Final rows in the log so far.",
+            "minimum": 0
+          }
+        }
+      },
+      "LogSearch": {
+        "type": "object",
+        "description": "`GET …/rows/search`: rows whose text matches, in order.",
+        "required": [
+          "hits",
+          "total"
+        ],
+        "properties": {
+          "hits": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LogHit"
+            },
+            "description": "Matching rows."
+          },
+          "next": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Where to go on from (`from`), if the search stopped before the last\nfinal row: at `limit` hits, or after scanning its share of rows.",
+            "minimum": 0
+          },
+          "total": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Final rows in the log when it searched; the live area isn't\nsearched.",
             "minimum": 0
           }
         }

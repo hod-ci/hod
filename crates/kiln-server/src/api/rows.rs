@@ -9,14 +9,14 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, HeaderName, HeaderValue};
 use axum::response::{IntoResponse, Response};
-use kiln_api::{LogGroups, LogRows, Problem};
+use kiln_api::{LogGroups, LogOverview, LogRows, LogSearch, Problem};
 use serde::Deserialize;
 use utoipa::IntoParams;
 
 use super::logs::{log_attempt, service_attempt};
 use super::{Admin, ApiError, ApiPath, ApiQuery};
 use crate::App;
-use crate::rows::{LogRef, MAX_PAGE, RowsState};
+use crate::rows::{LogRef, MAX_BUCKETS, MAX_PAGE, RowsState};
 
 /// Which rows to read.
 #[derive(Debug, Default, Deserialize, IntoParams)]
@@ -57,6 +57,65 @@ pub(super) struct StreamQuery {
     fields: Option<String>,
     /// Which attempt's log: the latest by default.
     attempt: Option<i32>,
+}
+
+/// What to search for.
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub(super) struct SearchQuery {
+    /// The text to find.
+    q: String,
+    /// `q` is a regular expression (Rust's `regex` syntax); false by
+    /// default.
+    regex: Option<bool>,
+    /// Upper and lower case differ; false by default.
+    case: Option<bool>,
+    /// The first row to search, from 1; 1 by default. Go on from a
+    /// response's `next`.
+    from: Option<u64>,
+    /// The most hits to return: 100 by default, at most 1,000.
+    limit: Option<usize>,
+    /// Which attempt's log: the latest by default.
+    attempt: Option<i32>,
+}
+
+/// How fine an overview is.
+#[derive(Debug, Default, Deserialize, IntoParams)]
+#[serde(deny_unknown_fields)]
+#[into_params(parameter_in = Query)]
+pub(super) struct OverviewQuery {
+    /// How many buckets: 200 by default, at most 2,000.
+    buckets: Option<u64>,
+    /// Which attempt's log: the latest by default.
+    attempt: Option<i32>,
+}
+
+async fn search(app: &App, log: &LogRef, q: &SearchQuery) -> Result<LogSearch, ApiError> {
+    if q.q.is_empty() {
+        return Err(ApiError::bad_request("q is empty"));
+    }
+    let re = crate::rows::Query {
+        q: q.q.clone(),
+        regex: q.regex.unwrap_or(false),
+        case: q.case.unwrap_or(false),
+    }
+    .matcher()
+    .map_err(|e| ApiError::bad_request(format!("q: {e}")))?;
+    let limit = q.limit.unwrap_or(100).clamp(1, 1000);
+    log.search(app, &re, q.from.unwrap_or(1), limit)
+        .await
+        .map_err(ApiError::internal)
+}
+
+async fn overview(app: &App, log: &LogRef, q: &OverviewQuery) -> Result<LogOverview, ApiError> {
+    let buckets = q.buckets.unwrap_or(200);
+    if !(1..=MAX_BUCKETS).contains(&buckets) {
+        return Err(ApiError::bad_request(format!(
+            "buckets={buckets}: want 1 to {MAX_BUCKETS}"
+        )));
+    }
+    log.overview(app, buckets).await.map_err(ApiError::internal)
 }
 
 fn plain(fields: Option<&str>) -> Result<bool, ApiError> {
@@ -374,4 +433,135 @@ pub(super) async fn get_service_groups(
 ) -> Result<Json<LogGroups>, ApiError> {
     let log = service_log(&app, &path, q.attempt).await?;
     Ok(Json(groups(&app, &log).await?))
+}
+
+/// Search a job's log. Experimental.
+///
+/// Finds rows whose `plain` text matches `q`, across the whole log,
+/// folded groups included; the live area isn't searched. Plain text by
+/// default, ignoring case; `regex` and `case` change that. Hits come in
+/// order with where they match; `next` says where to go on from.
+#[utoipa::path(
+    get,
+    path = "/orgs/{org}/projects/{project}/runs/{number}/jobs/{job}/rows/search",
+    tag = "runs",
+    extensions(("x-kiln-stability" = json!("experimental"))),
+    params(
+        ("org" = String, Path, description = "Org name"),
+        ("project" = String, Path, description = "Project name"),
+        ("number" = i64, Path, description = "Run number within the project"),
+        ("job" = String, Path, description = "Job name"),
+        SearchQuery,
+    ),
+    responses(
+        (status = OK, body = LogSearch, description = "Matching rows"),
+        (status = BAD_REQUEST, body = Problem, content_type = "application/problem+json", description = "An empty `q`, or a regular expression that isn't one"),
+        (status = NOT_FOUND, body = Problem, content_type = "application/problem+json", description = "No such org, project, run, job or attempt"),
+    )
+)]
+pub(super) async fn search_rows(
+    State(app): State<Arc<App>>,
+    _: Admin,
+    ApiPath(path): ApiPath<(String, String, i64, String)>,
+    ApiQuery(q): ApiQuery<SearchQuery>,
+) -> Result<Json<LogSearch>, ApiError> {
+    let log = job_log(&app, &path, q.attempt).await?;
+    Ok(Json(search(&app, &log, &q).await?))
+}
+
+/// Summarise a job's log for a minimap. Experimental.
+///
+/// The rows in `buckets` runs of about the same size, each with its time
+/// range, its rows marked as errors and warnings, and its step; and the
+/// first row marked as an error.
+#[utoipa::path(
+    get,
+    path = "/orgs/{org}/projects/{project}/runs/{number}/jobs/{job}/rows/overview",
+    tag = "runs",
+    extensions(("x-kiln-stability" = json!("experimental"))),
+    params(
+        ("org" = String, Path, description = "Org name"),
+        ("project" = String, Path, description = "Project name"),
+        ("number" = i64, Path, description = "Run number within the project"),
+        ("job" = String, Path, description = "Job name"),
+        OverviewQuery,
+    ),
+    responses(
+        (status = OK, body = LogOverview, description = "The log in buckets"),
+        (status = BAD_REQUEST, body = Problem, content_type = "application/problem+json", description = "`buckets` out of range"),
+        (status = NOT_FOUND, body = Problem, content_type = "application/problem+json", description = "No such org, project, run, job or attempt"),
+    )
+)]
+pub(super) async fn get_overview(
+    State(app): State<Arc<App>>,
+    _: Admin,
+    ApiPath(path): ApiPath<(String, String, i64, String)>,
+    ApiQuery(q): ApiQuery<OverviewQuery>,
+) -> Result<Json<LogOverview>, ApiError> {
+    let log = job_log(&app, &path, q.attempt).await?;
+    Ok(Json(overview(&app, &log, &q).await?))
+}
+
+/// Search a job's service's log. Experimental.
+///
+/// Like the job's (`…/jobs/{job}/rows/search`).
+#[utoipa::path(
+    get,
+    path = "/orgs/{org}/projects/{project}/runs/{number}/jobs/{job}/services/{service}/rows/search",
+    tag = "runs",
+    extensions(("x-kiln-stability" = json!("experimental"))),
+    params(
+        ("org" = String, Path, description = "Org name"),
+        ("project" = String, Path, description = "Project name"),
+        ("number" = i64, Path, description = "Run number within the project"),
+        ("job" = String, Path, description = "Job name"),
+        ("service" = String, Path, description = "Service name"),
+        SearchQuery,
+    ),
+    responses(
+        (status = OK, body = LogSearch, description = "Matching rows"),
+        (status = BAD_REQUEST, body = Problem, content_type = "application/problem+json", description = "An empty `q`, or a regular expression that isn't one"),
+        (status = NOT_FOUND, body = Problem, content_type = "application/problem+json", description = "No such org, project, run, job, service or attempt"),
+    )
+)]
+pub(super) async fn search_service_rows(
+    State(app): State<Arc<App>>,
+    _: Admin,
+    ApiPath(path): ApiPath<(String, String, i64, String, String)>,
+    ApiQuery(q): ApiQuery<SearchQuery>,
+) -> Result<Json<LogSearch>, ApiError> {
+    let log = service_log(&app, &path, q.attempt).await?;
+    Ok(Json(search(&app, &log, &q).await?))
+}
+
+/// Summarise a job's service's log for a minimap. Experimental.
+///
+/// Like the job's (`…/jobs/{job}/rows/overview`).
+#[utoipa::path(
+    get,
+    path = "/orgs/{org}/projects/{project}/runs/{number}/jobs/{job}/services/{service}/rows/overview",
+    tag = "runs",
+    extensions(("x-kiln-stability" = json!("experimental"))),
+    params(
+        ("org" = String, Path, description = "Org name"),
+        ("project" = String, Path, description = "Project name"),
+        ("number" = i64, Path, description = "Run number within the project"),
+        ("job" = String, Path, description = "Job name"),
+        ("service" = String, Path, description = "Service name"),
+        OverviewQuery,
+    ),
+    responses(
+        (status = OK, body = LogOverview, description = "The log in buckets"),
+        (status = BAD_REQUEST, body = Problem, content_type = "application/problem+json", description = "`buckets` out of range"),
+        (status = NOT_FOUND, body = Problem, content_type = "application/problem+json", description = "No such org, project, run, job, service or attempt"),
+    )
+)]
+pub(super) async fn get_service_overview(
+    State(app): State<Arc<App>>,
+    _: Admin,
+    ApiPath(path): ApiPath<(String, String, i64, String, String)>,
+    ApiQuery(q): ApiQuery<OverviewQuery>,
+) -> Result<Json<LogOverview>, ApiError> {
+    let log = service_log(&app, &path, q.attempt).await?;
+    Ok(Json(overview(&app, &log, &q).await?))
 }

@@ -1,0 +1,91 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT first_n, count, first_ts, last_ts, errors, warnings FROM log_segments\n               WHERE org_id = $1 AND job_id = $2 AND attempt = $3 AND log = $4\n               ORDER BY first_n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "first_n",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "log_segments",
+            "name": "first_n"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "count",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "log_segments",
+            "name": "count"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "first_ts",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "log_segments",
+            "name": "first_ts"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "last_ts",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "log_segments",
+            "name": "last_ts"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "errors",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "log_segments",
+            "name": "errors"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "warnings",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "log_segments",
+            "name": "warnings"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int4",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "f321f43e6a6146c7e13eaadd5a69ce09a2fcbb86b03795b63c97bbfc3f502cb4"
+}
