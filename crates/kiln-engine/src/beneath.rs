@@ -53,7 +53,10 @@ pub(crate) fn is_escape(e: &io::Error) -> bool {
 }
 
 /// What an escape is called in messages.
-pub(crate) const ESCAPES: &str = "a symlink leads outside the job's directory";
+/// Absolute targets count as leaving, wherever they point (as with
+/// `RESOLVE_BENEATH` and Go's `os.Root`): in a container they name the
+/// container's paths, which aren't the host's.
+pub(crate) const ESCAPES: &str = "a symlink leads outside the job's directory (only relative links that stay inside are followed)";
 
 /// Names the path in `e`, and says what an escape means. An error already
 /// explained (deeper in a tree, so naming the entry) is kept.

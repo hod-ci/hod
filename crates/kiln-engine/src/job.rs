@@ -1534,18 +1534,32 @@ fn run_step(
     if let Some(k) = &key {
         match ctx.storage.cache_get(k) {
             Ok(Some(entry)) => {
-                if let Err(e) = restore_entry(&entry, workspace, &own_outputs, own_exports.as_ref())
-                {
-                    return StepOutcome::Error(format!("restoring the cached step: {e}"));
-                }
-                log(
-                    Some(index),
-                    &format!(
-                        "cache hit {}: skipped, files and outputs restored",
-                        &k[..12]
+                match restore_entry(&entry, workspace, &own_outputs, own_exports.as_ref()) {
+                    Ok(()) => {
+                        log(
+                            Some(index),
+                            &format!(
+                                "cache hit {}: skipped, files and outputs restored",
+                                &k[..12]
+                            ),
+                        );
+                        return StepOutcome::Cached;
+                    }
+                    // A link in the workspace (committed, say) where the
+                    // entry's files go. The cache is only a shortcut: the
+                    // step runs, and meets the link as its own code would.
+                    // What was restored before it the step writes again.
+                    Err(Restore::Escaped(e)) => log(
+                        Some(index),
+                        &format!(
+                            "cache hit {}: not restored, {e}; running the step",
+                            &k[..12]
+                        ),
                     ),
-                );
-                return StepOutcome::Cached;
+                    Err(Restore::Failed(e)) => {
+                        return StepOutcome::Error(format!("restoring the cached step: {e}"));
+                    }
+                }
             }
             Ok(None) => {}
             // A cache that can't be read only costs time: run the step.
@@ -1765,6 +1779,14 @@ fn private_dir(dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Why a step cache entry wasn't restored.
+enum Restore {
+    /// A link where its files go leads out of the job's directories.
+    Escaped(String),
+    /// The machine's fault.
+    Failed(String),
+}
+
 /// Puts a step cache entry's `files/` into the workspace and its
 /// `outputs/` into the outputs directory.
 fn restore_entry(
@@ -1772,12 +1794,20 @@ fn restore_entry(
     workspace: &Path,
     outputs_dir: &Beneath,
     exports: Option<&Beneath>,
-) -> Result<(), String> {
+) -> Result<(), Restore> {
+    let fail = |part: &str, e: std::io::Error| {
+        let msg = format!("{part}: {e}");
+        if beneath::is_escape(&e) {
+            Restore::Escaped(msg)
+        } else {
+            Restore::Failed(msg)
+        }
+    };
     let workspace = Beneath::root(workspace);
     for (part, into) in [("files", &workspace), ("outputs", outputs_dir)] {
         let from = entry.join(part);
         if from.is_dir() {
-            beneath::copy_in(&from, &into.root, &into.path).map_err(|e| format!("{part}: {e}"))?;
+            beneath::copy_in(&from, &into.root, &into.path).map_err(|e| fail(part, e))?;
         }
     }
     // A component's exports, read back after the step as if it had run.
@@ -1788,7 +1818,7 @@ fn restore_entry(
             .is_ok_and(|m| m.is_file())
     {
         beneath::copy_in(&entry.join("exports"), &to.root, &to.path)
-            .map_err(|e| format!("exports: {e}"))?;
+            .map_err(|e| fail("exports", e))?;
     }
     Ok(())
 }

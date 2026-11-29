@@ -2292,7 +2292,38 @@ jobs:
     assert_eq!(reader.code, Some(ReasonCode::OutputConflict));
     assert_eq!(
         reader.reason,
-        "the files of writer: evil: a symlink leads outside the job's directory"
+        "the files of writer: evil: a symlink leads outside the job's directory (only relative links that stay inside are followed)"
     );
     assert_eq!(fs::read_dir(&outside).unwrap().count(), 1);
+}
+
+/// A step cache entry whose files would land on a link out of the workspace
+/// isn't restored: the step runs instead, and nothing is written outside.
+#[test]
+fn a_cache_entry_is_not_restored_through_a_link_out() {
+    let f = Fixture::new("cache-link-escape");
+    let pipeline = "version: 0\non: [push]\njobs:\n  a:\n    steps:\n      - run: test -L dist || { mkdir -p dist && echo built > dist/a; }\n        cache: {inputs: [input.txt]}\n        files: [dist/]\n";
+    let (r, _) = f.run(pipeline, |o| o.use_cache = true);
+    assert_eq!(r.job("a").unwrap().steps[0].outcome, StepOutcome::Success);
+    // Committed since: the same key, but `dist` now leads out.
+    let outside = f.dir.join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    std::os::unix::fs::symlink(&outside, f.src().join("dist")).unwrap();
+    let (r, logs) = f.run(pipeline, |o| o.use_cache = true);
+    let a = r.job("a").unwrap();
+    assert!(r.success(), "{a:#?}");
+    assert_eq!(
+        a.steps[0].outcome,
+        StepOutcome::Success,
+        "{:?}",
+        logs.logs("a")
+    );
+    assert!(
+        logs.logs("a")
+            .iter()
+            .any(|l| l.contains("not restored") && l.contains("running the step")),
+        "{:?}",
+        logs.logs("a")
+    );
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
 }
