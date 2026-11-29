@@ -169,7 +169,7 @@ jobs:
 - Runners send log lines in chunks (about 64 KB or 500 ms, whichever comes first), each with a sequence number.
 - The log hub writes chunks to a Postgres table as they arrive, so a running job's log survives a server restart, and pushes them to SSE subscribers per job. When an attempt ends, its chunks are joined into one blob in object storage and deleted from the table.
 - Chunks are raw bytes with ANSI codes intact, and each carries the time it was sent. Secrets are masked on the runner before they are sent.
-- Proposed, not built ([docs/design/logs.md](docs/design/logs.md)): the log hub turns the bytes into rows with a terminal model, so every line gets a stable address (`run/job/step#L142`) for deep links and AI citations, and the UI, API and agents read the same rows. The raw bytes stay.
+- **Rows** ([docs/design/logs.md](docs/design/logs.md)): as each batch is stored, the log hub runs it through a terminal model (`kiln-log`, on Alacritty's `vte` parser) in the same transaction, so every line gets a number that never changes (`run/job/step#L142`) for deep links and AI citations, and the UI, API and agents read the same rows. Progress bars and redraws collapse into their final state, programs' `::group::` and `::error::` workflow commands make groups and marks, and Kiln's own messages are flagged. Rows are stored as compressed segments in Postgres while the attempt runs, then in one rows blob per log; `…/rows`, `…/rows/stream`, `…/groups`, `…/rows/search` and `…/rows/overview` serve them. The raw bytes stay, for `kiln logs`. A log past `KILN_LOG_LIMIT` (100 MiB) fails its job with `log_limit`.
 
 ## Runner protocol
 
@@ -250,6 +250,7 @@ crates/
   kiln-api/            # REST API types (serde, utoipa), shared by the server and CLI
   kiln-engine/         # runs pipelines: job DAG, workspaces, files, step cache, run events
   kiln-store/          # sqlx queries, migrations
+  kiln-log/            # the log hub's terminal model: raw output → numbered rows, groups, marks (vte)
   kiln-cel/            # CEL: cel-go checker in wasmtime, cel-rust evaluation, proto → CEL values
   kiln-pipeline/       # YAML → IR compiler, expression checks, evaluation, `kiln plan`
   kiln-executor/       # where steps run: docker, host (k8s, microvm later)

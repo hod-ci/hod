@@ -2,7 +2,7 @@
 
 How Kiln turns what a job prints into something people and agents can read: the terminal model on the server, the rows it produces, the API that serves them, and the log viewer in the web UI.
 
-Being built (UI phase 2); the choices in section 11 were taken 2026-11-29. What exists today is the log hub from walking-skeleton phase 8: runners send raw bytes in chunks, the server keeps them in `log_chunks` and then one blob per attempt, and `GET …/log` and `…/log/stream` serve the bytes by offset ([rest-api.md](rest-api.md), section 5). This design keeps all of that and adds rows on top. It answers the "Logs" questions in [ui.md](ui.md), section 3.
+Built in UI phase 2 (2026-11-29) but the viewer (section 8), which is UI phase 4; the choices in section 11 were taken 2026-11-29. What exists today is the log hub from walking-skeleton phase 8: runners send raw bytes in chunks, the server keeps them in `log_chunks` and then one blob per attempt, and `GET …/log` and `…/log/stream` serve the bytes by offset ([rest-api.md](rest-api.md), section 5). This design keeps all of that and adds rows on top. It answers the "Logs" questions in [ui.md](ui.md), section 3.
 
 Background: how Buildkite, GitHub Actions and GitLab render logs and where they fail (sources at the end), and [ai-agents.md](../research/ai-agents.md) on why agents need addressable rows.
 
@@ -30,7 +30,7 @@ Logs are terminal output. What a CI log has to handle, roughly in order of how o
 | Carriage return | Progress bars in `npm`, `pip`, `curl`, `wget` redraw one line hundreds of times | The final state of the line is kept (section 2) |
 | Cursor movement and erasing | `docker buildx`, `cargo`, `pnpm` and spinners redraw their last few lines with `ESC[nA`, `ESC[2K` | Applied inside the live area (section 2) |
 | Hyperlinks | OSC 8 links; plain URLs in text | OSC 8 kept for `http` and `https` only; plain URLs linked by the viewer |
-| Group markers | GitHub's `::group::`/`::endgroup::`, GitLab's `section_start`/`section_end`, Buildkite's `---`, `+++`, `~~~` | Recognised on final rows (section 4) |
+| Group markers and marks | GitHub's `::group::`/`::endgroup::` and `::error::`, `::warning::`, `::notice::`; GitLab's `section_start`/`section_end`, Buildkite's `---`, `+++`, `~~~` | GitHub's recognised on final rows (section 4); GitLab's and Buildkite's not |
 | Broken text | Invalid UTF-8, binary dumped to stdout, NUL and other control bytes | Invalid bytes become U+FFFD (as the stream does today); control characters show as visible symbols (`␀`, `␛`) |
 | Wide characters | Emoji, CJK, combining marks, tabs | Column widths from `unicode-width`; tabs to the next multiple of 8 |
 | Huge single lines | A 10 MB minified bundle or JSON document on one line | Cut for display at 64 KiB, marked as cut; the whole line stays in the raw log |
@@ -117,8 +117,10 @@ Styles repeat a lot, so stored and sent rows refer to a per-log style table rath
 ### Groups
 
 - **Steps are the top level.** The setup and each step are groups, from the runner's `StepStarted`/`StepFinished` events, not from text.
-- **Groups inside a step** come from the common markers: `::group::name` / `::endgroup::` (GitHub), `section_start:…:name[collapsed=true]` / `section_end:…:name` (GitLab), and Buildkite's `--- name` (collapsed), `+++ name` (expanded) and `~~~ name`. Markers are recognised on final rows' plain text. A marker row becomes the group's header row and isn't shown as text.
-- Groups nest. A group that never ends is closed by its step's end; a GitLab section without an end is closed when the next one at its level starts, as GitLab does.
+- **Groups inside a step** come from GitHub's `::group::name` / `::endgroup::`, the one tag syntax Kiln reads (section 11, decision 6). Markers are recognised on final rows' plain text. A `::group::` row becomes the group's header row, showing its name; the `::endgroup::` row isn't a row at all.
+- Groups nest. A group that never ends is closed by its step's end.
+- A step's group appears with its first final row: a running step whose output is all still in the live area has none yet.
+- Not read: GitLab's `section_start`/`section_end` markers (they could come later; they hide in a terminal behind `\r` and an erase, so the model would have to catch them before the erase) and Buildkite's `---`, `+++` and `~~~`, which a `git diff` in the log (`--- a/file`, `+++ b/file`) would turn into groups.
 
 ### Kiln's own messages
 
@@ -150,13 +152,13 @@ The byte endpoints stay as they are. Rows are added next to them:
 
 | Endpoint | Returns |
 |---|---|
-| `GET …/jobs/{job}/rows?from=&to=` | Final rows by line number. `?tail=N` reads the last `N`, for opening at the end |
-| `GET …/jobs/{job}/rows/stream` | Server-Sent Events: `rows` events with newly final rows, `live` events with the current live area (replacing the previous one), `end` when the attempt ends. Resumed by line number with `Last-Event-ID` |
-| `GET …/jobs/{job}/rows/search?q=&regex=&case=` | Matching line numbers with the matched ranges, across the whole log, including folded groups. Paginated |
-| `GET …/jobs/{job}/rows/overview?buckets=` | The summary the minimap draws: per bucket, rows, errors, warnings, the step, and the time range |
-| `GET …/jobs/{job}/groups` | The group tree with each group's line range, for the step list and folding |
+| `GET …/jobs/{job}/rows?from=&to=` | Final rows by line number, at most 5,000, with the styles they use; the live area too when they reach the end of a running log. `?tail=N` reads the last `N`, for opening at the end |
+| `GET …/jobs/{job}/rows/stream` | Server-Sent Events: `rows` events with newly final rows (`id`: the last one's number), `live` events with the current live area (replacing the previous one; empty once the log ends), `end` when the attempt ends. Resumed by line number with `Last-Event-ID`, or `?after=` |
+| `GET …/jobs/{job}/rows/search?q=&regex=&case=&from=&limit=` | Matching line numbers with the matched ranges in characters, across the whole log, including folded groups; not the live area. Plain text ignoring case by default. At most `limit` hits and 500,000 rows scanned per request; `next` says where to go on |
+| `GET …/jobs/{job}/rows/overview?buckets=` | The summary the minimap draws: per bucket (up to 2,000), its rows, errors, warnings, the step, and the time range; and the first error |
+| `GET …/jobs/{job}/groups` | The group tree with each group's line range, steps titled with their names, for the step list and folding |
 
-All of them take `?attempt=`, and the same exist for services. `plain` and the spans are both in every row; `?fields=plain` leaves out the spans for agents and scripts.
+All of them take `?attempt=`, and the same exist for services. All are experimental (`x-kiln-stability`). `plain` and the spans are both in every row; `?fields=plain` leaves out the spans and styles for agents and scripts. Live rows are numbered 0. Details in [rest-api.md](rest-api.md), section 5.
 
 ## 6. Storage
 
@@ -176,9 +178,9 @@ Logs come from untrusted programs. Every structure has a cap, and hitting one is
 | Limit | Value | When reached |
 |---|---|---|
 | Row length | 64 KiB | The row is cut and flagged `cut`; the raw log has the rest |
-| Live area | 50 rows | The oldest live row becomes final |
+| Live area | 50 rows, and 256 Ki cells in all | The oldest live row becomes final |
 | Escape sequence length (OSC, CSI parameters) | `vte`'s own bounds, plus 4 KiB for OSC 8 URLs | The sequence is dropped |
-| Style table | 4,096 styles per log | Further new styles fall back to the nearest existing one |
+| Style table | 4,096 styles per log | Further new styles fall back to the default style |
 | Groups | 10,000 per log | Further group markers stay plain text |
 | Marks | 10,000 per log | Further workflow commands stay plain text |
 | Log size | 100 MiB per attempt, `KILN_LOG_LIMIT` (per org later) | The job is failed with reason `log_limit`, and what came before is kept (GitLab fails the job at its 100 MB default; Buildkite cancels it at 1 GiB) |
@@ -246,7 +248,7 @@ Taken 2026-11-29 as defaults that match what other CI systems do:
 3. **The first version has all of section 2:** colours and styles, `\r`, cursor movement and erasing, OSC 8 links and the alternate screen. With `vte` parsing, links and the alternate screen are a few cases each. Inline images come later.
 4. **Rewritten text isn't kept as rows.** A progress bar redrawn 300 times is one row flagged `rewritten`; the raw log keeps every version. (Buildkite's MCP server keeps lines that were printed and then cleared; an agent that needs them can read the raw log.)
 5. **Rows are built in the log hub,** not on the runner: one place and one version of the model, and runners stay simple.
-6. **Errors and warnings are tagged, never guessed** (section 4): GitHub's workflow commands are the one tag syntax, because tools already print it. A Kiln escape sequence of its own, invisible in a terminal, waits for a need that GitHub's commands can't meet.
+6. **Errors and warnings are tagged, never guessed** (section 4): GitHub's workflow commands are the one tag syntax, for marks and groups alike, because tools already print it. A Kiln escape sequence of its own, invisible in a terminal, waits for a need that GitHub's commands can't meet.
 7. **Kiln's own messages are a flag on the runner's chunk,** not text a program could print.
 
 ## Sources

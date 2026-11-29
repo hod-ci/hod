@@ -109,6 +109,16 @@ This is GitLab's job trace model. HTTP `Range` requests can be added for tools t
 
 `kiln logs -f` streams each running job's log, and reads ended attempts with the plain endpoint. `kiln logs --service <name>` does the same for that service of each job that has it.
 
+**Rows** (experimental, `x-kiln-stability: experimental`): the same log as the server's terminal model left it, one numbered row per line ([logs.md](logs.md)). A row has its number `n` (never changes), `ts` (Unix ms of its first byte), `step`, `group`, flags (`kiln`, `cut`, `rewritten`), a `mark` from a workflow command (`::error file=…,line=…::`), its text as `spans` (each `{text, style}`, the style an index into the log's style table) and as `plain`, and its width in `cols`. Rows of the live area, the last lines of a running log that may still change, are numbered 0.
+
+- `GET …/jobs/{job}/rows?from=&to=` returns `{rows, styles, live, total, complete}`: rows `from..=to` (at most 5,000), the styles they use by index, the live area when they reach the end of a running log, how many rows are final, and whether that is all. `?tail=N` reads the last `N` instead; `?fields=plain` leaves out spans and styles.
+- `GET …/jobs/{job}/rows/stream` follows them as Server-Sent Events: `rows` (`{rows, styles}`, with only styles not sent before; `id` is the last row's number), `live` (`{rows, styles}`, the whole live area whenever it changes, empty once the log ends), then `end` (`LogEnd`). It starts after `Last-Event-ID`, or `?after=`.
+- `GET …/jobs/{job}/groups` returns `{groups, complete}`: the setup and each step (titled with its name), and the program's `::group::`s inside them, each with `first` and `last` rows (`last` absent while open).
+- `GET …/jobs/{job}/rows/search?q=` returns `{hits: [{n, ranges}], next, total}`: rows whose `plain` matches, with where in characters. Plain text ignoring case by default; `regex=true` and `case=true` change that. At most `limit` hits (100, up to 1,000) and 500,000 rows scanned per request; go on from `next` with `from`. The live area isn't searched.
+- `GET …/jobs/{job}/rows/overview?buckets=` returns `{total, buckets, first_error}`: the rows in up to 2,000 runs of about the same size, each with its time range, error and warning marks and step, for a minimap.
+
+All take `?attempt=`, and `…/services/{service}/rows`, `/rows/stream`, `/groups`, `/rows/search` and `/rows/overview` do the same for a service. A log archived before rows existed gets them the first time they are asked for.
+
 ## 6. Run and job events
 
 Experimental (`x-kiln-stability: experimental` in the OpenAPI document): public and documented, but it may still change. `GET /orgs/{org}/events` follows changes as Server-Sent Events that hint at them, the design in [ui.md](ui.md), section 4:
