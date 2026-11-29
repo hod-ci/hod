@@ -61,6 +61,20 @@ jobs:
 "#;
 
 /// A `kiln runner` process, killed when dropped.
+const FAILS: &str = r#"version: 0
+on: [push]
+jobs:
+  build:
+    image: alpine:3.22
+    steps:
+      - run: echo building && exit 1
+  deploy:
+    needs: [build]
+    image: alpine:3.22
+    steps:
+      - run: echo deploying
+"#;
+
 struct Runner {
     child: Child,
     work: PathBuf,
@@ -282,6 +296,32 @@ async fn a_runner_runs_a_pipeline_and_logs_follow_it() {
         "{}",
         text(&out)
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn logs_of_a_run_with_a_skipped_job() {
+    let Some((s, repo)) = setup("e2e-skipped", FAILS).await else {
+        return;
+    };
+    let _runner = Runner::start(&s, "e2e-skipped");
+    let run = trigger(&s, &repo).await;
+    let name = format!("{}#{}", run.project, run.number);
+
+    // deploy is skipped and never gets an attempt: it has no log, which
+    // isn't an error.
+    let out = kiln(&s, &["logs", &name, "-f"]).await;
+    let log = text(&out);
+    assert!(log.contains("| building"), "{log}");
+    assert!(log.contains(&format!("run {name} failure")), "{log}");
+    assert!(!log.contains("no attempt"), "{log}");
+    assert_eq!(
+        job(&get_run(&s, &run).await, "deploy").result,
+        Some(JobResult::Skipped)
+    );
+
+    let out = kiln(&s, &["logs", &name]).await;
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(text(&out).contains("| building"), "{}", text(&out));
 }
 
 #[tokio::test(flavor = "multi_thread")]

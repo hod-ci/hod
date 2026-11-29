@@ -94,6 +94,11 @@ pub(crate) fn logs(args: LogsArgs, server: &ServerArgs) -> Result<ExitCode> {
                 all_complete = false;
                 continue;
             }
+            // Ended without an attempt (skipped, cancelled while queued,
+            // no runner): there is no log, and nothing more will come.
+            if job.attempt == 0 {
+                continue;
+            }
             let log = follow.jobs.entry(job.name.clone()).or_default();
             // A stream that has finished: its attempt's log is complete.
             if log.stream.as_ref().is_some_and(|s| s.is_finished())
