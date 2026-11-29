@@ -33,12 +33,6 @@ pub(crate) struct ServerArgs {
 }
 
 impl ServerArgs {
-    /// The server's URL, without a trailing slash: `--server` or
-    /// `KILN_SERVER`, else the server `kiln login` saved as current.
-    pub(crate) fn url(&self) -> Result<String> {
-        Ok(self.resolve_without_token()?.url)
-    }
-
     /// [`ServerArgs::resolve`], for commands that don't use the admin
     /// token (`kiln runner start`, `kiln github setup`).
     pub(crate) fn resolve_without_token(&self) -> Result<Server> {

@@ -72,8 +72,25 @@ pub(crate) fn run(
 ) -> Result<std::process::ExitCode> {
     match cmd {
         GithubCmd::Setup(mut args) => {
-            args.server = server.url()?;
-            args.org = server.org.clone().unwrap_or_else(|| "default".into());
+            // The webhook URL names the org: `--org`, `KILN_ORG` or what
+            // `kiln login` saved, else the server's, which needs the token.
+            // Never a guess: a wrong org's URL answers every delivery 404.
+            let resolved = server.resolve_without_token()?;
+            args.org = match (&resolved.org, &resolved.token) {
+                (Some(org), _) => org.clone(),
+                (None, Some(token)) => {
+                    crate::api::Api::with_token(&resolved, token.clone())?
+                        .info()?
+                        .org
+                }
+                (None, None) => {
+                    return Err(anyhow::anyhow!(
+                        "which org do the webhooks go to? Pass --org (the server's KILN_ORG), or run `kiln login {}` first",
+                        resolved.url
+                    ));
+                }
+            };
+            args.server = resolved.url;
             let no_browser = args.no_browser;
             setup(&args, |url| {
                 eprintln!("Open {url} to create the GitHub App.");

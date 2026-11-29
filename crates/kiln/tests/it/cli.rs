@@ -582,3 +582,24 @@ fn first_party_component_examples_pass() {
         );
     }
 }
+
+/// `kiln github setup` puts the org in the App's webhook URL: with none
+/// given, saved or learnable from the server, it asks for one instead of
+/// guessing `default`, whose URL would answer every delivery 404 (bug
+/// sweep 2026-11-29, #24).
+#[test]
+fn github_setup_asks_for_the_org_it_cant_work_out() {
+    let out = crate::kiln_cmd()
+        .args([
+            "github",
+            "setup",
+            "--no-browser",
+            "--server",
+            "http://127.0.0.1:9",
+        ])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("Pass --org"), "{err}");
+}
