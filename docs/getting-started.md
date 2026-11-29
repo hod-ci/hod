@@ -161,7 +161,7 @@ Steps also get `CI=true`, `KILN=true`, `KILN_JOB`, `KILN_RUN_ID`, `KILN_RUN_ATTE
 
 ```sh
 kiln run                               # a push to the current branch
-kiln run --event pull_request --base main   # changed files from git diff main...HEAD
+kiln run --event pull_request --base main   # changed files since HEAD left main, as the server lists them
 kiln run --event tag --ref v1.2.0      # a tag
 kiln run --event manual                # a manual run, as `kiln runs trigger` would start on a server
 kiln run --event schedule --schedule nightly   # a run of the nightly schedule

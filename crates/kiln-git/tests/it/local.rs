@@ -184,3 +184,23 @@ fn a_linked_worktree_is_its_own_checkout() {
     assert_eq!(local.branch().as_deref(), Some("side"));
     assert_eq!(local.remote_names(), ["origin"]);
 }
+
+#[test]
+fn an_unchanged_move_counts_once() {
+    let tmp = Dir::new();
+    let work = clone(&tmp.0);
+    commit(&work, "edited.txt", "before\n");
+    git(&work, &["switch", "--quiet", "-c", "topic"]);
+    git(&work, &["mv", "a.txt", "moved.txt"]);
+    git(&work, &["mv", "edited.txt", "edited-moved.txt"]);
+    std::fs::write(work.join("edited-moved.txt"), "after\n").unwrap();
+    // An unchanged copy is an addition: copies aren't tracked.
+    std::fs::write(work.join("copy.txt"), "one\n").unwrap();
+    git(&work, &["add", "-A"]);
+    git(&work, &["commit", "--quiet", "-m", "moves"]);
+    let local = Local::discover(&work).unwrap();
+    assert_eq!(
+        local.changed_since("trunk").unwrap(),
+        ["copy.txt", "edited-moved.txt", "edited.txt", "moved.txt"]
+    );
+}

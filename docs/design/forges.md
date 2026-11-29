@@ -90,7 +90,7 @@ Forgejo's push payloads list files per commit, but at most 15 commits, and its p
 | pull request | the merge base Forgejo reports (the base branch's head if it doesn't) |
 | tag, manual | nothing: no changed files |
 
-When there is nothing to compare with, every file in the commit counts as changed: a new default branch, or a base that can't be fetched, as after a force push. For "run if these files changed", running too much is the safe mistake. Renames count as a deletion and an addition.
+When there is nothing to compare with, every file in the commit counts as changed: a new default branch, or a base that can't be fetched, as after a force push. For "run if these files changed", running too much is the safe mistake. A file moved with its content unchanged counts once, under its new path: renames are matched by object ID only, so no file contents are fetched. A file moved and edited counts under both paths, so a filter on either still runs. `kiln plan --event pull_request` lists changed files with the same diff (`kiln_git::changed_files`), from the merge base with `--base`.
 
 ## 6. Commit statuses
 

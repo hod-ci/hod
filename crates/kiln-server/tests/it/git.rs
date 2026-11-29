@@ -59,6 +59,43 @@ async fn fetches_without_blobs_from_remotes_that_filter() {
     assert_eq!(f.changed_note, None);
 }
 
+/// A file moved unchanged counts under its new path only, and the server
+/// can tell without the blobs: renames are matched by object id. A file
+/// moved and edited counts under both paths.
+#[tokio::test]
+async fn an_unchanged_move_counts_once_without_blobs() {
+    let repo = Fixture::new(
+        "renames",
+        &[
+            (".kiln/pipeline.yaml", PIPELINE),
+            ("old/same.rs", "same"),
+            ("old/edited.rs", "before"),
+        ],
+    );
+    repo.git(&["config", "uploadpack.allowFilter", "true"]);
+    let before = repo.git(&["rev-parse", "HEAD"]);
+    std::fs::rename(repo.dir.join("old"), repo.dir.join("new")).unwrap();
+    let after = repo.commit(&[("new/edited.rs", "after")]);
+    let git = Git::new(&["file".into()]);
+    let f = git
+        .fetch(&kiln_server::git::Request {
+            repo_url: &repo.url(),
+            sha: &after,
+            git_ref: "trunk",
+            diff: &kiln_forge::DiffBase::Before(before),
+            peel_tag: false,
+            default_branch: "",
+            pull_request: false,
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        f.changed_files,
+        ["new/edited.rs", "new/same.rs", "old/edited.rs"]
+    );
+    assert_eq!(f.changed_note, None);
+}
+
 /// The local components a pipeline uses come with it: their
 /// `component.yaml`, and what each path under them is, even from a remote
 /// that filters blobs.
