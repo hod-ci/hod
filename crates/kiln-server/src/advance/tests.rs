@@ -111,7 +111,7 @@ fn max_parallel_holds_instances_back_in_order() {
     }
     // Running and canceling hold two slots; the queued ones go first.
     assert_eq!(
-        by_name(&jobs, &limit_parallel(&jobs)),
+        by_name(&jobs, &limit_parallel(&jobs, None)),
         [
             ("t (3)", "queued".into()),
             ("t (4)", "waiting".into()),
@@ -121,11 +121,63 @@ fn max_parallel_holds_instances_back_in_order() {
     jobs[0].status = JobStatus::Ended;
     jobs[4].status = JobStatus::Ended;
     assert_eq!(
-        by_name(&jobs, &limit_parallel(&jobs)),
+        by_name(&jobs, &limit_parallel(&jobs, None)),
         [
             ("t (3)", "queued".into()),
             ("t (4)", "queued".into()),
             ("t (2)", "queued".into()),
+        ]
+    );
+}
+
+#[test]
+fn max_parallel_gives_no_slot_to_an_instance_waiting_for_its_group() {
+    let mut jobs = vec![
+        instance("deploy", 1, "queued"),
+        instance("deploy", 2, "queued"),
+        instance("deploy", 3, "queued"),
+    ];
+    for (j, env) in jobs.iter_mut().zip(["a", "b", "c"]) {
+        j.max_parallel = 1;
+        j.group = Some(format!("deploy-{env}"));
+    }
+    // Both ready, neither admitted: they join their groups, no slot taken.
+    jobs[2].group = None;
+    assert_eq!(
+        by_name(&jobs, &limit_parallel(&jobs, None)),
+        [
+            ("deploy (1)", "joins".into()),
+            ("deploy (2)", "joins".into()),
+            ("deploy (3)", "queued".into()),
+        ]
+    );
+    // deploy-a is held elsewhere; deploy-b admits (2): it gets the slot
+    // (3) would take otherwise, in matrix order.
+    jobs[0].status = JobStatus::Waiting;
+    jobs[0].group_joined = true;
+    jobs[1].status = JobStatus::Waiting;
+    jobs[1].group_joined = true;
+    jobs[1].group_admitted = true;
+    jobs[2].status = JobStatus::Waiting;
+    assert_eq!(
+        by_name(&jobs, &limit_parallel(&jobs, None)),
+        [
+            ("deploy (1)", "joins".into()),
+            ("deploy (2)", "queued".into()),
+            ("deploy (3)", "waiting".into()),
+        ]
+    );
+    // A group that is the run's own rides on the run's admission.
+    for j in &mut jobs {
+        j.group = Some("prod".into());
+        j.group_admitted = false;
+    }
+    assert_eq!(
+        by_name(&jobs, &limit_parallel(&jobs, Some("prod"))),
+        [
+            ("deploy (1)", "queued".into()),
+            ("deploy (2)", "waiting".into()),
+            ("deploy (3)", "waiting".into()),
         ]
     );
 }

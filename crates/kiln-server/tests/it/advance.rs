@@ -920,6 +920,41 @@ async fn a_grouped_job_that_ends_quietly_wakes_admission() {
     assert_eq!(state(&store, org, second).await.1["deploy"], "queued");
 }
 
+const HOLD_A: &str = "version: 0\non: [push]\njobs:\n  hold:\n    concurrency: {group: deploy-a}\n    steps: [{run: x}]\n";
+const MATRIX_GROUPS: &str = "version: 0\non: [push]\njobs:\n  deploy:\n    matrix: {env: [a, b]}\n    max_parallel: 1\n    concurrency: {group: 'deploy-${{ matrix.env }}'}\n    steps: [{run: x}]\n";
+
+#[tokio::test]
+async fn a_max_parallel_slot_goes_to_an_instance_its_group_admitted() {
+    let Some(store) = kiln_store::testing::database().await else {
+        return;
+    };
+    let org = store.ensure_org("acme").await.unwrap();
+    let r = runner(&store, org).await;
+    let hold = plan_in(&store, org, "ops", HOLD_A, push("main")).await;
+    kiln_server::concurrency::admit_waiting(&store)
+        .await
+        .unwrap();
+    assert_eq!(state(&store, org, hold).await.1["hold"], "queued");
+    let run = plan_in(&store, org, "web", MATRIX_GROUPS, push("main")).await;
+    // deploy-a is held: (b), whose group is free, takes the one slot.
+    kiln_server::concurrency::admit_waiting(&store)
+        .await
+        .unwrap();
+    let (_, jobs) = state(&store, org, run).await;
+    assert_eq!(
+        (jobs["deploy (a)"].as_str(), jobs["deploy (b)"].as_str()),
+        ("waiting", "queued")
+    );
+    // Once deploy-a is free, (a) is admitted and waits for the slot.
+    finish(&store, org, hold, r, "hold", None).await;
+    kiln_server::concurrency::admit_waiting(&store)
+        .await
+        .unwrap();
+    assert_eq!(state(&store, org, run).await.1["deploy (a)"], "waiting");
+    finish(&store, org, run, r, "deploy (b)", None).await;
+    assert_eq!(state(&store, org, run).await.1["deploy (a)"], "queued");
+}
+
 #[tokio::test]
 async fn a_group_that_doesnt_evaluate_fails_the_run() {
     let Some(store) = kiln_store::testing::database().await else {

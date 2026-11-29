@@ -590,7 +590,7 @@ fn plan_changes(locked: &LockedRun, jobs: &[Job], outputs: &Outputs) -> Vec<Chan
     let fail_fast = fail_fast_changes(&sim, locked.attempt);
     apply(&mut sim, &fail_fast);
     all.extend(fail_fast);
-    let limits = limit_parallel(&sim);
+    let limits = limit_parallel(&sim, locked.group.as_deref());
     apply(&mut sim, &limits);
     all.extend(limits);
     all.extend(hold_for_groups(&sim, locked.group.as_deref()));
@@ -693,8 +693,12 @@ fn fail_fast_changes(jobs: &[Job], attempt: i32) -> Vec<Change> {
 /// queued or with a runner (a `canceling` one still holds its slot). The
 /// rest wait, and are queued in matrix order as slots free up. Every change
 /// that frees a slot runs [`advance`] under the run's lock, so the limit
-/// holds with several servers dispatching.
-fn limit_parallel(jobs: &[Job]) -> Vec<Change> {
+/// holds with several servers dispatching. An instance that still needs
+/// its concurrency group's admission (a group of its own that hasn't
+/// admitted it) takes no slot: it joins the group, and competes for a slot
+/// once admitted, so an instance whose group is busy elsewhere doesn't hold
+/// back one whose group is free.
+fn limit_parallel(jobs: &[Job], run_group: Option<&str>) -> Vec<Change> {
     let mut changes = Vec::new();
     let mut groups: Vec<(&str, i32)> = jobs
         .iter()
@@ -712,7 +716,9 @@ fn limit_parallel(jobs: &[Job]) -> Vec<Change> {
         // waiting ones are promoted, in matrix order.
         for status in [JobStatus::Queued, JobStatus::Waiting] {
             for j in instances.iter().filter(|j| j.status == status) {
-                if free > 0 {
+                if needs_admission(j, run_group) {
+                    changes.push((j.id, To::Join));
+                } else if free > 0 {
                     free -= 1;
                     changes.push((j.id, To::Queued));
                 } else {
@@ -722,6 +728,12 @@ fn limit_parallel(jobs: &[Job]) -> Vec<Change> {
         }
     }
     changes
+}
+
+/// Whether a job has a concurrency group of its own (not its run's) that
+/// hasn't admitted it.
+fn needs_admission(j: &Job, run_group: Option<&str>) -> bool {
+    j.group.is_some() && j.group.as_deref() != run_group && !j.group_admitted
 }
 
 /// Holds back jobs that are ready but not admitted by their concurrency
