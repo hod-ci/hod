@@ -1,5 +1,5 @@
 //! Built-in TLS (phase 7): with `KILN_TLS_CERT` and `KILN_TLS_KEY`, the
-//! server serves https itself, with rustls and the ring provider (the one
+//! server serves https itself, with rustls and the aws-lc-rs provider (the one
 //! reqwest and sqlx use), and reloads both files on SIGHUP, so a renewed
 //! certificate needs no restart. Without them it serves plain http, for a
 //! reverse proxy in front.

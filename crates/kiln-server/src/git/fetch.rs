@@ -145,7 +145,7 @@ impl Git {
             protocols: protocols.to_vec(),
             auth: None,
             tls: kiln_git::tls_config(None)
-                .expect("the system's roots and ring's default TLS versions always make a config"),
+                .expect("the system's roots and aws-lc-rs's default versions always make a config"),
         }
     }
 

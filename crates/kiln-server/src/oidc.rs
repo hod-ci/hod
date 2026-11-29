@@ -175,7 +175,7 @@ pub enum Error {
     /// The database.
     #[error("OIDC keys")]
     Store(#[from] kiln_store::Error),
-    /// Sealing or opening a key, or signing. `ring`'s errors say nothing
+    /// Sealing or opening a key, or signing. `aws-lc-rs`'s errors say nothing
     /// more, so this is a message.
     #[error("OIDC keys: {0}")]
     Crypto(String),
