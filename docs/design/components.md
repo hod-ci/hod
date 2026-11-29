@@ -252,6 +252,7 @@ jobs:
   - writes the lock;
   - `--verify` checks the lock is current, for a required check.
 - **The tag-move alarm:** a locked version whose tag now points to another digest is an error, not an update.
+- **A lock entry's version is its digest's:** the first time a server sees a `kiln.lock` entry, it checks that the version's tag (`1.2.3` or `v1.2.3`) points at the locked digest, and remembers the answer per org, repository and version (`component_tags`); a version with no tag, or whose tag names another digest, is refused, and so is one not written as `kiln components update` writes it (`1.2.3`, no `v`). Otherwise editing only the version in the lock would pass a policy block of `repository@version` or the `uses:` range. `kiln run` without a server trusts the digest, as before.
 - **The cooldown:**
   - a third-party version must be 3 days old before `update` takes it;
   - first-party and the org's own components never wait;

@@ -460,6 +460,37 @@ async fn ensure(
         ));
     };
     let chain = |e: &dyn std::error::Error| kiln_api::Chain(e).to_string();
+    // The lock's version must be its digest's, or editing the version alone
+    // would pass a version block or the `uses:` range. Checked against the
+    // registry once per version: tags don't move.
+    let tagged = match app
+        .store
+        .component_tag(org, &e.repository, &e.version)
+        .await
+        .map_err(|x| chain(&x))?
+    {
+        Some(d) => d,
+        None => {
+            let d = tag_digest(app.components.registry(), &e.repository, &e.version)
+                .await
+                .map_err(|x| refuse(format!("checking its version's tag: {}", chain(&x))))?
+                .ok_or_else(|| {
+                    refuse(format!("the registry has no tag for version {}", e.version))
+                })?;
+            app.store
+                .put_component_tag(org, &e.repository, &e.version, &d)
+                .await
+                .map_err(|x| chain(&x))?
+        }
+    };
+    if tagged != e.digest {
+        return Err(refuse(format!(
+            "version {} is {tagged}, not {}: {} pairs a version with another version's digest",
+            e.version,
+            e.digest,
+            kiln_pipeline::lock::FILE
+        )));
+    }
     let hex = kiln_pipeline::Published::dir(&e.digest);
     let key =
         crate::blobs::Blobs::key(org, &format!("components/{hex}")).map_err(|e| e.to_string())?;
@@ -572,6 +603,15 @@ pub fn lock_mismatch(written: &str, e: &Entry, prefixes: &Prefixes) -> Option<St
             r.repository
         ));
     }
+    // As `kiln components update` writes it: a `v` would slip past a
+    // policy block of the version.
+    if kiln_oci::version::tag_version(&e.version).is_none_or(|v| v.to_string() != e.version) {
+        return Some(format!(
+            "{} locks version {:?}, which isn't a version as `kiln components update` writes one",
+            kiln_pipeline::lock::FILE,
+            e.version
+        ));
+    }
     if !kiln_oci::version::tag_version(&e.version).is_some_and(|v| r.range.matches(&v)) {
         return Some(format!(
             "{} locks version {}, outside {}",
@@ -581,6 +621,22 @@ pub fn lock_mismatch(written: &str, e: &Entry, prefixes: &Prefixes) -> Option<St
         ));
     }
     None
+}
+
+/// The digest `repository`'s tag for `version` points at: the tag is
+/// `version` or `v<version>`, as published tags are written either way.
+/// `None` if neither exists.
+pub(crate) async fn tag_digest(
+    reg: &kiln_oci::Registry,
+    repository: &str,
+    version: &str,
+) -> Result<Option<String>, kiln_oci::RegistryError> {
+    for tag in [version.to_string(), format!("v{version}")] {
+        if let Some(d) = reg.digest(repository, &tag).await? {
+            return Ok(Some(d));
+        }
+    }
+    Ok(None)
 }
 
 /// Caches a fetched component's files and records it: its first sight is
@@ -683,11 +739,7 @@ async fn resolve_one(
     };
     let tags = reg.tags(&r.repository).await.map_err(|e| chain(&e))?;
     if let Some(l) = locked.filter(|l| l.repository == r.repository)
-        && let Some(tag) = tags
-            .iter()
-            .find(|t| kiln_oci::version::tag_version(t).is_some_and(|v| v.to_string() == l.version))
-        && let Some(d) = reg
-            .digest(&r.repository, tag)
+        && let Some(d) = tag_digest(reg, &r.repository, &l.version)
             .await
             .map_err(|e| chain(&e))?
         && d != l.digest
@@ -982,6 +1034,19 @@ mod tests {
                 .unwrap()
                 .contains("outside")
         );
+        // A version spelt otherwise would slip past a block of `@1.4.2`.
+        for odd in ["v1.4.2", "1.4.2+build", "latest"] {
+            assert!(
+                lock_mismatch(
+                    "ghcr.io/vendor/tool@v1",
+                    &entry("ghcr.io/vendor/tool", odd),
+                    &p
+                )
+                .unwrap()
+                .contains("isn't a version"),
+                "{odd}"
+            );
+        }
     }
 
     #[test]

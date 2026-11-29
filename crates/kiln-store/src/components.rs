@@ -1,6 +1,6 @@
 //! Published components (docs/design/components.md, section 8): each org's
-//! policy, the components the server fetched for it, and whose signatures
-//! it accepted on them.
+//! policy, the components the server fetched for it, whose signatures it
+//! accepted on them, and which digest each locked version's tag named.
 
 use time::OffsetDateTime;
 
@@ -130,5 +130,48 @@ impl Store {
         .execute(&self.pool)
         .await?;
         Ok(())
+    }
+
+    /// The digest `repository`'s tag for `version` named when `org` first
+    /// checked it.
+    pub async fn component_tag(
+        &self,
+        org: OrgId,
+        repository: &str,
+        version: &str,
+    ) -> Result<Option<String>> {
+        Ok(sqlx::query_scalar!(
+            r#"SELECT digest FROM component_tags
+               WHERE org_id = $1 AND repository = $2 AND version = $3"#,
+            org.0,
+            repository,
+            version
+        )
+        .fetch_optional(&self.pool)
+        .await?)
+    }
+
+    /// Records that `repository`'s tag for `version` names `digest`, once;
+    /// returns the digest as stored (a concurrent check's row wins).
+    pub async fn put_component_tag(
+        &self,
+        org: OrgId,
+        repository: &str,
+        version: &str,
+        digest: &str,
+    ) -> Result<String> {
+        sqlx::query!(
+            r#"INSERT INTO component_tags (org_id, repository, version, digest)
+               VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING"#,
+            org.0,
+            repository,
+            version,
+            digest
+        )
+        .execute(&self.pool)
+        .await?;
+        self.component_tag(org, repository, version)
+            .await?
+            .ok_or_else(|| crate::Error::Corrupt(format!("{repository} {version} wasn't stored")))
     }
 }

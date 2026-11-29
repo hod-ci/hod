@@ -1683,6 +1683,41 @@ async fn a_published_component_runs_from_the_servers_cache() {
         "{all}"
     );
 
+    // The lock's version edited, digest kept, as a change could to pass a
+    // version block or a `uses:` range: refused, though the files are
+    // cached and the signature is good.
+    let start = |sha: String| {
+        let url = repo.url();
+        let server = s.url.clone();
+        async move {
+            let r = kiln_tls::client()
+                .post(format!("{server}/api/v1/orgs/acme/runs"))
+                .bearer_auth(TEST_TOKEN)
+                .json(&serde_json::json!({"repo_url": url, "sha": sha}))
+                .send()
+                .await
+                .unwrap();
+            (r.status(), r.text().await.unwrap())
+        }
+    };
+    let forged: String = lock
+        .lines()
+        .map(|l| {
+            if l.trim_start().starts_with("version:") {
+                l.replace("1.0.0", "1.0.1")
+            } else {
+                l.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n";
+    assert_ne!(forged, lock);
+    let (status, body) = start(repo.commit(&[("kiln.lock", &forged)])).await;
+    assert_ne!(status, 201, "{body}");
+    assert!(body.contains("no tag for version 1.0.1"), "{body}");
+    repo.commit(&[("kiln.lock", &lock)]);
+
     // Blocked after it was locked: the next run doesn't start.
     let digest = lock
         .lines()
