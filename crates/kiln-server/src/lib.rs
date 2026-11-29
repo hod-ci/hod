@@ -27,6 +27,7 @@ pub mod cache;
 pub mod components;
 pub mod concurrency;
 pub mod config;
+pub mod events;
 pub mod forges;
 pub mod git;
 mod log_stream;
@@ -95,6 +96,8 @@ pub struct App {
     pub runner: runners::RunnerSettings,
     /// Running jobs' logs.
     pub logs: logs::LogHub,
+    /// Streams of changes to runs and jobs.
+    pub events: events::EventHub,
     /// Runners waiting for work.
     pub wake: runners::Wake,
     /// The webhook and status loops, waiting for work.
@@ -252,6 +255,7 @@ impl App {
                 ..Default::default()
             },
             logs: logs::LogHub::default(),
+            events: events::EventHub::default(),
             wake: runners::Wake::default(),
             forge_wake: forges::ForgeWake::default(),
             groups_wake: tokio::sync::Notify::new(),
@@ -296,12 +300,14 @@ pub fn router(app: Arc<App>) -> Router {
 
 /// Listens for the database's announcements, for as long as the server
 /// runs, on one connection: queued jobs wake long polls, pending
-/// deliveries, changed statuses and concurrency groups wake their loops. When the connection drops,
+/// deliveries, changed statuses and concurrency groups wake their loops, and
+/// changed runs go to the event streams. When the connection drops,
 /// everyone is woken to look again: announcements were lost.
 async fn listen(app: Arc<App>) {
     use kiln_store::concurrency::GROUPS_CHANNEL;
     use kiln_store::forges::{STATUSES_CHANNEL, WEBHOOKS_CHANNEL};
     use kiln_store::runners::JOBS_CHANNEL;
+    use kiln_store::runs::{RUNS_CHANNEL, parse_run_change};
     use kiln_store::schedules::SCHEDULES_CHANNEL;
     let wake_all = || {
         app.wake.wake(None);
@@ -310,6 +316,7 @@ async fn listen(app: Arc<App>) {
         app.groups_wake.notify_one();
         app.schedules_wake.tick.notify_one();
         app.schedules_wake.fires.notify_one();
+        app.events.resync(None);
     };
     loop {
         let channels = [
@@ -318,6 +325,7 @@ async fn listen(app: Arc<App>) {
             STATUSES_CHANNEL,
             GROUPS_CHANNEL,
             SCHEDULES_CHANNEL,
+            RUNS_CHANNEL,
         ];
         let mut listener = match app.store.listener(&channels).await {
             Ok(l) => l,
@@ -333,6 +341,11 @@ async fn listen(app: Arc<App>) {
                     JOBS_CHANNEL => app.wake.wake(n.payload.parse().ok()),
                     WEBHOOKS_CHANNEL => app.forge_wake.deliveries.notify_one(),
                     GROUPS_CHANNEL => app.groups_wake.notify_one(),
+                    RUNS_CHANNEL => {
+                        if let Some((org, run)) = parse_run_change(&n.payload) {
+                            events::EventHub::changed(&app, org, run);
+                        }
+                    }
                     SCHEDULES_CHANNEL => {
                         app.schedules_wake.tick.notify_one();
                         app.schedules_wake.fires.notify_one();

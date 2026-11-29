@@ -12,6 +12,7 @@
 mod advance;
 mod cache;
 mod cron_props;
+mod events;
 mod git;
 mod identity;
 mod oidc;
@@ -22,4 +23,5 @@ mod schedules;
 mod secret_release;
 mod secrets;
 mod server;
+mod sse;
 mod webhooks;

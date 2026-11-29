@@ -6,6 +6,7 @@
 //! signed instead, and the runner downloads, which are public. Errors are RFC 9457 problem details.
 
 mod components;
+mod events;
 mod logs;
 mod runner_downloads;
 mod runners;
@@ -49,7 +50,14 @@ const MAX_LIMIT: u32 = 500;
     ),
     modifiers(&AdminToken),
     security(("admin_token" = [])),
-    components(schemas(Problem, kiln_api::LogText, kiln_api::LogEnd)),
+    components(schemas(
+        Problem,
+        kiln_api::LogText,
+        kiln_api::LogEnd,
+        kiln_api::Hello,
+        kiln_api::RunHint,
+        kiln_api::JobHint
+    )),
 )]
 struct ApiDoc;
 
@@ -81,6 +89,7 @@ fn routes() -> OpenApiRouter<Arc<App>> {
         .routes(routes!(logs::stream_log))
         .routes(routes!(logs::get_service_log))
         .routes(routes!(logs::stream_service_log))
+        .routes(routes!(events::stream_events))
         .routes(routes!(webhooks::forgejo_webhook))
         .routes(routes!(webhooks::gitlab_webhook))
         .routes(routes!(webhooks::github_webhook))

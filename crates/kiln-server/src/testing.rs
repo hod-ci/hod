@@ -276,6 +276,35 @@ impl TestServer {
         self.app.clock.advance(by);
     }
 
+    /// A second server on another port, with this one's database, blob
+    /// storage and settings, as when several servers share a database.
+    /// The blob storage stays this one's: keep this one until it's dropped.
+    pub async fn another(&self) -> TestServer {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let old = &self.app;
+        let mut config = self.config.clone();
+        config.listen = addr;
+        let mut app = crate::App::new(old.store.clone(), &config).await.unwrap();
+        app.runner = old.runner.clone();
+        app.forge_settings = old.forge_settings.clone();
+        app.cache = old.cache.clone();
+        app.forges = old.forges.clone();
+        app.shutdown_timeout = old.shutdown_timeout;
+        let app = std::sync::Arc::new(app);
+        let (task, stop) = spawn_serve(app.clone(), listener, Vec::new());
+        TestServer {
+            url: format!("http://{addr}"),
+            ca_cert: self.ca_cert.clone(),
+            app,
+            // Nothing of its own to remove.
+            blobs: std::env::temp_dir().join(format!("kiln-test-none-{}", Uuid::now_v7())),
+            config,
+            task,
+            stop: Some(stop),
+        }
+    }
+
     /// Kills the server, as a crash would, and starts a new one on the same
     /// address, database and blob storage. What only the old one held in
     /// memory (live log viewers, waiting long polls) is gone.

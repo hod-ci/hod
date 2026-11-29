@@ -18,6 +18,8 @@ use kiln_server::testing::{
 use serde_json::json;
 use uuid::Uuid;
 
+use crate::sse::{SseEvent, SseStream};
+
 use rp::__buffa::oneof::{job_event, runner_action};
 
 const PIPELINE: &str = r#"version: 0
@@ -228,7 +230,7 @@ fn cancels(r: &rp::SyncResponse) -> Vec<String> {
         .collect()
 }
 
-fn event(seq: u64, e: job_event::Event) -> rp::JobEvent {
+pub(crate) fn event(seq: u64, e: job_event::Event) -> rp::JobEvent {
     rp::JobEvent {
         seq,
         time_ms: 1,
@@ -251,14 +253,14 @@ fn log(seq: u64, step: u32, offset: u64, data: &str) -> rp::JobEvent {
 }
 
 /// A server, a repository with [`PIPELINE`], and a REST client.
-struct Fixture {
-    s: TestServer,
-    repo: GitRepo,
-    http: reqwest::Client,
+pub(crate) struct Fixture {
+    pub(crate) s: TestServer,
+    pub(crate) repo: GitRepo,
+    pub(crate) http: reqwest::Client,
 }
 
 impl Fixture {
-    async fn new(name: &str) -> Option<Fixture> {
+    pub(crate) async fn new(name: &str) -> Option<Fixture> {
         let s = TestServer::start().await?;
         let repo = GitRepo::new(name, &[(".kiln/pipeline.yaml", PIPELINE)]);
         Some(Fixture {
@@ -268,7 +270,7 @@ impl Fixture {
         })
     }
 
-    async fn trigger(&self) -> Run {
+    pub(crate) async fn trigger(&self) -> Run {
         let sha = self.repo.git(&["rev-parse", "HEAD"]);
         let r = self
             .http
@@ -342,7 +344,7 @@ impl Fixture {
         (r.text().await.unwrap(), next, complete)
     }
 
-    async fn cancel(&self, run: &Run) {
+    pub(crate) async fn cancel(&self, run: &Run) {
         let r = self
             .http
             .post(format!(
@@ -1023,18 +1025,9 @@ async fn the_archiver_stores_logs_left_behind() {
     );
 }
 
-/// One Server-Sent Event: its name, id and data.
-#[derive(Debug, PartialEq)]
-struct SseEvent {
-    event: String,
-    id: Option<String>,
-    data: serde_json::Value,
-}
-
 /// A job's log stream, read event by event.
 struct LogStream {
-    resp: reqwest::Response,
-    buf: Vec<u8>,
+    sse: SseStream,
 }
 
 impl LogStream {
@@ -1049,51 +1042,14 @@ impl LogStream {
         if let Some(id) = last_event_id {
             req = req.header("last-event-id", id.to_string());
         }
-        let resp = req.send().await.unwrap();
-        assert_eq!(resp.status(), 200);
-        assert_eq!(resp.headers()["content-type"], "text/event-stream");
-        assert_eq!(resp.headers()["x-accel-buffering"], "no");
         LogStream {
-            resp,
-            buf: Vec::new(),
+            sse: SseStream::open(req).await,
         }
     }
 
     /// The next event, skipping comments; `None` once the stream closes.
     async fn next(&mut self) -> Option<SseEvent> {
-        let read = async {
-            loop {
-                if let Some(at) = self.buf.windows(2).position(|w| w == b"\n\n") {
-                    let block: Vec<u8> = self.buf.drain(..at + 2).collect();
-                    let block = String::from_utf8(block).unwrap();
-                    let (mut event, mut id, mut data) = (String::new(), None, String::new());
-                    for line in block.lines() {
-                        if let Some(v) = line.strip_prefix("event: ") {
-                            event = v.into();
-                        } else if let Some(v) = line.strip_prefix("id: ") {
-                            id = Some(v.into());
-                        } else if let Some(v) = line.strip_prefix("data: ") {
-                            data.push_str(v);
-                        }
-                    }
-                    if event.is_empty() {
-                        continue; // a comment
-                    }
-                    return Some(SseEvent {
-                        event,
-                        id,
-                        data: serde_json::from_str(&data).unwrap(),
-                    });
-                }
-                match self.resp.chunk().await.unwrap() {
-                    Some(c) => self.buf.extend_from_slice(&c),
-                    None => return None,
-                }
-            }
-        };
-        tokio::time::timeout(Duration::from_secs(10), read)
-            .await
-            .expect("no event within 10 s")
+        self.sse.next().await
     }
 
     /// The next event, which must be log text at `offset`.

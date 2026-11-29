@@ -114,6 +114,79 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/events": {
+      "get": {
+        "tags": [
+          "runs"
+        ],
+        "summary": "Follow changes to runs and jobs as Server-Sent Events. Experimental.",
+        "description": "Events hint at changes rather than carry them: `run` (`RunHint`) and\n`job` (`JobHint`) events give a row's new `version` and the fields a\nlist shows, and anything else is fetched. Hints may come more than\nonce and out of order; drop any older than the version held. The\nstream starts with `hello` (`Hello`, with the server's time); fetch\nwhat is shown after it. `resync` means changes may have been missed:\nfetch again. Nothing is replayed, so after a reconnect, fetch again\ntoo. A comment every 15 s keeps idle streams open through proxies.",
+        "operationId": "stream_events",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Org name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "description": "Only this project's runs and jobs.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "run",
+            "in": "query",
+            "description": "Only this run of `project` and its jobs.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "`hello`, then `run` (`RunHint`), `job` (`JobHint`) and `resync` events",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`run` without `project`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such org, project or run",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-kiln-stability": "experimental"
+      }
+    },
     "/api/v1/orgs/{org}/projects": {
       "get": {
         "tags": [
@@ -3446,6 +3519,20 @@
           }
         }
       },
+      "Hello": {
+        "type": "object",
+        "description": "The data of a [`HELLO_EVENT`].",
+        "required": [
+          "server_time"
+        ],
+        "properties": {
+          "server_time": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The server's time, so a client can count a running job's time\nwithout trusting its own clock."
+          }
+        }
+      },
       "Job": {
         "type": "object",
         "description": "A job of a run.",
@@ -3677,6 +3764,73 @@
               "$ref": "#/components/schemas/Step"
             },
             "description": "Its steps, in order, as far as they got."
+          }
+        }
+      },
+      "JobHint": {
+        "type": "object",
+        "description": "The data of a [`JOB_EVENT`]: a job's new version and the fields a run's\njob list shows. Steps, attempts and outputs are fetched from\n`GET …/jobs/{job}`.",
+        "required": [
+          "id",
+          "run",
+          "name",
+          "version",
+          "status",
+          "attempt"
+        ],
+        "properties": {
+          "attempt": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Assignments so far."
+          },
+          "finished_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it ended."
+          },
+          "id": {
+            "type": "string",
+            "description": "Job ID (a UUID)."
+          },
+          "name": {
+            "type": "string",
+            "description": "Job name."
+          },
+          "result": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/JobResult",
+                "description": "How it ended; `null` until it has."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "run": {
+            "type": "string",
+            "description": "Its run's ID."
+          },
+          "started_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it started."
+          },
+          "status": {
+            "$ref": "#/components/schemas/JobStatus",
+            "description": "Status."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Its version now ([`Job::version`])."
           }
         }
       },
@@ -4139,6 +4293,74 @@
             "type": "integer",
             "format": "int64",
             "description": "Change counter: every change to the run adds one. Live updates\n([`RunHint`]) older than the version held can be dropped."
+          }
+        }
+      },
+      "RunHint": {
+        "type": "object",
+        "description": "The data of a [`RUN_EVENT`]: a run's new version and the fields a run\nlist shows. Anything else is fetched from `GET …/runs/{number}`.",
+        "required": [
+          "id",
+          "project",
+          "number",
+          "version",
+          "status",
+          "attempt"
+        ],
+        "properties": {
+          "attempt": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The run's attempt."
+          },
+          "finished_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When its last job ended."
+          },
+          "id": {
+            "type": "string",
+            "description": "Run ID (a UUID)."
+          },
+          "number": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Run number within the project."
+          },
+          "project": {
+            "type": "string",
+            "description": "Project name."
+          },
+          "result": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RunResult",
+                "description": "How it ended; `null` until it has."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "started_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When its first job was assigned."
+          },
+          "status": {
+            "$ref": "#/components/schemas/RunStatus",
+            "description": "Status."
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Its version now ([`Run::version`])."
           }
         }
       },
