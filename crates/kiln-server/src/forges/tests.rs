@@ -62,11 +62,16 @@ fn run_statuses() {
         "succeeded in 2m0s"
     );
     // A rerun fail_fast instance that succeeded leaves its siblings
-    // cancelled.
+    // cancelled, and so does a job its concurrency group superseded:
+    // nothing failed.
     let x = job("t (b)", JobStatus::Ended, Some(JobResult::Cancelled), &[]);
     assert_eq!(
-        run_status(&[a, x], false, true, 1, None),
-        (StatusState::Failure, "cancelled: t (b)".into())
+        run_status(&[a.clone(), x.clone()], false, true, 1, None),
+        (StatusState::Cancelled, "cancelled: t (b)".into())
+    );
+    assert_eq!(
+        run_status(&[a, x], true, true, 1, None),
+        (StatusState::Cancelled, "cancelled".into())
     );
 }
 

@@ -1202,3 +1202,31 @@ async fn the_lease_watcher_s_timeout_is_retried_and_allowed() {
     let (code, _) = reason(&store, org, run, "slow").await;
     assert_eq!(code.as_deref(), Some("timeout"));
 }
+
+/// A run whose job its own group skips has nothing failed: it ends
+/// `cancelled` (bug sweep 2026-11-29, #49), as on GitHub.
+#[tokio::test]
+async fn a_run_whose_job_its_group_skips_ends_cancelled() {
+    let Some(store) = kiln_store::testing::database().await else {
+        return;
+    };
+    let src = "version: 0\non: [push]\njobs:\n  build:\n    steps: [{run: x}]\n  deploy:\n    needs: [build]\n    concurrency: {group: 'deploy-${{ event.branch }}', policy: skip}\n    steps: [{run: x}]\n";
+    let org = store.ensure_org("acme").await.unwrap();
+    let r = runner(&store, org).await;
+    let first = plan_in(&store, org, "web", src, push("main")).await;
+    let second = plan_in(&store, org, "web", src, push("main")).await;
+    finish(&store, org, first, r, "build", None).await;
+    kiln_server::concurrency::admit_waiting(&store)
+        .await
+        .unwrap();
+    start(&store, org, first, r, "deploy").await;
+    finish(&store, org, second, r, "build", None).await;
+    kiln_server::concurrency::admit_waiting(&store)
+        .await
+        .unwrap();
+    let (status, jobs) = state(&store, org, second).await;
+    assert_eq!(jobs["deploy"], "cancelled", "skipped: the group is busy");
+    let (code, _) = reason(&store, org, second, "deploy").await;
+    assert_eq!(code.as_deref(), Some("superseded"));
+    assert_eq!(status, "cancelled", "nothing failed");
+}

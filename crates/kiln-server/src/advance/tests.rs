@@ -179,6 +179,21 @@ fn run_status_follows_jobs() {
         ),
         ("ended", Some("failure"), true)
     );
+    // A job its concurrency group superseded: nothing failed.
+    assert_eq!(
+        s(
+            &[job("a", "ended:success", 1), job("b", "ended:cancelled", 0)],
+            false
+        ),
+        ("ended", Some("cancelled"), true)
+    );
+    assert_eq!(
+        s(
+            &[job("a", "ended:failure", 1), job("b", "ended:cancelled", 0)],
+            false
+        ),
+        ("ended", Some("failure"), true)
+    );
     assert_eq!(
         s(&[job("a", "ended:error", 3)], false),
         ("ended", Some("failure"), true)

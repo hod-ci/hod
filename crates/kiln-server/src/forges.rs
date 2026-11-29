@@ -373,7 +373,7 @@ pub fn run_status(
                 _ => "succeeded".into(),
             }
         }
-        (RunStatus::Ended, Some(RunResult::Cancelled)) => "cancelled".into(),
+        (RunStatus::Ended, Some(RunResult::Cancelled)) if cancelled => "cancelled".into(),
         (RunStatus::Ended, _) => {
             let failed: Vec<&str> = jobs
                 .iter()
@@ -386,8 +386,10 @@ pub fn run_status(
                 })
                 .map(|j| j.name.as_str())
                 .collect();
-            // No failure in sight: the jobs a fail_fast cancelled, when only
-            // the failed instance was rerun and succeeded.
+            // No failure in sight (the run ended `cancelled`): the jobs
+            // their concurrency group superseded or skipped, or those a
+            // fail_fast cancelled when only the failed instance was rerun
+            // and succeeded.
             let mut d = if failed.is_empty() {
                 let cancelled: Vec<&str> = jobs
                     .iter()

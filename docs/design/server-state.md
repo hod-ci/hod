@@ -126,7 +126,7 @@ A job's **status** says where it is; once it has ended, its **result** says how,
 - `canceling` once cancelled (`cancelled_at` is set), until every job has ended;
 - `ended` when every job has.
 
-**Run result**, once ended: `success` if every job succeeded or was skipped, `cancelled` if the run was cancelled, otherwise `failure` (a job ended with `failure` or `error`).
+**Run result**, once ended: `success` if every job succeeded, was skipped or failed allowed; `cancelled` if the run was cancelled, or if the other jobs were cancelled (a job its own concurrency group superseded or skipped: nothing failed, as on GitHub); otherwise `failure` (a job ended with `failure`, `error` or `timed_out`).
 
 **Run attempt**: `runs.attempt`, from 1. Rerunning an ended run's jobs starts its next attempt (GitHub's `run_attempt`): the jobs rerun get `run_attempt` set to it, and the engine passes it to steps as `KILN_RUN_ATTEMPT`. Jobs not rerun keep their results, files and `run_attempt`.
 

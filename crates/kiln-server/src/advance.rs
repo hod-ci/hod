@@ -862,8 +862,10 @@ pub fn job_result(
 /// - `queued` while no job of this run attempt has been assigned;
 /// - `running` once any job has been assigned;
 /// - `canceling` once cancelled, until its jobs have ended;
-/// - `ended` when every job has, with the result `success` if all succeeded
-///   or were skipped, `cancelled` if the run was cancelled, otherwise
+/// - `ended` when every job has, with the result `success` if all succeeded,
+///   were skipped or failed allowed; `cancelled` if the run was cancelled,
+///   or if the others were cancelled (a job its concurrency group
+///   superseded or skipped: nothing failed, as on GitHub); otherwise
 ///   `failure`.
 pub fn derive_status(
     jobs: &[Job],
@@ -881,12 +883,15 @@ pub fn derive_status(
         };
         return (status, None, started);
     }
-    let result = if jobs
-        .iter()
-        .all(|j| j.allowed || matches!(j.result, Some(JobResult::Success | JobResult::Skipped)))
-    {
+    let ok =
+        |j: &Job| j.allowed || matches!(j.result, Some(JobResult::Success | JobResult::Skipped));
+    let result = if jobs.iter().all(ok) {
         RunResult::Success
-    } else if cancelled {
+    } else if cancelled
+        || jobs
+            .iter()
+            .all(|j| ok(j) || j.result == Some(JobResult::Cancelled))
+    {
         RunResult::Cancelled
     } else {
         RunResult::Failure
