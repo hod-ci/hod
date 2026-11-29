@@ -121,11 +121,11 @@ pub struct Registry {
 }
 
 impl Registry {
-    /// A client with these credentials. Installs ring as the process's
-    /// rustls provider if none is set: Kiln's other TLS uses ring, and
-    /// oci-client's reqwest takes the process default.
+    /// A client with these credentials. Installs Kiln's crypto provider
+    /// as the process default if none is set (kiln_tls::install_default):
+    /// oci-client builds its own reqwest, which takes the process default.
     pub fn new(auths: Auths) -> Registry {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        kiln_tls::install_default();
         Registry {
             auths,
             clients: Arc::default(),

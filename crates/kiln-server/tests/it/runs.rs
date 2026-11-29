@@ -33,7 +33,7 @@ impl Api<'_> {
     fn new(s: &TestServer) -> Api<'_> {
         Api {
             s,
-            c: reqwest::Client::new(),
+            c: kiln_tls::client(),
         }
     }
 
@@ -458,7 +458,7 @@ async fn the_admin_token_is_required() {
     let Some(s) = TestServer::start().await else {
         return;
     };
-    let c = reqwest::Client::new();
+    let c = kiln_tls::client();
     let url = format!("{}/api/v1/orgs/acme/runs", s.url);
     let r = c.get(&url).send().await.unwrap();
     assert_eq!(r.headers()["www-authenticate"], "Bearer");

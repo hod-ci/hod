@@ -399,7 +399,7 @@ mod api {
             .unwrap();
         let api = Api {
             s,
-            c: reqwest::Client::new(),
+            c: kiln_tls::client(),
         };
         let base = "projects/app/schedules";
 

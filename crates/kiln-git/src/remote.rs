@@ -39,7 +39,7 @@ impl Http {
         let tls = self.tls.clone();
         let configure: Box<
             gix::protocol::transport::client::blocking_io::http::reqwest::ConfigureClientFn,
-        > = Box::new(move |b: reqwest_gix::blocking::ClientBuilder| {
+        > = Box::new(move |b: reqwest::blocking::ClientBuilder| {
             Ok(b.tls_backend_preconfigured((*tls).clone()).timeout(timeout))
         });
         HttpOptions {

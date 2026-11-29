@@ -12,6 +12,7 @@ license = "Apache-2.0"
 testing = []
 
 [dependencies]
+kiln-tls.workspace = true
 aws-lc-rs.workspace = true
 base64.workspace = true
 flate2.workspace = true
@@ -22,9 +23,8 @@ hex.workspace = true
 http = "1"
 jiff.workspace = true
 # Registries. Its reqwest (0.13) gets no TLS provider of its own: Registry::new
-# installs ring as the process default, the provider the rest of Kiln uses.
+# installs Kiln's provider as the process default (kiln_tls::install_default).
 oci-client = { version = "0.18.0", default-features = false, features = ["rustls-tls-no-provider"] }
-rustls.workspace = true
 semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true

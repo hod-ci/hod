@@ -478,10 +478,7 @@ impl Supervisor {
         let shared = Arc::new(Shared {
             client: RwLock::new(Arc::new(session.client)),
             server: server.clone(),
-            http: reqwest::Client::builder()
-                .use_preconfigured_tls(Arc::unwrap_or_clone(
-                    args.tls.client_config().map_err(anyhow::Error::msg)?,
-                ))
+            http: kiln_tls::http(Some(args.tls.client_config().map_err(anyhow::Error::msg)?))?
                 .connect_timeout(Duration::from_secs(10))
                 .build()?,
             ca_cert: args.tls.ca_cert.clone(),

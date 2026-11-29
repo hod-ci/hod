@@ -68,7 +68,7 @@ impl Fixture {
             s,
             forge,
             repo,
-            http: reqwest::Client::new(),
+            http: kiln_tls::client(),
         })
     }
 
@@ -1035,7 +1035,7 @@ async fn a_forge_that_doesnt_answer_holds_up_only_its_own_statuses() {
         s,
         forge: github,
         repo,
-        http: reqwest::Client::new(),
+        http: kiln_tls::client(),
     };
     let first = f.repo.git(&["rev-parse", "HEAD"]);
     let second = f.repo.commit(&[("src/lib.rs", "fn main() {}\n")]);

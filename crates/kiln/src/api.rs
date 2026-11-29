@@ -3,7 +3,6 @@
 //! token (`KILN_TOKEN`; never a flag, so it doesn't show up in `ps`), and
 //! the HTTP client.
 
-use std::sync::Arc;
 use std::time::Duration;
 
 use clap::Args;
@@ -139,10 +138,8 @@ impl Server {
         self.tls
             .check_url(&self.url)
             .map_err(|e| anyhow::anyhow!("{e} (the server came from {})", self.from))?;
-        let tls = Arc::unwrap_or_clone(self.tls.client_config().map_err(anyhow::Error::msg)?);
-        Ok(Client::builder()
-            .use_preconfigured_tls(tls)
-            .user_agent(concat!("kiln/", env!("CARGO_PKG_VERSION")))
+        let tls = self.tls.client_config().map_err(anyhow::Error::msg)?;
+        Ok(kiln_tls::blocking_http(Some(tls))?
             .connect_timeout(Duration::from_secs(10))
             .timeout(timeout)
             .build()?)
@@ -169,19 +166,18 @@ impl Api {
             .tls
             .check_url(&server.url)
             .map_err(|e| anyhow::anyhow!("{e} (the server came from {})", server.from))?;
-        let tls = Arc::unwrap_or_clone(server.tls.client_config().map_err(anyhow::Error::msg)?);
-        let builder = || {
-            Client::builder()
-                .use_preconfigured_tls(tls.clone())
-                .user_agent(concat!("kiln/", env!("CARGO_PKG_VERSION")))
-                .connect_timeout(Duration::from_secs(10))
-        };
+        let tls = server.tls.client_config().map_err(anyhow::Error::msg)?;
+        let builder =
+            || -> Result<reqwest::blocking::ClientBuilder> {
+                Ok(kiln_tls::blocking_http(Some(tls.clone()))?
+                    .connect_timeout(Duration::from_secs(10)))
+            };
         // Triggering fetches the repository, which can take a while.
-        let http = builder().timeout(Duration::from_secs(120)).build()?;
+        let http = builder()?.timeout(Duration::from_secs(120)).build()?;
         // A stream lasts as long as its job. A blocking response applies
         // the timeout to each read of its body, and the server sends a
         // comment every 15 s, so only a dead connection times out.
-        let streams = builder().timeout(Duration::from_secs(60)).build()?;
+        let streams = builder()?.timeout(Duration::from_secs(60)).build()?;
         Ok(Api {
             http,
             streams,

@@ -2683,7 +2683,7 @@ dependencies = [
  "gix-url",
  "gix-utils",
  "parking_lot 0.13.0",
- "reqwest 0.13.5",
+ "reqwest",
 ]
 
 [[package]]
@@ -3062,7 +3062,6 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tower-service",
- "webpki-roots",
 ]
 
 [[package]]
@@ -3532,7 +3531,8 @@ dependencies = [
  "kiln-pipeline",
  "kiln-proto",
  "kiln-server",
- "reqwest 0.12.28",
+ "kiln-tls",
+ "reqwest",
  "secrecy",
  "serde",
  "serde_json",
@@ -3550,8 +3550,8 @@ name = "kiln-api"
 version = "0.0.0"
 dependencies = [
  "clap",
+ "kiln-tls",
  "rustls",
- "rustls-native-certs",
  "serde",
  "serde_json",
  "time",
@@ -3632,8 +3632,9 @@ dependencies = [
  "insta",
  "kiln-api",
  "kiln-proto",
+ "kiln-tls",
  "proptest",
- "reqwest 0.12.28",
+ "reqwest",
  "ring",
  "rustls-pki-types",
  "secrecy",
@@ -3653,10 +3654,9 @@ name = "kiln-git"
 version = "0.0.0"
 dependencies = [
  "gix",
- "reqwest 0.13.5",
+ "kiln-tls",
+ "reqwest",
  "rustls",
- "rustls-native-certs",
- "rustls-pki-types",
  "thiserror 2.0.21",
 ]
 
@@ -3673,8 +3673,8 @@ dependencies = [
  "http",
  "jiff 0.2.39",
  "kiln-oci",
+ "kiln-tls",
  "oci-client",
- "rustls",
  "semver",
  "serde",
  "serde_json",
@@ -3727,8 +3727,9 @@ dependencies = [
  "kiln-proto",
  "kiln-runner-proto",
  "kiln-server",
+ "kiln-tls",
  "libc",
- "reqwest 0.12.28",
+ "reqwest",
  "rustls",
  "secrecy",
  "serde",
@@ -3786,12 +3787,13 @@ dependencies = [
  "kiln-runner-proto",
  "kiln-server",
  "kiln-store",
+ "kiln-tls",
  "libc",
  "object_store",
  "proptest",
  "rcgen",
  "regex",
- "reqwest 0.12.28",
+ "reqwest",
  "rustls",
  "secrecy",
  "serde",
@@ -3826,6 +3828,19 @@ dependencies = [
  "time",
  "tokio",
  "uuid",
+]
+
+[[package]]
+name = "kiln-tls"
+version = "0.0.0"
+dependencies = [
+ "reqwest",
+ "rustls",
+ "rustls-native-certs",
+ "rustls-pki-types",
+ "thiserror 2.0.21",
+ "tracing",
+ "webpki-roots",
 ]
 
 [[package]]
@@ -4196,7 +4211,7 @@ dependencies = [
  "percent-encoding",
  "quick-xml",
  "rand",
- "reqwest 0.13.5",
+ "reqwest",
  "rustls-pki-types",
  "serde",
  "serde_json",
@@ -4227,7 +4242,7 @@ dependencies = [
  "oci-spec",
  "olpc-cjson",
  "regex",
- "reqwest 0.13.5",
+ "reqwest",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -4820,48 +4835,6 @@ checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
 
 [[package]]
 name = "reqwest"
-version = "0.12.28"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eddd3ca559203180a307f12d114c268abf583f59b03cb906fd0b3ff8646c1147"
-dependencies = [
- "base64 0.22.1",
- "bytes",
- "futures-channel",
- "futures-core",
- "futures-util",
- "http",
- "http-body",
- "http-body-util",
- "hyper",
- "hyper-rustls",
- "hyper-util",
- "js-sys",
- "log",
- "percent-encoding",
- "pin-project-lite",
- "quinn",
- "rustls",
- "rustls-pki-types",
- "serde",
- "serde_json",
- "serde_urlencoded",
- "sync_wrapper",
- "tokio",
- "tokio-rustls",
- "tokio-util",
- "tower",
- "tower-http 0.6.11",
- "tower-service",
- "url",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "wasm-streams 0.4.2",
- "web-sys",
- "webpki-roots",
-]
-
-[[package]]
-name = "reqwest"
 version = "0.13.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "16a1cfa75cc186dd73d5818e510e042e40927bccc9c236b061cea97e1eb08029"
@@ -4899,7 +4872,7 @@ dependencies = [
  "url",
  "wasm-bindgen",
  "wasm-bindgen-futures",
- "wasm-streams 0.5.0",
+ "wasm-streams",
  "web-sys",
 ]
 
@@ -6518,19 +6491,6 @@ dependencies = [
  "indexmap",
  "wasm-encoder",
  "wasmparser",
-]
-
-[[package]]
-name = "wasm-streams"
-version = "0.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "15053d8d85c7eccdbefef60f06769760a563c7f0a9d6902a13d35c7800b0ad65"
-dependencies = [
- "futures-util",
- "js-sys",
- "wasm-bindgen",
- "wasm-bindgen-futures",
- "web-sys",
 ]
 
 [[package]]

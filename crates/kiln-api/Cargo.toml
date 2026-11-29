@@ -11,12 +11,12 @@ license = "Apache-2.0"
 openapi = ["dep:utoipa"]
 # How clients reach a server: the TLS flags and rustls config `kiln` and
 # `kiln-runner` share (`TlsArgs`).
-client = ["dep:clap", "dep:rustls", "dep:rustls-native-certs", "dep:url"]
+client = ["dep:clap", "dep:kiln-tls", "dep:rustls", "dep:url"]
 
 [dependencies]
 clap = { workspace = true, features = ["env"], optional = true }
+kiln-tls = { workspace = true, optional = true }
 rustls = { workspace = true, optional = true }
-rustls-native-certs = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 time.workspace = true

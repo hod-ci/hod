@@ -1057,7 +1057,7 @@ mod tests {
             .respond_with(ResponseTemplate::new(200).set_body_string("hi"))
             .mount(&server)
             .await;
-        let http = reqwest::Client::new();
+        let http = kiln_tls::client();
         let file = std::env::temp_dir().join(format!("kiln-retry-{}", std::process::id()));
         let get = |url: String| {
             let (http, file) = (&http, &file);

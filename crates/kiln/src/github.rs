@@ -181,9 +181,8 @@ fn setup(args: &SetupArgs, open: impl FnOnce(&str)) -> Result<()> {
         }
     };
 
-    let r = reqwest::blocking::Client::builder()
+    let r = kiln_tls::blocking_http(None)?
         .timeout(Duration::from_secs(30))
-        .user_agent(concat!("kiln/", env!("CARGO_PKG_VERSION")))
         .build()?
         .post(format!("{api}/app-manifests/{code}/conversions"))
         .header("accept", "application/vnd.github+json")

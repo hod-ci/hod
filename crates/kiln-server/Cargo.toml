@@ -37,6 +37,7 @@ kiln-forge.workspace = true
 kiln-git.workspace = true
 kiln-oci.workspace = true
 kiln-store.workspace = true
+kiln-tls.workspace = true
 libc.workspace = true
 object_store.workspace = true
 # For the test helpers in testing.rs (deliver).

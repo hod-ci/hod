@@ -1,0 +1,19 @@
+[package]
+name = "kiln-tls"
+description = "TLS for every Kiln HTTP client: one crypto provider, the system's roots (else Mozilla's), and the reqwest builders (KIL-101)"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+license = "Apache-2.0"
+
+[dependencies]
+reqwest = { workspace = true, features = ["blocking"] }
+rustls.workspace = true
+rustls-native-certs.workspace = true
+rustls-pki-types.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+webpki-roots.workspace = true
+
+[lints]
+workspace = true

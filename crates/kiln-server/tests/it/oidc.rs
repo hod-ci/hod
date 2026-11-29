@@ -12,7 +12,7 @@ use kiln_server::testing::TestServer;
 use serde_json::{Map, Value, json};
 
 async fn get(url: &str) -> (u16, Option<String>, String) {
-    let r = reqwest::get(url).await.unwrap();
+    let r = kiln_tls::client().get(url).send().await.unwrap();
     let status = r.status().as_u16();
     let cache = r
         .headers()

@@ -272,7 +272,7 @@ async fn e2e(name: &str) -> Option<E2e> {
         forgejo,
         repo,
         clone_url,
-        http: reqwest::Client::new(),
+        http: kiln_tls::client(),
         seen: 0,
         recorded: Vec::new(),
         _runner: runner,
@@ -540,10 +540,8 @@ async fn a_private_repository_is_cloned_through_the_server() {
             ("README", "hi\n"),
         ],
     );
-    let http = reqwest::Client::builder()
-        .add_root_certificate(reqwest::Certificate::from_pem(&std::fs::read(&ca).unwrap()).unwrap())
-        .build()
-        .unwrap();
+    let tls = kiln_tls::client_config(Some(ca.as_ref())).unwrap();
+    let http = kiln_tls::http(Some(tls)).unwrap().build().unwrap();
     let mut e = E2e {
         s,
         forgejo,

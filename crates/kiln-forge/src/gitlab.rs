@@ -92,7 +92,8 @@ impl GitLab {
             token: token.into(),
             secret: secret.map(Into::into),
             signing_key,
-            http: reqwest::Client::builder()
+            http: kiln_tls::http(None)
+                .expect("TLS with the system's roots")
                 .connect_timeout(Duration::from_secs(10))
                 .timeout(Duration::from_secs(30))
                 .build()

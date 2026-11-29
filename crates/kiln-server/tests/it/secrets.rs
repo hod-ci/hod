@@ -317,7 +317,7 @@ async fn call(
     path: &str,
     body: Option<serde_json::Value>,
 ) -> (u16, String) {
-    let mut r = reqwest::Client::new()
+    let mut r = kiln_tls::client()
         .request(method, format!("{}/api/v1{path}", s.url))
         .bearer_auth(kiln_server::testing::TEST_TOKEN);
     if let Some(b) = body {
@@ -578,7 +578,7 @@ async fn without_a_key_the_server_stores_no_secrets() {
         listener,
         std::future::pending(),
     ));
-    let r = reqwest::Client::new()
+    let r = kiln_tls::client()
         .put(format!("{url}/api/v1/orgs/acme/secrets/NPM_TOKEN"))
         .bearer_auth(kiln_server::testing::TEST_TOKEN)
         .json(&serde_json::json!({ "value": "npm_0123456789" }))

@@ -15,7 +15,7 @@ async fn start() -> Option<TestServer> {
 #[tokio::test]
 async fn health_checks() {
     let Some(s) = start().await else { return };
-    let c = reqwest::Client::new();
+    let c = kiln_tls::client();
     for path in ["/healthz", "/readyz"] {
         let r = c.get(format!("{}{path}", s.url)).send().await.unwrap();
         assert_eq!(r.status(), 200, "{path}");
@@ -39,17 +39,21 @@ async fn serves_https_with_its_certificate() {
         "{}",
         s.app.public_url
     );
-    let ca = std::fs::read(s.ca_cert.as_ref().unwrap()).unwrap();
-    let c = reqwest::Client::builder()
-        .add_root_certificate(reqwest::Certificate::from_pem(&ca).unwrap())
-        .build()
-        .unwrap();
+    let tls = kiln_tls::client_config(s.ca_cert.as_deref()).unwrap();
+    let c = kiln_tls::http(Some(tls)).unwrap().build().unwrap();
     let r = c.get(format!("{}/healthz", s.url)).send().await.unwrap();
     assert_eq!(r.status(), 200);
     // Without the CA, or in plain http, nothing.
-    assert!(reqwest::get(format!("{}/healthz", s.url)).await.is_err());
+    assert!(
+        kiln_tls::client()
+            .get(format!("{}/healthz", s.url))
+            .send()
+            .await
+            .is_err()
+    );
     let plain = s.url.replacen("https://", "http://", 1);
-    let r = reqwest::Client::builder()
+    let r = kiln_tls::http(None)
+        .unwrap()
         .timeout(Duration::from_secs(5))
         .build()
         .unwrap()
@@ -62,7 +66,7 @@ async fn serves_https_with_its_certificate() {
 #[tokio::test]
 async fn server_info_needs_the_admin_token() {
     let Some(s) = start().await else { return };
-    let c = reqwest::Client::new();
+    let c = kiln_tls::client();
     let call = |token: Option<&str>| {
         let mut r = c.get(format!("{}/api/v1/server", s.url));
         if let Some(t) = token {
@@ -113,7 +117,7 @@ async fn signed_urls_round_trip_a_large_blob() {
     );
     assert!(put.headers.is_empty());
 
-    let c = reqwest::Client::new();
+    let c = kiln_tls::client();
     let r = c.put(&put.url).body(data.clone()).send().await.unwrap();
     assert_eq!(r.status(), 201);
     let r = c.get(&get).send().await.unwrap();
@@ -130,7 +134,7 @@ async fn signed_urls_round_trip_a_large_blob() {
 #[tokio::test]
 async fn an_upload_url_takes_only_the_content_it_was_signed_for() {
     let Some(s) = start().await else { return };
-    let c = reqwest::Client::new();
+    let c = kiln_tls::client();
     let ttl = Duration::from_secs(60);
     let key = |name: &str| Blobs::key(s.app.org, name).unwrap();
     let url = |k: String, body: &'static [u8]| {
@@ -187,7 +191,7 @@ async fn an_upload_url_takes_only_the_content_it_was_signed_for() {
 #[tokio::test]
 async fn bad_blob_urls_are_refused() {
     let Some(s) = start().await else { return };
-    let c = reqwest::Client::new();
+    let c = kiln_tls::client();
     let key = Blobs::key(s.app.org, "a.txt").unwrap();
     let ttl = Duration::from_secs(60);
     let put = s
@@ -254,7 +258,7 @@ async fn runner_downloads_are_public_and_match_their_checksums() {
     else {
         return;
     };
-    let c = reqwest::Client::new();
+    let c = kiln_tls::client();
     // No token.
     let list: kiln_api::RunnerDownloads = c
         .get(format!("{}/api/v1/runner-downloads", s.url))
@@ -298,13 +302,14 @@ async fn runner_downloads_are_public_and_match_their_checksums() {
 #[tokio::test]
 async fn a_server_without_runner_builds_lists_none() {
     let Some(s) = start().await else { return };
-    let list: kiln_api::RunnerDownloads =
-        reqwest::get(format!("{}/api/v1/runner-downloads", s.url))
-            .await
-            .unwrap()
-            .json()
-            .await
-            .unwrap();
+    let list: kiln_api::RunnerDownloads = kiln_tls::client()
+        .get(format!("{}/api/v1/runner-downloads", s.url))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
     assert!(list.downloads.is_empty());
 }
 
@@ -353,7 +358,7 @@ async fn s3_upload_urls_take_only_the_content_they_were_signed_for() {
     else {
         return;
     };
-    let c = reqwest::Client::new();
+    let c = kiln_tls::client();
     let ttl = Duration::from_secs(60);
     let blobs = &s.app.blobs;
     let key = |name: &str| Blobs::key(s.app.org, name).unwrap();

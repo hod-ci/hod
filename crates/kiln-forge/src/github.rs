@@ -110,10 +110,10 @@ impl GitHub {
             issuer,
             key,
             secret: app.webhook_secret.clone(),
-            http: reqwest::Client::builder()
+            http: kiln_tls::http(None)
+                .expect("TLS with the system's roots")
                 .connect_timeout(Duration::from_secs(10))
                 .timeout(Duration::from_secs(30))
-                .user_agent(concat!("kiln/", env!("CARGO_PKG_VERSION")))
                 .build()
                 .expect("building the HTTP client"),
             installations: Mutex::new(HashMap::new()),

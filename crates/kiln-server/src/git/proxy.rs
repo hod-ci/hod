@@ -255,7 +255,8 @@ fn internal(e: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Response 
 fn http() -> &'static reqwest::Client {
     static HTTP: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
     HTTP.get_or_init(|| {
-        reqwest::Client::builder()
+        kiln_tls::http(None)
+            .expect("TLS with the system's roots")
             .connect_timeout(Duration::from_secs(10))
             .read_timeout(Duration::from_secs(300))
             .redirect(reqwest::redirect::Policy::none())

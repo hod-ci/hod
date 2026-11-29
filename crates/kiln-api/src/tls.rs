@@ -4,11 +4,8 @@
 //! otherwise, so tokens never cross a network in the clear.
 
 use std::net::IpAddr;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
-
-use rustls::pki_types::CertificateDer;
-use rustls::pki_types::pem::PemObject;
 
 /// A TLS setup error, as a message.
 type Result<T> = std::result::Result<T, String>;
@@ -55,38 +52,11 @@ impl TlsArgs {
         }
     }
 
-    /// The rustls config for the server: the system's roots plus the CA.
+    /// The rustls config for the server: the system's roots plus the CA
+    /// ([`kiln_tls::client_config`]).
     pub fn client_config(&self) -> Result<Arc<rustls::ClientConfig>> {
-        let mut roots = rustls::RootCertStore::empty();
-        let native = rustls_native_certs::load_native_certs();
-        for c in native.certs {
-            let _ = roots.add(c);
-        }
-        if let Some(ca) = &self.ca_cert {
-            for c in read_certs(ca)? {
-                roots.add(c).map_err(|e| format!("{}: {e}", ca.display()))?;
-            }
-        }
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
-        let config = rustls::ClientConfig::builder_with_provider(provider)
-            .with_safe_default_protocol_versions()
-            .map_err(|e| format!("TLS: {e}"))?
-            .with_root_certificates(roots)
-            .with_no_client_auth();
-        Ok(Arc::new(config))
+        kiln_tls::client_config(self.ca_cert.as_deref()).map_err(|e| crate::Chain(&e).to_string())
     }
-}
-
-/// The certificates in a PEM file.
-fn read_certs(path: &Path) -> Result<Vec<CertificateDer<'static>>> {
-    let certs: Vec<_> = CertificateDer::pem_file_iter(path)
-        .map_err(|e| format!("{}: {e}", path.display()))?
-        .collect::<std::result::Result<_, _>>()
-        .map_err(|e| format!("{}: {e}", path.display()))?;
-    if certs.is_empty() {
-        return Err(format!("{}: no PEM certificates in it", path.display()));
-    }
-    Ok(certs)
 }
 
 /// Whether the URL's host is this machine.

@@ -55,7 +55,7 @@ fn the_manifest_flow_writes_the_apps_credentials() {
     setup(&args(&out, &api), |local| {
         let local = local.to_string();
         *browser.lock().unwrap() = Some(std::thread::spawn(move || {
-            let http = reqwest::blocking::Client::new();
+            let http = kiln_tls::blocking_client();
             let page = http.get(&local).send().unwrap().text().unwrap();
             assert!(
                 page.contains("https://github.com/organizations/acme-gh/settings/apps/new?state="),

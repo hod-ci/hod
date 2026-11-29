@@ -253,6 +253,7 @@ crates/
   kiln-pipeline/       # YAML → IR compiler, expression checks, evaluation, `kiln plan`
   kiln-executor/       # where steps run: docker, host (k8s, microvm later)
   kiln-forge/          # forges: Forgejo, GitHub, GitLab (Bitbucket later)
+  kiln-tls/            # every HTTP client's TLS: ring, the system's roots (else Mozilla's), reqwest builders
   kiln-git/            # git through gitoxide (gix): fetch, checkout, file lists, the CLI's checkout; no git binary
 celcheck/              # Go: cel-go's checker, compiled to celcheck.wasm (ADR-0002)
 proto/                 # kiln/v1 IR, event and step events; kiln/runner the runner protocol (buf.yaml, buf.gen*.yaml at repo root)

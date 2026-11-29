@@ -47,7 +47,7 @@ impl GitLabServer {
             return None;
         }
         let url = format!("http://127.0.0.1:{GITLAB_PORT}");
-        let http = reqwest::Client::new();
+        let http = kiln_tls::client();
         {
             // One test process at a time starts and seeds it.
             let lock =
@@ -254,7 +254,7 @@ impl Drop for GitLabServer {
                 .build()
                 .unwrap();
             rt.block_on(async {
-                let http = reqwest::Client::new();
+                let http = kiln_tls::client();
                 // Newest first: a fork goes before the project it came from.
                 for id in users.iter().rev() {
                     let _ = http

@@ -264,7 +264,7 @@ impl Fixture {
         Some(Fixture {
             s,
             repo,
-            http: reqwest::Client::new(),
+            http: kiln_tls::client(),
         })
     }
 
@@ -1211,7 +1211,7 @@ async fn long_polls_wake_up_when_a_job_is_queued() {
     let f = Fixture {
         s,
         repo: GitRepo::new("runners-wake", &[(".kiln/pipeline.yaml", PIPELINE)]),
-        http: reqwest::Client::new(),
+        http: kiln_tls::client(),
     };
     let r = std::sync::Arc::new(Runner::register(&f.s, &["linux"]).await);
     // Nothing to do: the call is held until the long poll is over.
@@ -1503,7 +1503,7 @@ async fn docker_jobs_go_only_to_runners_that_allow_docker() {
     let f = Fixture {
         s,
         repo,
-        http: reqwest::Client::new(),
+        http: kiln_tls::client(),
     };
     let run = f.trigger().await;
 
@@ -1546,7 +1546,7 @@ async fn a_newer_run_in_a_group_supersedes_one_a_runner_has() {
     let f = Fixture {
         s,
         repo: GitRepo::new("runners-supersede", &[(".kiln/pipeline.yaml", src)]),
-        http: reqwest::Client::new(),
+        http: kiln_tls::client(),
     };
     let first = f.trigger().await;
     assert_eq!(first.concurrency_group.as_deref(), Some("main"));
@@ -1594,7 +1594,7 @@ async fn a_timed_out_job_is_retried_on_the_next_sync() {
     let f = Fixture {
         s,
         repo: GitRepo::new("runners-retry", &[(".kiln/pipeline.yaml", src)]),
-        http: reqwest::Client::new(),
+        http: kiln_tls::client(),
     };
     let run = f.trigger().await;
     let r = Runner::register(&f.s, &["linux"]).await;
@@ -1638,7 +1638,7 @@ jobs:
     let f = Fixture {
         s,
         repo: GitRepo::new("runners-slim", &[(".kiln/pipeline.yaml", src)]),
-        http: reqwest::Client::new(),
+        http: kiln_tls::client(),
     };
     f.trigger().await;
     let r = Runner::register(&f.s, &["linux"]).await;
@@ -1696,7 +1696,7 @@ async fn outputs_fixture(name: &str) -> Option<Fixture> {
     Some(Fixture {
         s: TestServer::start().await?,
         repo: GitRepo::new(name, &[(".kiln/pipeline.yaml", OUTPUTS)]),
-        http: reqwest::Client::new(),
+        http: kiln_tls::client(),
     })
 }
 
@@ -1868,7 +1868,7 @@ async fn stopping_ends_log_streams_and_long_polls_at_once() {
     let mut f = Fixture {
         s,
         repo: GitRepo::new("runners-stop", &[(".kiln/pipeline.yaml", PIPELINE)]),
-        http: reqwest::Client::new(),
+        http: kiln_tls::client(),
     };
     let run = f.trigger().await;
     let r = Runner::register(&f.s, &["linux"]).await;
@@ -1925,7 +1925,7 @@ async fn a_background_task_that_ends_stops_the_server() {
         let mut f = Fixture {
             s,
             repo: GitRepo::new("runners-task-ends", &[(".kiln/pipeline.yaml", PIPELINE)]),
-            http: reqwest::Client::new(),
+            http: kiln_tls::client(),
         };
         let run = f.trigger().await;
         let r = Runner::register(&f.s, &["linux"]).await;
@@ -1962,7 +1962,7 @@ async fn a_jobs_files_are_capped_and_need_their_hash() {
     let f = Fixture {
         s,
         repo: GitRepo::new("runners-files-cap", &[(".kiln/pipeline.yaml", PIPELINE)]),
-        http: reqwest::Client::new(),
+        http: kiln_tls::client(),
     };
     let _run = f.trigger().await;
     let r = Runner::register(&f.s, &["linux"]).await;
@@ -2010,7 +2010,7 @@ async fn files_go_between_jobs_through_s3_storage() {
     let f = Fixture {
         s,
         repo: GitRepo::new("runners-s3-files", &[(".kiln/pipeline.yaml", PIPELINE)]),
-        http: reqwest::Client::new(),
+        http: kiln_tls::client(),
     };
     let _run = f.trigger().await;
     let r = Runner::register(&f.s, &["linux"]).await;

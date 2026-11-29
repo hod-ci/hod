@@ -96,37 +96,9 @@ pub fn describe(e: &(dyn std::error::Error + 'static)) -> String {
 }
 
 /// A rustls client config with the system's roots, plus the certificates in
-/// `extra_ca` if given. ring, as everywhere else in Kiln.
+/// `extra_ca` if given ([`kiln_tls::client_config`]).
 pub fn tls_config(extra_ca: Option<&Path>) -> Result<Arc<rustls::ClientConfig>, Error> {
-    let mut roots = rustls::RootCertStore::empty();
-    for c in rustls_native_certs::load_native_certs().certs {
-        let _ = roots.add(c);
-    }
-    if let Some(ca) = extra_ca {
-        use rustls_pki_types::pem::PemObject;
-        let certs: Vec<_> = rustls_pki_types::CertificateDer::pem_file_iter(ca)
-            .map_err(|e| Error::Tls(format!("{}: {e}", ca.display())))?
-            .collect::<Result<_, _>>()
-            .map_err(|e| Error::Tls(format!("{}: {e}", ca.display())))?;
-        if certs.is_empty() {
-            return Err(Error::Tls(format!(
-                "{}: no PEM certificates in it",
-                ca.display()
-            )));
-        }
-        for c in certs {
-            roots
-                .add(c)
-                .map_err(|e| Error::Tls(format!("{}: {e}", ca.display())))?;
-        }
-    }
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let config = rustls::ClientConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()
-        .map_err(|e| Error::Tls(format!("TLS: {e}")))?
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-    Ok(Arc::new(config))
+    kiln_tls::client_config(extra_ca).map_err(|e| Error::Tls(describe(&e)))
 }
 
 /// Options for repositories Kiln makes itself: no system, user or

@@ -50,6 +50,7 @@ Kiln builds itself: `kiln run` in this repository runs `.kiln/pipeline.yaml`.
 - **`Display` says what this layer was doing, never its source.** The source is printed by whoever shows the error: `kiln_api::Chain(&e)` prints `what: why: cause`, in logs (`tracing::warn!(error = %Chain(&e), ...)`) and in messages built from errors. `{e}` alone drops the causes. A wrapper that adds nothing is `#[error(transparent)]`.
 - **The binaries** (`kiln`, `kiln-runner`) use `anyhow`: `.context("what")` instead of `map_err(|e| format!("what: {e}"))`, and print errors with `{e:#}`.
 - **A kind only where a caller decides on it.** `kiln_executor::ErrorKind` decides between reason codes `config` (the job's fault, not retried) and `setup` (the machine's); `StorageErrorKind` whether to retry. Don't add kinds nothing branches on.
+- **HTTP clients come from `kiln-tls`** (`kiln_tls::http`, `blocking_http`, or `client()` where `reqwest::Client::new()` would do). reqwest is built without a TLS provider, so a client made any other way panics; clippy refuses `reqwest::Client::new`, `builder` and `reqwest::get` (`clippy.toml`).
 - **Strings stay where they are the message itself:** a job's reason text, CEL and pipeline diagnostics, `ring`'s errors, config errors at startup. `just lint` (`.kiln/no-string-errors.sh`) fails if a library crate gets more `Result<_, String>` or `map_err(|e| format!(...))` than it has; lower its number when you remove some.
 
 ## Database queries

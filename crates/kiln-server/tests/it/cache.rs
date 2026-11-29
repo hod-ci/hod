@@ -49,7 +49,7 @@ impl Fixture {
         Some(Fixture {
             s,
             repo,
-            http: reqwest::Client::new(),
+            http: kiln_tls::client(),
         })
     }
 

@@ -1,2 +1,15 @@
 # Tests may unwrap: a panic there is a failed test (Cargo.toml, unwrap_used).
 allow-unwrap-in-tests = true
+
+# reqwest is built without a TLS provider (KIL-101): a client made without
+# kiln-tls's config panics. Make clients with kiln_tls::http or blocking_http.
+disallowed-methods = [
+    { path = "reqwest::Client::new", reason = "use kiln_tls::http: without its TLS config, the client panics" },
+    { path = "reqwest::Client::builder", reason = "use kiln_tls::http: without its TLS config, the client panics" },
+    { path = "reqwest::ClientBuilder::new", reason = "use kiln_tls::http: without its TLS config, the client panics" },
+    { path = "reqwest::blocking::Client::new", reason = "use kiln_tls::blocking_http: without its TLS config, the client panics" },
+    { path = "reqwest::blocking::Client::builder", reason = "use kiln_tls::blocking_http: without its TLS config, the client panics" },
+    { path = "reqwest::blocking::ClientBuilder::new", reason = "use kiln_tls::blocking_http: without its TLS config, the client panics" },
+    { path = "reqwest::get", reason = "use kiln_tls::client().get: reqwest's default client has no TLS config and panics" },
+    { path = "reqwest::blocking::get", reason = "use kiln_tls::blocking_client().get: reqwest's default client has no TLS config and panics" },
+]

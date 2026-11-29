@@ -13,7 +13,7 @@ cd "$(dirname "$0")/.."
 # exports). kiln-pipeline: compile diagnostics, and the component files
 # behind them (Files::read, resolve).
 limits='
-kiln-api 7
+kiln-api 3
 kiln-cel 1
 kiln-engine 52
 kiln-executor 0
@@ -24,6 +24,7 @@ kiln-pipeline 15
 kiln-runner-proto 0
 kiln-server 55
 kiln-store 0
+kiln-tls 0
 '
 
 count() {

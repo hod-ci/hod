@@ -409,7 +409,7 @@ async fn a_cancelled_job_still_holds_its_runner_until_it_ends() {
     let attest = crate::runners::assigned(&r.sync(&[], 1).await).remove(0);
     assert_eq!(job_name(&attest), "attest");
     // Cancelled, attest's steps run on through the grace: still alone.
-    let cancel = reqwest::Client::new()
+    let cancel = kiln_tls::client()
         .post(format!(
             "{}/api/v1/orgs/acme/projects/app/runs/1/cancel",
             f.s.url

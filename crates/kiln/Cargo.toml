@@ -31,7 +31,8 @@ kiln-executor.workspace = true
 kiln-oci.workspace = true
 kiln-pipeline.workspace = true
 kiln-proto.workspace = true
-reqwest = { workspace = true, features = ["blocking", "json"] }
+kiln-tls.workspace = true
+reqwest = { workspace = true, features = ["blocking", "json", "query"] }
 secrecy.workspace = true
 jiff.workspace = true
 serde.workspace = true

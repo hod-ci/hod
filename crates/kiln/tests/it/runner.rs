@@ -176,7 +176,7 @@ async fn setup(name: &str, pipeline: &str) -> Option<(TestServer, GitRepo)> {
 
 async fn trigger(s: &TestServer, repo: &GitRepo) -> Run {
     let sha = repo.git(&["rev-parse", "HEAD"]);
-    let r = reqwest::Client::new()
+    let r = kiln_tls::client()
         .post(format!("{}/api/v1/orgs/acme/runs", s.url))
         .bearer_auth(TEST_TOKEN)
         .json(&serde_json::json!({"repo_url": repo.url(), "sha": sha}))
@@ -188,7 +188,7 @@ async fn trigger(s: &TestServer, repo: &GitRepo) -> Run {
 }
 
 async fn get_run(s: &TestServer, run: &Run) -> Run {
-    reqwest::Client::new()
+    kiln_tls::client()
         .get(format!(
             "{}/api/v1/orgs/acme/projects/{}/runs/{}",
             s.url, run.project, run.number
@@ -232,7 +232,7 @@ fn ended(r: &Run) -> bool {
 
 /// A job with its attempts.
 async fn get_job(s: &TestServer, run: &Run, name: &str) -> Job {
-    reqwest::Client::new()
+    kiln_tls::client()
         .get(format!(
             "{}/api/v1/orgs/acme/projects/{}/runs/{}/jobs/{name}",
             s.url, run.project, run.number
@@ -398,7 +398,7 @@ async fn kiln_rerun_reruns_only_the_failed_job_and_its_dependents() {
         "{}",
         text(&out)
     );
-    let log = reqwest::Client::new()
+    let log = kiln_tls::client()
         .get(format!(
             "{}/api/v1/orgs/acme/projects/{}/runs/{}/jobs/flaky/log?attempt=1",
             s.url, run.project, run.number
@@ -508,7 +508,7 @@ jobs:
         "{}/api/v1/orgs/acme/projects/{}/runs/{}/jobs/test/services/redis/log",
         s.url, run.project, run.number
     );
-    let client = reqwest::Client::new();
+    let client = kiln_tls::client();
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let r = client
@@ -724,7 +724,7 @@ async fn a_branch_run_restores_the_default_branchs_dependency_cache() {
     assert!(first.contains("saved ("), "{first}");
 
     let sha = repo.git(&["rev-parse", "HEAD"]);
-    let r = reqwest::Client::new()
+    let r = kiln_tls::client()
         .post(format!("{}/api/v1/orgs/acme/runs", s.url))
         .bearer_auth(TEST_TOKEN)
         .json(&serde_json::json!({"repo_url": repo.url(), "sha": sha, "ref": "feature"}))
@@ -828,7 +828,7 @@ async fn an_ephemeral_runner_runs_one_job_and_exits() {
         return;
     };
     // A one-time token, as an autoscaler would make for each runner.
-    let t: kiln_api::RunnerToken = reqwest::Client::new()
+    let t: kiln_api::RunnerToken = kiln_tls::client()
         .post(format!("{}/api/v1/orgs/acme/runner-tokens", s.url))
         .bearer_auth(TEST_TOKEN)
         .json(&serde_json::json!({"one_time": true}))
@@ -1367,7 +1367,7 @@ async fn a_runner_gets_stored_secrets_and_its_log_is_masked() {
             serde_json::json!({"value": "deploy-e2e-0123456789", "rule": "event.type == \"tag\""}),
         ),
     ] {
-        let r = reqwest::Client::new()
+        let r = kiln_tls::client()
             .put(format!("{}/api/v1/orgs/acme/{path}", s.url))
             .bearer_auth(TEST_TOKEN)
             .json(&body)
@@ -1660,7 +1660,7 @@ async fn a_published_component_runs_from_the_servers_cache() {
         .await
         .unwrap();
     let sha = repo.git(&["rev-parse", "HEAD"]);
-    let r = reqwest::Client::new()
+    let r = kiln_tls::client()
         .post(format!("{}/api/v1/orgs/acme/runs", s.url))
         .bearer_auth(TEST_TOKEN)
         .json(&serde_json::json!({"repo_url": repo.url(), "sha": sha}))
@@ -1690,7 +1690,7 @@ async fn a_sealed_secret_goes_only_to_its_component() {
     let Some(s) = published_server(&policy).await else {
         return;
     };
-    let r = reqwest::Client::new()
+    let r = kiln_tls::client()
         .put(format!("{}/api/v1/orgs/acme/secrets/DEPLOY", s.url))
         .bearer_auth(TEST_TOKEN)
         .json(&serde_json::json!({"value": "deploy-key-0123", "components": ["kiln/hello"]}))

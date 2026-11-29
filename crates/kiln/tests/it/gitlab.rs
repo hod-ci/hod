@@ -106,7 +106,7 @@ async fn e2e(name: &str) -> Option<E2e> {
         project,
         repo,
         clone_url,
-        http: reqwest::Client::new(),
+        http: kiln_tls::client(),
         seen: 0,
         recorded: Vec::new(),
         _runner: runner,

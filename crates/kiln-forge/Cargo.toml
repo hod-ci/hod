@@ -13,6 +13,7 @@ hex.workspace = true
 hmac.workspace = true
 kiln-api.workspace = true
 kiln-proto.workspace = true
+kiln-tls.workspace = true
 reqwest = { workspace = true, features = ["json"] }
 ring.workspace = true
 rustls-pki-types.workspace = true

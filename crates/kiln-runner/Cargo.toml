@@ -27,6 +27,7 @@ kiln-oci.workspace = true
 # (no wasmtime). `just runner-deps` checks it stays that way.
 kiln-pipeline = { workspace = true, default-features = false }
 kiln-runner-proto = { workspace = true, features = ["client", "identity"] }
+kiln-tls.workspace = true
 libc.workspace = true
 reqwest = { workspace = true, features = ["json"] }
 rustls.workspace = true

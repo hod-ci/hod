@@ -46,7 +46,7 @@ impl VaultServer {
         let server = VaultServer {
             url: format!("http://127.0.0.1:{VAULT_PORT}"),
             mount: format!("jwt-{}", &id[id.len() - 8..]),
-            http: reqwest::Client::new(),
+            http: kiln_tls::client(),
         };
         let deadline = Instant::now() + Duration::from_secs(60);
         loop {

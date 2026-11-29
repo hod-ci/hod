@@ -42,7 +42,8 @@ impl Forgejo {
             url: url.trim_end_matches('/').to_string(),
             token: token.into(),
             secret: secret.into(),
-            http: reqwest::Client::builder()
+            http: kiln_tls::http(None)
+                .expect("TLS with the system's roots")
                 .connect_timeout(Duration::from_secs(10))
                 .timeout(Duration::from_secs(30))
                 .build()

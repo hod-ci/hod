@@ -718,7 +718,7 @@ pub async fn deliver_github(
     payload: &serde_json::Value,
 ) -> reqwest::Response {
     let body = serde_json::to_vec(payload).unwrap();
-    reqwest::Client::new()
+    kiln_tls::client()
         .post(format!("{}/api/v1/orgs/acme/webhooks/github", server.url))
         .header("content-type", "application/json")
         .header("x-github-event", event)
@@ -741,7 +741,7 @@ pub async fn deliver(
     payload: &serde_json::Value,
 ) -> reqwest::Response {
     let body = serde_json::to_vec(payload).unwrap();
-    reqwest::Client::new()
+    kiln_tls::client()
         .post(format!("{}/api/v1/orgs/acme/webhooks/forgejo", server.url))
         .header("content-type", "application/json")
         .header("x-forgejo-event", event)
@@ -829,7 +829,7 @@ impl ForgejoServer {
             suffix,
             fresh,
             users: Default::default(),
-            http: reqwest::Client::new(),
+            http: kiln_tls::client(),
         };
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
         loop {
