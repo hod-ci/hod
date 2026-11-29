@@ -235,3 +235,38 @@ async fn a_server_without_runner_builds_lists_none() {
             .unwrap();
     assert!(list.downloads.is_empty());
 }
+
+#[tokio::test]
+async fn a_request_that_never_finishes_holds_a_stop_only_until_the_deadline() {
+    use tokio::io::AsyncWriteExt;
+    for tls in [false, true] {
+        let Some(mut s) = TestServer::start_opts(TestOptions {
+            tls,
+            shutdown_timeout: Duration::from_secs(1),
+            ..Default::default()
+        })
+        .await
+        else {
+            return;
+        };
+        let addr = s.url.split("://").nth(1).unwrap().to_string();
+        // Plain http: a PUT whose body never comes. https: a connection that
+        // never even finishes its handshake.
+        let mut c = tokio::net::TcpStream::connect(&addr).await.unwrap();
+        if !tls {
+            c.write_all(
+                b"PUT /blobs/x?exp=1&sig=0 HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\nab",
+            )
+            .await
+            .unwrap();
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let (done, took) = s.stop().await;
+        done.unwrap();
+        assert!(
+            took < Duration::from_secs(4),
+            "tls {tls}: stopping took {took:?}, past the 1 s deadline"
+        );
+        drop(c);
+    }
+}

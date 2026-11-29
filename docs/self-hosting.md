@@ -64,6 +64,7 @@ The server reads environment variables, or a TOML file with `kiln-server --confi
 | `KILN_CACHE_KEEP_DAYS` | `7` | Cache entries unused for this long are deleted |
 | `KILN_JOB_TIMEOUT` | `6h` | How long a job without `timeout:` may run (a duration: `90m`, `1d12h`) |
 | `KILN_MAX_JOB_TIMEOUT` | | The longest any job may run, whatever its `timeout:`; no cap by default |
+| `KILN_SHUTDOWN_TIMEOUT` | `25s` | How long a stopping server waits for requests in flight ([Stopping](#stopping)) |
 | `KILN_TLS_CERT`, `KILN_TLS_KEY` | | PEM files to serve https; reloaded on SIGHUP ([TLS](#tls)) |
 | `KILN_SECRETS_KEY_FILE` | | The key stored secrets are encrypted with; without it, none can be stored ([Secrets](#secrets)) |
 | `KILN_SECRETS_OLD_KEY_FILES` | | Old keys, comma-separated, until `kiln-server rotate-key` has moved off them |
@@ -144,6 +145,10 @@ This registers the App through GitHub's manifest flow, writes `github-app.pem` a
 ## Upgrading
 
 The server migrates its database when it starts. Before the first release, an upgrade may need a fresh database. From the first release on, migrations only go forward and any newer version can start on an older version's database, even when versions are skipped (KIL-43). Back up Postgres before upgrading: there are no down migrations, so going back means restoring the backup.
+
+## Stopping
+
+On SIGTERM or Ctrl-C the server stops taking connections, ends live log streams and runner long polls at once (`kiln logs -f` and runners reconnect on their own), and gives other requests in flight `KILN_SHUTDOWN_TIMEOUT` (25 s) to finish before it drops them. Give it longer than that before a SIGKILL: Compose's `stop_grace_period` (30 s in `compose.yaml`; `docker stop` alone waits 10 s), or Kubernetes' `terminationGracePeriodSeconds` (30 s by default), which must also cover any `preStop` sleep.
 
 ## TLS
 

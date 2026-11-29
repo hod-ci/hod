@@ -124,6 +124,12 @@ pub struct App {
     pub runner_downloads: runner_downloads::RunnerDownloads,
     /// Fetching and verifying published components.
     pub components: components::Components,
+    /// Cancelled when the server starts to stop: long-lived responses (log
+    /// streams, runner long polls) end then, instead of holding the
+    /// shutdown up.
+    pub stopping: tokio_util::sync::CancellationToken,
+    /// How long a stopping server waits for requests in flight.
+    pub shutdown_timeout: std::time::Duration,
 }
 
 impl App {
@@ -250,6 +256,8 @@ impl App {
             tls: config.tls.clone(),
             runner_downloads,
             components,
+            stopping: tokio_util::sync::CancellationToken::new(),
+            shutdown_timeout: config.shutdown_timeout,
         })
     }
 }
@@ -353,8 +361,10 @@ async fn ready(State(app): State<Arc<App>>) -> (StatusCode, &'static str) {
     }
 }
 
-/// Serves `app` on `listener` until `shutdown` completes, then finishes the
-/// requests in flight.
+/// Serves `app` on `listener` until `shutdown` completes, then stops:
+/// long-lived responses end at once ([`App::stopping`]), and other requests
+/// in flight get [`App::shutdown_timeout`] to finish before they are
+/// dropped.
 pub async fn serve(
     app: Arc<App>,
     listener: TcpListener,
@@ -373,24 +383,36 @@ pub async fn serve(
         tokio::spawn(schedules::fire_loop(app.clone())),
     ];
     let _stop = AbortOnDrop(background);
-    let Some(files) = app.tls.clone() else {
-        return axum::serve(listener, router(app))
-            .with_graceful_shutdown(shutdown)
-            .await;
-    };
-    let (config, reload) = tls::serving(&files).map_err(std::io::Error::other)?;
-    let _reload = AbortOnDrop([reload]);
-    tracing::info!(cert = %files.cert.display(), "serving https");
     let handle = axum_server::Handle::new();
-    let stopping = handle.clone();
-    tokio::spawn(async move {
-        shutdown.await;
-        stopping.graceful_shutdown(Some(std::time::Duration::from_secs(30)));
-    });
-    axum_server::from_tcp_rustls(listener.into_std()?, config)?
-        .handle(handle)
-        .serve(router(app).into_make_service())
-        .await
+    let routes = router(app.clone()).into_make_service();
+    let listener = listener.into_std()?;
+    let mut _reload = None;
+    let server: futures_util::future::BoxFuture<'static, std::io::Result<()>> = match &app.tls {
+        None => Box::pin(
+            axum_server::from_tcp(listener)?
+                .handle(handle.clone())
+                .serve(routes),
+        ),
+        Some(files) => {
+            let (config, reload) = tls::serving(files).map_err(std::io::Error::other)?;
+            _reload = Some(AbortOnDrop([reload]));
+            tracing::info!(cert = %files.cert.display(), "serving https");
+            Box::pin(
+                axum_server::from_tcp_rustls(listener, config)?
+                    .handle(handle.clone())
+                    .serve(routes),
+            )
+        }
+    };
+    tokio::pin!(server);
+    tokio::select! {
+        done = &mut server => return done,
+        () = shutdown => {}
+    }
+    tracing::info!(timeout = ?app.shutdown_timeout, "stopping: finishing the requests in flight");
+    app.stopping.cancel();
+    handle.graceful_shutdown(Some(app.shutdown_timeout));
+    server.await
 }
 
 #[cfg(test)]

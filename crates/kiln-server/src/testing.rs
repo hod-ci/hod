@@ -125,6 +125,8 @@ pub struct TestServer {
     blobs: PathBuf,
     config: crate::Config,
     task: tokio::task::JoinHandle<std::io::Result<()>>,
+    /// Starts the server's shutdown ([`TestServer::stop`]).
+    stop: Option<tokio::sync::oneshot::Sender<()>>,
 }
 
 /// The admin token of a [`TestServer`].
@@ -232,11 +234,12 @@ impl TestServer {
         app.runner = settings;
         app.forge_settings = opts.forge_settings;
         app.cache = opts.cache;
+        app.shutdown_timeout = opts.shutdown_timeout;
         for forge in opts.forge.into_iter().chain(opts.more_forges) {
             app.forges.set(forge);
         }
         let app = std::sync::Arc::new(app);
-        let task = tokio::spawn(crate::serve(app.clone(), listener, std::future::pending()));
+        let (task, stop) = spawn_serve(app.clone(), listener);
         Some(TestServer {
             url: format!("{scheme}://{addr}"),
             ca_cert: certs.map(|c| c.0),
@@ -244,6 +247,7 @@ impl TestServer {
             blobs,
             config,
             task,
+            stop: Some(stop),
         })
     }
 
@@ -280,13 +284,42 @@ impl TestServer {
         app.forge_settings = old.forge_settings.clone();
         app.cache = old.cache.clone();
         app.forges = old.forges.clone();
+        app.shutdown_timeout = old.shutdown_timeout;
         self.app = std::sync::Arc::new(app);
-        self.task = tokio::spawn(crate::serve(
-            self.app.clone(),
-            listener,
-            std::future::pending(),
-        ));
+        let (task, stop) = spawn_serve(self.app.clone(), listener);
+        self.task = task;
+        self.stop = Some(stop);
     }
+
+    /// Stops the server as SIGTERM does, and waits for it: what `serve`
+    /// returned, and how long it took.
+    pub async fn stop(&mut self) -> (std::io::Result<()>, std::time::Duration) {
+        let started = std::time::Instant::now();
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+        let done = match (&mut self.task).await {
+            Ok(r) => r,
+            Err(e) => Err(std::io::Error::other(e)),
+        };
+        (done, started.elapsed())
+    }
+}
+
+/// Serves `app` on `listener` until the returned sender is used (or
+/// dropped).
+fn spawn_serve(
+    app: std::sync::Arc<crate::App>,
+    listener: tokio::net::TcpListener,
+) -> (
+    tokio::task::JoinHandle<std::io::Result<()>>,
+    tokio::sync::oneshot::Sender<()>,
+) {
+    let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+    let shutdown = async move {
+        let _ = rx.await;
+    };
+    (tokio::spawn(crate::serve(app, listener, shutdown)), tx)
 }
 
 /// A TCP proxy in front of a server, whose connection can be cut, as a
@@ -387,6 +420,8 @@ pub struct TestOptions {
     pub runner_downloads: Option<PathBuf>,
     /// The org's component policy, instead of the default (only `kiln/`).
     pub components: Option<crate::components::Policy>,
+    /// How long a stopping server waits for requests in flight: 2 s.
+    pub shutdown_timeout: std::time::Duration,
 }
 
 impl Default for TestOptions {
@@ -410,6 +445,7 @@ impl Default for TestOptions {
             tls: false,
             runner_downloads: None,
             components: None,
+            shutdown_timeout: Duration::from_secs(2),
         }
     }
 }

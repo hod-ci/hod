@@ -53,6 +53,9 @@ pub struct Config {
     /// How long any job may run, whatever its `timeout:`; no cap by
     /// default.
     pub max_job_timeout: Option<std::time::Duration>,
+    /// How long a stopping server waits for requests in flight before it
+    /// drops them: 25 s by default, under Kubernetes' 30 s grace period.
+    pub shutdown_timeout: std::time::Duration,
     /// The certificate and key to serve https with; plain http without.
     pub tls: Option<crate::tls::TlsFiles>,
     /// The key file stored secrets are sealed with (ADR-0018); without one,
@@ -176,6 +179,7 @@ struct File {
     cache_keep_days: Option<u64>,
     job_timeout: Option<String>,
     max_job_timeout: Option<String>,
+    shutdown_timeout: Option<String>,
     tls_cert: Option<std::path::PathBuf>,
     tls_key: Option<std::path::PathBuf>,
     secrets: Option<SecretsFile>,
@@ -197,7 +201,8 @@ impl Config {
     /// `KILN_GITHUB_PRIVATE_KEY`), `KILN_GITHUB_WEBHOOK_SECRET`, `KILN_GITHUB_URL`,
     /// `KILN_CACHE_SCOPE_LIMIT` (bytes, or with a `K`, `M`, `G` or `T`
     /// suffix, in powers of 1024), `KILN_CACHE_KEEP_DAYS`, `KILN_JOB_TIMEOUT`
-    /// and `KILN_MAX_JOB_TIMEOUT` (durations such as `6h` or `1d12h`), and
+    /// and `KILN_MAX_JOB_TIMEOUT` (durations such as `6h` or `1d12h`),
+    /// `KILN_SHUTDOWN_TIMEOUT` (a duration), and
     /// `KILN_TLS_CERT` and `KILN_TLS_KEY` (PEM files, both or neither), and
     /// `KILN_SECRETS_KEY_FILE` and `KILN_SECRETS_OLD_KEY_FILES`
     /// (comma-separated paths), `KILN_OIDC_ISSUER_URL`, and
@@ -359,6 +364,10 @@ impl Config {
         if max_job_timeout.is_some_and(|m| m < job_timeout) {
             return Err("KILN_MAX_JOB_TIMEOUT is shorter than KILN_JOB_TIMEOUT".into());
         }
+        let shutdown_timeout = match env("KILN_SHUTDOWN_TIMEOUT").or(f.shutdown_timeout) {
+            Some(v) => duration("KILN_SHUTDOWN_TIMEOUT", v)?,
+            None => std::time::Duration::from_secs(25),
+        };
         let mut database = kiln_store::DbSettings::default();
         match env("KILN_DATABASE_MAX_CONNECTIONS") {
             Some(v) => {
@@ -436,6 +445,7 @@ impl Config {
             cache_keep_days,
             job_timeout,
             max_job_timeout,
+            shutdown_timeout,
             tls,
             secrets_key_file,
             secrets_old_key_files,

@@ -108,14 +108,19 @@ impl Follower {
             // Live chunks while they continue where the stream is.
             loop {
                 let next = match &mut live {
+                    // A stopping server ends the stream; the viewer
+                    // reconnects from its last event, to another server or
+                    // to this one once it is back.
                     Some(rx) => tokio::select! {
                         r = rx.recv() => Some(r),
                         () = tokio::time::sleep(POLL) => None,
                         () = self.tx.closed() => return Err(Stop::Gone),
+                        () = self.app.stopping.cancelled() => return Err(Stop::Gone),
                     },
                     None => tokio::select! {
                         () = tokio::time::sleep(POLL) => None,
                         () = self.tx.closed() => return Err(Stop::Gone),
+                        () = self.app.stopping.cancelled() => return Err(Stop::Gone),
                     },
                 };
                 match next {

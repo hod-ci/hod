@@ -94,6 +94,20 @@ fn job_timeouts_have_defaults_and_take_durations() {
 }
 
 #[test]
+fn shutdown_timeout_defaults_to_25_seconds() {
+    let base = [("DATABASE_URL", "x"), ("KILN_ADMIN_TOKEN", TOKEN)];
+    let c = Config::load(None, env(&base)).unwrap();
+    assert_eq!(c.shutdown_timeout, std::time::Duration::from_secs(25));
+    let mut vars = base.to_vec();
+    vars.push(("KILN_SHUTDOWN_TIMEOUT", "1m"));
+    let c = Config::load(None, env(&vars)).unwrap();
+    assert_eq!(c.shutdown_timeout, std::time::Duration::from_secs(60));
+    vars.pop();
+    vars.push(("KILN_SHUTDOWN_TIMEOUT", "0s"));
+    assert!(Config::load(None, env(&vars)).is_err(), "at least 1s");
+}
+
+#[test]
 fn secrets_stay_out_of_debug_output() {
     const RUNNER: &str = "a-runner-token-of-32-characters!!";
     let c = Config::load(

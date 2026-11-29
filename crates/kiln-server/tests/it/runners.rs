@@ -12,7 +12,7 @@ use kiln_api::{Job, JobResult, JobStatus, ReasonCode, Run, RunResult, RunStatus}
 use kiln_pipeline::ir;
 use kiln_runner_proto::connect::kiln::runner::v1::RunnerServiceClient;
 use kiln_runner_proto::kiln::runner::v1 as rp;
-use kiln_server::testing::{GitRepo, TEST_RUNNER_TOKEN, TEST_TOKEN, TestServer};
+use kiln_server::testing::{GitRepo, TEST_RUNNER_TOKEN, TEST_TOKEN, TestOptions, TestServer};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -1828,4 +1828,49 @@ async fn outputs_the_server_refuses_end_the_job_as_bad_output() {
             Some((JobResult::Skipped, Some(ReasonCode::Dependency)))
         );
     }
+}
+
+#[tokio::test]
+async fn stopping_ends_log_streams_and_long_polls_at_once() {
+    // Long enough that only the stop can end either of them.
+    let Some(s) = TestServer::start_opts(TestOptions {
+        runner: kiln_server::runners::RunnerSettings {
+            long_poll: Duration::from_secs(120),
+            ..TestServer::settings()
+        },
+        shutdown_timeout: Duration::from_secs(20),
+        ..Default::default()
+    })
+    .await
+    else {
+        return;
+    };
+    let mut f = Fixture {
+        s,
+        repo: GitRepo::new("runners-stop", &[(".kiln/pipeline.yaml", PIPELINE)]),
+        http: reqwest::Client::new(),
+    };
+    let run = f.trigger().await;
+    let r = Runner::register(&f.s, &["linux"]).await;
+    let a = r.take().await;
+    r.push(&a, vec![log(1, 0, 0, "a\n")]).await.unwrap();
+    let mut stream = LogStream::open(&f, &run, "build", None).await;
+    assert_eq!(stream.text(0).await, "a\n");
+    let idle = std::sync::Arc::new(Runner::register(&f.s, &["linux"]).await);
+    let held = tokio::spawn({
+        let idle = idle.clone();
+        async move { idle.sync(&[], 1).await }
+    });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(!held.is_finished(), "the long poll returned early");
+
+    let (done, took) = f.s.stop().await;
+    done.unwrap();
+    assert!(
+        took < Duration::from_secs(10),
+        "stopping took {took:?}: the stream or the long poll held it up"
+    );
+    let reply = held.await.unwrap();
+    assert!(reply.actions.is_empty(), "{reply:?}");
+    assert_eq!(stream.next().await, None, "the log stream ended");
 }

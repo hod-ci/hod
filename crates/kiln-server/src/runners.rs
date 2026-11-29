@@ -746,9 +746,13 @@ impl RunnerService for Runners {
                 if !left.is_positive() {
                     break;
                 }
+                // A stopping server answers at once: the runner syncs
+                // again, with another server or with this one once it is
+                // back.
                 tokio::select! {
                     () = woken => {}
                     () = app.clock.sleep(left.unsigned_abs()) => break,
+                    () = app.stopping.cancelled() => break,
                 }
             }
         }

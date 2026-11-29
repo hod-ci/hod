@@ -39,6 +39,9 @@ services:
       KILN_STORAGE: file:///var/lib/kiln/blobs
     ports:
       - "127.0.0.1:${KILN_PORT:-8080}:8080"
+    # Longer than KILN_SHUTDOWN_TIMEOUT (25 s), so a stop finishes the
+    # requests in flight instead of being killed at docker stop's 10 s.
+    stop_grace_period: 30s
     volumes:
       - kiln:/var/lib/kiln
 
