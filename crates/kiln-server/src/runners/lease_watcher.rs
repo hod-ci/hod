@@ -106,7 +106,7 @@ pub(super) async fn sweep(app: &App) -> Result<(), crate::Error> {
                         u64::try_from(limit.as_millis()).unwrap_or(u64::MAX)
                     )
                 );
-                match advance::time_out(&app.store, o.org, o.run, o.job, &why).await {
+                match advance::time_out(&app.store, o.org, o.run, o.job, o.attempt, &why).await {
                     Ok(()) => {
                         tracing::info!(job = %o.job, "the job ran past its time limit; stopping it")
                     }

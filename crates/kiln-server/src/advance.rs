@@ -477,12 +477,15 @@ fn decide<'a>(
 /// Stops a running job its runner let run past its time limit (the lease
 /// watcher's backstop): it becomes `canceling`, and ends `timed_out` once
 /// its runner has stopped it or lost it, unless a `retry:` rule for
-/// timeouts runs it again.
+/// timeouts runs it again. Only while `attempt`, the one that overran, is
+/// still running: the overdue scan locks nothing, so the job may have been
+/// retried and started again since.
 pub async fn time_out(
     store: &Store,
     org: OrgId,
     run: Uuid,
     job: Uuid,
+    attempt: i32,
     why: &str,
 ) -> Result<(), Error> {
     let mut tx = store.begin(org).await?;
@@ -491,7 +494,7 @@ pub async fn time_out(
         .jobs(run)
         .await?
         .iter()
-        .any(|j| j.id == job && j.status == JobStatus::Running);
+        .any(|j| j.id == job && j.attempt == attempt && j.status == JobStatus::Running);
     if running {
         tx.set_canceling(job, &Ending::new(ReasonCode::Timeout, why))
             .await?;

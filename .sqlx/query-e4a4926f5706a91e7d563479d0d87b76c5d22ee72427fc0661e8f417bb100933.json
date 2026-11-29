@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT j.org_id, j.run_id, j.id,\n                      least(CASE j.timeout_ms WHEN 0 THEN $1 ELSE j.timeout_ms END, $2)\n                          AS \"timeout_ms!\"\n               FROM job_leases l JOIN jobs j ON j.org_id = l.org_id AND j.id = l.job_id\n               WHERE j.status = 'running' AND j.started_at IS NOT NULL\n                 AND j.started_at + make_interval(secs =>\n                       (least(CASE j.timeout_ms WHEN 0 THEN $1 ELSE j.timeout_ms END, $2)\n                        + $3 + j.post_ms) / 1000.0) < kiln_now()\n               LIMIT $4",
+  "query": "SELECT j.org_id, j.run_id, j.id, j.attempt,\n                      least(CASE j.timeout_ms WHEN 0 THEN $1 ELSE j.timeout_ms END, $2)\n                          AS \"timeout_ms!\"\n               FROM job_leases l JOIN jobs j ON j.org_id = l.org_id AND j.id = l.job_id\n               WHERE j.status = 'running' AND j.started_at IS NOT NULL\n                 AND j.started_at + make_interval(secs =>\n                       (least(CASE j.timeout_ms WHEN 0 THEN $1 ELSE j.timeout_ms END, $2)\n                        + $3 + j.post_ms) / 1000.0) < kiln_now()\n               LIMIT $4",
   "describe": {
     "columns": [
       {
@@ -38,6 +38,17 @@
       },
       {
         "ordinal": 3,
+        "name": "attempt",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "attempt"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
         "name": "timeout_ms!",
         "type_info": "Int8",
         "origin": "Expression"
@@ -55,8 +66,9 @@
       false,
       false,
       false,
+      false,
       null
     ]
   },
-  "hash": "1f372797196ad4f6349531dbb300af3f7606e205b1fb65d9ec4c1351a53bd0b9"
+  "hash": "e4a4926f5706a91e7d563479d0d87b76c5d22ee72427fc0661e8f417bb100933"
 }

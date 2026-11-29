@@ -117,6 +117,9 @@ pub struct OverdueJob {
     pub run: Uuid,
     /// The job.
     pub job: Uuid,
+    /// The attempt that ran past its limit: the server stops the job only
+    /// while this is still its attempt.
+    pub attempt: i32,
     /// The limit it ran past, in milliseconds.
     pub timeout_ms: i64,
 }
@@ -380,7 +383,7 @@ impl Store {
     ) -> Result<Vec<OverdueJob>> {
         let ms = |d: Duration| i64::try_from(d.as_millis()).unwrap_or(i64::MAX);
         let rows = sqlx::query!(
-            r#"SELECT j.org_id, j.run_id, j.id,
+            r#"SELECT j.org_id, j.run_id, j.id, j.attempt,
                       least(CASE j.timeout_ms WHEN 0 THEN $1 ELSE j.timeout_ms END, $2)
                           AS "timeout_ms!"
                FROM job_leases l JOIN jobs j ON j.org_id = l.org_id AND j.id = l.job_id
@@ -402,6 +405,7 @@ impl Store {
                 org: OrgId(r.org_id),
                 run: r.run_id,
                 job: r.id,
+                attempt: r.attempt,
                 timeout_ms: r.timeout_ms,
             })
             .collect())

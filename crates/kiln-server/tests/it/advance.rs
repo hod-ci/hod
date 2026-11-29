@@ -1079,8 +1079,11 @@ async fn a_job_its_runner_lets_run_too_long_is_stopped() {
         .unwrap();
     let a = job_id(&store, org, run, "a").await;
     assert_eq!(overdue.len(), 1, "b has the default limit: {overdue:?}");
-    assert_eq!((overdue[0].job, overdue[0].timeout_ms), (a, 1000));
-    advance::time_out(&store, org, run, a, "the job ran out of time (1s)")
+    assert_eq!(
+        (overdue[0].job, overdue[0].attempt, overdue[0].timeout_ms),
+        (a, 1, 1000)
+    );
+    advance::time_out(&store, org, run, a, 1, "the job ran out of time (1s)")
         .await
         .unwrap();
     assert_eq!(state(&store, org, run).await.1["a"], "canceling");
@@ -1254,7 +1257,7 @@ async fn the_lease_watcher_s_timeout_is_retried_and_allowed() {
     let slow = job_id(&store, org, run, "slow").await;
     let cancelled = Ending::new(ReasonCode::Cancelled, "the job was cancelled");
     let first = start(&store, org, run, r, "slow").await;
-    advance::time_out(&store, org, run, slow, "the job ran out of time (1s)")
+    advance::time_out(&store, org, run, slow, 1, "the job ran out of time (1s)")
         .await
         .unwrap();
     let done = advance::complete_job(&store, org, run, slow, r, first, &cancelled, &[], &[])
@@ -1275,7 +1278,12 @@ async fn the_lease_watcher_s_timeout_is_retried_and_allowed() {
     assert_eq!(again, Completed::Again);
 
     let second = start(&store, org, run, r, "slow").await;
-    advance::time_out(&store, org, run, slow, "the job ran out of time (1s)")
+    // A timeout found for the first attempt doesn't stop the second.
+    advance::time_out(&store, org, run, slow, 1, "the job ran out of time (1s)")
+        .await
+        .unwrap();
+    assert_eq!(state(&store, org, run).await.1["slow"], "running");
+    advance::time_out(&store, org, run, slow, 2, "the job ran out of time (1s)")
         .await
         .unwrap();
     advance::complete_job(&store, org, run, slow, r, second, &cancelled, &[], &[])
