@@ -17,6 +17,7 @@ mod git;
 mod identity;
 mod oidc;
 mod openapi;
+mod rows;
 mod runners;
 mod runs;
 mod schedules;

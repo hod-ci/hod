@@ -307,7 +307,7 @@ impl Fixture {
         .unwrap()
     }
 
-    async fn get(&self, path: &str) -> reqwest::Response {
+    pub(crate) async fn get(&self, path: &str) -> reqwest::Response {
         self.http
             .get(format!("{}{path}", self.s.url))
             .bearer_auth(TEST_TOKEN)

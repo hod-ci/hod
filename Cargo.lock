@@ -3801,6 +3801,7 @@ dependencies = [
  "kiln-executor",
  "kiln-forge",
  "kiln-git",
+ "kiln-log",
  "kiln-oci",
  "kiln-pipeline",
  "kiln-proto",

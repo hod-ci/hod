@@ -33,6 +33,8 @@ pub mod git;
 mod log_stream;
 pub mod logs;
 pub mod oidc;
+pub mod rows;
+mod rows_stream;
 pub mod runner_downloads;
 pub mod runners;
 pub mod schedules;

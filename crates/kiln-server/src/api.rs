@@ -8,6 +8,7 @@
 mod components;
 mod events;
 mod logs;
+mod rows;
 mod runner_downloads;
 mod runners;
 mod runs;
@@ -89,6 +90,12 @@ fn routes() -> OpenApiRouter<Arc<App>> {
         .routes(routes!(logs::stream_log))
         .routes(routes!(logs::get_service_log))
         .routes(routes!(logs::stream_service_log))
+        .routes(routes!(rows::get_rows))
+        .routes(routes!(rows::stream_rows))
+        .routes(routes!(rows::get_groups))
+        .routes(routes!(rows::get_service_rows))
+        .routes(routes!(rows::stream_service_rows))
+        .routes(routes!(rows::get_service_groups))
         .routes(routes!(events::stream_events))
         .routes(routes!(webhooks::forgejo_webhook))
         .routes(routes!(webhooks::gitlab_webhook))

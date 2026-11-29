@@ -226,3 +226,63 @@ pub struct LogGroup {
     #[serde(default, skip_serializing_if = "is_false")]
     pub collapsed: bool,
 }
+
+/// The SSE event of a log's rows stream carrying newly final rows
+/// ([`LogRowsEvent`]).
+pub const ROWS_EVENT: &str = "rows";
+/// The SSE event of a log's rows stream carrying the live area
+/// ([`LogLive`]).
+pub const LIVE_EVENT: &str = "live";
+
+/// `GET …/rows`: final rows, and the styles they use.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct LogRows {
+    /// The rows asked for, in order.
+    pub rows: Vec<LogRow>,
+    /// The styles those rows use, by index; absent with `fields=plain`.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub styles: std::collections::BTreeMap<u16, LogStyle>,
+    /// The live area, numbered 0, when the rows asked for reach the end of
+    /// a running log: the last lines, which may still change.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub live: Vec<LogRow>,
+    /// Final rows in the log so far.
+    pub total: u64,
+    /// The attempt has ended and every row is final: `total` won't grow.
+    pub complete: bool,
+}
+
+/// `GET …/groups`: a log's group tree.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct LogGroups {
+    /// Its groups, by ID; a group's parent comes before it.
+    pub groups: Vec<LogGroup>,
+    /// The attempt has ended and every group is closed.
+    pub complete: bool,
+}
+
+/// The data of a [`ROWS_EVENT`]: rows that became final, in order, and
+/// the styles they use that the stream hasn't sent before.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct LogRowsEvent {
+    /// The rows.
+    pub rows: Vec<LogRow>,
+    /// New styles, by index.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub styles: std::collections::BTreeMap<u16, LogStyle>,
+}
+
+/// The data of a [`LIVE_EVENT`]: the live area as it is now, replacing the
+/// one sent before; empty once the log has ended.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct LogLive {
+    /// Its rows, numbered 0.
+    pub rows: Vec<LogRow>,
+    /// Styles they use that the stream hasn't sent before.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub styles: std::collections::BTreeMap<u16, LogStyle>,
+}

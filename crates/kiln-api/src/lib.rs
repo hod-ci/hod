@@ -10,7 +10,10 @@ mod rows;
 #[cfg(feature = "client")]
 mod tls;
 pub use error::Chain;
-pub use rows::{GroupKind, LogColor, LogGroup, LogMark, LogRow, LogSpan, LogStyle, MarkLevel};
+pub use rows::{
+    GroupKind, LIVE_EVENT, LogColor, LogGroup, LogGroups, LogLive, LogMark, LogRow, LogRows,
+    LogRowsEvent, LogSpan, LogStyle, MarkLevel, ROWS_EVENT,
+};
 #[cfg(feature = "client")]
 pub use tls::TlsArgs;
 
