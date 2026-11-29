@@ -143,9 +143,14 @@ cast_sign_loss = "warn"
 # so clean builds stay fast (73 s vs 116 s with every dependency optimized).
 # Debug builds keep file and line numbers (backtraces, panics) but not
 # variable-level debug info: test binaries link wasmtime, sqlx and hyper, and
-# with full debug info each was about 600 MB.
+# with full debug info each was about 600 MB. Dependencies get no debug info
+# at all: it cuts the memory rustc and the linker need, and a backtrace still
+# names every frame, it only loses file and line numbers inside dependencies.
 [profile.dev]
 debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
 
 [profile.dev.package.cranelift-codegen]
 opt-level = 2
