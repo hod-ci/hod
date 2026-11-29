@@ -149,3 +149,13 @@ fn shows_why_a_run_waits() {
       waiting for concurrency group prod (run #411 holds it)
     ");
 }
+
+#[test]
+fn each_event_is_a_change_and_comments_are_not() {
+    let (tx, rx) = mpsc::channel();
+    let stream = ": keep-alive\n\nevent: hello\ndata: {}\n\nevent: job\ndata: {}\n\n: ping\n\n";
+    assert!(send_events(stream.as_bytes(), &tx));
+    assert_eq!(rx.try_iter().count(), 2);
+    drop(rx);
+    assert!(!send_events("event: run\ndata: {}\n\n".as_bytes(), &tx));
+}

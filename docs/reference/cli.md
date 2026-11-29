@@ -571,11 +571,6 @@ Arguments:
           The run, as <project>#<number>, for example kiln#12 [default: the run of HEAD on this checkout's branch, waiting up to 30s for it]
 
 Options:
-  -i, --interval <INTERVAL>
-          Seconds between refreshes
-
-          [default: 3]
-
   -h, --help
           Print help
 
@@ -602,7 +597,7 @@ Server options:
 
 Examples:
   git push && kiln watch && ./deploy   follow the push's run; deploy if it passed
-  kiln watch kiln#12 --interval 10
+  kiln watch kiln#12                   follow run 12 of project kiln
 ```
 
 ## kiln runs logs
@@ -850,11 +845,6 @@ Arguments:
           The run, as <project>#<number>, for example kiln#12 [default: the run of HEAD on this checkout's branch, waiting up to 30s for it]
 
 Options:
-  -i, --interval <INTERVAL>
-          Seconds between refreshes
-
-          [default: 3]
-
   -h, --help
           Print help
 
@@ -881,7 +871,7 @@ Server options:
 
 Examples:
   git push && kiln watch && ./deploy   follow the push's run; deploy if it passed
-  kiln watch kiln#12 --interval 10
+  kiln watch kiln#12                   follow run 12 of project kiln
 ```
 
 ## kiln view

@@ -2,11 +2,14 @@
 //! and for a failed job its failing step and the command that shows its
 //! log. `watch` redraws them in place on a terminal until the run ends, then
 //! exits with its result, so `git push && kiln watch && deploy` works.
-//! Piped, it prints a line per change instead of redrawing.
+//! Piped, it prints a line per change instead of redrawing. It follows the
+//! run's events (`GET /orgs/{org}/events`) and fetches the run when they
+//! say it changed.
 
 use std::collections::HashMap;
 use std::io::IsTerminal;
 use std::process::ExitCode;
+use std::sync::mpsc;
 use std::time::Duration;
 
 use clap::Args;
@@ -43,10 +46,13 @@ pub(crate) struct WatchArgs {
         add = clap_complete::engine::ArgValueCandidates::new(crate::complete::runs)
     )]
     run: Option<RunRef>,
-    /// Seconds between refreshes
-    #[arg(short, long, default_value_t = 3, value_parser = clap::value_parser!(u64).range(1..))]
-    interval: u64,
 }
+
+/// How often a live view redraws its running times between changes.
+const TICK: Duration = Duration::from_secs(1);
+/// How long `kiln watch` goes without a change before it fetches the run
+/// anyway, in case its event stream is stuck.
+const STALE: Duration = Duration::from_secs(30);
 
 /// Why a job failed: its failing step, when it got that far.
 struct Failure {
@@ -93,8 +99,10 @@ pub(crate) fn watch(args: WatchArgs, server: &ServerArgs) -> Result<ExitCode> {
     let mut drawn = 0;
     let mut seen: HashMap<String, String> = HashMap::new();
     let mut first = true;
+    let changes = follow_events(&api, &org, &run_ref);
+    let mut run = get_run(&api, &org, &run_ref)?;
+    let mut fetched = std::time::Instant::now();
     let run = loop {
-        let run = get_run(&api, &org, &run_ref)?;
         let now = OffsetDateTime::now_utc();
         let ended = run.status == RunStatus::Ended;
         if live {
@@ -123,7 +131,23 @@ pub(crate) fn watch(args: WatchArgs, server: &ServerArgs) -> Result<ExitCode> {
         if ended {
             break run;
         }
-        std::thread::sleep(Duration::from_secs(args.interval));
+        // A change, or for a live view the next tick of its running times.
+        let changed = match changes.recv_timeout(if live { TICK } else { STALE }) {
+            Ok(()) => true,
+            Err(mpsc::RecvTimeoutError::Timeout) => fetched.elapsed() >= STALE,
+            // The stream gave up: fetch every few seconds instead.
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                std::thread::sleep(Duration::from_secs(3));
+                true
+            }
+        };
+        if changed {
+            while changes.try_recv().is_ok() {}
+            run = get_run(&api, &org, &run_ref)?;
+            fetched = std::time::Instant::now();
+        } else if !live {
+            continue;
+        }
     };
     let now = OffsetDateTime::now_utc();
     let mut out = String::new();
@@ -143,6 +167,52 @@ pub(crate) fn watch(args: WatchArgs, server: &ServerArgs) -> Result<ExitCode> {
     } else {
         ExitCode::FAILURE
     })
+}
+
+/// Follows the run's events on a thread of its own, sending `()` for each
+/// one and after each reconnect (changes may have been missed), until the
+/// receiver goes away. Disconnects after many failed reconnects.
+fn follow_events(api: &Api, org: &str, (project, number): &RunRef) -> mpsc::Receiver<()> {
+    let (tx, rx) = mpsc::channel();
+    let api = api.clone();
+    // Project names need no escaping (kiln_api::is_valid_name).
+    let path = format!("/orgs/{org}/events?project={project}&run={number}");
+    std::thread::spawn(move || {
+        let mut failures = 0;
+        while failures < 30 {
+            if let Ok(resp) = api.stream(&path).send()
+                && resp.status().is_success()
+            {
+                failures = 0;
+                if !send_events(resp, &tx) {
+                    return;
+                }
+            } else {
+                failures += 1;
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    });
+    rx
+}
+
+/// Sends `()` for each event of `resp` until it closes; false once nobody
+/// listens.
+fn send_events(resp: impl std::io::Read, tx: &mpsc::Sender<()>) -> bool {
+    use std::io::BufRead;
+    let mut named = false;
+    for line in std::io::BufReader::new(resp).lines() {
+        let Ok(line) = line else {
+            break;
+        };
+        if line.starts_with("event:") {
+            named = true;
+        } else if line.is_empty() && std::mem::take(&mut named) && tx.send(()).is_err() {
+            return false;
+        }
+    }
+    // Closed: changes may be missed until the next connection's hello.
+    true
 }
 
 fn get_run(api: &Api, org: &str, (project, number): &RunRef) -> Result<Run> {

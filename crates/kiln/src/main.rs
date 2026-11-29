@@ -45,7 +45,7 @@ pub(crate) const LOGS_EXAMPLES: &str = "Examples:
 /// Examples for `kiln watch` and `kiln runs watch`.
 pub(crate) const WATCH_EXAMPLES: &str = "Examples:
   git push && kiln watch && ./deploy   follow the push's run; deploy if it passed
-  kiln watch kiln#12 --interval 10";
+  kiln watch kiln#12                   follow run 12 of project kiln";
 
 /// Examples for `kiln view` and `kiln runs view`.
 pub(crate) const VIEW_EXAMPLES: &str = "Examples:

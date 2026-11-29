@@ -1152,7 +1152,7 @@ async fn commands_in_a_checkout_work_out_the_run() {
     }
 
     // flaky fails on the first attempt: watch exits 1 and says where.
-    let out = kiln_in_done(&s, &clone, &["watch", "--interval", "1"]).await;
+    let out = kiln_in_done(&s, &clone, &["watch"]).await;
     assert_eq!(out.status.code(), Some(1), "{}", text(&out));
     let shown = text(&out);
     assert!(shown.contains("failure in "), "{shown}");
@@ -1172,7 +1172,7 @@ async fn commands_in_a_checkout_work_out_the_run() {
     // Rerun the newest run; watch follows its second attempt to success.
     let out = kiln_in_done(&s, &clone, &["runs", "rerun"]).await;
     assert!(out.status.success(), "{}", text(&out));
-    let out = kiln_in_done(&s, &clone, &["watch", "--interval", "1"]).await;
+    let out = kiln_in_done(&s, &clone, &["watch"]).await;
     assert_eq!(out.status.code(), Some(0), "{}", text(&out));
     assert!(text(&out).contains("success in "), "{}", text(&out));
 
@@ -1182,7 +1182,7 @@ async fn commands_in_a_checkout_work_out_the_run() {
     git_in(&clone, &["add", "README"]);
     git_in(&clone, &["commit", "--quiet", "-m", "feat"]);
     git_in(&clone, &["push", "--quiet", "-u", "origin", "feat"]);
-    let watcher = kiln_in(&s, &clone, &["watch", "--interval", "1"]);
+    let watcher = kiln_in(&s, &clone, &["watch"]);
     tokio::time::sleep(Duration::from_secs(3)).await;
     let out = kiln_in_done(&s, &clone, &["runs", "trigger"]).await;
     assert!(text(&out).contains("refs/heads/feat"), "{}", text(&out));
