@@ -270,8 +270,9 @@ impl Store {
     }
 
     /// Checks the lease (held by a runner that isn't gone), and extends it
-    /// to `ttl` from now if less than `below` is left. The first renewal also starts the job. `cur` reads
-    /// without locking, so the writes recheck: a lease released meanwhile
+    /// to `ttl` from now if less than `below` is left. The first renewal
+    /// also starts the job. `cur` reads without locking, so the writes
+    /// recheck: a lease released meanwhile
     /// ([`RunTx::release_job`]) is stale, and its closed attempt isn't
     /// stamped as started.
     pub(super) async fn renew(

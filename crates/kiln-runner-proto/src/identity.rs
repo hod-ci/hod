@@ -72,8 +72,11 @@ pub enum Error {
     Malformed(&'static str),
     /// The signature doesn't match the runner's key.
     BadSignature,
-    /// Wrong subject or audience, or the times are off.
+    /// Wrong subject or audience, or a bad `jti`: it will never do.
     Invalid(String),
+    /// Expired or issued in the future: the runner's clock may be off, and
+    /// a new assertion may do.
+    Time(String),
 }
 
 impl std::fmt::Display for Error {
@@ -84,6 +87,7 @@ impl std::fmt::Display for Error {
                 f.write_str("the assertion's signature doesn't match the runner's key")
             }
             Error::Invalid(why) => write!(f, "invalid assertion: {why}"),
+            Error::Time(why) => write!(f, "assertion out of time: {why}"),
         }
     }
 }
@@ -140,13 +144,13 @@ pub fn verify(token: &str, key: &VerifyingKey, audience: &str, now: i64) -> Resu
         return Err(Error::Invalid("jti must be 1 to 128 characters".into()));
     }
     if exp <= now {
-        return Err(Error::Invalid("it has expired".into()));
+        return Err(Error::Time("it has expired".into()));
     }
     if iat > now + CLOCK_SKEW_SECS
         || exp - iat > MAX_TTL_SECS
         || exp > now + MAX_TTL_SECS + CLOCK_SKEW_SECS
     {
-        return Err(Error::Invalid(format!(
+        return Err(Error::Time(format!(
             "it must be issued now and live at most {MAX_TTL_SECS} s; check the runner's clock"
         )));
     }
@@ -246,11 +250,11 @@ mod tests {
         ));
         assert!(matches!(
             verify(&t, &vk, aud, NOW + 60),
-            Err(Error::Invalid(_))
+            Err(Error::Time(_))
         ));
         // Issued in the future.
         let t2 = sign(&k, "r1", aud, NOW + 600, 60, "j1");
-        assert!(matches!(verify(&t2, &vk, aud, NOW), Err(Error::Invalid(_))));
+        assert!(matches!(verify(&t2, &vk, aud, NOW), Err(Error::Time(_))));
         // Tampered claims.
         let parts: Vec<&str> = t.split('.').collect();
         let forged = B64.encode(r#"{"iss":"r2","sub":"r2","aud":"https://ci","iat":1800000000,"exp":1800000060,"jti":"j"}"#);

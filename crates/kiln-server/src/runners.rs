@@ -615,16 +615,17 @@ impl RunnerService for Runners {
             .map_err(|_| internal(format!("runner {id}: stored key is invalid")))?;
         let now = time::OffsetDateTime::now_utc();
         // Signed with the runner's key, but not usable now: its times (a
-        // clock that is off), its audience, or a reused ID. The caller holds
-        // the key, so saying so tells it nothing about other runners, and
-        // the runner keeps its key and tries again.
+        // clock that is off) or a reused ID. The caller holds the key, so
+        // saying so tells it nothing about other runners, and the runner
+        // keeps its key and tries again. A wrong audience (the server's URL
+        // changed) never gets better: refused, so the runner registers again.
         let not_now = |why: String| {
             tracing::info!(runner = %id, %why, "access token refused for now");
             let at = now
                 .format(&time::format_description::well_known::Rfc3339)
                 .unwrap_or_default();
             ConnectError::failed_precondition(format!(
-                "{why} (the server's time is {at}); the runner's key is fine: check this machine's clock and the server URL"
+                "{why} (the server's time is {at}); the runner's key is fine: check this machine's clock"
             ))
         };
         let claims = identity::verify(
@@ -634,7 +635,7 @@ impl RunnerService for Runners {
             now.unix_timestamp(),
         )
         .map_err(|e| match e {
-            identity::Error::Invalid(_) => not_now(e.to_string()),
+            identity::Error::Time(_) => not_now(e.to_string()),
             e => refuse(format!("runner {id}: {e}")),
         })?;
         let jti_expires = time::OffsetDateTime::from_unix_timestamp(claims.expires_at)

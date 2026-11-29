@@ -428,7 +428,20 @@ async fn supervise(args: RunnerArgs, server: String, token: Option<String>) -> R
         }
     });
     let _sweeper = AbortOnDrop(sweeper);
-    while sup.sync().await? {}
+    loop {
+        match sup.sync().await {
+            Ok(true) => {}
+            Ok(false) => break,
+            // Such as a refused key and no registration token: stop the
+            // jobs first, as a second Ctrl-C does, so their processes (and
+            // host steps) don't outlive the runner.
+            Err(e) => {
+                sup.stops = sup.stops.max(2);
+                sup.shut_down().await;
+                return Err(e);
+            }
+        }
+    }
     Ok(sup.shut_down().await)
 }
 
@@ -558,6 +571,13 @@ impl Supervisor {
             self.wait(Duration::from_secs(5)).await;
             return Ok(self.stops <= 1);
         }
+        if Instant::now() >= self.refresh_at {
+            // Before the request is made: renewing can take a while, during
+            // which jobs end, are fenced or the runner is stopped, and
+            // registering again changes its ID. The next round sees all that.
+            self.renew().await?;
+            return Ok(self.stops <= 1);
+        }
         let free = if draining {
             0
         } else {
@@ -578,12 +598,6 @@ impl Supervisor {
                 .collect(),
             ..Default::default()
         };
-        if Instant::now() >= self.refresh_at {
-            self.renew().await?;
-            if self.stops > 1 {
-                return Ok(false);
-            }
-        }
         let sent = Instant::now();
         let listed: Vec<String> = self.jobs.keys().cloned().collect();
         let Some(reply) = self.call(req).await else {

@@ -35,7 +35,8 @@ pub(crate) struct SetupArgs {
     /// (KILN_PUBLIC_URL): the global `--server`.
     #[arg(skip)]
     server: String,
-    /// The server's org, the global `--org` or `default`: webhooks go to
+    /// The server's org: the global `--org`, what `kiln login` saved, or
+    /// the server's own. Webhooks go to
     /// <server>/api/v1/orgs/<org>/webhooks/github.
     #[arg(skip)]
     org: String,

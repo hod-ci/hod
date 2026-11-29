@@ -555,18 +555,19 @@ async fn access_tokens_need_the_runners_key() {
         kiln_runner_proto::identity::sign(&other, &r.id, &r.audience, now_secs(), 60, "j2");
     unauthenticated(r.token(&f.s, forged, &[]).await);
     unauthenticated(r.token(&f.s, "garbage".into(), &[]).await);
-    // Signed with the runner's key but not usable now: a replay, another
-    // audience, a clock that is off. The runner keeps its key and tries
-    // again (bug sweep 2026-11-29, #23).
+    // Another audience (the server's URL changed) never gets better.
+    let elsewhere =
+        kiln_runner_proto::identity::sign(&r.key, &r.id, "http://other", now_secs(), 60, "j3");
+    unauthenticated(r.token(&f.s, elsewhere, &[]).await);
+    // Signed with the runner's key but not usable now: a replay, a clock
+    // that is off. The runner keeps its key and tries again (bug sweep
+    // 2026-11-29, #23).
     let not_now = |r: Result<String, ConnectError>| {
         let err = r.unwrap_err();
         assert_eq!(err.code, ErrorCode::FailedPrecondition, "{err}");
         assert!(err.to_string().contains("the server's time is"), "{err}");
     };
     not_now(r.token(&f.s, r.assertion("j1"), &[]).await);
-    let elsewhere =
-        kiln_runner_proto::identity::sign(&r.key, &r.id, "http://other", now_secs(), 60, "j3");
-    not_now(r.token(&f.s, elsewhere, &[]).await);
     let old =
         kiln_runner_proto::identity::sign(&r.key, &r.id, &r.audience, now_secs() - 600, 60, "j4");
     not_now(r.token(&f.s, old, &[]).await);
