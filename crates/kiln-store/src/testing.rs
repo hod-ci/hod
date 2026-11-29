@@ -26,6 +26,9 @@
 //! With `KILN_DOCKER_NETWORK=host`, the container uses the host's network on
 //! port 54330 instead of a published port, for machines where Docker's
 //! bridge network doesn't work (the same switch as `kiln run --network`).
+//! The switch only matters when a test makes the container: tests connect
+//! the way the running container was made, so runs with and without it can
+//! share one.
 
 // Test helpers: a panic is a failed test.
 #![allow(
@@ -415,7 +418,16 @@ fn container_url() -> Option<String> {
         }
         std::thread::sleep(Duration::from_millis(200));
     }
-    if host_network {
+    // Connect the way the container was made, not the way this process
+    // would make it: runs with and without KILN_DOCKER_NETWORK=host share
+    // the one container, whichever made it.
+    let mode = docker(&[
+        "inspect",
+        "--format",
+        "{{.HostConfig.NetworkMode}}",
+        CONTAINER,
+    ])?;
+    if mode == "host" {
         return Some(format!(
             "postgres://postgres:{PASSWORD}@127.0.0.1:{HOST_PORT}/postgres"
         ));
