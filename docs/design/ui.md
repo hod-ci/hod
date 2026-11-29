@@ -84,7 +84,7 @@ What CI needs is push while someone is watching a run that changes constantly.
 
 ### Logs
 
-Proposed in [logs.md](logs.md): the server's log hub turns terminal output into rows with stable line numbers, served next to the raw bytes, and the viewer draws them. Its section 11 has what's still open.
+Designed in [logs.md](logs.md): the server's log hub turns terminal output into rows with stable line numbers, served next to the raw bytes, and the viewer draws them. Its choices (wrapping, the size limit, the model's scope) are in its section 11.
 
 ### Live updates at scale
 
@@ -103,8 +103,8 @@ Proposed in [logs.md](logs.md): the server's log hub turns terminal output into 
 ### Other
 
 - The UI's authentication: cookies with CSRF protection, or bearer tokens kept in the browser. It's tied to logins ([forges.md](forges.md); logins aren't designed yet). Until accounts exist (KIL-46), either `kiln ui` hands the CLI's token to the browser once, or the user pastes a token.
-- Where the UI sits in the milestones: ARCHITECTURE.md doesn't place it yet.
-- The order of the first phases. Likely: the run and job events endpoint, log rows, the app shell, then the run page.
+- ~~Where the UI sits in the milestones.~~ Decided 2026-11-29: in milestone 3, after components and before failure triage, whose results the UI shows ([ARCHITECTURE.md](../../ARCHITECTURE.md), milestones).
+- ~~The order of the first phases.~~ Decided 2026-11-29, backend first so each UI phase has its data: (1) run and job events over SSE (section 4); (2) log rows ([logs.md](logs.md)); (3) the app shell: `ui/`, the `ui` cargo feature, API types, the token handoff, tokens and base components; (4) the run page: job graph, job list, log viewer; (5) run lists and ⌘K. Agent sessions and the fleet view follow.
 - The event format: hints only, or hints with the changed fields.
 - ~~Live log streaming: Durable Streams' protocol, or Kiln's own headers?~~ Decided in phase 8 (2026-11-23): Kiln's own headers and SSE events with Durable Streams' semantics (byte offsets, `Last-Event-ID` resumes), and log text as JSON so a bare `\r` survives ([rest-api.md](rest-api.md), section 5; [research](../research/live-updates.md#durable-streams)).
 

@@ -2,7 +2,7 @@
 
 How Kiln turns what a job prints into something people and agents can read: the terminal model on the server, the rows it produces, the API that serves them, and the log viewer in the web UI.
 
-Not built yet. What exists today is the log hub from walking-skeleton phase 8: runners send raw bytes in chunks, the server keeps them in `log_chunks` and then one blob per attempt, and `GET …/log` and `…/log/stream` serve the bytes by offset ([rest-api.md](rest-api.md), section 5). This design keeps all of that and adds rows on top. It answers the "Logs" questions in [ui.md](ui.md), section 3.
+Not built yet; the choices in section 11 were taken 2026-11-29. What exists today is the log hub from walking-skeleton phase 8: runners send raw bytes in chunks, the server keeps them in `log_chunks` and then one blob per attempt, and `GET …/log` and `…/log/stream` serve the bytes by offset ([rest-api.md](rest-api.md), section 5). This design keeps all of that and adds rows on top. It answers the "Logs" questions in [ui.md](ui.md), section 3.
 
 Background: how Buildkite, GitHub Actions and GitLab render logs and where they fail (sources at the end), and [ai-agents.md](../research/ai-agents.md) on why agents need addressable rows.
 
@@ -157,7 +157,7 @@ Logs come from untrusted programs. Every structure has a cap, and hitting one is
 | Live area | 50 rows | The oldest live row becomes final |
 | Escape sequence length (OSC, CSI parameters) | `vte`'s own bounds, plus 4 KiB for OSC 8 URLs | The sequence is dropped |
 | Style table | 4,096 styles per log | Further new styles fall back to the nearest existing one |
-| Log size | Per org, default 100 MiB per attempt | The job is failed with reason `log_limit`, and what came before is kept (Buildkite cancels the job at its limit) |
+| Log size | Per org, default 100 MiB per attempt | The job is failed with reason `log_limit`, and what came before is kept (GitLab fails the job at its 100 MB default; Buildkite cancels it at 1 GiB) |
 
 Ignored sequences are counted per log, so a program the model handles badly shows up in the numbers rather than as silent garbage.
 
@@ -167,7 +167,7 @@ Ignored sequences are counted per log, so a program the model handles badly show
 
 - **React for the frame:** the toolbar, the step and group list, the search box, the attempt switcher and the minimap.
 - **The log body is its own small component.** It keeps a pool of about 100 row elements. Scrolling and streaming never create or remove elements: they set each row's spans with `textContent` and move the rows. No HTML parsing, no React work per row, nothing new for the garbage collector. VS Code's editor and xterm.js's DOM renderer work this way.
-- **No wrapping by default.** Every row is the same height, so the position of any row is a multiplication and scrolling is exact. GitHub's write-up says estimating the heights of wrapped lines cut lines off in their viewer. Wrapping is a toggle; when on, heights are measured as rows render.
+- **Long lines wrap by default,** as every major CI viewer does (GitHub, Buildkite, Bitbucket), with a toggle that's remembered. GitHub's write-up says *estimating* the heights of wrapped lines cut lines off in their viewer. Kiln doesn't estimate: the log font is monospace and the model knows every row's width in columns (section 2), so a row's height is `ceil(columns / visible columns)` lines, exact before anything renders, and recomputed when the viewer is resized.
 
 ### Opening and following
 
@@ -213,17 +213,19 @@ A strip beside the scrollbar, drawn with Canvas2D from `rows/overview`: step ban
 - **Fuzzing.** Random and hostile bytes never panic, stay within the limits in section 7, and keep rows valid. A fuzz target joins the existing ones in `fuzz/`.
 - **The viewer.** Playwright on a 1M-row log: opening at the end, jumping to a row, searching, following a stream, and frame times while scrolling.
 
-## 11. Open questions
+## 11. Decisions
 
-1. **Wrapping off by default?** Recommended: off, for exact scrolling and speed, with a toggle that's remembered. Buildkite and GitHub wrap.
-2. **The default log limit:** 100 MiB per attempt, per org setting? GitLab's default is 100 MiB; Buildkite's is per plan.
-3. **How much of the model the first version needs.** Recommended: everything in section 2 except the alternate screen and OSC 8, which can follow.
-4. **Keep rewritten versions for agents?** Buildkite's MCP server keeps lines that were printed and then cleared. Recommended: not as rows; the raw log has them, and `rewritten` says they existed.
-5. **Where rows are built:** in the log hub (recommended: one place, one version of the model, and runners stay simple) or on the runner (less server CPU, but every runner version must agree on the model).
+Taken 2026-11-29 as defaults that match what other CI systems do:
+
+1. **Long lines wrap by default,** with a remembered toggle (section 8). GitHub, Buildkite and Bitbucket wrap; Kiln's monospace rows make wrapped heights exact.
+2. **The log limit is 100 MiB per attempt,** an org setting. A job past it fails with reason `log_limit` and keeps what came before. GitLab's default is the same 100 MB and fails the job; Buildkite's is 1 GiB and cancels the job. Kiln keeps a running attempt's chunks in Postgres, which argues for the lower default.
+3. **The first version has all of section 2:** colours and styles, `\r`, cursor movement and erasing, OSC 8 links and the alternate screen. With `vte` parsing, links and the alternate screen are a few cases each. Inline images come later.
+4. **Rewritten text isn't kept as rows.** A progress bar redrawn 300 times is one row flagged `rewritten`; the raw log keeps every version. (Buildkite's MCP server keeps lines that were printed and then cleared; an agent that needs them can read the raw log.)
+5. **Rows are built in the log hub,** not on the runner: one place and one version of the model, and runners stay simple.
 
 ## Sources
 
-- Buildkite: [managing log output](https://buildkite.com/docs/builds/managing-log-output), [designing log navigation tools in the MCP server](https://buildkite.com/resources/blog/designing-log-navigation-tools-in-the-buildkite-mcp-server/), [terminal-to-html](https://buildkite.com/blog/terminal-open-source-ansi-to-html-renderer), [changelog](https://buildkite.com/resources/changelog/tag/features).
+- Buildkite: [managing log output](https://buildkite.com/docs/builds/managing-log-output), [designing log navigation tools in the MCP server](https://buildkite.com/resources/blog/designing-log-navigation-tools-in-the-buildkite-mcp-server/), [terminal-to-html](https://buildkite.com/blog/terminal-open-source-ansi-to-html-renderer), [changelog](https://buildkite.com/resources/changelog/tag/features), [job logs limited to 1 GiB](https://buildkite.com/resources/changelog/405-job-logs-are-limited-to-1-gib/).
 - GitHub: [how GitHub Actions renders large-scale logs](https://github.blog/engineering/architecture-optimization/how-github-actions-renders-large-scale-logs), [InfoQ summary](https://www.infoq.com/news/2021/03/large-logs-ux-github), [a browser extension for searching large logs](https://github.com/laurent22/github-actions-logs-extension), [backscroll for streaming logs (2024)](https://github.blog/changelog/2024-04-30-github-actions-ui-improvements/).
-- GitLab: [CI/CD job logs](https://docs.gitlab.com/ci/jobs/job_logs), [the viewer showing only the last 500 KB](https://gitlab.com/gitlab-org/gitlab/-/issues/295654), [runner MR on collapsible sections](https://gitlab.com/gitlab-org/gitlab-runner/-/merge_requests/4272).
+- GitLab: [CI/CD job logs](https://docs.gitlab.com/ci/jobs/job_logs), [job log size limit](https://docs.gitlab.com/administration/cicd/job_logs), [the viewer showing only the last 500 KB](https://gitlab.com/gitlab-org/gitlab/-/issues/295654), [runner MR on collapsible sections](https://gitlab.com/gitlab-org/gitlab-runner/-/merge_requests/4272).
 - Terminals: [OSC 8 hyperlinks](https://gist.github.com/egmontkob/eb114294efbcd5adb1944c9f3cb5feda), [hterm control sequences](https://chromium.googlesource.com/apps/libapps/+show/HEAD/hterm/docs/ControlSequences.md), [`vte`](https://crates.io/crates/vte).
