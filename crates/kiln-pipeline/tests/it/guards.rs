@@ -122,3 +122,17 @@ fn guard_errors() {
         assert!(e.contains(want), "{name}: missing {want:?} in:\n{e}");
     }
 }
+
+#[test]
+fn outputs_read_through_a_guards_with_are_sent() {
+    let p = compile(
+        "  plan:\n    steps: [{run: x, outputs: {host: string}}]\n  a:\n    needs: [plan]\n    guards: [{uses: ./.kiln/components/guard, with: {mode: '${{ jobs.plan.outputs.host }}'}}]\n    steps: [{uses: ./.kiln/components/tool}]\n",
+        &[],
+    )
+    .unwrap_or_else(|d| panic!("{d}"));
+    let a = p.ir.jobs.iter().find(|j| j.name == "a").unwrap();
+    assert_eq!(
+        p.outputs_read(a),
+        [("plan".to_string(), "host".to_string())]
+    );
+}

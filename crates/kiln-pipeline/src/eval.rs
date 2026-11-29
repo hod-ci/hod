@@ -334,7 +334,8 @@ impl Pipeline {
     }
 
     /// The outputs `job`'s expressions read, as (job key, output name): in
-    /// its `if:`, image, env, services and steps.
+    /// its `if:`, image, env, template inputs, guards, services and steps
+    /// (`if:`, env and `with:`).
     pub fn outputs_read(&self, job: &ir::Job) -> Vec<(String, String)> {
         use ir::__buffa::oneof::template_part::Part;
         let mut exprs: Vec<&ir::Expr> = Vec::new();
@@ -342,6 +343,10 @@ impl Pipeline {
         exprs.extend(job.condition.as_option());
         templates.extend(job.image.as_option());
         templates.extend(job.env.values());
+        templates.extend(job.inputs.iter().filter_map(|i| i.value.as_option()));
+        for g in &job.guards {
+            templates.extend(g.with.values());
+        }
         for s in &job.services {
             templates.extend(s.image.as_option());
             templates.extend(s.env.values());
@@ -351,6 +356,7 @@ impl Pipeline {
         for s in &job.steps {
             exprs.extend(s.condition.as_option());
             templates.extend(s.env.values());
+            templates.extend(s.with.values());
         }
         for t in templates {
             exprs.extend(t.parts.iter().filter_map(|p| match &p.part {

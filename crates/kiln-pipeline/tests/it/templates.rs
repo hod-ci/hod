@@ -599,3 +599,34 @@ fn the_example_template_compiles() {
         }
     }
 }
+
+#[test]
+fn outputs_read_through_with_and_template_inputs_are_sent() {
+    const TOOL: &str =
+        "name: tool\nruns: job\nentrypoint: t.sh\nshell: sh\ninputs: {tag: {type: string}}\n";
+    let src = r#"version: 0
+on: [push]
+jobs:
+  plan:
+    steps:
+      - run: x
+        outputs: {tag: string, strict: bool, unread: string}
+  deploy:
+    needs: [plan]
+    steps:
+      - uses: ./.kiln/components/tool
+        with: {tag: '${{ jobs.plan.outputs.tag }}'}
+  lint:
+    uses: ./.kiln/components/lint
+    needs: [plan]
+    with: {strict: '${{ jobs.plan.outputs.strict }}'}
+"#;
+    let f = files(&[
+        (".kiln/components/tool/component.yaml", TOOL),
+        (".kiln/components/tool/t.sh", "true\n"),
+    ]);
+    let p = compile(src, &f).unwrap_or_else(|d| panic!("{d}"));
+    let read = |n: &str| p.outputs_read(job(&p, n));
+    assert_eq!(read("deploy"), [("plan".to_string(), "tag".to_string())]);
+    assert_eq!(read("lint"), [("plan".to_string(), "strict".to_string())]);
+}
