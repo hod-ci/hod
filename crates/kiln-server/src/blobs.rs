@@ -69,8 +69,14 @@ pub struct SignedPut {
 
 impl Blobs {
     /// Opens the storage at `url`: `file:///path` or `s3://bucket[/prefix]`
-    /// (credentials and region from the usual `AWS_*` variables).
-    pub async fn open(url: &str, public_url: &str, db: &Store) -> Result<Blobs, Error> {
+    /// (credentials and region from the usual `AWS_*` variables, then
+    /// `s3_options`, `object_store` option names such as `aws_endpoint`).
+    pub async fn open(
+        url: &str,
+        public_url: &str,
+        db: &Store,
+        s3_options: &[(String, String)],
+    ) -> Result<Blobs, Error> {
         let parsed = url::Url::parse(url).map_err(|e| format!("storage URL {url:?}: {e}"))?;
         match parsed.scheme() {
             "file" => {
@@ -90,7 +96,11 @@ impl Blobs {
                 })
             }
             "s3" => {
-                let s3 = Arc::new(AmazonS3Builder::from_env().with_url(url).build()?);
+                let mut builder = AmazonS3Builder::from_env().with_url(url);
+                for (name, value) in s3_options {
+                    builder = builder.with_config(name.parse()?, value);
+                }
+                let s3 = Arc::new(builder.build()?);
                 Ok(Blobs {
                     store: s3.clone(),
                     prefix: parsed.path().trim_matches('/').to_string(),

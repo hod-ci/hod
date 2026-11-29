@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use kiln_server::blobs::Blobs;
-use kiln_server::testing::{TEST_TOKEN, TestOptions, TestServer};
+use kiln_server::testing::{TEST_TOKEN, TestOptions, TestServer, TestStorage};
 
 const TOKEN: &str = TEST_TOKEN;
 
@@ -341,4 +341,61 @@ async fn a_request_that_never_finishes_holds_a_stop_only_until_the_deadline() {
         );
         drop(c);
     }
+}
+
+#[tokio::test]
+async fn s3_upload_urls_take_only_the_content_they_were_signed_for() {
+    let Some(s) = TestServer::start_opts(TestOptions {
+        storage: TestStorage::Garage,
+        ..Default::default()
+    })
+    .await
+    else {
+        return;
+    };
+    let c = reqwest::Client::new();
+    let ttl = Duration::from_secs(60);
+    let blobs = &s.app.blobs;
+    let key = |name: &str| Blobs::key(s.app.org, name).unwrap();
+    let put = |url: &str, headers: &[(String, String)], body: &'static str| {
+        let mut req = c.put(url).body(body);
+        for (name, value) in headers {
+            req = req.header(name, value);
+        }
+        async move { req.send().await.unwrap().status().as_u16() }
+    };
+
+    let k = key("files/a.tar.gz");
+    let up = blobs
+        .put_url(&k, ttl, 5, &sha256_hex(b"hello"))
+        .await
+        .unwrap();
+    assert!(
+        up.url.starts_with("http://127.0.0.1:"),
+        "S3's own URL: {}",
+        up.url
+    );
+    assert_eq!(up.headers.len(), 1, "{:?}", up.headers);
+    assert_eq!(up.headers[0].0, "x-amz-checksum-sha256");
+    // Without the signed header, the request doesn't match its signature
+    // (Garage says 400, S3 403).
+    let refused = put(&up.url, &[], "hello").await;
+    assert!((400..500).contains(&refused), "{refused}");
+    // Other bytes of the same size, more bytes: the store refuses them.
+    let refused = put(&up.url, &up.headers, "jello").await;
+    assert!((400..500).contains(&refused), "{refused}");
+    let refused = put(&up.url, &up.headers, "hello!").await;
+    assert!((400..500).contains(&refused), "{refused}");
+    assert_eq!(blobs.size(&k).await.unwrap(), None, "nothing is stored");
+    // The content itself.
+    assert_eq!(put(&up.url, &up.headers, "hello").await, 200);
+    assert_eq!(blobs.size(&k).await.unwrap(), Some(5));
+    let get = blobs.get_url(&k, ttl).await.unwrap();
+    let got = c.get(&get).send().await.unwrap().text().await.unwrap();
+    assert_eq!(got, "hello");
+    assert_eq!(
+        blobs.total_size(&key("files")).await.unwrap(),
+        5,
+        "sizes add up by prefix"
+    );
 }

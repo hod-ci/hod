@@ -12,7 +12,9 @@ use kiln_api::{Job, JobResult, JobStatus, ReasonCode, Run, RunResult, RunStatus}
 use kiln_pipeline::ir;
 use kiln_runner_proto::connect::kiln::runner::v1::RunnerServiceClient;
 use kiln_runner_proto::kiln::runner::v1 as rp;
-use kiln_server::testing::{GitRepo, TEST_RUNNER_TOKEN, TEST_TOKEN, TestOptions, TestServer};
+use kiln_server::testing::{
+    GitRepo, TEST_RUNNER_TOKEN, TEST_TOKEN, TestOptions, TestServer, TestStorage,
+};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -1993,4 +1995,63 @@ async fn a_jobs_files_are_capped_and_need_their_hash() {
     assert_eq!(err.code, ErrorCode::FailedPrecondition);
     assert!(err.to_string().contains("KILN_JOB_FILES_LIMIT"), "{err}");
     prepare(4, sha256_hex(b"four")).await.unwrap();
+}
+
+#[tokio::test]
+async fn files_go_between_jobs_through_s3_storage() {
+    let Some(s) = TestServer::start_opts(TestOptions {
+        storage: TestStorage::Garage,
+        ..Default::default()
+    })
+    .await
+    else {
+        return;
+    };
+    let f = Fixture {
+        s,
+        repo: GitRepo::new("runners-s3-files", &[(".kiln/pipeline.yaml", PIPELINE)]),
+        http: reqwest::Client::new(),
+    };
+    let _run = f.trigger().await;
+    let r = Runner::register(&f.s, &["linux"]).await;
+    let a = r.take().await;
+    let up = r
+        .job(&a)
+        .prepare_upload(rp::PrepareUploadRequest {
+            job_id: a.job_id.clone(),
+            kind: rp::BlobKind::BLOB_KIND_FILES.into(),
+            size: 5,
+            sha256: sha256_hex(b"hello"),
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .into_owned();
+    let mut put = f.http.put(&up.url).body("hello");
+    for (name, value) in &up.headers {
+        put = put.header(name, value);
+    }
+    assert_eq!(put.send().await.unwrap().status(), 200);
+    r.job(&a)
+        .complete_job(rp::CompleteJobRequest {
+            job_id: a.job_id.clone(),
+            outcome: rp::JobOutcome::JOB_OUTCOME_SUCCESS.into(),
+            files: MessageField::some(rp::JobFiles {
+                archives: vec![rp::Blob {
+                    key: up.key.clone(),
+                    size: 5,
+                    sha256: sha256_hex(b"hello"),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let b = r.take().await;
+    assert_eq!(job_name(&b), "test");
+    let blob = &b.needs[0].files.archives[0];
+    let got = f.http.get(&blob.url).send().await.unwrap();
+    assert_eq!(got.text().await.unwrap(), "hello");
 }

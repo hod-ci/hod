@@ -25,6 +25,9 @@ pub struct Config {
     pub admin_token: SecretString,
     /// Blob storage URL (ADR-0009): `file:///path` or `s3://bucket/prefix`.
     pub storage: String,
+    /// `object_store` S3 options (such as `aws_endpoint`) applied over the
+    /// `AWS_*` environment; only tests set them.
+    pub s3_options: Vec<(String, String)>,
     /// Name of the server's org (ADR-0011).
     pub org: String,
     /// URL schemes the server may fetch repositories with: `https` by
@@ -446,6 +449,7 @@ impl Config {
             database,
             admin_token: admin_token.into(),
             storage,
+            s3_options: Vec::new(),
             org,
             git_protocols,
             runner_token: runner_token.map(Into::into),

@@ -1721,3 +1721,34 @@ async fn a_sealed_secret_goes_only_to_its_component() {
 fn job_of<'a>(r: &'a Run, name: &str) -> &'a Job {
     r.jobs.iter().find(|j| j.name == name).unwrap()
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn files_go_between_jobs_through_s3_storage() {
+    // A real runner uploads to S3's own presigned URLs (Garage's), sending
+    // the checksum header the URL is signed with.
+    if !Docker::available_for_tests() {
+        return;
+    }
+    let Some(s) = TestServer::start_opts(kiln_server::testing::TestOptions {
+        runner: TestServer::e2e_settings(),
+        storage: kiln_server::testing::TestStorage::Garage,
+        ..Default::default()
+    })
+    .await
+    else {
+        return;
+    };
+    let repo = GitRepo::new("e2e-s3", &[(".kiln/pipeline.yaml", PIPELINE)]);
+    let _runner = Runner::start(&s, "e2e-s3");
+    let run = trigger(&s, &repo).await;
+    let run = wait_for(&s, &run, Duration::from_secs(120), ended).await;
+    assert_eq!(
+        run.result,
+        Some(RunResult::Success),
+        "{:?}",
+        run.jobs
+            .iter()
+            .map(|j| (&j.name, j.status, &j.reason))
+            .collect::<Vec<_>>()
+    );
+}

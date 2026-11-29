@@ -146,7 +146,13 @@ impl App {
         store.migrate().await?;
         let org = store.ensure_org(&config.org).await?;
         tracing::info!(org = %config.org, org_id = %org, "org ready");
-        let blobs = blobs::Blobs::open(&config.storage, &config.public_url, &store).await?;
+        let blobs = blobs::Blobs::open(
+            &config.storage,
+            &config.public_url,
+            &store,
+            &config.s3_options,
+        )
+        .await?;
         match &config.runner_token {
             Some(token) => {
                 store

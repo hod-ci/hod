@@ -19,9 +19,11 @@ use kiln_forge::{
 use uuid::Uuid;
 
 mod context;
+mod garage;
 mod gitlab;
 mod vault;
 pub use context::{TestContext, filter_common, sandbox_dir};
+pub use garage::{GARAGE_BUCKET, GARAGE_IMAGE, GARAGE_PORT, Garage};
 pub use gitlab::{GITLAB_PORT, GitLabServer};
 pub use vault::{VAULT_IMAGE, VAULT_PORT, VaultServer};
 
@@ -187,7 +189,15 @@ impl TestServer {
         let addr = listener.local_addr().unwrap();
         let blobs = std::env::temp_dir().join(format!("kiln-test-blobs-{}", Uuid::now_v7()));
         std::fs::create_dir_all(&blobs).unwrap();
-        let storage = format!("file://{}", blobs.display());
+        let (storage, s3_options) = match opts.storage {
+            TestStorage::File => (format!("file://{}", blobs.display()), Vec::new()),
+            // A prefix of the test's own in the shared bucket.
+            TestStorage::Garage => {
+                let garage = Garage::start()?;
+                let storage = format!("s3://{GARAGE_BUCKET}/{}", Uuid::now_v7());
+                (storage, garage.s3_options())
+            }
+        };
         let certs = opts.tls.then(|| test_certificates(&blobs.join("tls")));
         // Every test server can store secrets.
         let secrets_key = blobs.join("secrets.key");
@@ -223,6 +233,8 @@ impl TestServer {
             _ => None,
         })
         .unwrap();
+        let mut config = config;
+        config.s3_options = s3_options;
         let mut app = crate::App::new(store, &config).await.unwrap();
         if let Some(policy) = &opts.components {
             let json = serde_json::to_string(policy).unwrap();
@@ -437,6 +449,19 @@ pub struct TestOptions {
     /// A background task to run beside the server's own, by name: one that
     /// ends stops the server.
     pub extra_task: Option<(&'static str, MakeTask)>,
+    /// Where blobs go: a directory of the test's own by default.
+    pub storage: TestStorage,
+}
+
+/// A [`TestServer`]'s blob storage.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum TestStorage {
+    /// `file://`, in a directory of the test's own.
+    #[default]
+    File,
+    /// `s3://`, under a prefix of the test's own in the shared test Garage
+    /// ([`Garage`]); the server doesn't start without Docker.
+    Garage,
 }
 
 impl Default for TestOptions {
@@ -462,6 +487,7 @@ impl Default for TestOptions {
             components: None,
             shutdown_timeout: Duration::from_secs(2),
             extra_task: None,
+            storage: TestStorage::File,
         }
     }
 }
