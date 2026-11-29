@@ -53,8 +53,11 @@ ENV KILN_CELCHECK_WASM=/celcheck.wasm SQLX_OFFLINE=true
 ARG KILN_VERSION
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
-    cargo build --release --locked -p kiln-server -p kiln --features kiln-server/ui \
- && cp target/release/kiln-server target/release/kiln /usr/local/bin/ \
+    cargo build --release --locked -p kiln-server --features ui \
+ && cp target/release/kiln-server /usr/local/bin/ \
+ && { grep -aq 'id="root"' /usr/local/bin/kiln-server || { echo "kiln-server has no web UI built in"; exit 1; }; } \
+ && cargo build --release --locked -p kiln \
+ && cp target/release/kiln /usr/local/bin/ \
  && sh .kiln/notices/install-cargo-about.sh /usr/local/cargo/bin \
  && cat /celcheck-notices.txt /ui-notices.txt > /other-notices.txt \
  && sh .kiln/notices/notices.sh /THIRD-PARTY-NOTICES.txt /other-notices.txt --workspace
