@@ -1,0 +1,229 @@
+# Logs: rows, the terminal model and the viewer
+
+How Kiln turns what a job prints into something people and agents can read: the terminal model on the server, the rows it produces, the API that serves them, and the log viewer in the web UI.
+
+Not built yet. What exists today is the log hub from walking-skeleton phase 8: runners send raw bytes in chunks, the server keeps them in `log_chunks` and then one blob per attempt, and `GET …/log` and `…/log/stream` serve the bytes by offset ([rest-api.md](rest-api.md), section 5). This design keeps all of that and adds rows on top. It answers the "Logs" questions in [ui.md](ui.md), section 3.
+
+Background: how Buildkite, GitHub Actions and GitLab render logs and where they fail (sources at the end), and [ai-agents.md](../research/ai-agents.md) on why agents need addressable rows.
+
+---
+
+## Summary
+
+1. **The server interprets the terminal output, once.** A terminal model in the log hub, in Rust, turns raw bytes into **rows** as chunks arrive. Browsers, the API, agents and search all see the same rows.
+2. **A log is not a screen.** The model is a growing list of rows with a small **live area** at the bottom, where `\r` and cursor movement can still rewrite text. Rows above it are final.
+3. **A row gets its line number when it becomes final, and keeps it forever.** `#L142` means the same line in the UI, the API, the CLI and a triage citation. Rows are stored, never recomputed.
+4. **Raw bytes stay.** `kiln logs` in a terminal and "download raw" get exactly what the program printed.
+5. **The same pass builds the rest:** a summary for the minimap, a search index, and an index from row numbers to storage positions.
+6. **The viewer is simple because the server did the hard part.** React for the frame, and a small hand-written log body that reuses about 100 row elements and sets their text with `textContent`. Never `innerHTML`.
+7. **Everything has a cap.** Logs are untrusted input; hostile output can't use unbounded memory, crash the log hub, or run code in a viewer's browser.
+
+---
+
+## 1. What programs print
+
+Logs are terminal output. What a CI log has to handle, roughly in order of how often it shows up:
+
+| Case | Examples | Handling |
+|---|---|---|
+| Colours and styles | SGR: 16, 256 and 24-bit colour; bold, dim, italic, underline, inverse, strikethrough | Kept as styles on spans (section 3) |
+| Carriage return | Progress bars in `npm`, `pip`, `curl`, `wget` redraw one line hundreds of times | The final state of the line is kept (section 2) |
+| Cursor movement and erasing | `docker buildx`, `cargo`, `pnpm` and spinners redraw their last few lines with `ESC[nA`, `ESC[2K` | Applied inside the live area (section 2) |
+| Hyperlinks | OSC 8 links; plain URLs in text | OSC 8 kept for `http` and `https` only; plain URLs linked by the viewer |
+| Group markers | GitHub's `::group::`/`::endgroup::`, GitLab's `section_start`/`section_end`, Buildkite's `---`, `+++`, `~~~` | Recognised on final rows (section 4) |
+| Broken text | Invalid UTF-8, binary dumped to stdout, NUL and other control bytes | Invalid bytes become U+FFFD (as the stream does today); control characters show as visible symbols (`␀`, `␛`) |
+| Wide characters | Emoji, CJK, combining marks, tabs | Column widths from `unicode-width`; tabs to the next multiple of 8 |
+| Huge single lines | A 10 MB minified bundle or JSON document on one line | Cut for display at 64 KiB, marked as cut; the whole line stays in the raw log |
+| Spoofing | Bidirectional overrides and invisible characters that make a line read as something else | Shown as visible markers, as editors do for Trojan Source |
+| Full-screen apps | `vim`, `htop`, `less` switch to the alternate screen | Not rendered; one row says the program used the full screen |
+| Terminal queries, mouse modes, titles, bells | Programs asking the terminal its size or cursor position | Ignored: no one is at a CI job's keyboard |
+| Inline images | Buildkite supports images through escape sequences | Later |
+
+## 2. The terminal model
+
+### A growing list with a live area
+
+A real terminal is a fixed grid (say 120×40) that programs can write anywhere on. A CI log is almost always append-only: text, a newline, more text. Rewriting happens only near the bottom: a progress bar redraws its line, `docker buildx` redraws its last few lines. So the model is a list of rows with a small editable area at the end:
+
+```
+ row 1838  Compiling serde v1.0.219            ┐
+ row 1839  Compiling tokio v1.48.0             │ final: numbered, never change
+ row 1840  Compiling kiln-engine v0.1.0        ┘
+ ───────────────────────────────────────────────
+ (live)    Building [=======>      ] 412/731   ┐ live area (last 50 rows):
+ (live)    ⠙ Checking kiln-server              ┘ the cursor can still move here
+```
+
+- **The live area is the last 50 rows.** Cursor movement is clamped to it: moving up from its top row stays on its top row. That bounds memory and makes everything above it final.
+- **A row becomes final** when it leaves the live area (50 newer rows exist below it), when its step ends, or when the log ends. Then it gets its line number.
+- **Clearing the screen** (`ESC[2J`) clears the live area, never final rows.
+- **Each step starts a fresh live area.** The previous step's rows are final when it ends, so a step can't rewrite another's output.
+
+Live viewers see the live area as provisional rows that may still change (section 5).
+
+### Parsing: the `vte` crate
+
+[`vte`](https://crates.io/crates/vte) is Alacritty's parser for terminal escape sequences, a state machine after Paul Williams' DEC parser. It splits bytes into printable characters, control bytes (`\r`, `\n`, backspace, tab) and escape sequences (CSI, OSC, ESC), and keeps its state between calls, so a sequence cut in two by a chunk boundary still parses. Full emulators (`alacritty_terminal`, `vt100`) model a fixed screen and scrollback, which is the wrong shape for a log, so Kiln uses only the parser and writes the model itself.
+
+### Applying the input
+
+| Input | Effect |
+|---|---|
+| A printable character | Written at the cursor in the current style and link, then the cursor moves right by its width (1, or 2 for wide characters) |
+| `\r` | Cursor to column 0; what follows overwrites the line |
+| `\n` | Cursor down one row (a new row at the bottom if it was on the last), column 0. Logs are written with `onlcr`-style newlines, so `\n` also returns to column 0 |
+| Backspace | Cursor left one column |
+| Tab | Cursor to the next multiple of 8 |
+| `ESC[…m` (SGR) | Changes the current style |
+| `ESC[nA`, `B`, `C`, `D`, `E`, `F`, `G`, `H`, `d` | Cursor movement, clamped to the live area and to the row's length limit |
+| `ESC[K` (0, 1, 2) | Erases to the end, to the start, or the whole row |
+| `ESC[J` (0, 1, 2) | Erases inside the live area |
+| OSC 8 | Starts or ends a link. A link spans rows until it ends or the step ends. URLs other than `http` and `https` are dropped, and control characters are stripped from them |
+| `ESC[?1049h` / `l` | Enters or leaves the alternate screen: what's drawn there is dropped, and one row records it |
+| Anything else | Ignored, and counted (section 7) |
+
+### Stable line numbers
+
+- Line numbers count final rows of the job's log from 1, across the setup and all steps. A step's rows are a range, so `step#L12` and the job-wide number are both easy to compute.
+- **Rows are computed once and stored.** A finished log is never reprocessed, because a better model could produce different rows and break every link and citation into it. Each log records the model version that built it.
+- **Overwritten text isn't kept as rows.** A progress bar redrawn 300 times is one row. The row records how many times it was rewritten, and the raw log keeps every version.
+
+### Timestamps
+
+Each row carries the time its first byte arrived. Today a chunk carries one time (its `JobEvent.time_ms`), and a runner flushes about every 500 ms or 64 KiB, so rows in one chunk share a time. That's precise enough to find a step stuck for minutes, but not to time individual lines. If finer times are needed, the runner can stamp each newline as it reads the output and send the offsets with the chunk; that's a runner protocol change, left for later.
+
+## 3. Rows
+
+A final row is:
+
+| Field | Meaning |
+|---|---|
+| `n` | Line number in the job's log, from 1 |
+| `ts` | Unix milliseconds of its first byte |
+| `part` | `setup`, a step index, or a service name; services have logs of their own with their own numbers |
+| `group` | The innermost group it belongs to (section 4), if any |
+| `flags` | `kiln` (a message from Kiln itself), `cut` (longer than 64 KiB), `masked` (contains a masked secret), `rewritten` (with a count), `stderr` (section 9) |
+| `spans` | The text as runs of one style each |
+| `plain` | The text with no styles, for search, copy and agents |
+
+A span is `{text, style}`, where the style holds foreground and background (a palette index 0–255 or a 24-bit colour), bold, dim, italic, underline, inverse, strikethrough and a link. Palette indexes stay indexes: the viewer maps the 16 basic colours to its theme, so they can follow dark and light mode and keep a minimum contrast against the background (VS Code's terminal does the same).
+
+Styles repeat a lot, so stored and sent rows refer to a per-log style table rather than repeating each style.
+
+## 4. Structure
+
+### Groups
+
+- **Steps are the top level.** The setup and each step are groups, from the runner's `StepStarted`/`StepFinished` events, not from text.
+- **Groups inside a step** come from the common markers: `::group::name` / `::endgroup::` (GitHub), `section_start:…:name[collapsed=true]` / `section_end:…:name` (GitLab), and Buildkite's `--- name` (collapsed), `+++ name` (expanded) and `~~~ name`. Markers are recognised on final rows' plain text. A marker row becomes the group's header row and isn't shown as text.
+- Groups nest. A group that never ends is closed by its step's end; a GitLab section without an end is closed when the next one at its level starts, as GitLab does.
+
+### Kiln's own messages
+
+What Kiln itself says (cache hit or miss, image pulled, step skipped and why, timed out, retrying, a secret masked) is flagged `kiln` and shown differently from program output. Today the runner prints these as text into the log; they should come as structured events, so the viewer can render them and agents can read them without parsing English.
+
+### Attempts, services and post steps
+
+Each attempt has its own log, as today. Each service has its own log. Post steps are steps. The viewer switches between attempts in one click and can show two attempts side by side.
+
+## 5. API
+
+The byte endpoints stay as they are. Rows are added next to them:
+
+| Endpoint | Returns |
+|---|---|
+| `GET …/jobs/{job}/rows?from=&to=` | Final rows by line number. `?tail=N` reads the last `N`, for opening at the end |
+| `GET …/jobs/{job}/rows/stream` | Server-Sent Events: `rows` events with newly final rows, `live` events with the current live area (replacing the previous one), `end` when the attempt ends. Resumed by line number with `Last-Event-ID` |
+| `GET …/jobs/{job}/rows/search?q=&regex=&case=` | Matching line numbers with the matched ranges, across the whole log, including folded groups. Paginated |
+| `GET …/jobs/{job}/rows/overview?buckets=` | The summary the minimap draws: per bucket, rows, errors, warnings, the step, and the time range |
+| `GET …/jobs/{job}/groups` | The group tree with each group's line range, for the step list and folding |
+
+All of them take `?attempt=`, and the same exist for services. `plain` and the spans are both in every row; `?fields=plain` leaves out the spans for agents and scripts.
+
+## 6. Storage
+
+- **While an attempt runs,** chunks wait in `log_chunks` as today. Final rows are written next to them as they're produced, so a restarted server doesn't rebuild them; the model's state (cursor, style, live area) is small and is saved with each batch.
+- **When the attempt ends,** the rows become blob segments of a few thousand rows each, compressed one by one, plus an index from line number to segment. That index is what lets the viewer jump to row 1,500,000 without reading the rest, which was the open question about reading compressed logs in the middle.
+- **The overview and search index** are built in the same pass. Search starts as a scan of the `plain` text segment by segment (fast enough for most logs), with an n-gram index added if large logs need it.
+- The raw blob stays, for "download raw" and `kiln logs`.
+
+## 7. Limits
+
+Logs come from untrusted programs. Every structure has a cap, and hitting one is recorded on the row or log rather than failing:
+
+| Limit | Value | When reached |
+|---|---|---|
+| Row length | 64 KiB | The row is cut and flagged `cut`; the raw log has the rest |
+| Live area | 50 rows | The oldest live row becomes final |
+| Escape sequence length (OSC, CSI parameters) | `vte`'s own bounds, plus 4 KiB for OSC 8 URLs | The sequence is dropped |
+| Style table | 4,096 styles per log | Further new styles fall back to the nearest existing one |
+| Log size | Per org, default 100 MiB per attempt | The job is failed with reason `log_limit`, and what came before is kept (Buildkite cancels the job at its limit) |
+
+Ignored sequences are counted per log, so a program the model handles badly shows up in the numbers rather than as silent garbage.
+
+## 8. The viewer
+
+### Layout
+
+- **React for the frame:** the toolbar, the step and group list, the search box, the attempt switcher and the minimap.
+- **The log body is its own small component.** It keeps a pool of about 100 row elements. Scrolling and streaming never create or remove elements: they set each row's spans with `textContent` and move the rows. No HTML parsing, no React work per row, nothing new for the garbage collector. VS Code's editor and xterm.js's DOM renderer work this way.
+- **No wrapping by default.** Every row is the same height, so the position of any row is a multiplication and scrolling is exact. GitHub's write-up says estimating the heights of wrapped lines cut lines off in their viewer. Wrapping is a toggle; when on, heights are measured as rows render.
+
+### Opening and following
+
+- A failed job opens at its first error, with the failed step's group open and the setup folded (as Buildkite folds its system groups).
+- Any other job opens at the end of the log, loading only the last screen (`?tail=`), and scrolling up loads earlier rows.
+- While a job runs, the viewer follows the end. When the user scrolls up it stops following and shows "↓ 2,341 new lines". Streamed rows are applied once per animation frame, so a test printing 10,000 lines a second costs one update per frame.
+
+### Finding
+
+- **Ctrl-F is caught and searches the whole log on the server.** The browser's own find only sees the rows on screen, which is the most common complaint about GitHub's viewer. Matching rows in folded groups open their group (as Buildkite does). Regex and case options. Hits also show in the minimap.
+- Jump to the next or previous error, or to the first error.
+- Filters: errors only, one step, stderr only (section 9).
+- Timestamps: off, time of day, time since the step started, or time since the previous row. The last one shows where a step was stuck.
+
+### Links, copy and download
+
+- `#L142` and `#L140-L160` link to rows and ranges, and open folded groups on the way.
+- Copy gives `plain` text without line numbers or timestamps. "Copy step" and "copy group" copy one part, and "copy for an agent" copies the failed step's rows with their line numbers.
+- "Download raw" serves the raw bytes; "download text" serves the rows' `plain` text.
+
+### The minimap
+
+A strip beside the scrollbar, drawn with Canvas2D from `rows/overview`: step bands, error and warning density, markers (the first error, failed tests, rows cited by triage, retries, masked secrets), search hits and the viewport. Dragging it scrolls. Two modes: by row, and by time, where a step that printed nothing for minutes shows as a gap. A third mode, rows that don't appear in the last green run's log, needs line fingerprints and comes with failure grouping.
+
+### Accessibility
+
+- Rows are a list a screen reader can move through, groups are a tree (arrow keys open and close them), and the viewer announces when a running job ends.
+- Errors are marked with an icon as well as colour.
+- Font size follows the browser's zoom, and animation follows the reduced-motion setting.
+
+## 9. Safety
+
+- **Log text is never HTML.** Rows travel as JSON and the viewer sets text with `textContent`, so a test printing `<img src=x onerror=…>` prints exactly that. Buildkite's `terminal-to-html`, which produces HTML, says in its README that its output isn't hardened against XSS and should be sanitised; Kiln avoids the question by never producing HTML.
+- **Links** are `http` and `https` only, open in a new tab with `rel="noopener noreferrer"`, and show their target on hover.
+- **Secrets** are masked on the runner before bytes leave it, as today, so rows, search, copy and downloads never see them.
+- **Agents** get log text only as labelled data fields, never in tool descriptions or messages ([ai-agents.md](../research/ai-agents.md), idea 9).
+- **stderr:** the runner merges stdout and stderr today, and `LogChunk` doesn't say which a chunk came from. The `stderr` flag and filter need the runner to keep them apart and send the stream with each chunk, which is a runner protocol change. Order between the two can only be kept to a chunk, because they are separate pipes.
+
+## 10. Testing
+
+- **A corpus of real output.** Raw logs recorded from `cargo`, `npm`, `pnpm`, `pip`, `pytest`, `go test`, `docker buildx`, `gradle`, `apt`, `terraform` and `kubectl`, each with a snapshot of the rows it produces. Snapshots show presentation; tests assert the behaviour that matters (line counts, the final state of progress bars, groups).
+- **Splitting doesn't matter.** The same bytes cut into chunks at random points produce exactly the same rows (a property test, as the engine's).
+- **Fuzzing.** Random and hostile bytes never panic, stay within the limits in section 7, and keep rows valid. A fuzz target joins the existing ones in `fuzz/`.
+- **The viewer.** Playwright on a 1M-row log: opening at the end, jumping to a row, searching, following a stream, and frame times while scrolling.
+
+## 11. Open questions
+
+1. **Wrapping off by default?** Recommended: off, for exact scrolling and speed, with a toggle that's remembered. Buildkite and GitHub wrap.
+2. **The default log limit:** 100 MiB per attempt, per org setting? GitLab's default is 100 MiB; Buildkite's is per plan.
+3. **How much of the model the first version needs.** Recommended: everything in section 2 except the alternate screen and OSC 8, which can follow.
+4. **Keep rewritten versions for agents?** Buildkite's MCP server keeps lines that were printed and then cleared. Recommended: not as rows; the raw log has them, and `rewritten` says they existed.
+5. **Where rows are built:** in the log hub (recommended: one place, one version of the model, and runners stay simple) or on the runner (less server CPU, but every runner version must agree on the model).
+
+## Sources
+
+- Buildkite: [managing log output](https://buildkite.com/docs/builds/managing-log-output), [designing log navigation tools in the MCP server](https://buildkite.com/resources/blog/designing-log-navigation-tools-in-the-buildkite-mcp-server/), [terminal-to-html](https://buildkite.com/blog/terminal-open-source-ansi-to-html-renderer), [changelog](https://buildkite.com/resources/changelog/tag/features).
+- GitHub: [how GitHub Actions renders large-scale logs](https://github.blog/engineering/architecture-optimization/how-github-actions-renders-large-scale-logs), [InfoQ summary](https://www.infoq.com/news/2021/03/large-logs-ux-github), [a browser extension for searching large logs](https://github.com/laurent22/github-actions-logs-extension), [backscroll for streaming logs (2024)](https://github.blog/changelog/2024-04-30-github-actions-ui-improvements/).
+- GitLab: [CI/CD job logs](https://docs.gitlab.com/ci/jobs/job_logs), [the viewer showing only the last 500 KB](https://gitlab.com/gitlab-org/gitlab/-/issues/295654), [runner MR on collapsible sections](https://gitlab.com/gitlab-org/gitlab-runner/-/merge_requests/4272).
+- Terminals: [OSC 8 hyperlinks](https://gist.github.com/egmontkob/eb114294efbcd5adb1944c9f3cb5feda), [hterm control sequences](https://chromium.googlesource.com/apps/libapps/+show/HEAD/hterm/docs/ControlSequences.md), [`vte`](https://crates.io/crates/vte).
