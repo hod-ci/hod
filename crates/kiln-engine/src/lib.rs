@@ -19,6 +19,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use kiln_executor::{Docker, Executor, Host, ServiceSpec};
 use kiln_pipeline::{Pipeline, ir};
 
+mod beneath;
 mod component;
 mod dep_caches;
 mod files;

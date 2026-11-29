@@ -8,6 +8,8 @@ license = "Apache-2.0"
 
 [dependencies]
 buffa.workspace = true
+cap-fs-ext.workspace = true
+cap-std.workspace = true
 kiln-api.workspace = true
 # Evaluation only: the engine runs compiled pipelines (no CEL checker).
 kiln-cel = { workspace = true, default-features = false }

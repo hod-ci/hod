@@ -17,6 +17,7 @@ use secrecy::ExposeSecret;
 use sha2::{Digest, Sha256};
 
 use crate::Masker;
+use crate::beneath::{self, Beneath};
 use crate::files::Inputs;
 use crate::log_file::LogFile;
 use crate::matrix::FailFast;
@@ -751,7 +752,18 @@ fn receive_needs(
     }
     let mut upstream = Sha256::new();
     for (need, dir) in &received {
-        files::copy_entry(dir, workspace).map_err(|e| format!("files of {need}: {e}"))?;
+        match beneath::copy_in(dir, workspace, workspace) {
+            Ok(()) => {}
+            // A link in the workspace (committed, say) where the files go.
+            Err(e) if beneath::is_escape(&e) => {
+                return Ok(Err((
+                    Some(ReasonCode::OutputConflict),
+                    format!("the files of {need}: {e}"),
+                    Vec::new(),
+                )));
+            }
+            Err(e) => return Err(format!("files of {need}: {e}")),
+        }
         upstream.update(format!("needs {need}\n"));
         files::hash_tree(dir, &mut upstream).map_err(|e| format!("files of {need}: {e}"))?;
     }
@@ -1023,19 +1035,20 @@ impl JobRun<'_> {
         // A component writes its outputs to a directory of the step's own;
         // the step's `outputs:` re-declare some of them for the job.
         let slot = self.slots[i].as_ref();
-        let (dir, declared): (PathBuf, Vec<(String, String)>) = match (slot, &step.component) {
+        let (dir, declared): (Beneath, Vec<(String, String)>) = match (slot, &step.component) {
             (Some(slot), Some(c)) => (
-                slot.step.join("outputs"),
+                slot.step().join("outputs"),
                 c.outputs
                     .iter()
                     .map(|o| (o.name.clone(), o.r#type.clone()))
                     .collect(),
             ),
-            _ => (self.outputs_dir.clone(), step.outputs.clone()),
+            _ => (Beneath::root(&self.outputs_dir), step.outputs.clone()),
         };
         for (name, ty) in &declared {
+            let raw = read_raw(&dir, name)?;
             if !self.work.masker.is_empty()
-                && fs::read_to_string(dir.join(name)).is_ok_and(|v| self.work.masker.contains(&v))
+                && std::str::from_utf8(&raw).is_ok_and(|v| self.work.masker.contains(v))
             {
                 return Err((
                     ReasonCode::BadOutput,
@@ -1044,7 +1057,7 @@ impl JobRun<'_> {
                     ),
                 ));
             }
-            let value = read_output(&dir, name, ty)?;
+            let value = parse_output(name, ty, &raw)?;
             own.insert(name.clone(), value);
         }
         for (name, _) in &step.outputs {
@@ -1130,15 +1143,11 @@ impl JobRun<'_> {
         let _ = fs::remove_dir_all(&staged);
         fs::create_dir_all(&staged).map_err(|e| format!("files: {e}"))?;
         for (i, step) in ran {
-            for missing in stage_files(&step.files, &self.workspace, &staged, strict)? {
-                let msg = format!(
-                    "step {} ({}) declares the file {missing:?}, but it doesn't exist",
-                    i + 1,
-                    step.name
-                );
+            for (code, why) in stage_files(&step.files, &self.workspace, &staged, strict)? {
+                let msg = format!("step {} ({}) {why}", i + 1, step.name);
                 if strict {
                     let _ = fs::remove_dir_all(&staged);
-                    return Ok(Some((ReasonCode::MissingOutput, msg)));
+                    return Ok(Some((code, msg)));
                 }
                 (self.log)(None, &format!("kiln: {msg}: not kept"));
             }
@@ -1206,11 +1215,12 @@ fn file_conflict(received: &[(&str, PathBuf)]) -> Result<Option<String>, String>
     Ok(None)
 }
 
-/// Reads output `name` of type `ty` from the outputs directory `dir`.
-fn read_output(dir: &Path, name: &str, ty: &str) -> Result<ir::OutputValue, (ReasonCode, String)> {
+/// Reads output `name`'s bytes from the outputs directory `dir`, beneath
+/// its root, refusing one over the size limit.
+fn read_raw(dir: &Beneath, name: &str) -> Result<Vec<u8>, (ReasonCode, String)> {
     let path = dir.join(name);
-    let raw = match fs::read(&path) {
-        Ok(raw) => raw,
+    let (raw, len) = match beneath::read_limited(&path.root, &path.path, MAX_OUTPUT_BYTES) {
+        Ok(read) => read,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             return Err((
                 ReasonCode::MissingOutput,
@@ -1226,17 +1236,23 @@ fn read_output(dir: &Path, name: &str, ty: &str) -> Result<ir::OutputValue, (Rea
             ));
         }
     };
-    if raw.len() > MAX_OUTPUT_BYTES {
+    let len = usize::try_from(len).unwrap_or(usize::MAX);
+    if len > MAX_OUTPUT_BYTES {
         return Err((
             ReasonCode::BadOutput,
             format!(
                 "output {name:?} is {}, over the limit of {} per output; write it to a file and list it in `files:` instead",
-                kib(raw.len()),
+                kib(len),
                 kib(MAX_OUTPUT_BYTES)
             ),
         ));
     }
-    kiln_pipeline::outputs::parse(ty, &raw).map_err(|e| {
+    Ok(raw)
+}
+
+/// Parses output `name` of type `ty`.
+fn parse_output(name: &str, ty: &str, raw: &[u8]) -> Result<ir::OutputValue, (ReasonCode, String)> {
+    kiln_pipeline::outputs::parse(ty, raw).map_err(|e| {
         (
             ReasonCode::BadOutput,
             format!("output {name:?} ({ty}): {e}"),
@@ -1256,28 +1272,42 @@ fn kib(bytes: usize) -> String {
 }
 
 /// Copies declared files from the workspace into `staged`, at the same
-/// relative paths. Returns the declared files that don't exist: the first
-/// one only, if `stop_at_missing`.
+/// relative paths. Returns the declared files it couldn't keep, with why
+/// (completing "step N (name) ..."): one that doesn't exist, or one a link
+/// leads out of the workspace to. Only the first, if `stop_at_missing`. An
+/// `Err` is the machine's fault.
 fn stage_files(
     files: &[String],
     workspace: &Path,
     staged: &Path,
     stop_at_missing: bool,
-) -> Result<Vec<String>, String> {
-    let mut missing = Vec::new();
+) -> Result<Vec<(ReasonCode, String)>, String> {
+    let mut problems = Vec::new();
     for o in files {
         let rel = crate::files::relative(o)?;
         let src = workspace.join(&rel);
-        if src.symlink_metadata().is_err() {
-            missing.push(o.clone());
-            if stop_at_missing {
-                break;
-            }
-            continue;
+        let copied = beneath::symlink_metadata(workspace, &src)
+            .and_then(|_| beneath::copy_out(workspace, &src, &staged.join(&rel)));
+        let problem = match copied {
+            Ok(()) => continue,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (
+                ReasonCode::MissingOutput,
+                format!("declares the file {o:?}, but it doesn't exist"),
+            ),
+            // Links inside a copied directory are copied as links, so an
+            // escape is always on the declared path itself.
+            Err(e) if beneath::is_escape(&e) => (
+                ReasonCode::BadOutput,
+                format!("declares the file {o:?}, but {}", beneath::ESCAPES),
+            ),
+            Err(e) => return Err(format!("file {o}: {e}")),
+        };
+        problems.push(problem);
+        if stop_at_missing {
+            break;
         }
-        crate::files::copy_entry(&src, &staged.join(&rel)).map_err(|e| format!("file {o}: {e}"))?;
     }
-    Ok(missing)
+    Ok(problems)
 }
 
 /// What `step` leaves for the steps after it (`steps.<id>`): its result
@@ -1459,14 +1489,14 @@ fn run_step(
     // Where the step's outputs are: a component's in its own directory.
     let (own_outputs, own_declared, own_exports) = match (component, &step.component) {
         (Some((slot, _)), Some(c)) => (
-            slot.step.join("outputs"),
+            slot.step().join("outputs"),
             c.outputs
                 .iter()
                 .map(|o| (o.name.clone(), o.r#type.clone()))
                 .collect(),
-            Some(slot.step.join("exports")),
+            Some(slot.step().join("exports")),
         ),
-        _ => (outputs_dir.to_path_buf(), step.outputs.clone(), None),
+        _ => (Beneath::root(outputs_dir), step.outputs.clone(), None),
     };
     // A step with secrets or identity is never cached: what it did may
     // depend on them.
@@ -1503,8 +1533,7 @@ fn run_step(
     if let Some(k) = &key {
         match ctx.storage.cache_get(k) {
             Ok(Some(entry)) => {
-                if let Err(e) =
-                    restore_entry(&entry, workspace, &own_outputs, own_exports.as_deref())
+                if let Err(e) = restore_entry(&entry, workspace, &own_outputs, own_exports.as_ref())
                 {
                     return StepOutcome::Error(format!("restoring the cached step: {e}"));
                 }
@@ -1709,7 +1738,7 @@ fn run_step(
             workspace,
             &own_outputs,
             &own_declared,
-            own_exports.as_deref(),
+            own_exports.as_ref(),
         );
     }
     StepOutcome::Success
@@ -1740,20 +1769,22 @@ fn private_dir(dir: &Path) -> std::io::Result<()> {
 fn restore_entry(
     entry: &Path,
     workspace: &Path,
-    outputs_dir: &Path,
-    exports: Option<&Path>,
+    outputs_dir: &Beneath,
+    exports: Option<&Beneath>,
 ) -> Result<(), String> {
-    for (part, into) in [("files", workspace), ("outputs", outputs_dir)] {
+    let workspace = Beneath::root(workspace);
+    for (part, into) in [("files", &workspace), ("outputs", outputs_dir)] {
         let from = entry.join(part);
         if from.is_dir() {
-            files::copy_entry(&from, into).map_err(|e| format!("{part}: {e}"))?;
+            beneath::copy_in(&from, &into.root, &into.path).map_err(|e| format!("{part}: {e}"))?;
         }
     }
     // A component's exports, read back after the step as if it had run.
     if let Some(to) = exports
         && entry.join("exports").is_file()
     {
-        fs::copy(entry.join("exports"), to).map_err(|e| format!("exports: {e}"))?;
+        beneath::copy_in(&entry.join("exports"), &to.root, &to.path)
+            .map_err(|e| format!("exports: {e}"))?;
     }
     Ok(())
 }
@@ -1812,9 +1843,9 @@ fn store_cache(
     key: &str,
     step: &StepWork,
     workspace: &Path,
-    outputs_dir: &Path,
+    outputs_dir: &Beneath,
     declared: &[(String, String)],
-    exports: Option<&Path>,
+    exports: Option<&Beneath>,
 ) {
     let staged = ctx
         .dir
@@ -1827,10 +1858,12 @@ fn store_cache(
         && stage_files(&step.files, workspace, &staged.join("files"), true)
             .is_ok_and(|missing| missing.is_empty())
         && declared.iter().all(|(name, ty)| {
-            read_output(outputs_dir, name, ty).is_ok()
-                && fs::copy(outputs_dir.join(name), outputs.join(name)).is_ok()
+            read_raw(outputs_dir, name).is_ok_and(|raw| {
+                parse_output(name, ty, &raw).is_ok() && fs::write(outputs.join(name), raw).is_ok()
+            })
         })
-        && exports.is_none_or(|e| fs::copy(e, staged.join("exports")).is_ok());
+        && exports
+            .is_none_or(|e| beneath::copy_out(&e.root, &e.path, &staged.join("exports")).is_ok());
     if ok {
         let _ = ctx.storage.cache_put(key, &staged);
     }

@@ -1439,3 +1439,50 @@ jobs:
         "{g:#?}"
     );
 }
+
+/// A container makes links in its bind mounts to paths on the runner's
+/// host: the engine, which runs on the host, never follows them out
+/// (bug sweep 2026-11-29, #1).
+#[test]
+fn links_a_container_makes_never_reach_the_host() {
+    let host = std::env::temp_dir().join(format!("kiln-docker-host-secret-{}", std::process::id()));
+    fs::write(&host, "host secret").unwrap();
+    let path = host.to_str().unwrap();
+    let pipeline = format!(
+        r#"
+version: 0
+on: [push]
+jobs:
+  output:
+    image: {IMAGE}
+    steps:
+      - run: ln -s {path} "$KILN_OUTPUTS/v"
+        outputs: {{v: string}}
+  files:
+    image: {IMAGE}
+    steps:
+      - run: ln -s / x
+        files: [x{path}]
+"#
+    );
+    let Some((r, _)) = run_in_docker("link-escape", &pipeline, false) else {
+        let _ = fs::remove_file(&host);
+        return;
+    };
+    let _ = fs::remove_file(&host);
+    let output = r.job("output").unwrap();
+    assert_eq!(output.code, Some(ReasonCode::BadOutput), "{output:#?}");
+    assert!(
+        output.reason.contains("outside the job's directory"),
+        "{}",
+        output.reason
+    );
+    assert!(output.outputs.is_empty());
+    let files = r.job("files").unwrap();
+    assert_eq!(files.code, Some(ReasonCode::BadOutput), "{files:#?}");
+    assert!(
+        files.reason.contains("outside the job's directory"),
+        "{}",
+        files.reason
+    );
+}

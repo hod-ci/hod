@@ -149,7 +149,8 @@ impl DepCaches {
                 }
                 let done = match p {
                     Place::Workspace(rel) => {
-                        files::copy_entry(&src, &workspace.join(rel)).map_err(|e| e.to_string())
+                        crate::beneath::copy_in(&src, workspace, &workspace.join(rel))
+                            .map_err(|e| e.to_string())
                     }
                     Place::Env(abs) => job_env
                         .copy_in(&src, abs)
@@ -199,10 +200,13 @@ impl DepCaches {
                     any |= match p {
                         Place::Workspace(rel) => {
                             let src = workspace.join(rel);
-                            src.symlink_metadata().is_ok()
-                                && files::copy_entry(&src, &to)
+                            match crate::beneath::symlink_metadata(workspace, &src) {
+                                Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+                                Err(e) => return Err(e.to_string()),
+                                Ok(_) => crate::beneath::copy_out(workspace, &src, &to)
                                     .map(|()| true)
-                                    .map_err(|e| e.to_string())?
+                                    .map_err(|e| e.to_string())?,
+                            }
                         }
                         Place::Env(abs) => job_env
                             .copy_out(abs, &to)

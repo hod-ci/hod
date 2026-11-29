@@ -2221,3 +2221,78 @@ jobs:
     let after = logs.logs("after");
     assert!(after.iter().any(|l| l == "after sees 1.2.3"), "{after:?}");
 }
+
+/// A step can put links in the workspace and `$KILN_OUTPUTS`, which are the
+/// host's directories: the engine never follows one out of them
+/// (bug sweep 2026-11-29, #1).
+#[test]
+fn links_never_lead_the_engine_out_of_the_job_directories() {
+    let f = Fixture::new("link-escape");
+    let outside = f.dir.join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("secret"), "host secret").unwrap();
+    let pipeline = r#"
+version: 0
+on: [push]
+jobs:
+  output:
+    steps:
+      - run: ln -s OUTSIDE/secret "$KILN_OUTPUTS/v"
+        outputs: {v: string}
+  files:
+    steps:
+      - run: ln -s / x
+        files: [x/OUTSIDE_REL/secret]
+  inside:
+    steps:
+      - run: mkdir -p target/out && echo kept > target/out/a && ln -s target build
+        files: [build/out]
+  writer:
+    steps:
+      - run: rm evil && mkdir evil && echo key > evil/authorized_keys
+        files: [evil]
+  reader:
+    needs: [writer]
+    steps: [{run: 'true'}]
+"#
+    .replace(
+        "OUTSIDE_REL",
+        outside.strip_prefix("/").unwrap().to_str().unwrap(),
+    )
+    .replace("OUTSIDE", outside.to_str().unwrap());
+    // Committed in the repository: the reader's workspace starts with it.
+    std::os::unix::fs::symlink(&outside, f.src().join("evil")).unwrap();
+    let (r, _) = f.run(&pipeline, |_| {});
+
+    let output = r.job("output").unwrap();
+    assert_eq!(output.code, Some(ReasonCode::BadOutput), "{output:#?}");
+    assert!(
+        output.reason.contains("outside the job's directory"),
+        "{}",
+        output.reason
+    );
+    assert!(output.outputs.is_empty());
+
+    let files = r.job("files").unwrap();
+    assert_eq!(files.result, JobResult::Failure, "{files:#?}");
+    assert_eq!(files.code, Some(ReasonCode::BadOutput));
+    assert!(
+        files.reason.contains("outside the job's directory"),
+        "{}",
+        files.reason
+    );
+
+    assert_eq!(result(&r, "inside"), JobResult::Success);
+
+    // The writer's files are a real directory; the reader's workspace has
+    // the committed link where they go, so nothing lands outside.
+    assert_eq!(result(&r, "writer"), JobResult::Success);
+    let reader = r.job("reader").unwrap();
+    assert_eq!(reader.result, JobResult::Failure, "{reader:#?}");
+    assert_eq!(reader.code, Some(ReasonCode::OutputConflict));
+    assert_eq!(
+        reader.reason,
+        "the files of writer: evil: a symlink leads outside the job's directory"
+    );
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 1);
+}

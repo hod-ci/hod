@@ -33,6 +33,10 @@ axum = "0.8.9"
 base64 = "0.23.1"
 bytes = "1.12"
 buffa = { version = "0.9.2", features = ["json"] }
+# Opening paths a job container can change without following links out
+# (kiln-engine).
+cap-std = "4.0.3"
+cap-fs-ext = "4.0.3"
 cel = "0.16.0"
 # Job output archives (kiln runner).
 flate2 = "1.1.11"

@@ -23,9 +23,22 @@ pub(crate) struct Slot {
     /// The step's directory here, and where the step runs: `inputs/`,
     /// `inputs.json`, `outputs/` and `exports`.
     pub step: PathBuf,
+    /// The steps directory `step` is in: the bind mount, which a step can't
+    /// replace (it can replace `step`, with a link).
+    pub root: PathBuf,
     pub step_in: String,
     /// The hash of the component's files, for step cache keys.
     pub hash: String,
+}
+
+impl Slot {
+    /// The step's directory, beneath the steps directory.
+    pub(crate) fn step(&self) -> crate::beneath::Beneath {
+        crate::beneath::Beneath {
+            root: self.root.clone(),
+            path: self.step.clone(),
+        }
+    }
 }
 
 /// What the job's component steps set up, per step: a slot for each
@@ -84,6 +97,7 @@ pub(crate) fn prepare(
         slots.push(Some(Slot {
             dir_in,
             step,
+            root: steps_dir.to_path_buf(),
             step_in,
             hash,
         }));
@@ -143,21 +157,24 @@ fn snapshot(source: &crate::files::Source, dir: &Path, to: &Path) -> Result<(), 
 /// all of them as one JSON object. `inputs` are (name, type, value), values
 /// already checked against their types.
 pub(crate) fn write_inputs(slot: &Slot, inputs: &[(String, String, String)]) -> Result<(), String> {
+    use crate::beneath::{create_dir_all, remove_all, write};
     let fail = |e: std::io::Error| format!("step directory: {e}");
-    let _ = fs::remove_dir_all(&slot.step);
-    fs::create_dir_all(slot.step.join("inputs")).map_err(fail)?;
-    fs::create_dir_all(slot.step.join("outputs")).map_err(fail)?;
-    fs::write(slot.step.join("exports"), "").map_err(fail)?;
+    let root = &slot.root;
+    // An earlier step may have left anything here, links included.
+    remove_all(root, &slot.step).map_err(fail)?;
+    create_dir_all(root, &slot.step.join("inputs")).map_err(fail)?;
+    create_dir_all(root, &slot.step.join("outputs")).map_err(fail)?;
+    write(root, &slot.step.join("exports"), b"").map_err(fail)?;
     let mut json = serde_json::Map::new();
     for (name, ty, value) in inputs {
-        fs::write(slot.step.join("inputs").join(name), value).map_err(fail)?;
+        write(root, &slot.step.join("inputs").join(name), value.as_bytes()).map_err(fail)?;
         let v = kiln_pipeline::outputs::parse(ty, value.as_bytes())
             .map(|v| kiln_pipeline::outputs::to_json(&v))
             .unwrap_or_else(|_| serde_json::Value::String(value.clone()));
         json.insert(name.clone(), v);
     }
     let text = serde_json::Value::Object(json).to_string();
-    fs::write(slot.step.join("inputs.json"), text).map_err(fail)
+    write(root, &slot.step.join("inputs.json"), text.as_bytes()).map_err(fail)
 }
 
 /// The variables a component step gets besides the job's and its own.
@@ -228,14 +245,19 @@ impl Exports {
         masker: &Masker,
     ) -> Result<(), String> {
         let file = slot.step.join("exports");
-        let size = fs::metadata(&file).map(|m| m.len()).unwrap_or(0);
+        let max = usize::try_from(MAX_EXPORT_BYTES).unwrap_or(usize::MAX);
+        let (raw, size) = match crate::beneath::read_limited(&slot.root, &file, max) {
+            Ok(read) => read,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Vec::new(), 0),
+            Err(e) => return Err(format!("{}'s exports: {e}", c.origin)),
+        };
         if size > MAX_EXPORT_BYTES {
             return Err(format!(
                 "{} exported {size} bytes, over the limit of {MAX_EXPORT_BYTES}",
                 c.origin
             ));
         }
-        let text = fs::read_to_string(&file).unwrap_or_default();
+        let text = String::from_utf8_lossy(&raw).into_owned();
         let declared = c.exports.as_option();
         let mut env = Vec::new();
         let mut path = Vec::new();
