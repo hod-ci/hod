@@ -90,6 +90,7 @@ impl Fixture {
                 job_id: a.job_id.clone(),
                 kind: rp::BlobKind::BLOB_KIND_CACHE.into(),
                 size: body.len() as i64,
+                sha256: hex::encode(Sha256::digest(body)),
                 ..Default::default()
             })
             .await
@@ -333,6 +334,7 @@ async fn tag_runs_get_no_cache() {
             job_id: a.job_id.clone(),
             kind: rp::BlobKind::BLOB_KIND_CACHE.into(),
             size: 1,
+            sha256: "0".repeat(64),
             ..Default::default()
         })
         .await
@@ -368,6 +370,7 @@ async fn commits_must_be_the_jobs_own_complete_uploads() {
             job_id: a.job_id.clone(),
             kind: rp::BlobKind::BLOB_KIND_CACHE.into(),
             size: 3,
+            sha256: "0".repeat(64),
             ..Default::default()
         })
         .await

@@ -12289,10 +12289,16 @@ pub struct PrepareUploadResponseView<'a> {
     ///
     /// Field 1: `key`
     pub key: &'a str,
-    /// Presigned URL to PUT the content to.
+    /// Presigned URL to PUT the content to. It accepts only the size and
+    /// SHA-256 of the request: more bytes, or other bytes, are refused and
+    /// nothing is stored.
     ///
     /// Field 2: `url`
     pub url: &'a str,
+    /// Headers the PUT must send, such as S3's x-amz-checksum-sha256.
+    ///
+    /// Field 3: `headers` (map)
+    pub headers: ::buffa::MapView<'a, &'a str, &'a str>,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::core::fmt::Debug for PrepareUploadResponseView<'a> {
@@ -12300,6 +12306,7 @@ impl<'a> ::core::fmt::Debug for PrepareUploadResponseView<'a> {
         f.debug_struct("PrepareUploadResponseView")
             .field("key", &self.key)
             .field("url", &::core::format_args!("[REDACTED]"))
+            .field("headers", &self.headers)
             .finish()
     }
 }
@@ -12347,6 +12354,47 @@ impl<'a> ::buffa::MessageView<'a> for PrepareUploadResponseView<'a> {
                 )?;
                 view.url = ::buffa::types::borrow_str(&mut cur)?;
             }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let entry_bytes = ::buffa::types::borrow_bytes(&mut cur)?;
+                let mut entry_cur: &'a [u8] = entry_bytes;
+                let mut key = "";
+                let mut val = "";
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&key)
+                        + ::buffa::__private::element_footprint(&val),
+                )?;
+                while !entry_cur.is_empty() {
+                    let entry_tag = ::buffa::encoding::Tag::decode(&mut entry_cur)?;
+                    match entry_tag.field_number() {
+                        1 => {
+                            ::buffa::encoding::check_wire_type(
+                                entry_tag,
+                                ::buffa::encoding::WireType::LengthDelimited,
+                            )?;
+                            key = ::buffa::types::borrow_str(&mut entry_cur)?;
+                        }
+                        2 => {
+                            ::buffa::encoding::check_wire_type(
+                                entry_tag,
+                                ::buffa::encoding::WireType::LengthDelimited,
+                            )?;
+                            val = ::buffa::types::borrow_str(&mut entry_cur)?;
+                        }
+                        _ => {
+                            ::buffa::encoding::skip_field_depth(
+                                entry_tag,
+                                &mut entry_cur,
+                                ctx.depth(),
+                            )?;
+                        }
+                    }
+                }
+                view.headers.push(key, val);
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
                 let span_len = before_tag.len() - cur.len();
@@ -12377,6 +12425,11 @@ impl<'a> ::buffa::MessageView<'a> for PrepareUploadResponseView<'a> {
         ::core::result::Result::Ok(super::super::PrepareUploadResponse {
             key: self.key.to_string(),
             url: self.url.to_string(),
+            headers: self
+                .headers
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -12394,6 +12447,12 @@ impl<'a> ::buffa::ViewEncode<'a> for PrepareUploadResponseView<'a> {
         if !self.url.is_empty() {
             size += 1u64 + ::buffa::types::string_encoded_len(&self.url) as u64;
         }
+        #[allow(clippy::for_kv_map)]
+        for (k, v) in &self.headers {
+            let entry_size: u64 = 1u64 + ::buffa::types::string_encoded_len(k) as u64
+                + 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+            size += 1u64 + ::buffa::encoding::varint_len(entry_size) as u64 + entry_size;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -12410,6 +12469,28 @@ impl<'a> ::buffa::ViewEncode<'a> for PrepareUploadResponseView<'a> {
         }
         if !self.url.is_empty() {
             ::buffa::types::put_string_field(2u32, &self.url, buf);
+        }
+        for (k, v) in &self.headers {
+            let entry_size: u64 = 1u64 + ::buffa::types::string_encoded_len(k) as u64
+                + 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+            ::buffa::encoding::Tag::new(
+                    3u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::encoding::encode_varint(entry_size, buf);
+            ::buffa::encoding::Tag::new(
+                    1u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::types::encode_string(k, buf);
+            ::buffa::encoding::Tag::new(
+                    2u32,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )
+                .encode(buf);
+            ::buffa::types::encode_string(v, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -12437,6 +12518,24 @@ impl<'__a> ::serde::Serialize for PrepareUploadResponseView<'__a> {
         }
         if !::buffa::json_helpers::skip_if::is_empty_str(self.url) {
             __map.serialize_entry("url", self.url)?;
+        }
+        if !self.headers.is_empty() {
+            struct _WM<'__a, '__x>(&'__x ::buffa::MapView<'__x, &'__a str, &'__a str>);
+            impl<'__a> ::serde::Serialize for _WM<'__a, '_> {
+                fn serialize<__S: ::serde::Serializer>(
+                    &self,
+                    __s: __S,
+                ) -> ::core::result::Result<__S::Ok, __S::Error> {
+                    use ::serde::ser::SerializeMap as _;
+                    let mut __m = __s
+                        .serialize_map(::core::option::Option::Some(self.0.len()))?;
+                    for (k, v) in self.0.iter_unique() {
+                        __m.serialize_entry(k, v)?;
+                    }
+                    __m.end()
+                }
+            }
+            __map.serialize_entry("headers", &_WM(&self.headers))?;
         }
         __map.end()
     }
@@ -12540,12 +12639,21 @@ impl PrepareUploadResponseOwnedView {
     pub fn key(&self) -> &'_ str {
         self.0.reborrow().key
     }
-    /// Presigned URL to PUT the content to.
+    /// Presigned URL to PUT the content to. It accepts only the size and
+    /// SHA-256 of the request: more bytes, or other bytes, are refused and
+    /// nothing is stored.
     ///
     /// Field 2: `url`
     #[must_use]
     pub fn url(&self) -> &'_ str {
         self.0.reborrow().url
+    }
+    /// Headers the PUT must send, such as S3's x-amz-checksum-sha256.
+    ///
+    /// Field 3: `headers` (map)
+    #[must_use]
+    pub fn headers(&self) -> &::buffa::MapView<'_, &'_ str, &'_ str> {
+        &self.0.reborrow().headers
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<PrepareUploadResponseView<'static>>>

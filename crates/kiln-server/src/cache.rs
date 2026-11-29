@@ -7,7 +7,6 @@ use kiln_api::Chain;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use axum::http::Method;
 use buffa::{EnumValue, Message};
 use connectrpc::ConnectError;
 use kiln_pipeline::ir;
@@ -156,7 +155,7 @@ fn kind(k: EnumValue<rp::CacheKind>, family: &str) -> Result<Kind, ConnectError>
 }
 
 /// A hex SHA-256.
-fn hex64(s: &str) -> bool {
+pub(crate) fn hex64(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
@@ -195,7 +194,7 @@ pub(crate) async fn lookup(
     };
     let url = app
         .blobs
-        .url(Method::GET, &e.blob_key, BLOB_URL_TTL)
+        .get_url(&e.blob_key, BLOB_URL_TTL)
         .await
         .map_err(internal)?;
     Ok(rp::LookupCacheResponse {

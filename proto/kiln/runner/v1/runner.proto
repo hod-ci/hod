@@ -528,8 +528,12 @@ enum BlobKind {
 message PrepareUploadResponse {
   // The blob's object key, for CompleteJob or CommitCache.
   string key = 1;
-  // Presigned URL to PUT the content to.
+  // Presigned URL to PUT the content to. It accepts only the size and
+  // SHA-256 of the request: more bytes, or other bytes, are refused and
+  // nothing is stored.
   string url = 2 [debug_redact = true];
+  // Headers the PUT must send, such as S3's x-amz-checksum-sha256.
+  map<string, string> headers = 3;
 }
 
 // MintIdentityRequest asks for a step's OIDC token.

@@ -154,9 +154,11 @@ Blobs never go through the server's RPCs. They go to blob storage with short-liv
 
 The runner can't tell the difference.
 
+An upload URL accepts one content only: `PrepareUpload` takes the blob's size and SHA-256, and the URL is signed for both. More bytes are refused with 413 and other bytes with 400, and neither stores anything, so a URL that leaks, or is used again, can only write the same bytes. The server's own URLs sign the size and hash, and the server checks them as the bytes arrive. S3's sign an `x-amz-checksum-sha256` header, which S3 checks (as do Garage 1.0+ and MinIO): `PrepareUploadResponse.headers` lists the headers the PUT must send. `CompleteJob` and `CommitCache` also check that each blob is stored with the size the runner reports.
+
 **Files.**
 - When the job ends, the runner packs each step's declared files into a tar archive: all of them for a job that succeeded, the ones that exist otherwise ([execution.md](execution.md), section 5).
-- It asks `PrepareUpload` for a URL, uploads the archive, and lists the archives in `CompleteJob`.
+- It asks `PrepareUpload` for a URL, uploads the archive, and lists the archives in `CompleteJob`. A job's archives may hold `KILN_JOB_FILES_LIMIT` (10 GiB) in all: `PrepareUpload` refuses one that would go over (`FAILED_PRECONDITION`), and the step fails with `storage`.
 - Jobs that need this one receive download URLs in their assignment.
 
 **Outputs** (typed values, [pipeline-format.md](pipeline-format.md), section 15) are small, so they travel in the RPCs, not in blobs: a succeeded job's values go in `CompleteJob.outputs`, and the jobs that read them get them in `JobAssignment.job_results`. The server checks them again (names the job's steps declare, their types, 16 KiB each and 64 KiB per job). Outputs that fail the check end the job as a `failure` with `bad_output`, saying which check, and its outputs aren't stored (its files are, as any failed job's): a runner that disagrees with the server (another version) gets a clear failure, not a job left to time out as `runner_lost`.

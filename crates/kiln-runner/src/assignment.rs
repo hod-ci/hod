@@ -842,7 +842,7 @@ impl StorageCtx {
                 .await
                 .map_err(|e| rpc_error("preparing the upload", &e))?
                 .into_owned();
-            upload(&self.shared.http, &up.url, &file, packed.size).await?;
+            upload(&self.shared.http, &up.url, &up.headers, &file, packed.size).await?;
             Ok(up.key)
         })
         .await;
@@ -909,9 +909,12 @@ async fn download(http: &reqwest::Client, url: &str, to: &Path) -> Result<String
     Ok(hex::encode(hash.finalize()))
 }
 
+/// Uploads `from` (`size` bytes) to `url` with `headers`: the URL accepts
+/// only the size and SHA-256 PrepareUpload was asked for.
 async fn upload(
     http: &reqwest::Client,
     url: &str,
+    headers: impl IntoIterator<Item = (&String, &String)>,
     from: &Path,
     size: u64,
 ) -> Result<(), StorageError> {
@@ -919,9 +922,11 @@ async fn upload(
         .await
         .map_err(|e| StorageError::failed(format!("{}: {e}", from.display())))?;
     let body = reqwest::Body::wrap_stream(tokio_util::io::ReaderStream::new(file));
-    http.put(url)
-        .header(reqwest::header::CONTENT_LENGTH, size)
-        .body(body)
+    let mut req = http.put(url).header(reqwest::header::CONTENT_LENGTH, size);
+    for (name, value) in headers {
+        req = req.header(name, value);
+    }
+    req.body(body)
         .send()
         .await
         .and_then(reqwest::Response::error_for_status)

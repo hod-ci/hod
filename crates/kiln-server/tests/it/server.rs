@@ -3,7 +3,6 @@
 
 use std::time::Duration;
 
-use axum::http::Method;
 use kiln_server::blobs::Blobs;
 use kiln_server::testing::{TEST_TOKEN, TestOptions, TestServer};
 
@@ -85,6 +84,11 @@ async fn server_info_needs_the_admin_token() {
     );
 }
 
+fn sha256_hex(data: &[u8]) -> String {
+    use sha2::Digest;
+    hex::encode(sha2::Sha256::digest(data))
+}
+
 #[tokio::test]
 async fn signed_urls_round_trip_a_large_blob() {
     let Some(s) = start().await else { return };
@@ -94,13 +98,23 @@ async fn signed_urls_round_trip_a_large_blob() {
         "keys start with the org"
     );
     let ttl = Duration::from_secs(60);
-    let put = s.app.blobs.url(Method::PUT, &key, ttl).await.unwrap();
-    let get = s.app.blobs.url(Method::GET, &key, ttl).await.unwrap();
-    assert!(put.starts_with(&format!("{}/blobs/", s.url)), "{put}");
-
     let data: Vec<u8> = (0..20 * 1024 * 1024u32).map(|i| (i % 251) as u8).collect();
+    let put = s
+        .app
+        .blobs
+        .put_url(&key, ttl, data.len() as u64, &sha256_hex(&data))
+        .await
+        .unwrap();
+    let get = s.app.blobs.get_url(&key, ttl).await.unwrap();
+    assert!(
+        put.url.starts_with(&format!("{}/blobs/", s.url)),
+        "{}",
+        put.url
+    );
+    assert!(put.headers.is_empty());
+
     let c = reqwest::Client::new();
-    let r = c.put(&put).body(data.clone()).send().await.unwrap();
+    let r = c.put(&put.url).body(data.clone()).send().await.unwrap();
     assert_eq!(r.status(), 201);
     let r = c.get(&get).send().await.unwrap();
     assert_eq!(r.status(), 200);
@@ -109,8 +123,65 @@ async fn signed_urls_round_trip_a_large_blob() {
     assert!(got == data, "the blob comes back unchanged");
 
     let missing = Blobs::key(s.app.org, "nothing-here").unwrap();
-    let url = s.app.blobs.url(Method::GET, &missing, ttl).await.unwrap();
+    let url = s.app.blobs.get_url(&missing, ttl).await.unwrap();
     assert_eq!(c.get(&url).send().await.unwrap().status(), 404);
+}
+
+#[tokio::test]
+async fn an_upload_url_takes_only_the_content_it_was_signed_for() {
+    let Some(s) = start().await else { return };
+    let c = reqwest::Client::new();
+    let ttl = Duration::from_secs(60);
+    let key = |name: &str| Blobs::key(s.app.org, name).unwrap();
+    let url = |k: String, body: &'static [u8]| {
+        let blobs = &s.app.blobs;
+        async move {
+            blobs
+                .put_url(&k, ttl, body.len() as u64, &sha256_hex(body))
+                .await
+                .unwrap()
+                .url
+        }
+    };
+    let stored = |k: String| {
+        let blobs = &s.app.blobs;
+        async move { blobs.size(&k).await.unwrap() }
+    };
+
+    // One byte more than signed for: 413, with Content-Length and without
+    // (a stream of unknown length).
+    let u = url(key("big"), b"hello").await;
+    assert_eq!(c.put(&u).body("hello!").send().await.unwrap().status(), 413);
+    let chunks: Vec<Result<&'static [u8], std::io::Error>> = vec![Ok(b"hel"), Ok(b"lo!")];
+    let stream = reqwest::Body::wrap_stream(futures_util::stream::iter(chunks));
+    assert_eq!(c.put(&u).body(stream).send().await.unwrap().status(), 413);
+    assert_eq!(stored(key("big")).await, None, "nothing is stored");
+    // The right size, other bytes; fewer bytes.
+    assert_eq!(c.put(&u).body("jello").send().await.unwrap().status(), 400);
+    assert_eq!(c.put(&u).body("hell").send().await.unwrap().status(), 400);
+    assert_eq!(stored(key("big")).await, None, "nothing is stored");
+    // The content itself, twice: using the URL again can only write it
+    // again.
+    assert_eq!(c.put(&u).body("hello").send().await.unwrap().status(), 201);
+    assert_eq!(c.put(&u).body("hello").send().await.unwrap().status(), 201);
+    assert_eq!(stored(key("big")).await, Some(5));
+    // A URL changed to allow more, or other content: its signature fails.
+    let more = u.replace("size=5", "size=6");
+    assert_eq!(
+        c.put(&more).body("hello!").send().await.unwrap().status(),
+        403
+    );
+    let other = u.replace(&sha256_hex(b"hello"), &sha256_hex(b"jello"));
+    assert_eq!(
+        c.put(&other).body("jello").send().await.unwrap().status(),
+        403
+    );
+    // Without size and hash, it isn't an upload URL.
+    let bare = u.replace(&format!("&size=5&sha256={}", sha256_hex(b"hello")), "");
+    assert_eq!(
+        c.put(&bare).body("hello").send().await.unwrap().status(),
+        403
+    );
 }
 
 #[tokio::test]
@@ -119,9 +190,15 @@ async fn bad_blob_urls_are_refused() {
     let c = reqwest::Client::new();
     let key = Blobs::key(s.app.org, "a.txt").unwrap();
     let ttl = Duration::from_secs(60);
-    let put = s.app.blobs.url(Method::PUT, &key, ttl).await.unwrap();
+    let put = s
+        .app
+        .blobs
+        .put_url(&key, ttl, 1, &sha256_hex(b"x"))
+        .await
+        .unwrap()
+        .url;
     assert_eq!(c.put(&put).body("x").send().await.unwrap().status(), 201);
-    let get = s.app.blobs.url(Method::GET, &key, ttl).await.unwrap();
+    let get = s.app.blobs.get_url(&key, ttl).await.unwrap();
 
     // A PUT URL doesn't allow GET, and the reverse.
     assert_eq!(c.get(&put).send().await.unwrap().status(), 403);
@@ -134,12 +211,7 @@ async fn bad_blob_urls_are_refused() {
     let other = get.replace("a.txt", "b.txt");
     assert_eq!(c.get(&other).send().await.unwrap().status(), 403);
     // Expired.
-    let expired = s
-        .app
-        .blobs
-        .url(Method::GET, &key, Duration::ZERO)
-        .await
-        .unwrap();
+    let expired = s.app.blobs.get_url(&key, Duration::ZERO).await.unwrap();
     tokio::time::sleep(Duration::from_millis(1100)).await;
     assert_eq!(c.get(&expired).send().await.unwrap().status(), 403);
     // Escaping the storage directory. Sent raw: HTTP clients resolve "%2E%2E"

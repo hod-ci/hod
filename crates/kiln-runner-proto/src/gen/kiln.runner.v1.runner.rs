@@ -7878,7 +7878,9 @@ pub struct PrepareUploadResponse {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
     )]
     pub key: ::buffa::alloc::string::String,
-    /// Presigned URL to PUT the content to.
+    /// Presigned URL to PUT the content to. It accepts only the size and
+    /// SHA-256 of the request: more bytes, or other bytes, are refused and
+    /// nothing is stored.
     ///
     /// Field 2: `url`
     #[serde(
@@ -7887,6 +7889,18 @@ pub struct PrepareUploadResponse {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
     )]
     pub url: ::buffa::alloc::string::String,
+    /// Headers the PUT must send, such as S3's x-amz-checksum-sha256.
+    ///
+    /// Field 3: `headers`
+    #[serde(
+        rename = "headers",
+        skip_serializing_if = "::buffa::__private::HashMap::is_empty",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub headers: ::buffa::__private::HashMap<
+        ::buffa::alloc::string::String,
+        ::buffa::alloc::string::String,
+    >,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
@@ -7896,6 +7910,7 @@ impl ::core::fmt::Debug for PrepareUploadResponse {
         f.debug_struct("PrepareUploadResponse")
             .field("key", &self.key)
             .field("url", &::core::format_args!("[REDACTED]"))
+            .field("headers", &self.headers)
             .finish()
     }
 }
@@ -7932,6 +7947,12 @@ impl ::buffa::Message for PrepareUploadResponse {
         if !self.url.is_empty() {
             size += 1u64 + ::buffa::types::string_encoded_len(&self.url) as u64;
         }
+        size
+            += ::buffa::map_codec::field_len::<
+                ::buffa::map_codec::Str,
+                ::buffa::map_codec::Str,
+                _,
+            >(&self.headers, 1u64);
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -7948,6 +7969,11 @@ impl ::buffa::Message for PrepareUploadResponse {
         if !self.url.is_empty() {
             ::buffa::types::put_string_field(2u32, &self.url, buf);
         }
+        ::buffa::map_codec::write_field::<
+            ::buffa::map_codec::Str,
+            ::buffa::map_codec::Str,
+            _,
+        >(&self.headers, 3u32, buf);
         self.__buffa_unknown_fields.write_to(buf);
     }
     fn merge_field(
@@ -7975,6 +8001,17 @@ impl ::buffa::Message for PrepareUploadResponse {
                 )?;
                 ::buffa::types::merge_string(&mut self.url, buf)?;
             }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::map_codec::merge_entry::<
+                    ::buffa::map_codec::Str,
+                    ::buffa::map_codec::Str,
+                    _,
+                >(&mut self.headers, buf, ctx)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -7985,6 +8022,7 @@ impl ::buffa::Message for PrepareUploadResponse {
     fn clear(&mut self) {
         self.key.clear();
         self.url.clear();
+        self.headers.clear();
         self.__buffa_unknown_fields.clear();
     }
 }

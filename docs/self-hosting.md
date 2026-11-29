@@ -62,6 +62,7 @@ The server reads environment variables, or a TOML file with `kiln-server --confi
 | `KILN_GIT_PROTOCOLS` | `https` | URL schemes the server may fetch repositories with; `http` and `file` only for trusted setups and tests. Kiln speaks git itself (gitoxide) over `http` and `https`; `file` runs `git-upload-pack` and `ssh` runs `ssh`, which the image doesn't have |
 | `KILN_CACHE_SCOPE_LIMIT` | `10G` | Size cap per cache scope |
 | `KILN_CACHE_KEEP_DAYS` | `7` | Cache entries unused for this long are deleted |
+| `KILN_JOB_FILES_LIMIT` | `10G` | Size cap on a job's `files:` archives, in all |
 | `KILN_JOB_TIMEOUT` | `6h` | How long a job without `timeout:` may run (a duration: `90m`, `1d12h`) |
 | `KILN_MAX_JOB_TIMEOUT` | | The longest any job may run, whatever its `timeout:`; no cap by default |
 | `KILN_SHUTDOWN_TIMEOUT` | `25s` | How long a stopping server waits for requests in flight ([Stopping](#stopping)) |

@@ -14,7 +14,6 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::http::Method;
 use buffa::{EnumValue, Message, MessageField};
 use connectrpc::{ConnectError, RequestContext, Response, ServiceRequest, ServiceResult};
 use kiln_api::{JobResult, JobStatus, ReasonCode};
@@ -68,6 +67,8 @@ pub struct RunnerSettings {
     /// How long any job may run, whatever its `timeout:`; `None` for no
     /// cap.
     pub max_job_timeout: Option<Duration>,
+    /// The most bytes a job's file archives (`files:`) may hold in all.
+    pub job_files_limit: u64,
 }
 
 impl Default for RunnerSettings {
@@ -86,6 +87,8 @@ impl Default for RunnerSettings {
             // GitHub's default, and kiln run's.
             job_timeout: Duration::from_secs(6 * 3600),
             max_job_timeout: None,
+            // Buildkite allows 10 GiB per artifact.
+            job_files_limit: 10 << 30,
         }
     }
 }
@@ -286,7 +289,7 @@ impl Runners {
             for o in n.files {
                 let url = app
                     .blobs
-                    .url(Method::GET, &o.blob_key, BLOB_URL_TTL)
+                    .get_url(&o.blob_key, BLOB_URL_TTL)
                     .await
                     .map_err(|e| format!("the files of {}: {e}", n.name))?;
                 archives.push(rp::Blob {
@@ -909,6 +912,23 @@ impl RunnerService for Runners {
                     b.key
                 )));
             }
+            // The upload URL held the runner to the size it declared; the
+            // blob must be there, with that size.
+            match app.blobs.size(&b.key).await.map_err(internal)? {
+                Some(size) if i64::try_from(size).ok() == Some(b.size) => {}
+                Some(size) => {
+                    return Err(ConnectError::invalid_argument(format!(
+                        "file archive {:?} has {size} bytes, not {}",
+                        b.key, b.size
+                    )));
+                }
+                None => {
+                    return Err(ConnectError::failed_precondition(format!(
+                        "file archive {:?} wasn't uploaded",
+                        b.key
+                    )));
+                }
+            }
             files.push(JobFile {
                 blob_key: b.key,
                 size: b.size,
@@ -1047,6 +1067,14 @@ impl RunnerService for Runners {
             EnumValue::Known(rp::BlobKind::BLOB_KIND_CACHE) => "cache",
             _ => return Err(ConnectError::invalid_argument("unknown blob kind")),
         };
+        // The upload URL accepts exactly this content.
+        let size = u64::try_from(req.size)
+            .map_err(|_| ConnectError::invalid_argument("the blob's size is negative"))?;
+        if !crate::cache::hex64(&req.sha256) {
+            return Err(ConnectError::invalid_argument(
+                "the blob needs its SHA-256, in lowercase hex",
+            ));
+        }
         let org = token.org;
         let (job, state) = self.leased(&token, &req.job_id).await?;
         if !state.status.is_leased() {
@@ -1061,24 +1089,42 @@ impl RunnerService for Runners {
                     "the job has no cache: {why}"
                 )));
             }
-            if req.size > self.app().cache.scope_limit {
+            if i64::try_from(size).unwrap_or(i64::MAX) > self.app().cache.scope_limit {
                 return Err(ConnectError::failed_precondition(format!(
                     "a cache entry of {} bytes is larger than a scope may hold",
                     req.size
                 )));
             }
         }
+        if dir == "files" {
+            let limit = self.app().runner.job_files_limit;
+            let prefix = Blobs::key(org, &format!("files/{job}")).map_err(internal)?;
+            let stored = self
+                .app()
+                .blobs
+                .total_size(&prefix)
+                .await
+                .map_err(internal)?;
+            if stored.saturating_add(size) > limit {
+                return Err(ConnectError::failed_precondition(format!(
+                    "the job's files would be {} bytes, over the limit of {limit} \
+                     (KILN_JOB_FILES_LIMIT)",
+                    stored.saturating_add(size)
+                )));
+            }
+        }
         let key =
             Blobs::key(org, &format!("{dir}/{job}/{}.tar.gz", Uuid::now_v7())).map_err(internal)?;
-        let url = self
+        let put = self
             .app()
             .blobs
-            .url(Method::PUT, &key, BLOB_URL_TTL)
+            .put_url(&key, BLOB_URL_TTL, size, &req.sha256)
             .await
             .map_err(internal)?;
         Response::ok(rp::PrepareUploadResponse {
             key,
-            url,
+            url: put.url,
+            headers: put.headers.into_iter().collect(),
             ..Default::default()
         })
     }
@@ -1153,7 +1199,7 @@ async fn component_files(
         .map_err(|e| Refusal::setup(e.to_string()))?;
         let url = app
             .blobs
-            .url(Method::GET, &key, BLOB_URL_TTL)
+            .get_url(&key, BLOB_URL_TTL)
             .await
             .map_err(|e| Refusal::setup(format!("component {}: {e}", pc.repository)))?;
         out.push(rp::ComponentFiles {

@@ -1398,35 +1398,53 @@ async fn files_must_be_the_jobs_own_uploads() {
             job_id: a.job_id.clone(),
             kind: rp::BlobKind::BLOB_KIND_FILES.into(),
             size: 5,
+            sha256: sha256_hex(b"hello"),
             ..Default::default()
         })
         .await
         .unwrap()
         .into_owned();
+    assert!(
+        up.headers.is_empty(),
+        "the server's own URLs need no headers"
+    );
     let put = f.http.put(&up.url).body("hello").send().await.unwrap();
     assert_eq!(put.status(), 201);
 
-    let complete = |key: &str| rp::CompleteJobRequest {
+    let complete = |key: &str, size: i64| rp::CompleteJobRequest {
         job_id: a.job_id.clone(),
         outcome: rp::JobOutcome::JOB_OUTCOME_SUCCESS.into(),
         files: MessageField::some(rp::JobFiles {
             archives: vec![rp::Blob {
                 key: key.into(),
-                size: 5,
-                sha256: "x".into(),
+                size,
+                sha256: sha256_hex(b"hello"),
                 ..Default::default()
             }],
             ..Default::default()
         }),
         ..Default::default()
     };
-    let err = r
-        .job(&a)
-        .complete_job(complete("someone/else.tar.gz"))
-        .await
-        .unwrap_err();
-    assert_eq!(err.code, ErrorCode::InvalidArgument);
-    r.job(&a).complete_job(complete(&up.key)).await.unwrap();
+    let refused = |req| {
+        let job = r.job(&a);
+        async move { job.complete_job(req).await.unwrap_err().code }
+    };
+    assert_eq!(
+        refused(complete("someone/else.tar.gz", 5)).await,
+        ErrorCode::InvalidArgument
+    );
+    // The size the runner reports must be the stored blob's, and the blob
+    // must be there.
+    assert_eq!(
+        refused(complete(&up.key, 6)).await,
+        ErrorCode::InvalidArgument
+    );
+    let never = up.key.replace(".tar.gz", "-never.tar.gz");
+    assert_eq!(
+        refused(complete(&never, 5)).await,
+        ErrorCode::FailedPrecondition
+    );
+    r.job(&a).complete_job(complete(&up.key, 5)).await.unwrap();
 
     // The job that needs it gets a URL to download it.
     let b = r.take().await;
@@ -1922,4 +1940,57 @@ async fn a_background_task_that_ends_stops_the_server() {
         assert_eq!(err.to_string(), want);
         assert!(started.elapsed() < Duration::from_secs(10));
     }
+}
+
+fn sha256_hex(data: &[u8]) -> String {
+    use sha2::Digest;
+    hex::encode(sha2::Sha256::digest(data))
+}
+
+#[tokio::test]
+async fn a_jobs_files_are_capped_and_need_their_hash() {
+    let Some(s) = TestServer::start_with(kiln_server::runners::RunnerSettings {
+        job_files_limit: 10,
+        ..TestServer::settings()
+    })
+    .await
+    else {
+        return;
+    };
+    let f = Fixture {
+        s,
+        repo: GitRepo::new("runners-files-cap", &[(".kiln/pipeline.yaml", PIPELINE)]),
+        http: reqwest::Client::new(),
+    };
+    let _run = f.trigger().await;
+    let r = Runner::register(&f.s, &["linux"]).await;
+    let a = r.take().await;
+    let prepare = |size: i64, sha256: String| {
+        let job = r.job(&a);
+        let req = rp::PrepareUploadRequest {
+            job_id: a.job_id.clone(),
+            kind: rp::BlobKind::BLOB_KIND_FILES.into(),
+            size,
+            sha256,
+            ..Default::default()
+        };
+        async move { job.prepare_upload(req).await.map(|r| r.into_owned()) }
+    };
+    // No hash, or a negative size: refused.
+    assert_eq!(
+        prepare(5, String::new()).await.unwrap_err().code,
+        ErrorCode::InvalidArgument
+    );
+    assert_eq!(
+        prepare(-1, sha256_hex(b"")).await.unwrap_err().code,
+        ErrorCode::InvalidArgument
+    );
+    // 6 bytes stored, then 6 more would be over the 10.
+    let up = prepare(6, sha256_hex(b"sixsix")).await.unwrap();
+    let put = f.http.put(&up.url).body("sixsix").send().await.unwrap();
+    assert_eq!(put.status(), 201);
+    let err = prepare(6, sha256_hex(b"sixsix")).await.unwrap_err();
+    assert_eq!(err.code, ErrorCode::FailedPrecondition);
+    assert!(err.to_string().contains("KILN_JOB_FILES_LIMIT"), "{err}");
+    prepare(4, sha256_hex(b"four")).await.unwrap();
 }

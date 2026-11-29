@@ -511,3 +511,19 @@ password_file = "/run/secrets/registry"
     assert!(err.contains("give one of"), "{err}");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn job_files_limit_defaults_to_10_gib() {
+    let base = [("DATABASE_URL", "x"), ("KILN_ADMIN_TOKEN", TOKEN)];
+    let c = Config::load(None, env(&base)).unwrap();
+    assert_eq!(c.job_files_limit, 10 << 30);
+    let mut vars = base.to_vec();
+    vars.push(("KILN_JOB_FILES_LIMIT", "500M"));
+    assert_eq!(
+        Config::load(None, env(&vars)).unwrap().job_files_limit,
+        500 << 20
+    );
+    vars.pop();
+    vars.push(("KILN_JOB_FILES_LIMIT", "lots"));
+    assert!(Config::load(None, env(&vars)).is_err());
+}

@@ -242,6 +242,7 @@ impl App {
             runner: runners::RunnerSettings {
                 job_timeout: config.job_timeout,
                 max_job_timeout: config.max_job_timeout,
+                job_files_limit: config.job_files_limit,
                 ..Default::default()
             },
             logs: logs::LogHub::default(),

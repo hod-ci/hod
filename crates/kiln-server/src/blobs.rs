@@ -6,6 +6,12 @@
 //! `/blobs/{key}`. With `s3://` storage, the URLs are S3's own presigned
 //! URLs and the bytes never pass through the server.
 //!
+//! A `PUT` URL accepts exactly one content: the size and SHA-256 the runner
+//! declared. The server's own URLs sign both and the server checks them as
+//! the bytes arrive; S3's sign `x-amz-checksum-sha256`, which S3 (and Garage
+//! 1.0+, MinIO) check before storing anything. Using a URL again can only
+//! write the same bytes.
+//!
 //! Keys always start with the org's ID (ADR-0011) and only use
 //! `[A-Za-z0-9._-]` segments separated by `/`.
 
@@ -15,7 +21,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::body::Body;
 use axum::extract::{Path as UrlPath, Query, State};
-use axum::http::{Method, StatusCode, header};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use futures_util::StreamExt;
 use hmac::{Hmac, KeyInit, Mac};
@@ -24,10 +30,10 @@ use object_store::aws::AmazonS3Builder;
 use object_store::buffered::BufWriter;
 use object_store::local::LocalFileSystem;
 use object_store::path::Path;
-use object_store::signer::Signer;
+use object_store::signer::{SignedUrlOptions, Signer};
 use object_store::{ObjectStore, ObjectStoreExt};
 use serde::Deserialize;
-use sha2::Sha256;
+use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 use tokio::io::AsyncWriteExt;
 
@@ -49,6 +55,16 @@ enum Signing {
     Local { key: Vec<u8>, public_url: String },
     /// The backend signs its own URLs.
     Backend(Arc<dyn Signer>),
+}
+
+/// A URL to upload one blob to, and the headers the upload must send.
+#[derive(Debug, Clone)]
+pub struct SignedPut {
+    /// The URL to `PUT` the content to.
+    pub url: String,
+    /// Headers to send with it (S3's checksum); none for the server's own
+    /// URLs.
+    pub headers: Vec<(String, String)>,
 }
 
 impl Blobs {
@@ -97,9 +113,9 @@ impl Blobs {
         Ok(key)
     }
 
-    /// A signed URL for `GET` or `PUT` (`method`) of `key`. It can be used
-    /// any number of times until it expires, after `ttl`.
-    pub async fn url(&self, method: Method, key: &str, ttl: Duration) -> Result<String, Error> {
+    /// A signed URL to `GET` `key`. It can be used any number of times
+    /// until it expires, after `ttl`.
+    pub async fn get_url(&self, key: &str, ttl: Duration) -> Result<String, Error> {
         if !valid_key(key) {
             return Err(format!("invalid blob key {key:?}").into());
         }
@@ -109,12 +125,58 @@ impl Blobs {
                 public_url,
             } => {
                 let exp = now_secs() + ttl.as_secs();
-                let sig = sign(secret, method.as_str(), key, exp);
+                let sig = sign(secret, &["GET", key, &exp.to_string()]);
                 Ok(format!("{public_url}/blobs/{key}?exp={exp}&sig={sig}"))
             }
             Signing::Backend(signer) => {
-                let url = signer.signed_url(method, &self.path(key), ttl).await?;
+                let url = signer.signed_url(Method::GET, &self.path(key), ttl).await?;
                 Ok(url.to_string())
+            }
+        }
+    }
+
+    /// A signed URL to `PUT` exactly `size` bytes whose SHA-256 is `sha256`
+    /// (hex) at `key`, until it expires after `ttl`, and the headers the
+    /// `PUT` must send.
+    pub async fn put_url(
+        &self,
+        key: &str,
+        ttl: Duration,
+        size: u64,
+        sha256: &str,
+    ) -> Result<SignedPut, Error> {
+        if !valid_key(key) {
+            return Err(format!("invalid blob key {key:?}").into());
+        }
+        let mut digest = [0u8; 32];
+        hex::decode_to_slice(sha256, &mut digest)?;
+        match &self.signing {
+            Signing::Local {
+                key: secret,
+                public_url,
+            } => {
+                let exp = now_secs() + ttl.as_secs();
+                let sig = sign_put(secret, key, exp, size, sha256);
+                Ok(SignedPut {
+                    url: format!(
+                        "{public_url}/blobs/{key}?exp={exp}&size={size}&sha256={sha256}&sig={sig}"
+                    ),
+                    headers: Vec::new(),
+                })
+            }
+            Signing::Backend(signer) => {
+                use base64::Engine;
+                let checksum = base64::engine::general_purpose::STANDARD.encode(digest);
+                let name = HeaderName::from_static("x-amz-checksum-sha256");
+                let value = HeaderValue::from_str(&checksum)?;
+                let opts = SignedUrlOptions::new().with_signed_header(name.clone(), value);
+                let url = signer
+                    .signed_url_opts(Method::PUT, &self.path(key), ttl, &opts)
+                    .await?;
+                Ok(SignedPut {
+                    url: url.to_string(),
+                    headers: vec![(name.to_string(), checksum)],
+                })
             }
         }
     }
@@ -189,6 +251,24 @@ impl Blobs {
         Ok(out)
     }
 
+    /// The total size of the blobs whose keys start with `prefix` (whole
+    /// segments, such as `<org>/files/<job>`).
+    pub async fn total_size(&self, prefix: &str) -> Result<u64, Error> {
+        if !valid_key(prefix) {
+            return Err(format!("invalid blob prefix {prefix:?}").into());
+        }
+        let mut total = 0;
+        let mut items = self.store.list(Some(&self.path(prefix)));
+        while let Some(item) = items.next().await {
+            match item {
+                Ok(meta) => total += meta.size,
+                Err(object_store::Error::NotFound { .. }) => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        Ok(total)
+    }
+
     fn path(&self, key: &str) -> Path {
         if self.prefix.is_empty() {
             Path::from(key)
@@ -197,16 +277,28 @@ impl Blobs {
         }
     }
 
-    /// Whether a local URL's signature is valid and unexpired.
-    fn verify(&self, method: &Method, key: &str, exp: u64, sig: &str) -> bool {
+    /// Whether a local `GET` URL's signature is valid and unexpired.
+    fn verify_get(&self, key: &str, exp: u64, sig: &str) -> bool {
+        self.verify(key, exp, sig, |secret| {
+            sign(secret, &["GET", key, &exp.to_string()])
+        })
+    }
+
+    /// Whether a local `PUT` URL's signature is valid and unexpired.
+    fn verify_put(&self, key: &str, exp: u64, size: u64, sha256: &str, sig: &str) -> bool {
+        self.verify(key, exp, sig, |secret| {
+            sign_put(secret, key, exp, size, sha256)
+        })
+    }
+
+    fn verify(&self, key: &str, exp: u64, sig: &str, want: impl Fn(&[u8]) -> String) -> bool {
         let Signing::Local { key: secret, .. } = &self.signing else {
             return false;
         };
         if exp < now_secs() || !valid_key(key) {
             return false;
         }
-        let want = sign(secret, method.as_str(), key, exp);
-        want.as_bytes().ct_eq(sig.as_bytes()).into()
+        want(secret).as_bytes().ct_eq(sig.as_bytes()).into()
     }
 }
 
@@ -223,10 +315,20 @@ fn valid_key(key: &str) -> bool {
         })
 }
 
-fn sign(secret: &[u8], method: &str, key: &str, exp: u64) -> String {
+/// HMAC-SHA256 of `parts`, one per line, in hex.
+fn sign(secret: &[u8], parts: &[&str]) -> String {
     let mut mac = Hmac::<Sha256>::new_from_slice(secret).expect("HMAC takes any key length");
-    mac.update(format!("{method}\n{key}\n{exp}").as_bytes());
+    mac.update(parts.join("\n").as_bytes());
     hex::encode(mac.finalize().into_bytes())
+}
+
+/// The signature of a `PUT` URL: the method, key and expiry, and the one
+/// content it accepts.
+fn sign_put(secret: &[u8], key: &str, exp: u64, size: u64, sha256: &str) -> String {
+    sign(
+        secret,
+        &["PUT", key, &exp.to_string(), &size.to_string(), sha256],
+    )
 }
 
 fn now_secs() -> u64 {
@@ -240,6 +342,9 @@ fn now_secs() -> u64 {
 pub(crate) struct Signed {
     exp: u64,
     sig: String,
+    /// A `PUT` URL's size and SHA-256 (hex).
+    size: Option<u64>,
+    sha256: Option<String>,
 }
 
 /// `GET /blobs/{key}`: streams a blob out.
@@ -248,7 +353,7 @@ pub(crate) async fn get(
     UrlPath(key): UrlPath<String>,
     Query(q): Query<Signed>,
 ) -> Response {
-    if !app.blobs.verify(&Method::GET, &key, q.exp, &q.sig) {
+    if !app.blobs.verify_get(&key, q.exp, &q.sig) {
         return StatusCode::FORBIDDEN.into_response();
     }
     match app.blobs.store.get(&app.blobs.path(&key)).await {
@@ -266,27 +371,57 @@ pub(crate) async fn get(
 }
 
 /// `PUT /blobs/{key}`: streams a blob in, without holding it in memory.
+/// Only the size and SHA-256 the URL was signed for are stored: more bytes
+/// than that is 413, other bytes 400, and either leaves nothing behind.
 pub(crate) async fn put(
     State(app): State<Arc<App>>,
     UrlPath(key): UrlPath<String>,
     Query(q): Query<Signed>,
+    headers: HeaderMap,
     body: Body,
 ) -> StatusCode {
-    if !app.blobs.verify(&Method::PUT, &key, q.exp, &q.sig) {
+    let (Some(size), Some(sha256)) = (q.size, q.sha256.as_deref()) else {
+        return StatusCode::FORBIDDEN;
+    };
+    if !app.blobs.verify_put(&key, q.exp, size, sha256, &q.sig) {
         return StatusCode::FORBIDDEN;
     }
+    let declared = headers
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<u64>().ok());
+    if declared.is_some_and(|n| n > size) {
+        return StatusCode::PAYLOAD_TOO_LARGE;
+    }
     let mut writer = BufWriter::new(app.blobs.store.clone(), app.blobs.path(&key));
+    let mut hash = Sha256::new();
+    let mut received: u64 = 0;
     let mut stream = body.into_data_stream();
     while let Some(chunk) = stream.next().await {
-        let written = match chunk {
-            Ok(bytes) => writer.put(bytes).await.map_err(|e| e.to_string()),
-            Err(e) => Err(e.to_string()),
+        let bytes = match chunk {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                tracing::warn!(error = %e, "receiving a blob");
+                let _ = writer.abort().await;
+                return StatusCode::BAD_REQUEST;
+            }
         };
-        if let Err(e) = written {
-            tracing::warn!(error = %e, "receiving a blob");
+        received += bytes.len() as u64;
+        if received > size {
+            let _ = writer.abort().await;
+            return StatusCode::PAYLOAD_TOO_LARGE;
+        }
+        hash.update(&bytes);
+        if let Err(e) = writer.put(bytes).await {
+            tracing::warn!(error = %Chain(&e), "receiving a blob");
             let _ = writer.abort().await;
             return StatusCode::BAD_REQUEST;
         }
+    }
+    if received != size || hex::encode(hash.finalize()) != sha256 {
+        tracing::warn!(%key, received, size, "a blob upload didn't match its URL");
+        let _ = writer.abort().await;
+        return StatusCode::BAD_REQUEST;
     }
     match writer.shutdown().await {
         Ok(()) => StatusCode::CREATED,
@@ -313,11 +448,25 @@ mod tests {
 
     #[test]
     fn signatures_bind_method_key_and_expiry() {
-        let s = sign(b"k", "GET", "o/a", 10);
-        assert_eq!(s, sign(b"k", "GET", "o/a", 10));
-        assert_ne!(s, sign(b"k", "PUT", "o/a", 10));
-        assert_ne!(s, sign(b"k", "GET", "o/b", 10));
-        assert_ne!(s, sign(b"k", "GET", "o/a", 11));
-        assert_ne!(s, sign(b"other", "GET", "o/a", 10));
+        let get = |secret: &[u8], key, exp: u64| sign(secret, &["GET", key, &exp.to_string()]);
+        let s = get(b"k", "o/a", 10);
+        assert_eq!(s, get(b"k", "o/a", 10));
+        assert_ne!(s, get(b"k", "o/b", 10));
+        assert_ne!(s, get(b"k", "o/a", 11));
+        assert_ne!(s, get(b"other", "o/a", 10));
+        let sha = "ab".repeat(32);
+        let put = sign_put(b"k", "o/a", 10, 5, &sha);
+        assert_ne!(put, s, "a GET URL isn't a PUT URL");
+        assert_ne!(
+            put,
+            sign_put(b"k", "o/a", 10, 6, &sha),
+            "the size is signed"
+        );
+        let other = "cd".repeat(32);
+        assert_ne!(
+            put,
+            sign_put(b"k", "o/a", 10, 5, &other),
+            "the hash is signed"
+        );
     }
 }

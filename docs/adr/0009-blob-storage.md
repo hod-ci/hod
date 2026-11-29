@@ -9,6 +9,7 @@ Logs, job files (`files:`) and step-cache entries are blobs; typed job `outputs:
 - **Runners only do HTTP `GET` and `PUT` on short-lived URLs the server hands out** (docs/design/runner-protocol.md). They never hold storage credentials and can't tell which backend is behind a URL.
 - **The server reaches storage through the `object_store` crate**, configured by URL: `file:///var/lib/kiln`, `s3://bucket/prefix` (also R2, Ceph, SeaweedFS), `gs://…`, `az://…`, and in-memory for tests. Each backend uses its native API.
 - **Cloud backends** hand out their own presigned URLs (`object_store`'s `Signer`). **The local backend** gets URLs signed by the server itself (HMAC with an expiry) for a `/blobs/…` endpoint that streams to and from disk.
+- **An upload URL accepts exactly one content,** the size and SHA-256 the runner declared: the local backend signs both and checks them as the bytes arrive, and S3 URLs sign `x-amz-checksum-sha256`, which the store checks. A runner (or anyone a URL leaks to) can't fill the storage with one URL ([server-hardening.md](../research/server-hardening.md), finding 3).
 - **Switching backends has no side effects:**
   - the database stores object keys, never URLs or file paths;
   - every backend uses the same key layout;
