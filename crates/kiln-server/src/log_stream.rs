@@ -240,7 +240,12 @@ impl Follower {
     }
 
     async fn emit(&self, event: Event) -> Result<(), Stop> {
-        self.tx.send(event).await.map_err(|_| Stop::Gone)
+        // A viewer too slow to take it doesn't hold a stopping server up.
+        tokio::select! {
+            biased;
+            sent = self.tx.send(event) => sent.map_err(|_| Stop::Gone),
+            () = self.app.stopping.cancelled() => Err(Stop::Gone),
+        }
     }
 }
 

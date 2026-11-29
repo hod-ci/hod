@@ -187,13 +187,17 @@ impl TestServer {
         let store = kiln_store::testing::database_with_clock(kiln_store::Clock::test()).await?;
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
+        // Before the directory, which nothing would remove after a `None`.
+        let garage = match opts.storage {
+            TestStorage::File => None,
+            TestStorage::Garage => Some(Garage::start()?),
+        };
         let blobs = std::env::temp_dir().join(format!("kiln-test-blobs-{}", Uuid::now_v7()));
         std::fs::create_dir_all(&blobs).unwrap();
-        let (storage, s3_options) = match opts.storage {
-            TestStorage::File => (format!("file://{}", blobs.display()), Vec::new()),
+        let (storage, s3_options) = match garage {
+            None => (format!("file://{}", blobs.display()), Vec::new()),
             // A prefix of the test's own in the shared bucket.
-            TestStorage::Garage => {
-                let garage = Garage::start()?;
+            Some(garage) => {
                 let storage = format!("s3://{GARAGE_BUCKET}/{}", Uuid::now_v7());
                 (storage, garage.s3_options())
             }

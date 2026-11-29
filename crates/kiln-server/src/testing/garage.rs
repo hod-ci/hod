@@ -88,19 +88,14 @@ fn shared_garage() {
             GARAGE_CONTAINER.into(),
         ]);
     }
-    match inspect("{{.State.Running}}").as_deref() {
-        Some("true") => {}
-        Some(_) => {
-            let _ = docker(&["start".into(), GARAGE_CONTAINER.into()]);
-        }
-        // Another test may create it at the same moment: then this fails
-        // on the name, and the container is there anyway.
-        None => {
-            // The image has no shell: the config goes in as a file.
-            let config = std::env::temp_dir().join("kiln-test-garage.toml");
-            let rpc = GARAGE_PORT + 1;
-            let text = format!(
-                r#"metadata_dir = "/var/lib/garage/meta"
+    // The image has no shell: the config goes in as a file, written again
+    // before a start too, since a reboot clears the temporary directory a
+    // stopped container still mounts it from.
+    let config = std::env::temp_dir().join("kiln-test-garage.toml");
+    let write_config = || {
+        let rpc = GARAGE_PORT + 1;
+        let text = format!(
+            r#"metadata_dir = "/var/lib/garage/meta"
 data_dir = "/var/lib/garage/data"
 db_engine = "sqlite"
 replication_factor = 1
@@ -112,9 +107,21 @@ rpc_secret = "{secret}"
 s3_region = "garage"
 api_bind_addr = "127.0.0.1:{GARAGE_PORT}"
 "#,
-                secret = "0".repeat(63) + "1",
-            );
-            if std::fs::write(&config, text).is_err() {
+            secret = "0".repeat(63) + "1",
+        );
+        std::fs::write(&config, text).is_ok()
+    };
+    match inspect("{{.State.Running}}").as_deref() {
+        Some("true") => {}
+        Some(_) => {
+            if write_config() {
+                let _ = docker(&["start".into(), GARAGE_CONTAINER.into()]);
+            }
+        }
+        // Another test may create it at the same moment: then this fails
+        // on the name, and the container is there anyway.
+        None => {
+            if !write_config() {
                 return;
             }
             let args: Vec<String> = [

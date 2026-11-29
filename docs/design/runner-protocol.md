@@ -158,7 +158,7 @@ An upload URL accepts one content only: `PrepareUpload` takes the blob's size an
 
 **Files.**
 - When the job ends, the runner packs each step's declared files into a tar archive: all of them for a job that succeeded, the ones that exist otherwise ([execution.md](execution.md), section 5).
-- It asks `PrepareUpload` for a URL, uploads the archive, and lists the archives in `CompleteJob`. A job's archives may hold `KILN_JOB_FILES_LIMIT` (10 GiB) in all: `PrepareUpload` refuses one that would go over (`FAILED_PRECONDITION`), and the step fails with `storage`.
+- It asks `PrepareUpload` for a URL, uploads the archive, and lists the archives in `CompleteJob`. A job attempt's archives may hold `KILN_JOB_FILES_LIMIT` (10 GiB) in all (they are stored under `<org>/files/<job>/<attempt>/`, so earlier attempts' and runs' don't count): `PrepareUpload` refuses one that would go over (`FAILED_PRECONDITION`), and the step fails with `storage`.
 - Jobs that need this one receive download URLs in their assignment.
 
 **Outputs** (typed values, [pipeline-format.md](pipeline-format.md), section 15) are small, so they travel in the RPCs, not in blobs: a succeeded job's values go in `CompleteJob.outputs`, and the jobs that read them get them in `JobAssignment.job_results`. The server checks them again (names the job's steps declare, their types, 16 KiB each and 64 KiB per job). Outputs that fail the check end the job as a `failure` with `bad_output`, saying which check, and its outputs aren't stored (its files are, as any failed job's): a runner that disagrees with the server (another version) gets a clear failure, not a job left to time out as `runner_lost`.

@@ -158,6 +158,11 @@ impl Blobs {
         if !valid_key(key) {
             return Err(format!("invalid blob key {key:?}").into());
         }
+        // Lowercase only: the server's own URLs compare it with the
+        // received bytes' hash as written.
+        if !crate::cache::hex64(sha256) {
+            return Err(format!("invalid SHA-256 {sha256:?}: want lowercase hex").into());
+        }
         let mut digest = [0u8; 32];
         hex::decode_to_slice(sha256, &mut digest)?;
         match &self.signing {

@@ -1096,9 +1096,15 @@ impl RunnerService for Runners {
                 )));
             }
         }
+        // A job's files go under its attempt, so the limit counts only this
+        // attempt's: earlier attempts' and runs' archives stay in storage.
+        let parent = match dir {
+            "files" => format!("files/{job}/{}", state.attempt),
+            _ => format!("{dir}/{job}"),
+        };
         if dir == "files" {
             let limit = self.app().runner.job_files_limit;
-            let prefix = Blobs::key(org, &format!("files/{job}")).map_err(internal)?;
+            let prefix = Blobs::key(org, &parent).map_err(internal)?;
             let stored = self
                 .app()
                 .blobs
@@ -1114,7 +1120,7 @@ impl RunnerService for Runners {
             }
         }
         let key =
-            Blobs::key(org, &format!("{dir}/{job}/{}.tar.gz", Uuid::now_v7())).map_err(internal)?;
+            Blobs::key(org, &format!("{parent}/{}.tar.gz", Uuid::now_v7())).map_err(internal)?;
         let put = self
             .app()
             .blobs
