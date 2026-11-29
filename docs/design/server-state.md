@@ -168,7 +168,7 @@ Every transition is one transaction, and two servers racing on the same row can'
   - if no member holds the group, admit the first that still waits (`group_admitted_at`);
   - lock the runs it changes, in ID order: a superseded run is cancelled with `cancel_code = 'superseded'`, a superseded job ends (or becomes `canceling`) with it; then advance each.
 
-  A group's occupancy only grows here, under its lock, and may shrink anywhere, so the one-at-a-time rule holds with several servers. Every server runs admission when `kiln_groups` is announced, and every 5 s.
+  A group's occupancy only grows here, under its lock, and may shrink anywhere, so the one-at-a-time rule holds with several servers. Every server runs admission when `kiln_groups` is announced, and every 5 s. A group whose pass fails is logged and left for the next sweep; the groups after it are still admitted.
 - **Lock order.** Every transaction that changes a job's status locks the job's run first, then the job, as `advance` does. Admission takes a group's lock before any run's, and nothing else takes group locks, so a transaction holding a run never waits for a group. Two transactions then never wait on each other in a cycle. Renewing a lease and recording steps touch only the job's own rows and take no run lock. A job's lease row goes with the job: whatever ends a lease locks the run, then the job, then deletes `job_leases`.
 - **Dispatch** (`Sync`; `advance::dispatch`), which also inserts the attempt's `job_attempts` row:
   - read the oldest queued jobs whose `runs-on` labels and capabilities the runner covers (`runs_on <@ $labels AND capabilities <@ $caps`), without locking them;

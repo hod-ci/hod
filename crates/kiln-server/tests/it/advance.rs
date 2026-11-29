@@ -799,6 +799,51 @@ async fn a_group_is_shared_across_projects_and_queues_its_runs() {
     assert_eq!(state(&store, org, api).await.1["a"], "queued");
 }
 
+/// A group whose admission always fails (bug sweep 2026-11-29, #51): a
+/// trigger refuses it. The groups after it are still admitted.
+#[tokio::test]
+async fn one_failing_group_doesnt_stop_admission_for_the_others() {
+    let Some(store) = kiln_store::testing::database().await else {
+        return;
+    };
+    let org = store.ensure_org("acme").await.unwrap();
+    for sql in [
+        "CREATE FUNCTION refuse_broken() RETURNS trigger LANGUAGE plpgsql AS
+           $$ BEGIN RAISE EXCEPTION 'broken group'; END $$",
+        "CREATE TRIGGER refuse_broken BEFORE UPDATE ON runs FOR EACH ROW
+           WHEN (NEW.concurrency_group = 'broken' AND NEW.group_admitted_at IS NOT NULL)
+           EXECUTE FUNCTION refuse_broken()",
+    ] {
+        sqlx::query(sql).execute(store.pool()).await.unwrap();
+    }
+    const BROKEN: &str = "version: 0\non: [push]\nconcurrency: {group: broken}\njobs:\n  a:\n    steps: [{run: x}]\n";
+    let broken = plan_in(&store, org, "web", BROKEN, push("main")).await;
+    // Every pass failed: the error is returned.
+    assert!(
+        kiln_server::concurrency::admit_waiting(&store)
+            .await
+            .is_err()
+    );
+    let mut fine = Vec::new();
+    for src in [
+        "version: 0\non: [push]\nconcurrency: {group: one}\njobs:\n  a:\n    steps: [{run: x}]\n",
+        "version: 0\non: [push]\nconcurrency: {group: two}\njobs:\n  a:\n    steps: [{run: x}]\n",
+        "version: 0\non: [push]\nconcurrency: {group: three}\njobs:\n  a:\n    steps: [{run: x}]\n",
+    ] {
+        fine.push(plan_in(&store, org, "web", src, push("main")).await);
+    }
+    assert_eq!(
+        kiln_server::concurrency::admit_waiting(&store)
+            .await
+            .unwrap(),
+        4
+    );
+    assert_eq!(state(&store, org, broken).await.0, "waiting");
+    for run in fine {
+        assert_eq!(state(&store, org, run).await.0, "queued");
+    }
+}
+
 const CANCEL_OTHER: &str = "version: 0\non: [push]\nconcurrency: {group: 'ci-${{ event.branch }}', policy: cancel_other}\njobs:\n  a:\n    steps: [{run: x}]\n";
 
 #[tokio::test]

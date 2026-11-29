@@ -39,13 +39,25 @@ pub async fn admit_loop(app: Arc<App>) {
 }
 
 /// Runs an admission pass for every group with waiting members, across
-/// orgs. Returns how many groups it looked at.
+/// orgs. Returns how many groups it looked at. A group whose pass fails is
+/// logged and left for the next sweep, so it doesn't hold up the groups
+/// after it; the first error is returned only if every pass failed (the
+/// database is likely down).
 pub async fn admit_waiting(store: &Store) -> Result<usize, Error> {
     let groups = store.waiting_groups(1000).await?;
+    let mut first_error = None;
+    let mut failed = 0;
     for (org, group) in &groups {
-        admit(store, *org, group).await?;
+        if let Err(e) = admit(store, *org, group).await {
+            tracing::warn!(%org, group = %group, error = %Chain(&e), "admitting a concurrency group's members failed");
+            failed += 1;
+            first_error.get_or_insert(e);
+        }
     }
-    Ok(groups.len())
+    match first_error {
+        Some(e) if failed == groups.len() => Err(e),
+        _ => Ok(groups.len()),
+    }
 }
 
 /// One admission pass over group `name`: supersede what the waiting
