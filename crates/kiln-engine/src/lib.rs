@@ -221,11 +221,7 @@ pub struct JobReport {
 impl JobReport {
     /// What `jobs.<name>.result` reads: an allowed failure is a success.
     pub fn cel(&self) -> &'static str {
-        if self.allowed {
-            "success"
-        } else {
-            self.result.cel()
-        }
+        self.result.cel_allowed(self.allowed)
     }
 
     /// Why it didn't succeed, as the failure rules see it (`None` when it

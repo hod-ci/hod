@@ -48,6 +48,9 @@ pub struct Need {
     pub name: String,
     /// Its result, once ended.
     pub result: Option<JobResult>,
+    /// Whether its failure is one its `allow_failure:` allows: it reads as
+    /// a success ([`JobResult::cel_allowed`]).
+    pub allowed: bool,
     /// Its file archives.
     pub files: Vec<JobFile>,
     /// Its output values, `(name, value as JSON)`: only when it succeeded.
@@ -123,7 +126,7 @@ impl Store {
             return Ok(None);
         };
         let needed = sqlx::query!(
-            r#"SELECT j.name, j.result, o.blob_key AS "blob_key?", o.size AS "size?",
+            r#"SELECT j.name, j.result, j.allowed_failure, o.blob_key AS "blob_key?", o.size AS "size?",
                       o.sha256 AS "sha256?"
                FROM jobs j
                LEFT JOIN job_files o ON o.org_id = j.org_id AND o.job_id = j.id
@@ -141,6 +144,7 @@ impl Store {
                 needs.push(Need {
                     name: n.name.clone(),
                     result: parse_opt(n.result.as_deref())?,
+                    allowed: n.allowed_failure,
                     files: Vec::new(),
                     outputs: Vec::new(),
                 });

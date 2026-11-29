@@ -491,3 +491,42 @@ jobs:
         got.iter().map(job_name).collect::<Vec<_>>()
     );
 }
+
+/// A failure its `allow_failure:` allows reads as a success to the jobs
+/// that need it, on the runner as in the scheduler (bug sweep 2026-11-29,
+/// #15): a step that runs only after a success gets its secrets.
+#[tokio::test]
+async fn an_allowed_failure_reads_as_success_to_the_steps_that_need_it() {
+    let pipeline = r#"version: 0
+on: [push]
+jobs:
+  lint:
+    allow_failure: true
+    steps: [{run: x}]
+  publish:
+    needs: [lint]
+    steps:
+      - run: npm publish
+        if: jobs.lint.result == "success"
+        secrets: [NPM_TOKEN]
+"#;
+    let Some(f) = Fixture::new("release-allowed", pipeline).await else {
+        return;
+    };
+    f.set(true, "NPM_TOKEN", NPM, "").await;
+    f.start("manual", "", None).await;
+    let r = Runner::register(&f.s, &[]).await;
+    let lint = r.take().await;
+    assert_eq!(job_name(&lint), "lint");
+    r.job(&lint)
+        .complete_job(rp::CompleteJobRequest {
+            job_id: lint.job_id.clone(),
+            outcome: rp::JobOutcome::JOB_OUTCOME_SCRIPT.into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let publish = r.take().await;
+    assert_eq!(job_name(&publish), "publish");
+    assert_eq!(values(&publish), [("NPM_TOKEN", NPM)]);
+}

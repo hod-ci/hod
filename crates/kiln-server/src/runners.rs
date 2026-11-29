@@ -274,7 +274,7 @@ impl Runners {
         let mut results = HashMap::new();
         let mut files = HashMap::new();
         for n in data.needs {
-            if let Some(result) = n.result.map(JobResult::cel) {
+            if let Some(result) = n.result.map(|r| r.cel_allowed(n.allowed)) {
                 let result = ir::JobResult {
                     result: result.into(),
                     outputs: stored_outputs(&n.outputs)

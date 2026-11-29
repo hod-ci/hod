@@ -228,11 +228,13 @@ fn run_status_follows_jobs() {
 
 #[test]
 fn job_results_for_cel() {
-    let ended = |r| job_result(JobStatus::Ended, Some(r));
+    let ended = |r| job_result(JobStatus::Ended, Some(r), false);
     assert_eq!(ended(JobResult::Success), Some("success"));
     assert_eq!(ended(JobResult::Error), Some("failure"));
     assert_eq!(ended(JobResult::TimedOut), Some("failure"));
-    assert_eq!(job_result(JobStatus::Running, None), None);
+    assert_eq!(job_result(JobStatus::Running, None, false), None);
+    let allowed = job_result(JobStatus::Ended, Some(JobResult::Failure), true);
+    assert_eq!(allowed, Some("success"), "an allowed failure");
 }
 
 #[test]

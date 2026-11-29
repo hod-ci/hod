@@ -980,6 +980,14 @@ impl JobResult {
             JobResult::Skipped => "skipped",
         }
     }
+
+    /// `jobs.<name>.result` for a job that ended so: a failure its
+    /// `allow_failure:` allows (`allowed`) reads as `success`
+    /// (pipeline-format.md, section 13). The scheduler, the runner's
+    /// assignment, secret release and OIDC all read it so.
+    pub fn cel_allowed(self, allowed: bool) -> &'static str {
+        if allowed { "success" } else { self.cel() }
+    }
 }
 
 status_enum! {

@@ -780,13 +780,7 @@ fn decide_pending(
     let mut results: HashMap<&str, Option<&'static str>> = jobs
         .iter()
         .filter(|j| j.status != JobStatus::Pending)
-        .map(|j| {
-            let r = job_result(j.status, j.result);
-            (
-                j.name.as_str(),
-                r.map(|r| if j.allowed { "success" } else { r }),
-            )
-        })
+        .map(|j| (j.name.as_str(), job_result(j.status, j.result, j.allowed)))
         .collect();
     let outputs: HashMap<&str, &HashMap<String, ir::OutputValue>> = jobs
         .iter()
@@ -849,12 +843,17 @@ fn decide_pending(
 }
 
 /// A job's result as `jobs.<name>.result` in CEL (four values: `error` and
-/// `timed_out` read as `failure`); `None` while the job hasn't ended.
-pub fn job_result(status: JobStatus, result: Option<JobResult>) -> Option<&'static str> {
+/// `timed_out` read as `failure`, an `allowed` failure as `success`); `None`
+/// while the job hasn't ended.
+pub fn job_result(
+    status: JobStatus,
+    result: Option<JobResult>,
+    allowed: bool,
+) -> Option<&'static str> {
     if status != JobStatus::Ended {
         return None;
     }
-    result.map(JobResult::cel)
+    result.map(|r| r.cel_allowed(allowed))
 }
 
 /// A run's status and result from its jobs (server-state.md, section 3),

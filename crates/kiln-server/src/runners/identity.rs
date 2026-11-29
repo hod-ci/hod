@@ -151,7 +151,7 @@ pub(super) async fn mint(
             Some((
                 n.name.clone(),
                 kiln_pipeline::ir::JobResult {
-                    result: kiln_api::JobResult::cel(result).into(),
+                    result: result.cel_allowed(n.allowed).into(),
                     outputs: super::messages::stored_outputs(&n.outputs)
                         .into_iter()
                         .collect(),

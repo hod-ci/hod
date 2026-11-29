@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT j.name, j.result, o.blob_key AS \"blob_key?\", o.size AS \"size?\",\n                      o.sha256 AS \"sha256?\"\n               FROM jobs j\n               LEFT JOIN job_files o ON o.org_id = j.org_id AND o.job_id = j.id\n               WHERE j.org_id = $1 AND j.run_id = $2 AND j.name = ANY($3)\n               ORDER BY j.name, o.blob_key",
+  "query": "SELECT j.name, j.result, j.allowed_failure, o.blob_key AS \"blob_key?\", o.size AS \"size?\",\n                      o.sha256 AS \"sha256?\"\n               FROM jobs j\n               LEFT JOIN job_files o ON o.org_id = j.org_id AND o.job_id = j.id\n               WHERE j.org_id = $1 AND j.run_id = $2 AND j.name = ANY($3)\n               ORDER BY j.name, o.blob_key",
   "describe": {
     "columns": [
       {
@@ -27,6 +27,17 @@
       },
       {
         "ordinal": 2,
+        "name": "allowed_failure",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "jobs",
+            "name": "allowed_failure"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
         "name": "blob_key?",
         "type_info": "Text",
         "origin": {
@@ -37,7 +48,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 4,
         "name": "size?",
         "type_info": "Int8",
         "origin": {
@@ -48,7 +59,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "sha256?",
         "type_info": "Text",
         "origin": {
@@ -71,8 +82,9 @@
       true,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "0108713324d67d1fa448d43be34a998c5a3c25dea9976caaef17ee5c96f1d95a"
+  "hash": "325ceb0a06ab3be5388ccb2e781020ff14e0c247aa1dc1ab590d8bc23c7270dc"
 }
