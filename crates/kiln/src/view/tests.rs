@@ -13,6 +13,7 @@ fn run() -> Run {
     let t = |s: i64| OffsetDateTime::from_unix_timestamp(1_800_000_000 + s).unwrap();
     let job = |name: &str, status, result, start: Option<i64>, end: Option<i64>| Job {
         id: "j".into(),
+        version: 0,
         name: name.into(),
         matrix_of: None,
         concurrency_group: None,
@@ -36,6 +37,7 @@ fn run() -> Run {
     };
     Run {
         id: "r".into(),
+        version: 0,
         org: "acme".into(),
         project: "api".into(),
         number: 412,

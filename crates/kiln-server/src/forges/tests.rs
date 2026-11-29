@@ -3,6 +3,7 @@ use super::*;
 fn job(name: &str, status: JobStatus, result: Option<JobResult>, needs: &[&str]) -> Job {
     Job {
         id: Uuid::now_v7(),
+        version: 0,
         name: name.into(),
         needs: needs.iter().map(|n| n.to_string()).collect(),
         runs_on: vec![],

@@ -550,6 +550,7 @@ pub(super) async fn with_hints(
 pub(super) fn job_to_api(j: kiln_store::Job) -> Job {
     Job {
         id: j.id.to_string(),
+        version: j.version,
         name: j.name,
         matrix_of: Some(j.matrix_of).filter(|m| !m.is_empty()),
         concurrency_group: j.group,
@@ -590,6 +591,7 @@ pub(super) fn to_api(org: &str, r: kiln_store::Run, jobs: Vec<kiln_store::Job>) 
     let jobs = jobs.into_iter().map(job_to_api).collect();
     Run {
         id: r.id.to_string(),
+        version: r.version,
         org: org.to_string(),
         project: r.project,
         number: r.number,

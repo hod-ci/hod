@@ -36,6 +36,89 @@ pub const LOG_EVENT: &str = "log";
 /// ([`LogEnd`]).
 pub const LOG_END_EVENT: &str = "end";
 
+/// `GET /orgs/{org}/events`: the first SSE event ([`Hello`]). A client
+/// refetches what it shows after it, so nothing missed while it was away
+/// stays missed.
+pub const HELLO_EVENT: &str = "hello";
+/// `GET /orgs/{org}/events`: a run changed ([`RunHint`]).
+pub const RUN_EVENT: &str = "run";
+/// `GET /orgs/{org}/events`: a job changed ([`JobHint`]).
+pub const JOB_EVENT: &str = "job";
+/// `GET /orgs/{org}/events`: the client may have missed changes (it fell
+/// behind, or the server lost its database's announcements): refetch what
+/// is shown. Its data is `{}`.
+pub const RESYNC_EVENT: &str = "resync";
+
+/// The data of a [`HELLO_EVENT`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Hello {
+    /// The server's time, so a client can count a running job's time
+    /// without trusting its own clock.
+    #[serde(with = "time::serde::rfc3339")]
+    #[cfg_attr(feature = "openapi", schema(value_type = String, format = DateTime))]
+    pub server_time: OffsetDateTime,
+}
+
+/// The data of a [`RUN_EVENT`]: a run's new version and the fields a run
+/// list shows. Anything else is fetched from `GET …/runs/{number}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct RunHint {
+    /// Run ID (a UUID).
+    pub id: String,
+    /// Project name.
+    pub project: String,
+    /// Run number within the project.
+    pub number: i64,
+    /// Its version now ([`Run::version`]).
+    pub version: i64,
+    /// Status.
+    pub status: RunStatus,
+    /// How it ended; `null` until it has.
+    pub result: Option<RunResult>,
+    /// The run's attempt.
+    pub attempt: i32,
+    /// When its first job was assigned.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>, format = DateTime))]
+    pub started_at: Option<OffsetDateTime>,
+    /// When its last job ended.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>, format = DateTime))]
+    pub finished_at: Option<OffsetDateTime>,
+}
+
+/// The data of a [`JOB_EVENT`]: a job's new version and the fields a run's
+/// job list shows. Steps, attempts and outputs are fetched from
+/// `GET …/jobs/{job}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct JobHint {
+    /// Job ID (a UUID).
+    pub id: String,
+    /// Its run's ID.
+    pub run: String,
+    /// Job name.
+    pub name: String,
+    /// Its version now ([`Job::version`]).
+    pub version: i64,
+    /// Status.
+    pub status: JobStatus,
+    /// How it ended; `null` until it has.
+    pub result: Option<JobResult>,
+    /// Assignments so far.
+    pub attempt: i32,
+    /// When it started.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>, format = DateTime))]
+    pub started_at: Option<OffsetDateTime>,
+    /// When it ended.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>, format = DateTime))]
+    pub finished_at: Option<OffsetDateTime>,
+}
+
 /// The data of a [`LOG_EVENT`]: log text, which starts at `offset` in the
 /// attempt's log.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -129,6 +212,10 @@ pub struct TriggerRun {
 pub struct Run {
     /// Run ID (a UUID).
     pub id: String,
+    /// Change counter: every change to the run adds one. Live updates
+    /// ([`RunHint`]) older than the version held can be dropped.
+    #[serde(default)]
+    pub version: i64,
     /// Org name.
     pub org: String,
     /// Project name.
@@ -183,6 +270,11 @@ pub struct Run {
 pub struct Job {
     /// Job ID (a UUID).
     pub id: String,
+    /// Change counter: every change to the job, its steps or its services
+    /// adds one. Live updates ([`JobHint`]) older than the version held can
+    /// be dropped.
+    #[serde(default)]
+    pub version: i64,
     /// Job name, unique within the run. A matrix instance's adds its
     /// values to the job key: `test (linux, 1.22)`. In URL paths, job names
     /// are percent-encoded.

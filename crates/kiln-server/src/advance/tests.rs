@@ -8,6 +8,7 @@ fn job(name: &str, state: &str, attempt: i32) -> Job {
     };
     Job {
         id: Uuid::now_v7(),
+        version: 0,
         name: name.into(),
         needs: vec![],
         runs_on: vec![],

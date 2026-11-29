@@ -4,6 +4,7 @@ use super::*;
 fn json_shape() {
     let run = Run {
         id: "r".into(),
+        version: 7,
         org: "default".into(),
         project: "app".into(),
         number: 3,
@@ -23,6 +24,7 @@ fn json_shape() {
     };
     let v = serde_json::to_value(&run).unwrap();
     assert_eq!(v["status"], "queued");
+    assert_eq!(v["version"], 7);
     assert_eq!(v["ref"], "refs/heads/main");
     assert_eq!(v["created_at"], "2027-01-15T08:00:00Z");
     assert!(v["started_at"].is_null());

@@ -98,6 +98,14 @@ pub enum Event<'a> {
     },
 }
 
+impl Event<'_> {
+    /// Whether it changes what is shown with its job (steps, services), as
+    /// log bytes don't.
+    fn shown_with_job(&self) -> bool {
+        !matches!(self, Event::Log { .. } | Event::ServiceLog { .. })
+    }
+}
+
 /// Bytes appended to an attempt's stored log.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Chunk {
@@ -204,6 +212,20 @@ impl Store {
         events: &[(u64, Event<'_>)],
     ) -> Result<Option<Stored>> {
         let mut tx = self.pool.begin().await?;
+        // Steps and services are shown with their job, so a batch that
+        // changes them adds one to the job's version, which announces the
+        // run (RUNS_CHANNEL). Log bytes don't. First, so locks are taken
+        // in the order the run's transactions take them: the job, then its
+        // attempt. A retried batch may add one again: harmless.
+        if events.iter().any(|(_, e)| e.shown_with_job()) {
+            sqlx::query!(
+                "UPDATE jobs SET version = version + 1 WHERE org_id = $1 AND id = $2",
+                org.0,
+                job
+            )
+            .execute(&mut *tx)
+            .await?;
+        }
         let Some(row) = sqlx::query!(
             r#"SELECT events_seq, log_received, log_len, log_stored FROM job_attempts
                WHERE org_id = $1 AND job_id = $2 AND attempt = $3

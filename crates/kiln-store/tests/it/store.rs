@@ -569,3 +569,58 @@ fn queries_read_the_time_from_kiln_now() {
         bad.join("\n")
     );
 }
+
+/// Every committed change to a run or its jobs is announced on
+/// RUNS_CHANNEL, once per run per transaction; a rollback announces
+/// nothing.
+#[tokio::test]
+async fn run_changes_are_announced_once_per_transaction() {
+    use kiln_store::runs::{RUNS_CHANNEL, parse_run_change};
+    use std::time::Duration;
+    let Some(store) = database().await else {
+        return;
+    };
+    let org = store.ensure_org("acme").await.unwrap();
+    let p = store
+        .ensure_project(org, "https://x.test/app", "app", "main")
+        .await
+        .unwrap();
+    let mut l = store.listener(&[RUNS_CHANNEL]).await.unwrap();
+    let mut next = async || {
+        tokio::time::timeout(Duration::from_millis(300), l.recv())
+            .await
+            .ok()
+            .map(|n| parse_run_change(&n.unwrap().payload).unwrap())
+    };
+
+    // A run and its two jobs: one announcement.
+    let mut tx = store.begin(org).await.unwrap();
+    let (run, _) = tx.create_run(new_run(p.id, &["a", "b"])).await.unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(next().await, Some((org, run)));
+    assert_eq!(next().await, None);
+    let (r, jobs) = store.get_run(org, run).await.unwrap().unwrap();
+    let (v0, j0) = (r.version, jobs[0].version);
+
+    // Rolled back: nothing.
+    let mut tx = store.begin(org).await.unwrap();
+    tx.lock_run(run).await.unwrap();
+    tx.queue_job(jobs[0].id).await.unwrap();
+    drop(tx);
+    assert_eq!(next().await, None);
+
+    // Both jobs and the run in one transaction: one announcement, and the
+    // versions grew.
+    let mut tx = store.begin(org).await.unwrap();
+    tx.lock_run(run).await.unwrap();
+    tx.queue_job(jobs[0].id).await.unwrap();
+    tx.queue_job(jobs[1].id).await.unwrap();
+    tx.set_run_status(run, RunStatus::Queued, None, false)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(next().await, Some((org, run)));
+    assert_eq!(next().await, None);
+    let (r, jobs) = store.get_run(org, run).await.unwrap().unwrap();
+    assert!(r.version > v0 && jobs[0].version > j0, "{r:?} {jobs:?}");
+}

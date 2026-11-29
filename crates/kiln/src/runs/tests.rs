@@ -7,6 +7,7 @@ fn shows_runs() {
     let job =
         |name: &str, status: JobStatus, end: Option<(JobResult, ReasonCode)>, reason: &str| Job {
             id: String::new(),
+            version: 0,
             name: name.into(),
             matrix_of: None,
             concurrency_group: None,
@@ -26,6 +27,7 @@ fn shows_runs() {
         };
     let run = Run {
         id: "0193".into(),
+        version: 0,
         org: "default".into(),
         project: "app".into(),
         number: 7,
@@ -77,6 +79,7 @@ fn run(
     let created = now - time::Duration::seconds(age);
     Run {
         id: String::new(),
+        version: 0,
         org: "default".into(),
         project: project.into(),
         number,

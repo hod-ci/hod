@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT r.id, p.name AS project, p.repo_url, r.number, r.status, r.result,\n                      r.attempt, r.trigger,\n                      r.sha, r.ref, r.created_at, r.started_at, r.finished_at, r.cancelled_at,\n                      r.concurrency_group\n               FROM runs r JOIN projects p ON p.org_id = r.org_id AND p.id = r.project_id\n               WHERE r.org_id = $1\n                 AND ($2::text IS NULL OR p.name = $2)\n                 AND ($3::uuid IS NULL OR r.id = $3)\n                 AND ($4::uuid IS NULL OR r.id < $4)\n                 AND ($6::text IS NULL OR r.ref = $6)\n                 AND ($7::text IS NULL OR r.sha = $7)\n               ORDER BY r.id DESC\n               LIMIT $5",
+  "query": "SELECT r.id, r.version, p.name AS project, p.repo_url, r.number, r.status, r.result,\n                      r.attempt, r.trigger,\n                      r.sha, r.ref, r.created_at, r.started_at, r.finished_at, r.cancelled_at,\n                      r.concurrency_group\n               FROM runs r JOIN projects p ON p.org_id = r.org_id AND p.id = r.project_id\n               WHERE r.org_id = $1\n                 AND ($2::text IS NULL OR p.name = $2)\n                 AND ($3::uuid IS NULL OR r.id = $3)\n                 AND ($4::uuid IS NULL OR r.id < $4)\n                 AND ($6::text IS NULL OR r.ref = $6)\n                 AND ($7::text IS NULL OR r.sha = $7)\n               ORDER BY r.id DESC\n               LIMIT $5",
   "describe": {
     "columns": [
       {
@@ -16,6 +16,17 @@
       },
       {
         "ordinal": 1,
+        "name": "version",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "runs",
+            "name": "version"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
         "name": "project",
         "type_info": "Text",
         "origin": {
@@ -26,7 +37,7 @@
         }
       },
       {
-        "ordinal": 2,
+        "ordinal": 3,
         "name": "repo_url",
         "type_info": "Text",
         "origin": {
@@ -37,7 +48,7 @@
         }
       },
       {
-        "ordinal": 3,
+        "ordinal": 4,
         "name": "number",
         "type_info": "Int8",
         "origin": {
@@ -48,7 +59,7 @@
         }
       },
       {
-        "ordinal": 4,
+        "ordinal": 5,
         "name": "status",
         "type_info": "Text",
         "origin": {
@@ -59,7 +70,7 @@
         }
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "result",
         "type_info": "Text",
         "origin": {
@@ -70,7 +81,7 @@
         }
       },
       {
-        "ordinal": 6,
+        "ordinal": 7,
         "name": "attempt",
         "type_info": "Int4",
         "origin": {
@@ -81,7 +92,7 @@
         }
       },
       {
-        "ordinal": 7,
+        "ordinal": 8,
         "name": "trigger",
         "type_info": "Text",
         "origin": {
@@ -92,7 +103,7 @@
         }
       },
       {
-        "ordinal": 8,
+        "ordinal": 9,
         "name": "sha",
         "type_info": "Text",
         "origin": {
@@ -103,7 +114,7 @@
         }
       },
       {
-        "ordinal": 9,
+        "ordinal": 10,
         "name": "ref",
         "type_info": "Text",
         "origin": {
@@ -114,7 +125,7 @@
         }
       },
       {
-        "ordinal": 10,
+        "ordinal": 11,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -125,7 +136,7 @@
         }
       },
       {
-        "ordinal": 11,
+        "ordinal": 12,
         "name": "started_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -136,7 +147,7 @@
         }
       },
       {
-        "ordinal": 12,
+        "ordinal": 13,
         "name": "finished_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -147,7 +158,7 @@
         }
       },
       {
-        "ordinal": 13,
+        "ordinal": 14,
         "name": "cancelled_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -158,7 +169,7 @@
         }
       },
       {
-        "ordinal": 14,
+        "ordinal": 15,
         "name": "concurrency_group",
         "type_info": "Text",
         "origin": {
@@ -186,6 +197,7 @@
       false,
       false,
       false,
+      false,
       true,
       false,
       false,
@@ -198,5 +210,5 @@
       true
     ]
   },
-  "hash": "67e56039c63b1a4c1096625ef31daddd6a0f19c49785b6ded60ba229f33fb21b"
+  "hash": "9c9ebe31722baa1b77fcad16799d8a14837613fe0720a920b8d50ff8c4fec7db"
 }

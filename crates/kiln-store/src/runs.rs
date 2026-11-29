@@ -96,11 +96,26 @@ pub struct NewRun {
     pub group: Option<(String, String)>,
 }
 
+/// The `LISTEN` channel on which every change to a run or its jobs is
+/// announced (a trigger on both tables; migration `run_changes`), with
+/// `<org id> <run id>` as the payload: once per run per transaction, at
+/// commit. [`parse_run_change`] reads the payload.
+pub const RUNS_CHANNEL: &str = "kiln_runs";
+
+/// The org and run of a [`RUNS_CHANNEL`] payload. The database wrote it,
+/// so the org is one the store has seen.
+pub fn parse_run_change(payload: &str) -> Option<(OrgId, Uuid)> {
+    let (org, run) = payload.split_once(' ')?;
+    Some((OrgId(org.parse().ok()?), run.parse().ok()?))
+}
+
 /// A run as stored, without the event and IR.
 #[derive(Debug, Clone)]
 pub struct Run {
     /// Run ID.
     pub id: Uuid,
+    /// Change counter: every update adds one (server-state.md, section 1).
+    pub version: i64,
     /// Project name.
     pub project: String,
     /// Project repository URL.
@@ -136,6 +151,9 @@ pub struct Run {
 pub struct Job {
     /// Job ID.
     pub id: Uuid,
+    /// Change counter: every update adds one, and so does a change to its
+    /// steps or services (server-state.md, section 1).
+    pub version: i64,
     /// Job name.
     pub name: String,
     /// Names of the jobs it needs.
@@ -445,7 +463,7 @@ impl Store {
         limit: i64,
     ) -> Result<Vec<Run>> {
         let rows = sqlx::query!(
-            r#"SELECT r.id, p.name AS project, p.repo_url, r.number, r.status, r.result,
+            r#"SELECT r.id, r.version, p.name AS project, p.repo_url, r.number, r.status, r.result,
                       r.attempt, r.trigger,
                       r.sha, r.ref, r.created_at, r.started_at, r.finished_at, r.cancelled_at,
                       r.concurrency_group
@@ -472,6 +490,7 @@ impl Store {
             .map(|r| {
                 Ok(Run {
                     id: r.id,
+                    version: r.version,
                     project: r.project,
                     repo_url: r.repo_url,
                     number: r.number,
@@ -494,7 +513,7 @@ impl Store {
 
 async fn jobs(conn: &mut sqlx::PgConnection, org: OrgId, run: Uuid) -> Result<Vec<Job>> {
     let rows = sqlx::query!(
-        r#"SELECT id, name, needs, runs_on, capabilities, matrix_of, matrix_index, fail_fast,
+        r#"SELECT id, version, name, needs, runs_on, capabilities, matrix_of, matrix_index, fail_fast,
                   max_parallel, concurrency_group, group_joined_at IS NOT NULL AS "joined!",
                   group_admitted_at IS NOT NULL AS "admitted!", allowed_failure, status, result,
                   reason_code, reason, attempt, run_attempt, queued_at, started_at, finished_at
@@ -509,6 +528,7 @@ async fn jobs(conn: &mut sqlx::PgConnection, org: OrgId, run: Uuid) -> Result<Ve
         .map(|r| {
             Ok(Job {
                 id: r.id,
+                version: r.version,
                 name: r.name,
                 needs: r.needs,
                 runs_on: r.runs_on,
