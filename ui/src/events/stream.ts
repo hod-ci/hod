@@ -47,11 +47,14 @@ export interface StreamOptions {
 
 const sleep = (ms: number, signal: AbortSignal) =>
   new Promise<void>((resolve) => {
-    const t = setTimeout(resolve, ms)
-    signal.addEventListener('abort', () => {
+    // The listener goes once the wait ends: one signal lasts every reconnect.
+    const done = () => {
       clearTimeout(t)
+      signal.removeEventListener('abort', done)
       resolve()
-    })
+    }
+    const t = setTimeout(done, ms)
+    signal.addEventListener('abort', done, { once: true })
   })
 
 /** Backoff after `failures` attempts in a row: 0.5 s doubling to 30 s, with jitter. */

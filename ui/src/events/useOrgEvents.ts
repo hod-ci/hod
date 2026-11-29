@@ -89,7 +89,8 @@ export function useOrgEvents(org: string): boolean {
         }
       },
       onUnauthorized: () => {
-        void navigate({ to: '/login', search: { next: window.location.pathname } })
+        const { pathname, search, hash } = window.location
+        void navigate({ to: '/login', search: { next: pathname + search + hash } })
       },
     })
   }, [org, qc, navigate])

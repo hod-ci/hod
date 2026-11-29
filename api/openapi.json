@@ -6959,8 +6959,8 @@
       "session_cookie": {
         "type": "apiKey",
         "in": "cookie",
-        "name": "kiln_session",
-        "description": "The web UI's session cookie (`__Host-kiln_session` over https). Changes must come from Kiln's own pages."
+        "name": "__Host-kiln_session",
+        "description": "The web UI's session cookie: `__Host-kiln_session` over https, `kiln_session_<port>` over plain http. Changes must come from Kiln's own pages."
       }
     }
   },

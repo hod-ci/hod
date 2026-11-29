@@ -7,7 +7,8 @@ import { join } from 'node:path'
 import { brotliCompressSync, constants, gzipSync } from 'node:zlib'
 
 const dir = process.argv[2] ?? 'dist'
-const compressible = /\.(html|js|mjs|css|svg|json|txt|map|wasm)$/
+// Not source maps: kiln-server leaves them out of the binary.
+const compressible = /\.(html|js|mjs|css|svg|json|txt|wasm)$/
 
 async function* files(d) {
   for (const e of await readdir(d, { withFileTypes: true })) {

@@ -63,7 +63,7 @@ pub(super) async fn sign_in(
     headers: HeaderMap,
     ApiJson(req): ApiJson<SignIn>,
 ) -> Result<Response, ApiError> {
-    if !same_origin(&method, &headers) {
+    if !same_origin(&method, &headers, &app.public_url) {
         return Err(cross_site());
     }
     let admin = app.admin.fingerprint();
@@ -109,11 +109,11 @@ pub(super) async fn sign_out(
     method: Method,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
-    if !same_origin(&method, &headers) {
+    if !same_origin(&method, &headers, &app.public_url) {
         return Err(cross_site());
     }
     // Ending a session needs its token, so this needs no other proof.
-    if let Some(session) = cookie(&headers, session_cookie_name(&app.public_url)) {
+    if let Some(session) = cookie(&headers, &session_cookie_name(&app.public_url)) {
         app.store.delete_session(&tokens::hash(session)).await?;
     }
     Ok(with_cookie(&app, "", 0))

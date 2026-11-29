@@ -213,6 +213,10 @@ pub const RESERVED_ORG_NAMES: &[&str] = &[
     "readyz",
 ];
 
+/// The web UI's files at the top of ui/dist (ui/public), which ui.rs serves
+/// before any `/<org>` page: an org named after one would never show.
+pub const UI_ROOT_FILES: &[&str] = &["favicon.svg", "index.html", "theme.js"];
+
 impl Config {
     /// Reads `file` (if given), then applies the environment as read by
     /// `env`: `KILN_LISTEN`, `KILN_PUBLIC_URL`, `DATABASE_URL`,
@@ -300,7 +304,7 @@ impl Config {
                 "org name {org:?}: use letters, digits, '.', '_' and '-' (it appears in API URLs)"
             ));
         }
-        if RESERVED_ORG_NAMES.contains(&org.as_str()) {
+        if RESERVED_ORG_NAMES.contains(&org.as_str()) || UI_ROOT_FILES.contains(&org.as_str()) {
             return Err(format!(
                 "org name {org:?} is taken by the server's own paths: choose another (the web UI serves orgs at /<org>)"
             ));

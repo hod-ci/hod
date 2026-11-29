@@ -57,8 +57,9 @@ async fn schema_has_the_dispatch_index_and_org_first_keys() {
         "{indexes:#?}"
     );
     // Every org-data table's primary key starts with org_id (ADR-0011).
-    // Server-wide tables are not org data: server_keys, and oidc_keys,
-    // the signing keys every org's issuer publishes.
+    // Server-wide tables are not org data: server_keys, oidc_keys, the
+    // signing keys every org's issuer publishes, and the web UI's sessions
+    // and login codes, which are the admin's.
     let firsts: Vec<(String, String)> = sqlx::query_as(
         "SELECT t.relname::text, a.attname::text
          FROM pg_index i
@@ -67,7 +68,7 @@ async fn schema_has_the_dispatch_index_and_org_first_keys() {
          JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = i.indkey[0]
          WHERE i.indisprimary AND n.nspname = 'public'
            AND t.relname NOT IN ('orgs', 'server_keys', 'oidc_keys', 'reason_codes',
-                                 '_sqlx_migrations')",
+                                 'ui_sessions', 'ui_login_codes', '_sqlx_migrations')",
     )
     .fetch_all(store.pool())
     .await

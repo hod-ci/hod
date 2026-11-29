@@ -10,6 +10,11 @@ use serde_json::json;
 
 use crate::sse::SseStream;
 
+/// The session cookie's name on a plain-http server: by its port.
+fn cookie_name(s: &TestServer) -> String {
+    format!("kiln_session_{}", s.url.rsplit(':').next().unwrap())
+}
+
 /// What a browser's `fetch` from Kiln's own pages sends.
 const SAME_ORIGIN: (&str, &str) = ("sec-fetch-site", "same-origin");
 
@@ -68,9 +73,13 @@ async fn a_login_code_signs_a_browser_in_once() {
     let (status, cookie) = sign_in(&s, json!({ "code": code })).await;
     assert_eq!(status, 204);
     let cookie = cookie.unwrap();
-    assert!(cookie.starts_with("kiln_session=ksess_"), "{cookie}");
+    let name = cookie_name(&s);
+    assert!(cookie.starts_with(&format!("{name}=ksess_")), "{cookie}");
     assert_eq!(server_info(&s, &cookie).await, 200);
-    assert_eq!(server_info(&s, "kiln_session=ksess_nope").await, 401);
+    assert_eq!(server_info(&s, &format!("{name}=ksess_nope")).await, 401);
+    // Another server's cookie on the same host isn't this one's.
+    let elsewhere = cookie.replacen(&name, "kiln_session_1", 1);
+    assert_eq!(server_info(&s, &elsewhere).await, 401);
 
     // Once only.
     assert_eq!(sign_in(&s, json!({ "code": code })).await, (403, None));
@@ -181,7 +190,7 @@ async fn sessions_end() {
     }
 
     // Made with another admin token: changing the token ends sessions.
-    let other = "kiln_session=ksess_from_an_old_token";
+    let other = &format!("{}=ksess_from_an_old_token", cookie_name(&s));
     s.app
         .store
         .create_session(
@@ -205,7 +214,7 @@ async fn sessions_end() {
     assert_eq!(r.status(), 204);
     let cleared = r.headers().get(SET_COOKIE).unwrap().to_str().unwrap();
     assert!(
-        cleared.starts_with("kiln_session=;") && cleared.contains("Max-Age=0"),
+        cleared.starts_with(&format!("{}=;", cookie_name(&s))) && cleared.contains("Max-Age=0"),
         "{cleared}"
     );
     assert_eq!(server_info(&s, &mine).await, 401);

@@ -544,7 +544,7 @@ fn job_files_limit_defaults_to_10_gib() {
 #[test]
 fn org_names_the_servers_paths_use_are_refused() {
     let base = [("DATABASE_URL", "x"), ("KILN_ADMIN_TOKEN", TOKEN)];
-    for name in ["api", "login", "assets"] {
+    for name in ["api", "login", "assets", "favicon.svg", "theme.js"] {
         let mut vars = base.to_vec();
         vars.push(("KILN_ORG", name));
         let e = Config::load(None, env(&vars)).err().unwrap();

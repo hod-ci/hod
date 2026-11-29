@@ -185,7 +185,7 @@ const NOT_BUILT: &str = r#"<!doctype html>
 <h1>Kiln's web UI isn't built into this server</h1>
 <p>The API works (<code>/api/v1</code>). To get the UI, build it and then the server with it:</p>
 <p><code>just ui-build</code><br><code>cargo build -p kiln-server --features ui</code></p>
-<p>Release builds and the Docker image include it.</p>
+<p>The Docker image, which is how the server is released, includes it.</p>
 </main></body>
 </html>
 "#;

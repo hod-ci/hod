@@ -68,14 +68,27 @@ pub fn bearer(headers: &HeaderMap) -> Option<&str> {
         .filter(|t| !t.is_empty())
 }
 
-/// The session cookie's name: with the `__Host-` prefix, which browsers
-/// accept only over https, when the server's public URL is https.
-pub fn session_cookie_name(public_url: &str) -> &'static str {
+/// The session cookie's name. Over https, `__Host-kiln_session`: browsers
+/// accept the prefix only there, and https servers have hosts of their
+/// own. Over plain http, `kiln_session_<port>`: cookies aren't kept apart
+/// by port, so servers side by side on one host (development, tests,
+/// worktrees) would otherwise sign each other out.
+pub fn session_cookie_name(public_url: &str) -> String {
     if public_url.starts_with("https://") {
-        "__Host-kiln_session"
-    } else {
-        "kiln_session"
+        return "__Host-kiln_session".into();
     }
+    let authority = public_url
+        .split_once("://")
+        .map_or(public_url, |(_, rest)| rest)
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or_default();
+    let port = authority
+        .rsplit_once(':')
+        .map(|(_, p)| p)
+        .filter(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+        .unwrap_or("80");
+    format!("kiln_session_{port}")
 }
 
 /// The value of cookie `name`, if the request sends it.
@@ -95,9 +108,12 @@ pub fn cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
 /// safe methods always may; others only from the server's own pages. This
 /// is the check Go 1.25's `CrossOriginProtection` makes: `Sec-Fetch-Site`
 /// must be `same-origin` or `none` (typed in, or a bookmark); a browser
-/// that doesn't send it sends `Origin`, whose host must be the request's
-/// `Host`. A request with neither isn't from a browser page.
-pub fn same_origin(method: &Method, headers: &HeaderMap) -> bool {
+/// that doesn't send it (browsers send it only over https and to
+/// localhost) sends `Origin`, which must be the server's public URL's
+/// origin or have the request's `Host` as its host. The public URL covers
+/// a reverse proxy that rewrites `Host`. A request with neither header
+/// isn't from a browser page.
+pub fn same_origin(method: &Method, headers: &HeaderMap, public_url: &str) -> bool {
     if matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS) {
         return true;
     }
@@ -108,6 +124,9 @@ pub fn same_origin(method: &Method, headers: &HeaderMap) -> bool {
     match get(header::ORIGIN) {
         None => true,
         Some(origin) => {
+            if origin_of(public_url).is_some_and(|o| o.eq_ignore_ascii_case(origin)) {
+                return true;
+            }
             let host = origin
                 .split_once("://")
                 .map(|(_, rest)| rest)
@@ -115,6 +134,14 @@ pub fn same_origin(method: &Method, headers: &HeaderMap) -> bool {
             get(header::HOST).is_some_and(|h| !host.is_empty() && h.eq_ignore_ascii_case(host))
         }
     }
+}
+
+/// `scheme://host[:port]` of a URL, as browsers send it in `Origin`.
+fn origin_of(url: &str) -> Option<&str> {
+    let (scheme, rest) = url.split_once("://")?;
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    (!scheme.is_empty() && !authority.is_empty())
+        .then(|| &url[..scheme.len() + 3 + authority.len()])
 }
 
 #[cfg(test)]
@@ -143,49 +170,60 @@ mod tests {
             session_cookie_name("https://ci.example.com"),
             "__Host-kiln_session"
         );
-        assert_eq!(session_cookie_name("http://localhost:8090"), "kiln_session");
+        assert_eq!(
+            session_cookie_name("http://localhost:8090"),
+            "kiln_session_8090"
+        );
+        assert_eq!(session_cookie_name("http://ci.lan/"), "kiln_session_80");
+        assert_eq!(
+            session_cookie_name("http://[::1]:9000/x"),
+            "kiln_session_9000"
+        );
+        assert_eq!(session_cookie_name("http://[::1]"), "kiln_session_80");
     }
 
     #[test]
     fn refuses_cross_site_changes() {
         let post = Method::POST;
+        let public = "http://ci:8090";
+        let ok = |pairs: &[(&'static str, &str)]| same_origin(&post, &with(pairs), public);
         // Fetch Metadata decides when it's there.
-        assert!(same_origin(
-            &post,
-            &with(&[("sec-fetch-site", "same-origin")])
-        ));
-        assert!(same_origin(&post, &with(&[("sec-fetch-site", "none")])));
-        assert!(!same_origin(
-            &post,
-            &with(&[("sec-fetch-site", "same-site")])
-        ));
-        assert!(!same_origin(
-            &post,
-            &with(&[
-                ("sec-fetch-site", "cross-site"),
-                ("origin", "http://ci:8090"),
-                ("host", "ci:8090")
-            ])
-        ));
+        assert!(ok(&[("sec-fetch-site", "same-origin")]));
+        assert!(ok(&[("sec-fetch-site", "none")]));
+        assert!(!ok(&[("sec-fetch-site", "same-site")]));
+        assert!(!ok(&[
+            ("sec-fetch-site", "cross-site"),
+            ("origin", "http://ci:8090"),
+            ("host", "ci:8090")
+        ]));
         // Else Origin against Host.
+        assert!(ok(&[("origin", "http://ci:8090"), ("host", "ci:8090")]));
+        assert!(!ok(&[
+            ("origin", "https://evil.example"),
+            ("host", "ci:8090")
+        ]));
+        assert!(!ok(&[("origin", "null"), ("host", "ci:8090")]));
+        // Or against the public URL, when a proxy rewrote Host.
+        assert!(ok(&[
+            ("origin", "http://ci:8090"),
+            ("host", "127.0.0.1:9000")
+        ]));
         assert!(same_origin(
             &post,
-            &with(&[("origin", "http://ci:8090"), ("host", "ci:8090")])
+            &with(&[("origin", "https://ci.example.com")]),
+            "https://ci.example.com/"
         ));
-        assert!(!same_origin(
-            &post,
-            &with(&[("origin", "https://evil.example"), ("host", "ci:8090")])
-        ));
-        assert!(!same_origin(
-            &post,
-            &with(&[("origin", "null"), ("host", "ci:8090")])
-        ));
+        assert!(!ok(&[
+            ("origin", "http://ci:8091"),
+            ("host", "127.0.0.1:9000")
+        ]));
         // Neither: not a browser page.
-        assert!(same_origin(&post, &HeaderMap::new()));
+        assert!(same_origin(&post, &HeaderMap::new(), public));
         // Reading is always allowed.
         assert!(same_origin(
             &Method::GET,
-            &with(&[("sec-fetch-site", "cross-site")])
+            &with(&[("sec-fetch-site", "cross-site")]),
+            public
         ));
     }
 

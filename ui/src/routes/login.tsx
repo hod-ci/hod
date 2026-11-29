@@ -41,7 +41,8 @@ function Login() {
     try {
       await call(api.POST('/api/v1/sessions', { body }))
       qc.clear()
-      await navigate({ to: safeNext(next), replace: true })
+      // `href`, not `to`: `next` is a whole path, with any search and hash.
+      await navigate({ href: safeNext(next), replace: true })
     } catch (e) {
       setError({ error: e, via: 'code' in body ? 'code' : 'token' })
       setBusy(false)

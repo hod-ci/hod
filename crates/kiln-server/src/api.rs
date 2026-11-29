@@ -73,13 +73,13 @@ impl Modify for AdminToken {
             "admin_token",
             SecurityScheme::Http(Http::new(HttpAuthScheme::Bearer)),
         );
-        // The web UI's session (rest-api.md, section 7): `kiln_session`, or
-        // `__Host-kiln_session` when the server's public URL is https.
+        // The web UI's session (rest-api.md, section 7): `__Host-kiln_session`
+        // when the server's public URL is https, else `kiln_session_<port>`.
         components.add_security_scheme(
             "session_cookie",
             SecurityScheme::ApiKey(ApiKey::Cookie(ApiKeyValue::with_description(
-                "kiln_session",
-                "The web UI's session cookie (`__Host-kiln_session` over https). Changes must come from Kiln's own pages.",
+                "__Host-kiln_session",
+                "The web UI's session cookie: `__Host-kiln_session` over https, `kiln_session_<port>` over plain http. Changes must come from Kiln's own pages.",
             ))),
         );
     }
@@ -287,7 +287,7 @@ impl FromRequestParts<Arc<App>> for Admin {
             Err(AuthError::Missing) => {}
         }
         let name = crate::auth::session_cookie_name(&app.public_url);
-        let Some(session) = crate::auth::cookie(&parts.headers, name) else {
+        let Some(session) = crate::auth::cookie(&parts.headers, &name) else {
             return Err(ApiError::new(
                 StatusCode::UNAUTHORIZED,
                 "missing bearer token (Authorization: Bearer <admin token>)",
@@ -307,7 +307,7 @@ impl FromRequestParts<Arc<App>> for Admin {
                 "the session has ended: sign in again",
             ));
         }
-        if !crate::auth::same_origin(&parts.method, &parts.headers) {
+        if !crate::auth::same_origin(&parts.method, &parts.headers, &app.public_url) {
             return Err(cross_site());
         }
         Ok(Admin)
