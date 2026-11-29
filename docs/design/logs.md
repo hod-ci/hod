@@ -2,7 +2,7 @@
 
 How Kiln turns what a job prints into something people and agents can read: the terminal model on the server, the rows it produces, the API that serves them, and the log viewer in the web UI.
 
-Not built yet; the choices in section 11 were taken 2026-11-29. What exists today is the log hub from walking-skeleton phase 8: runners send raw bytes in chunks, the server keeps them in `log_chunks` and then one blob per attempt, and `GET …/log` and `…/log/stream` serve the bytes by offset ([rest-api.md](rest-api.md), section 5). This design keeps all of that and adds rows on top. It answers the "Logs" questions in [ui.md](ui.md), section 3.
+Being built (UI phase 2); the choices in section 11 were taken 2026-11-29. What exists today is the log hub from walking-skeleton phase 8: runners send raw bytes in chunks, the server keeps them in `log_chunks` and then one blob per attempt, and `GET …/log` and `…/log/stream` serve the bytes by offset ([rest-api.md](rest-api.md), section 5). This design keeps all of that and adds rows on top. It answers the "Logs" questions in [ui.md](ui.md), section 3.
 
 Background: how Buildkite, GitHub Actions and GitLab render logs and where they fail (sources at the end), and [ai-agents.md](../research/ai-agents.md) on why agents need addressable rows.
 
@@ -102,7 +102,9 @@ A final row is:
 | `ts` | Unix milliseconds of its first byte |
 | `part` | `setup`, a step index, or a service name; services have logs of their own with their own numbers |
 | `group` | The innermost group it belongs to (section 4), if any |
-| `flags` | `kiln` (a message from Kiln itself), `cut` (longer than 64 KiB), `masked` (contains a masked secret), `rewritten` (with a count), `stderr` (section 9) |
+| `flags` | `kiln` (a message from Kiln itself), `cut` (longer than 64 KiB), `rewritten` (with a count). Later: `masked` (contains a masked secret) and `stderr` (section 9), which need the runner to say so |
+| `mark` | `error`, `warning` or `notice`, with the file, line, column and title, when the program tagged the row (section 4) |
+| `cols` | Its width in terminal columns, for exact wrapped heights (section 8) |
 | `spans` | The text as runs of one style each |
 | `plain` | The text with no styles, for search, copy and agents |
 
@@ -120,7 +122,23 @@ Styles repeat a lot, so stored and sent rows refer to a per-log style table rath
 
 ### Kiln's own messages
 
-What Kiln itself says (cache hit or miss, image pulled, step skipped and why, timed out, retrying, a secret masked) is flagged `kiln` and shown differently from program output. Today the runner prints these as text into the log; they should come as structured events, so the viewer can render them and agents can read them without parsing English.
+What Kiln itself says (cache hit or miss, image pulled, step skipped and why, timed out, retrying) is flagged `kiln` and shown differently from program output. The runner sends each of these messages as a chunk of its own with `kiln: true` on its `LogChunk`, so a program can't fake one by printing `kiln: …`. Fully structured messages, which agents could read without parsing English, can come later.
+
+### Marks: errors and warnings are tagged, never guessed
+
+A row is an error, a warning or a notice only when the program that printed it said so, with GitHub's workflow commands:
+
+```
+::error file=src/a.rs,line=3,col=7,title=E0308::mismatched types
+::warning::deprecated flag --foo
+::notice::cache restored
+```
+
+The command row becomes a row showing the message, with `mark` set to its level, file, line, column and title. Many tools print this format already (`ruff --output-format=github`, ESLint and Biome's GitHub reporters, golangci-lint), so they need nothing new. `::stop-commands::TOKEN` turns commands off until `::TOKEN::`, as on GitHub, for printing untrusted text that might contain them.
+
+Kiln doesn't guess. LLM triage tools find error lines with keyword lists (`error`, `fatal`, `panic`, …) plus a diff against recent successful runs (LogSage; SAP HANA's study), and both report false positives that a careful filter then removes. Guessed lines can come later with triage, stored as hints next to the rows, never as marks. A failed job with no marks opens at the end of its failed step, where most failures show (Buildkite's MCP server recommends its tail tool for that reason).
+
+Marks are presentation only: they never change a job's result.
 
 ### Attempts, services and post steps
 
@@ -142,10 +160,14 @@ All of them take `?attempt=`, and the same exist for services. `plain` and the s
 
 ## 6. Storage
 
-- **While an attempt runs,** chunks wait in `log_chunks` as today. Final rows are written next to them as they're produced, so a restarted server doesn't rebuild them; the model's state (cursor, style, live area) is small and is saved with each batch.
-- **When the attempt ends,** the rows become blob segments of a few thousand rows each, compressed one by one, plus an index from line number to segment. That index is what lets the viewer jump to row 1,500,000 without reading the rest, which was the open question about reading compressed logs in the middle.
-- **The overview and search index** are built in the same pass. Search starts as a scan of the `plain` text segment by segment (fast enough for most logs), with an n-gram index added if large logs need it.
+- **While an attempt runs,** chunks wait in `log_chunks` as today. Rows are built in the same transaction that stores a batch's bytes, so bytes and rows commit together and a restarted server doesn't rebuild them. Four tables hold them, keyed by attempt and log (the job's, or a service's):
+  - `log_models`: the model's saved state (cursor, current style, the style table, the live area, the parser's unfinished escape sequence) and how many bytes it has read.
+  - `log_segments`: final rows, one segment per batch, as compressed JSON lines, with their line range, time range and error and warning counts.
+  - `log_groups` and `log_marks`: the group tree with line ranges, and the marked rows. Both are small and capped (section 7).
+- **When the attempt ends,** segments are merged into ones of about 4,096 rows, written one after another into one blob per log (`logs/{job}/{attempt}.rows`), and the segment table keeps each one's place in the blob. That index is what lets the viewer jump to row 1,500,000 without reading the rest, which was the open question about reading compressed logs in the middle.
+- **The overview** comes from the segments' counts and the marks. **Search** is a scan of the `plain` text segment by segment (fast enough for most logs), with an n-gram index added if large logs need it.
 - The raw blob stays, for "download raw" and `kiln logs`.
+- **Logs from before rows existed** get their rows built once from the raw blob the first time they are read, with step boundaries and times from the `steps` table, and are stored like any other.
 
 ## 7. Limits
 
@@ -157,7 +179,9 @@ Logs come from untrusted programs. Every structure has a cap, and hitting one is
 | Live area | 50 rows | The oldest live row becomes final |
 | Escape sequence length (OSC, CSI parameters) | `vte`'s own bounds, plus 4 KiB for OSC 8 URLs | The sequence is dropped |
 | Style table | 4,096 styles per log | Further new styles fall back to the nearest existing one |
-| Log size | Per org, default 100 MiB per attempt | The job is failed with reason `log_limit`, and what came before is kept (GitLab fails the job at its 100 MB default; Buildkite cancels it at 1 GiB) |
+| Groups | 10,000 per log | Further group markers stay plain text |
+| Marks | 10,000 per log | Further workflow commands stay plain text |
+| Log size | 100 MiB per attempt, a server setting (per org later) | The job is failed with reason `log_limit`, and what came before is kept (GitLab fails the job at its 100 MB default; Buildkite cancels it at 1 GiB) |
 
 Ignored sequences are counted per log, so a program the model handles badly shows up in the numbers rather than as silent garbage.
 
@@ -171,7 +195,7 @@ Ignored sequences are counted per log, so a program the model handles badly show
 
 ### Opening and following
 
-- A failed job opens at its first error, with the failed step's group open and the setup folded (as Buildkite folds its system groups).
+- A failed job opens at its first error mark, or at the end of its failed step if nothing was marked, with the failed step's group open and the setup folded (as Buildkite folds its system groups).
 - Any other job opens at the end of the log, loading only the last screen (`?tail=`), and scrolling up loads earlier rows.
 - While a job runs, the viewer follows the end. When the user scrolls up it stops following and shows "↓ 2,341 new lines". Streamed rows are applied once per animation frame, so a test printing 10,000 lines a second costs one update per frame.
 
@@ -222,10 +246,13 @@ Taken 2026-11-29 as defaults that match what other CI systems do:
 3. **The first version has all of section 2:** colours and styles, `\r`, cursor movement and erasing, OSC 8 links and the alternate screen. With `vte` parsing, links and the alternate screen are a few cases each. Inline images come later.
 4. **Rewritten text isn't kept as rows.** A progress bar redrawn 300 times is one row flagged `rewritten`; the raw log keeps every version. (Buildkite's MCP server keeps lines that were printed and then cleared; an agent that needs them can read the raw log.)
 5. **Rows are built in the log hub,** not on the runner: one place and one version of the model, and runners stay simple.
+6. **Errors and warnings are tagged, never guessed** (section 4): GitHub's workflow commands are the one tag syntax, because tools already print it. A Kiln escape sequence of its own, invisible in a terminal, waits for a need that GitHub's commands can't meet.
+7. **Kiln's own messages are a flag on the runner's chunk,** not text a program could print.
 
 ## Sources
 
 - Buildkite: [managing log output](https://buildkite.com/docs/builds/managing-log-output), [designing log navigation tools in the MCP server](https://buildkite.com/resources/blog/designing-log-navigation-tools-in-the-buildkite-mcp-server/), [terminal-to-html](https://buildkite.com/blog/terminal-open-source-ansi-to-html-renderer), [changelog](https://buildkite.com/resources/changelog/tag/features), [job logs limited to 1 GiB](https://buildkite.com/resources/changelog/405-job-logs-are-limited-to-1-gib/).
 - GitHub: [how GitHub Actions renders large-scale logs](https://github.blog/engineering/architecture-optimization/how-github-actions-renders-large-scale-logs), [InfoQ summary](https://www.infoq.com/news/2021/03/large-logs-ux-github), [a browser extension for searching large logs](https://github.com/laurent22/github-actions-logs-extension), [backscroll for streaming logs (2024)](https://github.blog/changelog/2024-04-30-github-actions-ui-improvements/).
 - GitLab: [CI/CD job logs](https://docs.gitlab.com/ci/jobs/job_logs), [job log size limit](https://docs.gitlab.com/administration/cicd/job_logs), [the viewer showing only the last 500 KB](https://gitlab.com/gitlab-org/gitlab/-/issues/295654), [runner MR on collapsible sections](https://gitlab.com/gitlab-org/gitlab-runner/-/merge_requests/4272).
+- Finding errors: [LogSage](https://arxiv.org/abs/2506.03691) (keywords, tail priority and a diff against recent green runs, for LLM root-cause analysis), [failure management in SAP HANA's CI with LLMs](https://arxiv.org/abs/2602.06709), [GitHub workflow commands](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands), [TeamCity service messages](https://www.jetbrains.com/help/teamcity/service-messages.html).
 - Terminals: [OSC 8 hyperlinks](https://gist.github.com/egmontkob/eb114294efbcd5adb1944c9f3cb5feda), [hterm control sequences](https://chromium.googlesource.com/apps/libapps/+show/HEAD/hterm/docs/ControlSequences.md), [`vte`](https://crates.io/crates/vte).
