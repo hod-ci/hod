@@ -29,30 +29,14 @@ pub fn pattern_error(p: &str) -> Option<String> {
     None
 }
 
-/// Whether `pattern` covers the full ref name `r`.
+/// Whether `pattern` covers the full ref name `r`. Linear in their
+/// lengths ([`crate::plan::glob_match`], whose `*` doesn't cross `/`
+/// either): patterns come from pipelines and names from pushes, and a
+/// backtracking matcher took exponential time on the git proxy (bug sweep
+/// 2026-11-29, #16). [`pattern_error`] refuses `?`, `[` and `\`, so a
+/// valid pattern means here what it says above.
 pub fn matches(pattern: &str, r: &str) -> bool {
-    fn go(p: &[u8], r: &[u8]) -> bool {
-        match p.split_first() {
-            None => r.is_empty(),
-            Some((b'*', rest)) => {
-                // Match as little as possible first, never across '/'.
-                let mut i = 0;
-                loop {
-                    if go(rest, &r[i..]) {
-                        return true;
-                    }
-                    if i == r.len() || r[i] == b'/' {
-                        return false;
-                    }
-                    i += 1;
-                }
-            }
-            Some((c, rest)) => r
-                .split_first()
-                .is_some_and(|(rc, rr)| rc == c && go(rest, rr)),
-        }
-    }
-    go(pattern.as_bytes(), r.as_bytes())
+    crate::plan::glob_match(pattern, r)
 }
 
 /// Whether any of `patterns` covers `r`.
@@ -63,6 +47,20 @@ pub fn allowed(patterns: &[String], r: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn many_stars_match_in_linear_time() {
+        let pattern = format!("refs/heads/{}b", "*a".repeat(10));
+        let name = format!("refs/heads/{}", "a".repeat(200));
+        let t = std::time::Instant::now();
+        assert!(!matches(&pattern, &name));
+        assert!(matches(&pattern, &format!("{name}b")));
+        assert!(
+            t.elapsed() < std::time::Duration::from_secs(1),
+            "{:?}",
+            t.elapsed()
+        );
+    }
 
     #[test]
     fn patterns_match_within_a_segment() {
