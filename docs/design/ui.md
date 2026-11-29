@@ -1,16 +1,49 @@
 # Web UI
 
-The UI isn't built yet. Live log streaming, which it will use, is: Server-Sent Events per job ([rest-api.md](rest-api.md), section 5). Background: [VISION.md](../../VISION.md) ("Look and feel"), [ARCHITECTURE.md](../../ARCHITECTURE.md) ("Web UI"), and [research on live updates](../research/live-updates.md).
+The UI isn't built yet. Live log streaming, which it will use, is: Server-Sent Events per job ([rest-api.md](rest-api.md), section 5). Background: [VISION.md](../../VISION.md) ("Look and feel"), [ARCHITECTURE.md](../../ARCHITECTURE.md) ("Web UI"), [research on live updates](../research/live-updates.md), and [research on the stack and product](../research/ui.md) (2026-11-29). The log viewer has its own design: [logs.md](logs.md).
 
 ## 1. Principles
 
-- React, TanStack Router and Query, Vite and Tailwind, embedded in the server binary at build time.
-- The UI uses only the public API ([rest-api.md](rest-api.md)). There are no private endpoints, so the CLI, scripts and the MCP server can do whatever the UI does.
+- A React app rendered in the browser and embedded in the server binary at build time (sections 2 and 3).
+- The UI uses only the public API ([rest-api.md](rest-api.md)). There are no private endpoints, so the CLI, scripts and the MCP server can do whatever the UI does (section 3).
+- Few moving parts: one renderer per thing, no GPU drawing, no sync engine, no JavaScript server.
 - Dense, fast, calm and keyboard-first, with a command palette (⌘K) everywhere. Color only carries state.
 - Real-time everywhere: no refresh button, no spinners on pages already visited, nothing stale.
 - The footer shows the server's version, its licence (AGPL-3.0-only) and a "Source" link to `ServerInfo.source` (`GET /api/v1/server`). Whoever runs a modified server must offer its users the source (AGPL-3.0, section 13); the link keeps that a one-line change (`SOURCE_REPOSITORY` in kiln-server).
 
-## 2. Live updates
+## 2. Stack
+
+Chosen 2026-11-29; the options looked at and the reasons are in [the research](../research/ui.md).
+
+| Layer | Choice |
+|---|---|
+| Framework | React 19 with the React Compiler |
+| Routing and data | TanStack Router, TanStack Query, and TanStack DB for live queries over data kept in the browser (section 4). No TanStack Start |
+| API types | Generated from `api/openapi.json` (`openapi-typescript` and `openapi-fetch`); protobuf-es stays for the TypeScript SDK |
+| Styling | Tailwind v4, with tokens exported from the FigCraft mockups (`docs/design/mockups/kiln-ui.figcraft`) as `@theme`. No shadcn styles |
+| Components | Plain HTML where it's enough (`<dialog>`, `popover`, anchor positioning), and Base UI for menus, popovers, tooltips, tabs, selects and the combobox behind ⌘K, all styled by Kiln in its own `ui/` components |
+| Tables | TanStack Table v9 (the first that works with the React Compiler) and TanStack Virtual |
+| Grids and trees | Kiln's own keyboard handling, following the W3C grid and tree patterns; React Aria's `useGridList` and `useTree` hooks if that proves fiddly |
+| Job graph | React Flow with elkjs for layout, at every size; large matrices collapse into an expandable group |
+| Log viewer | Its own component ([logs.md](logs.md), section 8) |
+| Kiln's code in the browser | `kiln-pipeline` and `kiln-cel` compiled to WebAssembly: the job graph from the real compiler, why a job was skipped, what a diff would run |
+| Tooling | Vite, Vitest, Biome, pnpm (with `minimumReleaseAge` and install scripts off), Playwright |
+
+**The look:** Ember accent and cyan for running (in the FigCraft file), Railway and Buildkite as references. No Inter; a distinctive monospace for logs and data; Buildkite-level density; colour only for state, and always with an icon or text beside it; motion only for state changes, and none when the OS asks for reduced motion.
+
+**Speed** comes from the data layer, not the framework: fetching on hover and focus, cached data shown at once, actions that show their result immediately, virtual lists, and a budget of 100 ms per interaction checked in CI.
+
+## 3. The app and the server
+
+- **Rendered in the browser.** The server serves `index.html` and the built files. There's no JavaScript server and no server rendering ([research](../research/ui.md#rendering-in-the-browser-not-on-the-server)).
+- **The first screen's data is in the page.** For a page such as `/…/runs/142`, the server puts the JSON that page needs (from the same public endpoints) into `index.html`, and TanStack Query starts with it cached, so the first load needs no second request.
+- **Link previews.** The same pages carry Open Graph tags (run title, status, branch, duration), because Slack's and other crawlers don't run JavaScript.
+- **Embedded behind a cargo feature.** `ui/` is built by Vite into `ui/dist`, pre-compressed, and embedded by `kiln-server` with the `ui` feature. Without it, the server serves a page saying the UI isn't built, so working on the Rust code never needs Node. The Dockerfile and the release `dist` job build the UI in a Node stage first.
+- **In development,** Vite's dev server forwards `/api` to `just dev`. `just ui-types` regenerates the API types after `just openapi`, and CI fails when they're stale.
+- **Licences:** the UI ships inside the AGPL server, so npm packages get a licence check alongside `cargo-deny`.
+- **Public API, with stability marks.** Every endpoint is marked `stable` or `experimental` in the OpenAPI document. Experimental endpoints are public and documented but may change; new UI features start there, and a CI check keeps stable ones from breaking. Endpoints shaped for whole screens (a run with its jobs, steps and failure summary) are public too, because agents want the same data. Field selection and `include=` let the UI and agents fetch a screen in one request.
+
+## 4. Live updates
 
 **Decision: SSE events that hint at changes, row versions to order them, and a refetch after every reconnect. No sync engine and no change log.**
 
@@ -27,11 +60,11 @@ What CI needs is push while someone is watching a run that changes constantly.
 - **Order:** the client keeps the version of each row it holds and drops any event older than that.
 - **Reconnect:** after a dropped connection or a sleeping laptop, the client refetches what's on screen, then subscribes again. A missed event costs one refetch, never lost data.
 - **Topics:** a client subscribes to what it shows: an org's runs, a project's runs, or one run with its jobs. The server checks each subscription against the viewer's access, as Mercure does with per-topic authorization.
-- **Logs are separate.** Log bytes never go through this stream. They have their own reads by offset ([rest-api.md](rest-api.md), section 5), and their own live stream (rest-api.md, section 5).
+- **Logs are separate.** Log text never goes through this stream. It has its own reads and live stream: bytes by offset today ([rest-api.md](rest-api.md), section 5), and rows by line number as proposed in [logs.md](logs.md).
 
 ### On the client
 
-- **Cache:** TanStack Query shows the cached result at once and refreshes it in the background. Events update or invalidate cached queries. There is no IndexedDB store; an old run opens after one request, then stays cached for the session.
+- **Cache:** TanStack Query shows the cached result at once and refreshes it in the background. Events update or invalidate cached queries. TanStack DB keeps lists the UI filters and joins live (runs, jobs, agents) as collections, so a filter change is a query in the browser rather than a request; it's a release candidate (1.0 RC1, 2026-10-29), and Query alone remains the fallback. There is no IndexedDB store; an old run opens after one request, then stays cached for the session.
 - **Optimistic actions:** cancel, rerun, approve and quarantine update the screen at once. Each request carries an action ID, so the server applies a resent action only once. When the server rejects one, the screen rolls back and says why. The server's next event confirms the result, as in Linear.
 - **Transport interface:** the store reads events through one small interface, so that WebTransport can be added later for pages with many live logs without touching the rest of the UI.
 
@@ -47,23 +80,11 @@ What CI needs is push while someone is watching a run that changes constantly.
 - **WebTransport** once log-heavy pages show that SSE is the bottleneck, and with an SSE fallback, since UDP 443 is often blocked in companies.
 - **A local database** only if Kiln ever needs to work offline, which no CI use case calls for today.
 
-## 3. Open questions
+## 5. Open questions
 
 ### Logs
 
-These shape the log read API. The transport is settled (below); the row format isn't.
-
-- **Bytes or structured rows. Recommended: rows.** Each row is something like `{row, ts, step, group, stream, flags, text}`, where `stream` is stdout or stderr, plus a copy of the text with ANSI codes stripped. The reasons:
-  - ARCHITECTURE.md promises a timestamp per line, which plain bytes can't carry.
-  - Agents need rows they can address. Buildkite found raw logs make a model fixate on the first error, and had to build row-addressed copies of logs afterwards ([ai-agents.md](../research/ai-agents.md#buildkites-mcp-server)). Code-mode agents filter typed rows in code.
-  - Durable Streams' JSON mode keeps one message per row, and over SSE it sends JSON, which also solves carriage returns.
-  - Line addresses, search and the failure summary all work on the same rows.
-
-  The cost: the runner protocol sends log chunks as bytes today, so rows reach back into it, either built on the runner or by the server's log hub. This is the first question to decide.
-- **Very large logs** (100 MB and more). Most people want the failure at the bottom, so the viewer opens at the end and scrolls back, with only the visible lines rendered. That needs reads from the end, or by a range of lines, not only from an offset forward.
-- **Line addresses** (`run/job/step#L142`). Decide what counts as a line when `\r` rewrites one in place, as progress bars do. Deep links and AI citations need numbers that never change.
-- **Reading compressed segments.** Finished logs are compressed segments in blob storage. Jumping to an offset in the middle needs an index from offsets to segments, or segments compressed independently.
-- **Search inside a log.** In the browser over what's loaded, or on the server over the whole log. Failure triage and ⌘K both want it.
+Proposed in [logs.md](logs.md): the server's log hub turns terminal output into rows with stable line numbers, served next to the raw bytes, and the viewer draws them. Its section 11 has what's still open.
 
 ### Live updates at scale
 
@@ -81,15 +102,18 @@ These shape the log read API. The transport is settled (below); the row format i
 
 ### Other
 
-- The UI's authentication: cookies with CSRF protection, or bearer tokens kept in the browser. It's tied to logins ([forges.md](forges.md); logins aren't designed yet).
+- The UI's authentication: cookies with CSRF protection, or bearer tokens kept in the browser. It's tied to logins ([forges.md](forges.md); logins aren't designed yet). Until accounts exist (KIL-46), either `kiln ui` hands the CLI's token to the browser once, or the user pastes a token.
+- Where the UI sits in the milestones: ARCHITECTURE.md doesn't place it yet.
+- The order of the first phases. Likely: the run and job events endpoint, log rows, the app shell, then the run page.
 - The event format: hints only, or hints with the changed fields.
 - ~~Live log streaming: Durable Streams' protocol, or Kiln's own headers?~~ Decided in phase 8 (2026-11-23): Kiln's own headers and SSE events with Durable Streams' semantics (byte offsets, `Last-Event-ID` resumes), and log text as JSON so a bare `\r` survives ([rest-api.md](rest-api.md), section 5; [research](../research/live-updates.md#durable-streams)).
 
-## 4. Later
+## 6. Later
 
 Tracked in Linear (team Kiln-app) until a phase picks them up.
 
 - **Trace view.** Runs are planned as OpenTelemetry traces, so a waterfall of jobs and steps comes almost free and shows the critical path.
-- **Status badges and embeds.** An SVG badge per project or branch, and link previews for Slack and similar tools.
+- **Status badges and embeds.** An SVG badge per project or branch, and preview images for links (the Open Graph tags are in section 3).
+- **The product ideas** in [the research](../research/ui.md#product-ideas): agent sessions, the fleet view, failure fingerprints, an inbox, `kiln run --share`, runs side by side, MCP Apps.
 - **Tests for live updates.** An end-to-end test that drops connections mid-stream, (Kiln didn't adopt the Durable Streams protocol, so its conformance suite doesn't apply).
-- **Accessibility.** A live log viewer and a DAG are both hard for screen readers; design for them from the start.
+- **Accessibility.** A live log viewer and a DAG are both hard for screen readers; design for them from the start. The job list beside the graph and the log viewer's rows and groups ([logs.md](logs.md), section 8) are where screen readers and keyboards get the same information; the failure cases to test are listed in [the research](../research/ui.md#components-base-ui-and-tanstack-table).

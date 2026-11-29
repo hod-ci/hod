@@ -69,8 +69,9 @@ A binary of its own, which people start with `kiln runner start` ([ADR-0007](doc
 - Talks to the server over the same public API as the UI.
 
 ### Web UI (not built yet)
-- React + TanStack Router/Query, Vite. It is embedded into the server binary at build time.
-- Only uses the public API, so there are no private endpoints.
+- React 19 with TanStack Router, Query and DB, Tailwind v4, Base UI and TanStack Table, built with Vite and embedded into the server binary at build time ([docs/design/ui.md](docs/design/ui.md), [research](docs/research/ui.md)).
+- Rendered in the browser. The server puts the first screen's data and link-preview tags into the page; there's no JavaScript server.
+- Only uses the public API, so there are no private endpoints. Endpoints are marked stable or experimental, so new UI features can start before their API settles.
 - Live updates are SSE events that hint at changes, ordered by row versions, with a refetch after every reconnect. There is no sync engine or change log ([docs/design/ui.md](docs/design/ui.md)).
 
 ## Core data model
@@ -167,8 +168,8 @@ jobs:
 
 - Runners send log lines in chunks (about 64 KB or 500 ms, whichever comes first), each with a sequence number.
 - The log hub writes chunks to a Postgres table as they arrive, so a running job's log survives a server restart, and pushes them to SSE subscribers per job. When an attempt ends, its chunks are joined into one blob in object storage and deleted from the table.
-- Lines are stored with timestamps and ANSI codes intact. Secrets are masked on the runner before they are sent.
-- Every line has a stable address (`run/job/step#L142`) for deep links and AI citations.
+- Chunks are raw bytes with ANSI codes intact, and each carries the time it was sent. Secrets are masked on the runner before they are sent.
+- Proposed, not built ([docs/design/logs.md](docs/design/logs.md)): the log hub turns the bytes into rows with a terminal model, so every line gets a stable address (`run/job/step#L142`) for deep links and AI citations, and the UI, API and agents read the same rows. The raw bytes stay.
 
 ## Runner protocol
 
@@ -227,12 +228,12 @@ To run multiple servers, scheduling uses DB-level locking (`SELECT … FOR UPDAT
 | Validation | In Rust: the compiler for the IR, the server for what runners send; no protovalidate ([ADR-0001](docs/adr/0001-protobuf-ir.md)) |
 | Expressions | CEL: cel-go's checker compiled to WebAssembly, run in `wasmtime`, for type checks and cost estimates; `cel` (cel-rust) for evaluation ([ADR-0002](docs/adr/0002-cel-expressions.md)) |
 | Pipeline YAML | `yaml-rust2` parser events, for line and column in every diagnostic |
-| TypeScript types | protobuf-es (`@bufbuild/protobuf`) for the SDK and UI |
+| TypeScript types | protobuf-es (`@bufbuild/protobuf`) for the SDK; the UI's API types are generated from the OpenAPI document |
 | DB | Postgres 18+, always external (Compose for single node); `sqlx` (compile-time checked queries, migrations) ([ADR-0008](docs/adr/0008-postgres.md)) |
 | Blob storage | `object_store`: local disk, S3 and S3-compatible (R2, Ceph, SeaweedFS), GCS, Azure Blob; runners use only HTTP to signed URLs ([ADR-0009](docs/adr/0009-blob-storage.md)) |
 | Containers | `docker` CLI (honours Docker contexts and rootless setups); the Engine API via `bollard` or containerd later; `kube` for the Kubernetes executor |
 | Git | gitoxide (`gix`) through `kiln-git`: the CLI, server, runner and engine never run a git binary, and the server image is distroless |
-| UI (not built yet) | React, TanStack Router + Query, Vite, Tailwind |
+| UI (not built yet) | React 19 + React Compiler, TanStack Router, Query, DB, Table and Virtual, Base UI, Tailwind v4, React Flow + elkjs, Vite, pnpm, Biome, Playwright ([docs/design/ui.md](docs/design/ui.md), section 2) |
 | Sandboxed extensions (later) | WASM via `wasmtime`, the runtime that already runs the CEL checker |
 | Telemetry | `tracing` today; OpenTelemetry (`opentelemetry` crates) and Prometheus later |
 

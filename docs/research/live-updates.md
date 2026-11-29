@@ -1,6 +1,6 @@
 # Live updates: sync engines and push transports
 
-Research for the web UI, 2026-11-22. It covers how Linear's sync engine works, why most of it doesn't fit CI, which push transports exist in 2026 (mainstream and niche), and what Kiln takes from them. The decisions are in [ui.md](../design/ui.md), section 2.
+Research for the web UI, 2026-11-22. It covers how Linear's sync engine works, why most of it doesn't fit CI, which push transports exist in 2026 (mainstream and niche), and what Kiln takes from them. The decisions are in [ui.md](../design/ui.md), section 4.
 
 ## Linear's sync engine
 
@@ -65,7 +65,7 @@ Each would add a service to Kiln's single-binary setup, for a problem Kiln doesn
 
 ## What Kiln takes
 
-- No sync engine and no change log for the UI: SSE hints with row versions, and refetch on reconnect ([ui.md](../design/ui.md), section 2).
+- No sync engine and no change log for the UI: SSE hints with row versions, and refetch on reconnect ([ui.md](../design/ui.md), section 4).
 - Linear's write pattern, scaled down: optimistic actions that the server confirms, with an ID so that resending is safe.
 - Mercure's per-topic authorization model for SSE subscriptions.
 - The transport behind one small client interface, so WebTransport can be added later.
@@ -124,7 +124,7 @@ Kiln's log read ([rest-api.md](../design/rest-api.md), section 5) is already the
 
 The protocol matches Kiln's log API almost header for header and fills in the parts Kiln hasn't designed: the long-poll and SSE formats, up-to-date versus closed, ETags and caching, retention. In return, any of its clients (Rust and nine other languages) could follow a Kiln log, and its server conformance tests could check Kiln's endpoints. Kiln would implement the read side only (catch-up, long-poll, SSE, `HEAD`) and answer writes with `405`.
 
-The alternative is to keep Kiln's own headers and copy the semantics, without depending on a beta spec. Which to choose is open in [ui.md](../design/ui.md), section 3.
+The alternative is to keep Kiln's own headers and copy the semantics, without depending on a beta spec. Decided in phase 8: Kiln's own headers ([ui.md](../design/ui.md), section 5).
 
 ## Sources
 
