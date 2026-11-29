@@ -1,0 +1,87 @@
+// The app shell end to end: signing in with `kiln ui`'s code, the
+// projects home kept live by the event stream, the theme, signing out,
+// and signing in with the token.
+import { readFileSync } from 'node:fs'
+import { type APIRequestContext, expect, test } from '@playwright/test'
+import { infoFile } from '../playwright.config'
+
+interface Info {
+  url: string
+  token: string
+  repo_url: string
+  sha: string
+}
+const info = (): Info => JSON.parse(readFileSync(infoFile, 'utf8'))
+
+const admin = (i: Info) => ({ authorization: `Bearer ${i.token}` })
+
+async function loginCode(request: APIRequestContext, i: Info): Promise<string> {
+  const r = await request.post('/api/v1/sessions/codes', { headers: admin(i) })
+  expect(r.status()).toBe(201)
+  return (await r.json()).code
+}
+
+test('signed in by a code, the home shows runs as they happen', async ({ page, request }) => {
+  const i = info()
+  await page.goto(`/login?code=${await loginCode(request, i)}`)
+  await expect(page).toHaveURL(/\/acme$/)
+  await expect(page.getByRole('heading', { name: 'Projects' })).toBeVisible()
+  await expect(page.getByText('No projects yet')).toBeVisible()
+  await expect(page.getByText('Live', { exact: true })).toBeVisible()
+  await expect(page.getByText('AGPL-3.0-only')).toBeVisible()
+
+  // A run starts elsewhere: its project and state appear without a reload.
+  const r = await request.post('/api/v1/orgs/acme/runs', {
+    headers: admin(i),
+    data: { repo_url: i.repo_url, sha: i.sha },
+  })
+  expect(r.status(), await r.text()).toBe(201)
+  const run = await r.json()
+  const card = page.getByRole('link', { name: new RegExp(run.project) }).first()
+  await expect(card).toBeVisible()
+  await expect(card.getByText('Queued')).toBeVisible()
+
+  // Cancelled elsewhere: the state follows.
+  const c = await request.post(
+    `/api/v1/orgs/acme/projects/${run.project}/runs/${run.number}/cancel`,
+    {
+      headers: admin(i),
+    },
+  )
+  expect(c.ok()).toBe(true)
+  await expect(card.getByText('Cancelled')).toBeVisible()
+
+  // The project's page lists the run.
+  await card.click()
+  await expect(page.getByRole('heading', { name: run.project })).toBeVisible()
+  await expect(page.getByText(`#${run.number}`)).toBeVisible()
+})
+
+test('the theme menu, signing out, and signing in with the token', async ({ page, request }) => {
+  const i = info()
+  await page.goto(`/login?code=${await loginCode(request, i)}`)
+  await expect(page).toHaveURL(/\/acme$/)
+
+  await page.getByRole('button', { name: 'Account' }).click()
+  await page.getByRole('menuitemradio', { name: 'Light' }).click()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+  await page.reload()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+
+  await page.getByRole('button', { name: 'Account' }).click()
+  await page.getByRole('menuitem', { name: 'Sign out' }).click()
+  await expect(page).toHaveURL(/\/login/)
+  await page.goto('/acme')
+  await expect(page).toHaveURL(/\/login\?next=/)
+
+  // A used code says so.
+  await page.goto('/login?code=klogin_0000')
+  await expect(page.getByRole('alert')).toContainText('Sign-in links work once')
+
+  await page.getByLabel('Admin token').fill('wrong')
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await expect(page.getByRole('alert')).toContainText("isn't the server's admin token")
+  await page.getByLabel('Admin token').fill(i.token)
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await expect(page).toHaveURL(/\/acme$/)
+})

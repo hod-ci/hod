@@ -1,10 +1,40 @@
+import { QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createRouter, RouterProvider } from '@tanstack/react-router'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
+import { isUnauthorized } from './api/client'
+import { TooltipProvider } from './components/Tooltip'
 import { routeTree } from './routeTree.gen'
 import './styles/app.css'
 
-const router = createRouter({ routeTree, defaultPreload: 'intent' })
+const queryClient: QueryClient = new QueryClient({
+  queryCache: new QueryCache({
+    // A session that ended while a page was open: back to signing in.
+    onError: (e) => {
+      if (isUnauthorized(e) && router.state.location.pathname !== '/login') {
+        void router.navigate({ to: '/login', search: { next: router.state.location.href } })
+      }
+    },
+  }),
+  defaultOptions: {
+    queries: {
+      // The event stream says when data changed; no polling, no refetch on focus.
+      staleTime: 30_000,
+      refetchOnWindowFocus: false,
+      retry: (n, e) => !isUnauthorized(e) && n < 2,
+    },
+  },
+})
+
+const router = createRouter({
+  routeTree,
+  context: { queryClient },
+  // Fetch on hover and focus (docs/design/ui.md, section 2).
+  defaultPreload: 'intent',
+  // Query owns caching; the router always asks it.
+  defaultPreloadStaleTime: 0,
+  scrollRestoration: true,
+})
 
 declare module '@tanstack/react-router' {
   interface Register {
@@ -16,7 +46,11 @@ const root = document.getElementById('root')
 if (root) {
   createRoot(root).render(
     <StrictMode>
-      <RouterProvider router={router} />
+      <QueryClientProvider client={queryClient}>
+        <TooltipProvider>
+          <RouterProvider router={router} />
+        </TooltipProvider>
+      </QueryClientProvider>
     </StrictMode>,
   )
 }

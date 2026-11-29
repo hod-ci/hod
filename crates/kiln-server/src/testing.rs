@@ -185,7 +185,9 @@ impl TestServer {
         // Every test server's clock can be moved on (TestServer::advance);
         // until then it is the real time.
         let store = kiln_store::testing::database_with_clock(kiln_store::Clock::test()).await?;
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", opts.port))
+            .await
+            .unwrap();
         let addr = listener.local_addr().unwrap();
         // Before the directory, which nothing would remove after a `None`.
         let garage = match opts.storage {
@@ -477,6 +479,8 @@ pub struct TestOptions {
     pub extra_task: Option<(&'static str, futures_util::future::BoxFuture<'static, ()>)>,
     /// Where blobs go: a directory of the test's own by default.
     pub storage: TestStorage,
+    /// The port to listen on: any free one (0) by default.
+    pub port: u16,
 }
 
 /// A [`TestServer`]'s blob storage.
@@ -514,6 +518,7 @@ impl Default for TestOptions {
             shutdown_timeout: Duration::from_secs(2),
             extra_task: None,
             storage: TestStorage::File,
+            port: 0,
         }
     }
 }

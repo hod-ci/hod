@@ -77,6 +77,10 @@ testing = ["dep:rcgen", "kiln-store/testing"]
 # saying the UI isn't built, so Rust work never needs Node.
 ui = []
 
+[[example]]
+name = "ui_e2e"
+required-features = ["testing"]
+
 [dev-dependencies]
 proptest.workspace = true
 kiln-server = { workspace = true, features = ["testing"] }

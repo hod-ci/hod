@@ -71,6 +71,12 @@ ui-build: ui-install
 ui-types: ui-install
     cd ui && pnpm types
 
+# The UI end to end in Chromium (ui/e2e): the server with the UI built in,
+# on a fresh test database (kiln-server's ui_e2e example). Needs the test
+# services (dev/start-test-services.sh); installs Playwright's Chromium.
+ui-e2e: ui-build
+    cd ui && pnpm exec playwright install --only-shell chromium && pnpm e2e
+
 # Lint, type-check and test the UI, check its licences, and fail if its API
 # types are out of date with api/openapi.json
 ui-check: ui-install
