@@ -255,10 +255,13 @@ impl Issuer {
     /// Makes a key that signs at once when no published key can: the
     /// first key of a new server, or a replacement for keys sealed by a
     /// secrets key this server doesn't have (a lost or replaced key file).
-    /// Returns whether it did.
+    /// The key that signs is the newest active one ([`Oidc::signer`]): a
+    /// next key that this server can open doesn't sign until it activates,
+    /// so it isn't enough. Returns whether it made one.
     pub async fn ensure_key(&self) -> Result<bool, Error> {
         let keys = self.store.oidc_keys().await?;
-        if keys.iter().any(|k| self.keys.knows(&k.sealed.kek_id)) {
+        let signing = keys.iter().rev().find(|k| k.active);
+        if signing.is_some_and(|k| self.keys.knows(&k.sealed.kek_id)) {
             return Ok(false);
         }
         if keys.is_empty() {

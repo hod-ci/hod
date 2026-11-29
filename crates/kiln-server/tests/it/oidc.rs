@@ -178,3 +178,31 @@ async fn another_servers_rotation_takes_effect_at_once() {
     assert_eq!(signed.kid, next);
     verify(&signed.token, &jwks(&s).await);
 }
+
+/// A server whose secrets key was replaced can open the next key, but not
+/// the one that signs: that isn't enough (bug sweep 2026-11-29, #14).
+#[tokio::test]
+async fn a_next_key_it_can_open_doesnt_stand_in_for_the_signing_key() {
+    let Some(s) = TestServer::start().await else {
+        return;
+    };
+    let old = s.app.oidc.as_ref().unwrap();
+    let signing = old.sign(&claims()).await.unwrap().kid;
+    // The secrets key was replaced: the new one opens what it seals only.
+    let new_kek: std::sync::Arc<dyn kiln_server::secrets::KeyWrap> =
+        std::sync::Arc::new(kiln_server::secrets::FileKey::new(&[42; 32]));
+    let ring = kiln_server::secrets::Keyring::new(new_kek, Vec::new()).unwrap();
+    let issuer = kiln_server::oidc::Issuer::new(&s.url, ring, s.app.store.clone());
+    issuer.rotate(false).await.unwrap();
+    assert!(
+        issuer.sign(&claims()).await.is_err(),
+        "the active key is sealed by the old secrets key"
+    );
+    assert!(
+        issuer.ensure_key().await.unwrap(),
+        "a key that signs at once"
+    );
+    let signed = issuer.sign(&claims()).await.unwrap();
+    assert_ne!(signed.kid, signing);
+    verify(&signed.token, &jwks(&s).await);
+}
