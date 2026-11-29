@@ -297,3 +297,12 @@ The user took all five recommendations:
    stores that ignore the header: Garage before v1.0.0, and the stores not
    yet checked. Garage ≥ 1.0 and MinIO both reject a mismatched body before
    storing it.
+
+## Built (2026-11-29)
+
+- `ccc99ee` A: shutdown with a deadline.
+- `7f5b082` B: a background loop that ends stops the server. With no forge, the two forge loops used to return at once; the server now starts them only with a forge.
+- `599440f` C: upload URLs take only the declared content; `KILN_JOB_FILES_LIMIT`; `CompleteJob` size checks.
+- `9f6eb13` D: `s3://` tested against Garage (`kiln_server::testing::Garage`). Without the signed checksum header Garage answers 400, not S3's 403.
+
+Leftovers in Linear: KIL-137 (per-org storage quota), KIL-138 (S3 multipart over 5 GB), KIL-139 (a second signal stops at once).

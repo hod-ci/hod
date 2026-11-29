@@ -3,7 +3,7 @@
 A critical review of the whole workspace at `f7c2ca4`. It concentrates on the
 security- and lifecycle-sensitive paths (auth, webhooks, blobs, secrets,
 leases, the docker executor, server startup and shutdown). Not every file was
-read. Nothing here has been filed in Linear or fixed yet. Findings 1–5 are
+read. Findings 1–3 are fixed (2026-11-29); 4 and 5 are in Linear (KIL-59, KIL-46). Findings 1–5 are
 real problems; 6–8 are habits that will cost more the longer they stay.
 
 Line numbers are as of `f7c2ca4`.
@@ -11,6 +11,8 @@ Line numbers are as of `f7c2ca4`.
 ---
 
 ## 1. Background loops can die without anyone noticing
+
+**Done 2026-11-29** (`7f5b082`): the loops and the TLS reload task run in a named `JoinSet`; one that ends stops the server (drain, then a non-zero exit naming it). See [server-hardening.md](server-hardening.md).
 
 **Where:** `crates/kiln-server/src/lib.rs:355-366` (`serve`), `AbortOnDrop` at `lib.rs:329`, `ready` at `lib.rs:337`.
 
@@ -56,6 +58,8 @@ The only trace is a panic message in the log.
 
 ## 2. Shutdown without TLS has no deadline
 
+**Done 2026-11-29** (`ccc99ee`): one serve path through axum-server, `KILN_SHUTDOWN_TIMEOUT` (25 s), and log streams and long polls end as shutdown starts. See [server-hardening.md](server-hardening.md).
+
 **Where:** `crates/kiln-server/src/lib.rs:367-370` (plain HTTP) vs `lib.rs:374-383` (TLS).
 
 The TLS path calls `graceful_shutdown(Some(30s))`. The plain path calls
@@ -95,6 +99,8 @@ the one in use.
 ---
 
 ## 3. Blob uploads have no size limit
+
+**Done 2026-11-29** (`599440f`, `9f6eb13`): upload URLs accept exactly the declared size and SHA-256 (S3: a signed `x-amz-checksum-sha256`), `KILN_JOB_FILES_LIMIT` (10 GiB), `CompleteJob` checks sizes, and `s3://` is tested against Garage. See [server-hardening.md](server-hardening.md).
 
 **Where:** `crates/kiln-server/src/blobs.rs:268` (`put`), `sign` at `blobs.rs:225`, `url` at `blobs.rs:101`.
 
