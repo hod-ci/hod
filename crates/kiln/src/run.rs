@@ -10,7 +10,7 @@ use kiln_engine::{Options, Source};
 use kiln_executor::Docker;
 
 use crate::console::Console;
-use crate::{EventArgs, FileArg, Result, event, git, load};
+use crate::{EventArgs, FileArg, Result, event, load};
 
 mod identity;
 pub(crate) mod secrets;
@@ -199,7 +199,17 @@ pub(crate) fn project_root(pipeline: &Path) -> PathBuf {
     if dir.file_name().is_some_and(|n| n == ".kiln") {
         return dir.parent().map_or(dir.clone(), Path::to_path_buf);
     }
-    git(&["-C", &dir.to_string_lossy(), "rev-parse", "--show-toplevel"]).map_or(dir, PathBuf::from)
+    toplevel(&dir).unwrap_or(dir)
+}
+
+/// The top of the work tree `dir` is in, if it is in one.
+fn toplevel(dir: &Path) -> Option<PathBuf> {
+    let dir = if dir.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        dir
+    };
+    kiln_git::Local::discover(dir)?.toplevel()
 }
 
 /// Refuses a `--files` directory that the next run would copy as part of
@@ -211,21 +221,11 @@ fn check_files_dir(root: &Path, dir: &Path, from_git: bool) -> Result<()> {
     if !abs.starts_with(&root) {
         return Ok(());
     }
-    // With a trailing slash too: `out/` in .gitignore only matches
-    // directories, and the directory may not exist yet.
-    let mut as_dir = abs.clone().into_os_string();
-    as_dir.push("/");
+    // `is_ignored` checks it as a directory too: `out/` in .gitignore only
+    // matches directories, and the directory may not exist yet.
     let ignored = from_git
         && abs != root
-        && std::process::Command::new("git")
-            .arg("-C")
-            .arg(&root)
-            .args(["check-ignore", "--"])
-            .arg(&abs)
-            .arg(&as_dir)
-            .stdout(std::process::Stdio::null())
-            .status()
-            .is_ok_and(|s| s.success());
+        && kiln_git::Local::discover(&root).is_some_and(|l| l.is_ignored(&abs));
     if ignored {
         return Ok(());
     }
@@ -265,14 +265,7 @@ fn absolute(path: &Path) -> Result<PathBuf> {
 /// git listed them. `.git` is only mounted when `root` is the repository's
 /// top level.
 fn source(root: &Path) -> Result<(Source, bool)> {
-    let top = git(&[
-        "-C",
-        &root.to_string_lossy(),
-        "rev-parse",
-        "--show-toplevel",
-    ])
-    .map(PathBuf::from);
-    let Some(top) = top else {
+    let Some(top) = toplevel(root) else {
         return Ok((Source::from_dir(root)?, false));
     };
     let mut source = Source::from_git(root)?;

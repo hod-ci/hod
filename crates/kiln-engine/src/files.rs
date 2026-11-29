@@ -35,7 +35,10 @@ impl Source {
                 kiln_git::describe(e)
             ))
         };
-        let repo = gix::discover(root).map_err(|e| fail("opening the git repository", &e))?;
+        // As git finds it, `GIT_DIR` and all (kiln_git::Local).
+        let repo = gix::ThreadSafeRepository::discover_with_environment_overrides(root)
+            .map_err(|e| fail("opening the git repository", &e))?
+            .to_thread_local();
         let Some(workdir) = repo.workdir() else {
             return Err(io::Error::other(format!(
                 "{} is a bare git repository",

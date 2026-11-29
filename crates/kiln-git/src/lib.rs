@@ -13,9 +13,14 @@
 //!   redirect ([`Http`]);
 //! - everything has a deadline ([`Interrupt`]).
 //!
+//! [`Local`] is the exception: the developer's own checkout, for the CLI,
+//! opened with their config as git would.
+//!
 //! All of it blocks: async callers run it in `spawn_blocking`.
 
 mod checkout;
+mod diff;
+mod local;
 mod remote;
 
 use std::path::{Path, PathBuf};
@@ -24,7 +29,9 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 pub use checkout::{add_origin, checkout_detached};
+pub use diff::changed_files;
 pub use gix;
+pub use local::Local;
 pub use remote::{Fetch, Http, RemoteRef, Session};
 
 /// A git operation that failed.

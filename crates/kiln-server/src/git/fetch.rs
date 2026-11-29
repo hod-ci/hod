@@ -608,17 +608,7 @@ impl Changed<'_> {
             .map_err(|e| d(&e))?
             .tree()
             .map_err(|e| d(&e))?;
-        let changes = self
-            .repo
-            .diff_tree_to_tree(&base, self.tree, gix::diff::Options::default())
-            .map_err(|e| d(&e))?;
-        // As `git diff-tree -r --no-renames`: files, not directories.
-        Ok(sorted(
-            changes
-                .iter()
-                .filter(|c| !c.entry_mode().is_tree())
-                .map(|c| c.location().to_string()),
-        ))
+        kiln_git::changed_files(self.repo, &base, self.tree).map_err(|e| e.to_string())
     }
 
     /// Every file at the commit, because of `why`.

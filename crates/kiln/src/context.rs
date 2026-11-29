@@ -12,7 +12,6 @@ use time::OffsetDateTime;
 
 use crate::Result;
 use crate::api::Api;
-use crate::git;
 
 /// A run, as `<project>#<number>`.
 pub(crate) type RunRef = (String, i64);
@@ -27,18 +26,24 @@ pub(crate) struct Checkout {
     pub(crate) branch: Option<String>,
     /// HEAD's full SHA, if there is a commit.
     pub(crate) head: Option<String>,
+    /// The top of the work tree.
+    pub(crate) top: std::path::PathBuf,
 }
 
 impl Checkout {
     /// The checkout in the current directory, or `None` outside one.
     pub(crate) fn here() -> Result<Option<Checkout>> {
-        if git(&["rev-parse", "--is-inside-work-tree"]).as_deref() != Some("true") {
+        let Some(local) = kiln_git::Local::discover(std::path::Path::new(".")) else {
             return Ok(None);
-        }
+        };
+        let Some(top) = local.toplevel() else {
+            return Ok(None);
+        };
         Ok(Some(Checkout {
-            remote: remote()?,
-            branch: branch(),
-            head: git(&["rev-parse", "HEAD"]),
+            remote: remote(&local)?,
+            branch: local.upstream_branch().or_else(|| local.branch()),
+            head: local.head(),
+            top,
         }))
     }
 
@@ -53,19 +58,14 @@ impl Checkout {
     /// Whether HEAD is on a remote branch, as far as this clone knows: if
     /// not, the server can't fetch it.
     pub(crate) fn head_is_pushed(&self) -> bool {
-        git(&["rev-list", "-n", "1", "HEAD", "--not", "--remotes"])
-            .is_some_and(|out| out.is_empty())
+        kiln_git::Local::discover(&self.top).is_some_and(|l| l.head_is_pushed())
     }
 }
 
 /// `origin`, else the only remote; several and no `origin` is an error,
 /// as gh makes it.
-fn remote() -> Result<Option<(String, String)>> {
-    let names: Vec<String> = git(&["remote"])
-        .unwrap_or_default()
-        .lines()
-        .map(String::from)
-        .collect();
+fn remote(local: &kiln_git::Local) -> Result<Option<(String, String)>> {
+    let names = local.remote_names();
     let name = if names.iter().any(|n| n == "origin") {
         "origin".to_string()
     } else {
@@ -80,17 +80,7 @@ fn remote() -> Result<Option<(String, String)>> {
             }
         }
     };
-    Ok(git(&["remote", "get-url", &name]).map(|url| (name, url)))
-}
-
-/// The upstream branch's name without its remote, else the local branch.
-fn branch() -> Option<String> {
-    if let Some(up) = git(&["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"])
-        && let Some((_, name)) = up.split_once('/')
-    {
-        return Some(name.to_string());
-    }
-    git(&["symbolic-ref", "--quiet", "--short", "HEAD"])
+    Ok(local.remote_url(&name).map(|url| (name, url)))
 }
 
 /// Whether the CLI may ask: stdin and stdout are terminals and `CI` isn't

@@ -25,6 +25,8 @@ hex.workspace = true
 kiln-api = { workspace = true, features = ["client"] }
 kiln-cel.workspace = true
 kiln-engine.workspace = true
+# Reading the checkout the CLI runs in (KIL-100).
+kiln-git.workspace = true
 kiln-executor.workspace = true
 kiln-oci.workspace = true
 kiln-pipeline.workspace = true

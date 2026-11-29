@@ -115,8 +115,8 @@ pub(crate) fn locate(dir: &Path) -> Result<(PathBuf, PathBuf, String)> {
     let dir = dir
         .canonicalize()
         .with_context(|| dir.display().to_string())?;
-    let root = crate::git(&["-C", &dir.to_string_lossy(), "rev-parse", "--show-toplevel"])
-        .map(PathBuf::from)
+    let root = kiln_git::Local::discover(&dir)
+        .and_then(|l| l.toplevel())
         .or_else(|| dir.parent().map(Path::to_path_buf))
         .ok_or_else(|| anyhow::anyhow!("the component's directory has no parent"))?
         .canonicalize()?;

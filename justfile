@@ -156,6 +156,7 @@ lint: runner-deps
     cargo fmt --all --check
     cargo clippy --workspace --all-targets -- -D warnings
     sh .kiln/no-string-errors.sh
+    sh .kiln/no-git-cli.sh
 
 # Fail if kiln-runner links the CEL checker (wasmtime): jobs arrive compiled,
 # so the runner only evaluates. Build it on its own (-p kiln-runner) to get

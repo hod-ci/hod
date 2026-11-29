@@ -3,7 +3,7 @@
 
 use anyhow::Context as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode};
+use std::process::ExitCode;
 
 use buffa::MessageField;
 use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
@@ -332,8 +332,8 @@ fn find_default() -> Option<PathBuf> {
     if here.is_file() {
         return Some(here.to_path_buf());
     }
-    let root = git(&["rev-parse", "--show-toplevel"])?;
-    let p = Path::new(&root).join(DEFAULT_FILE);
+    let root = kiln_git::Local::discover(Path::new("."))?.toplevel()?;
+    let p = root.join(DEFAULT_FILE);
     p.is_file().then_some(p)
 }
 
@@ -362,14 +362,22 @@ fn count_exprs(p: &ir::Pipeline) -> usize {
 
 /// Builds an event from flags and the local git state.
 fn event_from_flags(a: &EventArgs) -> Result<ir::Event> {
+    let local = kiln_git::Local::discover(Path::new("."));
+    let local = local.as_ref();
     let mut ev = ir::Event {
-        sha: git(&["rev-parse", "HEAD"]).unwrap_or_else(|| "0".repeat(40)),
+        sha: local
+            .and_then(kiln_git::Local::head)
+            .unwrap_or_else(|| "0".repeat(40)),
         actor: MessageField::some(ir::Actor {
-            login: git(&["config", "user.name"]).unwrap_or_default(),
+            login: local
+                .and_then(kiln_git::Local::user_name)
+                .unwrap_or_default(),
             ..Default::default()
         }),
         repository: MessageField::some(ir::Repository {
-            default_branch: default_branch(),
+            default_branch: local
+                .and_then(kiln_git::Local::origin_default_branch)
+                .unwrap_or_else(|| "main".into()),
             ..Default::default()
         }),
         ..Default::default()
@@ -379,7 +387,11 @@ fn event_from_flags(a: &EventArgs) -> Result<ir::Event> {
         (None, EventType::Tag) => {
             return Err(anyhow::anyhow!("plan: --event tag needs --ref <tag>"));
         }
-        (None, _) => git(&["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_default(),
+        // As `git rev-parse --abbrev-ref HEAD`: "HEAD" when detached.
+        (None, _) => match local {
+            Some(l) => l.branch().unwrap_or_else(|| "HEAD".into()),
+            None => String::new(),
+        },
     };
     let name = name
         .strip_prefix("refs/heads/")
@@ -444,28 +456,10 @@ fn event_from_flags(a: &EventArgs) -> Result<ir::Event> {
             .filter(|s| !s.is_empty())
             .map(String::from)
             .collect(),
-        (None, EventType::PullRequest) => {
-            git(&["diff", "--name-only", &format!("{}...HEAD", a.base)])
-                .map(|out| out.lines().map(String::from).collect())
-                .unwrap_or_default()
-        }
+        (None, EventType::PullRequest) => local
+            .and_then(|l| l.changed_since(&a.base))
+            .unwrap_or_default(),
         (None, _) => Vec::new(),
     };
     Ok(ev)
-}
-
-/// The default branch of the `origin` remote, as the local clone last saw
-/// it, or "main".
-fn default_branch() -> String {
-    git(&["symbolic-ref", "--short", "refs/remotes/origin/HEAD"])
-        .and_then(|r| r.strip_prefix("origin/").map(String::from))
-        .unwrap_or_else(|| "main".into())
-}
-
-/// Runs git and returns its trimmed output, or `None` if it fails.
-pub(crate) fn git(args: &[&str]) -> Option<String> {
-    let out = Command::new("git").args(args).output().ok()?;
-    out.status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
 }

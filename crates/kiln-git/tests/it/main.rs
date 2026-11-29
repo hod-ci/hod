@@ -10,4 +10,5 @@
     clippy::cast_sign_loss
 )]
 
+mod local;
 mod remote;

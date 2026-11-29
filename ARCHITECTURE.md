@@ -231,7 +231,7 @@ To run multiple servers, scheduling uses DB-level locking (`SELECT … FOR UPDAT
 | DB | Postgres 18+, always external (Compose for single node); `sqlx` (compile-time checked queries, migrations) ([ADR-0008](docs/adr/0008-postgres.md)) |
 | Blob storage | `object_store`: local disk, S3 and S3-compatible (R2, Ceph, SeaweedFS), GCS, Azure Blob; runners use only HTTP to signed URLs ([ADR-0009](docs/adr/0009-blob-storage.md)) |
 | Containers | `docker` CLI (honours Docker contexts and rootless setups); the Engine API via `bollard` or containerd later; `kube` for the Kubernetes executor |
-| Git | gitoxide (`gix`) through `kiln-git`: the server, runner and engine never run a git binary, and the server image is distroless |
+| Git | gitoxide (`gix`) through `kiln-git`: the CLI, server, runner and engine never run a git binary, and the server image is distroless |
 | UI (not built yet) | React, TanStack Router + Query, Vite, Tailwind |
 | Sandboxed extensions (later) | WASM via `wasmtime`, the runtime that already runs the CEL checker |
 | Telemetry | `tracing` today; OpenTelemetry (`opentelemetry` crates) and Prometheus later |
@@ -253,7 +253,7 @@ crates/
   kiln-pipeline/       # YAML → IR compiler, expression checks, evaluation, `kiln plan`
   kiln-executor/       # where steps run: docker, host (k8s, microvm later)
   kiln-forge/          # forges: Forgejo, GitHub, GitLab (Bitbucket later)
-  kiln-git/            # git through gitoxide (gix): fetch, checkout, file lists; no git binary
+  kiln-git/            # git through gitoxide (gix): fetch, checkout, file lists, the CLI's checkout; no git binary
 celcheck/              # Go: cel-go's checker, compiled to celcheck.wasm (ADR-0002)
 proto/                 # kiln/v1 IR, event and step events; kiln/runner the runner protocol (buf.yaml, buf.gen*.yaml at repo root)
 api/openapi.json       # the REST API's contract, generated (`just openapi`)

@@ -6,10 +6,10 @@ use kiln_git::gix::ObjectId;
 use kiln_git::{Fetch, Http, Interrupt, Session};
 
 /// A temporary directory, deleted on drop.
-struct Dir(PathBuf);
+pub(crate) struct Dir(pub(crate) PathBuf);
 
 impl Dir {
-    fn new() -> Dir {
+    pub(crate) fn new() -> Dir {
         let d = std::env::temp_dir().join(format!(
             "kiln-git-test-{}-{}",
             std::process::id(),
