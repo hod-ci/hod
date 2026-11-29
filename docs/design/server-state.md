@@ -155,7 +155,7 @@ Every transition is one transaction, and two servers racing on the same row can'
   - in a run waiting for its group instead: change nothing (its jobs stay `pending`);
   - in a cancelled run instead: end `pending` and `queued` jobs with the run's `cancel_code` and `cancel_reason`, and move `assigned` and `running` ones to `canceling` with them;
   - recompute the run's status and result;
-  - when anything changed in a run with a group or jobs with one, `pg_notify('kiln_groups', <org ID>)`, so admission looks again;
+  - when anything changed in a run with a group or jobs with one, or a job with a group ended in this transaction (its `finished_at` is the transaction's `kiln_now()`; it frees the group even when nothing else changes), `pg_notify('kiln_groups', <org ID>)`, so admission looks again;
   - for a run on a forge, upsert the run's own commit status (`kiln (<trigger>)`) and each job's (`kiln/<job> (<trigger>)`) when they changed, and `pg_notify('kiln_statuses', …)` ([forges.md](forges.md)).
 
   There is no background loop: advancing runs in the same transaction as whatever changed a job (planning, cancelling, a job's completion), so no change is missed.

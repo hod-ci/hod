@@ -871,6 +871,55 @@ async fn a_job_group_runs_one_job_at_a_time_across_runs() {
     assert_eq!(state(&store, org, second).await.1["deploy"], "queued");
 }
 
+const QUIET_GROUP: &str = "version: 0\non: [push]\njobs:\n  slow:\n    steps: [{run: x}]\n  deploy:\n    concurrency: {group: deploy}\n    steps: [{run: x}]\n";
+
+#[tokio::test]
+async fn a_grouped_job_that_ends_quietly_wakes_admission() {
+    let Some(store) = kiln_store::testing::database().await else {
+        return;
+    };
+    let org = store.ensure_org("acme").await.unwrap();
+    let r = runner(&store, org).await;
+    let first = plan_in(&store, org, "web", QUIET_GROUP, push("main")).await;
+    let second = plan_in(&store, org, "web", QUIET_GROUP, push("main")).await;
+    kiln_server::concurrency::admit_waiting(&store)
+        .await
+        .unwrap();
+    assert_eq!(state(&store, org, second).await.1["deploy"], "waiting");
+    let lease = start(&store, org, first, r, "deploy").await;
+    let mut listener = store
+        .listener(&[kiln_store::concurrency::GROUPS_CHANNEL])
+        .await
+        .unwrap();
+    // `deploy` has no dependents and `slow` keeps the run going: nothing
+    // else changes, but the group is free.
+    let id = job_id(&store, org, first, "deploy").await;
+    let done = advance::complete_job(
+        &store,
+        org,
+        first,
+        id,
+        r,
+        lease,
+        &Ending::success(),
+        &[],
+        &[],
+    )
+    .await
+    .unwrap();
+    assert_eq!(done, Completed::Done);
+    assert_eq!(state(&store, org, first).await.0, "running");
+    let n = tokio::time::timeout(Duration::from_secs(5), listener.recv())
+        .await
+        .expect("admission was woken")
+        .unwrap();
+    assert_eq!(n.payload, org.to_string());
+    kiln_server::concurrency::admit_waiting(&store)
+        .await
+        .unwrap();
+    assert_eq!(state(&store, org, second).await.1["deploy"], "queued");
+}
+
 #[tokio::test]
 async fn a_group_that_doesnt_evaluate_fails_the_run() {
     let Some(store) = kiln_store::testing::database().await else {

@@ -219,12 +219,29 @@ pub async fn advance(tx: &mut RunTx, run: Uuid, locked: &LockedRun) -> Result<()
         tx.set_run_status(run, status, result, started).await?;
     }
     // A member joined a group, or one that may hold one moved on:
-    // admission looks again (crate::concurrency).
-    if changed && (locked.group.is_some() || jobs.iter().any(|j| j.group.is_some())) {
+    // admission looks again (crate::concurrency). A grouped job that ended
+    // in this transaction freed its group even when nothing else changed
+    // (no dependents, the run goes on).
+    let grouped = jobs.iter().any(|j| j.group.is_some());
+    let wake = if changed {
+        locked.group.is_some() || grouped
+    } else {
+        grouped && ended_grouped_job(tx, &jobs).await?
+    };
+    if wake {
         tx.notify_groups().await?;
     }
     crate::forges::update_statuses(tx, run, locked, &jobs).await?;
     Ok(())
+}
+
+/// Whether a job with a concurrency group ended in this transaction: its
+/// `finished_at` is the transaction's time.
+async fn ended_grouped_job(tx: &mut RunTx, jobs: &[Job]) -> Result<bool, Error> {
+    let now = tx.now().await?;
+    Ok(jobs
+        .iter()
+        .any(|j| j.group.is_some() && j.finished_at == Some(now)))
 }
 
 /// Brings a run's commit statuses up to date after one of its jobs moved

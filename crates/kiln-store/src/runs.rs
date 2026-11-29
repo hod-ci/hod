@@ -655,6 +655,15 @@ impl RunTx {
         .transpose()
     }
 
+    /// The server's time as this transaction sees it: `kiln_now()`, which
+    /// is the same for every statement in the transaction, so it equals the
+    /// `finished_at` of a job ended in it.
+    pub async fn now(&mut self) -> Result<OffsetDateTime> {
+        Ok(sqlx::query_scalar!(r#"SELECT kiln_now() AS "now!""#)
+            .fetch_one(&mut *self.tx)
+            .await?)
+    }
+
     /// The run's jobs, sorted by job key, a matrix's instances in order.
     pub async fn jobs(&mut self, run: Uuid) -> Result<Vec<Job>> {
         jobs(&mut self.tx, self.org, run).await
