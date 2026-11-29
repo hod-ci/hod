@@ -239,7 +239,12 @@ impl TestServer {
             app.forges.set(forge);
         }
         let app = std::sync::Arc::new(app);
-        let (task, stop) = spawn_serve(app.clone(), listener);
+        let extra = opts
+            .extra_task
+            .map(|(name, task)| (name, task()))
+            .into_iter()
+            .collect();
+        let (task, stop) = spawn_serve(app.clone(), listener, extra);
         Some(TestServer {
             url: format!("{scheme}://{addr}"),
             ca_cert: certs.map(|c| c.0),
@@ -286,7 +291,7 @@ impl TestServer {
         app.forges = old.forges.clone();
         app.shutdown_timeout = old.shutdown_timeout;
         self.app = std::sync::Arc::new(app);
-        let (task, stop) = spawn_serve(self.app.clone(), listener);
+        let (task, stop) = spawn_serve(self.app.clone(), listener, Vec::new());
         self.task = task;
         self.stop = Some(stop);
     }
@@ -306,11 +311,12 @@ impl TestServer {
     }
 }
 
-/// Serves `app` on `listener` until the returned sender is used (or
-/// dropped).
+/// Serves `app` on `listener`, with `extra` background tasks, until the
+/// returned sender is used (or dropped).
 fn spawn_serve(
     app: std::sync::Arc<crate::App>,
     listener: tokio::net::TcpListener,
+    extra: Vec<crate::Task>,
 ) -> (
     tokio::task::JoinHandle<std::io::Result<()>>,
     tokio::sync::oneshot::Sender<()>,
@@ -319,7 +325,10 @@ fn spawn_serve(
     let shutdown = async move {
         let _ = rx.await;
     };
-    (tokio::spawn(crate::serve(app, listener, shutdown)), tx)
+    (
+        tokio::spawn(crate::serve_with(app, listener, shutdown, extra)),
+        tx,
+    )
 }
 
 /// A TCP proxy in front of a server, whose connection can be cut, as a
@@ -393,6 +402,9 @@ impl Drop for TestServer {
     }
 }
 
+/// Makes a background task for [`TestOptions::extra_task`].
+pub type MakeTask = fn() -> futures_util::future::BoxFuture<'static, ()>;
+
 /// How to start a [`TestServer`].
 pub struct TestOptions {
     /// Runner timings.
@@ -422,6 +434,9 @@ pub struct TestOptions {
     pub components: Option<crate::components::Policy>,
     /// How long a stopping server waits for requests in flight: 2 s.
     pub shutdown_timeout: std::time::Duration,
+    /// A background task to run beside the server's own, by name: one that
+    /// ends stops the server.
+    pub extra_task: Option<(&'static str, MakeTask)>,
 }
 
 impl Default for TestOptions {
@@ -446,6 +461,7 @@ impl Default for TestOptions {
             runner_downloads: None,
             components: None,
             shutdown_timeout: Duration::from_secs(2),
+            extra_task: None,
         }
     }
 }

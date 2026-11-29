@@ -26,6 +26,9 @@ services:
   kiln-server:
     build: .
     image: kiln:dev
+    # The server exits when an internal loop fails (self-hosting.md,
+    # "Stopping"); this brings it back.
+    restart: unless-stopped
     depends_on:
       postgres:
         condition: service_healthy

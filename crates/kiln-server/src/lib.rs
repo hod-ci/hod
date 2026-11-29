@@ -342,12 +342,47 @@ async fn listen(app: Arc<App>) {
     }
 }
 
-/// Stops background tasks when the server stops.
-struct AbortOnDrop<const N: usize>([tokio::task::JoinHandle<()>; N]);
+/// The server's background tasks, by name. Each runs for as long as the
+/// server does, so one that ends (a panic, or a return) is a bug: the
+/// server stops, and its supervisor (Kubernetes, systemd, Compose)
+/// starts it again. Every task resumes from the database. Dropping the
+/// set aborts them.
+#[derive(Default)]
+struct Tasks {
+    set: tokio::task::JoinSet<()>,
+    names: std::collections::HashMap<tokio::task::Id, &'static str>,
+}
 
-impl<const N: usize> Drop for AbortOnDrop<N> {
-    fn drop(&mut self) {
-        self.0.iter().for_each(tokio::task::JoinHandle::abort);
+impl Tasks {
+    fn spawn(&mut self, name: &'static str, task: impl Future<Output = ()> + Send + 'static) {
+        let id = self.set.spawn(task).id();
+        self.names.insert(id, name);
+    }
+
+    /// Waits for a task to end, and says which and how; never returns
+    /// while they all run.
+    async fn ended(&mut self) -> String {
+        let (id, how) = match self.set.join_next_with_id().await {
+            Some(Ok((id, ()))) => (id, "returned".to_string()),
+            Some(Err(e)) => {
+                let id = e.id();
+                let how = match e.try_into_panic() {
+                    Ok(panic) => match panic
+                        .downcast_ref::<&str>()
+                        .map(|s| (*s).to_string())
+                        .or_else(|| panic.downcast_ref::<String>().cloned())
+                    {
+                        Some(msg) => format!("panicked: {msg}"),
+                        None => "panicked".to_string(),
+                    },
+                    Err(_) => "was cancelled".to_string(),
+                };
+                (id, how)
+            }
+            None => return std::future::pending().await,
+        };
+        let name = self.names.get(&id).copied().unwrap_or("unknown");
+        format!("{name} {how}")
     }
 }
 
@@ -364,29 +399,53 @@ async fn ready(State(app): State<Arc<App>>) -> (StatusCode, &'static str) {
 /// Serves `app` on `listener` until `shutdown` completes, then stops:
 /// long-lived responses end at once ([`App::stopping`]), and other requests
 /// in flight get [`App::shutdown_timeout`] to finish before they are
-/// dropped.
+/// dropped. A background task that ends stops the server the same way,
+/// and `serve` returns an error naming it.
 pub async fn serve(
     app: Arc<App>,
     listener: TcpListener,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> std::io::Result<()> {
+    serve_with(app, listener, shutdown, Vec::new()).await
+}
+
+/// A background task for [`serve_with`]: its name and what it runs.
+pub(crate) type Task = (&'static str, futures_util::future::BoxFuture<'static, ()>);
+
+/// [`serve`], with `extra` background tasks beside the server's own (for
+/// tests).
+pub(crate) async fn serve_with(
+    app: Arc<App>,
+    listener: TcpListener,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+    extra: Vec<Task>,
+) -> std::io::Result<()> {
     tracing::info!(addr = %listener.local_addr()?, version = VERSION, "kiln-server listening");
-    let background = [
-        tokio::spawn(listen(app.clone())),
-        tokio::spawn(runners::watch_leases(app.clone())),
-        tokio::spawn(forges::process_deliveries(app.clone())),
-        tokio::spawn(forges::send_statuses(app.clone())),
-        tokio::spawn(cache::collect(app.clone())),
-        tokio::spawn(logs::archive(app.clone())),
-        tokio::spawn(concurrency::admit_loop(app.clone())),
-        tokio::spawn(schedules::tick_loop(app.clone())),
-        tokio::spawn(schedules::fire_loop(app.clone())),
-    ];
-    let _stop = AbortOnDrop(background);
+    let mut tasks = Tasks::default();
+    tasks.spawn("listen", listen(app.clone()));
+    tasks.spawn("runners::watch_leases", runners::watch_leases(app.clone()));
+    // Without a forge there are no webhooks or statuses to handle.
+    if !app.forges.is_empty() {
+        tasks.spawn(
+            "forges::process_deliveries",
+            forges::process_deliveries(app.clone()),
+        );
+        tasks.spawn("forges::send_statuses", forges::send_statuses(app.clone()));
+    }
+    tasks.spawn("cache::collect", cache::collect(app.clone()));
+    tasks.spawn("logs::archive", logs::archive(app.clone()));
+    tasks.spawn(
+        "concurrency::admit_loop",
+        concurrency::admit_loop(app.clone()),
+    );
+    tasks.spawn("schedules::tick_loop", schedules::tick_loop(app.clone()));
+    tasks.spawn("schedules::fire_loop", schedules::fire_loop(app.clone()));
+    for (name, task) in extra {
+        tasks.spawn(name, task);
+    }
     let handle = axum_server::Handle::new();
     let routes = router(app.clone()).into_make_service();
     let listener = listener.into_std()?;
-    let mut _reload = None;
     let server: futures_util::future::BoxFuture<'static, std::io::Result<()>> = match &app.tls {
         None => Box::pin(
             axum_server::from_tcp(listener)?
@@ -395,7 +454,7 @@ pub async fn serve(
         ),
         Some(files) => {
             let (config, reload) = tls::serving(files).map_err(std::io::Error::other)?;
-            _reload = Some(AbortOnDrop([reload]));
+            tasks.spawn("tls::reload", reload);
             tracing::info!(cert = %files.cert.display(), "serving https");
             Box::pin(
                 axum_server::from_tcp_rustls(listener, config)?
@@ -405,14 +464,29 @@ pub async fn serve(
         }
     };
     tokio::pin!(server);
-    tokio::select! {
+    let failed = tokio::select! {
         done = &mut server => return done,
-        () = shutdown => {}
+        () = shutdown => None,
+        why = tasks.ended() => Some(why),
+    };
+    match &failed {
+        Some(why) => tracing::error!(
+            task = %why,
+            timeout = ?app.shutdown_timeout,
+            "a background task ended: stopping, finishing the requests in flight"
+        ),
+        None => tracing::info!(
+            timeout = ?app.shutdown_timeout,
+            "stopping: finishing the requests in flight"
+        ),
     }
-    tracing::info!(timeout = ?app.shutdown_timeout, "stopping: finishing the requests in flight");
     app.stopping.cancel();
     handle.graceful_shutdown(Some(app.shutdown_timeout));
-    server.await
+    server.await?;
+    match failed {
+        Some(why) => Err(std::io::Error::other(format!("background task {why}"))),
+        None => Ok(()),
+    }
 }
 
 #[cfg(test)]

@@ -1874,3 +1874,52 @@ async fn stopping_ends_log_streams_and_long_polls_at_once() {
     assert!(reply.actions.is_empty(), "{reply:?}");
     assert_eq!(stream.next().await, None, "the log stream ended");
 }
+
+#[tokio::test]
+async fn a_background_task_that_ends_stops_the_server() {
+    fn boom() -> futures_util::future::BoxFuture<'static, ()> {
+        Box::pin(async {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            panic!("boom");
+        })
+    }
+    fn returns() -> futures_util::future::BoxFuture<'static, ()> {
+        Box::pin(tokio::time::sleep(Duration::from_millis(500)))
+    }
+    for (task, want) in [
+        (
+            boom as fn() -> _,
+            "background task test::loop panicked: boom",
+        ),
+        (returns, "background task test::loop returned"),
+    ] {
+        let Some(s) = TestServer::start_opts(TestOptions {
+            extra_task: Some(("test::loop", task)),
+            shutdown_timeout: Duration::from_secs(20),
+            ..Default::default()
+        })
+        .await
+        else {
+            return;
+        };
+        let mut f = Fixture {
+            s,
+            repo: GitRepo::new("runners-task-ends", &[(".kiln/pipeline.yaml", PIPELINE)]),
+            http: reqwest::Client::new(),
+        };
+        let run = f.trigger().await;
+        let r = Runner::register(&f.s, &["linux"]).await;
+        let a = r.take().await;
+        r.push(&a, vec![log(1, 0, 0, "a\n")]).await.unwrap();
+        let mut stream = LogStream::open(&f, &run, "build", None).await;
+        assert_eq!(stream.text(0).await, "a\n");
+        // The server stops on its own: the stream ends, well before the
+        // deadline, and the server's task ends with the reason.
+        assert_eq!(stream.next().await, None, "the log stream ended");
+        let started = Instant::now();
+        let (done, _) = f.s.stop().await;
+        let err = done.expect_err("serve returns an error");
+        assert_eq!(err.to_string(), want);
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+}

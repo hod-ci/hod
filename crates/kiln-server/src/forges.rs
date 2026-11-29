@@ -78,11 +78,9 @@ async fn wait(app: &App, notify: &Notify, poll: Duration) {
 
 // ---- Deliveries ---------------------------------------------------------
 
-/// Processes pending deliveries until the server stops.
+/// Processes pending deliveries until the server stops. Only runs with a
+/// forge configured (`serve`).
 pub async fn process_deliveries(app: Arc<App>) {
-    if app.forges.is_empty() {
-        return;
-    }
     let mut last_prune: Option<tokio::time::Instant> = None;
     loop {
         if let Err(e) = process_pending(&app).await {
@@ -588,11 +586,9 @@ fn duration(d: time::Duration) -> String {
 
 // ---- Sending ------------------------------------------------------------
 
-/// Posts changed statuses until the server stops.
+/// Posts changed statuses until the server stops. Only runs with a forge
+/// configured (`serve`).
 pub async fn send_statuses(app: Arc<App>) {
-    if app.forges.is_empty() {
-        return;
-    }
     // Each forge's statuses wait for its own probe only: a Forgejo that is
     // down doesn't hold up GitHub's check runs.
     for forge in app.forges.iter() {

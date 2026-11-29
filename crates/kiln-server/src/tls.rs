@@ -48,19 +48,20 @@ fn err(path: &Path, e: impl std::fmt::Display) -> String {
     format!("{}: {e}", path.display())
 }
 
-/// The config axum-server serves with, reloaded from `files` on SIGHUP for
-/// as long as the server runs.
+/// The config axum-server serves with, and the task that reloads it from
+/// `files` on SIGHUP, which runs for as long as the server does.
 pub(crate) fn serving(
     files: &TlsFiles,
-) -> Result<(RustlsConfig, tokio::task::JoinHandle<()>), String> {
+) -> Result<(RustlsConfig, impl Future<Output = ()> + Send + 'static), String> {
     let config = RustlsConfig::from_config(server_config(files)?);
     let reload = config.clone();
     let files = files.clone();
-    let task = tokio::spawn(async move {
+    let task = async move {
         let Ok(mut hup) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())
         else {
             tracing::warn!("no SIGHUP handler: the TLS certificate can't be reloaded");
-            return;
+            // Not an error: the server serves on with this certificate.
+            return std::future::pending().await;
         };
         while hup.recv().await.is_some() {
             match server_config(&files) {
@@ -73,6 +74,7 @@ pub(crate) fn serving(
                 }
             }
         }
-    });
+        std::future::pending().await
+    };
     Ok((config, task))
 }
