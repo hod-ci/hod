@@ -91,7 +91,7 @@ fn log_name(service: Option<&str>) -> &str {
 
 /// Compresses rows as a segment: JSON lines without `plain`, which comes
 /// back from the spans.
-pub(crate) fn encode(rows: &[LogRow]) -> Result<Vec<u8>> {
+pub fn encode(rows: &[LogRow]) -> Result<Vec<u8>> {
     let mut json = Vec::new();
     for r in rows {
         let mut r = r.clone();
@@ -686,5 +686,140 @@ impl crate::Store {
                 Ok((from_db(r.n), level))
             })
             .collect()
+    }
+}
+
+impl crate::Store {
+    /// Ends a log's rows once its attempt has ended: its model reads the
+    /// rest of the stored log and finishes, so every row is final and every
+    /// group closed. `raw` is the whole log, for a log whose chunks are
+    /// already gone (one stored before rows existed). Nothing for a log
+    /// already finished, or built by another model version.
+    pub async fn finish_rows(
+        &self,
+        org: OrgId,
+        job: Uuid,
+        attempt: i32,
+        service: Option<&str>,
+        raw: Option<&[u8]>,
+        models: &Models,
+    ) -> Result<()> {
+        let mut tx = self.pool.begin().await?;
+        // Taken first, as store_events does: batches and finishers of the
+        // attempt's logs go one at a time.
+        let Some(len) = sqlx::query_scalar!(
+            r#"SELECT log_len FROM job_attempts
+               WHERE org_id = $1 AND job_id = $2 AND attempt = $3
+               FOR UPDATE"#,
+            org.0,
+            job,
+            attempt
+        )
+        .fetch_optional(&mut *tx)
+        .await?
+        else {
+            return Ok(());
+        };
+        let len = match service {
+            None => from_db(len),
+            Some(name) => sqlx::query_scalar!(
+                r#"SELECT log_len FROM job_services
+                   WHERE org_id = $1 AND job_id = $2 AND attempt = $3 AND name = $4"#,
+                org.0,
+                job,
+                attempt,
+                name
+            )
+            .fetch_optional(&mut *tx)
+            .await?
+            .map_or(0, from_db),
+        };
+        let finished = sqlx::query_scalar!(
+            r#"SELECT finished FROM log_models
+               WHERE org_id = $1 AND job_id = $2 AND attempt = $3 AND log = $4"#,
+            org.0,
+            job,
+            attempt,
+            log_name(service)
+        )
+        .fetch_optional(&mut *tx)
+        .await?;
+        if finished == Some(true) || (finished.is_none() && len == 0) {
+            return Ok(());
+        }
+        let kind = if service.is_some() {
+            Kind::Service
+        } else {
+            Kind::Job
+        };
+        let key = (job, attempt, log_name(service).to_string());
+        let Some(mut m) = model(&mut tx, org, &key, kind, len, models).await? else {
+            return Ok(());
+        };
+        if m.fed() < len
+            && let Some(raw) = raw
+        {
+            let steps = if kind == Kind::Job {
+                step_starts(&mut tx, org, job, attempt).await?
+            } else {
+                Vec::new()
+            };
+            feed_stored(&mut m, kind, &[(0, raw.to_vec())], &steps, len);
+        }
+        m.finish();
+        let out = m.take();
+        save(&mut tx, org, &key, &m, &out, true).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Replaces a log's segments that are still in the database with
+    /// `segments`, which are in its rows blob: the archive's last step.
+    pub async fn move_segments_to_blob(
+        &self,
+        org: OrgId,
+        job: Uuid,
+        attempt: i32,
+        service: Option<&str>,
+        segments: &[Segment],
+    ) -> Result<()> {
+        let mut tx = self.pool.begin().await?;
+        let log = log_name(service);
+        sqlx::query!(
+            r#"DELETE FROM log_segments
+               WHERE org_id = $1 AND job_id = $2 AND attempt = $3 AND log = $4 AND data IS NOT NULL"#,
+            org.0,
+            job,
+            attempt,
+            log
+        )
+        .execute(&mut *tx)
+        .await?;
+        for s in segments {
+            let (offset, len) = s
+                .blob
+                .ok_or_else(|| Error::Corrupt("a segment with no place in the blob".into()))?;
+            sqlx::query!(
+                r#"INSERT INTO log_segments (org_id, job_id, attempt, log, first_n, count, first_ts,
+                                             last_ts, errors, warnings, blob_offset, blob_len)
+                   VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)"#,
+                org.0,
+                job,
+                attempt,
+                log,
+                to_db(s.first_n),
+                i32::try_from(s.count).unwrap_or(i32::MAX),
+                s.first_ts,
+                s.last_ts,
+                i32::try_from(s.errors).unwrap_or(i32::MAX),
+                i32::try_from(s.warnings).unwrap_or(i32::MAX),
+                to_db(offset),
+                to_db(len)
+            )
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(())
     }
 }

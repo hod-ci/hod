@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT finished FROM log_models\n               WHERE org_id = $1 AND job_id = $2 AND attempt = $3 AND log = $4",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "finished",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "log_models",
+            "name": "finished"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int4",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "0e0fa99ddcc2f978cb26f7171bf25743ba83109c8d0bdbda8c507617d5ad04aa"
+}

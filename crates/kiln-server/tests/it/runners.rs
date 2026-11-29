@@ -1023,6 +1023,56 @@ async fn the_archiver_stores_logs_left_behind() {
         f.attempt_log(&run, "build", 1).await,
         ("left\n".into(), 5, true)
     );
+
+    // Its rows are final, and in their blob.
+    let rows_in_blob = || async {
+        let model = store.log_model(org, job, 1, None).await.unwrap().unwrap();
+        assert!(model.finished);
+        let segments = store.log_segments(org, job, 1, None, 1, 100).await.unwrap();
+        assert_eq!(segments.len(), 1);
+        assert!(segments[0].data.is_none());
+        let (offset, len) = segments[0].blob.unwrap();
+        let key = kiln_server::logs::rows_key(org, job, 1, None).unwrap();
+        let bytes =
+            f.s.app
+                .blobs
+                .read_range(&key, offset..offset + len)
+                .await
+                .unwrap()
+                .unwrap();
+        kiln_store::rows::decode(&bytes).unwrap()
+    };
+    let rows = rows_in_blob().await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        (rows[0].n, rows[0].plain.as_str(), rows[0].step),
+        (1, "left", Some(0))
+    );
+
+    // A log archived before rows existed gets them when first read.
+    for delete in [
+        "DELETE FROM log_models WHERE job_id = $1",
+        "DELETE FROM log_segments WHERE job_id = $1",
+        "DELETE FROM log_groups WHERE job_id = $1",
+        "DELETE FROM log_styles WHERE job_id = $1",
+        "DELETE FROM log_marks WHERE job_id = $1",
+    ] {
+        sqlx::query(delete)
+            .bind(job)
+            .execute(store.pool())
+            .await
+            .unwrap();
+    }
+    kiln_server::logs::ensure_rows(&f.s.app, org, job, 1, None)
+        .await
+        .unwrap();
+    let rows = rows_in_blob().await;
+    assert_eq!((rows[0].n, rows[0].plain.as_str()), (1, "left"));
+    // Once.
+    kiln_server::logs::ensure_rows(&f.s.app, org, job, 1, None)
+        .await
+        .unwrap();
+    assert_eq!(rows_in_blob().await, rows);
 }
 
 /// A job's log stream, read event by event.

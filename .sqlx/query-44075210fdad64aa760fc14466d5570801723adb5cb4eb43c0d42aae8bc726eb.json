@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT log_len FROM job_services\n                   WHERE org_id = $1 AND job_id = $2 AND attempt = $3 AND name = $4",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "log_len",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "job_services",
+            "name": "log_len"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int4",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "44075210fdad64aa760fc14466d5570801723adb5cb4eb43c0d42aae8bc726eb"
+}

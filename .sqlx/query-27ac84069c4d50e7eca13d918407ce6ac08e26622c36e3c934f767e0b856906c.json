@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT log_len FROM job_attempts\n               WHERE org_id = $1 AND job_id = $2 AND attempt = $3\n               FOR UPDATE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "log_len",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "job_attempts",
+            "name": "log_len"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "27ac84069c4d50e7eca13d918407ce6ac08e26622c36e3c934f767e0b856906c"
+}

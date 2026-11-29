@@ -217,6 +217,22 @@ impl Blobs {
         }
     }
 
+    /// Bytes `range` of the blob at `key`, or `None` if there is none.
+    pub async fn read_range(
+        &self,
+        key: &str,
+        range: std::ops::Range<u64>,
+    ) -> Result<Option<bytes::Bytes>, Error> {
+        if !valid_key(key) {
+            return Err(format!("invalid blob key {key:?}").into());
+        }
+        match self.store.get_range(&self.path(key), range).await {
+            Ok(b) => Ok(Some(b)),
+            Err(object_store::Error::NotFound { .. }) => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+
     /// The size of the blob at `key`, or `None` if there is none.
     pub async fn size(&self, key: &str) -> Result<Option<u64>, Error> {
         if !valid_key(key) {

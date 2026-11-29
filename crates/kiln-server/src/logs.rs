@@ -46,6 +46,10 @@ pub struct LogHub {
     pub models: kiln_store::rows::Models,
 }
 
+/// Rows in each segment of an archived log's rows blob: a read of any row
+/// decompresses at most this many.
+const SEGMENT_ROWS: usize = 4096;
+
 /// The blob key of an attempt's complete log, or of its service's.
 pub fn blob_key(
     org: OrgId,
@@ -56,6 +60,20 @@ pub fn blob_key(
     match service {
         None => Blobs::key(org, &format!("logs/{job}/{attempt}.log")),
         Some(name) => Blobs::key(org, &format!("logs/{job}/{attempt}/services/{name}.log")),
+    }
+}
+
+/// The blob key of an attempt's log's rows (logs.md, section 6), or of its
+/// service's.
+pub fn rows_key(
+    org: OrgId,
+    job: Uuid,
+    attempt: i32,
+    service: Option<&str>,
+) -> Result<String, crate::Error> {
+    match service {
+        None => Blobs::key(org, &format!("logs/{job}/{attempt}.rows")),
+        Some(name) => Blobs::key(org, &format!("logs/{job}/{attempt}/services/{name}.rows")),
     }
 }
 
@@ -131,6 +149,11 @@ pub async fn store_log(app: &App, org: OrgId, job: Uuid, attempt: i32) -> Result
         return Ok(());
     };
     if !state.stored {
+        // Rows first: a model that fell behind catches up from the chunks.
+        archive_rows(app, org, job, attempt, None, None).await?;
+        for s in app.store.job_services(org, job, attempt).await? {
+            archive_rows(app, org, job, attempt, Some(&s.name), None).await?;
+        }
         let log = app.store.read_log(org, job, attempt, 0).await?;
         if !log.is_empty() {
             app.blobs
@@ -152,6 +175,111 @@ pub async fn store_log(app: &App, org: OrgId, job: Uuid, attempt: i32) -> Result
     }
     app.logs.end(job, attempt);
     Ok(())
+}
+
+/// Finishes an ended attempt's log's rows (`service`'s, or the job's) and
+/// moves them into its rows blob, in segments of [`SEGMENT_ROWS`]. `raw`
+/// is the whole log, for one whose chunks are gone. Safe to repeat: a
+/// finished log isn't finished again, and segments already in the blob
+/// aren't moved again.
+pub async fn archive_rows(
+    app: &App,
+    org: OrgId,
+    job: Uuid,
+    attempt: i32,
+    service: Option<&str>,
+    raw: Option<&[u8]>,
+) -> Result<(), crate::Error> {
+    use kiln_store::rows::{Segment, decode, encode};
+    app.store
+        .finish_rows(org, job, attempt, service, raw, &app.logs.models)
+        .await?;
+    let inline: Vec<Segment> = app
+        .store
+        .log_segments(org, job, attempt, service, 1, u64::MAX >> 1)
+        .await?
+        .into_iter()
+        .filter(|s| s.data.is_some())
+        .collect();
+    if inline.is_empty() {
+        return Ok(());
+    }
+    let (mut blob, mut segments, mut rows) = (Vec::new(), Vec::new(), Vec::new());
+    let mut flush = |rows: &mut Vec<kiln_api::LogRow>| -> Result<(), crate::Error> {
+        let (Some(first), Some(last)) = (rows.first(), rows.last()) else {
+            return Ok(());
+        };
+        let marked = |level| {
+            let n = rows
+                .iter()
+                .filter(|r| r.mark.as_ref().is_some_and(|m| m.level == level))
+                .count();
+            u32::try_from(n).unwrap_or(u32::MAX)
+        };
+        let data = encode(rows)?;
+        segments.push(Segment {
+            first_n: first.n,
+            count: u32::try_from(rows.len()).unwrap_or(u32::MAX),
+            first_ts: rows.iter().map(|r| r.ts).min().unwrap_or(first.ts),
+            last_ts: rows.iter().map(|r| r.ts).max().unwrap_or(last.ts),
+            errors: marked(kiln_api::MarkLevel::Error),
+            warnings: marked(kiln_api::MarkLevel::Warning),
+            data: None,
+            blob: Some((blob.len() as u64, data.len() as u64)),
+        });
+        blob.extend_from_slice(&data);
+        rows.clear();
+        Ok(())
+    };
+    for s in &inline {
+        for r in decode(s.data.as_deref().unwrap_or_default())? {
+            rows.push(r);
+            if rows.len() == SEGMENT_ROWS {
+                flush(&mut rows)?;
+            }
+        }
+    }
+    flush(&mut rows)?;
+    app.blobs
+        .put(&rows_key(org, job, attempt, service)?, blob)
+        .await?;
+    app.store
+        .move_segments_to_blob(org, job, attempt, service, &segments)
+        .await?;
+    Ok(())
+}
+
+/// Makes sure an ended attempt's log (`service`'s, or the job's) has its
+/// rows: a log archived before rows existed gets them now, built once from
+/// its raw blob, and stored like any other.
+pub async fn ensure_rows(
+    app: &App,
+    org: OrgId,
+    job: Uuid,
+    attempt: i32,
+    service: Option<&str>,
+) -> Result<(), crate::Error> {
+    if app
+        .store
+        .log_model(org, job, attempt, service)
+        .await?
+        .is_some_and(|m| m.finished || m.other_version)
+    {
+        return Ok(());
+    }
+    let Some(state) = app.store.log_state(org, job, attempt).await? else {
+        return Ok(());
+    };
+    if !state.stored {
+        // Still in the chunk table: the archiver finishes its rows.
+        return Ok(());
+    }
+    let raw = app
+        .blobs
+        .read(&blob_key(org, job, attempt, service)?)
+        .await?
+        .unwrap_or_default();
+    archive_rows(app, org, job, attempt, service, Some(&raw)).await
 }
 
 /// Archives the logs of attempts that ended a while ago but are still in

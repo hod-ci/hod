@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM log_segments\n               WHERE org_id = $1 AND job_id = $2 AND attempt = $3 AND log = $4 AND data IS NOT NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int4",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "df053df1b4cbcfd94c1335eb51af415ec887d4dd1dc82bf99b04f1caa88d8621"
+}
