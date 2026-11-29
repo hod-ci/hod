@@ -326,9 +326,11 @@ impl Task {
         tokio::fs::create_dir_all(&work)
             .await
             .map_err(|e| format!("{}: {e}", work.display()))?;
-        // In a process group of its own, so that stopping the job reaches
-        // its steps' processes too (host steps, the docker CLI), and a
-        // terminal's Ctrl-C reaches only the supervisor.
+        // In a process group of its own, so a terminal's Ctrl-C reaches only
+        // the supervisor. Host steps and the docker CLI run in groups of
+        // their own: the job process passes SIGTERM on to them and SIGKILLs
+        // them just inside the grace (signals.rs), as this SIGKILL reaches
+        // only its own group.
         let mut child = Command::new(&self.shared.exe)
             .arg("job")
             // Only the supervisor registers, and nothing in a job talks to

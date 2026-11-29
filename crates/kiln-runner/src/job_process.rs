@@ -83,7 +83,16 @@ pub(crate) fn run() -> Result<ExitCode> {
         .with_network(Some(start.network.clone()))
         .with_dind_allowed(start.allow_docker)
         .with_dind_image(Some(start.dind_image.clone()));
-    kiln_executor::signals::on_interrupt(cancel.clone(), docker.clone(), false)?;
+    // Host steps run in process groups of their own, which the
+    // supervisor's SIGKILL of this process's group doesn't reach: this
+    // process kills them itself, a tenth of the cancel grace before that.
+    let grace = start
+        .assignment
+        .as_option()
+        .map_or(0, |a| a.cancel_grace_ms)
+        .max(1000);
+    let kill_after = Duration::from_millis(grace) * 9 / 10;
+    kiln_executor::signals::on_interrupt(cancel.clone(), docker.clone(), false, Some(kill_after))?;
     {
         // Replies arrive on stdin. When the supervisor goes away, the job
         // stops: nobody would receive its results.
@@ -91,6 +100,7 @@ pub(crate) fn run() -> Result<ExitCode> {
         std::thread::spawn(move || {
             out.serve_replies(stdin);
             if !cancel.swap(true, Ordering::SeqCst) {
+                kiln_executor::signals::stop_host_steps(kill_after);
                 docker.remove_own_containers();
             }
         });

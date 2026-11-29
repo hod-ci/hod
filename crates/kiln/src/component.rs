@@ -237,7 +237,7 @@ fn test(args: TestArgs) -> Result<ExitCode> {
     let granted = kiln_engine::granted_secrets(&pipeline, &event, None)?;
     opts.secrets = secrets::resolve(&args.secrets, &granted, crate::context::interactive())?;
     opts.hide_env = secrets::env_sources(&args.secrets);
-    kiln_executor::signals::on_interrupt(opts.cancel.clone(), Docker::new(), true)?;
+    kiln_executor::signals::on_interrupt(opts.cancel.clone(), Docker::new(), true, None)?;
 
     let names: Vec<String> = pipeline.ir.jobs.iter().map(|j| j.name.clone()).collect();
     let console = Arc::new(Console::new(&names));

@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use secrecy::{ExposeSecret, SecretString};
 
@@ -118,19 +119,47 @@ impl Executor for Host {
         }))
     }
 
-    /// Stops the job's running step (SIGTERM to its process group).
+    /// Stops the job's running step: SIGTERM to its process group, then
+    /// SIGKILL to what is still there after [`INTERRUPT_GRACE`], as Docker
+    /// does inside a container. A step that ignores SIGTERM doesn't outlive
+    /// a job timeout (bug sweep 2026-11-29, #21).
     fn interrupt(&self, name: &str) {
-        let groups: Vec<u32> = GROUPS
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .iter()
-            .filter(|(n, _)| n == name)
-            .map(|(_, g)| *g)
-            .collect();
-        for g in groups {
-            signal_group(g, false);
-        }
+        interrupt_with_grace(name, INTERRUPT_GRACE);
     }
+}
+
+/// How long an interrupted step gets between SIGTERM and SIGKILL: the
+/// server's cancel grace (execution.md, section 6).
+pub const INTERRUPT_GRACE: Duration = Duration::from_secs(10);
+
+/// [`Host::interrupt`] with `grace` before SIGKILL. Only groups still
+/// registered under `name` then get it: a step that ended has left.
+fn interrupt_with_grace(name: &str, grace: Duration) {
+    let groups = groups_of(name);
+    for &g in &groups {
+        signal_group(g, false);
+    }
+    if groups.is_empty() {
+        return;
+    }
+    let name = name.to_string();
+    std::thread::spawn(move || {
+        std::thread::sleep(grace);
+        for g in groups_of(&name).into_iter().filter(|g| groups.contains(g)) {
+            signal_group(g, true);
+        }
+    });
+}
+
+/// The process groups of `name`'s running steps.
+fn groups_of(name: &str) -> Vec<u32> {
+    GROUPS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .filter(|(n, _)| n == name)
+        .map(|(_, g)| *g)
+        .collect()
 }
 
 struct HostEnv {
@@ -510,6 +539,48 @@ mod stop_tests {
         assert!(!exit.timed_out);
         assert!(t.elapsed() < Duration::from_secs(10), "{:?}", t.elapsed());
         assert!(GROUPS.lock().unwrap().iter().all(|(n, _)| n != "interrupt"));
+        std::fs::remove_dir_all(ws).unwrap();
+    }
+
+    #[test]
+    fn a_step_that_ignores_sigterm_is_killed_after_the_grace() {
+        let (mut env, ws) = env("stubborn");
+        let stopper = std::thread::spawn(|| {
+            std::thread::sleep(Duration::from_millis(300));
+            interrupt_with_grace("stubborn", Duration::from_millis(500));
+        });
+        let step = StepSpec {
+            script: "trap '' TERM; sleep 30".into(),
+            ..Default::default()
+        };
+        let t = Instant::now();
+        let exit = env.run(&step, &mut |_| {}).unwrap();
+        stopper.join().unwrap();
+        assert_eq!(exit.code, 128 + libc::SIGKILL);
+        assert!(t.elapsed() < Duration::from_secs(10), "{:?}", t.elapsed());
+        std::fs::remove_dir_all(ws).unwrap();
+    }
+
+    /// The runner's job process on a cancel: its supervisor's SIGKILL never
+    /// reaches the steps' own groups, so it kills them itself (bug sweep
+    /// 2026-11-29, #22). Signals every host step of this process: nextest
+    /// runs each test in a process of its own.
+    #[test]
+    fn a_cancel_kills_host_steps_that_ignore_sigterm() {
+        let (mut env, ws) = env("cancelled");
+        let stopper = std::thread::spawn(|| {
+            std::thread::sleep(Duration::from_millis(300));
+            crate::signals::stop_host_steps(Duration::from_millis(500));
+        });
+        let step = StepSpec {
+            script: "trap '' TERM; sleep 30".into(),
+            ..Default::default()
+        };
+        let t = Instant::now();
+        let exit = env.run(&step, &mut |_| {}).unwrap();
+        stopper.join().unwrap();
+        assert_eq!(exit.code, 128 + libc::SIGKILL);
+        assert!(t.elapsed() < Duration::from_secs(10), "{:?}", t.elapsed());
         std::fs::remove_dir_all(ws).unwrap();
     }
 }
