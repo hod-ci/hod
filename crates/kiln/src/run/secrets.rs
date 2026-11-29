@@ -165,7 +165,7 @@ pub(crate) fn read_source(flag: &str, name: &str, source: &Source) -> Result<Sec
                 .stdin(Stdio::inherit())
                 .stderr(Stdio::inherit())
                 .output()
-                .context("kiln run: {flag} {name}: running sh")?;
+                .with_context(|| format!("kiln run: {flag} {name}: running sh"))?;
             if !out.status.success() {
                 return Err(anyhow::anyhow!(
                     "kiln run: {flag} {name}: the command failed ({})",

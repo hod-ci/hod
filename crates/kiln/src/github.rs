@@ -89,7 +89,7 @@ pub(crate) fn run(
 /// The App's settings, as GitHub's manifest format has them.
 fn manifest(args: &SetupArgs, redirect: &str) -> Result<serde_json::Value> {
     let server = args.server.trim_end_matches('/');
-    let parsed = url::Url::parse(server).context("--server {server}")?;
+    let parsed = url::Url::parse(server).with_context(|| format!("--server {server}"))?;
     let webhook = match &args.webhook_url {
         Some(u) => u.clone(),
         None => format!("{server}/api/v1/orgs/{}/webhooks/github", args.org),

@@ -158,7 +158,7 @@ fn download(server: &Server, build: &RunnerDownload, path: &Path) -> Result<()> 
         .get(&url)
         .send()
         .and_then(reqwest::blocking::Response::error_for_status)
-        .context("downloading {url}")?;
+        .with_context(|| format!("downloading {url}"))?;
     // Its own name per process: two installs at once (runners started
     // together) never write the same file, and the last rename wins with the
     // same bytes.
@@ -170,7 +170,9 @@ fn download(server: &Server, build: &RunnerDownload, path: &Path) -> Result<()> 
         let mut size = 0u64;
         let mut buf = vec![0; 1 << 16];
         loop {
-            let n = resp.read(&mut buf).context("downloading {url}")?;
+            let n = resp
+                .read(&mut buf)
+                .with_context(|| format!("downloading {url}"))?;
             if n == 0 {
                 break;
             }
