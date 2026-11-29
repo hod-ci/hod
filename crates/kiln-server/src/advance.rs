@@ -238,6 +238,13 @@ pub async fn advance(tx: &mut RunTx, run: Uuid, locked: &LockedRun) -> Result<()
 /// Whether a job with a concurrency group ended in this transaction: its
 /// `finished_at` is the transaction's time.
 async fn ended_grouped_job(tx: &mut RunTx, jobs: &[Job]) -> Result<bool, Error> {
+    // Most advances (a dispatch, a requeue) end nothing: skip the query.
+    if !jobs
+        .iter()
+        .any(|j| j.group.is_some() && j.finished_at.is_some())
+    {
+        return Ok(false);
+    }
     let now = tx.now().await?;
     Ok(jobs
         .iter()

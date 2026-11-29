@@ -141,7 +141,8 @@ fn max_parallel_gives_no_slot_to_an_instance_waiting_for_its_group() {
         j.max_parallel = 1;
         j.group = Some(format!("deploy-{env}"));
     }
-    // Both ready, neither admitted: they join their groups, no slot taken.
+    // (1) and (2) are ready, neither admitted: they join their groups and
+    // take no slot; (3) has no group and takes it.
     jobs[2].group = None;
     assert_eq!(
         by_name(&jobs, &limit_parallel(&jobs, None)),
