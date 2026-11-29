@@ -369,9 +369,11 @@ fn event_from_flags(a: &EventArgs) -> Result<ir::Event> {
             .and_then(kiln_git::Local::head)
             .unwrap_or_else(|| "0".repeat(40)),
         actor: MessageField::some(ir::Actor {
-            login: local
-                .and_then(kiln_git::Local::user_name)
-                .unwrap_or_default(),
+            login: match local {
+                Some(l) => l.user_name(),
+                None => kiln_git::Local::global_user_name(),
+            }
+            .unwrap_or_default(),
             ..Default::default()
         }),
         repository: MessageField::some(ir::Repository {

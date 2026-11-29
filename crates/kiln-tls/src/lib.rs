@@ -160,7 +160,7 @@ pub fn blocking_http(
 }
 
 /// A client with the system's roots and nothing else set, where
-/// `kiln_tls::client()` would be used. Panics, as that does, if the
+/// `reqwest::Client::new()` would be used. Panics, as that does, if the
 /// client can't be built.
 pub fn client() -> reqwest::Client {
     http(None)

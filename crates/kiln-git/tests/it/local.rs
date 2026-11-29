@@ -204,3 +204,30 @@ fn an_unchanged_move_counts_once() {
         ["copy.txt", "edited-moved.txt", "edited.txt", "moved.txt"]
     );
 }
+
+#[test]
+fn a_pruned_upstream_is_no_upstream() {
+    let tmp = Dir::new();
+    let work = clone(&tmp.0);
+    git(&work, &["switch", "--quiet", "-c", "mine"]);
+    git(&work, &["push", "--quiet", "-u", "origin", "mine:gone"]);
+    assert_eq!(
+        Local::discover(&work).unwrap().upstream_branch().as_deref(),
+        Some("gone")
+    );
+    git(&tmp.0.join("up"), &["branch", "--quiet", "-D", "gone"]);
+    git(&work, &["fetch", "--quiet", "--prune"]);
+    let local = Local::discover(&work).unwrap();
+    assert_eq!(local.upstream_branch(), None);
+    assert_eq!(local.branch().as_deref(), Some("mine"));
+}
+
+#[test]
+fn the_git_directory_is_not_the_work_tree() {
+    let tmp = Dir::new();
+    let work = clone(&tmp.0);
+    let local = Local::discover(&work.join(".git")).unwrap();
+    assert!(local.is_in_git_dir(&work.join(".git")));
+    assert!(local.is_in_git_dir(&work.join(".git/refs")));
+    assert!(!local.is_in_git_dir(&work));
+}

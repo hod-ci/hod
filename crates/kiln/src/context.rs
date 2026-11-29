@@ -33,9 +33,13 @@ pub(crate) struct Checkout {
 impl Checkout {
     /// The checkout in the current directory, or `None` outside one.
     pub(crate) fn here() -> Result<Option<Checkout>> {
-        let Some(local) = kiln_git::Local::discover(std::path::Path::new(".")) else {
+        let here = std::path::Path::new(".");
+        let Some(local) = kiln_git::Local::discover(here) else {
             return Ok(None);
         };
+        if local.is_in_git_dir(here) {
+            return Ok(None);
+        }
         let Some(top) = local.toplevel() else {
             return Ok(None);
         };

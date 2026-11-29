@@ -35,10 +35,10 @@ impl Source {
                 kiln_git::describe(e)
             ))
         };
-        // As git finds it, `GIT_DIR` and all (kiln_git::Local).
-        let repo = gix::ThreadSafeRepository::discover_with_environment_overrides(root)
-            .map_err(|e| fail("opening the git repository", &e))?
-            .to_thread_local();
+        // Not from `GIT_DIR`: the runner lists checkouts Kiln made, and a
+        // GIT_DIR it inherited mustn't pick another repository. `kiln run`
+        // finds `root` through kiln_git::Local, which does honour it.
+        let repo = gix::discover(root).map_err(|e| fail("opening the git repository", &e))?;
         let Some(workdir) = repo.workdir() else {
             return Err(io::Error::other(format!(
                 "{} is a bare git repository",

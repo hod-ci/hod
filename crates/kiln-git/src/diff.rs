@@ -10,7 +10,8 @@ use crate::Error;
 /// path. Renames are matched by object id only, as `git diff -M100%`, so
 /// no file content is read: the server fetches pipelines without blobs.
 /// A file moved and edited counts as a deletion and an addition, under
-/// both paths.
+/// both paths, and so does a moved empty file, as git leaves those out of
+/// rename detection too.
 pub fn changed_files(
     repo: &gix::Repository,
     old: &gix::Tree<'_>,

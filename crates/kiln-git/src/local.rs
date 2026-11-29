@@ -31,6 +31,18 @@ impl Local {
         &self.repo
     }
 
+    /// Whether `dir` is inside the git directory rather than the work tree
+    /// (`git rev-parse --is-inside-work-tree` is false there).
+    pub fn is_in_git_dir(&self, dir: &Path) -> bool {
+        let Ok(dir) = dir.canonicalize() else {
+            return false;
+        };
+        self.repo
+            .git_dir()
+            .canonicalize()
+            .is_ok_and(|git| dir.starts_with(git))
+    }
+
     /// The top of the work tree (`git rev-parse --show-toplevel`); `None`
     /// for a bare repository.
     pub fn toplevel(&self) -> Option<PathBuf> {
@@ -58,6 +70,9 @@ impl Local {
             .repo
             .branch_remote_tracking_ref_name(head.as_ref(), gix::remote::Direction::Fetch)?
             .ok()?;
+        // As `@{u}`: only a tracking branch this clone has (not one pruned
+        // since).
+        self.repo.find_reference(up.as_ref()).ok()?;
         let short = up.shorten().to_str().ok()?;
         short.split_once('/').map(|(_, name)| name.to_string())
     }
@@ -81,6 +96,17 @@ impl Local {
     /// `user.name` from the config.
     pub fn user_name(&self) -> Option<String> {
         let name = self.repo.config_snapshot().string("user.name")?;
+        Some(name.to_string())
+    }
+
+    /// `user.name` from the system and user config and the environment,
+    /// outside any repository (`git config user.name` there).
+    pub fn global_user_name() -> Option<String> {
+        let mut config = gix::config::File::from_globals().ok()?;
+        if let Ok(env) = gix::config::File::from_environment_overrides() {
+            let _ = config.append(env);
+        }
+        let name = config.string("user.name")?;
         Some(name.to_string())
     }
 
