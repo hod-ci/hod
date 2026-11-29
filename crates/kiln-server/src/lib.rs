@@ -90,6 +90,8 @@ pub struct App {
     pub org_name: String,
     /// Admin token check.
     pub admin: auth::AdminAuth,
+    /// How long web UI sessions last.
+    pub sessions: kiln_store::sessions::SessionLimits,
     /// Blob storage (ADR-0009).
     pub blobs: blobs::Blobs,
     /// Fetches pipelines from repositories.
@@ -248,6 +250,7 @@ impl App {
             org,
             org_name: config.org.clone(),
             admin: auth::AdminAuth::new(config.admin_token.expose_secret()),
+            sessions: kiln_store::sessions::SessionLimits::default(),
             blobs,
             git: git::Git::new(&config.git_protocols),
             runner: runners::RunnerSettings {

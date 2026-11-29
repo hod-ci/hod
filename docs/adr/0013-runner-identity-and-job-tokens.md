@@ -37,7 +37,7 @@ Current practice in other CI systems (researched 2026-11-22):
   - no signing key has to be managed for them.
 
   Kiln's OIDC tokens for clouds are separate signed JWTs ([ADR-0019](0019-oidc-issuer.md)).
-- **Prefixes** (`kreg_`, `kacc_`, `kjob_`, `kpush_`) let secret scanners recognise leaked Kiln tokens.
+- **Prefixes** (`kreg_`, `kacc_`, `kjob_`, `kpush_`, and the web UI's `ksess_` and `klogin_`, rest-api.md section 7) let secret scanners recognise leaked Kiln tokens.
 
 ## Consequences
 - A runner restart no longer loses its running jobs, and a long job can finish even if its runner's access token lapsed.

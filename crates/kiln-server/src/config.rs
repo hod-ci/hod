@@ -199,6 +199,20 @@ struct File {
     components: Option<crate::components::Policy>,
 }
 
+/// Names the server's own top-level paths use, which the web UI's
+/// `/<org>` pages would collide with (ui.md, section 3).
+pub const RESERVED_ORG_NAMES: &[&str] = &[
+    "api",
+    "assets",
+    "blobs",
+    "git",
+    "healthz",
+    "kiln.runner.v1.RunnerService",
+    "login",
+    "oidc",
+    "readyz",
+];
+
 impl Config {
     /// Reads `file` (if given), then applies the environment as read by
     /// `env`: `KILN_LISTEN`, `KILN_PUBLIC_URL`, `DATABASE_URL`,
@@ -284,6 +298,11 @@ impl Config {
         if !kiln_api::is_valid_name(&org) {
             return Err(format!(
                 "org name {org:?}: use letters, digits, '.', '_' and '-' (it appears in API URLs)"
+            ));
+        }
+        if RESERVED_ORG_NAMES.contains(&org.as_str()) {
+            return Err(format!(
+                "org name {org:?} is taken by the server's own paths: choose another (the web UI serves orgs at /<org>)"
             ));
         }
         let git_protocols: Vec<String> = match env("KILN_GIT_PROTOCOLS") {

@@ -15,6 +15,10 @@ pub enum Kind {
     Job,
     /// Lets one step push to the refs it was granted (`kpush_`).
     Push,
+    /// A web UI session, in its cookie (`ksess_`).
+    Session,
+    /// Signs a browser in once, within a minute (`klogin_`).
+    LoginCode,
 }
 
 impl Kind {
@@ -25,6 +29,8 @@ impl Kind {
             Kind::Access => "kacc_",
             Kind::Job => "kjob_",
             Kind::Push => "kpush_",
+            Kind::Session => "ksess_",
+            Kind::LoginCode => "klogin_",
         }
     }
 }

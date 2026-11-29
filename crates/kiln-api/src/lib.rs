@@ -168,6 +168,33 @@ pub struct ServerInfo {
     pub org: String,
 }
 
+/// `POST /api/v1/sessions/codes`: a one-time code that signs a browser in
+/// (`kiln ui`). Experimental.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct LoginCode {
+    /// The code, starting with `klogin_`. Works once.
+    pub code: String,
+    /// When it stops working: a minute after it was made.
+    #[serde(with = "time::serde::rfc3339")]
+    #[cfg_attr(feature = "openapi", schema(value_type = String, format = DateTime))]
+    pub expires_at: OffsetDateTime,
+}
+
+/// `POST /api/v1/sessions`: sign a browser in, with exactly one of a login
+/// code or the admin token. Experimental.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct SignIn {
+    /// A code from `POST /sessions/codes`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    /// The admin token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
+}
+
 /// `GET /api/v1/runner-downloads`: the kiln-runner builds this server
 /// hands out, for `kiln runner start` to install the server's own version.
 /// Needs no token.

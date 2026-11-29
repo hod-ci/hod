@@ -60,6 +60,9 @@ pub(super) async fn sweep(app: &App) -> Result<(), crate::Error> {
     if let Err(e) = app.store.delete_dead_job_tokens().await {
         tracing::warn!(error = %Chain(&e), "deleting the tokens of ended jobs");
     }
+    if let Err(e) = app.store.delete_expired_sessions(app.sessions).await {
+        tracing::warn!(error = %Chain(&e), "deleting ended web UI sessions");
+    }
     if let Err(e) = app.store.delete_old_kiln_pushes().await {
         tracing::warn!(error = %Chain(&e), "forgetting old pushes by Kiln");
     }

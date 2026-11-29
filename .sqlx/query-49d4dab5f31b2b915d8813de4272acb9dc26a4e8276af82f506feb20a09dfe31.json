@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO ui_login_codes (code_hash, admin, expires_at)\n             VALUES ($1, $2, kiln_now() + make_interval(secs => $3))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Bytea",
+        "Float8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "49d4dab5f31b2b915d8813de4272acb9dc26a4e8276af82f506feb20a09dfe31"
+}

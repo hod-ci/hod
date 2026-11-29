@@ -14,6 +14,7 @@ mod runners;
 mod runs;
 mod schedules;
 mod secrets;
+mod sessions;
 mod webhooks;
 
 use kiln_api::Chain;
@@ -28,7 +29,7 @@ use axum::{Json, Router};
 use kiln_api::{PROBLEM_JSON, Problem, ServerInfo};
 use kiln_store::OrgId;
 use serde::de::DeserializeOwned;
-use utoipa::openapi::security::{Http, HttpAuthScheme, SecurityScheme};
+use utoipa::openapi::security::{ApiKey, ApiKeyValue, Http, HttpAuthScheme, SecurityScheme};
 use utoipa::{Modify, OpenApi};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
@@ -50,7 +51,7 @@ const MAX_LIMIT: u32 = 500;
         description = "The public API of a Kiln server: trigger, read, list, cancel and rerun runs, read jobs and their logs, and receive forge webhooks. Conventions: docs/design/rest-api.md. Until Kiln 0.1, v1 may change in ways that break clients.",
     ),
     modifiers(&AdminToken),
-    security(("admin_token" = [])),
+    security(("admin_token" = []), ("session_cookie" = [])),
     components(schemas(
         Problem,
         kiln_api::LogText,
@@ -62,7 +63,7 @@ const MAX_LIMIT: u32 = 500;
 )]
 struct ApiDoc;
 
-/// Declares the admin bearer token.
+/// Declares the admin bearer token and the web UI's session cookie.
 struct AdminToken;
 
 impl Modify for AdminToken {
@@ -72,6 +73,15 @@ impl Modify for AdminToken {
             "admin_token",
             SecurityScheme::Http(Http::new(HttpAuthScheme::Bearer)),
         );
+        // The web UI's session (rest-api.md, section 7): `kiln_session`, or
+        // `__Host-kiln_session` when the server's public URL is https.
+        components.add_security_scheme(
+            "session_cookie",
+            SecurityScheme::ApiKey(ApiKey::Cookie(ApiKeyValue::with_description(
+                "kiln_session",
+                "The web UI's session cookie (`__Host-kiln_session` over https). Changes must come from Kiln's own pages.",
+            ))),
+        );
     }
 }
 
@@ -79,6 +89,9 @@ impl Modify for AdminToken {
 fn routes() -> OpenApiRouter<Arc<App>> {
     let v1 = OpenApiRouter::new()
         .routes(routes!(server_info))
+        .routes(routes!(sessions::create_login_code))
+        .routes(routes!(sessions::sign_in))
+        .routes(routes!(sessions::sign_out))
         .routes(routes!(runs::trigger_run, runs::list_runs))
         .routes(routes!(runs::list_projects))
         .routes(routes!(runs::list_project_runs))
@@ -257,7 +270,9 @@ impl From<kiln_store::Error> for ApiError {
 
 // ---- Extractors ---------------------------------------------------------
 
-/// The caller presented the admin token.
+/// The caller presented the admin token, as a bearer token or through a
+/// web UI session's cookie (rest-api.md, section 7). A cookie only counts
+/// for a change when it comes from the server's own pages.
 pub(crate) struct Admin;
 
 impl FromRequestParts<Arc<App>> for Admin {
@@ -265,14 +280,46 @@ impl FromRequestParts<Arc<App>> for Admin {
 
     async fn from_request_parts(parts: &mut Parts, app: &Arc<App>) -> Result<Self, ApiError> {
         match app.admin.verify(&parts.headers) {
-            Ok(()) => Ok(Admin),
-            Err(AuthError::Missing) => Err(ApiError::new(
+            Ok(()) => return Ok(Admin),
+            Err(AuthError::Invalid) => {
+                return Err(ApiError::new(StatusCode::FORBIDDEN, "invalid token"));
+            }
+            Err(AuthError::Missing) => {}
+        }
+        let name = crate::auth::session_cookie_name(&app.public_url);
+        let Some(session) = crate::auth::cookie(&parts.headers, name) else {
+            return Err(ApiError::new(
                 StatusCode::UNAUTHORIZED,
                 "missing bearer token (Authorization: Bearer <admin token>)",
-            )),
-            Err(AuthError::Invalid) => Err(ApiError::new(StatusCode::FORBIDDEN, "invalid token")),
+            ));
+        };
+        let live = app
+            .store
+            .session_is_live(
+                &crate::tokens::hash(session),
+                &app.admin.fingerprint(),
+                app.sessions,
+            )
+            .await?;
+        if !live {
+            return Err(ApiError::new(
+                StatusCode::UNAUTHORIZED,
+                "the session has ended: sign in again",
+            ));
         }
+        if !crate::auth::same_origin(&parts.method, &parts.headers) {
+            return Err(cross_site());
+        }
+        Ok(Admin)
     }
+}
+
+/// A change asked for by another site's page, refused.
+pub(crate) fn cross_site() -> ApiError {
+    ApiError::new(
+        StatusCode::FORBIDDEN,
+        "cross-site request refused: changes signed in by the session cookie must come from Kiln's own pages",
+    )
 }
 
 /// `axum::Json`, with problem-details rejections.

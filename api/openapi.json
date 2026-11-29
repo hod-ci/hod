@@ -4411,6 +4411,103 @@
           }
         }
       }
+    },
+    "/api/v1/sessions": {
+      "post": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "Sign a browser in with a login code or the admin token: sets the\nsession cookie. Needs no token, but must come from Kiln's own pages.\nExperimental.",
+        "operationId": "sign_in",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Signed in: `Set-Cookie` holds the session"
+          },
+          "400": {
+            "description": "Not exactly one of `code` and `token`",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A code or token that isn't valid, or a request from another site",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ],
+        "x-kiln-stability": "experimental"
+      }
+    },
+    "/api/v1/sessions/codes": {
+      "post": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "A one-time code that signs a browser in: `kiln ui` opens\n`/login?code=…` with it. It works once, for a minute. Experimental.",
+        "operationId": "create_login_code",
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginCode"
+                }
+              }
+            }
+          }
+        },
+        "x-kiln-stability": "experimental"
+      }
+    },
+    "/api/v1/sessions/current": {
+      "delete": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "Sign out: ends the session and clears its cookie. Must come from Kiln's\nown pages. Experimental.",
+        "operationId": "sign_out",
+        "responses": {
+          "204": {
+            "description": "Signed out; the cookie is cleared"
+          },
+          "403": {
+            "description": "A request from another site",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ],
+        "x-kiln-stability": "experimental"
+      }
     }
   },
   "components": {
@@ -5686,6 +5783,25 @@
           }
         }
       },
+      "LoginCode": {
+        "type": "object",
+        "description": "`POST /api/v1/sessions/codes`: a one-time code that signs a browser in\n(`kiln ui`). Experimental.",
+        "required": [
+          "code",
+          "expires_at"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "The code, starting with `klogin_`. Works once."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it stops working: a minute after it was made."
+          }
+        }
+      },
       "MarkLevel": {
         "type": "string",
         "description": "How serious a mark is.",
@@ -6654,6 +6770,27 @@
         },
         "additionalProperties": false
       },
+      "SignIn": {
+        "type": "object",
+        "description": "`POST /api/v1/sessions`: sign a browser in, with exactly one of a login\ncode or the admin token. Experimental.",
+        "properties": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A code from `POST /sessions/codes`."
+          },
+          "token": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The admin token."
+          }
+        },
+        "additionalProperties": false
+      },
       "Step": {
         "type": "object",
         "description": "One step of a job attempt.",
@@ -6818,12 +6955,21 @@
       "admin_token": {
         "type": "http",
         "scheme": "bearer"
+      },
+      "session_cookie": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "kiln_session",
+        "description": "The web UI's session cookie (`__Host-kiln_session` over https). Changes must come from Kiln's own pages."
       }
     }
   },
   "security": [
     {
       "admin_token": []
+    },
+    {
+      "session_cookie": []
     }
   ]
 }

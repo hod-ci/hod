@@ -24,5 +24,6 @@ mod schedules;
 mod secret_release;
 mod secrets;
 mod server;
+mod sessions;
 mod sse;
 mod webhooks;

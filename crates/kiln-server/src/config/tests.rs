@@ -540,3 +540,17 @@ fn job_files_limit_defaults_to_10_gib() {
     vars.push(("KILN_JOB_FILES_LIMIT", "lots"));
     assert!(Config::load(None, env(&vars)).is_err());
 }
+
+#[test]
+fn org_names_the_servers_paths_use_are_refused() {
+    let base = [("DATABASE_URL", "x"), ("KILN_ADMIN_TOKEN", TOKEN)];
+    for name in ["api", "login", "assets"] {
+        let mut vars = base.to_vec();
+        vars.push(("KILN_ORG", name));
+        let e = Config::load(None, env(&vars)).err().unwrap();
+        assert!(e.contains("taken by the server's own paths"), "{e}");
+    }
+    let mut vars = base.to_vec();
+    vars.push(("KILN_ORG", "apis"));
+    assert!(Config::load(None, env(&vars)).is_ok());
+}

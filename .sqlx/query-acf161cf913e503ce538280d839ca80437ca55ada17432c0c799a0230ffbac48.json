@@ -1,0 +1,35 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM ui_login_codes WHERE code_hash = $1\n             RETURNING expires_at > kiln_now() AS \"live!\", admin",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "live!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "admin",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "ui_login_codes",
+            "name": "admin"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea"
+      ]
+    },
+    "nullable": [
+      null,
+      false
+    ]
+  },
+  "hash": "acf161cf913e503ce538280d839ca80437ca55ada17432c0c799a0230ffbac48"
+}
