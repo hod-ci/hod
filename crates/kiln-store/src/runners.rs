@@ -13,6 +13,7 @@
 //! hashed: the store never sees them in plain text.
 
 mod assignment;
+mod files;
 mod job_tokens;
 mod leases;
 
@@ -25,6 +26,7 @@ use uuid::Uuid;
 use crate::{OrgId, Result, Store};
 
 pub use assignment::{AssignmentData, Attempt, JobFile, Need};
+pub use files::Reservation;
 pub use job_tokens::{JobRef, JobToken};
 pub use leases::{
     AfterFailure, Candidate, JOBS_CHANNEL, JobLease, LEASE_WATCHER_LOCK, Lease, LeasedJob,

@@ -916,9 +916,10 @@ impl RunnerService for Runners {
         let (org, lease) = (token.org, token.lease_seq);
         let (job, state) = self.leased(&token, &req.job_id).await?;
         let app = self.app();
-        // Files must be this job's uploads (PrepareUpload), so a runner
-        // can't point another job at someone else's blobs.
-        let prefix = format!("{org}/files/{job}/");
+        // Files must be this attempt's uploads (PrepareUpload), so a runner
+        // can't point another job at someone else's blobs, or this attempt
+        // at archives the limit counted for another.
+        let prefix = format!("{org}/files/{job}/{}/", state.attempt);
         let mut files = Vec::new();
         for b in req
             .files
@@ -1116,31 +1117,31 @@ impl RunnerService for Runners {
                 )));
             }
         }
-        // A job's files go under its attempt, so the limit counts only this
-        // attempt's: earlier attempts' and runs' archives stay in storage.
-        let parent = match dir {
-            "files" => format!("files/{job}/{}", state.attempt),
-            _ => format!("{dir}/{job}"),
-        };
-        if dir == "files" {
-            let limit = self.app().runner.job_files_limit;
-            let prefix = Blobs::key(org, &parent).map_err(internal)?;
-            let stored = self
+        let name = if dir == "files" {
+            // A job's files go under its attempt, so the limit counts only
+            // this attempt's: earlier attempts' and runs' archives stay in
+            // storage. The limit is reserved here, when the URL is signed,
+            // so URLs not yet used count too. The key is the content's, so
+            // preparing the same upload again (a retry) reserves nothing
+            // more and overwrites the same blob.
+            let limit = i64::try_from(self.app().runner.job_files_limit).unwrap_or(i64::MAX);
+            let reserved = self
                 .app()
-                .blobs
-                .total_size(&prefix)
+                .store
+                .reserve_job_file(org, job, state.attempt, &req.sha256, req.size, limit)
                 .await
                 .map_err(internal)?;
-            if stored.saturating_add(size) > limit {
+            if let kiln_store::runners::Reservation::OverLimit(total) = reserved {
                 return Err(ConnectError::failed_precondition(format!(
-                    "the job's files would be {} bytes, over the limit of {limit} \
-                     (KILN_JOB_FILES_LIMIT)",
-                    stored.saturating_add(size)
+                    "the job's files would be {total} bytes, over the limit of {limit} \
+                     (KILN_JOB_FILES_LIMIT)"
                 )));
             }
-        }
-        let key =
-            Blobs::key(org, &format!("{parent}/{}.tar.gz", Uuid::now_v7())).map_err(internal)?;
+            format!("files/{job}/{}/{}.tar.gz", state.attempt, req.sha256)
+        } else {
+            format!("{dir}/{job}/{}.tar.gz", Uuid::now_v7())
+        };
+        let key = Blobs::key(org, &name).map_err(internal)?;
         let put = self
             .app()
             .blobs

@@ -31,6 +31,7 @@ What `kiln-server` keeps in Postgres ([ADR-0008](../adr/0008-postgres.md)), the 
 | `service_log_chunks` | `(org_id, job_id, attempt, service, offset)` | `data`: a running attempt's service's log, like `log_chunks` |
 | `steps` | `(org_id, job_id, attempt, idx)` | `name`, `outcome` (`success`, `failure`, `skipped`, `cached`, `cancelled`, `timed_out`), `allowed`, `exit_code`, `reason`, `started_at`, `duration_ms`, `log_offset` (where the step starts in the job's log) |
 | `job_files` | `(org_id, job_id, blob_key)` | `size`, `sha256`: a succeeded job's file archives |
+| `job_file_reservations` | `(org_id, job_id, attempt, sha256)` | `size`: archives an attempt's `PrepareUpload` signed URLs for, which `KILN_JOB_FILES_LIMIT` counts |
 | `job_output_values` | `(org_id, job_id, name)` | `value` (`jsonb`: `"1.2.0"`, `true`, `42`, `["a"]`): a succeeded job's outputs ([pipeline-format.md](pipeline-format.md), section 15), written in `CompleteJob`'s transaction and read when the scheduler decides the jobs that need it. Not a column of `jobs`, which is updated often, and not in blob storage, since deciding `if:` reads them |
 | `runners` | `(org_id, id)` | `pool`, `name`, `labels[]`, `capabilities[]`, `os`, `arch`, `version`, `slots`, `ephemeral`, `status`, `public_key` (Ed25519, [ADR-0013](../adr/0013-runner-identity-and-job-tokens.md)), `last_seen_at` |
 | `registration_tokens` | `(org_id, id)` | `pool`, `token_hash` (unique), `one_time`, `source` (`config` for the bootstrap token, `api`), `expires_at`, `used_at` |

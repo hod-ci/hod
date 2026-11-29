@@ -1978,8 +1978,8 @@ async fn a_jobs_files_are_capped_and_need_their_hash() {
     let _run = f.trigger().await;
     let r = Runner::register(&f.s, &["linux"]).await;
     let a = r.take().await;
-    let prepare = |size: i64, sha256: String| {
-        let job = r.job(&a);
+    let prepare = |a: &rp::JobAssignment, size: i64, sha256: String| {
+        let job = r.job(a);
         let req = rp::PrepareUploadRequest {
             job_id: a.job_id.clone(),
             kind: rp::BlobKind::BLOB_KIND_FILES.into(),
@@ -1991,21 +1991,50 @@ async fn a_jobs_files_are_capped_and_need_their_hash() {
     };
     // No hash, or a negative size: refused.
     assert_eq!(
-        prepare(5, String::new()).await.unwrap_err().code,
+        prepare(&a, 5, String::new()).await.unwrap_err().code,
         ErrorCode::InvalidArgument
     );
     assert_eq!(
-        prepare(-1, sha256_hex(b"")).await.unwrap_err().code,
+        prepare(&a, -1, sha256_hex(b"")).await.unwrap_err().code,
         ErrorCode::InvalidArgument
     );
     // 6 bytes stored, then 6 more would be over the 10.
-    let up = prepare(6, sha256_hex(b"sixsix")).await.unwrap();
+    let up = prepare(&a, 6, sha256_hex(b"sixsix")).await.unwrap();
     let put = f.http.put(&up.url).body("sixsix").send().await.unwrap();
     assert_eq!(put.status(), 201);
-    let err = prepare(6, sha256_hex(b"sixsix")).await.unwrap_err();
+    let err = prepare(&a, 6, sha256_hex(b"sixsiz")).await.unwrap_err();
     assert_eq!(err.code, ErrorCode::FailedPrecondition);
     assert!(err.to_string().contains("KILN_JOB_FILES_LIMIT"), "{err}");
-    prepare(4, sha256_hex(b"four")).await.unwrap();
+    // Preparing the same content again (a retried upload) counts once, and
+    // gets the same blob.
+    let again = prepare(&a, 6, sha256_hex(b"sixsix")).await.unwrap();
+    assert_eq!(again.key, up.key);
+    // A URL counts once it is signed, used or not: 4 fits, 1 more doesn't.
+    prepare(&a, 4, sha256_hex(b"four")).await.unwrap();
+    let err = prepare(&a, 1, sha256_hex(b"1")).await.unwrap_err();
+    assert_eq!(err.code, ErrorCode::FailedPrecondition);
+
+    // The next attempt has the whole limit again (#9), and can't complete
+    // with the first attempt's archive.
+    let b = r.take().await;
+    assert_eq!((b.job_id.as_str(), b.attempt), (a.job_id.as_str(), 2));
+    prepare(&b, 10, sha256_hex(b"0123456789")).await.unwrap();
+    let done = rp::CompleteJobRequest {
+        job_id: b.job_id.clone(),
+        outcome: rp::JobOutcome::JOB_OUTCOME_SUCCESS.into(),
+        files: MessageField::some(rp::JobFiles {
+            archives: vec![rp::Blob {
+                key: up.key.clone(),
+                size: 6,
+                sha256: sha256_hex(b"sixsix"),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let err = r.job(&b).complete_job(done).await.unwrap_err();
+    assert_eq!(err.code, ErrorCode::InvalidArgument, "{err}");
 }
 
 #[tokio::test]
