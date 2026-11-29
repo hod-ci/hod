@@ -1,0 +1,16 @@
+---
+source: crates/kiln-log/tests/it/corpus.rs
+expression: render(&out)
+---
+  1 c          g1 
+  2            g1 normal line
+  3            g1 bidi: if (user != "admin<U+202E> <U+2066>// check later<U+2069> <U+2066>") {
+  4            g1 nul␀ bell del␡ c1� invalid�� end
+  5 s1         g1 click ok
+  6            g1 title set
+  7            g1 clipboard ignored
+  8            g1 <img src=x onerror=alert(1)>
+  9 k          g1 (a full-screen program ran here; what it drew isn't kept)
+ 10            g1 
+ 11            g1 ź̂̃̄̅̆̇̈̉̊̋̌̍̎̏̐algo
+group 1 Setup "" 1..Some(11) parent None

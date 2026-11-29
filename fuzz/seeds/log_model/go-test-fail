@@ -1,0 +1,9 @@
+=== RUN   TestOK
+    a_test.go:5: fine
+--- PASS: TestOK (0.00s)
+=== RUN   TestFail
+    a_test.go:6: got 1, want 2
+--- FAIL: TestFail (0.00s)
+FAIL
+FAIL	example.com/demo	0.002s
+FAIL

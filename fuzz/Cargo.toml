@@ -20,6 +20,8 @@ http = "1"
 kiln-cel = { path = "../crates/kiln-cel" }
 kiln-engine = { path = "../crates/kiln-engine" }
 kiln-forge = { path = "../crates/kiln-forge" }
+kiln-api = { path = "../crates/kiln-api" }
+kiln-log = { path = "../crates/kiln-log" }
 kiln-pipeline = { path = "../crates/kiln-pipeline" }
 kiln-proto = { path = "../crates/kiln-proto" }
 
@@ -54,6 +56,13 @@ bench = false
 [[bin]]
 name = "proto_decode"
 path = "fuzz_targets/proto_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "log_model"
+path = "fuzz_targets/log_model.rs"
 test = false
 doc = false
 bench = false

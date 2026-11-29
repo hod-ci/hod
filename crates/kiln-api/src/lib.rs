@@ -6,9 +6,11 @@
 //! feature) and committed as `api/openapi.json`.
 
 mod error;
+mod rows;
 #[cfg(feature = "client")]
 mod tls;
 pub use error::Chain;
+pub use rows::{GroupKind, LogColor, LogGroup, LogMark, LogRow, LogSpan, LogStyle, MarkLevel};
 #[cfg(feature = "client")]
 pub use tls::TlsArgs;
 

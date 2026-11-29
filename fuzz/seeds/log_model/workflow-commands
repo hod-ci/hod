@@ -1,0 +1,17 @@
+Run ruff check --output-format=github
+::group::Install ruff
+[32mInstalled 1 package[0m in 12ms
+::endgroup::
+::error title=F401,file=app/main.py,line=1,col=8,endLine=1,endColumn=10::app/main.py:1:8: F401 [*] `os` imported but unused
+::warning file=app/util.py,line=12::Use of deprecated API%0Aplease migrate
+::notice::2 problems found
+::add-mask::hunter2
+::stop-commands::7f3a9
+::error::printed by an untrusted test, not a mark
+::7f3a9::
+::group::Outer
+::group::Inner
+inside
+::endgroup::
+still outer
+Found 2 errors.

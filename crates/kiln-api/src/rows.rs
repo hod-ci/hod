@@ -1,0 +1,228 @@
+//! Log rows (docs/design/logs.md): a job's output as the log hub's terminal
+//! model left it, one numbered row per line. The same JSON is stored and
+//! served.
+
+use serde::{Deserialize, Serialize};
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
+}
+
+fn is_zero16(n: &u16) -> bool {
+    *n == 0
+}
+
+/// One line of a log.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct LogRow {
+    /// Its line number in the log, from 1; never changes. 0 for a row of the
+    /// live area, which may still change.
+    pub n: u64,
+    /// When its first byte arrived, in Unix milliseconds.
+    pub ts: i64,
+    /// The step whose output it is, by index in the job; absent for the
+    /// setup and for services' logs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<u32>,
+    /// The innermost group it belongs to (`groups`), if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<u32>,
+    /// A message from Kiln itself, not from the job's programs.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub kiln: bool,
+    /// The line was longer than a row holds; the raw log has the rest.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub cut: bool,
+    /// How many times the program redrew it (a progress bar); the raw log
+    /// keeps every version.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub rewritten: u32,
+    /// The program tagged it as an error, a warning or a notice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mark: Option<LogMark>,
+    /// Its text as runs of one style each; left out with `fields=plain`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub spans: Vec<LogSpan>,
+    /// Its text with no styles.
+    #[serde(default)]
+    pub plain: String,
+    /// Its width in terminal columns.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub cols: u32,
+}
+
+/// Text in one style.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct LogSpan {
+    /// The text.
+    pub text: String,
+    /// Its style, an index into the log's style table; 0, the default, is
+    /// left out.
+    #[serde(default, skip_serializing_if = "is_zero16")]
+    pub style: u16,
+}
+
+/// A terminal colour: an index into the 256-colour palette (the viewer maps
+/// 0–15 to its theme), or `#rrggbb`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(untagged)]
+pub enum LogColor {
+    /// A palette index.
+    Index(u8),
+    /// A 24-bit colour, `#rrggbb`.
+    #[serde(with = "rgb")]
+    #[cfg_attr(feature = "openapi", schema(value_type = String))]
+    Rgb([u8; 3]),
+}
+
+mod rgb {
+    use serde::{Deserialize, Deserializer, Serializer, de::Error};
+
+    pub(super) fn serialize<S: Serializer>(c: &[u8; 3], s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]))
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<[u8; 3], D::Error> {
+        let s = String::deserialize(d)?;
+        let hex = s
+            .strip_prefix('#')
+            .filter(|h| h.len() == 6 && h.is_ascii())
+            .ok_or_else(|| D::Error::custom("expected #rrggbb"))?;
+        let byte = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).map_err(D::Error::custom);
+        Ok([byte(0)?, byte(2)?, byte(4)?])
+    }
+}
+
+/// A style of a log's style table. Absent fields are the default.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct LogStyle {
+    /// Foreground colour.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fg: Option<LogColor>,
+    /// Background colour.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bg: Option<LogColor>,
+    /// Bold.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub bold: bool,
+    /// Dim.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub dim: bool,
+    /// Italic.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub italic: bool,
+    /// Underlined.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub underline: bool,
+    /// Foreground and background swapped.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub inverse: bool,
+    /// Struck through.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub strike: bool,
+    /// A link (OSC 8), `http` or `https` only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
+}
+
+/// How serious a mark is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum MarkLevel {
+    /// `::error::`
+    Error,
+    /// `::warning::`
+    Warning,
+    /// `::notice::`
+    Notice,
+}
+
+impl MarkLevel {
+    /// Its name, as in JSON.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            MarkLevel::Error => "error",
+            MarkLevel::Warning => "warning",
+            MarkLevel::Notice => "notice",
+        }
+    }
+}
+
+/// What a program said about a row with a workflow command
+/// (`::error file=src/a.rs,line=3::message`). The row's text is the message.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct LogMark {
+    /// Error, warning or notice.
+    pub level: MarkLevel,
+    /// The file it is about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    /// Its line in the file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
+    /// The last line, for a range.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_line: Option<u32>,
+    /// Its column.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub col: Option<u32>,
+    /// The last column, for a range.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_col: Option<u32>,
+    /// A title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+}
+
+/// What made a group.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum GroupKind {
+    /// The job's setup: image pulls, checkout.
+    Setup,
+    /// A step.
+    Step,
+    /// A marker the program printed: `::group::`, GitLab's `section_start`,
+    /// Buildkite's `---`, `+++` or `~~~`.
+    Group,
+}
+
+/// A foldable range of rows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct LogGroup {
+    /// Its ID within the log, from 1.
+    pub id: u32,
+    /// The group it is in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<u32>,
+    /// What made it.
+    pub kind: GroupKind,
+    /// The step, for a step's group and groups inside it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<u32>,
+    /// Its title: the marker's; a step's name; empty for the setup.
+    #[serde(default)]
+    pub title: String,
+    /// Its first row. A marker's group starts with its header row.
+    pub first: u64,
+    /// Its last row; absent while it is open. Below `first` if it has no
+    /// rows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last: Option<u64>,
+    /// The program asked for it to start folded (GitLab's
+    /// `[collapsed=true]`, Buildkite's `---`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub collapsed: bool,
+}

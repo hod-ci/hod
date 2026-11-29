@@ -1,0 +1,21 @@
+---
+source: crates/kiln-log/tests/it/corpus.rs
+expression: render(&out)
+---
+  1            g1 Run ruff check --output-format=github
+  2            g2 Install ruff
+  3 s1         g2 Installed 1 package in 12ms
+  4 error      g1 app/main.py:1:8: F401 [*] `os` imported but unused
+  5 warning    g1 Use of deprecated API please migrate
+  6 notice     g1 2 problems found
+  7            g1 ::add-mask::***
+  8            g1 ::error::printed by an untrusted test, not a mark
+  9            g3 Outer
+ 10            g4 Inner
+ 11            g4 inside
+ 12            g3 still outer
+ 13            g3 Found 2 errors.
+group 1 Setup "" 1..Some(13) parent None
+group 2 Group "Install ruff" 2..Some(3) parent Some(1)
+group 3 Group "Outer" 9..Some(13) parent Some(1)
+group 4 Group "Inner" 10..Some(11) parent Some(3)

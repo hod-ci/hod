@@ -1,0 +1,22 @@
+---
+source: crates/kiln-log/tests/it/corpus.rs
+expression: render(&out)
+---
+  1 r3         g1 [+] Building 0.3s (6/6) FINISHED                                 docker:default
+  2 r2s1       g1  => [internal] load build definition from Dockerfile                       0.0s
+  3 r2s1       g1  => => transferring dockerfile: 86B                                        0.0s
+  4 r2s1       g1  => [internal] load .dockerignore                                          0.0s
+  5 r2s1       g1  => => transferring context: 2B                                            0.0s
+  6 r2s1       g1  => [internal] load build context                                          0.0s
+  7 r2s1       g1  => => transferring context: 70B                                           0.0s
+  8 r2s1       g1  => [1/2] COPY a.txt /a.txt                                                0.0s
+  9 r2s1       g1  => [2/2] COPY b.txt /b.txt                                                0.0s
+ 10 s1         g1  => exporting to image                                                     0.1s
+ 11 s1         g1  => => exporting layers                                                    0.1s
+ 12 s1         g1  => => exporting manifest sha256:e26b8e315d107696809be6fbb780ae13a47b4970  0.0s
+ 13 s1         g1  => => exporting config sha256:7c63151e88c2fd9fb82f4a36cf6711ae9a9eedb706  0.0s
+ 14 s1         g1  => => exporting attestation manifest sha256:2fc971e630eff94733487e5be16f  0.0s
+ 15 s1         g1  => => exporting manifest list sha256:0d23e360cea29439a1420e6dd36ca348b44  0.0s
+ 16 s1         g1  => => naming to docker.io/library/kiln-corpus-test:1                      0.0s
+ 17 s1         g1  => => unpacking to docker.io/library/kiln-corpus-test:1                   0.0s
+group 1 Setup "" 1..Some(17) parent None

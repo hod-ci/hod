@@ -22,6 +22,7 @@ kiln-forge = { path = "crates/kiln-forge" }
 kiln-git = { path = "crates/kiln-git" }
 kiln-oci = { path = "crates/kiln-oci" }
 kiln-tls = { path = "crates/kiln-tls" }
+kiln-log = { path = "crates/kiln-log" }
 # Secret masking: every needle in one pass (kiln-executor's mask.rs).
 aho-corasick = "1.1.5"
 # Errors in the binaries (kiln, kiln-runner, kiln-server main):
@@ -100,6 +101,10 @@ jiff = { version = "0.2.39", features = ["tzdb-bundle-always"] }
 semver = "1.0.28"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Terminal output to log rows (kiln-log): the parser alone, not an emulator.
+vte = { version = "0.15.0", default-features = false }
+# Column widths of log text (kiln-log).
+unicode-width = "0.2.3"
 sha2 = "0.11.1"
 subtle = "2.6.1"
 tar = "0.4.46"
