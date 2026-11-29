@@ -1840,16 +1840,11 @@ fn cache_key(
         "kiln step cache v4\n{identity}\n{}\n{}\n{component}\n",
         step.dir, step.script
     ));
-    // Kiln's own variables are paths and per-run values, except a
-    // component's inputs.
+    // Kiln's own variables are paths and per-run values; every other one
+    // is the user's, `KILN_*` names and a component's inputs included.
     let mut env: Vec<&(String, String)> = env
         .iter()
-        .filter(|(k, _)| {
-            k != "CI"
-                && !kiln_pipeline::BUILTIN_ENV.contains(&k.as_str())
-                && !k.starts_with("GIT_CONFIG")
-                && (!k.starts_with("KILN_") || k.starts_with("KILN_INPUT_"))
-        })
+        .filter(|(k, _)| k != "CI" && !kiln_pipeline::kiln_sets(k) && !k.starts_with("GIT_CONFIG"))
         .collect();
     env.sort();
     for (k, v) in env {

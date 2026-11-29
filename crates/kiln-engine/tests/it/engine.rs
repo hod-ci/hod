@@ -320,6 +320,42 @@ jobs:
     );
 }
 
+/// A user's `KILN_*` variable is part of the key like any other (bug sweep
+/// 2026-11-29, #20): only Kiln's own are left out.
+#[test]
+fn a_user_kiln_variable_is_part_of_the_step_cache_key() {
+    let f = Fixture::new("cache-env");
+    let pipeline = |mode: &str| {
+        format!(
+            r#"
+version: 0
+on: [push]
+jobs:
+  gen:
+    env: {{KILN_MODE: {mode}}}
+    steps:
+      - run: mkdir -p gen && echo $KILN_MODE > gen/mode
+        cache:
+          inputs: [input.txt]
+        files: [gen/]
+"#
+        )
+    };
+    let outcome = |mode: &str| {
+        let (r, _) = f.run(&pipeline(mode), |_| {});
+        assert!(r.success(), "{r:#?}");
+        let mode = fs::read_to_string(r.dir.join("files/gen/gen/mode")).unwrap();
+        (r.job("gen").unwrap().steps[0].outcome.clone(), mode)
+    };
+    assert_eq!(outcome("debug"), (StepOutcome::Success, "debug\n".into()));
+    assert_eq!(outcome("debug"), (StepOutcome::Cached, "debug\n".into()));
+    assert_eq!(
+        outcome("release"),
+        (StepOutcome::Success, "release\n".into()),
+        "another value misses"
+    );
+}
+
 #[test]
 fn missing_output_fails_the_job() {
     let f = Fixture::new("missing");

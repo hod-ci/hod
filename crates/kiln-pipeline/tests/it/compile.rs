@@ -212,6 +212,11 @@ const ERROR_CASES: &[(&str, &str, &[&str])] = &[
         ],
     ),
     (
+        "nor the ones Kiln sets for some steps",
+        "version: 0\non: [push]\njobs:\n  a:\n    env: {KILN_INPUTS: x, KILN_MODE: x}\n    steps: [{run: x}]\n",
+        &["job a: env: KILN_INPUTS is set by Kiln and can't be changed"],
+    ),
+    (
         "var cycle",
         "version: 0\non: [push]\nvars:\n  a: vars.b\n  b: vars.a\njobs:\n  x:\n    steps: [{run: x}]\n",
         &["vars: cycle: a -> b -> a"],

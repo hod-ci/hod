@@ -371,7 +371,7 @@ impl Compiler<'_> {
                     );
                     continue;
                 }
-                if crate::BUILTIN_ENV.contains(&env.as_str()) {
+                if crate::kiln_sets(&env) {
                     self.diags.add(
                         item.pos,
                         format!("{what}: {env} is set by Kiln and can't be changed"),

@@ -42,8 +42,8 @@ pub use files::{FileKind, Files, FsFiles, MapFiles, NoFiles, Published};
 pub use kiln_proto::kiln::v1 as ir;
 
 /// The environment variables Kiln sets in every job. A pipeline's `env:`
-/// can't set them (other `KILN_*` names are free, such as the CLI's
-/// `KILN_SERVER`), and they are left out of step cache keys.
+/// can't set them (nor [`STEP_ENV`]; other `KILN_*` names are free, such as
+/// the CLI's `KILN_SERVER`), and they are left out of step cache keys.
 pub const BUILTIN_ENV: &[&str] = &[
     "KILN",
     "KILN_RUN_ID",
@@ -61,6 +61,26 @@ pub const BUILTIN_ENV: &[&str] = &[
     "KILN_SECRETS",
     "KILN_IDENTITY_TOKEN_FILE",
 ];
+
+/// The variables Kiln sets for some steps only: a component step's
+/// directories (its inputs as `KILN_INPUT_<NAME>` are the user's values,
+/// not these) and a post's `KILN_JOB_STATUS`. Reserved like
+/// [`BUILTIN_ENV`]: they are paths or per-run values, left out of step
+/// cache keys.
+pub const STEP_ENV: &[&str] = &[
+    "KILN_COMPONENT_DIR",
+    "KILN_INPUTS",
+    "KILN_EXPORTS",
+    "KILN_EXPORT_FILES",
+    "KILN_JOB_STATUS",
+];
+
+/// Whether Kiln sets the variable `name` itself ([`BUILTIN_ENV`],
+/// [`STEP_ENV`]), so `env:` can't. Every other name is the user's, `KILN_*`
+/// ones included.
+pub fn kiln_sets(name: &str) -> bool {
+    BUILTIN_ENV.contains(&name) || STEP_ENV.contains(&name)
+}
 
 /// The job key a compiled job belongs to: the name under `jobs:`, which
 /// `needs` and `jobs.<name>` use. A matrix instance's name adds its values.
