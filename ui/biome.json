@@ -8,8 +8,7 @@
   "css": { "parser": { "tailwindDirectives": true } },
   "linter": {
     "rules": {
-      "recommended": true,
-      "a11y": { "recommended": true },
+      "preset": "recommended",
       "style": { "noNonNullAssertion": "error" }
     }
   },

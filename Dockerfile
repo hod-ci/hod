@@ -14,6 +14,18 @@ RUN GOOS=wasip1 GOARCH=wasm go build -buildmode=c-shared -trimpath -ldflags="-s 
 COPY .kiln/notices/go.sh /src/.kiln/notices/go.sh
 RUN cd /src && sh .kiln/notices/go.sh /celcheck-notices.txt
 
+# The web UI (ui/, docs/design/ui.md), which kiln-server embeds with its `ui`
+# feature, and the notices of the npm packages it ships. Node is a build
+# tool only.
+FROM node:24-slim AS ui
+WORKDIR /src/ui
+RUN corepack enable
+COPY ui/package.json ui/pnpm-lock.yaml ui/pnpm-workspace.yaml ./
+RUN pnpm install --frozen-lockfile
+COPY ui/ ./
+COPY api/openapi.json /src/api/openapi.json
+RUN pnpm build && node scripts/notices.mjs /ui-notices.txt
+
 # kiln-runner for both Linux architectures, static (musl), for the server to
 # hand out (KILN_RUNNER_DOWNLOADS) and for the image's own runner. Built on
 # its own, without the CEL checker.
@@ -33,16 +45,19 @@ FROM rust:1.99 AS build
 WORKDIR /src
 COPY . .
 COPY --from=celcheck /celcheck.wasm /celcheck-notices.txt /
+COPY --from=ui /src/ui/dist ui/dist
+COPY --from=ui /ui-notices.txt /
 # sqlx queries are checked against the committed .sqlx/ cache: no database
 # at build time.
 ENV KILN_CELCHECK_WASM=/celcheck.wasm SQLX_OFFLINE=true
 ARG KILN_VERSION
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
-    cargo build --release --locked -p kiln-server -p kiln \
+    cargo build --release --locked -p kiln-server -p kiln --features kiln-server/ui \
  && cp target/release/kiln-server target/release/kiln /usr/local/bin/ \
  && sh .kiln/notices/install-cargo-about.sh /usr/local/cargo/bin \
- && sh .kiln/notices/notices.sh /THIRD-PARTY-NOTICES.txt /celcheck-notices.txt --workspace
+ && cat /celcheck-notices.txt /ui-notices.txt > /other-notices.txt \
+ && sh .kiln/notices/notices.sh /THIRD-PARTY-NOTICES.txt /other-notices.txt --workspace
 
 # What the runtime image needs a shell to make, which it has none of: the
 # directory for blobs and state, owned by kiln (uid 10001), and the runners.

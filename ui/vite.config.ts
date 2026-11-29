@@ -23,7 +23,7 @@ export default defineConfig({
     strictPort: true,
     proxy: { '/api': { target: server, changeOrigin: true } },
   },
-  build: { outDir: 'dist', assetsDir: 'assets', sourcemap: true },
+  build: { outDir: 'dist', assetsDir: 'assets', sourcemap: 'hidden' },
   test: {
     environment: 'jsdom',
     include: ['src/**/*.test.{ts,tsx}'],

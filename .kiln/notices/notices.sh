@@ -3,18 +3,19 @@
 # third-party code compiled into Kiln's binaries, which those licences ask
 # to ship with the binaries. Kiln's own licence is LICENSE, next to it.
 #
-#   notices.sh <out> <go-notices> <cargo-about args...>
+#   notices.sh <out> <other-notices> <cargo-about args...>
 #
-# <go-notices> is the file notices/go.sh wrote, or - for a binary without
-# Go code (kiln-runner). The cargo-about arguments
+# <other-notices> is the file notices/go.sh wrote (with the web UI's from
+# ui/scripts/notices.mjs after it, for the image), or - for a binary
+# without Go code (kiln-runner). The cargo-about arguments
 # pick the crates: `-m crates/<package>/Cargo.toml` for the release archives
 # (.kiln/dist.sh), `--workspace` for the image (Dockerfile). Needs
 # cargo-about on PATH (notices/install-cargo-about.sh). Run from the
 # repository root.
 set -eu
-usage="usage: notices.sh <out> <go-notices> <cargo-about args...>"
+usage="usage: notices.sh <out> <other-notices> <cargo-about args...>"
 out=${1:?$usage}
-go_notices=${2:?$usage}
+other_notices=${2:?$usage}
 shift 2
 dir=$(dirname "$0")
 rust=$(mktemp)
@@ -34,8 +35,8 @@ licences given with it.
 
 HEADER
     cat "$rust"
-    if [ "$go_notices" != - ]; then
+    if [ "$other_notices" != - ]; then
         echo
-        cat "$go_notices"
+        cat "$other_notices"
     fi
 } > "$out"

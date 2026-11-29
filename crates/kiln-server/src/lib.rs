@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use axum::Router;
 use axum::extract::State;
-use axum::http::{Request, StatusCode};
+use axum::http::{HeaderMap, Method, Request, StatusCode, Uri};
 use axum::routing::get;
 use kiln_store::{OrgId, Store};
 use secrecy::ExposeSecret;
@@ -44,6 +44,7 @@ pub mod testing;
 pub mod tls;
 pub mod tokens;
 pub mod trigger;
+pub mod ui;
 
 pub use config::Config;
 
@@ -282,9 +283,9 @@ impl App {
 /// A startup error.
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 
-/// The HTTP routes: health checks, blobs, the REST API under `/api`
-/// (api.rs), then Connect services (the runner protocol, runners.rs) for
-/// everything else.
+/// The HTTP routes: health checks, blobs, the git proxy, OIDC, the REST
+/// API under `/api` (api.rs), the runner protocol's Connect service
+/// (runners.rs), and the web UI for everything else (ui.rs).
 pub fn router(app: Arc<App>) -> Router {
     use kiln_runner_proto::connect::kiln::runner::v1::RunnerServiceExt;
     let connect = Arc::new(runners::Runners(app.clone())).register(connectrpc::Router::new());
@@ -295,8 +296,16 @@ pub fn router(app: Arc<App>) -> Router {
         .merge(git::proxy::router())
         .merge(oidc::router())
         .merge(api::router())
+        // The runner protocol, by its service's path.
+        .route_service(
+            "/kiln.runner.v1.RunnerService/{*method}",
+            connect.into_axum_service(),
+        )
         .with_state(app)
-        .fallback_service(connect.into_axum_service())
+        // The web UI gets every other path (ui.rs).
+        .fallback(|method: Method, uri: Uri, headers: HeaderMap| async move {
+            ui::serve(&ui::Assets::embedded(), &method, &uri, &headers)
+        })
         // Only the method and path are logged: query strings carry blob URL
         // signatures, and headers carry tokens.
         .layer(TraceLayer::new_for_http().make_span_with(|req: &Request<_>| {

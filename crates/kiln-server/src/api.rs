@@ -314,6 +314,11 @@ impl FromRequestParts<Arc<App>> for Admin {
     }
 }
 
+/// 404 as problem details, for paths nothing serves.
+pub(crate) fn not_found_problem() -> Response {
+    ApiError::not_found("nothing here").into_response()
+}
+
 /// A change asked for by another site's page, refused.
 pub(crate) fn cross_site() -> ApiError {
     ApiError::new(

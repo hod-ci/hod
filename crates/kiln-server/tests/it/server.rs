@@ -404,3 +404,36 @@ async fn s3_upload_urls_take_only_the_content_they_were_signed_for() {
         "sizes add up by prefix"
     );
 }
+
+#[tokio::test]
+async fn other_paths_get_the_web_ui_and_unknown_api_paths_404() {
+    let Some(s) = start().await else { return };
+    let c = kiln_tls::client();
+    let r = c
+        .get(format!("{}/acme/app/runs/1", s.url))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    assert!(
+        r.headers()["content-security-policy"]
+            .to_str()
+            .unwrap()
+            .contains("frame-ancestors 'none'")
+    );
+    let page = r.text().await.unwrap();
+    // Without the `ui` feature, the page says so; with it, it's the app.
+    assert!(
+        page.contains("isn't built") || page.contains("<div id=\"root\">"),
+        "{page}"
+    );
+    let r = c
+        .get(format!("{}/api/v1/nope", s.url))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 404);
+    assert_eq!(r.headers()["content-type"], "application/problem+json");
+    let r = c.post(format!("{}/acme", s.url)).send().await.unwrap();
+    assert_eq!(r.status(), 404);
+}

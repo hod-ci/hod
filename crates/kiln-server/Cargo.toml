@@ -6,6 +6,8 @@ version.workspace = true
 publish.workspace = true
 license = "AGPL-3.0-only"
 
+build = "build.rs"
+
 [[bin]]
 name = "kiln-server"
 path = "src/main.rs"
@@ -70,6 +72,10 @@ zeroize.workspace = true
 # The test helpers in testing.rs, for this crate's and the kiln CLI's tests.
 # Not in release builds.
 testing = ["dep:rcgen", "kiln-store/testing"]
+# The web UI, embedded from ui/dist (build it with `just ui-build` first;
+# docs/design/ui.md, section 3). Without it, the server serves a page
+# saying the UI isn't built, so Rust work never needs Node.
+ui = []
 
 [dev-dependencies]
 proptest.workspace = true

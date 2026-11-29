@@ -62,6 +62,30 @@ jobs:
           sh .kiln/install-cargo-deny.sh tools/rust/bin
           tools/rust/bin/cargo-deny check licenses bans sources
 
+  # The web UI (ui/, docs/design/ui.md): lint, types, tests, licences, and
+  # its API types against api/openapi.json, then the build kiln-server
+  # embeds with its `ui` feature (the Dockerfile builds it again). The Rust
+  # jobs build without the feature, so they need no Node.
+  ui:
+    image: node:24-slim
+    cache:
+      - paths: [/opt/pnpm-store]
+        key_files: [ui/pnpm-lock.yaml]
+    env:
+      # Every pnpm command reads the store (pnpm licenses too), so not --store-dir.
+      npm_config_store_dir: /opt/pnpm-store
+      pnpm_config_store_dir: /opt/pnpm-store
+    steps:
+      - run: corepack enable && cd ui && pnpm install --frozen-lockfile
+      - run: cd ui && pnpm check && pnpm test && pnpm licences
+      - name: API types match api/openapi.json
+        run: |
+          cd ui
+          cp src/api/schema.d.ts /tmp/schema.committed.d.ts
+          pnpm types >/dev/null
+          diff -q /tmp/schema.committed.d.ts src/api/schema.d.ts || { echo "the UI's API types are out of date: run just ui-types"; exit 1; }
+      - run: cd ui && pnpm build
+
   celcheck:
     image: golang:1.27
     cache: [go]
@@ -298,7 +322,7 @@ jobs:
         files: [target/coverage/]
 
   build:
-    needs: [protos, migrations, licenses, celcheck, lint, test]
+    needs: [protos, migrations, licenses, celcheck, lint, test, ui]
     image: rust:1.99
     cache:
       - rust

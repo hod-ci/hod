@@ -9,3 +9,6 @@ bin/
 .claude/
 fuzz/target/
 .dev/
+# The web UI's packages and build: the image builds them itself.
+ui/node_modules/
+ui/dist/
