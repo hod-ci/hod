@@ -102,6 +102,17 @@ impl Spec {
         OffsetDateTime::from_unix_timestamp_nanos(prev.timestamp().as_nanosecond()).ok()
     }
 
+    /// `t` if it is a fire time, else the first one after it. A schedule's
+    /// `next_fire_at` is only where to look again (a parked schedule's is
+    /// not a slot), so a tick plans from this.
+    pub fn first_at_or_after(&self, t: OffsetDateTime) -> Option<OffsetDateTime> {
+        if self.latest_at_or_before(t) == Some(t) {
+            Some(t)
+        } else {
+            self.next_after(t)
+        }
+    }
+
     /// The next `n` fire times after `after`.
     pub fn next_n(&self, after: OffsetDateTime, n: usize) -> Vec<OffsetDateTime> {
         std::iter::successors(self.next_after(after), |t| self.next_after(*t))

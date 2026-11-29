@@ -171,3 +171,19 @@ fn slots_between() {
         MAX_SLOTS
     );
 }
+
+#[test]
+fn first_at_or_after_a_slot_or_not() {
+    let s = spec("0 3 * * *", "UTC");
+    let slot = datetime!(2026-12-01 03:00 UTC);
+    assert_eq!(s.first_at_or_after(slot), Some(slot));
+    // A parking time is not a slot: the next real one.
+    assert_eq!(
+        s.first_at_or_after(datetime!(2026-12-01 14:27 UTC)),
+        Some(datetime!(2026-12-02 03:00 UTC))
+    );
+    assert_eq!(
+        s.first_at_or_after(datetime!(2026-12-01 03:00:00.5 UTC)),
+        Some(datetime!(2026-12-02 03:00 UTC))
+    );
+}

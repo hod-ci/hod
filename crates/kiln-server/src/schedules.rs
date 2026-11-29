@@ -139,7 +139,12 @@ async fn tick_one(
             return tx.advance(s, now + Duration::from_secs(3600)).await;
         }
     };
-    let plan = plan_slots(&spec, s.next_fire_at, now, s.catch_up);
+    // `next_fire_at` is where to look again, not always a slot: a parked
+    // schedule's is the parking time.
+    let Some(first) = spec.first_at_or_after(s.next_fire_at) else {
+        return tx.advance(s, FAR_FUTURE).await;
+    };
+    let plan = plan_slots(&spec, first, now, s.catch_up);
     if let Some(m) = &plan.missed {
         tx.record(
             s,

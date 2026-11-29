@@ -86,6 +86,17 @@ impl Fixture {
             .unwrap()
     }
 
+    async fn next_fire_at(&self, name: &str) -> OffsetDateTime {
+        self.s
+            .app
+            .store
+            .get_schedule(self.org, "app", name)
+            .await
+            .unwrap()
+            .unwrap()
+            .next_fire_at
+    }
+
     async fn run(&self, number: i64) -> Run {
         self.s
             .app
@@ -299,6 +310,46 @@ async fn missed_slots_catch_up_once_and_failures_end_the_fire() {
     let fires = f.fires(other).await;
     assert_eq!(fires[0].status, FireStatus::Failed);
     assert_eq!(fires[0].reason, "refs/heads/nope doesn't exist");
+}
+
+#[tokio::test]
+async fn a_parked_schedule_fires_at_its_next_slot_not_its_parking_time() {
+    let Some(f) = Fixture::new("sched-parked", PIPELINE).await else {
+        return;
+    };
+    let id = f.schedule("nightly", spec()).await;
+    let set_tz = |tz: &'static str| {
+        sqlx::query("UPDATE schedules SET timezone = $1 WHERE id = $2")
+            .bind(tz)
+            .bind(id)
+            .execute(f.s.app.store.pool())
+    };
+    // A time zone the server doesn't know: the slot is skipped and the
+    // schedule parked an hour on, which is not a slot.
+    set_tz("Nowhere/Town").await.unwrap();
+    let parked_at = T + Duration::from_secs(5);
+    f.at(parked_at).await;
+    let fires = f.fires(id).await;
+    assert_eq!(fires.len(), 1);
+    assert_eq!(fires[0].status, FireStatus::Skipped);
+    let parking = parked_at + Duration::from_secs(3600);
+    assert_eq!(f.next_fire_at("nightly").await, parking);
+
+    // It parses again: the parking time passes without a fire, and the
+    // schedule moves on to the next real slot.
+    set_tz("UTC").await.unwrap();
+    f.at(parking + Duration::from_secs(1)).await;
+    assert_eq!(f.fires(id).await.len(), 1);
+    assert_eq!(f.next_fire_at("nightly").await, T + DAY);
+    f.at(T + DAY + Duration::from_secs(5)).await;
+    let fires = f.fires(id).await;
+    assert_eq!(fires.len(), 2);
+    assert_eq!(
+        (fires[0].status, fires[0].scheduled_for),
+        (FireStatus::Done, T + DAY),
+        "{}",
+        fires[0].reason
+    );
 }
 
 #[tokio::test]
