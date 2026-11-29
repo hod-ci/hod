@@ -859,6 +859,9 @@ impl JobRun<'_> {
                     }
                 }
             };
+            // Checked once the step is over: a stop that lands just after a
+            // real error also takes it, which only loses that error's
+            // `retry: when: error` to a job being stopped anyway.
             let stopping = !gate_failed && work.cancelled(ctx).is_some();
             let (stopped, why) = while_stopping(outcome, stopping);
             outcome = stopped;

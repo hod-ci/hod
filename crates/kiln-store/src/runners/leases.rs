@@ -832,8 +832,11 @@ impl RunTx {
         } else {
             (lost, None)
         };
-        // A job that may still be running somewhere is never queued again.
-        let may_retry = !started || row.retry_running;
+        // A job that may still be running somewhere is never queued again,
+        // nor one that runners keep taking without starting: the limit
+        // stops a broken runner looping, and a rule would only extend it.
+        let looping = !started && row.unstarted >= MAX_UNSTARTED;
+        let may_retry = (!started || row.retry_running) && !looping;
         let after = job_end.as_ref().map(|end| decide(end, may_retry));
         let rule = match after {
             Some(AfterFailure::Retry(rule)) => Some(i16::try_from(rule).unwrap_or(i16::MAX)),
