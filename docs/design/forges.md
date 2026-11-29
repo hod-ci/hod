@@ -75,7 +75,7 @@ A background loop processes pending deliveries, each org's one at a time and old
 | `on:` doesn't fire, or no `.kiln/pipeline.yaml` | `ignored`, with the reason |
 | The pipeline doesn't compile, or can't be used (over 1 MiB, not UTF-8) | `failed`, and the commit gets a `kiln (<trigger>)` status `failure` with the first error: the context a run would have, so a required check fails instead of waiting |
 | A tag that doesn't point to a commit | `failed` |
-| Fetching fails, including the pipeline file's contents | retried after 1, 4, 16, 60 and 300 s, then `failed` |
+| Fetching fails, including the pipeline file's contents | retried after 1, 4, 16, 60 and 300 s, then `failed`; the org's newer deliveries wait for it meanwhile |
 
 `GET /api/v1/orgs/{org}/webhooks/deliveries` and `kiln webhooks deliveries` list them. Ended deliveries are deleted after 30 days.
 
@@ -226,4 +226,4 @@ Every run's `repository.forge` is `gitlab`, and `full_name` is the project's pat
 - The real merge base of a GitHub pull request.
 - Approving fork pull requests, and an untrusted runner pool for them.
 - Commit statuses for runs started by `kiln run`, and links to a web UI.
-- Deliveries are processed one at a time within an org (up to 4 orgs at once, section 4); a slow fetch delays that org's next.
+- Deliveries are processed one at a time within an org (up to 4 orgs at once, section 4); a slow fetch delays that org's next, and a failing one holds them back for up to about 6.5 minutes (its retries).

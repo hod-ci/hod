@@ -144,6 +144,15 @@ impl Fixture {
         r.deliveries
     }
 
+    /// The delivery with this ID, as listed.
+    async fn delivery(&self, id: &str) -> Delivery {
+        self.deliveries()
+            .await
+            .into_iter()
+            .find(|d| d.id == id)
+            .expect("the delivery is listed")
+    }
+
     /// Waits until the delivery isn't pending.
     async fn processed(&self, id: &str) -> Delivery {
         let deadline = Instant::now() + Duration::from_secs(20);
@@ -606,6 +615,66 @@ async fn fetches_are_retried_then_fail() {
     // Two retries in TestOptions: three attempts.
     assert_eq!(d.attempts, 3);
     assert!(d.reason.contains("after 3 attempts"), "{}", d.reason);
+}
+
+#[tokio::test]
+async fn a_delivery_waiting_to_retry_holds_back_newer_ones() {
+    // Retries an hour apart, so nothing comes due unless the test says.
+    let forge = TestForge::new();
+    let Some(s) = TestServer::start_opts(TestOptions {
+        forge: Some(forge.clone()),
+        forge_settings: kiln_server::forges::ForgeSettings {
+            fetch_retries: vec![Duration::from_secs(3600)],
+            ..TestOptions::default().forge_settings
+        },
+        ..Default::default()
+    })
+    .await
+    else {
+        return;
+    };
+    let f = Fixture {
+        repo: forge.repo("kiln", "app", &[(".kiln/pipeline.yaml", PIPELINE)]),
+        s,
+        forge,
+        http: kiln_tls::client(),
+    };
+    // Push A's clone URL is gone for now, so its fetch fails.
+    let later = f
+        .forge
+        .repo("kiln", "later", &[(".kiln/pipeline.yaml", PIPELINE)]);
+    let a_sha = later.git(&["rev-parse", "HEAD"]);
+    let gone = later.dir.with_extension("gone");
+    std::fs::rename(&later.dir, &gone).unwrap();
+    let mut a = f.push("trunk", ZERO, &a_sha);
+    a["repository"]["clone_url"] = f.forge.clone_url("kiln", "later").into();
+    let (_, a) = f.send("push", &a).await;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while f.delivery(&a.id).await.attempts == 0 {
+        assert!(Instant::now() < deadline, "push A never tried");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+
+    // Push B waits behind A, though its fetch would work.
+    let b_sha = f.repo.git(&["rev-parse", "HEAD"]);
+    let (_, b) = f.send("push", &f.push("trunk", ZERO, &b_sha)).await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    let waiting = f.delivery(&b.id).await;
+    assert_eq!(
+        (waiting.status, waiting.attempts),
+        (DeliveryStatus::Pending, 0)
+    );
+
+    // A's retry works, and A's run comes first.
+    std::fs::rename(&gone, &later.dir).unwrap();
+    f.s.advance(Duration::from_secs(3600));
+    let a = f.processed(&a.id).await;
+    let b = f.processed(&b.id).await;
+    assert_eq!(
+        (a.status, b.status),
+        (DeliveryStatus::Done, DeliveryStatus::Done)
+    );
+    assert!(a.finished_at <= b.finished_at, "{a:?} {b:?}");
 }
 
 #[tokio::test]

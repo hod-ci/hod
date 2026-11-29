@@ -324,13 +324,18 @@ impl Store {
             .collect()
     }
 
-    /// Orgs with pending deliveries that are due, the longest waiting
-    /// first, at most `limit`.
+    /// Orgs whose oldest pending delivery is due, the longest waiting
+    /// first, at most `limit`. An org whose oldest waits to retry isn't
+    /// listed, as its newer deliveries wait for it (see
+    /// [`next_delivery`](Self::next_delivery)).
     pub async fn orgs_with_due_deliveries(&self, limit: i64) -> Result<Vec<OrgId>> {
         let orgs = sqlx::query_scalar!(
-            r#"SELECT org_id AS "org_id!" FROM webhook_deliveries
-               WHERE status = 'pending' AND next_attempt_at <= kiln_now()
-               GROUP BY org_id ORDER BY min(received_at) LIMIT $1"#,
+            r#"SELECT org_id AS "org_id!" FROM (
+                   SELECT DISTINCT ON (org_id) org_id, received_at, next_attempt_at
+                   FROM webhook_deliveries WHERE status = 'pending'
+                   ORDER BY org_id, received_at, id) oldest
+               WHERE next_attempt_at <= kiln_now()
+               ORDER BY received_at LIMIT $1"#,
             limit
         )
         .fetch_all(&self.pool)
@@ -338,20 +343,23 @@ impl Store {
         Ok(orgs.into_iter().map(OrgId).collect())
     }
 
-    /// Takes `org`'s oldest pending delivery that is due, counting the
-    /// attempt. Call it holding the org's [`DELIVERY_LOCKS`] lock, and end
-    /// or reschedule the delivery before taking the next: it stays due until
-    /// then. If this server dies meanwhile, the lock goes with its
-    /// connection, and another server takes the delivery at once.
+    /// Takes `org`'s oldest pending delivery if it is due, counting the
+    /// attempt. One that waits to retry holds back the newer ones (`None`),
+    /// so the org's runs start in the order its pushes came: concurrency
+    /// groups admit in that order. Call it holding the org's
+    /// [`DELIVERY_LOCKS`] lock, and end or reschedule the delivery before
+    /// taking the next: it stays due until then. If this server dies
+    /// meanwhile, the lock goes with its connection, and another server
+    /// takes the delivery at once.
     pub async fn next_delivery(&self, org: OrgId) -> Result<Option<ClaimedDelivery>> {
         let r = sqlx::query!(
             r#"UPDATE webhook_deliveries d
                SET attempts = d.attempts + 1
-               FROM (SELECT org_id, id FROM webhook_deliveries
-                     WHERE org_id = $1 AND status = 'pending' AND next_attempt_at <= kiln_now()
+               FROM (SELECT org_id, id, next_attempt_at FROM webhook_deliveries
+                     WHERE org_id = $1 AND status = 'pending'
                      ORDER BY received_at, id LIMIT 1
-                     FOR UPDATE SKIP LOCKED) n
-               WHERE d.org_id = n.org_id AND d.id = n.id
+                     FOR UPDATE) n
+               WHERE d.org_id = n.org_id AND d.id = n.id AND n.next_attempt_at <= kiln_now()
                RETURNING d.org_id, d.id, d.forge, d.event, d.body, d.attempts"#,
             org.0
         )

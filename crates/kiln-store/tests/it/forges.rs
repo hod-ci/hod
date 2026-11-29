@@ -3,8 +3,8 @@
 
 use std::time::Duration;
 
-use kiln_store::testing::database;
-use kiln_store::{DeliveryStatus, NewDelivery, NewRun, NewStatus, OrgId, Store};
+use kiln_store::testing::{database, database_with_clock};
+use kiln_store::{Clock, DeliveryStatus, NewDelivery, NewRun, NewStatus, OrgId, Store};
 use uuid::Uuid;
 
 fn delivery(id: &str, status: DeliveryStatus) -> NewDelivery {
@@ -50,7 +50,8 @@ async fn run(store: &Store, org: OrgId) -> Uuid {
 
 #[tokio::test]
 async fn deliveries_are_stored_once_and_taken_in_order() {
-    let Some(store) = database().await else {
+    let clock = Clock::test();
+    let Some(store) = database_with_clock(clock.clone()).await else {
         return;
     };
     let org = store.ensure_org("acme").await.unwrap();
@@ -85,25 +86,25 @@ async fn deliveries_are_stored_once_and_taken_in_order() {
     // rescheduled.
     let first = store.next_delivery(org).await.unwrap().unwrap();
     assert_eq!((first.id, first.attempts), (a.id, 1));
+    let again = store.next_delivery(org).await.unwrap().unwrap();
+    assert_eq!((again.id, again.attempts), (a.id, 2));
+
+    // One waiting to retry holds back the newer ones, so the org's runs
+    // start in the order its pushes came; the org isn't listed meanwhile.
     store
         .retry_delivery(org, a.id, Duration::from_secs(60), "fetch failed")
         .await
         .unwrap();
-    let second = store.next_delivery(org).await.unwrap().unwrap();
-    assert_eq!(second.id, b.id);
-    store
-        .retry_delivery(org, b.id, Duration::from_secs(60), "fetch failed")
-        .await
-        .unwrap();
+    assert!(store.next_delivery(org).await.unwrap().is_none());
+    assert!(store.orgs_with_due_deliveries(10).await.unwrap().is_empty());
+    clock.advance(Duration::from_secs(59));
     assert!(store.next_delivery(org).await.unwrap().is_none());
 
-    // Retried: due again later, with the reason kept.
-    store
-        .retry_delivery(org, a.id, Duration::ZERO, "fetch failed")
-        .await
-        .unwrap();
+    // Retried once due, before b.
+    clock.advance(Duration::from_secs(1));
+    assert_eq!(store.orgs_with_due_deliveries(10).await.unwrap(), vec![org]);
     let retried = store.next_delivery(org).await.unwrap().unwrap();
-    assert_eq!((retried.id, retried.attempts), (a.id, 2));
+    assert_eq!((retried.id, retried.attempts), (a.id, 3));
     assert!(
         store
             .end_delivery(org, a.id, DeliveryStatus::Failed, "gave up")
@@ -117,6 +118,9 @@ async fn deliveries_are_stored_once_and_taken_in_order() {
             .unwrap(),
         "only pending deliveries end"
     );
+    // With a ended, b is next.
+    let next = store.next_delivery(org).await.unwrap().unwrap();
+    assert_eq!((next.id, next.attempts), (b.id, 1));
 
     // Done with a run, in the run's transaction.
     let run = run(&store, org).await;

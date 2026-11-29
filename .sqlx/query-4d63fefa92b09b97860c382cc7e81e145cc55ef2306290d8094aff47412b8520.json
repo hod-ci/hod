@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE webhook_deliveries d\n               SET attempts = d.attempts + 1\n               FROM (SELECT org_id, id FROM webhook_deliveries\n                     WHERE org_id = $1 AND status = 'pending' AND next_attempt_at <= kiln_now()\n                     ORDER BY received_at, id LIMIT 1\n                     FOR UPDATE SKIP LOCKED) n\n               WHERE d.org_id = n.org_id AND d.id = n.id\n               RETURNING d.org_id, d.id, d.forge, d.event, d.body, d.attempts",
+  "query": "UPDATE webhook_deliveries d\n               SET attempts = d.attempts + 1\n               FROM (SELECT org_id, id, next_attempt_at FROM webhook_deliveries\n                     WHERE org_id = $1 AND status = 'pending'\n                     ORDER BY received_at, id LIMIT 1\n                     FOR UPDATE) n\n               WHERE d.org_id = n.org_id AND d.id = n.id AND n.next_attempt_at <= kiln_now()\n               RETURNING d.org_id, d.id, d.forge, d.event, d.body, d.attempts",
   "describe": {
     "columns": [
       {
@@ -84,5 +84,5 @@
       false
     ]
   },
-  "hash": "8066753889b0614bfc7f78c0e170e35a31f5796efe06688b44d88d650ef668db"
+  "hash": "4d63fefa92b09b97860c382cc7e81e145cc55ef2306290d8094aff47412b8520"
 }
