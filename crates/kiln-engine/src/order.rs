@@ -230,6 +230,7 @@ impl<'a> Schedule<'a> {
                 rule + 1,
                 *n + 1
             ),
+            kiln: true,
         });
         if let Some(Ok(g)) = self.groups.get(report.name.as_str()) {
             self.busy.remove(g);

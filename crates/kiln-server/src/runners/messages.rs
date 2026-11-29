@@ -111,6 +111,14 @@ pub(super) fn log_service(c: &rp::LogChunk) -> Option<&str> {
     }
 }
 
+/// The step whose output a chunk of the job's log is; `None` for the setup.
+pub(super) fn log_step(c: &rp::LogChunk) -> Option<u32> {
+    match &c.stream {
+        Some(log_chunk::Stream::Step(i)) => Some(*i),
+        _ => None,
+    }
+}
+
 pub(super) fn step_outcome(o: &EnumValue<ir::StepOutcome>) -> &'static str {
     use ir::StepOutcome as O;
     match o {

@@ -127,7 +127,7 @@ Later: secrets sent encrypted to the runner's key pair, and the job payload sign
 - Every event in a job has a **sequence number**. Log chunks also carry the step index, or the setup log flag for image pulls and checkout, plus their byte offset in the **job's log**.
 - A job has one log: the setup log, then each step's log, as one byte stream. The server records where each step starts, so a step's log is a range of the job's log (GitLab's job trace with sections).
 - The server stores events in order and ignores sequence numbers it already has, so a retried batch is harmless. The reply says the last sequence number stored, durably: a batch is one transaction, log chunks included. The runner keeps every event after it and sends them again, so a server restart loses nothing.
-- Each **service** has a log of its own, written while the steps run: its chunks carry the service's name and offsets in that log. A chunk says whose output it is: a step's, the setup's or a service's (the `LogChunk.stream` oneof).
+- Each **service** has a log of its own, written while the steps run: its chunks carry the service's name and offsets in that log. A chunk says whose output it is: a step's, the setup's or a service's (the `LogChunk.stream` oneof). A chunk with `kiln: true` is a message from Kiln itself (a cache hit, a retry, a timeout), never a program's output; the log hub flags its rows `kiln` ([logs.md](logs.md), section 4). The executors' own messages (a step's timeout) still travel as program output.
 - Event kinds:
   - step started;
   - step finished: outcome, exit code (unset when the step didn't run), duration;

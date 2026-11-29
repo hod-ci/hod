@@ -29,8 +29,8 @@ use crate::advance::{self, Completed, Dispatched};
 use crate::{App, blobs::Blobs, cache, logs};
 
 use messages::{
-    at_ms, checked_outputs, credential, log_service, parse_lease, parse_uuid, reported_ending,
-    runner_info, step_names, step_outcome, stored_outputs, token_job,
+    at_ms, checked_outputs, credential, log_service, log_step, parse_lease, parse_uuid,
+    reported_ending, runner_info, step_names, step_outcome, stored_outputs, token_job,
 };
 use rp::__buffa::oneof::{job_event, runner_action};
 
@@ -850,11 +850,15 @@ impl RunnerService for Runners {
                         service,
                         offset: c.offset,
                         data: &c.data,
+                        at: at_ms(e.time_ms),
                     }
                 }
                 Some(job_event::Event::Log(c)) => Event::Log {
                     offset: c.offset,
                     data: &c.data,
+                    at: at_ms(e.time_ms),
+                    step: log_step(c),
+                    kiln: c.kiln,
                 },
                 Some(job_event::Event::ServiceReady(r)) => Event::ServiceReady {
                     service: &r.service,

@@ -779,8 +779,14 @@ async fn log_chunks_are_stored_once_and_archived() {
         .unwrap()
         .unwrap();
     let (job, _, lease) = dispatch(&store, org, r, &[]).await.unwrap();
-    let log = |offset, data| Event::Log { offset, data };
     let now = sqlx::types::time::OffsetDateTime::now_utc();
+    let log = |offset, data| Event::Log {
+        offset,
+        data,
+        at: now,
+        step: None,
+        kiln: false,
+    };
 
     let s = store
         .store_events(
@@ -900,12 +906,13 @@ async fn services_and_their_logs_are_stored_per_service() {
         .unwrap()
         .unwrap();
     let (job, _, _) = dispatch(&store, org, r, &[]).await.unwrap();
+    let now = sqlx::types::time::OffsetDateTime::now_utc();
     let log = |service, offset, data| Event::ServiceLog {
         service,
         offset,
         data,
+        at: now,
     };
-    let now = sqlx::types::time::OffsetDateTime::now_utc();
     let s = store
         .store_events(
             org,
@@ -927,6 +934,9 @@ async fn services_and_their_logs_are_stored_per_service() {
                     Event::Log {
                         offset: 0,
                         data: b"job\n",
+                        at: now,
+                        step: None,
+                        kiln: false,
                     },
                 ),
                 (5, log("redis", 9, b"ready\n")),

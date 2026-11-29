@@ -37,6 +37,21 @@ impl Collect {
             })
             .collect()
     }
+
+    /// A job's lines, each with whether Kiln itself said it.
+    fn said(&self, job: &str) -> Vec<(String, bool)> {
+        self.0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|e| match e {
+                RunEvent::Log {
+                    job: j, line, kiln, ..
+                } if j == job => Some((line.clone(), *kiln)),
+                _ => None,
+            })
+            .collect()
+    }
 }
 
 struct Fixture {
@@ -1212,6 +1227,35 @@ jobs:
     let o = r.job("other-code").unwrap();
     assert_eq!((o.result, o.allowed), (JobResult::Failure, false));
     assert!(!r.success(), "other-code fails the run");
+}
+
+#[test]
+fn kiln_says_its_own_messages() {
+    let f = Fixture::new("kiln-says");
+    let (_, events) = f.run(
+        r#"
+version: 0
+on: [push]
+jobs:
+  steps:
+    steps:
+      - run: 'echo "kiln: not really"; exit 3'
+        allow_failure: {exit_codes: [3]}
+"#,
+        |_| {},
+    );
+    let said = events.said("steps");
+    assert!(
+        said.contains(&("kiln: not really".to_string(), false)),
+        "a program can't speak for Kiln: {said:?}"
+    );
+    assert!(
+        said.contains(&(
+            "kiln: the step failed, which allow_failure allows: going on".to_string(),
+            true
+        )),
+        "{said:?}"
+    );
 }
 
 #[test]

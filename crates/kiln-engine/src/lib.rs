@@ -95,6 +95,8 @@ pub enum RunEvent {
         step: Option<usize>,
         /// The line, without its newline.
         line: String,
+        /// A message from Kiln itself, not a program's output.
+        kiln: bool,
     },
     /// A line of a service's output, while its job runs.
     ServiceLog {

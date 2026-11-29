@@ -8715,6 +8715,11 @@ pub struct LogChunkView<'a> {
     ///
     /// Field 2: `data`
     pub data: &'a [u8],
+    /// A message from Kiln itself (a cache hit, a retry), not a program's
+    /// output. The server flags its rows `kiln`; a program can't fake one.
+    ///
+    /// Field 6: `kiln`
+    pub kiln: bool,
     pub stream: ::core::option::Option<
         super::super::__buffa::view::oneof::log_chunk::Stream<'a>,
     >,
@@ -8763,6 +8768,13 @@ impl<'a> ::buffa::MessageView<'a> for LogChunkView<'a> {
                     ::buffa::encoding::WireType::LengthDelimited,
                 )?;
                 view.data = ::buffa::types::borrow_bytes(&mut cur)?;
+            }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                view.kiln = ::buffa::types::decode_bool(&mut cur)?;
             }
             3u32 => {
                 ::buffa::encoding::check_wire_type(
@@ -8821,6 +8833,7 @@ impl<'a> ::buffa::MessageView<'a> for LogChunkView<'a> {
         ::core::result::Result::Ok(super::super::LogChunk {
             offset: self.offset,
             data: (self.data).to_vec(),
+            kiln: self.kiln,
             stream: self
                 .stream
                 .as_ref()
@@ -8867,6 +8880,9 @@ impl<'a> ::buffa::ViewEncode<'a> for LogChunkView<'a> {
                 }
             }
         }
+        if self.kiln {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -8896,6 +8912,9 @@ impl<'a> ::buffa::ViewEncode<'a> for LogChunkView<'a> {
                     ::buffa::types::put_string_field(5u32, x, buf);
                 }
             }
+        }
+        if self.kiln {
+            ::buffa::types::put_bool_field(6u32, self.kiln, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -8927,6 +8946,9 @@ impl<'__a> ::serde::Serialize for LogChunkView<'__a> {
         }
         if !::buffa::json_helpers::skip_if::is_empty_bytes(self.data) {
             __map.serialize_entry("data", &::buffa::json_helpers::BytesJson(self.data))?;
+        }
+        if self.kiln {
+            __map.serialize_entry("kiln", &self.kiln)?;
         }
         if let ::core::option::Option::Some(ref __ov) = self.stream {
             match __ov {
@@ -9043,6 +9065,14 @@ impl LogChunkOwnedView {
     #[must_use]
     pub fn data(&self) -> &'_ [u8] {
         self.0.reborrow().data
+    }
+    /// A message from Kiln itself (a cache hit, a retry), not a program's
+    /// output. The server flags its rows `kiln`; a program can't fake one.
+    ///
+    /// Field 6: `kiln`
+    #[must_use]
+    pub fn kiln(&self) -> bool {
+        self.0.reborrow().kiln
     }
     /// Oneof `stream`.
     #[must_use]

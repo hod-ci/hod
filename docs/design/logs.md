@@ -122,7 +122,7 @@ Styles repeat a lot, so stored and sent rows refer to a per-log style table rath
 
 ### Kiln's own messages
 
-What Kiln itself says (cache hit or miss, image pulled, step skipped and why, timed out, retrying) is flagged `kiln` and shown differently from program output. The runner sends each of these messages as a chunk of its own with `kiln: true` on its `LogChunk`, so a program can't fake one by printing `kiln: …`. Fully structured messages, which agents could read without parsing English, can come later.
+What Kiln itself says (cache hit or miss, image pulled, step skipped and why, timed out, retrying) is flagged `kiln` and shown differently from program output. The engine reports each of these messages apart from program output, and the runner sends it as a chunk of its own with `kiln: true` on its `LogChunk`, so a program can't fake one by printing `kiln: …`. The executors' few messages of their own (a step's timeout, image pulls) still arrive as program output. Fully structured messages, which agents could read without parsing English, can come later.
 
 ### Marks: errors and warnings are tagged, never guessed
 

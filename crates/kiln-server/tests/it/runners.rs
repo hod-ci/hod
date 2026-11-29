@@ -1117,6 +1117,9 @@ async fn a_log_streams_live_and_resumes_by_offset() {
     let elsewhere = kiln_store::logs::Event::Log {
         offset: 8,
         data: b"elsewhere\n",
+        at: time::OffsetDateTime::now_utc(),
+        step: None,
+        kiln: false,
     };
     store
         .store_events(org, job, 1, &[(5, elsewhere)])

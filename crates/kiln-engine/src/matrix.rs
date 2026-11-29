@@ -69,6 +69,7 @@ impl FailFast {
                 job: name.clone(),
                 step: None,
                 line: format!("{job} failed and {} has fail_fast: stopping", self.key),
+                kiln: true,
             });
             if *posts {
                 executor.stop_step(container);

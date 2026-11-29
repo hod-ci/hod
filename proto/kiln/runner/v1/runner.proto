@@ -355,6 +355,9 @@ message LogChunk {
     // A service's, by its name.
     string service = 5;
   }
+  // A message from Kiln itself (a cache hit, a retry), not a program's
+  // output. The server flags its rows `kiln`; a program can't fake one.
+  bool kiln = 6;
 }
 
 // PushJobEventsResponse acknowledges a batch.

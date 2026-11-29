@@ -189,6 +189,7 @@ impl Task {
                     rp::LogChunk {
                         stream: Some(rp::__buffa::oneof::log_chunk::Stream::Setup(true)),
                         data: msg.into_bytes(),
+                        kiln: true,
                         ..Default::default()
                     }
                     .into(),
@@ -216,6 +217,7 @@ impl Task {
                     rp::LogChunk {
                         stream: Some(rp::__buffa::oneof::log_chunk::Stream::Setup(true)),
                         data: msg.into_bytes(),
+                        kiln: true,
                         ..Default::default()
                     }
                     .into(),

@@ -387,11 +387,12 @@ pub(crate) fn run_work(work: JobWork, ctx: &RunCtx) -> JobReport {
     let job = work.name.clone();
     let reporter = ctx.reporter.clone();
     let masker = work.masker.clone();
-    let log = |step: Option<usize>, line: &str| {
+    let log = |step: Option<usize>, line: &str, kiln: bool| {
         reporter.report(RunEvent::Log {
             job: job.clone(),
             step,
             line: masker.mask(line).into_owned(),
+            kiln,
         })
     };
     reporter.report(RunEvent::JobStarted {
@@ -420,6 +421,7 @@ pub(crate) fn run_work(work: JobWork, ctx: &RunCtx) -> JobReport {
                     job: name,
                     step: None,
                     line: format!("kiln: {why}: stopping it"),
+                    kiln: true,
                 });
                 // Posts run after a timeout, in the job's environment.
                 if posts {
@@ -496,7 +498,9 @@ pub(crate) fn run_work(work: JobWork, ctx: &RunCtx) -> JobReport {
 type Executed = (Option<ReasonCode>, String, Vec<StepReport>);
 
 /// Sends a line of a job's output: for a step (1-based) or the setup.
-type Log<'a> = &'a dyn Fn(Option<usize>, &str);
+/// Writes a line to the job's log: a step's (or the setup's, `None`), and
+/// whether Kiln itself says it rather than a program.
+type Log<'a> = &'a dyn Fn(Option<usize>, &str, bool);
 
 /// Why a job's environment couldn't be prepared: `setup` (the machine's
 /// fault, unless said otherwise) or `config` (the job's).
@@ -596,15 +600,17 @@ fn execute(
         },
     };
     let mut setup_log = LogFile::create(logs.join("00-setup.log"));
-    let mut setup = |line: &str| {
+    // `kiln`: Kiln itself says it (dependency caches), not a program
+    // (image pulls).
+    let mut setup = |line: &str, kiln: bool| {
         if let Some(warning) = setup_log.write(&work.masker.mask(line)) {
-            log(None, &warning);
+            log(None, &warning, true);
         }
-        log(None, line);
+        log(None, line, kiln);
     };
     let mut env = work
         .executor
-        .start(&spec, &mut setup)
+        .start(&spec, &mut |line| setup(line, false))
         .map_err(|e| SetupFailed {
             // The same on every runner: the image isn't there, say.
             code: match e.kind() {
@@ -629,7 +635,7 @@ fn execute(
             &work.env,
             env.as_mut(),
             &workspace,
-            &mut setup,
+            &mut |line| setup(line, true),
         )
     } else {
         dep_caches::DepCaches::default()
@@ -673,7 +679,7 @@ fn execute(
             env.as_mut(),
             &run.workspace,
             &ctx.dir.join("stage"),
-            &mut setup,
+            &mut |line| setup(line, true),
         );
     }
     // A guard that stopped took the job's only way out with it.
@@ -866,7 +872,7 @@ impl JobRun<'_> {
             let (stopped, why) = while_stopping(outcome, stopping);
             outcome = stopped;
             if let Some(why) = why {
-                (self.log)(Some(index), &why);
+                (self.log)(Some(index), &why, true);
             }
             let duration = start.elapsed();
             self.service_exits(env, index);
@@ -879,14 +885,14 @@ impl JobRun<'_> {
             if let Err(why) = &collected
                 && matches!(outcome, StepOutcome::Success)
             {
-                (self.log)(Some(index), &format!("kiln: {why}"));
+                (self.log)(Some(index), &format!("kiln: {why}"), true);
                 outcome = StepOutcome::Error(why.clone());
                 bad_output = Some(ReasonCode::BadExport);
             }
             if matches!(outcome, StepOutcome::Success | StepOutcome::Cached)
                 && let Err((code, why)) = self.read_outputs(i, step, outputs, &mut own)
             {
-                (self.log)(Some(index), &format!("kiln: {why}"));
+                (self.log)(Some(index), &format!("kiln: {why}"), true);
                 outcome = StepOutcome::Error(why);
                 bad_output = Some(code);
             }
@@ -912,6 +918,7 @@ impl JobRun<'_> {
                 (self.log)(
                     Some(index),
                     "kiln: the step failed, which allow_failure allows: going on",
+                    true,
                 );
             }
             if let (StepOutcome::Success, Ok(new)) = (&outcome, collected) {
@@ -1103,6 +1110,7 @@ impl JobRun<'_> {
             (self.log)(
                 Some(index),
                 &format!("kiln: service {} exited with code {}", exit.name, exit.code),
+                true,
             );
             self.ctx.reporter.report(RunEvent::ServiceExited {
                 job: self.work.name.clone(),
@@ -1158,7 +1166,7 @@ impl JobRun<'_> {
                     let _ = fs::remove_dir_all(&staged);
                     return Ok(Some((code, msg)));
                 }
-                (self.log)(None, &format!("kiln: {msg}: not kept"));
+                (self.log)(None, &format!("kiln: {msg}: not kept"), true);
             }
         }
         let stored = ctx.storage.put_files(&work.name, &staged);
@@ -1176,7 +1184,7 @@ impl JobRun<'_> {
             .store_files(false)
             .map(|failed| failed.map(|(_, why)| why));
         if let Ok(Some(why)) | Err(why) = kept {
-            (self.log)(None, &format!("kiln: keeping the job's files: {why}"));
+            (self.log)(None, &format!("kiln: keeping the job's files: {why}"), true);
         }
     }
 }
@@ -1551,6 +1559,7 @@ fn run_step(
                                 "cache hit {}: skipped, files and outputs restored",
                                 &k[..12]
                             ),
+                            true,
                         );
                         return StepOutcome::Cached;
                     }
@@ -1564,6 +1573,7 @@ fn run_step(
                             "cache hit {}: not restored, {e}; running the step",
                             &k[..12]
                         ),
+                        true,
                     ),
                     Err(Restore::Failed(e)) => {
                         return StepOutcome::Error(format!("restoring the cached step: {e}"));
@@ -1572,13 +1582,13 @@ fn run_step(
             }
             Ok(None) => {}
             // A cache that can't be read only costs time: run the step.
-            Err(e) => log(Some(index), &format!("step cache unavailable: {e}")),
+            Err(e) => log(Some(index), &format!("step cache unavailable: {e}"), true),
         }
     }
 
     // Dependency caches only matter to a step that runs.
     deps.restore(ctx.storage.as_ref(), env, workspace, &mut |line| {
-        log(Some(index), line)
+        log(Some(index), line, true)
     });
     let mut file = LogFile::create(logs.join(format!("{index:02}.log")));
     // A grant's git config, with the git config already there, goes out of
@@ -1615,9 +1625,9 @@ fn run_step(
     if !step.secrets.is_empty() || !step.identities.is_empty() {
         warn_of_leftovers(work, step, env, &mut |line| {
             if let Some(warning) = file.write(&work.masker.mask(line)) {
-                log(Some(index), &warning);
+                log(Some(index), &warning, true);
             }
-            log(Some(index), line);
+            log(Some(index), line, true);
         });
     }
     if !step.identities.is_empty() && runs_in_container(step.component.as_ref()) {
@@ -1667,9 +1677,9 @@ fn run_step(
     };
     let mut out = |line: &str| {
         if let Some(warning) = file.write(&work.masker.mask(line)) {
-            log(Some(index), &warning);
+            log(Some(index), &warning, true);
         }
-        log(Some(index), line);
+        log(Some(index), line, false);
     };
     // Files components exported for a secret this step is granted are
     // there while it runs, and only then: in the container a `runs:
@@ -1735,9 +1745,9 @@ fn run_step(
     {
         let line = work.masker.mask(&warning).into_owned();
         if let Some(warning) = file.write(&line) {
-            log(Some(index), &warning);
+            log(Some(index), &warning, true);
         }
-        log(Some(index), &line);
+        log(Some(index), &line, false);
     }
     let exit = match ran {
         Ok(exit) => exit,

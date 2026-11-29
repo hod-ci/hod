@@ -5780,6 +5780,16 @@ pub struct LogChunk {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_bytes"
     )]
     pub data: ::buffa::alloc::vec::Vec<u8>,
+    /// A message from Kiln itself (a cache hit, a retry), not a program's
+    /// output. The server flags its rows `kiln`; a program can't fake one.
+    ///
+    /// Field 6: `kiln`
+    #[serde(
+        rename = "kiln",
+        with = "::buffa::json_helpers::proto_bool",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_false"
+    )]
+    pub kiln: bool,
     #[serde(flatten)]
     pub stream: ::core::option::Option<__buffa::oneof::log_chunk::Stream>,
     #[serde(skip)]
@@ -5791,6 +5801,7 @@ impl ::core::fmt::Debug for LogChunk {
         f.debug_struct("LogChunk")
             .field("offset", &self.offset)
             .field("data", &self.data)
+            .field("kiln", &self.kiln)
             .field("stream", &self.stream)
             .finish()
     }
@@ -5841,6 +5852,9 @@ impl ::buffa::Message for LogChunk {
                 }
             }
         }
+        if self.kiln {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -5869,6 +5883,9 @@ impl ::buffa::Message for LogChunk {
                     ::buffa::types::put_string_field(5u32, x, buf);
                 }
             }
+        }
+        if self.kiln {
+            ::buffa::types::put_bool_field(6u32, self.kiln, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -5930,6 +5947,13 @@ impl ::buffa::Message for LogChunk {
                     ),
                 );
             }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.kiln = ::buffa::types::decode_bool(buf)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -5941,6 +5965,7 @@ impl ::buffa::Message for LogChunk {
         self.offset = 0u64;
         self.data.clear();
         self.stream = ::core::option::Option::None;
+        self.kiln = false;
         self.__buffa_unknown_fields.clear();
     }
 }
@@ -5973,6 +5998,7 @@ impl<'de> ::serde::Deserialize<'de> for LogChunk {
             ) -> ::core::result::Result<LogChunk, A::Error> {
                 let mut __f_offset: ::core::option::Option<u64> = None;
                 let mut __f_data: ::core::option::Option<::buffa::alloc::vec::Vec<u8>> = None;
+                let mut __f_kiln: ::core::option::Option<bool> = None;
                 let mut __oneof_stream: ::core::option::Option<
                     __buffa::oneof::log_chunk::Stream,
                 > = None;
@@ -6006,6 +6032,21 @@ impl<'de> ::serde::Deserialize<'de> for LogChunk {
                                         D::Error,
                                     > {
                                         ::buffa::json_helpers::bytes::deserialize(d)
+                                    }
+                                }
+                                map.next_value_seed(_S)?
+                            });
+                        }
+                        "kiln" => {
+                            __f_kiln = Some({
+                                struct _S;
+                                impl<'de> ::serde::de::DeserializeSeed<'de> for _S {
+                                    type Value = bool;
+                                    fn deserialize<D: ::serde::Deserializer<'de>>(
+                                        self,
+                                        d: D,
+                                    ) -> ::core::result::Result<bool, D::Error> {
+                                        ::buffa::json_helpers::proto_bool::deserialize(d)
                                     }
                                 }
                                 map.next_value_seed(_S)?
@@ -6094,6 +6135,9 @@ impl<'de> ::serde::Deserialize<'de> for LogChunk {
                 }
                 if let ::core::option::Option::Some(v) = __f_data {
                     __r.data = v;
+                }
+                if let ::core::option::Option::Some(v) = __f_kiln {
+                    __r.kiln = v;
                 }
                 __r.stream = __oneof_stream;
                 Ok(__r)

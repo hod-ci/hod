@@ -417,7 +417,8 @@ impl Events {
         self.state.lock().unwrap_or_else(|e| e.into_inner()).seq
     }
 
-    fn log(&self, step: Option<usize>, line: &str) {
+    /// Writes a line to the job's log. `kiln`: Kiln itself says it.
+    fn log(&self, step: Option<usize>, line: &str, kiln: bool) {
         let step = step.map(step_index);
         let data = format!("{line}\n").into_bytes();
         self.emit(|state| {
@@ -428,6 +429,7 @@ impl Events {
                 }),
                 offset: state.offset,
                 data: data.clone(),
+                kiln,
                 ..Default::default()
             };
             state.offset += data.len() as u64;
@@ -481,9 +483,11 @@ impl Reporter for Events {
                 } else {
                     format!("{executor} ({image})")
                 };
-                self.log(None, &format!("kiln: running on {on}"));
+                self.log(None, &format!("kiln: running on {on}"), true);
             }
-            RunEvent::Log { step, line, .. } => self.log(step, &line),
+            RunEvent::Log {
+                step, line, kiln, ..
+            } => self.log(step, &line, kiln),
             RunEvent::ServiceLog { service, line, .. } => self.service_log(&service, &line),
             RunEvent::ServiceReady { service, image, .. } => self.emit(|_| {
                 ir::ServiceReady {
@@ -540,7 +544,9 @@ impl Reporter for Events {
                     .into()
                 });
             }
-            RunEvent::Warning { message } => self.log(None, &format!("kiln: warning: {message}")),
+            RunEvent::Warning { message } => {
+                self.log(None, &format!("kiln: warning: {message}"), true);
+            }
             // The job's end travels in JobDone; runs are the server's.
             RunEvent::Started { .. } | RunEvent::JobFinished { .. } => {}
         }

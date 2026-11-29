@@ -42,6 +42,8 @@ pub enum Event<'a> {
         offset: u64,
         /// The bytes, ANSI codes kept.
         data: &'a [u8],
+        /// When the runner read them.
+        at: OffsetDateTime,
     },
     /// A service started and is ready.
     ServiceReady {
@@ -67,6 +69,12 @@ pub enum Event<'a> {
         offset: u64,
         /// The bytes, ANSI codes kept.
         data: &'a [u8],
+        /// When the runner read them.
+        at: OffsetDateTime,
+        /// The step whose output they are; `None` for the setup.
+        step: Option<u32>,
+        /// A message from Kiln itself, not a program's output.
+        kiln: bool,
     },
     /// Step `idx` started.
     StepStarted {
@@ -281,11 +289,12 @@ impl Store {
             }
             seq = *s;
             match event {
-                Event::Log { offset, data } => log.append(*offset, data),
+                Event::Log { offset, data, .. } => log.append(*offset, data),
                 Event::ServiceLog {
                     service,
                     offset,
                     data,
+                    ..
                 } => {
                     let i = match services.iter().position(|(n, _)| n == service) {
                         Some(i) => i,
