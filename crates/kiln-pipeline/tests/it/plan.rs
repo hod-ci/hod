@@ -206,6 +206,16 @@ fn skip_propagates_through_needs() {
 }
 
 #[test]
+fn a_job_reading_a_skipped_needs_result_is_not_skipped_with_it() {
+    use Status::*;
+    let src = "version: 0\non: [push]\njobs:\n  deploy:\n    if: \"false\"\n    steps: [{run: x}]\n  notify:\n    needs: [deploy]\n    if: jobs.deploy.result == \"skipped\"\n    steps: [{run: x}]\n";
+    let p = compile("p.yaml", src, &mut checker()).unwrap_or_else(|d| panic!("{d}"));
+    let r = plan(&p, &push("main")).unwrap();
+    // A run evaluates notify's `if:`, which is then true.
+    assert_eq!(statuses(&r).get("notify"), Some(&Runtime), "{r}");
+}
+
+#[test]
 fn evaluation_errors_name_the_expression() {
     let src = "version: 0\non: [push]\njobs:\n  a:\n    if: event.pull_request.draft\n    steps: [{run: x}]\n";
     let p = compile("p.yaml", src, &mut checker()).unwrap_or_else(|d| panic!("{d}"));

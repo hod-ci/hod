@@ -52,10 +52,7 @@ pub fn decide_job(
     let raw = results;
     let results = &pipeline.aggregate(raw);
     let cond = job.condition.as_option();
-    let reads_results = cond
-        .and_then(|c| kiln_cel::references(&c.source))
-        .is_some_and(|r| !r.results.is_empty());
-    if !reads_results
+    if !reads_results(cond)
         && let Some(n) = job
             .needs
             .iter()
@@ -82,4 +79,12 @@ pub fn decide_job(
         ),
         Err(e) => Decision::Fail(format!("if: {e}")),
     }
+}
+
+/// Whether an `if:` reads a job's result (or the whole job): such a job
+/// decides itself whether to run after a need that didn't succeed, rather
+/// than being skipped with it.
+pub(crate) fn reads_results(cond: Option<&ir::Expr>) -> bool {
+    cond.and_then(|c| kiln_cel::references(&c.source))
+        .is_some_and(|r| !r.results.is_empty())
 }

@@ -210,7 +210,10 @@ pub fn plan(pipeline: &Pipeline, event: &ir::Event) -> Result<Plan, PlanError> {
                 })
                 .collect(),
         };
-        for n in &job.needs {
+        // As in a run, a job whose `if:` reads its needs' results isn't
+        // skipped with them: its `if:` decides.
+        let reads_results = crate::decide::reads_results(job.condition.as_option());
+        for n in job.needs.iter().filter(|_| !reads_results) {
             // A matrix is skipped only if all its instances are.
             let statuses: Vec<Status> = plan
                 .jobs
