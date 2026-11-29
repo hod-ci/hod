@@ -81,7 +81,7 @@ Lists are paginated from the start, because adding pagination later breaks clien
 | `GET /orgs/{org}/runner-tokens` | Registration tokens, newest first, without secrets; the server's configured token is listed as `configured` |
 | `DELETE /orgs/{org}/runner-tokens/{id}` | Delete a token created through the API; runners that used it keep running. 204 |
 | `GET /orgs/{org}/runners` | The org's runners: those not gone, then those gone in the last day |
-| `DELETE /orgs/{org}/runners/{id}` | Deregister a runner: its access tokens stop working and its key is refused, so it must register again. Its jobs are requeued when their leases expire. 204 |
+| `DELETE /orgs/{org}/runners/{id}` | Deregister a runner: its access tokens stop working and its key is refused, so it must register again. Its running jobs' leases stop renewing and their job tokens stop working at once (no more secrets, identities or pushes); the jobs are requeued when their leases expire. 204 |
 | `GET /orgs/{org}/secrets?project=` | Secrets, never with values ([secrets.md](secrets.md)): the org's, or with `project`, what that project's runs see (its own, and the org-wide ones it doesn't override) |
 | `GET`, `PUT`, `PATCH`, `DELETE /orgs/{org}/secrets/{name}` | An org-wide secret. `PUT {value, rule?}` creates it (201) or replaces its value (200): at least 8 bytes, at most 48 KiB; `rule` is a CEL bool over `event`, checked when set (400 otherwise). `PATCH {rule}` changes only the rule. `DELETE` (204) keeps its releases. 409 when it kept changing while being set, 503 without a secrets key |
 | `GET`, `PUT`, `PATCH`, `DELETE /orgs/{org}/projects/{project}/secrets/{name}` | A project's secret, the same way. It wins over an org-wide secret of the same name |

@@ -54,7 +54,7 @@ The server reads environment variables, or a TOML file with `kiln-server --confi
 | `KILN_DATABASE_STATEMENT_TIMEOUT` | `30s` | Postgres cancels a statement that runs longer |
 | `KILN_DATABASE_LOCK_TIMEOUT` | `10s` | A statement fails if it waits longer for a lock |
 | `KILN_ADMIN_TOKEN` | (required) | 32+ characters |
-| `KILN_RUNNER_TOKEN` | | Bootstrap token runners register with; 32+ characters |
+| `KILN_RUNNER_TOKEN` | | Bootstrap token runners register with; 32+ characters. Changing or unsetting it revokes the old one at the next start, and it follows `KILN_ORG` |
 | `KILN_LISTEN` | `0.0.0.0:8080` | |
 | `KILN_PUBLIC_URL` | | The URL forges and runners reach the server at |
 | `KILN_STORAGE` | `file:///var/lib/kiln/blobs` | Or `s3://bucket/prefix` |

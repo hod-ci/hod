@@ -137,7 +137,7 @@ A job's **status** says where it is; once it has ended, its **result** says how,
 **Runner**:
 - `online` after `RegisterRunner`;
 - `draining`: no new jobs. The status exists, but nothing sets it yet (runner-protocol.md, Not yet);
-- `gone` when it hasn't been seen for 10 minutes (the lease watcher marks it), when it deregisters, or when its ephemeral job ends. A gone runner's credential stops working: it registers again. Its jobs are taken from it when their leases expire.
+- `gone` when it hasn't been seen for 10 minutes (the lease watcher marks it), when it deregisters, or when its ephemeral job ends. A gone runner's credential stops working: it registers again. Its jobs' leases stop renewing and their job tokens stop working at once; the jobs are taken from it when their leases expire. A draining or gone runner is leased no job, even by a long poll that started before.
 
 ## 4. Transactions
 
