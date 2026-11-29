@@ -1,0 +1,18 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO job_file_reservations (org_id, job_id, attempt, sha256, size)\n               VALUES ($1, $2, $3, $4, $5)\n               ON CONFLICT (org_id, job_id, attempt, sha256) DO UPDATE SET size = excluded.size",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int4",
+        "Text",
+        "Int8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "b688acdf40a80b9e1f0f846ed6bdc8e4d396b48a3c49801ebeda5ef44a5da31e"
+}

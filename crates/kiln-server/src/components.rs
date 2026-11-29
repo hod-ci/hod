@@ -624,14 +624,15 @@ pub fn lock_mismatch(written: &str, e: &Entry, prefixes: &Prefixes) -> Option<St
 }
 
 /// The digest `repository`'s tag for `version` points at: the tag is
-/// `version` or `v<version>`, as published tags are written either way.
-/// `None` if neither exists.
+/// `v<version>` or `version`, as published tags are written either way:
+/// `v<version>` first, as `kiln components update` picks it when both
+/// exist (`Range::candidates`). `None` if neither exists.
 pub(crate) async fn tag_digest(
     reg: &kiln_oci::Registry,
     repository: &str,
     version: &str,
 ) -> Result<Option<String>, kiln_oci::RegistryError> {
-    for tag in [version.to_string(), format!("v{version}")] {
+    for tag in [format!("v{version}"), version.to_string()] {
         if let Some(d) = reg.digest(repository, &tag).await? {
             return Ok(Some(d));
         }

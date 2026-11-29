@@ -918,7 +918,8 @@ impl RunnerService for Runners {
         let app = self.app();
         // Files must be this attempt's uploads (PrepareUpload), so a runner
         // can't point another job at someone else's blobs, or this attempt
-        // at archives the limit counted for another.
+        // at archives the limit counted for another. The key is the
+        // content's, so it must name the archive's SHA-256.
         let prefix = format!("{org}/files/{job}/{}/", state.attempt);
         let mut files = Vec::new();
         for b in req
@@ -927,7 +928,7 @@ impl RunnerService for Runners {
             .map(|o| o.archives.clone())
             .unwrap_or_default()
         {
-            if !b.key.starts_with(&prefix) {
+            if b.key != format!("{prefix}{}.tar.gz", b.sha256) {
                 return Err(ConnectError::invalid_argument(format!(
                     "file archive {:?} wasn't uploaded for this job",
                     b.key

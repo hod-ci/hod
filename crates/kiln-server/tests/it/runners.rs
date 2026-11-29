@@ -1426,20 +1426,21 @@ async fn files_must_be_the_jobs_own_uploads() {
     let put = f.http.put(&up.url).body("hello").send().await.unwrap();
     assert_eq!(put.status(), 201);
 
-    let complete = |key: &str, size: i64| rp::CompleteJobRequest {
+    let complete_as = |key: &str, size: i64, sha256: String| rp::CompleteJobRequest {
         job_id: a.job_id.clone(),
         outcome: rp::JobOutcome::JOB_OUTCOME_SUCCESS.into(),
         files: MessageField::some(rp::JobFiles {
             archives: vec![rp::Blob {
                 key: key.into(),
                 size,
-                sha256: sha256_hex(b"hello"),
+                sha256,
                 ..Default::default()
             }],
             ..Default::default()
         }),
         ..Default::default()
     };
+    let complete = |key: &str, size: i64| complete_as(key, size, sha256_hex(b"hello"));
     let refused = |req| {
         let job = r.job(&a);
         async move { job.complete_job(req).await.unwrap_err().code }
@@ -1448,15 +1449,20 @@ async fn files_must_be_the_jobs_own_uploads() {
         refused(complete("someone/else.tar.gz", 5)).await,
         ErrorCode::InvalidArgument
     );
+    // The key is the content's: another content's is refused.
+    assert_eq!(
+        refused(complete_as(&up.key, 5, sha256_hex(b"other"))).await,
+        ErrorCode::InvalidArgument
+    );
     // The size the runner reports must be the stored blob's, and the blob
     // must be there.
     assert_eq!(
         refused(complete(&up.key, 6)).await,
         ErrorCode::InvalidArgument
     );
-    let never = up.key.replace(".tar.gz", "-never.tar.gz");
+    let never = up.key.replace(&sha256_hex(b"hello"), &sha256_hex(b"never"));
     assert_eq!(
-        refused(complete(&never, 5)).await,
+        refused(complete_as(&never, 5, sha256_hex(b"never"))).await,
         ErrorCode::FailedPrecondition
     );
     r.job(&a).complete_job(complete(&up.key, 5)).await.unwrap();
@@ -2012,6 +2018,9 @@ async fn a_jobs_files_are_capped_and_need_their_hash() {
     // A URL counts once it is signed, used or not: 4 fits, 1 more doesn't.
     prepare(&a, 4, sha256_hex(b"four")).await.unwrap();
     let err = prepare(&a, 1, sha256_hex(b"1")).await.unwrap_err();
+    assert_eq!(err.code, ErrorCode::FailedPrecondition);
+    // Content reserved at one size isn't signed at a larger one for free.
+    let err = prepare(&a, 5, sha256_hex(b"four")).await.unwrap_err();
     assert_eq!(err.code, ErrorCode::FailedPrecondition);
 
     // The next attempt has the whole limit again (#9), and can't complete

@@ -19,7 +19,9 @@ impl Store {
     /// Reserves `size` bytes for an archive with content `sha256` in
     /// attempt `attempt` of `job`, unless the attempt's archives would then
     /// be over `limit` bytes. The same content is reserved once, however
-    /// often it is prepared.
+    /// often it is prepared, at the largest size it was prepared with: a
+    /// runner can't reserve a big archive's content with a small size and
+    /// then sign its real size for nothing.
     pub async fn reserve_job_file(
         &self,
         org: OrgId,
@@ -42,8 +44,8 @@ impl Store {
         .await?
         .ok_or_else(|| crate::Error::Corrupt(format!("job {job} has no attempt {attempt}")))?;
         let row = sqlx::query!(
-            r#"SELECT coalesce(sum(size), 0)::bigint AS "total!",
-                      bool_or(sha256 = $4) AS "have!: Option<bool>"
+            r#"SELECT coalesce(sum(size) FILTER (WHERE sha256 <> $4), 0)::bigint AS "others!",
+                      max(size) FILTER (WHERE sha256 = $4) AS "have: i64"
                FROM job_file_reservations
                WHERE org_id = $1 AND job_id = $2 AND attempt = $3"#,
             org.0,
@@ -53,16 +55,17 @@ impl Store {
         )
         .fetch_one(&mut *tx)
         .await?;
-        if row.have == Some(true) {
+        if row.have.is_some_and(|h| h >= size) {
             return Ok(Reservation::Reserved);
         }
-        let total = row.total.saturating_add(size);
+        let total = row.others.saturating_add(size);
         if total > limit {
             return Ok(Reservation::OverLimit(total));
         }
         sqlx::query!(
             r#"INSERT INTO job_file_reservations (org_id, job_id, attempt, sha256, size)
-               VALUES ($1, $2, $3, $4, $5)"#,
+               VALUES ($1, $2, $3, $4, $5)
+               ON CONFLICT (org_id, job_id, attempt, sha256) DO UPDATE SET size = excluded.size"#,
             org.0,
             job,
             attempt,
