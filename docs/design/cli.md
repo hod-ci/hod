@@ -132,7 +132,7 @@ A developer who owns many repositories, with agents pushing to all of them, gets
 ```
 
 Server prerequisites:
-- [ ] **The org-wide change stream** from [ui.md](ui.md), section 4: SSE events that hint at changes, with the same bearer tokens for the UI, the CLI and the MCP server. `kiln dash` is one more client of it, not a new backend.
+- [x] **The org-wide change stream** from [ui.md](ui.md), section 4: SSE events that hint at changes, with the same bearer tokens for the UI, the CLI and the MCP server. `kiln dash` is one more client of it, not a new backend. Built 2026-11-29 (`GET /orgs/{org}/events`, [rest-api.md](rest-api.md), section 6); `kiln watch` already follows its run with it.
 - [ ] **Agents as principals** ([ai-agents.md](../research/ai-agents.md), #7). Agents matter to Kiln (2026-11-23), so this is the full identity, not only a name on each run: an agent identity with delegation ("agent X for person Y"), scoped tokens, budgets and a kill switch. It gets a plan of its own before this phase. What the dashboard needs from it: each run's actor (person or agent) and who that agent acts for. Today `Run` has `trigger` and no actor.
 - [ ] **"My runs" across projects:** runs filtered by actor and by projects the user cares about.
 

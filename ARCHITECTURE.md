@@ -72,7 +72,7 @@ A binary of its own, which people start with `kiln runner start` ([ADR-0007](doc
 - React 19 with TanStack Router, Query and DB, Tailwind v4, Base UI and TanStack Table, built with Vite and embedded into the server binary at build time ([docs/design/ui.md](docs/design/ui.md), [research](docs/research/ui.md)).
 - Rendered in the browser. The server puts the first screen's data and link-preview tags into the page; there's no JavaScript server.
 - Only uses the public API, so there are no private endpoints. Endpoints are marked stable or experimental, so new UI features can start before their API settles.
-- Live updates are SSE events that hint at changes, ordered by row versions, with a refetch after every reconnect. There is no sync engine or change log ([docs/design/ui.md](docs/design/ui.md)).
+- Live updates are SSE events that hint at changes, ordered by row versions, with a refetch after every reconnect. There is no sync engine or change log ([docs/design/ui.md](docs/design/ui.md)). The stream is built (`GET /orgs/{org}/events`, [docs/design/rest-api.md](docs/design/rest-api.md), section 6): a trigger announces changed runs on `kiln_runs`, and each server sends the rows whose version grew.
 
 ## Core data model
 

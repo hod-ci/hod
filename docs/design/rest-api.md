@@ -67,6 +67,7 @@ Lists are paginated from the start, because adding pagination later breaks clien
 | `GET /orgs/{org}/projects/{project}/runs/{number}/jobs/{job}` | A job with its `outputs`, as in the run, and its `attempts`: one per assignment, with its runner, `started_at` (`null` if the runner never confirmed it), result and reason code, its `steps` with their outcomes (`success`, `failure`, `skipped`, `cached`, `cancelled`, `timed_out`), and, for a job with a gateway guard, `guard`: its `origin`, `mode` (`audit` or `block`) and `hosts`, each with the `step` it happened during (0: outside the steps), `name`, `address`, `port`, `protocol`, `verdict` (`allowed` or `blocked`) and `count` |
 | `GET /orgs/{org}/projects/{project}/runs/{number}/jobs/{job}/log?offset=&attempt=` | The job's log from a byte offset; the latest attempt's unless `attempt` names another |
 | `GET /orgs/{org}/projects/{project}/runs/{number}/jobs/{job}/log/stream?offset=&attempt=` | The same log as Server-Sent Events, live until the attempt ends (section 5) |
+| `GET /orgs/{org}/events?project=&run=` | Experimental. Changes to runs and jobs as Server-Sent Events that hint at them: the org's, one project's, or one run's (`run` is a number and needs `project`) (section 6) |
 | `POST /orgs/{org}/webhooks/forgejo` | A Forgejo webhook, signed (`X-Forgejo-Signature`) instead of the admin token. Stored and answered at once: 202 with the delivery (`pending`, or `ignored` with its `reason`); 200 with the stored one for a redelivery; 401 for a bad signature; 404 when no Forgejo is configured. Pushes and pull requests become runs in the background ([forges.md](forges.md)) |
 | `POST /orgs/{org}/webhooks/github` | A GitHub App's webhook, signed with the App's webhook secret (`X-Hub-Signature-256`). As Forgejo's; "Re-run" on a check run or suite reruns jobs, a redelivery of a failed delivery is processed again, and the check events Kiln's own check runs cause are answered 204 without being stored ([forges.md](forges.md), section 8) |
 | `POST /orgs/{org}/webhooks/gitlab` | A GitLab webhook, signed with `KILN_GITLAB_SIGNING_TOKEN` (`webhook-signature`, GitLab 19.0 and later) or checked against `KILN_GITLAB_WEBHOOK_SECRET` (`X-Gitlab-Token`). As Forgejo's; "Resend Request" keeps the delivery's ID, so it starts nothing new ([forges.md](forges.md), section 9) |
@@ -108,10 +109,21 @@ This is GitLab's job trace model. HTTP `Range` requests can be added for tools t
 
 `kiln logs -f` streams each running job's log, and reads ended attempts with the plain endpoint. `kiln logs --service <name>` does the same for that service of each job that has it.
 
-## 6. Not yet
+## 6. Run and job events
+
+Experimental (`x-kiln-stability: experimental` in the OpenAPI document): public and documented, but it may still change. `GET /orgs/{org}/events` follows changes as Server-Sent Events that hint at them, the design in [ui.md](ui.md), section 4:
+
+- `event: hello` comes first, with `{"server_time": …}`, so a client can count running times without trusting its own clock. Fetch what is shown after it: the stream is already following, so nothing changed since is missed.
+- `event: run` carries a `RunHint`: `{id, project, number, version, status, result, attempt, started_at, finished_at}`. `event: job` carries a `JobHint`: `{id, run, name, version, status, result, attempt, started_at, finished_at}`. Anything else (steps, attempts, outputs, logs) is fetched from the run and job endpoints.
+- A hint may come more than once or out of order: drop any whose `version` is below the one held. Runs and jobs carry their `version` in every response. A job's version also grows when its steps or services change, so the run page can refetch the job.
+- `event: resync` (`{}`) means changes may have been missed (the client fell behind, or the server lost its database's announcements): fetch again. Nothing is replayed, and there's no `Last-Event-ID`: after a reconnect, fetch again too.
+- Headers `X-Accel-Buffering: no` and `Cache-Control: no-store`, and a comment every 15 s, as for logs.
+
+How it works: a trigger on `runs` and `jobs` announces each changed run on `kiln_runs` (`<org id> <run id>`) once per transaction, at commit. Every server listens; one with streams of that org open gathers a run's announcements for 250 ms, reads the run and its jobs once, and sends only the rows whose version grew since it last sent them. So it works across servers, and costs a read per changed run per 250 ms only where someone is watching. `kiln watch` follows a run this way.
+
+## 7. Not yet
 
 - Per-user and per-org tokens, and permissions.
 - Problem type URIs.
 - `ETag` and conditional requests.
-- Streaming run updates (Server-Sent Events, [ui.md](ui.md)).
 - An HTML page rendering the OpenAPI document.
