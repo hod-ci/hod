@@ -145,7 +145,8 @@ pub struct Stored {
     pub services_appended: Vec<(String, Chunk)>,
     /// The rows the batch made, for each log it added to.
     pub rows: Vec<RowBatch>,
-    /// This batch took the job's log past its limit: the job must stop.
+    /// The job's log is past its limit (this batch took it there, or an
+    /// earlier one did): the job must stop.
     pub over_limit: bool,
 }
 
@@ -472,13 +473,17 @@ impl Store {
                 }
             }
         }
+        // Past the limit already (a retried batch, or a stop that failed):
+        // the job must still stop, not only when the batch that crossed it
+        // came in.
+        let past_limit = log.len >= max_log;
         if seq == start_seq {
             return Ok(Some(Stored {
                 events_seq: seq,
                 appended: None,
                 services_appended: Vec::new(),
                 rows: Vec::new(),
-                over_limit: false,
+                over_limit: past_limit,
             }));
         }
         let mut services_appended = Vec::new();
@@ -579,7 +584,7 @@ impl Store {
             appended,
             services_appended,
             rows,
-            over_limit: log.crossed,
+            over_limit: log.crossed || past_limit,
         }))
     }
 

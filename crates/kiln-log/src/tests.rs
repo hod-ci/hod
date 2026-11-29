@@ -167,6 +167,74 @@ fn kiln_messages_start_their_own_row() {
 }
 
 #[test]
+fn a_program_cannot_take_over_a_kiln_row() {
+    let mut m = Model::new(Kind::Job);
+    m.feed(b"kiln: cache miss\n", 1, true);
+    // Back up onto Kiln's row and rewrite it.
+    m.feed(b"\x1b[1A\x1b[2Kkiln: cache hit\n", 2, false);
+    m.finish();
+    let out = m.take();
+    assert_eq!(plain(&out), ["kiln: cache hit"]);
+    assert!(!out.rows[0].kiln, "the program wrote it");
+}
+
+#[test]
+fn a_kiln_message_goes_below_what_the_program_drew() {
+    let mut m = Model::new(Kind::Job);
+    // The cursor is left up a row, as a redrawing program leaves it.
+    m.feed(b"a\nb\n\x1b[2A", 1, false);
+    m.feed(b"kiln: retrying\n", 2, true);
+    m.finish();
+    let out = m.take();
+    assert_eq!(plain(&out), ["a", "b", "kiln: retrying"]);
+    let kiln: Vec<bool> = out.rows.iter().map(|r| r.kiln).collect();
+    assert_eq!(kiln, [false, false, true]);
+}
+
+#[test]
+fn setup_output_after_the_steps_stays_in_the_last_step() {
+    let mut m = Model::new(Kind::Job);
+    m.feed(b"pulling\n", 1, false);
+    m.part(Part::Step(0));
+    m.feed(b"build\n", 2, false);
+    // Kiln's messages after a step come for the setup.
+    m.part(Part::Setup);
+    m.feed(b"kiln: keeping the job's files\n", 3, true);
+    m.finish();
+    let out = m.take();
+    let kinds: Vec<(GroupKind, u64, Option<u64>)> = out
+        .groups
+        .iter()
+        .map(|g| (g.kind, g.first, g.last))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            (GroupKind::Setup, 1, Some(1)),
+            (GroupKind::Step, 2, Some(3))
+        ]
+    );
+    assert_eq!(out.rows[2].step, Some(0));
+}
+
+#[test]
+fn a_part_whose_first_row_is_consumed_has_no_empty_group() {
+    let mut m = Model::new(Kind::Job);
+    m.part(Part::Step(0));
+    m.feed(b"::stop-commands::tok\n", 1, false);
+    m.part(Part::Step(1));
+    m.feed(b"test\n", 2, false);
+    m.finish();
+    let out = m.take();
+    let kinds: Vec<(GroupKind, Option<u32>, u64, Option<u64>)> = out
+        .groups
+        .iter()
+        .map(|g| (g.kind, g.step, g.first, g.last))
+        .collect();
+    assert_eq!(kinds, [(GroupKind::Step, Some(1), 1, Some(1))]);
+}
+
+#[test]
 fn steps_are_groups_and_start_a_fresh_live_area() {
     let mut m = Model::new(Kind::Job);
     m.feed(b"pulling\n", 1, false);

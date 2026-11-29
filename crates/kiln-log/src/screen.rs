@@ -88,7 +88,13 @@ impl Core {
         if r.ts == 0 {
             r.ts = ts;
         }
-        r.kiln |= kiln;
+        // A row is Kiln's only if Kiln alone wrote it: a program that moves
+        // back onto a Kiln row and rewrites it doesn't keep the flag.
+        if r.cells.is_empty() {
+            r.kiln = kiln;
+        } else {
+            r.kiln &= kiln;
+        }
         if r.cells.len() < col {
             r.cells.resize(col, Cell::blank());
         }

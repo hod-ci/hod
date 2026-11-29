@@ -1,0 +1,42 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT result, reason_code FROM job_attempts\n               WHERE org_id = $1 AND job_id = $2 AND lease_seq = $3 AND finished_at IS NOT NULL",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "result",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "job_attempts",
+            "name": "result"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "reason_code",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "job_attempts",
+            "name": "reason_code"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      true,
+      true
+    ]
+  },
+  "hash": "1b8c133a7457111b9afa7971c87c60daccee6d7c7af87ce0cefeab569923f84b"
+}

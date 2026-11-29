@@ -837,7 +837,8 @@ impl crate::Store {
             sqlx::query!(
                 r#"INSERT INTO log_segments (org_id, job_id, attempt, log, first_n, count, first_ts,
                                              last_ts, errors, warnings, blob_offset, blob_len)
-                   VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)"#,
+                   VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+                   ON CONFLICT DO NOTHING"#,
                 org.0,
                 job,
                 attempt,

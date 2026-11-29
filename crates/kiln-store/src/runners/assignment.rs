@@ -92,9 +92,9 @@ impl Store {
         org: OrgId,
         job: Uuid,
         lease_seq: i64,
-    ) -> Result<Option<JobResult>> {
-        let r = sqlx::query_scalar!(
-            r#"SELECT result FROM job_attempts
+    ) -> Result<Option<(JobResult, Option<ReasonCode>)>> {
+        let Some(r) = sqlx::query!(
+            r#"SELECT result, reason_code FROM job_attempts
                WHERE org_id = $1 AND job_id = $2 AND lease_seq = $3 AND finished_at IS NOT NULL"#,
             org.0,
             job,
@@ -102,8 +102,12 @@ impl Store {
         )
         .fetch_optional(&self.pool)
         .await?
-        .flatten();
-        parse_opt(r.as_deref())
+        else {
+            return Ok(None);
+        };
+        let result: Option<JobResult> = parse_opt(r.result.as_deref())?;
+        let code: Option<ReasonCode> = parse_opt(r.reason_code.as_deref())?;
+        Ok(result.map(|res| (res, code)))
     }
 
     /// What a job's assignment carries: its run's snapshot, where to get the

@@ -231,11 +231,21 @@ impl Query {
 
 /// Where `re` matches `text`, in characters.
 fn ranges(re: &regex::Regex, text: &str) -> Vec<[u32; 2]> {
-    let char_at = |byte: usize| u32::try_from(text[..byte].chars().count()).unwrap_or(u32::MAX);
+    // Characters counted on from the last match, not from the row's start
+    // each time: a long row with many matches stays linear.
+    let (mut byte, mut chars) = (0, 0usize);
+    let mut char_at = |to: usize| {
+        chars += text[byte..to].chars().count();
+        byte = to;
+        u32::try_from(chars).unwrap_or(u32::MAX)
+    };
     re.find_iter(text)
         .filter(|m| !m.is_empty())
         .take(MAX_RANGES)
-        .map(|m| [char_at(m.start()), char_at(m.end())])
+        .map(|m| {
+            let start = char_at(m.start());
+            [start, char_at(m.end())]
+        })
         .collect()
 }
 

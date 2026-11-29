@@ -185,7 +185,7 @@ async fn a_cached_model_that_fell_behind_is_not_used() {
 }
 
 #[tokio::test]
-async fn the_log_limit_is_crossed_once_and_noted_by_kiln() {
+async fn the_log_limit_is_noted_by_kiln_and_stays_passed() {
     let Some(store) = database().await else {
         return;
     };
@@ -217,7 +217,10 @@ async fn the_log_limit_is_crossed_once_and_noted_by_kiln() {
         .await
         .unwrap()
         .unwrap();
-    assert!(!s.over_limit, "only the batch that crossed it");
+    assert!(
+        s.over_limit,
+        "still past it: a stop that failed after the crossing batch is tried again"
+    );
     assert!(s.rows.is_empty(), "nothing past the limit is stored");
 }
 

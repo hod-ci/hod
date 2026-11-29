@@ -265,8 +265,14 @@ impl Model {
         let c = &mut self.core;
         c.s.ts = ts;
         if kiln != c.s.kiln {
-            if kiln && (c.s.col > 0 || !c.s.live[c.s.row].cells.is_empty()) {
-                c.newline();
+            if kiln {
+                // Below everything the program drew, on a row of its own,
+                // so it never lands on (or mixes with) a program's row.
+                c.s.row = c.s.live.len() - 1;
+                if c.s.col > 0 || !c.s.live[c.s.row].cells.is_empty() {
+                    c.newline();
+                }
+                c.s.col = 0;
             }
             c.s.kiln = kiln;
         }
@@ -298,9 +304,15 @@ impl Model {
 
     /// The job's output moves on to `part`: the live area becomes final,
     /// and the previous part's groups close. Nothing for a service's log.
+    /// Once a step has started, output for the setup (Kiln's messages
+    /// after the steps, say) stays in the current step: the setup is one
+    /// group, at the top.
     pub fn part(&mut self, part: Part) {
         let c = &mut self.core;
         if c.s.kind == Kind::Service || c.s.part == Some(part) {
+            return;
+        }
+        if part == Part::Setup && matches!(c.s.part, Some(Part::Step(_))) {
             return;
         }
         c.end_part();
@@ -563,6 +575,21 @@ impl Core {
             self.open_group(kind, String::new(), false);
         }
         let Some(mut row) = self.structure(row) else {
+            // A part whose first row was consumed (`::stop-commands::`)
+            // has no rows yet: its group waits for one, so it never ends
+            // before it starts.
+            if self.s.kind == Kind::Job
+                && self.s.open.len() == 1
+                && self.s.open[0].first == self.s.next_n
+                && self
+                    .groups
+                    .last()
+                    .is_some_and(|g| g.id == self.s.open[0].id)
+            {
+                self.s.open.pop();
+                self.groups.pop();
+                self.s.groups -= 1;
+            }
             return;
         };
         row.n = self.s.next_n;
