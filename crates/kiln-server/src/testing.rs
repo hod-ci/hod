@@ -541,6 +541,8 @@ pub struct TestForge {
     pub unreachable: std::sync::atomic::AtomicBool,
     /// Errors to answer posts with, first to last, before accepting them.
     pub failures: Mutex<Vec<StatusError>>,
+    /// How long posts take to answer, first to last; then at once.
+    pub delays: Mutex<Vec<std::time::Duration>>,
 }
 
 impl TestForge {
@@ -558,6 +560,7 @@ impl TestForge {
             ids: Mutex::new(Vec::new()),
             unreachable: std::sync::atomic::AtomicBool::new(false),
             failures: Mutex::new(Vec::new()),
+            delays: Mutex::new(Vec::new()),
         })
     }
 
@@ -662,6 +665,13 @@ impl Forge for TestForge {
         prev: Option<&'a str>,
     ) -> BoxFuture<'a, Result<Option<String>, StatusError>> {
         Box::pin(async move {
+            let delay = {
+                let mut delays = self.delays.lock().unwrap();
+                (!delays.is_empty()).then(|| delays.remove(0))
+            };
+            if let Some(d) = delay {
+                tokio::time::sleep(d).await;
+            }
             let mut failures = self.failures.lock().unwrap();
             if !failures.is_empty() {
                 return Err(failures.remove(0));

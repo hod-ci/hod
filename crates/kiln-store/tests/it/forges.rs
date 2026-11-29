@@ -235,10 +235,19 @@ async fn statuses_keep_only_the_newest_version_to_send() {
     );
     // The forge's ID for what it posted is kept, with its attempt, so the
     // next post updates it.
-    store
-        .status_sent(org, s.id, s.version, "", Some(("check-1", 1)))
-        .await
-        .unwrap();
+    assert!(
+        store
+            .status_sent(
+                org,
+                s.id,
+                s.claimed_until,
+                s.version,
+                "",
+                Some(("check-1", 1))
+            )
+            .await
+            .unwrap()
+    );
     let due = store.next_statuses(10, lease, &forgejo).await.unwrap();
     assert_eq!(due.len(), 1);
     assert_eq!(
@@ -252,19 +261,23 @@ async fn statuses_keep_only_the_newest_version_to_send() {
     assert_eq!(due[0].run, Some(run));
     assert_eq!(due[0].status.job, "build");
 
-    store
-        .status_failed(org, due[0].id, Duration::ZERO, "502")
-        .await
-        .unwrap();
+    assert!(
+        store
+            .status_failed(org, due[0].id, due[0].claimed_until, Duration::ZERO, "502")
+            .await
+            .unwrap()
+    );
     let again = store.next_statuses(10, lease, &forgejo).await.unwrap();
     assert_eq!(
         (again[0].attempts, again[0].last_error.as_str()),
         (1, "502")
     );
-    store
-        .status_sent(org, again[0].id, 3, "", None)
-        .await
-        .unwrap();
+    assert!(
+        store
+            .status_sent(org, again[0].id, again[0].claimed_until, 3, "", None)
+            .await
+            .unwrap()
+    );
     // A rerun's new attempt is a change, even with the same state.
     assert!(
         set(NewStatus {
@@ -282,10 +295,19 @@ async fn statuses_keep_only_the_newest_version_to_send() {
         (2, 1),
         "posted for the old attempt, kept"
     );
-    store
-        .status_sent(org, due[0].id, due[0].version, "", None)
-        .await
-        .unwrap();
+    assert!(
+        store
+            .status_sent(
+                org,
+                due[0].id,
+                due[0].claimed_until,
+                due[0].version,
+                "",
+                None
+            )
+            .await
+            .unwrap()
+    );
     assert!(
         store
             .next_statuses(10, Duration::ZERO, &forgejo)
@@ -297,5 +319,81 @@ async fn statuses_keep_only_the_newest_version_to_send() {
     assert_eq!(
         (rows[0].version, rows[0].sent_version, rows[0].attempts),
         (4, 4, 0)
+    );
+}
+
+#[tokio::test]
+async fn a_status_whose_claim_ran_out_is_saved_only_by_the_new_claim() {
+    let clock = Clock::test();
+    let Some(store) = database_with_clock(clock.clone()).await else {
+        return;
+    };
+    let forgejo = ["forgejo".to_string()];
+    let org = store.ensure_org("acme").await.unwrap();
+    let run = run(&store, org).await;
+    let mut tx = store.begin(org).await.unwrap();
+    tx.set_statuses(run, &[status("pending", "queued")])
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    // The first sender's post outlives its claim; a second sender claims
+    // the row again.
+    let lease = Duration::from_secs(30);
+    let first = store.next_statuses(1, lease, &forgejo).await.unwrap();
+    clock.advance(Duration::from_secs(31));
+    let second = store.next_statuses(1, lease, &forgejo).await.unwrap();
+    assert_eq!(second.len(), 1, "claimed again once the claim ran out");
+
+    // The first sender's result changes nothing: not the forge's ID, and
+    // not the claim, so no third sender takes the row meanwhile.
+    let (a, b) = (&first[0], &second[0]);
+    assert!(
+        !store
+            .status_sent(
+                org,
+                a.id,
+                a.claimed_until,
+                a.version,
+                "",
+                Some(("check-a", 1))
+            )
+            .await
+            .unwrap()
+    );
+    assert!(
+        !store
+            .status_failed(org, a.id, a.claimed_until, Duration::ZERO, "timed out")
+            .await
+            .unwrap()
+    );
+    assert!(
+        store
+            .next_statuses(1, lease, &forgejo)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        store
+            .status_sent(
+                org,
+                b.id,
+                b.claimed_until,
+                b.version,
+                "",
+                Some(("check-b", 1))
+            )
+            .await
+            .unwrap()
+    );
+    let rows = store.run_statuses(org, run).await.unwrap();
+    assert_eq!(
+        (
+            rows[0].sent_version,
+            rows[0].external_id.as_str(),
+            rows[0].attempts
+        ),
+        (1, "check-b", 0)
     );
 }

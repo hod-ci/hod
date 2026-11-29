@@ -148,6 +148,11 @@ pub struct StoredStatus {
     pub external_id: String,
     /// The attempt `external_id` was posted for.
     pub external_attempt: i32,
+    /// Until when it is claimed (by [`Store::next_statuses`]): what
+    /// [`Store::status_sent`] and [`Store::status_failed`] check, so a
+    /// claim that ran out changes nothing. The epoch for a row
+    /// [`Store::run_statuses`] lists unclaimed.
+    pub claimed_until: OffsetDateTime,
 }
 
 fn secs(d: Duration) -> f64 {
@@ -531,7 +536,7 @@ impl Store {
                RETURNING c.org_id, o.name AS org_name, c.id, c.context, c.forge, c.forge_repo, c.sha, c.state,
                          c.description, c.target_url, c.run_id, c.job, c.attempt, c.started_at, c.completed_at,
                          c.version, c.sent_version, c.attempts, c.last_error, c.updated_at,
-                         c.external_id, c.external_attempt"#,
+                         c.external_id, c.external_attempt, c.claimed_until"#,
             limit,
             secs(lease),
             forges
@@ -565,32 +570,38 @@ impl Store {
                     updated_at: r.updated_at,
                     external_id: r.external_id,
                     external_attempt: r.external_attempt,
+                    claimed_until: r.claimed_until,
                 })
             })
             .collect()
     }
 
     /// Records that `version` of a status was posted, or given up on with
-    /// `error`. `posted` is the forge's ID for what was posted and the
-    /// attempt it was for, when the forge returned one. A newer version, if
-    /// one came meanwhile, is due at once.
+    /// `error`, under the claim `claimed` (the row's `claimed_until` from
+    /// [`Store::next_statuses`]). `posted` is the forge's ID for what was
+    /// posted and the attempt it was for, when the forge returned one. A
+    /// newer version, if one came meanwhile, is due at once. Returns false,
+    /// changing nothing, if the claim had run out and the row was claimed
+    /// again: the newer claim's post decides.
     pub async fn status_sent(
         &self,
         org: OrgId,
         id: Uuid,
+        claimed: OffsetDateTime,
         version: i64,
         error: &str,
         posted: Option<(&str, i32)>,
-    ) -> Result<()> {
-        sqlx::query!(
+    ) -> Result<bool> {
+        let r = sqlx::query!(
             r#"UPDATE commit_statuses
-               SET sent_version = greatest(sent_version, $3), attempts = 0, last_error = $4,
+               SET sent_version = greatest(sent_version, $4), attempts = 0, last_error = $5,
                    next_attempt_at = kiln_now(), claimed_until = '-infinity',
-                   external_id = coalesce($5, external_id),
-                   external_attempt = coalesce($6, external_attempt)
-               WHERE org_id = $1 AND id = $2"#,
+                   external_id = coalesce($6, external_id),
+                   external_attempt = coalesce($7, external_attempt)
+               WHERE org_id = $1 AND id = $2 AND claimed_until = $3"#,
             org.0,
             id,
+            claimed,
             version,
             error,
             posted.map(|p| p.0),
@@ -598,30 +609,34 @@ impl Store {
         )
         .execute(&self.pool)
         .await?;
-        Ok(())
+        Ok(r.rows_affected() == 1)
     }
 
-    /// Records a failed post of a status, to try again after `after`.
+    /// Records a failed post of a status under the claim `claimed`, to try
+    /// again after `after`. Returns false, changing nothing, if the claim
+    /// had run out and the row was claimed again.
     pub async fn status_failed(
         &self,
         org: OrgId,
         id: Uuid,
+        claimed: OffsetDateTime,
         after: Duration,
         error: &str,
-    ) -> Result<()> {
-        sqlx::query!(
+    ) -> Result<bool> {
+        let r = sqlx::query!(
             r#"UPDATE commit_statuses
-               SET attempts = attempts + 1, last_error = $4,
-                   next_attempt_at = kiln_now() + make_interval(secs => $3), claimed_until = '-infinity'
-               WHERE org_id = $1 AND id = $2"#,
+               SET attempts = attempts + 1, last_error = $5,
+                   next_attempt_at = kiln_now() + make_interval(secs => $4), claimed_until = '-infinity'
+               WHERE org_id = $1 AND id = $2 AND claimed_until = $3"#,
             org.0,
             id,
+            claimed,
             secs(after),
             error
         )
         .execute(&self.pool)
         .await?;
-        Ok(())
+        Ok(r.rows_affected() == 1)
     }
 
     /// A run's statuses, by context. For tests.
@@ -630,7 +645,9 @@ impl Store {
             r#"SELECT c.org_id, o.name AS org_name, c.id, c.context, c.forge, c.forge_repo, c.sha,
                       c.state, c.description, c.target_url, c.run_id, c.job, c.attempt,
                       c.started_at, c.completed_at, c.version, c.sent_version, c.attempts,
-                      c.last_error, c.updated_at, c.external_id, c.external_attempt
+                      c.last_error, c.updated_at, c.external_id, c.external_attempt,
+                      CASE WHEN isfinite(c.claimed_until) THEN c.claimed_until ELSE 'epoch' END
+                          AS "claimed_until!"
                FROM commit_statuses c JOIN orgs o ON o.id = c.org_id
                WHERE c.org_id = $1 AND c.run_id = $2 ORDER BY c.context"#,
             org.0,
@@ -665,6 +682,7 @@ impl Store {
                     updated_at: r.updated_at,
                     external_id: r.external_id,
                     external_attempt: r.external_attempt,
+                    claimed_until: r.claimed_until,
                 })
             })
             .collect()

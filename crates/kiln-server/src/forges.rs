@@ -50,7 +50,7 @@ impl Default for ForgeSettings {
         ForgeSettings {
             poll: Duration::from_secs(5),
             fetch_retries: [1, 4, 16, 60, 300].map(Duration::from_secs).to_vec(),
-            status_lease: Duration::from_secs(30),
+            status_lease: Duration::from_secs(120),
             status_backoff_max: Duration::from_secs(300),
             status_give_up: Duration::from_secs(24 * 3600),
             keep_deliveries: Duration::from_secs(30 * 24 * 3600),
@@ -607,7 +607,7 @@ pub async fn send_statuses(app: Arc<App>) {
     }
     loop {
         match send_due(&app).await {
-            // A full batch: there may be more.
+            // One was due: there may be more.
             Ok(true) => continue,
             Ok(false) => {}
             Err(e) => tracing::warn!(error = %Chain(&e), "sending commit statuses failed"),
@@ -646,10 +646,14 @@ async fn probe(app: &App, forge: &dyn kiln_forge::Forge) {
     }
 }
 
-/// How many statuses are claimed at once.
-const STATUS_BATCH: i64 = 20;
-
-/// Posts every due status once. Returns whether a full batch was claimed.
+/// Posts the status that has waited longest, if one is due. Returns
+/// whether one was.
+///
+/// Each status is claimed on its own, just before it is posted, and the
+/// post must end before the claim does: a claim that ran out lets another
+/// server post the same row (two GitHub check runs, or an older version
+/// posted after a newer one). The result is saved only under the claim it
+/// was posted with.
 pub async fn send_due(app: &App) -> Result<bool, kiln_store::Error> {
     let s = &app.forge_settings;
     // Only forges that have answered their probe: the others' statuses
@@ -665,82 +669,123 @@ pub async fn send_due(app: &App) -> Result<bool, kiln_store::Error> {
     if probed.is_empty() {
         return Ok(false);
     }
-    let batch = app
+    let Some(row) = app
         .store
-        .next_statuses(STATUS_BATCH, s.status_lease, &probed)
-        .await?;
-    let full = i64::try_from(batch.len()) == Ok(STATUS_BATCH);
-    for row in batch {
-        let StoredStatus {
-            org, id, version, ..
-        } = row;
-        // GitLab's projects may be in nested groups: `group/sub/app`.
-        let repo = RepoRef::parse_nested(&row.status.forge_repo);
-        let state = row.status.state;
-        let (Some(repo), Some(forge)) = (repo, app.forges.by_kind(&row.status.forge)) else {
-            let why = "not a status this server can post";
-            tracing::warn!(status = %id, "{why}");
-            app.store.status_sent(org, id, version, why, None).await?;
-            continue;
-        };
-        let target_url = if row.status.target_url.is_empty() {
-            String::new()
-        } else {
-            format!(
-                "{}{}/orgs/{}/{}",
-                app.public_url,
-                kiln_api::PREFIX,
-                row.org_name,
-                row.status.target_url
-            )
-        };
-        let status = CommitStatus {
-            context: row.status.context.clone(),
-            state,
-            description: row.status.description.clone(),
-            target_url,
-            external_id: match row.run {
-                Some(run) if !row.status.job.is_empty() => format!("{run}/{}", row.status.job),
-                _ => String::new(),
-            },
-            started_at: row.status.started_at,
-            completed_at: row.status.completed_at,
-        };
-        // What an earlier post for this attempt made, to update it; a new
-        // attempt gets a report of its own.
-        let attempt = row.status.attempt;
-        let prev = (!row.external_id.is_empty() && row.external_attempt == attempt)
-            .then_some(row.external_id.as_str());
-        match forge
-            .set_status(&repo, &row.status.sha, &status, prev)
-            .await
-        {
-            Ok(posted) => {
-                let posted = posted.as_deref().map(|p| (p, attempt));
-                app.store.status_sent(org, id, version, "", posted).await?
-            }
-            Err(e) => {
-                let age = app.clock.now() - row.updated_at;
-                if !e.retryable || age > s.status_give_up {
-                    tracing::warn!(
-                        context = %status.context, sha = %row.status.sha, error = %Chain(&e),
-                        "giving up on a commit status"
-                    );
+        .next_statuses(1, s.status_lease, &probed)
+        .await?
+        .into_iter()
+        .next()
+    else {
+        return Ok(false);
+    };
+    let StoredStatus {
+        org,
+        id,
+        version,
+        claimed_until: claimed,
+        ..
+    } = row;
+    let lost = |done: bool| {
+        if !done {
+            tracing::warn!(status = %id, "a commit status's claim ran out while it was posted");
+        }
+    };
+    // GitLab's projects may be in nested groups: `group/sub/app`.
+    let repo = RepoRef::parse_nested(&row.status.forge_repo);
+    let state = row.status.state;
+    let (Some(repo), Some(forge)) = (repo, app.forges.by_kind(&row.status.forge)) else {
+        let why = "not a status this server can post";
+        tracing::warn!(status = %id, "{why}");
+        lost(
+            app.store
+                .status_sent(org, id, claimed, version, why, None)
+                .await?,
+        );
+        return Ok(true);
+    };
+    let target_url = if row.status.target_url.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "{}{}/orgs/{}/{}",
+            app.public_url,
+            kiln_api::PREFIX,
+            row.org_name,
+            row.status.target_url
+        )
+    };
+    let status = CommitStatus {
+        context: row.status.context.clone(),
+        state,
+        description: row.status.description.clone(),
+        target_url,
+        external_id: match row.run {
+            Some(run) if !row.status.job.is_empty() => format!("{run}/{}", row.status.job),
+            _ => String::new(),
+        },
+        started_at: row.status.started_at,
+        completed_at: row.status.completed_at,
+    };
+    // What an earlier post for this attempt made, to update it; a new
+    // attempt gets a report of its own.
+    let attempt = row.status.attempt;
+    let prev = (!row.external_id.is_empty() && row.external_attempt == attempt)
+        .then_some(row.external_id.as_str());
+    // Real time, as the forge's requests take: the claim is in the
+    // database's, which a test may move on.
+    let posted = tokio::time::timeout(
+        post_deadline(s.status_lease),
+        forge.set_status(&repo, &row.status.sha, &status, prev),
+    )
+    .await
+    .unwrap_or_else(|_| {
+        Err(kiln_forge::StatusError {
+            retryable: true,
+            message: "the forge took too long to answer".into(),
+        })
+    });
+    match posted {
+        Ok(posted) => {
+            let posted = posted.as_deref().map(|p| (p, attempt));
+            lost(
+                app.store
+                    .status_sent(org, id, claimed, version, "", posted)
+                    .await?,
+            );
+        }
+        Err(e) => {
+            let age = app.clock.now() - row.updated_at;
+            if !e.retryable || age > s.status_give_up {
+                tracing::warn!(
+                    context = %status.context, sha = %row.status.sha, error = %Chain(&e),
+                    "giving up on a commit status"
+                );
+                lost(
                     app.store
-                        .status_sent(org, id, version, &e.message, None)
-                        .await?;
-                } else {
-                    let after = backoff(row.attempts, s.status_backoff_max);
-                    tracing::info!(
-                        context = %status.context, error = %Chain(&e), retry_in = ?after,
-                        "posting a commit status failed"
-                    );
-                    app.store.status_failed(org, id, after, &e.message).await?;
-                }
+                        .status_sent(org, id, claimed, version, &e.message, None)
+                        .await?,
+                );
+            } else {
+                let after = backoff(row.attempts, s.status_backoff_max);
+                tracing::info!(
+                    context = %status.context, error = %Chain(&e), retry_in = ?after,
+                    "posting a commit status failed"
+                );
+                lost(
+                    app.store
+                        .status_failed(org, id, claimed, after, &e.message)
+                        .await?,
+                );
             }
         }
     }
-    Ok(full)
+    Ok(true)
+}
+
+/// How long a post may take under a claim of `lease`: a quarter of it is
+/// left for saving the result.
+fn post_deadline(lease: Duration) -> Duration {
+    lease - lease / 4
 }
 
 /// 1 s, 2 s, 4 s, … up to `max`.

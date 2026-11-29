@@ -678,6 +678,38 @@ async fn a_delivery_waiting_to_retry_holds_back_newer_ones() {
 }
 
 #[tokio::test]
+async fn a_post_that_outlives_its_claim_is_cut_short_and_retried() {
+    let Some(f) = Fixture::new().await else {
+        return;
+    };
+    // The test claim is 5 s: a post may take 3.75 s of it.
+    f.forge.delays.lock().unwrap().push(Duration::from_secs(30));
+    let sha = f.repo.git(&["rev-parse", "HEAD"]);
+    f.run_for("push", &f.push("trunk", ZERO, &sha)).await;
+    let app = &f.s.app;
+    let run = f.get_run("app#1").await;
+    let mut cut_short = false;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let rows = app
+            .store
+            .run_statuses(app.org, run.id.parse().unwrap())
+            .await
+            .unwrap();
+        cut_short |= rows.iter().any(|r| r.last_error.contains("took too long"));
+        if cut_short
+            && rows
+                .iter()
+                .all(|r| r.version == r.sent_version && r.last_error.is_empty())
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "not all sent: {rows:#?}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+#[tokio::test]
 async fn statuses_are_retried_and_only_the_newest_is_sent() {
     let Some(f) = Fixture::new().await else {
         return;

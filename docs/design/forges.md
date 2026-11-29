@@ -116,7 +116,7 @@ The link goes to the job's REST resource (`/api/v1/orgs/…/jobs/<job>`) until t
 
 **The outbox.** `advance::advance` runs in every transaction that changes a job. For a forge run it upserts each job's desired state into `commit_statuses`, bumping `version` only when the state, description or link changed, and notifies the sender. The sender:
 - first probes the forge (its version and the token's user), retrying while it can't be reached, since the adapter's choices depend on the version;
-- claims rows with `version > sent_version` for 30 s, so several servers can send without posting the same row twice. A new version doesn't end the claim: the row is claimed again only once the post in flight has ended;
+- claims one row with `version > sent_version` at a time, for 2 min, so several servers can send without posting the same row twice. A post must end within 90 s (a GitHub post can take several requests), or it is retried as a failed one, so it never outlives its claim; a result is saved only under the claim it was posted with. A new version doesn't end the claim: the row is claimed again only once the post in flight has ended;
 - posts the newest version and records it as `sent_version`. Bursts of changes collapse into one post, and an old state can never overwrite a newer one;
 - backs off 1 s, doubling to 5 min, while the forge fails;
 - gives up after 24 h, or at once when retrying can't help, logging why.

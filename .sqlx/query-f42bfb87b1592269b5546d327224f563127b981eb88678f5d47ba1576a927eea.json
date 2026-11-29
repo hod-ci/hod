@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT c.org_id, o.name AS org_name, c.id, c.context, c.forge, c.forge_repo, c.sha,\n                      c.state, c.description, c.target_url, c.run_id, c.job, c.attempt,\n                      c.started_at, c.completed_at, c.version, c.sent_version, c.attempts,\n                      c.last_error, c.updated_at, c.external_id, c.external_attempt\n               FROM commit_statuses c JOIN orgs o ON o.id = c.org_id\n               WHERE c.org_id = $1 AND c.run_id = $2 ORDER BY c.context",
+  "query": "SELECT c.org_id, o.name AS org_name, c.id, c.context, c.forge, c.forge_repo, c.sha,\n                      c.state, c.description, c.target_url, c.run_id, c.job, c.attempt,\n                      c.started_at, c.completed_at, c.version, c.sent_version, c.attempts,\n                      c.last_error, c.updated_at, c.external_id, c.external_attempt,\n                      CASE WHEN isfinite(c.claimed_until) THEN c.claimed_until ELSE 'epoch' END\n                          AS \"claimed_until!\"\n               FROM commit_statuses c JOIN orgs o ON o.id = c.org_id\n               WHERE c.org_id = $1 AND c.run_id = $2 ORDER BY c.context",
   "describe": {
     "columns": [
       {
@@ -244,6 +244,12 @@
             "name": "external_attempt"
           }
         }
+      },
+      {
+        "ordinal": 22,
+        "name": "claimed_until!",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -274,8 +280,9 @@
       false,
       false,
       false,
-      false
+      false,
+      null
     ]
   },
-  "hash": "dd9b767e10e44abca849c583167da4fa796c041dd67bde955ab65de499a4cfea"
+  "hash": "f42bfb87b1592269b5546d327224f563127b981eb88678f5d47ba1576a927eea"
 }

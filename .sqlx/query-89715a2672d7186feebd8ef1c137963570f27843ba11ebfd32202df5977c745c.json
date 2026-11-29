@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "UPDATE commit_statuses c\n               SET claimed_until = kiln_now() + make_interval(secs => $2)\n               FROM (SELECT org_id, id FROM commit_statuses\n                     WHERE version > sent_version AND next_attempt_at <= kiln_now()\n                       AND claimed_until <= kiln_now() AND forge = ANY($3)\n                     ORDER BY updated_at LIMIT $1\n                     FOR UPDATE SKIP LOCKED) n, orgs o\n               WHERE c.org_id = n.org_id AND c.id = n.id AND o.id = c.org_id\n               RETURNING c.org_id, o.name AS org_name, c.id, c.context, c.forge, c.forge_repo, c.sha, c.state,\n                         c.description, c.target_url, c.run_id, c.job, c.attempt, c.started_at, c.completed_at,\n                         c.version, c.sent_version, c.attempts, c.last_error, c.updated_at,\n                         c.external_id, c.external_attempt",
+  "query": "UPDATE commit_statuses c\n               SET claimed_until = kiln_now() + make_interval(secs => $2)\n               FROM (SELECT org_id, id FROM commit_statuses\n                     WHERE version > sent_version AND next_attempt_at <= kiln_now()\n                       AND claimed_until <= kiln_now() AND forge = ANY($3)\n                     ORDER BY updated_at LIMIT $1\n                     FOR UPDATE SKIP LOCKED) n, orgs o\n               WHERE c.org_id = n.org_id AND c.id = n.id AND o.id = c.org_id\n               RETURNING c.org_id, o.name AS org_name, c.id, c.context, c.forge, c.forge_repo, c.sha, c.state,\n                         c.description, c.target_url, c.run_id, c.job, c.attempt, c.started_at, c.completed_at,\n                         c.version, c.sent_version, c.attempts, c.last_error, c.updated_at,\n                         c.external_id, c.external_attempt, c.claimed_until",
   "describe": {
     "columns": [
       {
@@ -244,6 +244,17 @@
             "name": "external_attempt"
           }
         }
+      },
+      {
+        "ordinal": 22,
+        "name": "claimed_until",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "commit_statuses",
+            "name": "claimed_until"
+          }
+        }
       }
     ],
     "parameters": {
@@ -275,8 +286,9 @@
       false,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "d169bd68e964299a5c36851ddccb7942ffefb0e36c43986e997e0ab3866e00f7"
+  "hash": "89715a2672d7186feebd8ef1c137963570f27843ba11ebfd32202df5977c745c"
 }
