@@ -102,6 +102,26 @@ async fn runs_and_jobs_stream_as_hints_with_growing_versions() {
     seen.until(&mut s, |s| s.job("build").unwrap().version > before)
         .await;
 
+    // A service's first log adds its row: a change of the job too.
+    let before = seen.job("build").unwrap().version;
+    let service_log = event(
+        2,
+        kiln_runner_proto::kiln::runner::v1::LogChunk {
+            stream: Some(
+                kiln_runner_proto::kiln::runner::v1::__buffa::oneof::log_chunk::Stream::Service(
+                    "db".into(),
+                ),
+            ),
+            offset: 0,
+            data: b"ready\n".to_vec(),
+            ..Default::default()
+        }
+        .into(),
+    );
+    r.push(&a, vec![service_log]).await.unwrap();
+    seen.until(&mut s, |s| s.job("build").unwrap().version > before)
+        .await;
+
     // Cancelled: the run's hint ends it.
     f.cancel(&run).await;
     r.complete(&a, "cancelled").await.unwrap();

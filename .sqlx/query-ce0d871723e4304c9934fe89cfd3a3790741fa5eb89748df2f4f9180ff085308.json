@@ -1,0 +1,26 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT count(DISTINCT name) AS \"n!\" FROM job_services\n                   WHERE org_id = $1 AND job_id = $2 AND attempt = $3 AND name = ANY($4)",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "n!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int4",
+        "TextArray"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "ce0d871723e4304c9934fe89cfd3a3790741fa5eb89748df2f4f9180ff085308"
+}

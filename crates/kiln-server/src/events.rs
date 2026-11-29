@@ -131,6 +131,13 @@ impl EventHub {
             let mut sent = lock(&self.sent);
             if sent.len() >= REMEMBERED {
                 sent.retain(|_, s| s.at.elapsed() < IDLE);
+                // Still full: forget the least recently changed half.
+                if sent.len() >= REMEMBERED {
+                    let mut ats: Vec<Instant> = sent.values().map(|s| s.at).collect();
+                    ats.sort_unstable();
+                    let cut = ats[ats.len() / 2];
+                    sent.retain(|_, s| s.at > cut);
+                }
             }
             let s = sent.entry(run).or_insert_with(|| Sent {
                 run: -1,
@@ -169,14 +176,17 @@ impl EventHub {
                     }));
                 }
             }
-        }
-        for hint in out {
-            // No receiver left: nothing to do.
-            let _ = tx.send(Arc::new(Change::Row {
-                project: r.project.clone(),
-                run,
-                hint,
-            }));
+            // Sent while `sent` is held, so two reads of one run racing
+            // each other can't put a newer version on the broadcast before
+            // an older one. Sending to a broadcast doesn't block.
+            for hint in out {
+                // No receiver left: nothing to do.
+                let _ = tx.send(Arc::new(Change::Row {
+                    project: r.project.clone(),
+                    run,
+                    hint,
+                }));
+            }
         }
         Ok(())
     }

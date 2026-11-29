@@ -171,24 +171,27 @@ pub(crate) fn watch(args: WatchArgs, server: &ServerArgs) -> Result<ExitCode> {
 
 /// Follows the run's events on a thread of its own, sending `()` for each
 /// one and after each reconnect (changes may have been missed), until the
-/// receiver goes away. Disconnects after many failed reconnects.
+/// receiver goes away. Disconnects after three failed tries in a row, or a
+/// refused request.
 fn follow_events(api: &Api, org: &str, (project, number): &RunRef) -> mpsc::Receiver<()> {
     let (tx, rx) = mpsc::channel();
     let api = api.clone();
     // Project names need no escaping (kiln_api::is_valid_name).
     let path = format!("/orgs/{org}/events?project={project}&run={number}");
     std::thread::spawn(move || {
+        // A few tries, then the watcher polls instead (it sees the
+        // disconnect); at once for a server that refuses the request.
         let mut failures = 0;
-        while failures < 30 {
-            if let Ok(resp) = api.stream(&path).send()
-                && resp.status().is_success()
-            {
-                failures = 0;
-                if !send_events(resp, &tx) {
-                    return;
+        while failures < 3 {
+            match api.stream(&path).send() {
+                Ok(resp) if resp.status().is_success() => {
+                    failures = 0;
+                    if !send_events(resp, &tx) {
+                        return;
+                    }
                 }
-            } else {
-                failures += 1;
+                Ok(resp) if resp.status().is_client_error() => return,
+                _ => failures += 1,
             }
             std::thread::sleep(Duration::from_secs(1));
         }

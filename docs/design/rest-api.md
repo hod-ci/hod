@@ -115,8 +115,9 @@ Experimental (`x-kiln-stability: experimental` in the OpenAPI document): public 
 
 - `event: hello` comes first, with `{"server_time": …}`, so a client can count running times without trusting its own clock. Fetch what is shown after it: the stream is already following, so nothing changed since is missed.
 - `event: run` carries a `RunHint`: `{id, project, number, version, status, result, attempt, started_at, finished_at}`. `event: job` carries a `JobHint`: `{id, run, name, version, status, result, attempt, started_at, finished_at}`. Anything else (steps, attempts, outputs, logs) is fetched from the run and job endpoints.
-- A hint may come more than once or out of order: drop any whose `version` is below the one held. Runs and jobs carry their `version` in every response. A job's version also grows when its steps or services change, so the run page can refetch the job.
+- A hint may come more than once or out of order: drop any whose `version` is below the one held. Runs and jobs carry their `version` in every response. A job's version also grows when its steps, services or gateway guard report change, so the run page can refetch the job.
 - `event: resync` (`{}`) means changes may have been missed (the client fell behind, or the server lost its database's announcements): fetch again. Nothing is replayed, and there's no `Last-Event-ID`: after a reconnect, fetch again too.
+- Deleted runs aren't announced. Only retention deletes runs, and only old ended ones; a list drops them at its next fetch, and a run that answers 404 is gone.
 - Headers `X-Accel-Buffering: no` and `Cache-Control: no-store`, and a comment every 15 s, as for logs.
 
 How it works: a trigger on `runs` and `jobs` announces each changed run on `kiln_runs` (`<org id> <run id>`) once per transaction, at commit. Every server listens; one with streams of that org open gathers a run's announcements for 250 ms, reads the run and its jobs once, and sends only the rows whose version grew since it last sent them. So it works across servers, and costs a read per changed run per 250 ms only where someone is watching. `kiln watch` follows a run this way.

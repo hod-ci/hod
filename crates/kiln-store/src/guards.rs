@@ -41,6 +41,15 @@ impl Store {
     ) -> Result<()> {
         let hosts = &hosts[..hosts.len().min(MAX_GUARD_HOSTS)];
         let mut tx = self.pool.begin().await?;
+        // The guard's report is shown with its job: a change of the job,
+        // announced with its run (RUNS_CHANNEL).
+        sqlx::query!(
+            "UPDATE jobs SET version = version + 1 WHERE org_id = $1 AND id = $2",
+            org.0,
+            job
+        )
+        .execute(&mut *tx)
+        .await?;
         sqlx::query!(
             "DELETE FROM job_guard_hosts WHERE org_id = $1 AND job_id = $2 AND attempt = $3",
             org.0,

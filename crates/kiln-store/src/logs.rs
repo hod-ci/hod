@@ -216,8 +216,30 @@ impl Store {
         // changes them adds one to the job's version, which announces the
         // run (RUNS_CHANNEL). Log bytes don't. First, so locks are taken
         // in the order the run's transactions take them: the job, then its
-        // attempt. A retried batch may add one again: harmless.
-        if events.iter().any(|(_, e)| e.shown_with_job()) {
+        // attempt. A retried batch may add one again: harmless. A service's
+        // first log adds its row, so that is a change too.
+        let mut logging: Vec<String> = events
+            .iter()
+            .filter_map(|(_, e)| match e {
+                Event::ServiceLog { service, .. } => Some(service.to_string()),
+                _ => None,
+            })
+            .collect();
+        logging.sort_unstable();
+        logging.dedup();
+        let new_service = !logging.is_empty()
+            && sqlx::query_scalar!(
+                r#"SELECT count(DISTINCT name) AS "n!" FROM job_services
+                   WHERE org_id = $1 AND job_id = $2 AND attempt = $3 AND name = ANY($4)"#,
+                org.0,
+                job,
+                attempt,
+                &logging
+            )
+            .fetch_one(&mut *tx)
+            .await?
+                < i64::try_from(logging.len()).unwrap_or(i64::MAX);
+        if new_service || events.iter().any(|(_, e)| e.shown_with_job()) {
             sqlx::query!(
                 "UPDATE jobs SET version = version + 1 WHERE org_id = $1 AND id = $2",
                 org.0,
