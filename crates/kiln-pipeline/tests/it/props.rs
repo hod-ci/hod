@@ -108,3 +108,13 @@ proptest! {
         prop_assert_eq!(written.ir.jobs.len(), n);
     }
 }
+
+proptest! {
+    /// A cache path is checked, never panicked on, whatever its text.
+    #[test]
+    fn checking_a_cache_path_never_panics(p in "\\PC{0,24}") {
+        let _ = kiln_pipeline::presets::check_path(&p);
+        let _ = kiln_pipeline::presets::check_path(&format!("é{p}"));
+        let _ = kiln_pipeline::presets::check_key_file(&format!("é{p}"));
+    }
+}

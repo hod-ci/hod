@@ -73,7 +73,9 @@ pub fn check_path(p: &str) -> Result<(), String> {
     {
         return Err(format!("path {p:?} contains {c:?}"));
     }
-    if p[1..].contains('~') || (p.starts_with('~') && p != "~" && !p.starts_with("~/")) {
+    if p.find('~').is_some_and(|i| i > 0)
+        || (p.starts_with('~') && p != "~" && !p.starts_with("~/"))
+    {
         return Err(format!(
             "path {p:?}: ~ only works as a leading ~/; use $HOME"
         ));
@@ -185,6 +187,7 @@ mod tests {
     #[test]
     fn paths_allow_only_plain_variables() {
         for ok in [
+            "é/x",
             "~/.npm",
             "$HOME/.cache/x",
             "${CARGO_HOME:-$HOME/.cargo}/registry",
@@ -209,6 +212,7 @@ mod tests {
             "a'b",
             "a\\b",
             "x\nrm",
+            "é~",
             "${A",
             "${A;x}",
             "${1}",
