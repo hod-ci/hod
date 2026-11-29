@@ -859,6 +859,12 @@ impl JobRun<'_> {
                     }
                 }
             };
+            let stopping = !gate_failed && work.cancelled(ctx).is_some();
+            let (stopped, why) = while_stopping(outcome, stopping);
+            outcome = stopped;
+            if let Some(why) = why {
+                (self.log)(Some(index), &why);
+            }
             let duration = start.elapsed();
             self.service_exits(env, index);
             // A step that succeeded (or was cached) must have written its
@@ -1823,6 +1829,21 @@ fn restore_entry(
     Ok(())
 }
 
+/// A step's outcome when the job is `stopping` (cancelled, timed out, or
+/// cancelled by `fail_fast`): an executor error then is the stop's doing,
+/// such as the container removed under the step, so the step was
+/// cancelled, as a non-zero exit is ([`run_step`]). Returns the line that
+/// logs the error.
+fn while_stopping(outcome: StepOutcome, stopping: bool) -> (StepOutcome, Option<String>) {
+    match outcome {
+        StepOutcome::Error(e) if stopping => (
+            StepOutcome::Cancelled,
+            Some(format!("kiln: {e} (while the job was being stopped)")),
+        ),
+        other => (other, None),
+    }
+}
+
 /// The step cache key: what runs it (image ID or host), the script, `dir`,
 /// the user's env (not Kiln's per-run variables), declared files, the
 /// contents of the declared inputs, and the files received from needed jobs.
@@ -1946,6 +1967,21 @@ fn warn_of_leftovers(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_executor_error_while_stopping_is_a_cancel() {
+        use super::{StepOutcome, while_stopping};
+        let error = || StepOutcome::Error("no such container".into());
+        let (outcome, why) = while_stopping(error(), true);
+        assert_eq!(outcome, StepOutcome::Cancelled);
+        assert_eq!(
+            why.as_deref(),
+            Some("kiln: no such container (while the job was being stopped)")
+        );
+        assert_eq!(while_stopping(error(), false), (error(), None));
+        let failed = StepOutcome::Failure(1);
+        assert_eq!(while_stopping(failed.clone(), true), (failed, None));
+    }
+
     use super::*;
 
     #[test]
