@@ -237,24 +237,26 @@ fn check_files_dir(root: &Path, dir: &Path, from_git: bool) -> Result<()> {
     ))
 }
 
-/// `path` made absolute, with symlinks resolved as far as it exists.
+/// `path` made absolute, with symlinks resolved as far as it exists. The
+/// rest is applied part by part, so a `..` after a missing directory still
+/// goes up (`x/../p` is `p`).
 fn absolute(path: &Path) -> Result<PathBuf> {
+    use std::path::Component;
     let path = std::env::current_dir()?.join(path);
-    let mut existing = path.as_path();
-    let mut rest = Vec::new();
-    while !existing.exists() {
-        let Some(parent) = existing.parent() else {
-            break;
-        };
-        rest.push(existing.file_name().unwrap_or_default().to_os_string());
-        existing = parent;
+    let parts: Vec<Component<'_>> = path.components().collect();
+    // The root always exists.
+    let mut n = parts.len();
+    while n > 1 && !parts[..n].iter().collect::<PathBuf>().exists() {
+        n -= 1;
     }
-    let mut abs = existing.canonicalize()?;
-    for part in rest.into_iter().rev() {
-        if part == ".." {
-            abs.pop();
-        } else if part != "." && !part.is_empty() {
-            abs.push(part);
+    let mut abs = parts[..n].iter().collect::<PathBuf>().canonicalize()?;
+    for part in &parts[n..] {
+        match part {
+            Component::ParentDir => {
+                abs.pop();
+            }
+            Component::Normal(p) => abs.push(p),
+            Component::CurDir | Component::RootDir | Component::Prefix(_) => {}
         }
     }
     Ok(abs)
@@ -278,3 +280,6 @@ fn source(root: &Path) -> Result<(Source, bool)> {
     }
     Ok((source, true))
 }
+
+#[cfg(test)]
+mod tests;
