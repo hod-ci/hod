@@ -3600,6 +3600,7 @@ dependencies = [
  "kiln-git",
  "kiln-pipeline",
  "kiln-proto",
+ "libc",
  "proptest",
  "secrecy",
  "serde_json",

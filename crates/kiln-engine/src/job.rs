@@ -1294,8 +1294,9 @@ fn stage_files(
                 ReasonCode::MissingOutput,
                 format!("declares the file {o:?}, but it doesn't exist"),
             ),
-            // Links inside a copied directory are copied as links, so an
-            // escape is always on the declared path itself.
+            // The declared path itself, and links inside a copied
+            // directory, are copied as links, so an escape is always a link
+            // in the declared path's parents (`x/etc` with `x -> /`).
             Err(e) if beneath::is_escape(&e) => (
                 ReasonCode::BadOutput,
                 format!("declares the file {o:?}, but {}", beneath::ESCAPES),
@@ -1781,7 +1782,10 @@ fn restore_entry(
     }
     // A component's exports, read back after the step as if it had run.
     if let Some(to) = exports
-        && entry.join("exports").is_file()
+        && entry
+            .join("exports")
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_file())
     {
         beneath::copy_in(&entry.join("exports"), &to.root, &to.path)
             .map_err(|e| format!("exports: {e}"))?;
@@ -1862,8 +1866,15 @@ fn store_cache(
                 parse_output(name, ty, &raw).is_ok() && fs::write(outputs.join(name), raw).is_ok()
             })
         })
-        && exports
-            .is_none_or(|e| beneath::copy_out(&e.root, &e.path, &staged.join("exports")).is_ok());
+        // The exports' contents, as the step's read them: a link (beneath
+        // the steps directory) would be dangling in the entry.
+        && exports.is_none_or(|e| {
+            beneath::open(&e.root, &e.path).is_ok_and(|mut from| {
+                fs::File::create(staged.join("exports"))
+                    .and_then(|mut to| std::io::copy(&mut from, &mut to))
+                    .is_ok()
+            })
+        });
     if ok {
         let _ = ctx.storage.cache_put(key, &staged);
     }

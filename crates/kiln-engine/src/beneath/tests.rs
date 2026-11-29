@@ -179,3 +179,17 @@ fn copy_out_holds_against_a_racing_swap() {
     stop.store(true, Ordering::Relaxed);
     swapper.join().unwrap();
 }
+
+#[test]
+fn a_fifo_is_refused_without_blocking() {
+    let (root, d) = tmp("fifo");
+    let status = std::process::Command::new("mkfifo")
+        .arg(root.join("v"))
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let e = read_limited(&root, &root.join("v"), 16).unwrap_err();
+    assert!(e.to_string().contains("isn't a regular file"), "{e}");
+    copy_out(&root, &root, &d.join("out")).unwrap();
+    assert!(!d.join("out/v").exists());
+}

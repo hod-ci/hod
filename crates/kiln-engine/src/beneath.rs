@@ -93,11 +93,26 @@ pub(crate) fn symlink_metadata(root: &Path, path: &Path) -> io::Result<cap_std::
     within(root, path, |dir, rel| dir.symlink_metadata(rel))
 }
 
+/// Options to open a file a step may have made for reading: without
+/// blocking, so a FIFO there (`mkfifo $KILN_OUTPUTS/v`) is refused as not a
+/// regular file instead of hanging the engine in `open`. Reads from a
+/// regular file never block anyway.
+fn read_options() -> OpenOptions {
+    let mut opts = OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use cap_std::fs::OpenOptionsExt as _;
+        opts.custom_flags(libc::O_NONBLOCK);
+    }
+    opts
+}
+
 /// Opens the regular file at `path` for reading. A link at `path` is
 /// followed if it stays beneath `root`.
 pub(crate) fn open(root: &Path, path: &Path) -> io::Result<fs::File> {
     within(root, path, |dir, rel| {
-        let file = dir.open(rel)?.into_std();
+        let file = dir.open_with(rel, &read_options())?.into_std();
         if !file.metadata()?.is_file() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -175,8 +190,8 @@ fn out(dir: &Dir, rel: &Path, dst: &Path) -> io::Result<()> {
         }
         Ok(())
     } else if kind.is_file() {
-        let mut opts = OpenOptions::new();
-        opts.read(true).follow(FollowSymlinks::No);
+        let mut opts = read_options();
+        opts.follow(FollowSymlinks::No);
         let mut from = dir.open_with(rel, &opts)?.into_std();
         let m = from.metadata()?;
         if !m.is_file() {
