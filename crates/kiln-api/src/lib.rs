@@ -1141,6 +1141,9 @@ status_enum! {
         Superseded = "superseded",
         /// The job, or one of its steps, ran out of time (`timeout:`).
         Timeout = "timeout",
+        /// The job printed more than the server's log limit (100 MiB by
+        /// default): it was stopped, and what it printed before is kept.
+        LogLimit = "log_limit",
     }
 }
 
@@ -1150,7 +1153,7 @@ impl ReasonCode {
         use ReasonCode::*;
         match self {
             Script | MissingOutput | BadOutput | BadExport | OutputConflict | Secret
-            | Expression | Post | Config => JobResult::Failure,
+            | Expression | Post | Config | LogLimit => JobResult::Failure,
             Setup | Storage | Checkout | RunnerError | RunnerLost | NoRunner => JobResult::Error,
             Condition | Dependency => JobResult::Skipped,
             Cancelled | Superseded => JobResult::Cancelled,
@@ -1159,12 +1162,15 @@ impl ReasonCode {
     }
 
     /// Whether `retry:` and `allow_failure:` apply to a job that ended with
-    /// this code. Not to a bad output or export, or a config error: the
-    /// job would end the same way again.
+    /// this code. Not to a bad output or export, a config error or a log
+    /// past the limit: the job would end the same way again.
     pub fn retried(self) -> bool {
         !matches!(
             self,
-            ReasonCode::BadOutput | ReasonCode::BadExport | ReasonCode::Config
+            ReasonCode::BadOutput
+                | ReasonCode::BadExport
+                | ReasonCode::Config
+                | ReasonCode::LogLimit
         )
     }
 }

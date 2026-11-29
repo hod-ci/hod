@@ -14,17 +14,28 @@ use std::time::Duration;
 use sqlx::types::time::OffsetDateTime;
 use uuid::Uuid;
 
+use std::ops::Range;
+
+use crate::rows::{self, Models, Piece, RowBatch};
 use crate::runners::interval;
 use crate::{OrgId, Result, Store, from_db, to_db};
 
 /// The advisory lock of the log archiver's sweep, so one server runs it.
 pub const LOG_ARCHIVE_LOCK: i64 = 0x6b69_6c6e_6c6f_6773; // "kilnlogs"
 
-/// An attempt's log is cut off at this size; the rest of its output is
-/// dropped, so a runaway job can't fill the database.
-pub const MAX_LOG: u64 = 64 << 20;
-/// What a cut-off log ends with.
-pub const TRUNCATED: &[u8] = b"\nkiln: the log is longer than 64 MiB; the rest was dropped\n";
+/// The default limit of an attempt's log: past it the job is stopped with
+/// `log_limit` and the rest of its output is dropped, so a runaway job
+/// can't fill the database (logs.md, section 7).
+pub const DEFAULT_LOG_LIMIT: u64 = 100 << 20;
+
+/// What a log cut off at `limit` bytes ends with.
+fn limit_notice(limit: u64) -> Vec<u8> {
+    format!(
+        "\nkiln: the log passed the limit of {} MiB: the job is stopped, and the rest of its output was dropped\n",
+        limit >> 20
+    )
+    .into_bytes()
+}
 /// A service's log is cut off at this size.
 pub const MAX_SERVICE_LOG: u64 = 16 << 20;
 /// What a cut-off service log ends with.
@@ -132,6 +143,10 @@ pub struct Stored {
     pub appended: Option<Chunk>,
     /// The batch's new bytes of services' logs, by service.
     pub services_appended: Vec<(String, Chunk)>,
+    /// The rows the batch made, for each log it added to.
+    pub rows: Vec<RowBatch>,
+    /// This batch took the job's log past its limit: the job must stop.
+    pub over_limit: bool,
 }
 
 /// A job attempt's service, as stored.
@@ -172,13 +187,23 @@ struct Building {
     data: Vec<u8>,
     /// Where it is cut off, and what it then ends with.
     max: u64,
-    truncated: &'static [u8],
+    truncated: Vec<u8>,
+    /// This batch cut it off.
+    crossed: bool,
+}
+
+/// Where [`Building::append`] put a chunk's bytes in `data`: the program's,
+/// and Kiln's notice if the chunk took the log past its limit.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Appended {
+    body: Range<usize>,
+    notice: Option<Range<usize>>,
 }
 
 impl Building {
     /// Adds a chunk at `offset` in the runner's stream: only its bytes past
-    /// what was received, cut off at [`MAX_LOG`].
-    fn append(&mut self, offset: u64, chunk: &[u8]) {
+    /// what was received, cut off at `max`.
+    fn append(&mut self, offset: u64, chunk: &[u8]) -> Appended {
         let new = if offset <= self.received {
             let skip = usize::try_from(self.received - offset).unwrap_or(usize::MAX);
             chunk.get(skip..).unwrap_or_default()
@@ -189,15 +214,29 @@ impl Building {
         };
         self.received = self.received.max(offset) + new.len() as u64;
         let stored = self.len + self.data.len() as u64;
+        let start = self.data.len();
         if stored >= self.max {
-            return;
+            return Appended {
+                body: start..start,
+                notice: None,
+            };
         }
         let room = usize::try_from(self.max - stored).unwrap_or(usize::MAX);
         if new.len() < room {
             self.data.extend_from_slice(new);
+            Appended {
+                body: start..self.data.len(),
+                notice: None,
+            }
         } else {
             self.data.extend_from_slice(&new[..room]);
-            self.data.extend_from_slice(self.truncated);
+            let body = start..self.data.len();
+            self.data.extend_from_slice(&self.truncated);
+            self.crossed = true;
+            Appended {
+                body,
+                notice: Some(notice_range(&self.data, self.truncated.len())),
+            }
         }
     }
 
@@ -205,6 +244,33 @@ impl Building {
     fn end(&self) -> u64 {
         self.len + self.data.len() as u64
     }
+
+    /// Notes where a chunk's bytes went, for the rows.
+    fn pieces(a: Appended, at: OffsetDateTime, step: Option<u32>, kiln: bool, to: &mut Vec<Piece>) {
+        if !a.body.is_empty() {
+            to.push(Piece {
+                range: a.body,
+                at,
+                step,
+                kiln,
+            });
+        }
+        if let Some(notice) = a.notice {
+            to.push(Piece {
+                range: notice,
+                at,
+                step,
+                kiln: true,
+            });
+        }
+    }
+}
+
+/// The notice at the end of `data`, `len` bytes, but its leading newline:
+/// that ends the program's line in the raw log, which the model does by
+/// itself for a message from Kiln.
+fn notice_range(data: &[u8], len: usize) -> Range<usize> {
+    (data.len() - len + 1).min(data.len())..data.len()
 }
 
 impl Store {
@@ -212,12 +278,17 @@ impl Store {
     /// sequence order, in one transaction. Events already stored are
     /// skipped, so a retried batch changes nothing. `None` if the attempt
     /// doesn't exist or its log is already in blob storage.
+    ///
+    /// The log's rows are built in the same transaction (rows.rs), with the
+    /// cached `models`. `max_log` is the job's log limit.
     pub async fn store_events(
         &self,
         org: OrgId,
         job: Uuid,
         attempt: i32,
         events: &[(u64, Event<'_>)],
+        max_log: u64,
+        models: &Models,
     ) -> Result<Option<Stored>> {
         let mut tx = self.pool.begin().await?;
         // Steps and services are shown with their job, so a batch that
@@ -278,33 +349,47 @@ impl Store {
             received: from_db(row.log_received),
             len: from_db(row.log_len),
             data: Vec::new(),
-            max: MAX_LOG,
-            truncated: TRUNCATED,
+            max: max_log,
+            truncated: limit_notice(max_log),
+            crossed: false,
         };
-        // Services' logs, by name, loaded when the batch first names them.
-        let mut services: Vec<(String, Building)> = Vec::new();
+        let mut pieces = Vec::new();
+        // Services' logs, by name, loaded when the batch first names them,
+        // with where their bytes came from.
+        let mut services: Vec<(String, Building, Vec<Piece>)> = Vec::new();
         for (s, event) in events {
             if *s <= seq {
                 continue;
             }
             seq = *s;
             match event {
-                Event::Log { offset, data, .. } => log.append(*offset, data),
+                Event::Log {
+                    offset,
+                    data,
+                    at,
+                    step,
+                    kiln,
+                } => {
+                    let a = log.append(*offset, data);
+                    Building::pieces(a, *at, *step, *kiln, &mut pieces);
+                }
                 Event::ServiceLog {
                     service,
                     offset,
                     data,
-                    ..
+                    at,
                 } => {
-                    let i = match services.iter().position(|(n, _)| n == service) {
+                    let i = match services.iter().position(|(n, _, _)| n == service) {
                         Some(i) => i,
                         None => {
                             let b = service_row(&mut tx, org, job, attempt, service).await?;
-                            services.push((service.to_string(), b));
+                            services.push((service.to_string(), b, Vec::new()));
                             services.len() - 1
                         }
                     };
-                    services[i].1.append(*offset, data);
+                    let (_, b, p) = &mut services[i];
+                    let a = b.append(*offset, data);
+                    Building::pieces(a, *at, None, false, p);
                 }
                 Event::ServiceReady { service, image, at } => {
                     service_row(&mut tx, org, job, attempt, service).await?;
@@ -392,10 +477,13 @@ impl Store {
                 events_seq: seq,
                 appended: None,
                 services_appended: Vec::new(),
+                rows: Vec::new(),
+                over_limit: false,
             }));
         }
         let mut services_appended = Vec::new();
-        for (name, mut b) in services {
+        let mut rows = Vec::new();
+        for (name, mut b, p) in services {
             let chunk = (!b.data.is_empty()).then(|| Chunk {
                 offset: b.len,
                 data: std::mem::take(&mut b.data),
@@ -430,6 +518,19 @@ impl Store {
             .execute(&mut *tx)
             .await?;
             if let Some(c) = chunk {
+                let built = rows::build(
+                    &mut tx,
+                    org,
+                    job,
+                    attempt,
+                    Some(&name),
+                    &c.data,
+                    &p,
+                    b.len,
+                    models,
+                )
+                .await?;
+                rows.extend(built);
                 services_appended.push((name, c));
             }
         }
@@ -453,6 +554,13 @@ impl Store {
         let len = appended
             .as_ref()
             .map_or(log.len, |c| c.offset + c.data.len() as u64);
+        if let Some(c) = &appended {
+            let built = rows::build(
+                &mut tx, org, job, attempt, None, &c.data, &pieces, log.len, models,
+            )
+            .await?;
+            rows.extend(built);
+        }
         sqlx::query!(
             r#"UPDATE job_attempts SET events_seq = $4, log_received = $5, log_len = $6
                WHERE org_id = $1 AND job_id = $2 AND attempt = $3"#,
@@ -470,6 +578,8 @@ impl Store {
             events_seq: seq,
             appended,
             services_appended,
+            rows,
+            over_limit: log.crossed,
         }))
     }
 
@@ -696,7 +806,8 @@ async fn service_row(
         len: from_db(row.log_len),
         data: Vec::new(),
         max: MAX_SERVICE_LOG,
-        truncated: SERVICE_TRUNCATED,
+        truncated: SERVICE_TRUNCATED.to_vec(),
+        crossed: false,
     })
 }
 
@@ -704,13 +815,16 @@ async fn service_row(
 mod tests {
     use super::*;
 
+    const MAX_LOG: u64 = DEFAULT_LOG_LIMIT;
+
     fn building() -> Building {
         Building {
             received: 0,
             len: 0,
             data: Vec::new(),
             max: MAX_LOG,
-            truncated: TRUNCATED,
+            truncated: limit_notice(MAX_LOG),
+            crossed: false,
         }
     }
 
@@ -735,15 +849,25 @@ mod tests {
             len: MAX_LOG - 2,
             data: Vec::new(),
             max: MAX_LOG,
-            truncated: TRUNCATED,
+            truncated: limit_notice(MAX_LOG),
+            crossed: false,
         };
-        b.append(MAX_LOG - 2, b"abcd");
+        let notice = limit_notice(MAX_LOG);
+        let a = b.append(MAX_LOG - 2, b"abcd");
+        assert!(b.crossed);
+        assert_eq!(a.body, 0..2);
+        assert_eq!(
+            a.notice,
+            Some(3..2 + notice.len()),
+            "the notice but its newline"
+        );
         // Chunks after the cut keep counting, so offsets still line up.
-        b.append(MAX_LOG + 2, b"ef");
+        let a = b.append(MAX_LOG + 2, b"ef");
+        assert!(a.body.is_empty() && a.notice.is_none());
         assert_eq!(b.received, MAX_LOG + 4);
         let mut want = b"ab".to_vec();
-        want.extend_from_slice(TRUNCATED);
+        want.extend_from_slice(&notice);
         assert_eq!(b.data, want);
-        assert_eq!(b.end(), MAX_LOG + TRUNCATED.len() as u64);
+        assert_eq!(b.end(), MAX_LOG + notice.len() as u64);
     }
 }

@@ -26,7 +26,7 @@ fn info(name: &str, labels: &[&str]) -> RunnerInfo {
 }
 
 /// A runner whose first access token hashes to `token`.
-fn runner(name: &str, labels: &[&str], token: &[u8]) -> NewRunner {
+pub(crate) fn runner(name: &str, labels: &[&str], token: &[u8]) -> NewRunner {
     NewRunner {
         info: info(name, labels),
         public_key: vec![7; 32],
@@ -38,7 +38,7 @@ fn runner(name: &str, labels: &[&str], token: &[u8]) -> NewRunner {
 
 /// An org with a registration token `b"token"`, and a run whose jobs (name,
 /// runs-on) are all queued.
-async fn setup(store: &Store, jobs: &[(&str, &[&str])]) -> (OrgId, Uuid, Vec<Uuid>) {
+pub(crate) async fn setup(store: &Store, jobs: &[(&str, &[&str])]) -> (OrgId, Uuid, Vec<Uuid>) {
     let org = store.ensure_org("acme").await.unwrap();
     store
         .set_registration_token(org, "default", Some(b"token"))
@@ -81,7 +81,7 @@ async fn setup(store: &Store, jobs: &[(&str, &[&str])]) -> (OrgId, Uuid, Vec<Uui
 }
 
 /// Claims the first candidate for `runner`, as the scheduler does.
-async fn dispatch(
+pub(crate) async fn dispatch(
     store: &Store,
     org: OrgId,
     runner: Uuid,
@@ -731,13 +731,27 @@ async fn expired_leases_are_found_and_steps_recorded() {
         at: now,
     };
     store
-        .store_events(org, job, 1, &[(1, started.clone())])
+        .store_events(
+            org,
+            job,
+            1,
+            &[(1, started.clone())],
+            kiln_store::logs::DEFAULT_LOG_LIMIT,
+            &kiln_store::rows::Models::default(),
+        )
         .await
         .unwrap()
         .unwrap();
     // A retried report is harmless.
     store
-        .store_events(org, job, 1, &[(1, started)])
+        .store_events(
+            org,
+            job,
+            1,
+            &[(1, started)],
+            kiln_store::logs::DEFAULT_LOG_LIMIT,
+            &kiln_store::rows::Models::default(),
+        )
         .await
         .unwrap()
         .unwrap();
@@ -759,6 +773,8 @@ async fn expired_leases_are_found_and_steps_recorded() {
                 (2, finished(0, "build", "success", Some(0), "")),
                 (3, finished(1, "test", "skipped", None, "if: false")),
             ],
+            kiln_store::logs::DEFAULT_LOG_LIMIT,
+            &kiln_store::rows::Models::default(),
         )
         .await
         .unwrap()
@@ -805,6 +821,8 @@ async fn log_chunks_are_stored_once_and_archived() {
                 ),
                 (3, log(6, b"hello ")),
             ],
+            kiln_store::logs::DEFAULT_LOG_LIMIT,
+            &kiln_store::rows::Models::default(),
         )
         .await
         .unwrap()
@@ -824,6 +842,8 @@ async fn log_chunks_are_stored_once_and_archived() {
             job,
             1,
             &[(3, log(6, b"hello ")), (4, log(6, b"hello world\n"))],
+            kiln_store::logs::DEFAULT_LOG_LIMIT,
+            &kiln_store::rows::Models::default(),
         )
         .await
         .unwrap()
@@ -832,7 +852,14 @@ async fn log_chunks_are_stored_once_and_archived() {
     let c = s.appended.unwrap();
     assert_eq!((c.offset, c.data.as_slice()), (12, b"world\n".as_slice()));
     let again = store
-        .store_events(org, job, 1, &[(4, log(6, b"hello world\n"))])
+        .store_events(
+            org,
+            job,
+            1,
+            &[(4, log(6, b"hello world\n"))],
+            kiln_store::logs::DEFAULT_LOG_LIMIT,
+            &kiln_store::rows::Models::default(),
+        )
         .await
         .unwrap()
         .unwrap();
@@ -886,7 +913,14 @@ async fn log_chunks_are_stored_once_and_archived() {
     // Late events change nothing once the log is archived.
     assert!(
         store
-            .store_events(org, job, 1, &[(5, log(18, b"late"))])
+            .store_events(
+                org,
+                job,
+                1,
+                &[(5, log(18, b"late"))],
+                kiln_store::logs::DEFAULT_LOG_LIMIT,
+                &kiln_store::rows::Models::default()
+            )
             .await
             .unwrap()
             .is_none()
@@ -941,6 +975,8 @@ async fn services_and_their_logs_are_stored_per_service() {
                 ),
                 (5, log("redis", 9, b"ready\n")),
             ],
+            kiln_store::logs::DEFAULT_LOG_LIMIT,
+            &kiln_store::rows::Models::default(),
         )
         .await
         .unwrap()
@@ -976,6 +1012,8 @@ async fn services_and_their_logs_are_stored_per_service() {
                     },
                 ),
             ],
+            kiln_store::logs::DEFAULT_LOG_LIMIT,
+            &kiln_store::rows::Models::default(),
         )
         .await
         .unwrap()

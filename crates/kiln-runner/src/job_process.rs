@@ -57,7 +57,8 @@ pub(crate) fn outcome(code: Option<ReasonCode>) -> rp::JobOutcome {
             | ReasonCode::RunnerLost
             | ReasonCode::NoRunner
             | ReasonCode::Condition
-            | ReasonCode::Dependency,
+            | ReasonCode::Dependency
+            | ReasonCode::LogLimit,
         ) => O::JOB_OUTCOME_RUNNER_ERROR,
     }
 }

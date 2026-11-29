@@ -1,0 +1,91 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT version, fed, rows, ignored, finished, state FROM log_models\n               WHERE org_id = $1 AND job_id = $2 AND attempt = $3 AND log = $4",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "version",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "log_models",
+            "name": "version"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "fed",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "log_models",
+            "name": "fed"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "rows",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "log_models",
+            "name": "rows"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "ignored",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "log_models",
+            "name": "ignored"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "finished",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "log_models",
+            "name": "finished"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "state",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "log_models",
+            "name": "state"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int4",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "b999e5d50d57de02368e31503c7e9bbd3717681705ae74aab7c7cfe77e573be2"
+}

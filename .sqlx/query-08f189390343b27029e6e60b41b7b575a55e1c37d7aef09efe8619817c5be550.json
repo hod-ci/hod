@@ -1,0 +1,45 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT \"offset\", data FROM service_log_chunks\n               WHERE org_id = $1 AND job_id = $2 AND attempt = $3 AND service = $4\n                 AND \"offset\" + length(data) > $5 AND \"offset\" < $6\n               ORDER BY \"offset\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "offset",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "service_log_chunks",
+            "name": "offset"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "data",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "service_log_chunks",
+            "name": "data"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int4",
+        "Text",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "08f189390343b27029e6e60b41b7b575a55e1c37d7aef09efe8619817c5be550"
+}

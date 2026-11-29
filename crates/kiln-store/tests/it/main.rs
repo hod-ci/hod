@@ -11,6 +11,7 @@
 
 mod cache;
 mod forges;
+mod rows;
 mod runners;
 mod schedules;
 mod secrets;

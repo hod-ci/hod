@@ -1,0 +1,115 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id, parent, kind, step, title, first_n, last_n, collapsed FROM log_groups\n               WHERE org_id = $1 AND job_id = $2 AND attempt = $3 AND log = $4\n               ORDER BY id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "log_groups",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "parent",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "log_groups",
+            "name": "parent"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "log_groups",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "step",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "log_groups",
+            "name": "step"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "title",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "log_groups",
+            "name": "title"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "first_n",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "log_groups",
+            "name": "first_n"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "last_n",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "log_groups",
+            "name": "last_n"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "collapsed",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "log_groups",
+            "name": "collapsed"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int4",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      false,
+      true,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "94a586214bca21ae2f002e94eae0f7038b595e6f0a8e48944725ff95f3250b89"
+}

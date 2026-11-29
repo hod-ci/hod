@@ -3842,12 +3842,15 @@ version = "0.0.0"
 dependencies = [
  "getrandom 0.3.4",
  "kiln-api",
+ "kiln-log",
  "kiln-store",
+ "serde_json",
  "sqlx",
  "thiserror 2.0.21",
  "time",
  "tokio",
  "uuid",
+ "zstd",
 ]
 
 [[package]]

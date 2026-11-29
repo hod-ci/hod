@@ -1,0 +1,129 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT first_n, count, first_ts, last_ts, errors, warnings, data, blob_offset, blob_len\n               FROM log_segments\n               WHERE org_id = $1 AND job_id = $2 AND attempt = $3 AND log = $4\n                 AND first_n <= $6 AND first_n + count > $5\n               ORDER BY first_n",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "first_n",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "log_segments",
+            "name": "first_n"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "count",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "log_segments",
+            "name": "count"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "first_ts",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "log_segments",
+            "name": "first_ts"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "last_ts",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "log_segments",
+            "name": "last_ts"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "errors",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "log_segments",
+            "name": "errors"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "warnings",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "log_segments",
+            "name": "warnings"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "data",
+        "type_info": "Bytea",
+        "origin": {
+          "Table": {
+            "table": "log_segments",
+            "name": "data"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "blob_offset",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "log_segments",
+            "name": "blob_offset"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "blob_len",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "log_segments",
+            "name": "blob_len"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int4",
+        "Text",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "bbe253e04d17e6d7ca00ce7269bae5a8ddba1f4473268ade2babfb00db904aea"
+}

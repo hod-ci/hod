@@ -54,6 +54,9 @@ pub struct Config {
     /// The most bytes a job's file archives (`files:`) may hold in all:
     /// 10 GiB by default.
     pub job_files_limit: u64,
+    /// The most bytes a job attempt's log may hold: past it the job is
+    /// stopped (`log_limit`). 100 MiB by default.
+    pub log_limit: u64,
     /// How long a job without a `timeout:` may run: 6 h by default.
     pub job_timeout: std::time::Duration,
     /// How long any job may run, whatever its `timeout:`; no cap by
@@ -184,6 +187,7 @@ struct File {
     cache_scope_limit: Option<String>,
     cache_keep_days: Option<u64>,
     job_files_limit: Option<String>,
+    log_limit: Option<String>,
     job_timeout: Option<String>,
     max_job_timeout: Option<String>,
     shutdown_timeout: Option<String>,
@@ -208,7 +212,8 @@ impl Config {
     /// `KILN_GITHUB_PRIVATE_KEY`), `KILN_GITHUB_WEBHOOK_SECRET`, `KILN_GITHUB_URL`,
     /// `KILN_CACHE_SCOPE_LIMIT` (bytes, or with a `K`, `M`, `G` or `T`
     /// suffix, in powers of 1024), `KILN_CACHE_KEEP_DAYS`,
-    /// `KILN_JOB_FILES_LIMIT` (bytes, as `KILN_CACHE_SCOPE_LIMIT`), `KILN_JOB_TIMEOUT`
+    /// `KILN_JOB_FILES_LIMIT` and `KILN_LOG_LIMIT` (bytes, as
+    /// `KILN_CACHE_SCOPE_LIMIT`), `KILN_JOB_TIMEOUT`
     /// and `KILN_MAX_JOB_TIMEOUT` (durations such as `6h` or `1d12h`),
     /// `KILN_SHUTDOWN_TIMEOUT` (a duration), and
     /// `KILN_TLS_CERT` and `KILN_TLS_KEY` (PEM files, both or neither), and
@@ -350,6 +355,12 @@ impl Config {
             })?,
             None => 10 << 30,
         };
+        let log_limit = match env("KILN_LOG_LIMIT").or(f.log_limit) {
+            Some(v) => parse_size(&v)
+                .filter(|&n| n > 0)
+                .ok_or_else(|| format!("KILN_LOG_LIMIT={v}: want bytes, such as 100M or 1G"))?,
+            None => kiln_store::logs::DEFAULT_LOG_LIMIT,
+        };
         let cache_keep_days = match env("KILN_CACHE_KEEP_DAYS") {
             Some(v) => v
                 .parse()
@@ -459,6 +470,7 @@ impl Config {
             cache_scope_limit,
             cache_keep_days,
             job_files_limit,
+            log_limit,
             job_timeout,
             max_job_timeout,
             shutdown_timeout,

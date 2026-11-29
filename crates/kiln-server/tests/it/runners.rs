@@ -1122,7 +1122,14 @@ async fn a_log_streams_live_and_resumes_by_offset() {
         kiln: false,
     };
     store
-        .store_events(org, job, 1, &[(5, elsewhere)])
+        .store_events(
+            org,
+            job,
+            1,
+            &[(5, elsewhere)],
+            kiln_store::logs::DEFAULT_LOG_LIMIT,
+            &kiln_store::rows::Models::default(),
+        )
         .await
         .unwrap()
         .unwrap();
@@ -1261,6 +1268,47 @@ async fn cancelling_a_run_reaches_its_runner() {
             .all(|j| j.result == Some(JobResult::Cancelled)),
         "{:?}",
         now.jobs
+    );
+}
+
+#[tokio::test]
+async fn a_job_whose_log_passes_the_limit_fails() {
+    let Some(s) = TestServer::start_with(kiln_server::runners::RunnerSettings {
+        log_limit: 1 << 20,
+        ..TestServer::settings()
+    })
+    .await
+    else {
+        return;
+    };
+    let f = Fixture {
+        s,
+        repo: GitRepo::new("runners-log-limit", &[(".kiln/pipeline.yaml", PIPELINE)]),
+        http: kiln_tls::client(),
+    };
+    let run = f.trigger().await;
+    let r = Runner::register(&f.s, &["linux"]).await;
+    let a = r.take().await;
+    let big = "x".repeat(1 << 20);
+    let reply = r.push(&a, vec![log(1, 0, 0, &big)]).await.unwrap();
+    assert!(reply.cancel, "PushJobEvents tells the runner to stop");
+    let now = f.run(&run).await;
+    assert_eq!(status(&now, "build"), JobStatus::Canceling);
+    r.complete(&a, "cancelled").await.unwrap();
+    let now = f.run(&run).await;
+    let build = now.jobs.iter().find(|j| j.name == "build").unwrap();
+    assert_eq!(
+        (build.result, build.reason_code),
+        (Some(JobResult::Failure), Some(ReasonCode::LogLimit))
+    );
+    assert_eq!(build.reason, "the job's log passed the limit of 1 MiB");
+    // What it printed before the limit is kept, with Kiln's notice.
+    let (log, _, _) = f.log_query(&run, "build", "").await;
+    assert!(log.starts_with("xxxx"));
+    assert!(
+        log.ends_with("the rest of its output was dropped\n"),
+        "{}",
+        &log[log.len() - 200..]
     );
 }
 

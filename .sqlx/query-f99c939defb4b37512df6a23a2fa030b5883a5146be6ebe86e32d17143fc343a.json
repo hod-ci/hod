@@ -1,0 +1,44 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT idx, style FROM log_styles\n               WHERE org_id = $1 AND job_id = $2 AND attempt = $3 AND log = $4 AND idx = ANY($5)\n               ORDER BY idx",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "idx",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "log_styles",
+            "name": "idx"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "style",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "log_styles",
+            "name": "style"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int4",
+        "Text",
+        "Int4Array"
+      ]
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "f99c939defb4b37512df6a23a2fa030b5883a5146be6ebe86e32d17143fc343a"
+}

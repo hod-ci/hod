@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO log_marks (org_id, job_id, attempt, log, n, level)\n                   SELECT $1, $2, $3, $4, n, level FROM unnest($5::bigint[], $6::text[]) AS m(n, level)\n                   ON CONFLICT DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int4",
+        "Text",
+        "Int8Array",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9c8a3100832cbc975627876cbc7769d20b3b14cc54c9457d1ce2af1d03b02616"
+}

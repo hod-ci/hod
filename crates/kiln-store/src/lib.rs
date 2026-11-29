@@ -19,6 +19,7 @@ pub mod forges;
 pub mod guards;
 pub mod logs;
 pub mod oidc;
+pub mod rows;
 pub mod runners;
 pub mod runs;
 pub mod schedules;

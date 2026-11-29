@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO log_segments (org_id, job_id, attempt, log, first_n, count, first_ts,\n                                         last_ts, errors, warnings, data)\n               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int4",
+        "Text",
+        "Int8",
+        "Int4",
+        "Int8",
+        "Int8",
+        "Int4",
+        "Int4",
+        "Bytea"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c952457d80aa930c226f16ace12568c27facb2f06f8d7ce08453e970b83cee5f"
+}

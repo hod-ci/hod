@@ -357,8 +357,8 @@ pub async fn complete_job(
     let locked = tx.lock_run(run).await?.ok_or(Error::NotFound)?;
     // `retry:` runs a job that didn't succeed again, before `allow_failure:`
     // lets it go (pipeline-format.md, section 13). A job being cancelled
-    // isn't, unless the lease watcher stopped it for running out of time:
-    // then it ended as a timeout.
+    // isn't, unless the server stopped it for running out of time (the
+    // lease watcher) or past its log limit: then it ended so.
     let facts = tx.retry_facts(job).await?;
     let timed_out;
     let (end, after) = match &facts {
@@ -366,8 +366,13 @@ pub async fn complete_job(
         Some(f) if f.status != JobStatus::Canceling => {
             (end, after_failure(&locked.pipeline_ir, f, end, true))
         }
-        Some(f) if f.cancel_code == Some(ReasonCode::Timeout) => {
-            timed_out = watcher_timeout(f, end);
+        Some(f)
+            if matches!(
+                f.cancel_code,
+                Some(ReasonCode::Timeout | ReasonCode::LogLimit)
+            ) =>
+        {
+            timed_out = server_stop(f, end);
             (
                 &timed_out,
                 after_failure(&locked.pipeline_ir, f, &timed_out, true),
@@ -398,11 +403,12 @@ pub async fn complete_job(
     }
     drop(tx);
     let now = store.job_lease(org, job).await?.ok_or(Error::NotFound)?;
-    // A runner's `cancelled` ends a job the lease watcher timed out as
-    // `timed_out` (finish_leased_job).
+    // A runner's `cancelled` ends a job the server stopped as the server
+    // said: `timed_out`, or a failure past the log limit (server_stop).
     let same = |r: Option<JobResult>| {
         r == Some(end.result)
-            || (end.result == JobResult::Cancelled && r == Some(JobResult::TimedOut))
+            || (end.result == JobResult::Cancelled
+                && matches!(r, Some(JobResult::TimedOut | JobResult::Failure)))
     };
     let again = if now.status == JobStatus::Ended
         && now.lease_seq == lease_seq
@@ -458,14 +464,16 @@ fn after_failure(
     }
 }
 
-/// How a job the lease watcher timed out ended, once its runner reports
-/// it stopped (`cancelled`) as `end` says: a timeout, with the watcher's
-/// reason. `finish_leased_job` stores it so.
-fn watcher_timeout(facts: &RetryFacts, end: &Ending) -> Ending {
-    if end.result == JobResult::Cancelled {
-        Ending::new(ReasonCode::Timeout, facts.cancel_reason.clone())
-    } else {
-        end.clone()
+/// How a job the server stopped (the lease watcher's timeout, the log
+/// limit) ended, once its runner reports it stopped (`cancelled`) as `end`
+/// says: as the server's stop, with its reason. `finish_leased_job` stores
+/// it so.
+fn server_stop(facts: &RetryFacts, end: &Ending) -> Ending {
+    match facts.cancel_code {
+        Some(code) if end.result == JobResult::Cancelled => {
+            Ending::new(code, facts.cancel_reason.clone())
+        }
+        _ => end.clone(),
     }
 }
 
@@ -495,6 +503,28 @@ pub async fn time_out(
     attempt: i32,
     why: &str,
 ) -> Result<(), Error> {
+    stop(
+        store,
+        org,
+        run,
+        job,
+        attempt,
+        &Ending::new(ReasonCode::Timeout, why),
+    )
+    .await
+}
+
+/// Stops a running job, as [`time_out`] does, to end as `end` says: a job
+/// whose log passed the server's limit (`log_limit`), say. Only while
+/// `attempt` is still running.
+pub async fn stop(
+    store: &Store,
+    org: OrgId,
+    run: Uuid,
+    job: Uuid,
+    attempt: i32,
+    end: &Ending,
+) -> Result<(), Error> {
     let mut tx = store.begin(org).await?;
     let locked = tx.lock_run(run).await?.ok_or(Error::NotFound)?;
     let running = tx
@@ -503,8 +533,7 @@ pub async fn time_out(
         .iter()
         .any(|j| j.id == job && j.attempt == attempt && j.status == JobStatus::Running);
     if running {
-        tx.set_canceling(job, &Ending::new(ReasonCode::Timeout, why))
-            .await?;
+        tx.set_canceling(job, end).await?;
         advance(&mut tx, run, &locked).await?;
     }
     tx.commit().await?;

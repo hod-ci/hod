@@ -36,11 +36,14 @@ type Key = (Uuid, i32);
 /// One log of an attempt: the job's (`None`), or a service's.
 type LogKey = (Uuid, i32, Option<String>);
 
-/// Live chunks and step names of running attempts.
+/// Live chunks and step names of running attempts, and the terminal models
+/// of the logs this server stores.
 #[derive(Default)]
 pub struct LogHub {
     live: Mutex<HashMap<LogKey, broadcast::Sender<Arc<Chunk>>>>,
     steps: Mutex<HashMap<Key, Arc<Vec<String>>>>,
+    /// The logs' models, so a batch's rows needn't restore one.
+    pub models: kiln_store::rows::Models,
 }
 
 /// The blob key of an attempt's complete log, or of its service's.
@@ -103,6 +106,7 @@ impl LogHub {
     pub fn end(&self, job: Uuid, attempt: i32) {
         lock(&self.live).retain(|(j, a, _), _| (*j, *a) != (job, attempt));
         lock(&self.steps).remove(&(job, attempt));
+        self.models.forget(job, attempt);
     }
 
     /// The attempt's step names, by index, if known here.

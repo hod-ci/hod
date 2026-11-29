@@ -9,11 +9,14 @@ license = "AGPL-3.0-only"
 [dependencies]
 getrandom.workspace = true
 kiln-api.workspace = true
+kiln-log.workspace = true
+serde_json.workspace = true
 sqlx.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["sync"] }
 time.workspace = true
 uuid.workspace = true
+zstd.workspace = true
 
 [features]
 # The test helpers in testing.rs (a throwaway database per test), for this
@@ -21,6 +24,7 @@ uuid.workspace = true
 testing = []
 
 [dev-dependencies]
+kiln-log.workspace = true
 kiln-store = { workspace = true, features = ["testing"] }
 time = { workspace = true, features = ["macros"] }
 

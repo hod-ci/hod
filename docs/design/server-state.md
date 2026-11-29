@@ -14,7 +14,7 @@ What `kiln-server` keeps in Postgres ([ADR-0008](../adr/0008-postgres.md)), the 
 - **Concurrency:** changes to a run's jobs are serialized by locking the run's row (section 4), and jobs have a `lease_seq` that fences stale runners. Runs and jobs also have a `version`, a change counter that every update adds one to; a job's also grows when its steps or services change. A trigger announces every changed version on `kiln_runs` (`<org id> <run id>`, once per run per transaction), and the event stream sends only rows whose version grew; clients drop hints older than the version they hold ([rest-api.md](rest-api.md), section 6).
 - **Credentials Kiln checks are stored as SHA-256 hashes** (registration, access, job and push tokens), never in plain text.
 - **Values Kiln must give back are sealed:** pipeline secrets (`secrets`) and OIDC signing keys (`oidc_keys`) are encrypted with a data key of their own, which the secrets key wraps ([ADR-0018](../adr/0018-secrets-storage.md), [secrets.md](secrets.md) section 4).
-- **Logs are kept in blob storage** ([ADR-0009](../adr/0009-blob-storage.md)). The one exception is a running attempt's log: its chunks wait in `log_chunks` (its services' in `service_log_chunks`), so they survive a server restart, until the attempt ends and they are joined into one blob per log and deleted. Rows there are only inserted and deleted, never updated.
+- **Logs are kept in blob storage** ([ADR-0009](../adr/0009-blob-storage.md)). The one exception is a running attempt's log: its chunks wait in `log_chunks` (its services' in `service_log_chunks`), so they survive a server restart, until the attempt ends and they are joined into one blob per log and deleted. Rows there are only inserted and deleted, never updated. Each log's rows (`log_segments`, built as the bytes are stored) stay in Postgres while the attempt runs too, then move into one rows blob per log.
 
 ## 2. Tables
 
@@ -29,6 +29,11 @@ What `kiln-server` keeps in Postgres ([ADR-0008](../adr/0008-postgres.md)), the 
 | `log_chunks` | `(org_id, job_id, attempt, offset)` | `data`: a running attempt's log, chunk by chunk, until it is in blob storage |
 | `job_services` | `(org_id, job_id, attempt, name)` | `idx` (the order they appeared), `image`, `status` (`starting`, `ready`, `exited`), `exit_code`, `ready_at`, `exited_at`, `log_received` and `log_len` (the service's log, as for the attempt's): an attempt's services ([pipeline-format.md](pipeline-format.md), section 14) |
 | `service_log_chunks` | `(org_id, job_id, attempt, service, offset)` | `data`: a running attempt's service's log, like `log_chunks` |
+| `log_models` | `(org_id, job_id, attempt, log)` | `version`, `fed`, `rows`, `ignored`, `finished`, `state`: each log's terminal model ([logs.md](logs.md)); `log` is `''` for the job's, else the service's name |
+| `log_segments` | `(org_id, job_id, attempt, log, first_n)` | `count`, `first_ts`, `last_ts`, `errors`, `warnings`, and `data` (compressed rows) or `blob_offset`/`blob_len` once archived |
+| `log_styles` | `(org_id, job_id, attempt, log, idx)` | `style`: a log's style table |
+| `log_groups` | `(org_id, job_id, attempt, log, id)` | `parent`, `kind` (`setup`, `step`, `group`), `step`, `title`, `first_n`, `last_n`, `collapsed`: the group tree |
+| `log_marks` | `(org_id, job_id, attempt, log, n)` | `level`: rows the program marked with a workflow command |
 | `steps` | `(org_id, job_id, attempt, idx)` | `name`, `outcome` (`success`, `failure`, `skipped`, `cached`, `cancelled`, `timed_out`), `allowed`, `exit_code`, `reason`, `started_at`, `duration_ms`, `log_offset` (where the step starts in the job's log) |
 | `job_files` | `(org_id, job_id, blob_key)` | `size`, `sha256`: a succeeded job's file archives |
 | `job_file_reservations` | `(org_id, job_id, attempt, sha256)` | `size`: archives an attempt's `PrepareUpload` signed URLs for, which `KILN_JOB_FILES_LIMIT` counts |

@@ -1,0 +1,54 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT idx, log_offset AS \"log_offset!\", started_at FROM steps\n           WHERE org_id = $1 AND job_id = $2 AND attempt = $3 AND log_offset IS NOT NULL\n           ORDER BY log_offset, idx",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "idx",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "steps",
+            "name": "idx"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "log_offset!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "steps",
+            "name": "log_offset"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "started_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "steps",
+            "name": "started_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      true,
+      true
+    ]
+  },
+  "hash": "1e804d69d643e3ef361214f2aff18748cfa7664af88bd0ba6f4cb6d183f651b7"
+}

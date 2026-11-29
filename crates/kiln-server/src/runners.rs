@@ -69,6 +69,8 @@ pub struct RunnerSettings {
     pub max_job_timeout: Option<Duration>,
     /// The most bytes a job's file archives (`files:`) may hold in all.
     pub job_files_limit: u64,
+    /// The most bytes a job attempt's log may hold.
+    pub log_limit: u64,
 }
 
 impl Default for RunnerSettings {
@@ -89,6 +91,7 @@ impl Default for RunnerSettings {
             max_job_timeout: None,
             // Buildkite allows 10 GiB per artifact.
             job_files_limit: 10 << 30,
+            log_limit: kiln_store::logs::DEFAULT_LOG_LIMIT,
         }
     }
 }
@@ -892,10 +895,37 @@ impl RunnerService for Runners {
         // server restart the runner sends again only what wasn't.
         let stored = app
             .store
-            .store_events(org, job, attempt, &events)
+            .store_events(
+                org,
+                job,
+                attempt,
+                &events,
+                app.runner.log_limit,
+                &app.logs.models,
+            )
             .await
             .map_err(internal)?
             .ok_or_else(|| ConnectError::failed_precondition("the job's attempt has ended"))?;
+        // Past the log limit, the job stops: the runner hears it in this
+        // reply or the next.
+        let mut cancel = renewed.cancelled;
+        if stored.over_limit {
+            let why = format!(
+                "the job's log passed the limit of {} MiB",
+                app.runner.log_limit >> 20
+            );
+            crate::advance::stop(
+                &app.store,
+                org,
+                renewed.run,
+                job,
+                attempt,
+                &Ending::new(ReasonCode::LogLimit, why),
+            )
+            .await
+            .map_err(internal)?;
+            cancel = true;
+        }
         if let Some(chunk) = stored.appended {
             app.logs.publish(job, attempt, None, chunk);
         }
@@ -904,7 +934,7 @@ impl RunnerService for Runners {
         }
         Response::ok(rp::PushJobEventsResponse {
             stored_seq: stored.events_seq,
-            cancel: renewed.cancelled,
+            cancel,
             ..Default::default()
         })
     }

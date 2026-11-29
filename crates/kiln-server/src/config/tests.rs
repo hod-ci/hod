@@ -513,6 +513,19 @@ password_file = "/run/secrets/registry"
 }
 
 #[test]
+fn log_limit_defaults_to_100_mib() {
+    let base = [("DATABASE_URL", "x"), ("KILN_ADMIN_TOKEN", TOKEN)];
+    let c = Config::load(None, env(&base)).unwrap();
+    assert_eq!(c.log_limit, 100 << 20);
+    let mut vars = base.to_vec();
+    vars.push(("KILN_LOG_LIMIT", "1G"));
+    assert_eq!(Config::load(None, env(&vars)).unwrap().log_limit, 1 << 30);
+    vars.pop();
+    vars.push(("KILN_LOG_LIMIT", "0"));
+    assert!(Config::load(None, env(&vars)).is_err());
+}
+
+#[test]
 fn job_files_limit_defaults_to_10_gib() {
     let base = [("DATABASE_URL", "x"), ("KILN_ADMIN_TOKEN", TOKEN)];
     let c = Config::load(None, env(&base)).unwrap();

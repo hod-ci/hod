@@ -181,7 +181,7 @@ Logs come from untrusted programs. Every structure has a cap, and hitting one is
 | Style table | 4,096 styles per log | Further new styles fall back to the nearest existing one |
 | Groups | 10,000 per log | Further group markers stay plain text |
 | Marks | 10,000 per log | Further workflow commands stay plain text |
-| Log size | 100 MiB per attempt, a server setting (per org later) | The job is failed with reason `log_limit`, and what came before is kept (GitLab fails the job at its 100 MB default; Buildkite cancels it at 1 GiB) |
+| Log size | 100 MiB per attempt, `KILN_LOG_LIMIT` (per org later) | The job is failed with reason `log_limit`, and what came before is kept (GitLab fails the job at its 100 MB default; Buildkite cancels it at 1 GiB) |
 
 Ignored sequences are counted per log, so a program the model handles badly shows up in the numbers rather than as silent garbage.
 
