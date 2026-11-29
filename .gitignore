@@ -11,3 +11,6 @@ target/
 # CI migration research (local only)
 /docs/research/ci-migration/
 /mutants.out*/
+
+# Claude Code worktrees (claude -w, subagents)
+/.claude/worktrees/
