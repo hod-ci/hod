@@ -1,0 +1,7 @@
+# pnpm settings (pnpm 11). Supply-chain defaults, kept explicit: packages
+# must be three days old before they're installed, and no dependency runs
+# install scripts (allowBuilds lists none).
+minimumReleaseAge: 4320
+strictDepBuilds: true
+blockExoticSubdeps: true
+allowBuilds: {}

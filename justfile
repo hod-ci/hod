@@ -53,6 +53,30 @@ gen-check: gen
 openapi:
     cargo run --quiet -p kiln-server -- openapi > api/openapi.json
 
+# The web UI (ui/, docs/design/ui.md) needs Node 24+ and pnpm 11+; Rust
+# work doesn't. Install its packages
+ui-install:
+    cd ui && pnpm install --frozen-lockfile
+
+# Vite's dev server on localhost:5173, forwarding /api to `just dev-server`
+# (KILN_DEV_SERVER to point elsewhere); sign in with `kiln ui` or the token
+ui-dev: ui-install
+    cd ui && pnpm dev
+
+# Build ui/dist, which `cargo build -p kiln-server --features ui` embeds
+ui-build: ui-install
+    cd ui && pnpm build
+
+# Regenerate the UI's API types (ui/src/api/schema.d.ts) from api/openapi.json
+ui-types: ui-install
+    cd ui && pnpm types
+
+# Lint, type-check and test the UI, check its licences, and fail if its API
+# types are out of date with api/openapi.json
+ui-check: ui-install
+    cd ui && pnpm check && pnpm test && pnpm licences && pnpm types
+    git diff --exit-code --stat -- ui/src/api/schema.d.ts || { echo "the UI's API types are out of date: run just ui-types"; exit 1; }
+
 # Write the CLI's and the runner's Markdown references (docs/reference/cli.md,
 # runner.md) and the CLI's man pages (target/man) from their command trees
 cli-docs:
