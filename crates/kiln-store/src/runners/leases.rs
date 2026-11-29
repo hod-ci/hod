@@ -174,6 +174,8 @@ pub struct RunnerLoad {
     pub jobs: u64,
     /// One of them must run alone.
     pub alone: bool,
+    /// It is `online`: a draining or gone runner gets no job.
+    pub online: bool,
 }
 
 impl Store {
@@ -267,8 +269,8 @@ impl Store {
         self.renew(org, runner, job, lease_seq, ttl, ttl / 2).await
     }
 
-    /// Checks the lease, and extends it to `ttl` from now if less than
-    /// `below` is left. The first renewal also starts the job. `cur` reads
+    /// Checks the lease (held by a runner that isn't gone), and extends it
+    /// to `ttl` from now if less than `below` is left. The first renewal also starts the job. `cur` reads
     /// without locking, so the writes recheck: a lease released meanwhile
     /// ([`RunTx::release_job`]) is stale, and its closed attempt isn't
     /// stamped as started.
@@ -286,6 +288,10 @@ impl Store {
                    SELECT j.id, j.run_id, j.attempt, j.status,
                           j.status = 'assigned' OR l.expires_at < kiln_now() + $6 AS extend
                    FROM jobs j JOIN job_leases l ON l.org_id = j.org_id AND l.job_id = j.id
+                   -- A deregistered runner renews nothing: its jobs come
+                   -- back when their leases run out.
+                   JOIN runners r ON r.org_id = l.org_id AND r.id = l.runner_id
+                                 AND r.status <> 'gone'
                    WHERE j.org_id = $1 AND j.id = $3 AND j.lease_seq = $4
                      AND l.lease_seq = $4 AND ($2::uuid IS NULL OR l.runner_id = $2)
                      AND j.status IN ('assigned', 'running', 'canceling')
@@ -490,7 +496,9 @@ impl RunTx {
         .transpose()
     }
 
-    /// What `runner` holds now, for a dispatch to it. Takes a lock on
+    /// What `runner` holds now, and whether it may get more (it is
+    /// `online`: not draining or gone, which can change during a long poll
+    /// that started before), for a dispatch to it. Takes a lock on
     /// dispatches to `runner` until the transaction ends, so two dispatches
     /// can't both find it free and lease it a job that must run alone beside
     /// another. The lock is taken after the run's, and only here.
@@ -511,9 +519,18 @@ impl RunTx {
         )
         .fetch_one(&mut *self.tx)
         .await?;
+        let online = sqlx::query_scalar!(
+            "SELECT status = 'online' AS \"online!\" FROM runners WHERE org_id = $1 AND id = $2",
+            self.org.0,
+            runner
+        )
+        .fetch_optional(&mut *self.tx)
+        .await?
+        .unwrap_or(false);
         Ok(RunnerLoad {
             jobs: crate::from_db(row.jobs),
             alone: row.alone,
+            online,
         })
     }
 

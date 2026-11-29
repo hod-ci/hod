@@ -41,7 +41,7 @@ fn runner(name: &str, labels: &[&str], token: &[u8]) -> NewRunner {
 async fn setup(store: &Store, jobs: &[(&str, &[&str])]) -> (OrgId, Uuid, Vec<Uuid>) {
     let org = store.ensure_org("acme").await.unwrap();
     store
-        .set_registration_token(org, "default", b"token")
+        .set_registration_token(org, "default", Some(b"token"))
         .await
         .unwrap();
     let project = store
@@ -137,7 +137,7 @@ async fn registration_needs_a_known_token() {
 
     // A new configured token replaces the old one.
     store
-        .set_registration_token(org, "default", b"token2")
+        .set_registration_token(org, "default", Some(b"token2"))
         .await
         .unwrap();
     assert!(
@@ -153,6 +153,44 @@ async fn registration_needs_a_known_token() {
             .await
             .unwrap()
             .is_some()
+    );
+
+    // A new org takes the configured token with it (bug sweep 2026-11-29,
+    // #8), and unsetting it revokes it; an API token stays.
+    let other = store.ensure_org("other").await.unwrap();
+    store
+        .create_registration_token(org, "default", b"api", false, None)
+        .await
+        .unwrap();
+    store
+        .set_registration_token(other, "default", Some(b"token2"))
+        .await
+        .unwrap();
+    let (moved, _) = store
+        .register_runner(b"token2", runner("r3", &[], b"c3"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(moved, other);
+    store
+        .set_registration_token(other, "default", None)
+        .await
+        .unwrap();
+    assert!(
+        store
+            .register_runner(b"token2", runner("r4", &[], b"c4"))
+            .await
+            .unwrap()
+            .is_none(),
+        "unset: revoked"
+    );
+    assert!(
+        store
+            .register_runner(b"api", runner("r4", &[], b"c4"))
+            .await
+            .unwrap()
+            .is_some(),
+        "the API's token stays"
     );
 }
 

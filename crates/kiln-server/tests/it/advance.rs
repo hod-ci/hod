@@ -101,7 +101,7 @@ const TTL: Duration = Duration::from_secs(60);
 /// A registered runner in `org`.
 async fn runner(store: &Store, org: OrgId) -> Uuid {
     store
-        .set_registration_token(org, "default", b"token")
+        .set_registration_token(org, "default", Some(b"token"))
         .await
         .unwrap();
     let (_, id) = store
@@ -1229,4 +1229,70 @@ async fn a_run_whose_job_its_group_skips_ends_cancelled() {
     let (code, _) = reason(&store, org, second, "deploy").await;
     assert_eq!(code.as_deref(), Some("superseded"));
     assert_eq!(status, "cancelled", "nothing failed");
+}
+
+/// The runner a Sync read when it came in: a long poll outlasts a drain or
+/// a deregistration (bug sweep 2026-11-29, #6).
+fn as_read(id: Uuid) -> kiln_store::Runner {
+    kiln_store::Runner {
+        id,
+        pool: "default".into(),
+        name: "r".into(),
+        labels: vec![],
+        capabilities: vec![],
+        draining: false,
+        ephemeral: false,
+    }
+}
+
+#[tokio::test]
+async fn a_runner_drained_or_deregistered_during_its_poll_gets_no_job() {
+    let Some(store) = kiln_store::testing::database().await else {
+        return;
+    };
+    let org = store.ensure_org("acme").await.unwrap();
+    let drained = runner(&store, org).await;
+    let gone = runner(&store, org).await;
+    let run = plan(&store, org, "main").await;
+    store.drain_runner(org, drained).await.unwrap();
+    assert!(store.deregister_runner(org, gone).await.unwrap());
+    for r in [drained, gone] {
+        let got = advance::dispatch(&store, org, &as_read(r), TTL)
+            .await
+            .unwrap();
+        assert!(got.is_none(), "{got:?}");
+    }
+    assert_eq!(state(&store, org, run).await.1["build"], "queued");
+}
+
+/// A deregistered runner's jobs lose their leases' renewals and their job
+/// tokens at once (bug sweep 2026-11-29, #7).
+#[tokio::test]
+async fn deregistering_a_runner_cuts_its_jobs_off_at_once() {
+    let Some(store) = kiln_store::testing::database().await else {
+        return;
+    };
+    let org = store.ensure_org("acme").await.unwrap();
+    let r = runner(&store, org).await;
+    let run = plan(&store, org, "main").await;
+    let lease = start(&store, org, run, r, "build").await;
+    let build = job_id(&store, org, run, "build").await;
+    store
+        .put_job_token(org, build, lease, b"job-token", None)
+        .await
+        .unwrap();
+    assert!(store.job_by_token(b"job-token").await.unwrap().is_some());
+    assert!(store.deregister_runner(org, r).await.unwrap());
+    assert!(
+        store.job_by_token(b"job-token").await.unwrap().is_none(),
+        "no more secrets, identities or pushes"
+    );
+    assert!(
+        store
+            .renew_lease(org, None, build, lease, TTL)
+            .await
+            .unwrap()
+            .is_none(),
+        "PushJobEvents renews nothing"
+    );
 }

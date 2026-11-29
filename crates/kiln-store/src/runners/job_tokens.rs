@@ -65,14 +65,17 @@ impl Store {
     }
 
     /// The job whose token hashes to `hash`, if the token is valid: its job
-    /// still holds the lease it was issued for and hasn't ended.
+    /// still holds the lease it was issued for, hasn't ended, and its
+    /// runner hasn't been deregistered (a suspect runner loses its jobs'
+    /// secrets, identities and pushes at once).
     pub async fn job_by_token(&self, hash: &[u8]) -> Result<Option<JobToken>> {
         let row = sqlx::query!(
             r#"SELECT t.org_id, t.job_id, t.lease_seq, t.kind, t.step_idx, t.push_refs, j.run_id
                FROM job_tokens t
                JOIN job_leases l ON l.org_id = t.org_id AND l.job_id = t.job_id
+               JOIN runners r ON r.org_id = l.org_id AND r.id = l.runner_id
                JOIN jobs j ON j.org_id = t.org_id AND j.id = t.job_id
-               WHERE t.token_hash = $1 AND l.lease_seq = t.lease_seq"#,
+               WHERE t.token_hash = $1 AND l.lease_seq = t.lease_seq AND r.status <> 'gone'"#,
             hash
         )
         .fetch_optional(&self.pool)

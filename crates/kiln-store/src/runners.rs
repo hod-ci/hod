@@ -152,25 +152,35 @@ pub(crate) fn interval(d: Duration) -> PgInterval {
 }
 
 impl Store {
-    /// Makes `token_hash` the configured registration token of `pool` in
-    /// `org` (`KILN_RUNNER_TOKEN`), replacing the configured token it had
-    /// before. Tokens created through the API are kept.
+    /// Makes `token_hash` the configured registration token
+    /// (`KILN_RUNNER_TOKEN`), of `pool` in `org`; `None` when none is
+    /// configured. The configuration is the source of truth: every other
+    /// configured token is deleted, in any org or pool, so unsetting the
+    /// variable revokes the token and a new `KILN_ORG` moves it. Tokens
+    /// created through the API are kept.
     pub async fn set_registration_token(
         &self,
         org: OrgId,
         pool: &str,
-        token_hash: &[u8],
+        token_hash: Option<&[u8]>,
     ) -> Result<()> {
         let mut tx = self.pool.begin().await?;
         sqlx::query!(
             r#"DELETE FROM registration_tokens
-               WHERE org_id = $1 AND pool = $2 AND source = 'config' AND token_hash <> $3"#,
+               WHERE source = 'config'
+                 AND NOT (org_id = $1 AND pool = $2 AND token_hash IS NOT DISTINCT FROM $3)"#,
             org.0,
             pool,
             token_hash
         )
         .execute(&mut *tx)
         .await?;
+        let Some(token_hash) = token_hash else {
+            tx.commit().await?;
+            return Ok(());
+        };
+        // Only this org and pool's configured row, or an API token with the
+        // same hash, can be left: either way there is nothing to add.
         sqlx::query!(
             r#"INSERT INTO registration_tokens (org_id, id, pool, token_hash, one_time, source)
                VALUES ($1, $2, $3, $4, false, 'config')
@@ -434,8 +444,11 @@ impl Store {
     }
 
     /// Deregisters runner `id` of `org`: it is `gone`, its access tokens
-    /// stop working, and its key is refused. Its running jobs come back
-    /// when their leases expire. Returns whether it was registered.
+    /// stop working, and its key is refused. Its running jobs' leases stop
+    /// renewing and their job tokens stop working at once, so a suspect
+    /// runner loses their secrets, identities and pushes; the jobs come
+    /// back when their leases expire, by when an honest runner has stopped
+    /// them. Returns whether it was registered.
     pub async fn deregister_runner(&self, org: OrgId, id: Uuid) -> Result<bool> {
         let mut tx = self.pool.begin().await?;
         let found = sqlx::query!(

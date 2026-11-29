@@ -153,17 +153,17 @@ impl App {
             &config.s3_options,
         )
         .await?;
-        match &config.runner_token {
-            Some(token) => {
-                store
-                    .set_registration_token(
-                        org,
-                        runners::DEFAULT_POOL,
-                        &runners::hash(token.expose_secret()),
-                    )
-                    .await?;
-            }
-            None => tracing::warn!("no KILN_RUNNER_TOKEN: runners can't register"),
+        let token = config
+            .runner_token
+            .as_ref()
+            .map(|t| runners::hash(t.expose_secret()));
+        store
+            .set_registration_token(org, runners::DEFAULT_POOL, token.as_deref())
+            .await?;
+        if token.is_none() {
+            tracing::warn!(
+                "no KILN_RUNNER_TOKEN: runners can register only with tokens made through the API (a configured token from before is revoked)"
+            );
         }
         let policy = serde_json::to_string(&config.components)
             .map_err(|e| components::ComponentError(format!("component policy: {e}")))?;

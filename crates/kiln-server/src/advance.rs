@@ -279,7 +279,9 @@ pub async fn dispatch(
             continue;
         };
         let load = tx.runner_load(runner.id).await?;
-        if load.alone {
+        // `runner` was read when its Sync came in: a long poll outlasts a
+        // drain or a deregistration, which this reads afresh.
+        if load.alone || !load.online {
             return Ok(None);
         }
         if alone && load.jobs > 0 {
