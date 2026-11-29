@@ -199,7 +199,7 @@ Planned 2026-11-23 after reading GitHub's docs on Apps, check runs, webhooks and
 
 - [x] Several forges per server: a Forgejo and a GitHub App side by side; webhooks at `…/webhooks/{forge}`; git credentials per repository, asked for when needed.
 - [x] The status outbox posts check runs as well as commit statuses: it keeps the ID of what it posted, and each job attempt gets its own check run.
-- [x] `kiln-forge::github`: App JWT (RS256 with `ring`), installation tokens cached in memory, webhook signatures, push and pull request payloads, check runs.
+- [x] `kiln-forge::github`: App JWT (RS256 with `aws-lc-rs`; `ring` until KIL-140), installation tokens cached in memory, webhook signatures, push and pull request payloads, check runs.
 - [x] "Re-run" on GitHub: `check_run` and `check_suite` `rerequested` rerun jobs in Kiln.
 - [x] A repeated delivery that failed is processed again (GitHub's "Redeliver" keeps the delivery ID).
 - [x] `kiln github setup`: the manifest flow from the admin's machine, writing the App's key and secret and printing the server config.

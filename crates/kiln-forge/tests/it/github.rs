@@ -97,12 +97,15 @@ fn the_jwt_is_rs256_signed_by_the_apps_key() {
     );
 
     let public = std::fs::read(fixture("test-app-key.pub.der")).unwrap();
-    ring::signature::UnparsedPublicKey::new(&ring::signature::RSA_PKCS1_2048_8192_SHA256, public)
-        .verify(
-            format!("{}.{}", parts[0], parts[1]).as_bytes(),
-            &URL_SAFE_NO_PAD.decode(parts[2]).unwrap(),
-        )
-        .expect("a valid signature");
+    aws_lc_rs::signature::UnparsedPublicKey::new(
+        &aws_lc_rs::signature::RSA_PKCS1_2048_8192_SHA256,
+        public,
+    )
+    .verify(
+        format!("{}.{}", parts[0], parts[1]).as_bytes(),
+        &URL_SAFE_NO_PAD.decode(parts[2]).unwrap(),
+    )
+    .expect("a valid signature");
 }
 
 #[test]

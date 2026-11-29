@@ -2,7 +2,7 @@
 //! calls to a Kiln server, the server's calls to forges and its git proxy,
 //! registries (kiln-oci) and git over HTTPS (kiln-git).
 //!
-//! - **One crypto provider:** ring ([`provider`]). reqwest is built with
+//! - **One crypto provider:** aws-lc-rs ([`provider`]). reqwest is built with
 //!   `rustls-no-provider`, so a client made without a config would panic;
 //!   make clients with [`http`] or [`blocking_http`] (clippy's
 //!   `disallowed-methods` forbids `reqwest::Client::new` and `builder`
@@ -40,12 +40,12 @@ pub enum Error {
     Build(#[source] reqwest::Error),
 }
 
-/// The crypto provider of all of Kiln's TLS: ring (KIL-140 decides
-/// whether it stays).
+/// The crypto provider of all of Kiln's TLS: aws-lc-rs, Kiln's one crypto
+/// library (KIL-140).
 pub fn provider() -> Arc<CryptoProvider> {
     static PROVIDER: OnceLock<Arc<CryptoProvider>> = OnceLock::new();
     PROVIDER
-        .get_or_init(|| Arc::new(rustls::crypto::ring::default_provider()))
+        .get_or_init(|| Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
         .clone()
 }
 
