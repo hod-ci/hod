@@ -34,6 +34,7 @@ pub(crate) const SECTIONS: &[(&str, &[&str])] = &[
         &[
             "login",
             "logout",
+            "ui",
             "runs",
             "view",
             "watch",

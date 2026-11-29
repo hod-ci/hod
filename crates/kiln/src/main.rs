@@ -29,6 +29,7 @@ mod runner_tokens;
 mod runs;
 mod schedules;
 mod secrets;
+mod ui;
 mod view;
 
 /// Version, from KILN_VERSION at build time (set by Kiln's own pipeline).
@@ -89,6 +90,8 @@ enum Cmd {
     Login(login::LoginArgs),
     /// Forget a saved server and its token
     Logout(login::LogoutArgs),
+    /// Open the server's web UI in a browser, already signed in
+    Ui(ui::UiArgs),
     /// List, follow, trigger, rerun and cancel a server's runs
     Runs(runs::RunsCmd),
     /// Print a run's job logs; -f follows them (kiln runs logs)
@@ -265,6 +268,7 @@ fn run(cmd: Cmd, server: &api::ServerArgs) -> Result<ExitCode> {
         Cmd::Components(cmd) => components::run(cmd, server),
         Cmd::Login(args) => login::login(args, server),
         Cmd::Logout(args) => login::logout(args),
+        Cmd::Ui(args) => ui::ui(args, server),
         Cmd::Runs(cmd) => runs::runs_cmd(cmd, server),
         Cmd::Logs(args) => logs::logs(args, server),
         Cmd::Watch(args) => view::watch(args, server),

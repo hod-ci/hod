@@ -19,6 +19,7 @@ mod runner_install;
 mod schedules;
 mod secrets;
 mod trigger;
+mod ui;
 /// A path `name` in this test's own directory
 /// (kiln_server::testing::sandbox_dir): named after the nextest run and the
 /// test, so two runs from one tree, or two tests, never share it. The

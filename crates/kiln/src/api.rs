@@ -182,6 +182,11 @@ impl Api {
         })
     }
 
+    /// The server's URL, without the API's prefix.
+    pub(crate) fn server_url(&self) -> &str {
+        self.base.strip_suffix(PREFIX).unwrap_or(&self.base)
+    }
+
     /// The org: `--org` or the saved one, else the server's.
     pub(crate) fn org(&self) -> Result<String> {
         match &self.org {

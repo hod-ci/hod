@@ -22,6 +22,7 @@ Pipelines, on this machine:
 Runs on a server:
   login       Save a server and its admin token, so other commands need neither
   logout      Forget a saved server and its token
+  ui          Open the server's web UI in a browser, already signed in
   runs        List, follow, trigger, rerun and cancel a server's runs
   view        Show a run's jobs and why the failed ones failed (kiln runs view)
   watch       Follow a run until it ends, then exit with its result (kiln runs watch)
@@ -353,6 +354,42 @@ Arguments:
           The server to forget [default: the current one]
 
 Options:
+  -h, --help
+          Print help
+
+Server options:
+      --server <URL>
+          Kiln server URL
+
+          [env: KILN_SERVER]
+
+      --org <ORG>
+          Org [default: the server's org]
+
+          [env: KILN_ORG]
+
+      --ca-cert <FILE>
+          A CA certificate (PEM) to trust for the server, besides the system's
+
+          [env: KILN_CA_CERT]
+
+      --insecure-http
+          Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
+
+          [env: KILN_INSECURE_HTTP]
+```
+
+## kiln ui
+
+```text
+Open the server's web UI in a browser, already signed in
+
+Usage: kiln ui [OPTIONS]
+
+Options:
+      --no-open
+          Print the sign-in link instead of opening a browser: it works once, within a minute
+
   -h, --help
           Print help
 
