@@ -48,15 +48,20 @@ pub(crate) enum RunnerTokensCmd {
 /// `30s`, `30m`, `12h` or `7d`.
 pub(crate) fn parse_duration(s: &str) -> std::result::Result<Duration, String> {
     let bad = || format!("{s:?}: want a number and a unit, such as 30m, 12h or 7d");
-    let (n, unit) = s.split_at(s.len().saturating_sub(1));
+    // The unit is the last character, which may not be one byte.
+    let at = s.char_indices().last().map_or(0, |(i, _)| i);
+    let (n, unit) = s.split_at(at);
     let n: u64 = n.parse().map_err(|_| bad())?;
-    let secs = match unit {
-        "s" => n,
-        "m" => n * 60,
-        "h" => n * 3600,
-        "d" => n * 86400,
+    let per = match unit {
+        "s" => 1,
+        "m" => 60,
+        "h" => 3600,
+        "d" => 86400,
         _ => return Err(bad()),
     };
+    let secs = n
+        .checked_mul(per)
+        .ok_or_else(|| format!("{s:?}: that is too long"))?;
     if secs == 0 {
         return Err(bad());
     }
@@ -176,5 +181,15 @@ mod tests {
         assert_eq!(parse_duration("12h"), Ok(Duration::from_secs(43200)));
         assert_eq!(parse_duration("7d"), Ok(Duration::from_secs(604800)));
         assert!(parse_duration("0m").is_err() && parse_duration("5").is_err());
+        for bad in [
+            "",
+            "d",
+            "5µ",
+            "µ",
+            "99999999999999999d",
+            "18446744073709551616s",
+        ] {
+            assert!(parse_duration(bad).is_err(), "{bad}");
+        }
     }
 }
