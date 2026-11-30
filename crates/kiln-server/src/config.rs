@@ -93,7 +93,7 @@ pub struct Config {
     /// `[[components.registries]]`: the server's registry credentials, for
     /// fetching components.
     pub component_registries: Vec<crate::components::RegistryFile>,
-    /// Sign-in providers and server admins (docs/design/auth.md, section 5).
+    /// Sign-in providers and server admins (design/auth.md, section 5).
     pub auth: AuthConfig,
 }
 

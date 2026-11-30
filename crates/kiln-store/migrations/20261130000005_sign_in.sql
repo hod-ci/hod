@@ -1,4 +1,4 @@
--- Signing in through identity providers (docs/design/auth.md, section 5;
+-- Signing in through identity providers (design/auth.md, section 5;
 -- phase A2).
 SET LOCAL lock_timeout = '5s';
 

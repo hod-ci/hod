@@ -1,5 +1,5 @@
 //! Signing in through an OIDC provider: Kiln as the relying party
-//! (docs/design/auth.md, section 5). Kiln's own issuer, for jobs, is
+//! (design/auth.md, section 5). Kiln's own issuer, for jobs, is
 //! `crate::oidc`.
 //!
 //! The authorization code flow with PKCE (RFC 7636, S256), then the ID

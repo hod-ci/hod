@@ -124,7 +124,7 @@ fn manifest(args: &SetupArgs, redirect: &str) -> Result<serde_json::Value> {
         "public": false,
         "hook_attributes": {"url": webhook, "active": true},
         "redirect_url": redirect,
-        // Signing people in through the App (docs/design/auth.md, section 5).
+        // Signing people in through the App (design/auth.md, section 5).
         "callback_urls": [format!("{server}/login/github/callback")],
         "default_permissions": {
             // Clones, and pushes from steps with a push: grant (ADR-0014).

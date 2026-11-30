@@ -1,5 +1,5 @@
 //! Sign-in: attempts, identities, role rules and config admins
-//! (docs/design/auth.md, section 5).
+//! (design/auth.md, section 5).
 
 use kiln_auth::Role;
 use kiln_store::testing::database;

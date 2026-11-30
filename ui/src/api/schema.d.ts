@@ -1942,7 +1942,7 @@ export interface components {
       name: string
       /**
        * @description The role rule: CEL over a sign-in's `claims`, giving `"owner"`,
-       *     `"member"`, `"viewer"` or `""` (docs/design/auth.md, section 5).
+       *     `"member"`, `"viewer"` or `""` (design/auth.md, section 5).
        */
       role_rule?: string | null
     }

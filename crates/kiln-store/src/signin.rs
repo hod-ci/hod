@@ -1,4 +1,4 @@
-//! Signing in through identity providers (docs/design/auth.md, section 5):
+//! Signing in through identity providers (design/auth.md, section 5):
 //! sign-ins under way, finding or creating a user by `(issuer, subject)`,
 //! the orgs' role rules and the memberships they write, and server admins
 //! from config.

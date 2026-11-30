@@ -1013,7 +1013,7 @@ pub struct Actor {
     pub login: ::buffa::alloc::string::String,
     /// The forge's numeric ID for the user, as text; empty when the event
     /// doesn't say. Logins can change hands; the ID never does, so a run is
-    /// linked to the Kiln user with that identity (docs/design/auth.md).
+    /// linked to the Kiln user with that identity (design/auth.md).
     ///
     /// Field 2: `id`
     #[serde(

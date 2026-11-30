@@ -1,6 +1,6 @@
 // "/": the server's org, or the first org the user has a role in. Signed
 // out, the login page. A user nobody gave a role yet sees that here
-// (docs/design/auth.md, section 5).
+// (design/auth.md, section 5).
 import { useQueryClient } from '@tanstack/react-query'
 import { createFileRoute, redirect, useNavigate } from '@tanstack/react-router'
 import { api, isUnauthorized } from '~/api/client'

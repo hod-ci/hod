@@ -1,4 +1,4 @@
-//! [`FakeIdp`]: an OIDC provider for sign-in tests (docs/design/auth.md,
+//! [`FakeIdp`]: an OIDC provider for sign-in tests (design/auth.md,
 //! phase A2). Its `/authorize` signs in whoever [`FakeIdp::next`] names at
 //! once and redirects back with a code; `/token` checks the client secret
 //! and the PKCE verifier, and answers with an RS256 ID token. Knobs make

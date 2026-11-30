@@ -1,5 +1,5 @@
 //! `/login/<provider>` and its callback: signing people in through an OIDC
-//! provider or Kiln's GitHub App (docs/design/auth.md, section 5).
+//! provider or Kiln's GitHub App (design/auth.md, section 5).
 //!
 //! 1. `GET /login/<provider>?next=<path>` keeps a sign-in under way in
 //!    Postgres (`login_attempts`: hashes of the OAuth `state` and of a

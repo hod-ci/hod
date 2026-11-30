@@ -1,4 +1,4 @@
-//! Signing people in through Kiln's GitHub App (docs/design/auth.md,
+//! Signing people in through Kiln's GitHub App (design/auth.md,
 //! section 5). GitHub isn't an OIDC provider for people: this is the App's
 //! user authorization (the OAuth web flow, with PKCE), then `GET /user` for
 //! the numeric ID that identifies them, and the org memberships and teams a role rule

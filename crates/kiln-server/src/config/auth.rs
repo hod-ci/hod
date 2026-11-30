@@ -1,5 +1,5 @@
 //! The `[auth]` table: sign-in providers and the server admins named in
-//! config (docs/design/auth.md, section 5).
+//! config (design/auth.md, section 5).
 
 use secrecy::SecretString;
 use serde::Deserialize;

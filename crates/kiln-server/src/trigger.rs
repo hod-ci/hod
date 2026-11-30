@@ -96,7 +96,7 @@ pub struct Source {
     pub new_project_only: bool,
     /// The Kiln user behind the run, if known: who triggered it by hand.
     /// Without one, the event's actor is looked up among the forge
-    /// identities people signed in with (docs/design/auth.md, section 5).
+    /// identities people signed in with (design/auth.md, section 5).
     pub actor_user: Option<kiln_store::UserId>,
 }
 

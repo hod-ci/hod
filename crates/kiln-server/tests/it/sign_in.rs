@@ -1,5 +1,5 @@
 //! Signing in through an OIDC provider and through the GitHub App
-//! (docs/design/auth.md, section 5), against [`FakeIdp`] and a fake GitHub.
+//! (design/auth.md, section 5), against [`FakeIdp`] and a fake GitHub.
 //! Skipped when no Postgres is available.
 
 use std::sync::{Arc, Mutex};

@@ -141,7 +141,7 @@ pub struct App {
     pub stopping: tokio_util::sync::CancellationToken,
     /// How long a stopping server waits for requests in flight.
     pub shutdown_timeout: std::time::Duration,
-    /// The providers people sign in with (docs/design/auth.md, section 5).
+    /// The providers people sign in with (design/auth.md, section 5).
     pub sign_in: auth::SignIn,
 }
 

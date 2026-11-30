@@ -508,7 +508,7 @@ pub struct TestOptions {
     pub storage: TestStorage,
     /// The port to listen on: any free one (0) by default.
     pub port: u16,
-    /// Sign-in providers and server admins (docs/design/auth.md, section 5).
+    /// Sign-in providers and server admins (design/auth.md, section 5).
     pub auth: crate::config::AuthConfig,
     /// A GitHub App to configure, with its sign-in talking to these web
     /// and API URLs (a fake GitHub) instead of GitHub's.

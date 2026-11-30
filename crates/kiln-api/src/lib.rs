@@ -1691,7 +1691,7 @@ pub struct Org {
     /// The project role every member gets.
     pub default_project_role: ProjectRole,
     /// The role rule: CEL over a sign-in's `claims`, giving `"owner"`,
-    /// `"member"`, `"viewer"` or `""` (docs/design/auth.md, section 5).
+    /// `"member"`, `"viewer"` or `""` (design/auth.md, section 5).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role_rule: Option<String>,
 }

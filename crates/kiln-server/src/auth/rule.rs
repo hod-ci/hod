@@ -1,4 +1,4 @@
-//! An org's role rule (docs/design/auth.md, section 5): CEL over a
+//! An org's role rule (design/auth.md, section 5): CEL over a
 //! sign-in's `claims`, giving the role the org grants: `"owner"`,
 //! `"member"`, `"viewer"`, or `""` for none. It is checked when saved and
 //! evaluated at every sign-in.

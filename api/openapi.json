@@ -6967,7 +6967,7 @@
               "string",
               "null"
             ],
-            "description": "The role rule: CEL over a sign-in's `claims`, giving `\"owner\"`,\n`\"member\"`, `\"viewer\"` or `\"\"` (docs/design/auth.md, section 5)."
+            "description": "The role rule: CEL over a sign-in's `claims`, giving `\"owner\"`,\n`\"member\"`, `\"viewer\"` or `\"\"` (design/auth.md, section 5)."
           }
         }
       },
