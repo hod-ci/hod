@@ -1,17 +1,55 @@
 // The run's jobs, above the selected job's steps and log. `j` and `k`
 // move to the next and previous job from anywhere on the page.
 import { useNavigate } from '@tanstack/react-router'
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import type { Schemas } from '~/api/client'
+import { cn } from '~/lib/cn'
+import { JobGraph } from './graph/JobGraph'
 import { JobList } from './JobList'
+
+type View = 'graph' | 'list'
+const VIEW_KEY = 'kiln.jobs.view'
+const savedView = (): View => (localStorage.getItem(VIEW_KEY) === 'list' ? 'list' : 'graph')
 
 type Run = Schemas['Run']
 
 export function JobsPanel({ org, run, selected }: { org: string; run: Run; selected?: string }) {
   useJobKeys(org, run, selected)
+  const [view, setView] = useState<View>(savedView)
+  const pick = (v: View) => {
+    localStorage.setItem(VIEW_KEY, v)
+    setView(v)
+  }
+  const sel = selected ? { selected } : {}
   return (
-    <section aria-label="Jobs" className="rounded-xl border border-subtle bg-canvas p-2">
-      <JobList org={org} run={run} {...(selected ? { selected } : {})} />
+    <section
+      aria-label="Jobs"
+      className="relative overflow-hidden rounded-xl border border-subtle bg-canvas"
+    >
+      <fieldset className="absolute top-2 right-2 z-10 flex rounded-md border border-subtle bg-surface p-0.5 text-[12px]">
+        <legend className="sr-only">Show jobs as</legend>
+        {(['graph', 'list'] as const).map((v) => (
+          <button
+            key={v}
+            type="button"
+            aria-pressed={view === v}
+            onClick={() => pick(v)}
+            className={cn(
+              'rounded px-2 py-0.5 text-secondary capitalize hover:text-primary',
+              view === v && 'bg-raised text-primary',
+            )}
+          >
+            {v}
+          </button>
+        ))}
+      </fieldset>
+      {view === 'graph' ? (
+        <JobGraph org={org} run={run} {...sel} />
+      ) : (
+        <div className="p-2 pr-28">
+          <JobList org={org} run={run} {...sel} />
+        </div>
+      )}
     </section>
   )
 }

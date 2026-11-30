@@ -142,3 +142,33 @@
     }
   }
 }
+
+/* The job graph (run/graph/JobGraph.tsx): React Flow's base styles only,
+   with Kiln's colours. */
+.kiln-graph .react-flow__edge-path {
+  stroke: var(--color-strong);
+  stroke-width: 1.5;
+}
+
+.kiln-graph .kiln-edge-waits .react-flow__edge-path {
+  stroke-dasharray: 4 4;
+}
+
+.kiln-graph .react-flow__node {
+  cursor: default;
+}
+
+.kiln-graph .react-flow__pane {
+  cursor: grab;
+}
+
+/* React Flow asks for its attribution to stay unless one subscribes. */
+.kiln-graph .react-flow__attribution {
+  background: transparent;
+  font-size: 10px;
+  opacity: 0.5;
+}
+
+.kiln-graph .react-flow__attribution a {
+  color: var(--color-faint);
+}
