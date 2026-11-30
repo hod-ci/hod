@@ -1599,8 +1599,9 @@ pub struct UserList {
     pub users: Vec<User>,
 }
 
-/// `POST /api/v1/users`: create a user. Until people sign in through a
-/// provider (auth.md, phase A2), a server admin creates users this way.
+/// `POST /api/v1/users`: create a user. People who sign in through a
+/// provider get one at their first sign-in (auth.md, section 5); a server
+/// admin can also create them this way.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]

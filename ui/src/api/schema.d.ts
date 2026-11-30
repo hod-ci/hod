@@ -1264,8 +1264,9 @@ export interface components {
       timezone?: string
     }
     /**
-     * @description `POST /api/v1/users`: create a user. Until people sign in through a
-     *     provider (auth.md, phase A2), a server admin creates users this way.
+     * @description `POST /api/v1/users`: create a user. People who sign in through a
+     *     provider get one at their first sign-in (auth.md, section 5); a server
+     *     admin can also create them this way.
      */
     CreateUser: {
       /** @description Email, for display only. */

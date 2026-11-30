@@ -6,7 +6,7 @@ Planned 2026-11-30 from two research documents:
 - [design/research/auth.md](research/auth.md): twelve CI systems and self-hosted tools, the authorization engines, and the identity incidents;
 - [design/research/auth-implementation.md](research/auth-implementation.md): crates, crate split and Rust patterns.
 
-The lasting choices are in [ADR-0020](adr/0020-users-and-roles.md). Phase A1 was built on 2026-11-30; A2 to A4 aren't built yet.
+The lasting choices are in [ADR-0020](adr/0020-users-and-roles.md). Phases A1 and A2 were built on 2026-11-30; A3 and A4 aren't built yet.
 
 Decided with the user on 2026-11-30:
 - **Sign-in:** generic OIDC (Okta, Entra, Google, Keycloak, and GitLab and Forgejo as OIDC providers), plus sign-in through Kiln's GitHub App. **No passwords.** Concourse-style local users from config may come in the next phase.
@@ -158,41 +158,54 @@ AuditEvent (org, at, actor, action, target, details)
 
   Not `openidconnect` (RustCrypto `rsa` 0.9 with RUSTSEC-2023-0071, reqwest 0.12), not `axum-login`/`tower-sessions`, and no policy engine (research, Libraries).
 
-## 5. Sign-in (A2)
+## 5. Sign-in (A2, built 2026-11-30)
 
 - **Config:** a new `[auth]` table (`[oidc]` already holds Kiln's issuer URL).
 
   ```toml
   [auth]
-  server_admins = ["github:12345", "oidc:https://idp.example.com|00u1ab2c"]
+  server_admins = ["github:12345", "okta:00u1ab2c"]   # also KILN_AUTH_SERVER_ADMINS
 
   [[auth.providers]]
   name = "okta"                       # shown on /login, used in /login/okta
   issuer = "https://example.okta.com"
   client_id = "…"
-  client_secret_file = "/run/credentials/kiln/okta"
+  client_secret_file = "/run/credentials/kiln/okta"   # or client_secret
   scopes = ["openid", "profile", "email", "groups"]
   ```
 
-  GitHub sign-in uses the existing App: `KILN_GITHUB_CLIENT_ID` plus a new `KILN_GITHUB_CLIENT_SECRET`.
+  - Server admins are named `<provider>:<subject>`, or `github:<numeric ID>`. Issuer URLs contain `:`, so naming the provider read better than `oidc:<issuer>|<sub>`.
+  - Issuers must be https, except on loopback (tests, a local Dex). `github` is reserved for GitHub sign-in.
+  - GitHub sign-in uses the existing App: `KILN_GITHUB_CLIENT_ID` plus a new `KILN_GITHUB_CLIENT_SECRET` (or `_FILE`). `kiln github setup` saves the secret, and asks for the callback URL `/login/github/callback` and `members: read`.
 - **The flow:**
-  1. `GET /login/{provider}` stores a `login_attempts` row: a hash of the state, the PKCE verifier, the nonce and the return path. It lives 10 minutes and is used once. Then it redirects.
+  1. `GET /login/{provider}?next=` stores a `login_attempts` row: hashes of the OAuth state and of a random **`kiln_login` cookie**, the PKCE verifier, the nonce and the return path. It lives 10 minutes and is used once.
+     - It sets that cookie (`HttpOnly`, `SameSite=Lax`, 10 minutes) and redirects (303).
+     - The callback needs both the state and the cookie, so a callback link an attacker started and sent to someone doesn't sign them in (login CSRF; RFC 9700 says to bind `state` to the browser, and oauth2-proxy, Auth.js and express-openid-connect do it with a cookie).
+     - Decided with the user on 2026-11-30. It replaces "nothing secret sits in a cookie": the row still lives in Postgres, so any server can finish the callback.
   2. `GET /login/{provider}/callback`:
-     - exchanges the code;
-     - for OIDC, verifies the ID token: signature through the cached JWKS (refetched on an unknown `kid`), `iss`, `aud`, `azp`, `exp`, `nonce`;
-     - for GitHub, calls `GET /user` and, if a rule needs them, the user's orgs and teams;
+     - exchanges the code (PKCE S256; `client_secret_basic`, or `_post` when that's all the provider lists);
+     - for OIDC, verifies the ID token with `jsonwebtoken`. The signature is checked through the cached JWKS, refetched once on an unknown `kid`. Only public-key algorithms are allowed, never `none` or HS*. It then checks `iss`, `aud`, `azp` (required with several audiences), `exp`, `iat` (60 s leeway) and `nonce`;
+     - adds the userinfo endpoint's claims that the ID token lacks, when its `sub` matches (Keycloak and Dex put groups there);
+     - for GitHub, calls `GET /user`, `GET /user/installations` (the orgs where the App is installed) and, only when some org's rule names `teams`, `GET /user/teams`;
      - drops the provider's access token.
-  3. It finds or creates the user by `(issuer, subject)`, applies each org's role rule, creates a **new** session (`user_id`, `authenticated_at`), and redirects.
-- **The role rule** is CEL over `claims`, set per org through the API, for example:
+  3. It finds or creates the user by `(issuer, subject)`, refreshing their name, email and login. It refuses a disabled user, applies each org's role rule, deletes any session the browser had, creates a **new** session (`user_id`, `authenticated_at`), and clears the `kiln_login` cookie.
+  4. It answers 200 with a page that moves on by itself (`<meta http-equiv=refresh>`), not a 302. Browsers don't send a `SameSite=Strict` cookie on a redirect chain that a provider's page started, so the session cookie stays Strict.
+  5. Failures go to `/login?error=<code>` (`expired`, `refused`, `failed`, `disabled`, `provider_unavailable`, `unknown_provider`, `server_error`). The details go to the server's log only.
+- **OAuth without the `oauth2` crate.** Resolved, `oauth2` 5 pulled 84 crates, including second copies of `rand`, `sha2`, `base64` and `thiserror`, and `chrono`. PKCE and the code exchange are about 60 lines over Kiln's reqwest (`auth/oidc.rs`, `kiln-forge/src/github_signin.rs`).
+- **The role rule** is CEL over `claims`, set per org with `PATCH /orgs/{org}` (`role_rule`; `""` removes it), for example:
 
   ```cel
   "platform" in claims.groups ? "owner" : "eng" in claims.groups ? "member" : ""
   ```
 
-  It's compiled when saved and evaluated at each sign-in. It writes or removes `source = 'rule'` memberships. A rule error leaves the user's memberships as they were and is logged.
-- **Server admins** from config are matched by `(issuer, subject)` at sign-in. Removing one from the list clears the flag at their next request.
-- **Forge actors:** `Actor` in `event.proto` gains the forge's numeric user ID, and `kiln-forge` fills it for Forgejo, GitHub and GitLab. Runs get `actor_user_id` when an identity with that forge issuer and subject exists, so "my runs" works.
+  - It's checked when saved by cel-go, with `claims: map(string, dyn)` and a string result. Its cost isn't checked: cel-go estimates any comprehension over a `dyn` map as unbounded. The evaluator's deadline and iteration limit bound it instead.
+  - It lives in `kiln-server/src/auth/rule.rs`, not `kiln-auth`, so `kiln-store` (which uses `kiln-auth`) doesn't link wasmtime.
+  - It's evaluated at each sign-in. A member with only a rule role has a `source = 'rule'` row. A member with a manual grant keeps it, and the rule's role goes in `org_members.rule_role`; they get the higher of the two (`kiln_org_role()` in SQL). The rule never takes away the org's last owner.
+  - A rule error leaves the user's roles in that org as they were, and is logged.
+- **Server admins** from config are matched by `(issuer, subject)` at sign-in (`users.config_admin`), and reconciled with the list at every start. Config only changes with a restart, so taking one out of the list revokes it then. `users.server_admin` stays the API's own grant.
+- **Forge actors:** `Actor` in `event.proto` gains `id`, the forge's numeric user ID, filled in by `kiln-forge` for Forgejo, GitHub and GitLab. Forges have an `identity_issuer()` (their web URL). A webhook run gets `actor_user_id` when an identity with that issuer (with or without a trailing slash) and subject exists, and a manual run gets the caller's. This is what "my runs" will need.
 - **Sessions:** 7 days idle and 30 days at most, as today. A session is bound to its user, and disabling the user ends it.
+- **API:** `GET /sessions/providers` (public, for the login page) and `GET /sessions/current` (the user and their orgs, for the UI's "you're not a member of any org yet").
 
 ## 6. Tokens, CLI and step-up (A3)
 
@@ -273,16 +286,17 @@ Everything that works today keeps working.
   - public projects read anonymously (runs, jobs, rows, logs, events, lists), and nothing else. The run page's first-screen data uses the same check; it isn't tested separately.
 - [x] Docs: rest-api.md (authentication, the new routes), self-hosting.md (public projects), ARCHITECTURE.md.
 
-### Phase A2: Sign-in
+### Phase A2: Sign-in (built 2026-11-30)
 
-- [ ] `[auth]` config: providers, `server_admins`, `KILN_GITHUB_CLIENT_SECRET`, with config tests.
-- [ ] `kiln-server/src/auth/oidc.rs`: discovery, the JWKS cache, ID token checks (`oauth2` + `jsonwebtoken`).
-- [ ] GitHub sign-in through the App, in `kiln-forge/src/github.rs`: the user, and orgs and teams when a rule needs them.
-- [ ] Migration: `login_attempts`, `ui_sessions.authenticated_at`, `orgs.role_rule`, `runs.actor_user_id`.
-- [ ] `/login/{provider}` and its callback; users and identities created; sessions regenerated; the role rule applied through `kiln-cel`; config server admins.
-- [ ] `Actor` gains the forge user ID (`event.proto`), filled in by `kiln-forge` (forgejo, github, gitlab); runs linked to users.
-- [ ] The UI login page lists the providers; "not a member of any org yet" for a user with no roles.
-- [ ] Tests against a fake OIDC provider in `testing.rs`: sign-in, wrong `nonce`/`aud`/signature refused, key rotation, the rule writing and removing memberships, a manual grant surviving the rule, config admins.
+- [x] `[auth]` config: providers, `server_admins`, `KILN_GITHUB_CLIENT_SECRET`, with config tests.
+- [x] `kiln-server/src/auth/oidc.rs`: discovery, the JWKS cache, ID token checks (`jsonwebtoken`; OAuth by hand, section 5).
+- [x] GitHub sign-in through the App, in `kiln-forge/src/github_signin.rs`: the user, their orgs, and teams when a rule needs them.
+- [x] Migration: `login_attempts`, `ui_sessions.authenticated_at`, `orgs.role_rule`, `org_members.rule_role`, `users.config_admin`, `runs.actor_user_id`.
+- [x] `/login/{provider}` and its callback; users and identities created; sessions regenerated; the role rule applied; config server admins.
+- [x] `Actor` gains the forge user ID (`event.proto`), filled in by `kiln-forge` (forgejo, github, gitlab); runs linked to users.
+- [x] The UI login page lists the providers; "not a member of any org yet" for a user with no roles.
+- [x] Tests against a fake OIDC provider (`testing/idp.rs`) and a fake GitHub (`tests/it/sign_in.rs`): sign-in, wrong `nonce`/`aud`/`azp`/signature/key and HS256 refused, the browser binding, key rotation, the rule writing and removing roles, a manual grant surviving the rule, config admins, disabled users, runs linked to users.
+- Not done: a Playwright test of sign-in through a provider (A4's), and a live check against a real provider.
 
 ### Phase A3: Tokens, `kiln login`, step-up
 
@@ -308,5 +322,5 @@ Everything that works today keeps working.
 ## 9. Left for the team to settle while building
 
 - Whether `viewer` sees org-level components and runner lists.
-- The exact claims a GitHub role rule sees (`claims.orgs`, `claims.teams`) and how often team membership is read.
-- Whether disabling a user is a server-admin route in A1, or waits for A4's UI.
+- ~~The exact claims a GitHub role rule sees~~ Settled with the user on 2026-11-30: `id`, `login`, `name`, `email`, `orgs` (orgs where the App is installed), and `teams` (`org/slug`). Teams are read only when a rule names `teams`. All of these are read at every sign-in.
+- Whether disabling a user is a server-admin route, or waits for A4's UI. A2 added `Store::set_user_disabled` without a route.

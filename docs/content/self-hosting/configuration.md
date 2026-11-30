@@ -35,5 +35,6 @@ The server reads environment variables, or a TOML file with `kiln-server --confi
 | `KILN_FORGEJO_*` | | [Forgejo](./forgejo.md) |
 | `KILN_GITLAB_*` | | [GitLab](./gitlab.md) |
 | `KILN_GITHUB_*` | | [GitHub](./github.md) |
+| `KILN_AUTH_SERVER_ADMINS` | | Server admins by identity, comma-separated (`github:<id>`, `<provider>:<subject>`); sign-in providers are `[[auth.providers]]` in the file ([Users and roles](./users.md)) |
 | `RUST_LOG` | `info` | Log level |
 | `KILN_LOG_FORMAT` | | `json` for JSON logs |
