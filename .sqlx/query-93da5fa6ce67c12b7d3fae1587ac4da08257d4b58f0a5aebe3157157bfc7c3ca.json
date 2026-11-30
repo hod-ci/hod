@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO projects (org_id, id, name, repo_url, default_branch)\n                   VALUES ($1, $2, $3, $4, $5)\n                   ON CONFLICT (org_id, repo_url)\n                     DO UPDATE SET default_branch = EXCLUDED.default_branch\n                   RETURNING id, name, repo_url, default_branch, public",
+  "query": "INSERT INTO projects (org_id, id, name, repo_url, default_branch)\n                   VALUES ($1, $2, $3, $4, $5)\n                   ON CONFLICT (org_id, repo_url)\n                     DO UPDATE SET default_branch = EXCLUDED.default_branch\n                   RETURNING id, name, repo_url, default_branch, public,\n                             (xmax = 0) AS \"created!\"",
   "describe": {
     "columns": [
       {
@@ -57,6 +57,12 @@
             "name": "public"
           }
         }
+      },
+      {
+        "ordinal": 5,
+        "name": "created!",
+        "type_info": "Bool",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -73,8 +79,9 @@
       false,
       false,
       false,
-      false
+      false,
+      null
     ]
   },
-  "hash": "a7b53c16c72727caa8cd771adb5bc3b6851e3a335a8dce5345fa44fae0fdf898"
+  "hash": "93da5fa6ce67c12b7d3fae1587ac4da08257d4b58f0a5aebe3157157bfc7c3ca"
 }

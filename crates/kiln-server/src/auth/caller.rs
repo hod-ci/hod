@@ -20,11 +20,14 @@ use kiln_store::{AuditActor, NewAuditEvent, OrgId, Project, Visible};
 use super::admin::{AuthError, cookie, same_origin, session_cookie_name};
 use crate::App;
 use crate::api::ApiError;
+use crate::stream_gate::{StreamEnd, StreamSession};
 
 /// Who is calling.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Caller {
     principal: Principal,
+    /// The session the caller signed in with, if a session cookie.
+    session: Option<StreamSession>,
 }
 
 /// Proof that the caller may do an org-level action in an org.
@@ -110,6 +113,7 @@ impl Caller {
             Ok(()) => {
                 return Ok(Caller {
                     principal: Principal::ServerAdmin,
+                    session: None,
                 });
             }
             Err(AuthError::Invalid) => {
@@ -126,15 +130,13 @@ impl Caller {
             }
             return Ok(Caller {
                 principal: Principal::Anonymous,
+                session: None,
             });
         };
-        let owner = app
+        let hash = crate::tokens::hash(session);
+        let live = app
             .store
-            .live_session(
-                &crate::tokens::hash(session),
-                &app.admin.fingerprint(),
-                app.sessions,
-            )
+            .live_session(&hash, &app.admin.fingerprint(), app.sessions)
             .await?
             .ok_or_else(|| {
                 ApiError::new(
@@ -145,9 +147,38 @@ impl Caller {
         if !same_origin(method, headers, &app.public_url) {
             return Err(crate::api::cross_site());
         }
+        let idle_end = app.store.clock().now() + app.sessions.idle;
+        let session = hash.try_into().ok().map(|hash| StreamSession {
+            hash,
+            ends_at: live.expires_at.min(idle_end),
+        });
         Ok(Caller {
-            principal: owner.map_or(Principal::ServerAdmin, Principal::User),
+            principal: live.owner.map_or(Principal::ServerAdmin, Principal::User),
+            session,
         })
+    }
+
+    /// The token that ends the caller's stream of the org named `org`
+    /// ([`StreamGate::open`](crate::stream_gate::StreamGate::open)). Take it
+    /// before the stream's own check.
+    pub(crate) async fn stream_end(&self, app: &App, org: &str) -> Result<StreamEnd, ApiError> {
+        let org = self.find_org(app, org).await?;
+        let now = app.store.clock().now();
+        let ended = app.streams.open(&app.stopping, org, self.session, now);
+        // The session was checked before the stream could hear of its end:
+        // a sign-out in between would be missed, so check it again.
+        if let Some(session) = self.session {
+            app.store
+                .live_session(&session.hash, &app.admin.fingerprint(), app.sessions)
+                .await?
+                .ok_or_else(|| {
+                    ApiError::new(
+                        StatusCode::UNAUTHORIZED,
+                        "the session has ended: sign in again",
+                    )
+                })?;
+        }
+        Ok(ended)
     }
 
     /// The signed-in user, if the caller is one (not the admin token).

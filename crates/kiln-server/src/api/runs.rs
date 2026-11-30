@@ -27,7 +27,7 @@ use kiln_auth::Action;
 /// stores the run with its jobs; jobs with nothing to wait for are queued at
 /// once. The project is created on the first trigger for a repository URL,
 /// which needs the org's `member` role; an existing project's runs need its
-/// `run` role.
+/// `run` role, also when another trigger created the project meanwhile.
 #[utoipa::path(
     post,
     path = "/orgs/{org}/runs",
@@ -52,25 +52,49 @@ pub(super) async fn trigger_run(
 ) -> Result<Response, ApiError> {
     let (repo_url, sha, git_ref) = (req.repo_url.trim(), req.sha.trim(), req.git_ref.trim());
     let browse = caller.org(&app, &org, Action::OrgBrowse).await?;
-    let org_id = match caller
+    let org_id = browse.org();
+    let actor = caller.actor_name(&app).await?;
+    let trigger = async |new_project_only| {
+        trigger::trigger(
+            &app,
+            org_id,
+            repo_url,
+            sha,
+            git_ref,
+            &actor,
+            new_project_only,
+        )
+        .await
+    };
+    let triggered = match caller
         .project_by_repo(&app, &browse, repo_url, Action::RunTrigger)
         .await?
     {
-        Some(p) => p.org(),
-        None => caller.org(&app, &org, Action::ProjectCreate).await?.org(),
+        Some(_) => trigger(false).await,
+        None => {
+            caller.org(&app, &org, Action::ProjectCreate).await?;
+            // Checked only for creating the project: if another trigger
+            // created it meanwhile, check the run role on it after all.
+            match trigger(true).await {
+                Err(trigger::Error::ProjectExists) => {
+                    caller
+                        .project_by_repo(&app, &browse, repo_url, Action::RunTrigger)
+                        .await?;
+                    trigger(false).await
+                }
+                r => r,
+            }
+        }
     };
-    let actor = caller.actor_name(&app).await?;
-    let id = trigger::trigger(&app, org_id, repo_url, sha, git_ref, &actor)
-        .await
-        .map_err(|e| match e {
-            trigger::Error::Invalid(m) | trigger::Error::Pipeline(m) => ApiError::bad_request(m),
-            trigger::Error::Fetch(m) | trigger::Error::NoPipeline(m) => {
-                ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, m)
-            }
-            e @ (trigger::Error::Internal(_) | trigger::Error::AlreadyDone) => {
-                ApiError::internal(e.to_string())
-            }
-        })?;
+    let id = triggered.map_err(|e| match e {
+        trigger::Error::Invalid(m) | trigger::Error::Pipeline(m) => ApiError::bad_request(m),
+        trigger::Error::Fetch(m) | trigger::Error::NoPipeline(m) => {
+            ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, m)
+        }
+        e @ (trigger::Error::Internal(_)
+        | trigger::Error::AlreadyDone
+        | trigger::Error::ProjectExists) => ApiError::internal(e.to_string()),
+    })?;
     tracing::info!(run = %id, repo = %repo_url, sha = %sha, "run triggered");
     let (run, jobs) = app
         .store

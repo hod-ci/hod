@@ -71,6 +71,7 @@ impl Fixture {
             origin: kiln_server::trigger::Origin::Api,
             unless_sha: None,
             default_group: None,
+            new_project_only: false,
         };
         let started = trigger::start(&self.s.app, self.s.app.org, src)
             .await

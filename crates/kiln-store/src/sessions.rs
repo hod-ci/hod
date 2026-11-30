@@ -9,7 +9,19 @@ use std::time::Duration;
 
 use kiln_auth::UserId;
 
+use sqlx::types::time::OffsetDateTime;
+
+use crate::users::{AccessChange, announce_access};
 use crate::{Result, Store};
+
+/// A live session ([`Store::live_session`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LiveSession {
+    /// The user's, or `None` for the admin token's.
+    pub owner: Option<UserId>,
+    /// When it ends however much it is used.
+    pub expires_at: OffsetDateTime,
+}
 
 /// Whose a session is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -112,18 +124,18 @@ impl Store {
 
     /// The live session whose token hashes to `token_hash`, if there is
     /// one: not past its end and used within `limits.idle`, and either made
-    /// with the admin token `admin` (`Some(None)`) or a user's whose account
-    /// isn't disabled (`Some(Some(user))`). Marks it used, writing that at
-    /// most once a minute.
+    /// with the admin token `admin` (owner `None`) or a user's whose
+    /// account isn't disabled (owner `Some(user)`). Marks it used, writing
+    /// that at most once a minute.
     pub async fn live_session(
         &self,
         token_hash: &[u8],
         admin: &[u8],
         limits: SessionLimits,
-    ) -> Result<Option<Option<UserId>>> {
+    ) -> Result<Option<LiveSession>> {
         let row = sqlx::query!(
             r#"WITH s AS (
-                   SELECT s.token_hash, s.user_id,
+                   SELECT s.token_hash, s.user_id, s.expires_at,
                           s.last_used_at < kiln_now() - interval '1 minute' AS stale
                    FROM ui_sessions s LEFT JOIN users u ON u.id = s.user_id
                    WHERE s.token_hash = $1
@@ -134,22 +146,33 @@ impl Store {
                    UPDATE ui_sessions SET last_used_at = kiln_now()
                    WHERE token_hash IN (SELECT token_hash FROM s WHERE stale)
                )
-               SELECT user_id FROM s"#,
+               SELECT user_id, expires_at AS "expires_at!" FROM s"#,
             token_hash,
             admin,
             limits.idle.as_secs_f64()
         )
         .fetch_optional(&self.pool)
         .await?;
-        Ok(row.map(|r| r.user_id.map(UserId::from_uuid)))
+        Ok(row.map(|r| LiveSession {
+            owner: r.user_id.map(UserId::from_uuid),
+            expires_at: r.expires_at,
+        }))
     }
 
-    /// Ends a session. Whether there was one.
+    /// Ends a session, announcing it on
+    /// [`ACCESS_CHANNEL`](crate::users::ACCESS_CHANNEL) so its open streams
+    /// end. Whether there was one.
     pub async fn delete_session(&self, token_hash: &[u8]) -> Result<bool> {
+        let mut tx = self.pool.begin().await?;
         let n = sqlx::query!("DELETE FROM ui_sessions WHERE token_hash = $1", token_hash)
-            .execute(&self.pool)
+            .execute(&mut *tx)
             .await?
             .rows_affected();
+        if n == 1 {
+            let change = AccessChange::Session(token_hash.to_vec());
+            announce_access(&mut *tx, &change).await?;
+        }
+        tx.commit().await?;
         Ok(n == 1)
     }
 

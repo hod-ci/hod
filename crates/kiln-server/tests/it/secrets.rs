@@ -136,6 +136,7 @@ async fn rotation_rewraps_every_data_key_and_startup_checks_the_keys() {
         .ensure_project(org, "https://git.test/acme/app", "app", "main")
         .await
         .unwrap()
+        .0
         .id;
     store_values(&store, &ring_a, org, project).await;
 
@@ -241,11 +242,13 @@ async fn a_value_moved_to_another_secret_does_not_open() {
         .ensure_project(org, "https://git.test/acme/app", "app", "main")
         .await
         .unwrap()
+        .0
         .id;
     let web = store
         .ensure_project(org, "https://git.test/acme/web", "web", "main")
         .await
         .unwrap()
+        .0
         .id;
     store_values(&store, &keys, org, app_project).await;
     // Someone who can write to the database copies app's NPM_TOKEN into a

@@ -9,6 +9,47 @@ use uuid::Uuid;
 
 use crate::{Error, OrgId, Result, Store};
 
+/// The `LISTEN` channel on which a change to who may see what is
+/// announced: `org <org ID>` when an org's memberships, its default
+/// project role or a project's visibility changed, `session <hex token
+/// hash>` when a session ended. Open streams of that org or session end,
+/// and their clients reconnect and are checked again.
+pub const ACCESS_CHANNEL: &str = "kiln_access";
+
+/// What a [`ACCESS_CHANNEL`] payload announces.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AccessChange {
+    /// Access to the org's projects changed.
+    Org(OrgId),
+    /// The session with this token hash ended.
+    Session(Vec<u8>),
+}
+
+/// Parses a [`ACCESS_CHANNEL`] payload.
+pub fn parse_access_change(payload: &str) -> Option<AccessChange> {
+    match payload.split_once(' ')? {
+        ("org", id) => Some(AccessChange::Org(OrgId(id.parse().ok()?))),
+        ("session", hash) => Some(AccessChange::Session(hex::decode(hash).ok()?)),
+        _ => None,
+    }
+}
+
+/// Announces `change` on [`ACCESS_CHANNEL`], when `e`'s transaction (if
+/// any) commits.
+pub(crate) async fn announce_access<'e>(
+    e: impl sqlx::PgExecutor<'e>,
+    change: &AccessChange,
+) -> Result<()> {
+    let payload = match change {
+        AccessChange::Org(org) => format!("org {}", org.0),
+        AccessChange::Session(hash) => format!("session {}", hex::encode(hash)),
+    };
+    sqlx::query!("SELECT pg_notify($1, $2)", ACCESS_CHANNEL, payload)
+        .execute(e)
+        .await?;
+    Ok(())
+}
+
 /// A user.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct User {
@@ -156,6 +197,7 @@ impl Store {
             }
             r => r?,
         };
+        announce_access(&mut *tx, &AccessChange::Org(org)).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -174,6 +216,7 @@ impl Store {
         .execute(&mut *tx)
         .await?
         .rows_affected();
+        announce_access(&mut *tx, &AccessChange::Org(org)).await?;
         tx.commit().await?;
         Ok(n == 1)
     }
@@ -210,6 +253,7 @@ impl Store {
         user: UserId,
         role: ProjectRole,
     ) -> Result<()> {
+        let mut tx = self.pool.begin().await?;
         let r = sqlx::query!(
             "INSERT INTO project_members (org_id, project_id, user_id, role) VALUES ($1, $2, $3, $4)
              ON CONFLICT (org_id, project_id, user_id) DO UPDATE SET role = EXCLUDED.role",
@@ -218,16 +262,19 @@ impl Store {
             user.as_uuid(),
             role.as_str()
         )
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await;
         match r {
             Err(sqlx::Error::Database(e))
                 if e.constraint() == Some("project_members_org_id_user_id_fkey") =>
             {
-                Err(Error::NotMember)
+                return Err(Error::NotMember);
             }
-            r => r.map(|_| ()).map_err(Into::into),
-        }
+            r => r?,
+        };
+        announce_access(&mut *tx, &AccessChange::Org(org)).await?;
+        tx.commit().await?;
+        Ok(())
     }
 
     /// Takes `user`'s own role on `project` away. Whether they had one.
@@ -237,15 +284,18 @@ impl Store {
         project: Uuid,
         user: UserId,
     ) -> Result<bool> {
+        let mut tx = self.pool.begin().await?;
         let n = sqlx::query!(
             "DELETE FROM project_members WHERE org_id = $1 AND project_id = $2 AND user_id = $3",
             org.0,
             project,
             user.as_uuid()
         )
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await?
         .rows_affected();
+        announce_access(&mut *tx, &AccessChange::Org(org)).await?;
+        tx.commit().await?;
         Ok(n == 1)
     }
 
@@ -273,26 +323,32 @@ impl Store {
 
     /// Makes a project public, or private again.
     pub async fn set_project_public(&self, org: OrgId, project: Uuid, public: bool) -> Result<()> {
+        let mut tx = self.pool.begin().await?;
         sqlx::query!(
             "UPDATE projects SET public = $3 WHERE org_id = $1 AND id = $2",
             org.0,
             project,
             public
         )
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await?;
+        announce_access(&mut *tx, &AccessChange::Org(org)).await?;
+        tx.commit().await?;
         Ok(())
     }
 
     /// Sets the project role every member of `org` gets.
     pub async fn set_default_project_role(&self, org: OrgId, role: ProjectRole) -> Result<()> {
+        let mut tx = self.pool.begin().await?;
         sqlx::query!(
             "UPDATE orgs SET default_project_role = $2 WHERE id = $1",
             org.0,
             role.as_str()
         )
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await?;
+        announce_access(&mut *tx, &AccessChange::Org(org)).await?;
+        tx.commit().await?;
         Ok(())
     }
 

@@ -22,6 +22,7 @@ use tokio::sync::{broadcast, mpsc};
 
 use crate::App;
 use crate::rows::{LogRef, MAX_PAGE};
+use crate::stream_gate::StreamEnd;
 
 /// How long a stream waits for a wake-up before it reads the store.
 const POLL: Duration = Duration::from_secs(1);
@@ -37,6 +38,7 @@ pub fn stream(
     log: LogRef,
     after: u64,
     plain: bool,
+    ended: StreamEnd,
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
     let (tx, mut rx) = mpsc::channel(16);
     tokio::spawn(async move {
@@ -48,6 +50,7 @@ pub fn stream(
             styles: BTreeSet::new(),
             live: Vec::new(),
             tx,
+            ended,
         };
         if let Err(e) = f.run().await {
             tracing::warn!(job = %f.log.job, attempt = f.log.attempt, error = %Chain(&*e), "streaming log rows");
@@ -71,11 +74,13 @@ struct Follower {
     /// The live area last sent.
     live: Vec<LogRow>,
     tx: mpsc::Sender<Event>,
+    /// Cancelled when the stream must end ([`crate::stream_gate`]).
+    ended: StreamEnd,
 }
 
 /// Why a stream stops early.
 enum Stop {
-    /// The viewer went away, or the server is stopping.
+    /// The viewer went away, or the stream ended (crate::stream_gate).
     Gone,
     Error(crate::Error),
 }
@@ -111,12 +116,12 @@ impl Follower {
                     r = rx.recv() => Some(r),
                     () = tokio::time::sleep(POLL) => None,
                     () = self.tx.closed() => return Err(Stop::Gone),
-                    () = self.app.stopping.cancelled() => return Err(Stop::Gone),
+                    () = self.ended.cancelled() => return Err(Stop::Gone),
                 },
                 None => tokio::select! {
                     () = tokio::time::sleep(POLL) => None,
                     () = self.tx.closed() => return Err(Stop::Gone),
-                    () = self.app.stopping.cancelled() => return Err(Stop::Gone),
+                    () = self.ended.cancelled() => return Err(Stop::Gone),
                 },
             };
             if let Some(Err(broadcast::error::RecvError::Closed)) = woke {
@@ -189,11 +194,13 @@ impl Follower {
     }
 
     async fn emit(&self, event: Event) -> Result<(), Stop> {
-        // A viewer too slow to take it doesn't hold a stopping server up.
+        // Nothing more once the stream has ended, even with room to send
+        // it: the caller may no longer be allowed to see it. A viewer too
+        // slow to take it doesn't hold a stopping server up.
         tokio::select! {
             biased;
+            () = self.ended.cancelled() => Err(Stop::Gone),
             sent = self.tx.send(event) => sent.map_err(|_| Stop::Gone),
-            () = self.app.stopping.cancelled() => Err(Stop::Gone),
         }
     }
 }

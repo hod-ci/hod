@@ -382,6 +382,7 @@ async fn process(app: &App, f: ClaimedFire, now: OffsetDateTime) -> Result<(), k
         origin: Origin::Fire(f.id),
         unless_sha,
         default_group,
+        new_project_only: false,
     };
     match trigger::start(app, f.org, src).await {
         Ok(Started::Run(run)) => {
@@ -402,7 +403,12 @@ async fn process(app: &App, f: ClaimedFire, now: OffsetDateTime) -> Result<(), k
                 .end_fire(f.org, f.id, FireStatus::Failed, &e.to_string())
                 .await?;
         }
-        Err(e @ (trigger::Error::Fetch(_) | trigger::Error::Internal(_))) => {
+        // ProjectExists: never, without new_project_only.
+        Err(
+            e @ (trigger::Error::Fetch(_)
+            | trigger::Error::Internal(_)
+            | trigger::Error::ProjectExists),
+        ) => {
             let why = e.to_string();
             let at = now + backoff(f.attempts);
             let gave_up = if f.manual {

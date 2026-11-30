@@ -95,7 +95,9 @@ export interface paths {
      *     stream starts with `hello` (`Hello`, with the server's time); fetch
      *     what is shown after it. `resync` means changes may have been missed:
      *     fetch again. Nothing is replayed, so after a reconnect, fetch again
-     *     too. A comment every 15 s keeps idle streams open through proxies.
+     *     too. A comment every 15 s keeps idle streams open through proxies. The
+     *     stream ends when access in the org changes or the session ends:
+     *     reconnect, and be checked again.
      */
     get: operations['stream_events']
     put?: never
@@ -343,6 +345,8 @@ export interface paths {
      *     `Last-Event-ID` resumes exactly there. Once the attempt has ended and
      *     its whole log was sent, an `end` event (`LogEnd`) closes the stream. A
      *     comment every 15 s keeps idle streams open through proxies.
+     *     The stream also ends when access in the org changes or the session
+     *     ends: reconnect from the last event, and be checked again.
      */
     get: operations['stream_log']
     put?: never
@@ -439,6 +443,8 @@ export interface paths {
      *     there. `live` events (`LogLive`) carry the live area whenever it
      *     changes, replacing the one before. Once the attempt has ended and every
      *     row was sent, an `end` event (`LogEnd`) closes the stream.
+     *     The stream also ends when access in the org changes or the session
+     *     ends: reconnect from the last event, and be checked again.
      */
     get: operations['stream_rows']
     put?: never
@@ -857,7 +863,7 @@ export interface paths {
      *     stores the run with its jobs; jobs with nothing to wait for are queued at
      *     once. The project is created on the first trigger for a repository URL,
      *     which needs the org's `member` role; an existing project's runs need its
-     *     `run` role.
+     *     `run` role, also when another trigger created the project meanwhile.
      */
     post: operations['trigger_run']
     delete?: never

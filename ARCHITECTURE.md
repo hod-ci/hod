@@ -74,7 +74,7 @@ A binary of its own, which people start with `kiln runner start` ([ADR-0007](doc
 - The run page: the job graph (React Flow, Kiln's own layout), the job's steps, and a log viewer that draws the server's log rows with a small DOM body of its own, exact row heights, live rows, Find on the server and a minimap ([docs/design/logs.md](docs/design/logs.md), section 8).
 - Only uses the public API, so there are no private endpoints. Endpoints are marked stable or experimental, so new UI features can start before their API settles.
 - Signs in with an `HttpOnly` session cookie; `kiln ui` opens the browser signed in through a one-time code ([docs/design/rest-api.md](docs/design/rest-api.md), section 7). `ui/` is AGPL-3.0-only, and Rust builds without the `ui` feature need no Node.
-- Live updates are SSE events that hint at changes, ordered by row versions, with a refetch after every reconnect. There is no sync engine or change log ([docs/design/ui.md](docs/design/ui.md)). The stream is built (`GET /orgs/{org}/events`, [docs/design/rest-api.md](docs/design/rest-api.md), section 6): a trigger announces changed runs on `kiln_runs`, and each server sends the rows whose version grew.
+- Live updates are SSE events that hint at changes, ordered by row versions, with a refetch after every reconnect. There is no sync engine or change log ([docs/design/ui.md](docs/design/ui.md)). The stream is built (`GET /orgs/{org}/events`, [docs/design/rest-api.md](docs/design/rest-api.md), section 6): a trigger announces changed runs on `kiln_runs`, and each server sends the rows whose version grew. Event, log and rows streams end when access in their org changes or their session ends (`kiln_access`), and the client reconnects.
 
 ## Core data model
 

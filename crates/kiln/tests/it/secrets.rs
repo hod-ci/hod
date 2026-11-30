@@ -55,6 +55,7 @@ async fn set_list_edit_and_delete() {
         .ensure_project(org, "https://git.test/acme/app", "app", "main")
         .await
         .unwrap()
+        .0
         .id;
     let value = "npm_cli-secret-0123456789";
     let mut outputs = Vec::new();

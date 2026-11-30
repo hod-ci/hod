@@ -40,6 +40,7 @@ impl Fixture {
             .ensure_project(s.app.org, &repo.url(), "app", "trunk")
             .await
             .unwrap()
+            .0
             .id;
         Some(Fixture { s, repo, project })
     }
@@ -93,6 +94,7 @@ impl Fixture {
             origin: trigger::Origin::Api,
             unless_sha: None,
             default_group: None,
+            new_project_only: false,
         };
         match trigger::start(&self.s.app, self.s.app.org, src)
             .await

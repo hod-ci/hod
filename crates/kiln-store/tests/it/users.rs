@@ -13,7 +13,8 @@ async fn setup(store: &Store) -> (OrgId, Uuid) {
     let project = store
         .ensure_project(org, "https://git.test/acme/app", "app", "main")
         .await
-        .unwrap();
+        .unwrap()
+        .0;
     (org, project.id)
 }
 
@@ -69,7 +70,8 @@ async fn public_projects_show_in_grants_and_visibility() {
     let web = store
         .ensure_project(org, "https://git.test/acme/web", "web", "main")
         .await
-        .unwrap();
+        .unwrap()
+        .0;
     assert!(!store.grants(org, None, None).await.unwrap().public);
 
     store.set_project_public(org, app, true).await.unwrap();
@@ -187,7 +189,10 @@ async fn user_sessions_end_with_the_user() {
 
     let live = |hash: &'static [u8], admin: &'static [u8]| {
         let store = store.clone();
-        async move { store.live_session(hash, admin, limits).await.unwrap() }
+        async move {
+            let s = store.live_session(hash, admin, limits).await.unwrap();
+            s.map(|s| s.owner)
+        }
     };
     assert_eq!(live(b"user-session", b"other").await, Some(Some(alice)));
     assert_eq!(live(b"admin-session", b"fp").await, Some(None));

@@ -129,6 +129,8 @@ pub(super) async fn log_attempt(
 /// `Last-Event-ID` resumes exactly there. Once the attempt has ended and
 /// its whole log was sent, an `end` event (`LogEnd`) closes the stream. A
 /// comment every 15 s keeps idle streams open through proxies.
+/// The stream also ends when access in the org changes or the session
+/// ends: reconnect from the last event, and be checked again.
 #[utoipa::path(
     get,
     path = "/orgs/{org}/projects/{project}/runs/{number}/jobs/{job}/log/stream",
@@ -156,6 +158,7 @@ pub(super) async fn stream_log(
     ApiPath((org, project, number, job)): ApiPath<(String, String, i64, String)>,
     ApiQuery(q): ApiQuery<LogQuery>,
 ) -> Result<Response, ApiError> {
+    let ended = caller.stream_end(&app, &org).await?;
     let (org_id, job, attempt) =
         log_attempt(&app, &caller, &org, &project, number, &job, q.attempt).await?;
     let offset = headers
@@ -164,7 +167,7 @@ pub(super) async fn stream_log(
         .and_then(|v| v.trim().parse().ok())
         .or(q.offset)
         .unwrap_or(0);
-    let sse = crate::log_stream::stream(app.clone(), org_id, job.id, attempt, None, offset);
+    let sse = crate::log_stream::stream(app.clone(), org_id, job.id, attempt, None, offset, ended);
     // nginx buffers responses unless told not to.
     Ok((
         [(
@@ -317,6 +320,7 @@ pub(super) async fn stream_service_log(
     ApiPath((org, project, number, job, service)): ApiPath<(String, String, i64, String, String)>,
     ApiQuery(q): ApiQuery<LogQuery>,
 ) -> Result<Response, ApiError> {
+    let ended = caller.stream_end(&app, &org).await?;
     let (org_id, job, attempt) = service_attempt(
         &app, &caller, &org, &project, number, &job, &service, q.attempt,
     )
@@ -327,8 +331,15 @@ pub(super) async fn stream_service_log(
         .and_then(|v| v.trim().parse().ok())
         .or(q.offset)
         .unwrap_or(0);
-    let sse =
-        crate::log_stream::stream(app.clone(), org_id, job.id, attempt, Some(service), offset);
+    let sse = crate::log_stream::stream(
+        app.clone(),
+        org_id,
+        job.id,
+        attempt,
+        Some(service),
+        offset,
+        ended,
+    );
     Ok((
         [(
             HeaderName::from_static("x-accel-buffering"),

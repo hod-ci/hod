@@ -9,6 +9,8 @@ use kiln_server::testing::{GitRepo, TEST_TOKEN, TestServer};
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
+use crate::sse::SseStream;
+
 const PIPELINE: &str = r#"version: 0
 on:
   push: {}
@@ -443,6 +445,139 @@ async fn public_projects_are_read_without_signing_in() {
         )
         .await;
     assert_eq!(r.status(), StatusCode::FORBIDDEN);
+}
+
+impl Setup {
+    /// Opens the stream at `path` as `who`.
+    async fn stream(&self, path: &str, who: &As) -> SseStream {
+        let mut r = self.c.get(format!(
+            "{}/api/v1{}",
+            self.s.url,
+            path.replace("APP", &self.project)
+        ));
+        r = match who {
+            As::Admin => r.bearer_auth(TEST_TOKEN),
+            As::Session(cookie) => r.header("cookie", cookie),
+            As::Nobody => r,
+        };
+        SseStream::open(r).await
+    }
+}
+
+/// Waits for `s` to close, skipping what it still sends.
+async fn closes(s: &mut SseStream) {
+    while s.next().await.is_some() {}
+}
+
+#[tokio::test]
+async fn open_streams_end_when_access_changes() {
+    let Some(t) = Setup::new().await else {
+        return;
+    };
+    let set_public = async |public: bool| {
+        let r = t
+            .send(
+                Method::PATCH,
+                "/orgs/acme/projects/APP",
+                &As::Admin,
+                Some(json!({ "public": public })),
+            )
+            .await;
+        assert_eq!(r.status(), StatusCode::OK);
+    };
+    set_public(true).await;
+    let job = "/orgs/acme/projects/APP/runs/1/jobs/build";
+    let paths = [
+        "/orgs/acme/events".to_string(),
+        "/orgs/acme/events?project=APP".to_string(),
+        format!("{job}/log/stream"),
+        format!("{job}/rows/stream"),
+    ];
+    let mut anonymous = Vec::new();
+    for p in &paths {
+        anonymous.push(t.stream(p, &As::Nobody).await);
+    }
+    let (bob_id, bob) = t.user("bob", Some("member")).await;
+    let mut bobs = t.stream("/orgs/acme/events", &bob).await;
+    assert_eq!(bobs.next().await.unwrap().event, "hello");
+
+    // Made private: the anonymous streams end, and can't be opened again.
+    set_public(false).await;
+    for s in &mut anonymous {
+        closes(s).await;
+    }
+    for p in &paths {
+        let r = t.send(Method::GET, p, &As::Nobody, None).await;
+        assert_eq!(r.status(), StatusCode::UNAUTHORIZED, "GET {p}");
+    }
+    // Every stream of the org ends; bob reconnects and still may read.
+    closes(&mut bobs).await;
+    let mut bobs = t.stream("/orgs/acme/events", &bob).await;
+    assert_eq!(bobs.next().await.unwrap().event, "hello");
+
+    // Removed from the org: bob's stream ends.
+    let r = t
+        .send(
+            Method::DELETE,
+            &format!("/orgs/acme/members/{bob_id}"),
+            &As::Admin,
+            None,
+        )
+        .await;
+    assert_eq!(r.status(), StatusCode::NO_CONTENT);
+    closes(&mut bobs).await;
+    let r = t.send(Method::GET, "/orgs/acme/events", &bob, None).await;
+    assert_eq!(r.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_first_trigger_that_finds_the_project_made_meanwhile_needs_the_run_role() {
+    let Some(t) = Setup::new().await else {
+        return;
+    };
+    // The project exists (Setup's run made it): a trigger checked only for
+    // creating it doesn't start a run on it.
+    let sha = t.repo.git(&["rev-parse", "HEAD"]);
+    let r = kiln_server::trigger::trigger(
+        &t.s.app,
+        t.s.app.org,
+        &t.repo.url(),
+        &sha,
+        "refs/heads/main",
+        "bob",
+        true,
+    )
+    .await;
+    assert!(
+        matches!(r, Err(kiln_server::trigger::Error::ProjectExists)),
+        "{r:?}"
+    );
+    let runs: RunPage = t
+        .send(
+            Method::GET,
+            "/orgs/acme/projects/APP/runs",
+            &As::Admin,
+            None,
+        )
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(runs.runs.len(), 1);
+    // A new repository's first trigger creates its project.
+    let other = GitRepo::new("auth-first", &[(".kiln/pipeline.yaml", PIPELINE)]);
+    let sha = other.git(&["rev-parse", "HEAD"]);
+    let r = kiln_server::trigger::trigger(
+        &t.s.app,
+        t.s.app.org,
+        &other.url(),
+        &sha,
+        "refs/heads/main",
+        "bob",
+        true,
+    )
+    .await;
+    assert!(r.is_ok(), "{r:?}");
 }
 
 #[tokio::test]

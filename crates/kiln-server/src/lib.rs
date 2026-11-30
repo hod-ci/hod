@@ -39,6 +39,7 @@ pub mod runner_downloads;
 pub mod runners;
 pub mod schedules;
 pub mod secrets;
+pub mod stream_gate;
 #[cfg(feature = "testing")]
 pub mod testing;
 pub mod tls;
@@ -103,6 +104,8 @@ pub struct App {
     pub logs: logs::LogHub,
     /// Streams of changes to runs and jobs.
     pub events: events::EventHub,
+    /// Ends open streams when access or a session changes.
+    pub streams: stream_gate::StreamGate,
     /// Runners waiting for work.
     pub wake: runners::Wake,
     /// The webhook and status loops, waiting for work.
@@ -263,6 +266,7 @@ impl App {
             },
             logs: logs::LogHub::default(),
             events: events::EventHub::default(),
+            streams: stream_gate::StreamGate::default(),
             wake: runners::Wake::default(),
             forge_wake: forges::ForgeWake::default(),
             groups_wake: tokio::sync::Notify::new(),
@@ -318,15 +322,17 @@ pub fn router(app: Arc<App>) -> Router {
 
 /// Listens for the database's announcements, for as long as the server
 /// runs, on one connection: queued jobs wake long polls, pending
-/// deliveries, changed statuses and concurrency groups wake their loops, and
-/// changed runs go to the event streams. When the connection drops,
-/// everyone is woken to look again: announcements were lost.
+/// deliveries, changed statuses and concurrency groups wake their loops,
+/// changed runs go to the event streams, and changed access and ended
+/// sessions end open streams. When the connection drops, everyone is woken
+/// to look again, and every stream ends: announcements were lost.
 async fn listen(app: Arc<App>) {
     use kiln_store::concurrency::GROUPS_CHANNEL;
     use kiln_store::forges::{STATUSES_CHANNEL, WEBHOOKS_CHANNEL};
     use kiln_store::runners::JOBS_CHANNEL;
     use kiln_store::runs::{RUNS_CHANNEL, parse_run_change};
     use kiln_store::schedules::SCHEDULES_CHANNEL;
+    use kiln_store::users::{ACCESS_CHANNEL, AccessChange, parse_access_change};
     let wake_all = || {
         app.wake.wake(None);
         app.forge_wake.deliveries.notify_one();
@@ -335,6 +341,7 @@ async fn listen(app: Arc<App>) {
         app.schedules_wake.tick.notify_one();
         app.schedules_wake.fires.notify_one();
         app.events.resync(None);
+        app.streams.access_changed(None);
     };
     loop {
         let channels = [
@@ -344,6 +351,7 @@ async fn listen(app: Arc<App>) {
             GROUPS_CHANNEL,
             SCHEDULES_CHANNEL,
             RUNS_CHANNEL,
+            ACCESS_CHANNEL,
         ];
         let mut listener = match app.store.listener(&channels).await {
             Ok(l) => l,
@@ -364,6 +372,11 @@ async fn listen(app: Arc<App>) {
                             events::EventHub::changed(&app, org, run);
                         }
                     }
+                    ACCESS_CHANNEL => match parse_access_change(&n.payload) {
+                        Some(AccessChange::Org(org)) => app.streams.access_changed(Some(org)),
+                        Some(AccessChange::Session(hash)) => app.streams.session_ended(&hash),
+                        None => tracing::warn!(payload = %n.payload, "unknown access change"),
+                    },
                     SCHEDULES_CHANNEL => {
                         app.schedules_wake.tick.notify_one();
                         app.schedules_wake.fires.notify_one();

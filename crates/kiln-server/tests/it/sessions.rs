@@ -228,8 +228,26 @@ async fn the_event_stream_takes_the_cookie() {
     let cookie = sign_in(&s, json!({ "token": TEST_TOKEN })).await.1.unwrap();
     let req = kiln_tls::client()
         .get(format!("{}/api/v1/orgs/acme/events", s.url))
-        .header(COOKIE, cookie);
+        .header(COOKIE, &cookie);
     let mut stream = SseStream::open(req).await;
     let hello = stream.next().await.expect("hello");
     assert_eq!(hello.event, "hello");
+
+    // Signing out (in another tab) ends it; reconnecting is refused.
+    let r = kiln_tls::client()
+        .delete(format!("{}/api/v1/sessions/current", s.url))
+        .header(COOKIE, &cookie)
+        .header(SAME_ORIGIN.0, SAME_ORIGIN.1)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 204);
+    assert!(stream.next().await.is_none());
+    let r = kiln_tls::client()
+        .get(format!("{}/api/v1/orgs/acme/events", s.url))
+        .header(COOKIE, &cookie)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 401);
 }

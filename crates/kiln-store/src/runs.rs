@@ -311,13 +311,15 @@ impl Store {
     /// The project for `repo_url`, created if it doesn't exist yet. A new
     /// project is named `name`, or `name-<n>` if another repository already
     /// has that name. An existing project's default branch is updated.
+    /// Also whether this call created the project (false: it was there
+    /// already), so a first trigger can tell it didn't make the project.
     pub async fn ensure_project(
         &self,
         org: OrgId,
         repo_url: &str,
         name: &str,
         default_branch: &str,
-    ) -> Result<Project> {
+    ) -> Result<(Project, bool)> {
         for n in 1.. {
             let candidate = if n == 1 {
                 name.to_string()
@@ -329,7 +331,8 @@ impl Store {
                    VALUES ($1, $2, $3, $4, $5)
                    ON CONFLICT (org_id, repo_url)
                      DO UPDATE SET default_branch = EXCLUDED.default_branch
-                   RETURNING id, name, repo_url, default_branch, public"#,
+                   RETURNING id, name, repo_url, default_branch, public,
+                             (xmax = 0) AS "created!""#,
                 org.0,
                 Uuid::now_v7(),
                 candidate,
@@ -340,13 +343,15 @@ impl Store {
             .await;
             match row {
                 Ok(r) => {
-                    return Ok(Project {
+                    let project = Project {
                         id: r.id,
                         name: r.name,
                         repo_url: r.repo_url,
                         default_branch: r.default_branch,
                         public: r.public,
-                    });
+                    };
+                    // A row the upsert inserted has no deleting transaction.
+                    return Ok((project, r.created));
                 }
                 Err(sqlx::Error::Database(e))
                     if e.constraint() == Some("projects_org_id_name_key") =>

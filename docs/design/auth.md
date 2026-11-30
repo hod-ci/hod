@@ -148,6 +148,8 @@ AuditEvent (org, at, actor, action, target, details)
   - `oidc.rs` (A2, the relying party; Kiln's issuer stays in `src/oidc.rs`), `login.rs` (A2 routes), `tokens.rs` (A3).
 - **Closing the old path:** `api::org_id` goes away. `kiln_store::Store::org` joins `clippy.toml`'s `disallowed-methods` (as `reqwest::Client::new` already is), allowed only in `auth/caller.rs`, which also has `org_of_signed_request` for forge webhooks (authorized by their signature).
 - **The event stream:** a subscription is checked against the caller. A caller who may read only some of an org's projects gets `Topic::Projects` (their names) instead of `Topic::Org`, applied next to `topic.wants` in `events.rs`. A project made public later shows up in streams opened after.
+- **Open streams end when access changes** (`stream_gate.rs`): event, log and rows streams are checked once, when they open. Each takes a token first, then is checked. The token is cancelled when the org's memberships, its default project role or a project's visibility change, when its session ends (sign-out, or its end or idle limit), or when the server stops. The client reconnects and is checked again. Changes are announced on `kiln_access` (`NOTIFY`), so every server ends its streams. A lost `LISTEN` connection ends them all.
+- **A first trigger** is checked for `ProjectCreate` before the pipeline is fetched. If another trigger created the project meanwhile, `trigger.rs` returns `ProjectExists` before storing the run, and the handler checks `RunTrigger` on that project before trying again.
 - **No permission cache:** one query per request loads the session, user, membership and project role, so revocation takes effect on the next request.
 - **Crates for sign-in (A2):**
   - `oauth2` 5 with `default-features = false`, given a closure over `kiln_tls::http`;
@@ -250,6 +252,7 @@ Everything that works today keeps working.
   - `api.rs` (`/server`);
   - `ui.rs`, so a public run page gets its first-screen data anonymously.
 - [x] The event stream checks subscriptions and filters `Topic::Org` by visible projects.
+- [x] Event, log and rows streams end when access in their org changes or their session ends (KIL-161); a first trigger that finds the project made meanwhile needs `RunTrigger` on it.
 - [x] New routes in `api/members.rs`:
   - `GET/POST /users` (server admin);
   - `GET /orgs/{org}/members`, `PUT/DELETE /orgs/{org}/members/{user}`;
@@ -292,7 +295,6 @@ Everything that works today keeps working.
 ### Phase A4: The UI
 
 - [ ] Org members, project members and visibility, tokens, and the audit log pages.
-- [ ] Streams close when their session ends or a role is revoked (KIL-161).
 - [ ] Playwright coverage for sign-in and a viewer's read-only screens.
 
 ## 8. Not in these phases

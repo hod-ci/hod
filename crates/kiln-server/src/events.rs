@@ -21,6 +21,7 @@ use futures_util::Stream;
 use kiln_api::{Chain, HELLO_EVENT, Hello, JOB_EVENT, JobHint, RESYNC_EVENT, RUN_EVENT, RunHint};
 use kiln_store::OrgId;
 use tokio::sync::{broadcast, mpsc};
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::App;
@@ -243,18 +244,20 @@ impl Topic {
     }
 }
 
-/// The stream of `org`'s changes that `topic` wants.
+/// The stream of `org`'s changes that `topic` wants, until `ended` is
+/// cancelled ([`crate::stream_gate`]).
 pub fn stream(
     app: Arc<App>,
     org: OrgId,
     topic: Topic,
+    ended: crate::stream_gate::StreamEnd,
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
     let (tx, mut rx) = mpsc::channel(16);
     // Subscribed before `hello`, so a client that refetches after it
     // misses nothing.
     let changes = app.events.subscribe(org);
     tokio::spawn(async move {
-        if let Err(e) = follow(&app, changes, &topic, &tx).await {
+        if let Err(e) = follow(&app, changes, &topic, &tx, &ended).await {
             tracing::warn!(error = %Chain(&e), "streaming events");
         }
     });
@@ -267,10 +270,11 @@ async fn follow(
     mut changes: broadcast::Receiver<Arc<Change>>,
     topic: &Topic,
     tx: &mpsc::Sender<Event>,
+    ended: &CancellationToken,
 ) -> Result<(), axum::Error> {
     let now = app.store.clock().now();
     if !emit(
-        app,
+        ended,
         tx,
         Event::default()
             .event(HELLO_EVENT)
@@ -284,7 +288,7 @@ async fn follow(
         let change = tokio::select! {
             c = changes.recv() => c,
             () = tx.closed() => return Ok(()),
-            () = app.stopping.cancelled() => return Ok(()),
+            () = ended.cancelled() => return Ok(()),
         };
         let event = match change {
             Ok(c) => match &*c {
@@ -298,7 +302,7 @@ async fn follow(
             Err(broadcast::error::RecvError::Lagged(_)) => resync()?,
             Err(broadcast::error::RecvError::Closed) => return Ok(()),
         };
-        if !emit(app, tx, event).await {
+        if !emit(ended, tx, event).await {
             return Ok(());
         }
     }
@@ -310,12 +314,13 @@ fn resync() -> Result<Event, axum::Error> {
         .json_data(serde_json::json!({}))
 }
 
-/// Sends `event`; false once the client has gone or the server is stopping.
-async fn emit(app: &App, tx: &mpsc::Sender<Event>, event: Event) -> bool {
+/// Sends `event`; false once the client has gone or the stream ended.
+async fn emit(ended: &CancellationToken, tx: &mpsc::Sender<Event>, event: Event) -> bool {
+    // Nothing more once the stream has ended, even with room to send it.
     tokio::select! {
         biased;
+        () = ended.cancelled() => false,
         sent = tx.send(event) => sent.is_ok(),
-        () = app.stopping.cancelled() => false,
     }
 }
 

@@ -193,6 +193,7 @@ async fn process(app: &App, d: ClaimedDelivery) -> Result<(), kiln_store::Error>
         origin: trigger::Origin::Delivery(d.id),
         unless_sha: None,
         default_group: None,
+        new_project_only: false,
     };
     let span = tracing::info_span!("delivery", id = %d.id, event = %d.event, sha = %sha);
     match trigger::start(app, d.org, src).instrument(span).await {
@@ -243,7 +244,12 @@ async fn process(app: &App, d: ClaimedDelivery) -> Result<(), kiln_store::Error>
                 .end_delivery(d.org, d.id, DeliveryStatus::Failed, &why)
                 .await?;
         }
-        Err(e @ (trigger::Error::Fetch(_) | trigger::Error::Internal(_))) => {
+        // ProjectExists: never, without new_project_only.
+        Err(
+            e @ (trigger::Error::Fetch(_)
+            | trigger::Error::Internal(_)
+            | trigger::Error::ProjectExists),
+        ) => {
             let why = e.to_string();
             let retries = &app.forge_settings.fetch_retries;
             match usize::try_from(d.attempts - 1)

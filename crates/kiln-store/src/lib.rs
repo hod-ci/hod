@@ -39,7 +39,7 @@ pub use runners::{
     AssertionId, JobToken, NewRunner, RegistrationToken, Runner, RunnerInfo, RunnerKey, RunnerRow,
 };
 pub use runs::{Ending, Job, LockedRun, NewJob, NewRun, Project, Run, RunFilter, RunTx, Visible};
-pub use sessions::SessionOwner;
+pub use sessions::{LiveSession, SessionOwner};
 pub use users::{OrgMember, ProjectMember, User};
 
 /// The schema's migrations, applied by [`Store::migrate`].

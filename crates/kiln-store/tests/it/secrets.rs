@@ -20,7 +20,8 @@ async fn setup(store: &Store) -> (OrgId, Uuid) {
     let project = store
         .ensure_project(org, "https://git.test/acme/app", "app", "main")
         .await
-        .unwrap();
+        .unwrap()
+        .0;
     (org, project.id)
 }
 
@@ -100,6 +101,7 @@ async fn org_and_project_scopes_are_separate() {
         .ensure_project(org, "https://git.test/acme/web", "web", "main")
         .await
         .unwrap()
+        .0
         .id;
     assert_eq!(
         put(&store, org, None, "TOKEN", None, 1).await,

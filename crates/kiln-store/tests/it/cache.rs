@@ -18,7 +18,8 @@ async fn setup(store: &Store) -> (OrgId, Uuid) {
     let project = store
         .ensure_project(org, "https://x.test/app", "app", "main")
         .await
-        .unwrap();
+        .unwrap()
+        .0;
     (org, project.id)
 }
 

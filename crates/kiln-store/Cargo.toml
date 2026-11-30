@@ -8,6 +8,7 @@ license = "AGPL-3.0-only"
 
 [dependencies]
 getrandom.workspace = true
+hex.workspace = true
 kiln-api.workspace = true
 kiln-auth.workspace = true
 kiln-log.workspace = true

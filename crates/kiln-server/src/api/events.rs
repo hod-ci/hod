@@ -34,7 +34,9 @@ pub(super) struct EventsQuery {
 /// stream starts with `hello` (`Hello`, with the server's time); fetch
 /// what is shown after it. `resync` means changes may have been missed:
 /// fetch again. Nothing is replayed, so after a reconnect, fetch again
-/// too. A comment every 15 s keeps idle streams open through proxies.
+/// too. A comment every 15 s keeps idle streams open through proxies. The
+/// stream ends when access in the org changes or the session ends:
+/// reconnect, and be checked again.
 #[utoipa::path(
     get,
     path = "/orgs/{org}/events",
@@ -61,6 +63,7 @@ pub(super) async fn stream_events(
     ApiQuery(q): ApiQuery<EventsQuery>,
 ) -> Result<Response, ApiError> {
     use kiln_auth::Action::{OrgBrowse, RunRead};
+    let ended = caller.stream_end(&app, &org).await?;
     let (org, topic) = match (q.project, q.run) {
         (None, None) => {
             let access = caller.org(&app, &org, OrgBrowse).await?;
@@ -88,7 +91,7 @@ pub(super) async fn stream_events(
             (access.org(), Topic::Run(run))
         }
     };
-    let sse = crate::events::stream(app.clone(), org, topic);
+    let sse = crate::events::stream(app.clone(), org, topic, ended);
     Ok((
         [
             // nginx buffers responses unless told not to.

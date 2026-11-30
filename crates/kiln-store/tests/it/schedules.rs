@@ -27,7 +27,8 @@ async fn setup(store: &Store) -> (OrgId, Uuid) {
     let project = store
         .ensure_project(org, "https://git.test/acme/app", "app", "main")
         .await
-        .unwrap();
+        .unwrap()
+        .0;
     let id = store
         .create_schedule(
             org,

@@ -27,6 +27,9 @@ pub enum Error {
     /// The webhook delivery already started a run (another server got there
     /// first).
     AlreadyDone,
+    /// [`Source::new_project_only`] was set, but the repository's project
+    /// was there already (another trigger made it meanwhile).
+    ProjectExists,
     /// Something on the server failed.
     Internal(String),
 }
@@ -40,6 +43,7 @@ impl std::fmt::Display for Error {
             | Error::Pipeline(m)
             | Error::Internal(m) => f.write_str(m),
             Error::AlreadyDone => f.write_str("the delivery already started a run"),
+            Error::ProjectExists => f.write_str("the repository's project exists already"),
         }
     }
 }
@@ -85,6 +89,11 @@ pub struct Source {
     /// The run's concurrency group and policy if the pipeline names none
     /// (a schedule's `overlap`).
     pub default_group: Option<(String, String)>,
+    /// Start the run only if this creates the repository's project: the
+    /// caller was checked only for creating one, before the pipeline was
+    /// fetched. Fails with [`Error::ProjectExists`] otherwise, before
+    /// anything is stored but the project's default branch.
+    pub new_project_only: bool,
 }
 
 /// What asked for a run.
@@ -111,6 +120,7 @@ pub enum Started {
 
 /// Triggers a manual run of `repo_url` at `sha` in `org`, by `actor` (a
 /// user's name, or `admin` for the admin token). Returns the run's ID.
+/// With `new_project_only`, see [`Source::new_project_only`].
 pub async fn trigger(
     app: &App,
     org: OrgId,
@@ -118,6 +128,7 @@ pub async fn trigger(
     sha: &str,
     git_ref: &str,
     actor: &str,
+    new_project_only: bool,
 ) -> Result<Uuid, Error> {
     let event = ir::Event {
         r#type: "manual".into(),
@@ -141,6 +152,7 @@ pub async fn trigger(
         origin: Origin::Api,
         unless_sha: None,
         default_group: None,
+        new_project_only,
     };
     match start(app, org, source).await? {
         Started::Run(id) => Ok(id),
@@ -231,11 +243,14 @@ pub async fn start(app: &App, org: OrgId, src: Source) -> Result<Started, Error>
     crate::components::check_runs_job(&policy, &pipeline_ir).map_err(|e| Error::Pipeline(e.0))?;
 
     let name = project_name(&full_name);
-    let project = app
+    let (project, created) = app
         .store
         .ensure_project(org, &src.repo_url, &name, &fetched.default_branch)
         .await
         .map_err(|e| Error::Internal(kiln_api::Chain(&e).to_string()))?;
+    if src.new_project_only && !created {
+        return Err(Error::ProjectExists);
+    }
     let forge = on_forge.map(|(f, repo)| (f.kind().to_string(), repo.to_string()));
     let mut jobs = new_jobs(&pipeline_ir);
     let group = with_groups(

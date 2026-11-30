@@ -47,7 +47,8 @@ pub(crate) async fn setup(store: &Store, jobs: &[(&str, &[&str])]) -> (OrgId, Uu
     let project = store
         .ensure_project(org, "https://x.test/app", "app", "main")
         .await
-        .unwrap();
+        .unwrap()
+        .0;
     let mut tx = store.begin(org).await.unwrap();
     let (run, _) = tx
         .create_run(NewRun {

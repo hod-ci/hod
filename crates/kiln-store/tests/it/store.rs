@@ -138,21 +138,25 @@ async fn projects_are_found_by_repo_url() {
         return;
     };
     let org = store.ensure_org("acme").await.unwrap();
-    let a = store
+    let (a, created) = store
         .ensure_project(org, "https://x.test/a/app", "app", "main")
         .await
         .unwrap();
-    let again = store
+    assert!(created);
+    // The same repository again: found, not created, its branch updated.
+    let (again, created) = store
         .ensure_project(org, "https://x.test/a/app", "app", "trunk")
         .await
         .unwrap();
+    assert!(!created);
     assert_eq!(a.id, again.id);
     assert_eq!(again.default_branch, "trunk");
     // Another repository with the same last path segment gets a new name.
     let b = store
         .ensure_project(org, "https://x.test/b/app", "app", "main")
         .await
-        .unwrap();
+        .unwrap()
+        .0;
     assert_ne!(a.id, b.id);
     assert_eq!(b.name, "app-2");
     let names: Vec<_> = store
@@ -175,7 +179,8 @@ async fn runs_are_numbered_listed_and_org_scoped() {
     let p = store
         .ensure_project(org, "https://x.test/app", "app", "main")
         .await
-        .unwrap();
+        .unwrap()
+        .0;
     let mut ids = Vec::new();
     for i in 1..=3 {
         let mut run = new_run(p.id, &["b", "a"]);
@@ -310,7 +315,8 @@ async fn job_and_run_transitions_stamp_times() {
     let p = store
         .ensure_project(org, "https://x.test/app", "app", "main")
         .await
-        .unwrap();
+        .unwrap()
+        .0;
     let mut tx = store.begin(org).await.unwrap();
     let (run, _) = tx.create_run(new_run(p.id, &["a"])).await.unwrap();
     let locked = tx.lock_run(run).await.unwrap().unwrap();
@@ -591,7 +597,8 @@ async fn run_changes_are_announced_once_per_transaction() {
     let p = store
         .ensure_project(org, "https://x.test/app", "app", "main")
         .await
-        .unwrap();
+        .unwrap()
+        .0;
     let mut l = store.listener(&[RUNS_CHANNEL]).await.unwrap();
     let mut next = async || {
         tokio::time::timeout(Duration::from_millis(300), l.recv())

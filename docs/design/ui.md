@@ -93,7 +93,7 @@ Designed in [logs.md](logs.md): the server's log hub turns terminal output into 
 - **`NOTIFY` limits.** Payloads are capped at 8 KB, and one queue serves the whole database. Notifications carry IDs and versions, never data, and are batched, as for logs.
 - **Many viewers on one run** (an incident, a release). One `LISTEN` per server and fan-out in memory, never a query per viewer.
 - **Slow clients.** When a client's queue backs up, drop its events and send it a "refetch" event. One slow tab never holds up the stream.
-- **Tokens expiring on long-lived streams.** The server closes a stream when its token expires or is revoked, and the client reconnects with a fresh one.
+- **Tokens expiring on long-lived streams.** Built: the server ends a stream when its session ends (sign-out, or its end or idle limit) or access in its org changes, and the client reconnects, getting a 401 and going to /login if signed out (auth.md, section 4).
 
 ### In the browser
 

@@ -301,7 +301,7 @@
           "runs"
         ],
         "summary": "Follow changes to runs and jobs as Server-Sent Events. Experimental.",
-        "description": "Events hint at changes rather than carry them: `run` (`RunHint`) and\n`job` (`JobHint`) events give a row's new `version` and the fields a\nlist shows, and anything else is fetched. Hints may come more than\nonce and out of order; drop any older than the version held. The\nstream starts with `hello` (`Hello`, with the server's time); fetch\nwhat is shown after it. `resync` means changes may have been missed:\nfetch again. Nothing is replayed, so after a reconnect, fetch again\ntoo. A comment every 15 s keeps idle streams open through proxies.",
+        "description": "Events hint at changes rather than carry them: `run` (`RunHint`) and\n`job` (`JobHint`) events give a row's new `version` and the fields a\nlist shows, and anything else is fetched. Hints may come more than\nonce and out of order; drop any older than the version held. The\nstream starts with `hello` (`Hello`, with the server's time); fetch\nwhat is shown after it. `resync` means changes may have been missed:\nfetch again. Nothing is replayed, so after a reconnect, fetch again\ntoo. A comment every 15 s keeps idle streams open through proxies. The\nstream ends when access in the org changes or the session ends:\nreconnect, and be checked again.",
         "operationId": "stream_events",
         "parameters": [
           {
@@ -1437,7 +1437,7 @@
           "runs"
         ],
         "summary": "Follow a job's log as Server-Sent Events.",
-        "description": "Sends the attempt's log from the offset, then live, as `log` events\n(`LogText`) whose `id` is the byte offset after them; reconnecting with\n`Last-Event-ID` resumes exactly there. Once the attempt has ended and\nits whole log was sent, an `end` event (`LogEnd`) closes the stream. A\ncomment every 15 s keeps idle streams open through proxies.",
+        "description": "Sends the attempt's log from the offset, then live, as `log` events\n(`LogText`) whose `id` is the byte offset after them; reconnecting with\n`Last-Event-ID` resumes exactly there. Once the attempt has ended and\nits whole log was sent, an `end` event (`LogEnd`) closes the stream. A\ncomment every 15 s keeps idle streams open through proxies.\nThe stream also ends when access in the org changes or the session\nends: reconnect from the last event, and be checked again.",
         "operationId": "stream_log",
         "parameters": [
           {
@@ -1956,7 +1956,7 @@
           "runs"
         ],
         "summary": "Follow a job's log rows as Server-Sent Events. Experimental.",
-        "description": "`rows` events (`LogRowsEvent`) carry rows that became final, in order,\nwith the styles they use that the stream hasn't sent; their `id` is the\nlast row's number, so reconnecting with `Last-Event-ID` resumes exactly\nthere. `live` events (`LogLive`) carry the live area whenever it\nchanges, replacing the one before. Once the attempt has ended and every\nrow was sent, an `end` event (`LogEnd`) closes the stream.",
+        "description": "`rows` events (`LogRowsEvent`) carry rows that became final, in order,\nwith the styles they use that the stream hasn't sent; their `id` is the\nlast row's number, so reconnecting with `Last-Event-ID` resumes exactly\nthere. `live` events (`LogLive`) carry the live area whenever it\nchanges, replacing the one before. Once the attempt has ended and every\nrow was sent, an `end` event (`LogEnd`) closes the stream.\nThe stream also ends when access in the org changes or the session\nends: reconnect from the last event, and be checked again.",
         "operationId": "stream_rows",
         "parameters": [
           {
@@ -4290,7 +4290,7 @@
           "runs"
         ],
         "summary": "Start a manual run of a repository at a commit.",
-        "description": "The server fetches `.kiln/pipeline.yaml` at that commit, compiles it, and\nstores the run with its jobs; jobs with nothing to wait for are queued at\nonce. The project is created on the first trigger for a repository URL,\nwhich needs the org's `member` role; an existing project's runs need its\n`run` role.",
+        "description": "The server fetches `.kiln/pipeline.yaml` at that commit, compiles it, and\nstores the run with its jobs; jobs with nothing to wait for are queued at\nonce. The project is created on the first trigger for a repository URL,\nwhich needs the org's `member` role; an existing project's runs need its\n`run` role, also when another trigger created the project meanwhile.",
         "operationId": "trigger_run",
         "parameters": [
           {

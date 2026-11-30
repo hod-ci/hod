@@ -61,7 +61,8 @@ async fn plan_src(store: &Store, org: OrgId, branch: &str, src: &'static str) ->
     let project = store
         .ensure_project(org, "https://x.test/app", "app", "main")
         .await
-        .unwrap();
+        .unwrap()
+        .0;
     let run = NewRun {
         project_id: project.id,
         forge: None,
@@ -669,7 +670,8 @@ async fn plan_in(
     let project = store
         .ensure_project(org, &format!("https://x.test/{repo}"), repo, "main")
         .await
-        .unwrap();
+        .unwrap()
+        .0;
     let mut jobs = kiln_server::trigger::new_jobs(&p.ir);
     let group = kiln_server::trigger::with_groups(&p.ir, &event, &project.name, None, &mut jobs);
     let run = NewRun {

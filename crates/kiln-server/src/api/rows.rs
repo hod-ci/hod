@@ -17,6 +17,7 @@ use super::logs::{log_attempt, service_attempt};
 use super::{ApiError, ApiPath, ApiQuery, Caller};
 use crate::App;
 use crate::rows::{LogRef, MAX_BUCKETS, MAX_PAGE, RowsState};
+use crate::stream_gate::StreamEnd;
 
 /// Which rows to read.
 #[derive(Debug, Default, Deserialize, IntoParams)]
@@ -203,6 +204,7 @@ async fn stream(
     log: LogRef,
     headers: &HeaderMap,
     q: &StreamQuery,
+    ended: StreamEnd,
 ) -> Result<Response, ApiError> {
     let plain = plain(q.fields.as_deref())?;
     let after = headers
@@ -211,7 +213,7 @@ async fn stream(
         .and_then(|v| v.trim().parse().ok())
         .or(q.after)
         .unwrap_or(0);
-    let sse = crate::rows_stream::stream(app, log, after, plain);
+    let sse = crate::rows_stream::stream(app, log, after, plain, ended);
     // nginx buffers responses unless told not to.
     Ok((
         [(
@@ -278,6 +280,8 @@ pub(super) async fn get_rows(
 /// there. `live` events (`LogLive`) carry the live area whenever it
 /// changes, replacing the one before. Once the attempt has ended and every
 /// row was sent, an `end` event (`LogEnd`) closes the stream.
+/// The stream also ends when access in the org changes or the session
+/// ends: reconnect from the last event, and be checked again.
 #[utoipa::path(
     get,
     path = "/orgs/{org}/projects/{project}/runs/{number}/jobs/{job}/rows/stream",
@@ -307,8 +311,9 @@ pub(super) async fn stream_rows(
     ApiPath(path): ApiPath<(String, String, i64, String)>,
     ApiQuery(q): ApiQuery<StreamQuery>,
 ) -> Result<Response, ApiError> {
+    let ended = caller.stream_end(&app, &path.0).await?;
     let log = job_log(&app, &caller, &path, q.attempt).await?;
-    stream(app, log, &headers, &q).await
+    stream(app, log, &headers, &q, ended).await
 }
 
 /// Read a job's log's groups. Experimental.
@@ -412,8 +417,9 @@ pub(super) async fn stream_service_rows(
     ApiPath(path): ApiPath<(String, String, i64, String, String)>,
     ApiQuery(q): ApiQuery<StreamQuery>,
 ) -> Result<Response, ApiError> {
+    let ended = caller.stream_end(&app, &path.0).await?;
     let log = service_log(&app, &caller, &path, q.attempt).await?;
-    stream(app, log, &headers, &q).await
+    stream(app, log, &headers, &q, ended).await
 }
 
 /// Read a job's service's log's groups. Experimental.

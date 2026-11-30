@@ -21,6 +21,7 @@ use tokio::sync::{broadcast, mpsc};
 use uuid::Uuid;
 
 use crate::App;
+use crate::stream_gate::StreamEnd;
 
 /// How long a stream waits for a live chunk before it reads the database.
 const POLL: Duration = Duration::from_secs(1);
@@ -36,6 +37,7 @@ pub fn stream(
     attempt: i32,
     service: Option<String>,
     offset: u64,
+    ended: StreamEnd,
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
     let (tx, mut rx) = mpsc::channel(16);
     tokio::spawn(async move {
@@ -48,6 +50,7 @@ pub fn stream(
             offset,
             text: Utf8::default(),
             tx,
+            ended,
         };
         if let Err(e) = f.run().await {
             tracing::warn!(%job, attempt, error = %Chain(&*e), "streaming a log");
@@ -70,6 +73,8 @@ struct Follower {
     offset: u64,
     text: Utf8,
     tx: mpsc::Sender<Event>,
+    /// Cancelled when the stream must end ([`crate::stream_gate`]).
+    ended: StreamEnd,
 }
 
 /// Why a stream stops early.
@@ -108,19 +113,20 @@ impl Follower {
             // Live chunks while they continue where the stream is.
             loop {
                 let next = match &mut live {
-                    // A stopping server ends the stream; the viewer
-                    // reconnects from its last event, to another server or
-                    // to this one once it is back.
+                    // An ended stream (the server stopping, or access
+                    // changed) stops; the viewer reconnects from its last
+                    // event, to another server or to this one once it is
+                    // back, and is checked again.
                     Some(rx) => tokio::select! {
                         r = rx.recv() => Some(r),
                         () = tokio::time::sleep(POLL) => None,
                         () = self.tx.closed() => return Err(Stop::Gone),
-                        () = self.app.stopping.cancelled() => return Err(Stop::Gone),
+                        () = self.ended.cancelled() => return Err(Stop::Gone),
                     },
                     None => tokio::select! {
                         () = tokio::time::sleep(POLL) => None,
                         () = self.tx.closed() => return Err(Stop::Gone),
-                        () = self.app.stopping.cancelled() => return Err(Stop::Gone),
+                        () = self.ended.cancelled() => return Err(Stop::Gone),
                     },
                 };
                 match next {
@@ -240,11 +246,13 @@ impl Follower {
     }
 
     async fn emit(&self, event: Event) -> Result<(), Stop> {
-        // A viewer too slow to take it doesn't hold a stopping server up.
+        // Nothing more once the stream has ended, even with room to send
+        // it: the caller may no longer be allowed to see it. A viewer too
+        // slow to take it doesn't hold a stopping server up.
         tokio::select! {
             biased;
+            () = self.ended.cancelled() => Err(Stop::Gone),
             sent = self.tx.send(event) => sent.map_err(|_| Stop::Gone),
-            () = self.app.stopping.cancelled() => Err(Stop::Gone),
         }
     }
 }

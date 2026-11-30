@@ -1329,6 +1329,7 @@ async fn a_step_logs_in_to_vault_with_its_oidc_token() {
         .ensure_project(s.app.org, &repo.url(), "app", "trunk")
         .await
         .unwrap()
+        .0
         .id;
     let sub = format!(
         "org:acme@{}:project:app@{project}:ref:refs/heads/trunk",
@@ -1394,6 +1395,7 @@ async fn a_runner_gets_stored_secrets_and_its_log_is_masked() {
         .ensure_project(s.app.org, &repo.url(), "app", "trunk")
         .await
         .unwrap()
+        .0
         .id;
     let value = "npm_e2e-runner-secret-0123456789";
     for (path, body) in [

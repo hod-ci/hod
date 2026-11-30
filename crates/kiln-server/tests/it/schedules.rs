@@ -43,6 +43,7 @@ impl Fixture {
             .ensure_project(org, &repo.url(), "app", "trunk")
             .await
             .unwrap()
+            .0
             .id;
         Some(Fixture {
             s,
