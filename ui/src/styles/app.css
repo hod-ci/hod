@@ -4,11 +4,12 @@
 @import "@fontsource/ibm-plex-mono/500.css";
 @import "@fontsource/ibm-plex-mono/600.css";
 
-/* Kiln's tokens, from the mockups' "Kiln" variables
-   (design/mockups/kiln-ui.figcraft, exported as Tailwind v4). Dark is
-   the default; light follows the OS unless a theme was picked
-   (public/theme.js sets data-theme). Status colours always come with an
-   icon or text (design/ui.md, section 2). */
+/* Kiln's tokens: the "pottery kiln" palette from the mockups' "Brand
+   explorations" variables (design/mockups/kiln-ui.figcraft, modes Soot
+   and Clay; design/ui.md, section 2). Stone surfaces; warmth only in the
+   accent and the status colours. Soot (dark) is the default; Clay (light)
+   follows the OS unless a theme was picked (public/theme.js sets
+   data-theme). Status colours always come with a mark or text. */
 @theme {
   --font-sans: "IBM Plex Sans Variable", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, monospace;
@@ -17,145 +18,160 @@
   --color-transparent: transparent;
   --color-current: currentColor;
 
-  --color-bg: #0a090e;
-  --color-base: #0d0c12;
-  --color-canvas: #111017;
-  --color-surface: #17161f;
-  --color-raised: #1f1d29;
-  --color-hover: #272434;
-  --color-subtle: #25232f;
-  --color-strong: #353243;
-  --color-dot: #2c2938;
+  --color-bg: #100f0e;
+  --color-base: #141413;
+  --color-canvas: #171615;
+  --color-surface: #1c1b1a;
+  --color-raised: #252422;
+  --color-hover: #2c2a28;
+  --color-subtle: #32302d;
+  --color-strong: #44413d;
+  --color-dot: #34322f;
 
-  --color-primary: #edebf5;
-  --color-secondary: #a19db3;
-  --color-faint: #6a6679;
-  --color-on: #0d0c12;
+  --color-primary: #edebe7;
+  --color-secondary: #b4b0aa;
+  --color-faint: #7d7973;
+  --color-on: #1a0e08;
 
-  --color-accent: #ff7a45;
-  --color-soft: rgb(255 122 69 / 0.3);
+  --color-accent: #e2733c;
+  --color-soft: rgb(226 115 60 / 0.3);
+  --color-fire-hot: #ffc46b;
+  --color-fire-deep: #b8321e;
 
-  --color-passed: #3dd68c;
-  --color-failed: #f2555a;
-  --color-failed-bg: #241519;
-  --color-running: #3bc9db;
-  --color-running-bg: #122a30;
-  --color-flaky: #e86fcf;
-  --color-waiting: #6e9bff;
-  --color-skipped: #6a6679;
+  --color-passed: #93c2a4;
+  --color-failed: #e0533f;
+  --color-failed-bg: #2a1915;
+  --color-running: #76a4e4;
+  --color-running-bg: #172233;
+  --color-flaky: #d28fb8;
+  --color-waiting: #a89cc4;
+  --color-skipped: #7d7973;
+}
+
+/* The primary button's glaze: the accent, lit from above by the fire. */
+@utility bg-fire {
+  background: linear-gradient(
+    to bottom,
+    color-mix(in oklab, var(--color-fire-hot) 40%, var(--color-accent)),
+    var(--color-accent)
+  );
 }
 
 @layer base {
   :root {
     color-scheme: dark;
     /* Terminal colours 0-15 for the log (log/palette.ts), per theme. */
-    --ansi-0: #4a4757;
-    --ansi-1: #f2555a;
-    --ansi-2: #3dd68c;
+    --ansi-0: #4a4743;
+    --ansi-1: #e0533f;
+    --ansi-2: #93c2a4;
     --ansi-3: #e8b85c;
-    --ansi-4: #6e9bff;
-    --ansi-5: #e86fcf;
-    --ansi-6: #3bc9db;
-    --ansi-7: #c9c6d6;
-    --ansi-8: #6a6679;
-    --ansi-9: #ff7b7f;
-    --ansi-10: #6ee7a8;
+    --ansi-4: #76a4e4;
+    --ansi-5: #d28fb8;
+    --ansi-6: #7cc4c0;
+    --ansi-7: #cfcbc4;
+    --ansi-8: #7d7973;
+    --ansi-9: #f07c69;
+    --ansi-10: #b5dcc2;
     --ansi-11: #f5d07e;
-    --ansi-12: #94b4ff;
-    --ansi-13: #f29ae0;
-    --ansi-14: #7adbe8;
-    --ansi-15: #edebf5;
-    --log-bg: #17161f;
+    --ansi-12: #9dbff0;
+    --ansi-13: #e8b0d2;
+    --ansi-14: #a3dad6;
+    --ansi-15: #edebe7;
+    --log-bg: #1c1b1a;
   }
 
   /* The light theme: picked, or the OS's when nothing was picked. The two
      blocks are the same tokens. */
   :root[data-theme="light"] {
-    --color-bg: #fcfcfd;
-    --color-base: #f7f7f9;
-    --color-canvas: #f1f1f4;
-    --color-surface: #ffffff;
-    --color-raised: #f4f4f7;
-    --color-hover: #ececf1;
-    --color-subtle: #e6e6ec;
-    --color-strong: #d3d3dc;
-    --color-dot: #d4d4dc;
-    --color-primary: #16151d;
-    --color-secondary: #5b5868;
-    --color-faint: #9693a3;
-    --color-on: #ffffff;
-    --color-accent: #de5a1f;
-    --color-soft: rgb(222 90 31 / 0.3);
-    --color-passed: #14a060;
-    --color-failed: #d93036;
-    --color-failed-bg: #fdeded;
-    --color-running: #0a93a6;
-    --color-running-bg: #e6f7f9;
-    --color-flaky: #b7369b;
-    --color-waiting: #2f66e0;
-    --color-skipped: #9693a3;
-    --ansi-0: #16151d;
-    --ansi-1: #c4262c;
-    --ansi-2: #13804c;
+    --color-bg: #fdfdfb;
+    --color-base: #f5f4f1;
+    --color-canvas: #efede9;
+    --color-surface: #fdfdfb;
+    --color-raised: #eceae6;
+    --color-hover: #e5e2dd;
+    --color-subtle: #dfdcd6;
+    --color-strong: #cfcbc4;
+    --color-dot: #d6d2cb;
+    --color-primary: #23211e;
+    --color-secondary: #5a5650;
+    --color-faint: #8c8780;
+    --color-on: #fff7ef;
+    --color-accent: #b8532a;
+    --color-soft: rgb(184 83 42 / 0.3);
+    --color-fire-hot: #e3802f;
+    --color-fire-deep: #8e2a17;
+    --color-passed: #4a7d60;
+    --color-failed: #a8322a;
+    --color-failed-bg: #f8e9e6;
+    --color-running: #2d5fa6;
+    --color-running-bg: #e8eef7;
+    --color-flaky: #9a4e7c;
+    --color-waiting: #6e6390;
+    --color-skipped: #8c8780;
+    --ansi-0: #23211e;
+    --ansi-1: #a8322a;
+    --ansi-2: #3f6e53;
     --ansi-3: #8a5f00;
-    --ansi-4: #2453c4;
-    --ansi-5: #a02d88;
-    --ansi-6: #08798a;
-    --ansi-7: #5b5868;
-    --ansi-8: #8a8798;
-    --ansi-9: #d93036;
-    --ansi-10: #14a060;
+    --ansi-4: #2d5fa6;
+    --ansi-5: #9a4e7c;
+    --ansi-6: #1d7c84;
+    --ansi-7: #5a5650;
+    --ansi-8: #8c8780;
+    --ansi-9: #c2442f;
+    --ansi-10: #4a7d60;
     --ansi-11: #a87400;
-    --ansi-12: #2f66e0;
-    --ansi-13: #b7369b;
-    --ansi-14: #0a93a6;
-    --ansi-15: #16151d;
-    --log-bg: #ffffff;
+    --ansi-12: #3a72c2;
+    --ansi-13: #b25f93;
+    --ansi-14: #2a8f97;
+    --ansi-15: #23211e;
+    --log-bg: #fdfdfb;
     color-scheme: light;
   }
 
   @media (prefers-color-scheme: light) {
     :root:not([data-theme="dark"]) {
-      --color-bg: #fcfcfd;
-      --color-base: #f7f7f9;
-      --color-canvas: #f1f1f4;
-      --color-surface: #ffffff;
-      --color-raised: #f4f4f7;
-      --color-hover: #ececf1;
-      --color-subtle: #e6e6ec;
-      --color-strong: #d3d3dc;
-      --color-dot: #d4d4dc;
-      --color-primary: #16151d;
-      --color-secondary: #5b5868;
-      --color-faint: #9693a3;
-      --color-on: #ffffff;
-      --color-accent: #de5a1f;
-      --color-soft: rgb(222 90 31 / 0.3);
-      --color-passed: #14a060;
-      --color-failed: #d93036;
-      --color-failed-bg: #fdeded;
-      --color-running: #0a93a6;
-      --color-running-bg: #e6f7f9;
-      --color-flaky: #b7369b;
-      --color-waiting: #2f66e0;
-      --color-skipped: #9693a3;
-      --ansi-0: #16151d;
-      --ansi-1: #c4262c;
-      --ansi-2: #13804c;
+      --color-bg: #fdfdfb;
+      --color-base: #f5f4f1;
+      --color-canvas: #efede9;
+      --color-surface: #fdfdfb;
+      --color-raised: #eceae6;
+      --color-hover: #e5e2dd;
+      --color-subtle: #dfdcd6;
+      --color-strong: #cfcbc4;
+      --color-dot: #d6d2cb;
+      --color-primary: #23211e;
+      --color-secondary: #5a5650;
+      --color-faint: #8c8780;
+      --color-on: #fff7ef;
+      --color-accent: #b8532a;
+      --color-soft: rgb(184 83 42 / 0.3);
+      --color-fire-hot: #e3802f;
+      --color-fire-deep: #8e2a17;
+      --color-passed: #4a7d60;
+      --color-failed: #a8322a;
+      --color-failed-bg: #f8e9e6;
+      --color-running: #2d5fa6;
+      --color-running-bg: #e8eef7;
+      --color-flaky: #9a4e7c;
+      --color-waiting: #6e6390;
+      --color-skipped: #8c8780;
+      --ansi-0: #23211e;
+      --ansi-1: #a8322a;
+      --ansi-2: #3f6e53;
       --ansi-3: #8a5f00;
-      --ansi-4: #2453c4;
-      --ansi-5: #a02d88;
-      --ansi-6: #08798a;
-      --ansi-7: #5b5868;
-      --ansi-8: #8a8798;
-      --ansi-9: #d93036;
-      --ansi-10: #14a060;
+      --ansi-4: #2d5fa6;
+      --ansi-5: #9a4e7c;
+      --ansi-6: #1d7c84;
+      --ansi-7: #5a5650;
+      --ansi-8: #8c8780;
+      --ansi-9: #c2442f;
+      --ansi-10: #4a7d60;
       --ansi-11: #a87400;
-      --ansi-12: #2f66e0;
-      --ansi-13: #b7369b;
-      --ansi-14: #0a93a6;
-      --ansi-15: #16151d;
-      --log-bg: #ffffff;
+      --ansi-12: #3a72c2;
+      --ansi-13: #b25f93;
+      --ansi-14: #2a8f97;
+      --ansi-15: #23211e;
+      --log-bg: #fdfdfb;
       color-scheme: light;
     }
   }

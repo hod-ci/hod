@@ -34,8 +34,12 @@ export function AppShell({
           className="flex items-center gap-2"
           aria-label="Kiln home"
         >
-          <img src="/favicon.svg" alt="" className="size-5" />
+          <img src="/favicon.svg" alt="" className="size-6" />
+          <span className="font-semibold text-[15px] text-primary tracking-tight">kiln</span>
         </Link>
+        <span aria-hidden className="text-faint">
+          /
+        </span>
         <nav aria-label="Breadcrumbs" className="flex min-w-0 items-center gap-1.5 text-[13px]">
           <Link
             to="/$org"
