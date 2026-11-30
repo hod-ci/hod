@@ -4,14 +4,16 @@
 //! and changes go to the audit log. Skipped when no Postgres is available.
 
 use kiln_api::{AuditPage, OrgMemberList, ProjectList, RunPage, User};
-use kiln_auth::{Action, Denied, Grants, Principal, ProjectRole, Role, UserId, authorize};
+use kiln_auth::{
+    Action, Denied, Grants, Principal, ProjectRole, Role, TokenRole, UserId, authorize,
+};
 use kiln_server::testing::{GitRepo, TEST_TOKEN, TestServer};
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::sse::SseStream;
 
-const PIPELINE: &str = r#"version: 0
+pub(crate) const PIPELINE: &str = r#"version: 0
 on:
   push: {}
 jobs:
@@ -21,15 +23,15 @@ jobs:
 
 /// A server with one project (one run) in org `acme`. Paths name it
 /// `APP`; [`Setup::send`] puts its name in.
-struct Setup {
-    s: TestServer,
-    c: reqwest::Client,
-    repo: GitRepo,
-    project: String,
+pub(crate) struct Setup {
+    pub(crate) s: TestServer,
+    pub(crate) c: reqwest::Client,
+    pub(crate) repo: GitRepo,
+    pub(crate) project: String,
 }
 
 impl Setup {
-    async fn new() -> Option<Setup> {
+    pub(crate) async fn new() -> Option<Setup> {
         let s = TestServer::start().await?;
         let repo = GitRepo::new("auth", &[(".kiln/pipeline.yaml", PIPELINE)]);
         let mut setup = Setup {
@@ -52,12 +54,12 @@ impl Setup {
         Some(setup)
     }
 
-    fn trigger_body(&self) -> Value {
+    pub(crate) fn trigger_body(&self) -> Value {
         let sha = self.repo.git(&["rev-parse", "HEAD"]);
         json!({"repo_url": self.repo.url(), "sha": sha, "ref": "refs/heads/main"})
     }
 
-    async fn send(
+    pub(crate) async fn send(
         &self,
         method: Method,
         path: &str,
@@ -74,6 +76,7 @@ impl Setup {
         );
         r = match who {
             As::Admin => r.bearer_auth(TEST_TOKEN),
+            As::Token(t) => r.bearer_auth(t),
             As::Session(cookie) => r
                 .header("cookie", cookie)
                 .header("sec-fetch-site", "same-origin"),
@@ -86,7 +89,7 @@ impl Setup {
     }
 
     /// A user with `role` in the org (none for `None`), signed in.
-    async fn user(&self, name: &str, role: Option<&str>) -> (UserId, As) {
+    pub(crate) async fn user(&self, name: &str, role: Option<&str>) -> (UserId, As) {
         let r = self
             .send(
                 Method::POST,
@@ -120,10 +123,31 @@ impl Setup {
 }
 
 /// Who sends a request.
-enum As {
+pub(crate) enum As {
     Admin,
+    /// A personal token.
+    Token(String),
     Session(String),
     Nobody,
+}
+
+impl Setup {
+    /// A personal token for the signed-in `who`, capped at `role`.
+    pub(crate) async fn token(&self, who: &As, role: &str) -> As {
+        let r = self
+            .send(
+                Method::POST,
+                "/orgs/acme/tokens",
+                who,
+                Some(json!({"name": "test", "role": role})),
+            )
+            .await;
+        let status = r.status();
+        let text = r.text().await.unwrap();
+        assert_eq!(status, StatusCode::CREATED, "{text}");
+        let t: kiln_api::CreatedToken = serde_json::from_str(&text).unwrap();
+        As::Token(t.token)
+    }
 }
 
 #[tokio::test]
@@ -198,6 +222,8 @@ async fn roles_give_what_the_table_says() {
     };
     let (owner, owner_s) = t.user("olive", Some("owner")).await;
     let (member, member_s) = t.user("max", Some("member")).await;
+    let owner_tok = As::Session(t.s.session_for(owner).await);
+    let member_tok = As::Session(t.s.session_for(member).await);
     let (viewer, viewer_s) = t.user("vera", Some("viewer")).await;
     let (manager, manager_s) = t.user("mona", Some("viewer")).await;
     let (outsider, outsider_s) = t.user("otto", None).await;
@@ -253,9 +279,45 @@ async fn roles_give_what_the_table_says() {
             grants(None, None),
             As::Nobody,
         ),
+        (
+            "owner's read token",
+            Principal::Token {
+                user: owner,
+                cap: TokenRole::Read,
+            },
+            grants(Some(Role::Owner), None),
+            t.token(&owner_tok, "read").await,
+        ),
+        (
+            "owner's run token",
+            Principal::Token {
+                user: owner,
+                cap: TokenRole::Run,
+            },
+            grants(Some(Role::Owner), None),
+            t.token(&owner_tok, "run").await,
+        ),
+        (
+            "member's manage token",
+            Principal::Token {
+                user: member,
+                cap: TokenRole::Manage,
+            },
+            grants(Some(Role::Member), None),
+            t.token(&member_tok, "manage").await,
+        ),
+        (
+            "owner's owner token",
+            Principal::Token {
+                user: owner,
+                cap: TokenRole::Owner,
+            },
+            grants(Some(Role::Owner), None),
+            t.token(&owner_tok, "owner").await,
+        ),
     ];
     let trigger = t.trigger_body();
-    let checks: [(Method, &str, Option<Value>, Action); 9] = [
+    let checks: [(Method, &str, Option<Value>, Action); 10] = [
         (
             Method::GET,
             "/orgs/acme/projects/APP/runs",
@@ -300,6 +362,12 @@ async fn roles_give_what_the_table_says() {
             Action::Runners,
         ),
         (Method::GET, "/orgs/acme/members", None, Action::OrgMembers),
+        (
+            Method::POST,
+            "/orgs/acme/tokens",
+            Some(json!({"name": "matrix"})),
+            Action::TokenCreate,
+        ),
     ];
     for (name, principal, g, who) in &callers {
         for (method, path, body, action) in &checks {
@@ -449,7 +517,7 @@ async fn public_projects_are_read_without_signing_in() {
 
 impl Setup {
     /// Opens the stream at `path` as `who`.
-    async fn stream(&self, path: &str, who: &As) -> SseStream {
+    pub(crate) async fn stream(&self, path: &str, who: &As) -> SseStream {
         let mut r = self.c.get(format!(
             "{}/api/v1{}",
             self.s.url,
@@ -457,6 +525,7 @@ impl Setup {
         ));
         r = match who {
             As::Admin => r.bearer_auth(TEST_TOKEN),
+            As::Token(t) => r.bearer_auth(t),
             As::Session(cookie) => r.header("cookie", cookie),
             As::Nobody => r,
         };
@@ -465,7 +534,7 @@ impl Setup {
 }
 
 /// Waits for `s` to close, skipping what it still sends.
-async fn closes(s: &mut SseStream) {
+pub(crate) async fn closes(s: &mut SseStream) {
     while s.next().await.is_some() {}
 }
 

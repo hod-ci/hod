@@ -28,4 +28,5 @@ mod server;
 mod sessions;
 mod sign_in;
 mod sse;
+mod tokens;
 mod webhooks;

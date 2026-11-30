@@ -18,6 +18,7 @@ mod runs;
 mod schedules;
 mod secrets;
 mod sessions;
+mod tokens;
 mod webhooks;
 
 use kiln_api::Chain;
@@ -74,7 +75,7 @@ impl Modify for Credentials {
         let components = openapi.components.get_or_insert_with(Default::default);
         let mut bearer = Http::new(HttpAuthScheme::Bearer);
         bearer.description = Some(
-            "The admin token (`KILN_ADMIN_TOKEN`). What a caller may do follows its roles (design/auth.md).".into(),
+            "The admin token (`KILN_ADMIN_TOKEN`), or a personal token (`kpat_`) acting for its user in one org, capped at its role. What a caller may do follows its roles (design/auth.md).".into(),
         );
         components.add_security_scheme("bearer_token", SecurityScheme::Http(bearer));
         // The web UI's session (rest-api.md, section 7): `__Host-kiln_session`
@@ -109,6 +110,11 @@ fn routes() -> OpenApiRouter<Arc<App>> {
         .routes(routes!(sessions::sign_out))
         .routes(routes!(sessions::providers))
         .routes(routes!(sessions::current))
+        .routes(routes!(tokens::create_token, tokens::list_tokens))
+        .routes(routes!(tokens::revoke_token))
+        .routes(routes!(tokens::current_token))
+        .routes(routes!(tokens::create_cli_code))
+        .routes(routes!(tokens::exchange_cli_code))
         .routes(routes!(runs::trigger_run, runs::list_runs))
         .routes(routes!(runs::list_projects))
         .routes(routes!(runs::list_project_runs))
@@ -217,6 +223,7 @@ pub(crate) fn router() -> Router<Arc<App>> {
 pub(crate) struct ApiError {
     status: StatusCode,
     detail: String,
+    code: Option<&'static str>,
 }
 
 impl ApiError {
@@ -224,6 +231,15 @@ impl ApiError {
         ApiError {
             status,
             detail: detail.into(),
+            code: None,
+        }
+    }
+
+    /// The same error with a code programs act on ([`Problem::code`]).
+    pub(crate) fn with_code(self, code: &'static str) -> Self {
+        ApiError {
+            code: Some(code),
+            ..self
         }
     }
 
@@ -267,6 +283,7 @@ impl IntoResponse for ApiError {
                 .to_string(),
             status: self.status.as_u16(),
             detail: self.detail,
+            code: self.code.map(str::to_string),
         };
         let mut r = (self.status, Json(problem)).into_response();
         r.headers_mut()

@@ -19,6 +19,9 @@ pub enum Kind {
     Session,
     /// Signs a browser in once, within a minute (`klogin_`).
     LoginCode,
+    /// Trades for a personal token once, within a minute: `kiln login`'s
+    /// loopback code (`kcli_`).
+    CliCode,
 }
 
 impl Kind {
@@ -31,6 +34,7 @@ impl Kind {
             Kind::Push => "kpush_",
             Kind::Session => "ksess_",
             Kind::LoginCode => "klogin_",
+            Kind::CliCode => "kcli_",
         }
     }
 }
@@ -40,6 +44,13 @@ pub fn new(kind: Kind) -> Result<String, getrandom::Error> {
     let mut b = [0u8; 32];
     getrandom::fill(&mut b)?;
     Ok(format!("{}{}", kind.prefix(), hex::encode(b)))
+}
+
+/// A new personal token (`kpat_`, with a checksum: kiln_auth::token).
+pub fn personal() -> Result<String, getrandom::Error> {
+    let mut b = [0u8; 32];
+    getrandom::fill(&mut b)?;
+    Ok(kiln_auth::token::format(&b))
 }
 
 /// SHA-256 of a token: tokens are stored only hashed.

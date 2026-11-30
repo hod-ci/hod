@@ -221,6 +221,11 @@ pub struct CurrentSession {
     /// The orgs the user has a role in, by name. Empty for a user nobody
     /// has given a role yet.
     pub orgs: Vec<Membership>,
+    /// The provider the session signed in through, which step-up sends the
+    /// user back to. Absent for sessions from login codes or the admin
+    /// token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
 }
 
 /// `POST /api/v1/sessions`: sign a browser in, with exactly one of a login
@@ -913,6 +918,12 @@ pub struct Problem {
     pub status: u16,
     /// What went wrong, for people.
     pub detail: String,
+    /// What went wrong, for programs, when they can do something about it.
+    /// `reauth`: a 401 for a session whose sign-in is too old for this
+    /// change (step-up, design/auth.md section 6); sign in again through
+    /// the session's provider and retry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
 }
 
 macro_rules! status_enum {
@@ -1566,6 +1577,149 @@ pub enum ProjectRole {
     Manage,
 }
 
+/// The most a personal token may do, lowest first; it also never does
+/// more than its user may. `read` reads; `run` also triggers, cancels and
+/// reruns runs and creates projects; `manage` also changes project
+/// settings, secrets and schedules; `owner` also the org's secrets,
+/// runners, members and settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum TokenRole {
+    /// Reads, as a viewer.
+    Read,
+    /// Also triggers, cancels and reruns runs.
+    Run,
+    /// Also changes project settings, secrets and schedules.
+    Manage,
+    /// Also the org's secrets, runners, members and settings.
+    Owner,
+}
+
+impl TokenRole {
+    /// The cap's name.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TokenRole::Read => "read",
+            TokenRole::Run => "run",
+            TokenRole::Manage => "manage",
+            TokenRole::Owner => "owner",
+        }
+    }
+}
+
+/// A personal token, without its secret.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct PersonalToken {
+    /// Token ID (a UUID).
+    pub id: String,
+    /// The org it works in.
+    pub org: String,
+    /// What it is for.
+    pub name: String,
+    /// The most it may do.
+    pub role: TokenRole,
+    /// Whose it is: the user's ID.
+    pub user: String,
+    /// The user's name.
+    pub user_name: String,
+    /// When it was made.
+    #[serde(with = "time::serde::rfc3339")]
+    #[cfg_attr(feature = "openapi", schema(value_type = String, format = DateTime))]
+    pub created_at: OffsetDateTime,
+    /// When it stops working.
+    #[serde(with = "time::serde::rfc3339")]
+    #[cfg_attr(feature = "openapi", schema(value_type = String, format = DateTime))]
+    pub expires_at: OffsetDateTime,
+    /// When it was last used, to the minute.
+    #[serde(
+        default,
+        with = "time::serde::rfc3339::option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>, format = DateTime))]
+    pub last_used_at: Option<OffsetDateTime>,
+}
+
+/// `GET /api/v1/orgs/{org}/tokens`: personal tokens, newest first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct PersonalTokenList {
+    /// The tokens.
+    pub tokens: Vec<PersonalToken>,
+}
+
+/// `POST /api/v1/orgs/{org}/tokens`: mint a personal token for yourself.
+/// Needs a browser session signed in under 10 minutes ago.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct CreateToken {
+    /// What it is for.
+    pub name: String,
+    /// The most it may do [default: the most your org role allows].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<TokenRole>,
+    /// How many days it lasts [default: 30, at most the org's
+    /// `token_max_days`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub days: Option<u32>,
+}
+
+/// A new personal token, shown this once.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct CreatedToken {
+    /// The token, starting with `kpat_`. Send it as `Authorization: Bearer`.
+    pub token: String,
+    /// What it is.
+    pub info: PersonalToken,
+}
+
+/// `POST /api/v1/orgs/{org}/tokens/cli-codes`: approve a token `kiln login`
+/// asked for. Needs a browser session signed in under 10 minutes ago.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct CreateCliCode {
+    /// The port `kiln login` listens on, on 127.0.0.1 (1024 to 65535).
+    pub port: u16,
+    /// The CLI's state, handed back to it unchanged.
+    pub state: String,
+    /// The CLI's PKCE challenge: base64url SHA-256 of its verifier (S256).
+    pub code_challenge: String,
+    /// What the token is for, such as `kiln on laptop`.
+    pub name: String,
+    /// The most it may do [default: the most your org role allows].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<TokenRole>,
+    /// How many days it lasts [default: 30].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub days: Option<u32>,
+}
+
+/// Where the browser goes next: `kiln login`'s loopback address, with a
+/// one-time code.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct CliCodeRedirect {
+    /// `http://127.0.0.1:<port>/callback?code=…&state=…`.
+    pub redirect: String,
+}
+
+/// `POST /api/v1/tokens/exchange`: trade a `kiln login` code and its PKCE
+/// verifier for the token.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct ExchangeCliCode {
+    /// The code from the loopback redirect.
+    pub code: String,
+    /// The verifier whose SHA-256 was the challenge.
+    pub code_verifier: String,
+}
+
 /// A user. Users are server-wide; orgs give them roles.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -1694,6 +1848,8 @@ pub struct Org {
     /// `"member"`, `"viewer"` or `""` (design/auth.md, section 5).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role_rule: Option<String>,
+    /// The longest a personal token may last, in days.
+    pub token_max_days: u32,
 }
 
 /// `PATCH /api/v1/orgs/{org}`: change an org's settings. Absent fields stay.
@@ -1708,6 +1864,10 @@ pub struct UpdateOrg {
     /// leaves the roles it gave.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub role_rule: Option<String>,
+    /// The longest a personal token may last, in days (1 to 3650). Tokens
+    /// made before keep their expiry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_max_days: Option<u32>,
 }
 
 /// `PATCH /api/v1/orgs/{org}/projects/{project}`: change a project's

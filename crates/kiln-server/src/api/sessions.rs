@@ -179,6 +179,7 @@ pub(super) async fn current(
             user: None,
             server_admin: true,
             orgs: Vec::new(),
+            provider: caller.provider().map(str::to_string),
         }));
     };
     let user = app.store.user(id).await?.ok_or_else(|| {
@@ -198,6 +199,7 @@ pub(super) async fn current(
         server_admin: user.is_server_admin(),
         user: Some(super::members::user_to_api(user)),
         orgs,
+        provider: caller.provider().map(str::to_string),
     }))
 }
 

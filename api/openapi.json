@@ -4743,6 +4743,273 @@
         }
       }
     },
+    "/api/v1/orgs/{org}/tokens": {
+      "get": {
+        "tags": [
+          "tokens"
+        ],
+        "summary": "List personal tokens in an org, newest first: yours, or with\n`all=true` everyone's (owners only). Never their secrets.",
+        "operationId": "list_tokens",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Org name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "all",
+            "in": "query",
+            "description": "Everyone's tokens in the org (owners only), not just yours.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonalTokenList"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`all` without the owner role",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such org",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "tokens"
+        ],
+        "summary": "Mint a personal token for yourself.",
+        "description": "Needs a browser session signed in under 10 minutes ago: a token can't\nmint another. The response is the only place the token appears.",
+        "operationId": "create_token",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Org name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateToken"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The new token, shown this once",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedToken"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A role above your own, or more days than the org allows",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or signed in too long ago (code `reauth`)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A token, or the admin token",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such org",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/tokens/cli-codes": {
+      "post": {
+        "tags": [
+          "tokens"
+        ],
+        "summary": "Approve a token `kiln login` asked for.",
+        "description": "Needs a browser session signed in under 10 minutes ago. Answers where\nto send the browser: `kiln login`'s address on 127.0.0.1, with a code\nthe CLI trades for the token within a minute.",
+        "operationId": "create_cli_code",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Org name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateCliCode"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CliCodeRedirect"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A bad port, state or challenge; a role above your own, or more days than the org allows",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or signed in too long ago (code `reauth`)",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A token, or the admin token",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such org",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/tokens/{id}": {
+      "delete": {
+        "tags": [
+          "tokens"
+        ],
+        "summary": "Revoke a personal token: your own, or as an owner anyone's in the org.\nIt stops working at once, and the streams it opened end.",
+        "operationId": "revoke_token",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Org name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Token ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Revoked"
+          },
+          "404": {
+            "description": "No such org, or no such token of yours",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{org}/webhooks/deliveries": {
       "get": {
         "tags": [
@@ -5421,6 +5688,81 @@
         "x-kiln-stability": "experimental"
       }
     },
+    "/api/v1/tokens/current": {
+      "get": {
+        "tags": [
+          "tokens"
+        ],
+        "summary": "The personal token this request was sent with: its org, cap and expiry.",
+        "operationId": "current_token",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonalToken"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The request wasn't sent with a personal token",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tokens/exchange": {
+      "post": {
+        "tags": [
+          "tokens"
+        ],
+        "summary": "Trade a `kiln login` code and its PKCE verifier for the token.",
+        "description": "Needs no credentials: the code works once, within a minute, and only\nwith the verifier whose SHA-256 the CLI sent when it asked.",
+        "operationId": "exchange_cli_code",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExchangeCliCode"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The new token, shown this once",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedToken"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A code that is used, expired or unknown, or the wrong verifier",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ]
+      }
+    },
     "/api/v1/users": {
       "get": {
         "tags": [
@@ -5572,6 +5914,70 @@
           }
         }
       },
+      "CliCodeRedirect": {
+        "type": "object",
+        "description": "Where the browser goes next: `kiln login`'s loopback address, with a\none-time code.",
+        "required": [
+          "redirect"
+        ],
+        "properties": {
+          "redirect": {
+            "type": "string",
+            "description": "`http://127.0.0.1:<port>/callback?code=…&state=…`."
+          }
+        }
+      },
+      "CreateCliCode": {
+        "type": "object",
+        "description": "`POST /api/v1/orgs/{org}/tokens/cli-codes`: approve a token `kiln login`\nasked for. Needs a browser session signed in under 10 minutes ago.",
+        "required": [
+          "port",
+          "state",
+          "code_challenge",
+          "name"
+        ],
+        "properties": {
+          "code_challenge": {
+            "type": "string",
+            "description": "The CLI's PKCE challenge: base64url SHA-256 of its verifier (S256)."
+          },
+          "days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How many days it lasts [default: 30].",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string",
+            "description": "What the token is for, such as `kiln on laptop`."
+          },
+          "port": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The port `kiln login` listens on, on 127.0.0.1 (1024 to 65535).",
+            "minimum": 0
+          },
+          "role": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TokenRole",
+                "description": "The most it may do [default: the most your org role allows]."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "type": "string",
+            "description": "The CLI's state, handed back to it unchanged."
+          }
+        },
+        "additionalProperties": false
+      },
       "CreateRunnerToken": {
         "type": "object",
         "description": "Create a registration token, which runners register with\n(runner-protocol.md, section 2).",
@@ -5637,6 +6043,40 @@
         },
         "additionalProperties": false
       },
+      "CreateToken": {
+        "type": "object",
+        "description": "`POST /api/v1/orgs/{org}/tokens`: mint a personal token for yourself.\nNeeds a browser session signed in under 10 minutes ago.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How many days it lasts [default: 30, at most the org's\n`token_max_days`].",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string",
+            "description": "What it is for."
+          },
+          "role": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TokenRole",
+                "description": "The most it may do [default: the most your org role allows]."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
       "CreateUser": {
         "type": "object",
         "description": "`POST /api/v1/users`: create a user. People who sign in through a\nprovider get one at their first sign-in (auth.md, section 5); a server\nadmin can also create them this way.",
@@ -5662,6 +6102,24 @@
         },
         "additionalProperties": false
       },
+      "CreatedToken": {
+        "type": "object",
+        "description": "A new personal token, shown this once.",
+        "required": [
+          "token",
+          "info"
+        ],
+        "properties": {
+          "info": {
+            "$ref": "#/components/schemas/PersonalToken",
+            "description": "What it is."
+          },
+          "token": {
+            "type": "string",
+            "description": "The token, starting with `kpat_`. Send it as `Authorization: Bearer`."
+          }
+        }
+      },
       "CurrentSession": {
         "type": "object",
         "description": "`GET /api/v1/sessions/current`: who the caller is. Experimental.",
@@ -5676,6 +6134,13 @@
               "$ref": "#/components/schemas/Membership"
             },
             "description": "The orgs the user has a role in, by name. Empty for a user nobody\nhas given a role yet."
+          },
+          "provider": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The provider the session signed in through, which step-up sends the\nuser back to. Absent for sessions from login codes or the admin\ntoken."
           },
           "server_admin": {
             "type": "boolean",
@@ -5794,6 +6259,25 @@
           "ignored",
           "failed"
         ]
+      },
+      "ExchangeCliCode": {
+        "type": "object",
+        "description": "`POST /api/v1/tokens/exchange`: trade a `kiln login` code and its PKCE\nverifier for the token.",
+        "required": [
+          "code",
+          "code_verifier"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "The code from the loopback redirect."
+          },
+          "code_verifier": {
+            "type": "string",
+            "description": "The verifier whose SHA-256 was the challenge."
+          }
+        },
+        "additionalProperties": false
       },
       "Fire": {
         "type": "object",
@@ -6951,7 +7435,8 @@
         "description": "An org's settings.",
         "required": [
           "name",
-          "default_project_role"
+          "default_project_role",
+          "token_max_days"
         ],
         "properties": {
           "default_project_role": {
@@ -6968,6 +7453,12 @@
               "null"
             ],
             "description": "The role rule: CEL over a sign-in's `claims`, giving `\"owner\"`,\n`\"member\"`, `\"viewer\"` or `\"\"` (design/auth.md, section 5)."
+          },
+          "token_max_days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The longest a personal token may last, in days.",
+            "minimum": 0
           }
         }
       },
@@ -7041,6 +7532,80 @@
           "allow"
         ]
       },
+      "PersonalToken": {
+        "type": "object",
+        "description": "A personal token, without its secret.",
+        "required": [
+          "id",
+          "org",
+          "name",
+          "role",
+          "user",
+          "user_name",
+          "created_at",
+          "expires_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it was made."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it stops working."
+          },
+          "id": {
+            "type": "string",
+            "description": "Token ID (a UUID)."
+          },
+          "last_used_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it was last used, to the minute."
+          },
+          "name": {
+            "type": "string",
+            "description": "What it is for."
+          },
+          "org": {
+            "type": "string",
+            "description": "The org it works in."
+          },
+          "role": {
+            "$ref": "#/components/schemas/TokenRole",
+            "description": "The most it may do."
+          },
+          "user": {
+            "type": "string",
+            "description": "Whose it is: the user's ID."
+          },
+          "user_name": {
+            "type": "string",
+            "description": "The user's name."
+          }
+        }
+      },
+      "PersonalTokenList": {
+        "type": "object",
+        "description": "`GET /api/v1/orgs/{org}/tokens`: personal tokens, newest first.",
+        "required": [
+          "tokens"
+        ],
+        "properties": {
+          "tokens": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PersonalToken"
+            },
+            "description": "The tokens."
+          }
+        }
+      },
       "Problem": {
         "type": "object",
         "description": "An error response (RFC 9457 problem details), served as\n`application/problem+json`.",
@@ -7051,6 +7616,13 @@
           "detail"
         ],
         "properties": {
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What went wrong, for programs, when they can do something about it.\n`reauth`: a 401 for a session whose sign-in is too old for this\nchange (step-up, design/auth.md section 6); sign in again through\nthe session's provider and retry."
+          },
           "detail": {
             "type": "string",
             "description": "What went wrong, for people."
@@ -8191,6 +8763,16 @@
           "timed_out"
         ]
       },
+      "TokenRole": {
+        "type": "string",
+        "description": "The most a personal token may do, lowest first; it also never does\nmore than its user may. `read` reads; `run` also triggers, cancels and\nreruns runs and creates projects; `manage` also changes project\nsettings, secrets and schedules; `owner` also the org's secrets,\nrunners, members and settings.",
+        "enum": [
+          "read",
+          "run",
+          "manage",
+          "owner"
+        ]
+      },
       "TriggerRun": {
         "type": "object",
         "description": "`POST /api/v1/orgs/{org}/runs`: start a manual run of a repository at a\ncommit. The project is created on the first trigger for a repository URL.",
@@ -8235,6 +8817,15 @@
               "null"
             ],
             "description": "The role rule, checked when saved; `\"\"` removes it. Removing it\nleaves the roles it gave."
+          },
+          "token_max_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The longest a personal token may last, in days (1 to 3650). Tokens\nmade before keep their expiry.",
+            "minimum": 0
           }
         },
         "additionalProperties": false
@@ -8388,7 +8979,7 @@
       "bearer_token": {
         "type": "http",
         "scheme": "bearer",
-        "description": "The admin token (`KILN_ADMIN_TOKEN`). What a caller may do follows its roles (design/auth.md)."
+        "description": "The admin token (`KILN_ADMIN_TOKEN`), or a personal token (`kpat_`) acting for its user in one org, capped at its role. What a caller may do follows its roles (design/auth.md)."
       },
       "session_cookie": {
         "type": "apiKey",

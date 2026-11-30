@@ -230,6 +230,15 @@ impl Store {
         Ok(hash.is_some())
     }
 
+    /// The name of org `org`.
+    pub async fn org_name(&self, org: OrgId) -> Result<String> {
+        Ok(
+            sqlx::query_scalar!("SELECT name FROM orgs WHERE id = $1", org.0)
+                .fetch_one(&self.pool)
+                .await?,
+        )
+    }
+
     /// The longest a token in `org` may last, in days.
     pub async fn token_max_days(&self, org: OrgId) -> Result<u32> {
         let d = sqlx::query_scalar!("SELECT token_max_days FROM orgs WHERE id = $1", org.0)

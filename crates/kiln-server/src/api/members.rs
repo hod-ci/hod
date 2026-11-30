@@ -21,6 +21,9 @@ use uuid::Uuid;
 use super::{ApiError, ApiJson, ApiPath, ApiQuery, Caller, DEFAULT_LIMIT, MAX_LIMIT};
 use crate::App;
 
+/// The most an org may set `token_max_days` to: ten years.
+const MAX_TOKEN_DAYS: u32 = 3650;
+
 fn org_role(r: OrgRole) -> kiln_auth::Role {
     match r {
         OrgRole::Viewer => kiln_auth::Role::Viewer,
@@ -199,11 +202,25 @@ pub(super) async fn update_org(
             .await
             .map_err(|e| ApiError::bad_request(format!("role_rule: {e}")))?;
     }
+    if let Some(days) = req.token_max_days
+        && !(1..=MAX_TOKEN_DAYS).contains(&days)
+    {
+        return Err(ApiError::bad_request(format!(
+            "token_max_days: {days} isn't between 1 and {MAX_TOKEN_DAYS}"
+        )));
+    }
     if let Some(role) = req.default_project_role {
         app.store
             .set_default_project_role(org_id, project_role(role))
             .await?;
         let details = json!({ "default_project_role": project_role(role).as_str() });
+        caller
+            .audit(&app, org_id, Action::OrgSettings, "settings", details)
+            .await?;
+    }
+    if let Some(days) = req.token_max_days {
+        app.store.set_token_max_days(org_id, days).await?;
+        let details = json!({ "token_max_days": days });
         caller
             .audit(&app, org_id, Action::OrgSettings, "settings", details)
             .await?;
@@ -223,6 +240,7 @@ async fn org_to_api(app: &App, name: String, org: OrgId) -> Result<Org, ApiError
         name,
         default_project_role: project_role_to_api(app.store.default_project_role(org).await?),
         role_rule: app.store.role_rule(org).await?,
+        token_max_days: app.store.token_max_days(org).await?,
     })
 }
 

@@ -1,33 +1,53 @@
 //! The caller of an API request, and the proofs that it may act
 //! (design/auth.md, section 4).
 //!
-//! [`Caller`] is an extractor: the admin token as a bearer token, else a
-//! web UI session's cookie, else nobody. Handlers then ask it for an
+//! [`Caller`] is an extractor: the admin token or a personal `kpat_` token
+//! as a bearer token, else a web UI session's cookie, else nobody. Handlers then ask it for an
 //! [`OrgAccess`] or a [`ProjectAccess`] for the action they carry out. Those
 //! are made only here, after `kiln_auth::authorize` allowed the action, and
 //! carry the org's (and project's) IDs: a handler can't reach org data
 //! without one. `Store::org`, the one way to look an org up by name, is a
 //! disallowed method outside this file (clippy.toml).
+//!
+//! Step-up (design/auth.md, section 6): a change that
+//! [`kiln_auth::freshness`] marks needs a session signed in under
+//! [`STEP_UP`] ago, else a 401 with the problem code `reauth`. Tokens and
+//! the admin token act without one; minting a token needs a browser.
 
 use std::sync::Arc;
 
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, Method, StatusCode};
-use kiln_auth::{Action, Denied, Grants, Principal, UserId, authorize};
+use kiln_auth::{Action, Denied, Freshness, Grants, Principal, UserId, authorize, freshness};
 use kiln_store::{AuditActor, NewAuditEvent, OrgId, Project, Visible};
 
-use super::admin::{AuthError, cookie, same_origin, session_cookie_name};
+use super::admin::{AuthError, bearer, cookie, same_origin, session_cookie_name};
 use crate::App;
 use crate::api::ApiError;
 use crate::stream_gate::{StreamEnd, StreamSession};
 
+/// How recent a session's sign-in a step-up change needs.
+pub(crate) const STEP_UP: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+/// The problem code of a 401 asking a session to sign in again.
+pub(crate) const REAUTH: &str = "reauth";
+
 /// Who is calling.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(crate) struct Caller {
     principal: Principal,
-    /// The session the caller signed in with, if a session cookie.
+    /// The provider the caller's session signed in through, if one.
+    provider: Option<String>,
+    /// The session or personal token the caller authenticated with: its
+    /// streams end when it does.
     session: Option<StreamSession>,
+    /// A personal token's org and ID: it acts in that org only.
+    token: Option<(OrgId, uuid::Uuid)>,
+    /// A session whose sign-in is older than [`STEP_UP`].
+    stale_sign_in: bool,
+    /// The request changes something (not GET or HEAD): step-up applies.
+    writes: bool,
 }
 
 /// Proof that the caller may do an org-level action in an org.
@@ -109,13 +129,22 @@ impl Caller {
         method: &Method,
         headers: &HeaderMap,
     ) -> Result<Caller, ApiError> {
+        let writes = !matches!(*method, Method::GET | Method::HEAD);
+        let caller = |principal| Caller {
+            principal,
+            provider: None,
+            session: None,
+            token: None,
+            stale_sign_in: false,
+            writes,
+        };
+        if let Some(t) = bearer(headers)
+            && t.starts_with(kiln_auth::token::PREFIX)
+        {
+            return Caller::from_token(app, t, writes).await;
+        }
         match app.admin.verify(headers) {
-            Ok(()) => {
-                return Ok(Caller {
-                    principal: Principal::ServerAdmin,
-                    session: None,
-                });
-            }
+            Ok(()) => return Ok(caller(Principal::ServerAdmin)),
             Err(AuthError::Invalid) => {
                 return Err(ApiError::new(StatusCode::FORBIDDEN, "invalid token"));
             }
@@ -125,13 +154,10 @@ impl Caller {
         let Some(session) = cookie(headers, &name) else {
             // Anonymous callers only ever read (public projects): refuse a
             // change before its body is even parsed.
-            if !matches!(*method, Method::GET | Method::HEAD) {
+            if writes {
                 return Err(sign_in());
             }
-            return Ok(Caller {
-                principal: Principal::Anonymous,
-                session: None,
-            });
+            return Ok(caller(Principal::Anonymous));
         };
         let hash = crate::tokens::hash(session);
         let live = app
@@ -147,15 +173,56 @@ impl Caller {
         if !same_origin(method, headers, &app.public_url) {
             return Err(crate::api::cross_site());
         }
-        let idle_end = app.store.clock().now() + app.sessions.idle;
+        let now = app.store.clock().now();
+        let idle_end = now + app.sessions.idle;
         let session = hash.try_into().ok().map(|hash| StreamSession {
             hash,
             ends_at: live.expires_at.min(idle_end),
         });
         Ok(Caller {
-            principal: live.owner.map_or(Principal::ServerAdmin, Principal::User),
             session,
+            provider: live.provider,
+            stale_sign_in: now - live.authenticated_at > STEP_UP,
+            ..caller(live.owner.map_or(Principal::ServerAdmin, Principal::User))
         })
+    }
+
+    /// A caller with personal token `token`: its user, capped at its role,
+    /// in its org only. A malformed token is refused before any lookup.
+    async fn from_token(app: &App, token: &str, writes: bool) -> Result<Caller, ApiError> {
+        kiln_auth::token::check(token)
+            .map_err(|e| ApiError::new(StatusCode::UNAUTHORIZED, e.to_string()))?;
+        let hash = crate::tokens::hash(token);
+        let t = app.store.token_auth(&hash).await?.ok_or_else(|| {
+            ApiError::new(
+                StatusCode::UNAUTHORIZED,
+                "the token has expired or was revoked: run kiln login",
+            )
+        })?;
+        Ok(Caller {
+            principal: Principal::Token {
+                user: t.user,
+                cap: t.role,
+            },
+            provider: None,
+            session: hash.try_into().ok().map(|hash| StreamSession {
+                hash,
+                ends_at: t.expires_at,
+            }),
+            token: Some((t.org, t.id)),
+            stale_sign_in: false,
+            writes,
+        })
+    }
+
+    /// The provider the caller's session signed in through, if one.
+    pub(crate) fn provider(&self) -> Option<&str> {
+        self.provider.as_deref()
+    }
+
+    /// The personal token the caller authenticated with: its org and ID.
+    pub(crate) fn token(&self) -> Option<(OrgId, uuid::Uuid)> {
+        self.token
     }
 
     /// The token that ends the caller's stream of the org named `org`
@@ -167,7 +234,9 @@ impl Caller {
         let ended = app.streams.open(&app.stopping, org, self.session, now);
         // The session was checked before the stream could hear of its end:
         // a sign-out in between would be missed, so check it again.
-        if let Some(session) = self.session {
+        if let Some(session) = self.session
+            && self.token.is_none()
+        {
             app.store
                 .live_session(&session.hash, &app.admin.fingerprint(), app.sessions)
                 .await?
@@ -177,11 +246,19 @@ impl Caller {
                         "the session has ended: sign in again",
                     )
                 })?;
+        } else if let Some(session) = self.session {
+            app.store.token_auth(&session.hash).await?.ok_or_else(|| {
+                ApiError::new(
+                    StatusCode::UNAUTHORIZED,
+                    "the token has expired or was revoked: run kiln login",
+                )
+            })?;
         }
         Ok(ended)
     }
 
-    /// The signed-in user, if the caller is one (not the admin token).
+    /// The signed-in user, if the caller is one, through a session or a
+    /// personal token (not the admin token).
     pub(crate) fn user(&self) -> Option<UserId> {
         self.principal.user()
     }
@@ -324,6 +401,10 @@ impl Caller {
     )]
     async fn find_org(&self, app: &App, name: &str) -> Result<OrgId, ApiError> {
         match app.store.org(name).await? {
+            // A token answers for its own org only: others don't exist.
+            Some(org) if self.token.is_some_and(|(t, _)| t != org) => {
+                Err(ApiError::not_found(format!("no org {name:?}")))
+            }
             Some(org) => Ok(org),
             None if self.principal == Principal::Anonymous => Err(sign_in()),
             None => Err(ApiError::not_found(format!("no org {name:?}"))),
@@ -344,6 +425,19 @@ impl Caller {
                 StatusCode::FORBIDDEN,
                 "a token can't do this: sign in with a browser",
             ),
-        })
+        })?;
+        if self.writes && self.stale_sign_in && freshness(action) != Freshness::Any {
+            return Err(reauth());
+        }
+        Ok(())
     }
+}
+
+/// The 401 asking a session to sign in again before a step-up change.
+pub(crate) fn reauth() -> ApiError {
+    ApiError::new(
+        StatusCode::UNAUTHORIZED,
+        "this change needs a recent sign-in: sign in again, then retry",
+    )
+    .with_code(REAUTH)
 }
