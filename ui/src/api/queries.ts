@@ -11,6 +11,19 @@ export const serverQuery = queryOptions({
   staleTime: 5 * 60_000,
 })
 
+/** The providers people sign in with. Needs no session. */
+export const providersQuery = queryOptions({
+  queryKey: ['sign-in-providers'],
+  queryFn: () => call(api.GET('/api/v1/sessions/providers')),
+  staleTime: 5 * 60_000,
+})
+
+/** Who is signed in, and their orgs. */
+export const currentSessionQuery = queryOptions({
+  queryKey: ['session'],
+  queryFn: () => call(api.GET('/api/v1/sessions/current')),
+})
+
 export const projectsQuery = (org: string) =>
   queryOptions({
     queryKey: ['orgs', org, 'projects'],

@@ -1,17 +1,58 @@
-// "/": the server's org. Signed out, the login page.
-import { createFileRoute, redirect } from '@tanstack/react-router'
-import { isUnauthorized } from '~/api/client'
-import { serverQuery } from '~/api/queries'
+// "/": the server's org, or the first org the user has a role in. Signed
+// out, the login page. A user nobody gave a role yet sees that here
+// (docs/design/auth.md, section 5).
+import { useQueryClient } from '@tanstack/react-query'
+import { createFileRoute, redirect, useNavigate } from '@tanstack/react-router'
+import { api, isUnauthorized } from '~/api/client'
+import { currentSessionQuery, serverQuery } from '~/api/queries'
+import { Button } from '~/components/Button'
+import { Centered } from './__root'
 
 export const Route = createFileRoute('/')({
   beforeLoad: async ({ context }) => {
-    let org: string
-    try {
-      org = (await context.queryClient.ensureQueryData(serverQuery)).org
-    } catch (e) {
+    const [server, session] = await Promise.all([
+      context.queryClient.ensureQueryData(serverQuery),
+      context.queryClient.fetchQuery(currentSessionQuery),
+    ]).catch((e: unknown) => {
       if (isUnauthorized(e)) throw redirect({ to: '/login' })
       throw e
+    })
+    let org = server.org
+    if (!session.server_admin && !session.orgs.some((m) => m.org === org)) {
+      const first = session.orgs[0]
+      if (!first) return { name: session.user?.name }
+      org = first.org
     }
     throw redirect({ to: '/$org', params: { org } })
   },
+  component: NoOrg,
 })
+
+/** Signed in, with no role anywhere yet. */
+function NoOrg() {
+  const { name } = Route.useRouteContext()
+  const qc = useQueryClient()
+  const navigate = useNavigate()
+  const signOut = async () => {
+    await api.DELETE('/api/v1/sessions/current')
+    qc.clear()
+    await navigate({ to: '/login' })
+  }
+  return (
+    <Centered>
+      <div className="mb-4 flex items-center gap-2">
+        <img src="/favicon.svg" alt="" className="size-6" />
+        <h1 className="font-semibold text-[17px]">
+          {name ? `Welcome, ${name}` : 'Welcome to Kiln'}
+        </h1>
+      </div>
+      <p className="text-secondary">
+        You're not a member of any org yet. Ask an org owner to give you a role, then reload this
+        page.
+      </p>
+      <div className="pt-2">
+        <Button onClick={() => void signOut()}>Sign out</Button>
+      </div>
+    </Centered>
+  )
+}

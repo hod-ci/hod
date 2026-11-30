@@ -1137,7 +1137,8 @@ export interface paths {
       path?: never
       cookie?: never
     }
-    get?: never
+    /** Who the caller is, and their orgs. Experimental. */
+    get: operations['current']
     put?: never
     post?: never
     /**
@@ -1145,6 +1146,26 @@ export interface paths {
      *     own pages. Experimental.
      */
     delete: operations['sign_out']
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/sessions/providers': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /**
+     * The providers people sign in with: the login page lists them, and
+     *     `/login/<name>` starts a sign-in. Needs no token. Experimental.
+     */
+    get: operations['providers']
+    put?: never
+    post?: never
+    delete?: never
     options?: never
     head?: never
     patch?: never
@@ -1253,6 +1274,17 @@ export interface components {
       name: string
       /** @description Make the user a server admin. */
       server_admin?: boolean
+    }
+    /** @description `GET /api/v1/sessions/current`: who the caller is. Experimental. */
+    CurrentSession: {
+      /**
+       * @description The orgs the user has a role in, by name. Empty for a user nobody
+       *     has given a role yet.
+       */
+      orgs: components['schemas']['Membership'][]
+      /** @description May do anything in every org. */
+      server_admin: boolean
+      user?: components['schemas']['User'] | null
     }
     /** @description A webhook delivery: what a forge sent, and what Kiln did with it. */
     Delivery: {
@@ -1894,12 +1926,24 @@ export interface components {
      * @enum {string}
      */
     MarkLevel: 'error' | 'warning' | 'notice'
+    /** @description A signed-in user's role in an org. */
+    Membership: {
+      /** @description Org name. */
+      org: string
+      /** @description The user's role there. */
+      role: components['schemas']['OrgRole']
+    }
     /** @description An org's settings. */
     Org: {
       /** @description The project role every member gets. */
       default_project_role: components['schemas']['ProjectRole']
       /** @description Org name. */
       name: string
+      /**
+       * @description The role rule: CEL over a sign-in's `claims`, giving `"owner"`,
+       *     `"member"`, `"viewer"` or `""` (docs/design/auth.md, section 5).
+       */
+      role_rule?: string | null
     }
     /** @description A user's membership of an org. */
     OrgMember: {
@@ -2498,6 +2542,18 @@ export interface components {
       /** @description The admin token. */
       token?: string | null
     }
+    /** @description A provider people sign in with: `/login/<name>` starts it. */
+    SignInProvider: {
+      /** @description `github` (Kiln's GitHub App) or `oidc`. */
+      kind: string
+      /** @description Its name in `/login/<name>`. */
+      name: string
+    }
+    /** @description `GET /api/v1/sessions/providers`: the providers people sign in with. */
+    SignInProviders: {
+      /** @description GitHub first, then the OIDC providers in config order. */
+      providers: components['schemas']['SignInProvider'][]
+    }
     /** @description One step of a job attempt. */
     Step: {
       /** @description Its failure is allowed (`allow_failure:`): the job went on. */
@@ -2554,6 +2610,11 @@ export interface components {
     /** @description `PATCH /api/v1/orgs/{org}`: change an org's settings. Absent fields stay. */
     UpdateOrg: {
       default_project_role?: components['schemas']['ProjectRole'] | null
+      /**
+       * @description The role rule, checked when saved; `""` removes it. Removing it
+       *     leaves the roles it gave.
+       */
+      role_rule?: string | null
     }
     /**
      * @description `PATCH /api/v1/orgs/{org}/projects/{project}`: change a project's
@@ -2595,6 +2656,11 @@ export interface components {
     /** @description A user. Users are server-wide; orgs give them roles. */
     User: {
       /**
+       * @description May do anything in every org because the server's config names one
+       *     of their identities (`[auth] server_admins`).
+       */
+      config_admin?: boolean
+      /**
        * Format: date-time
        * @description When the user was created.
        */
@@ -2607,7 +2673,7 @@ export interface components {
       id: string
       /** @description Display name. */
       name: string
-      /** @description May do anything in every org. */
+      /** @description May do anything in every org: granted through the API. */
       server_admin: boolean
     }
     /** @description `GET /api/v1/users`: every user, oldest first. */
@@ -2677,6 +2743,15 @@ export interface operations {
         }
         content: {
           'application/json': components['schemas']['Org']
+        }
+      }
+      /** @description A role rule that doesn't check */
+      400: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
         }
       }
       /** @description Not an owner of the org */
@@ -5688,6 +5763,34 @@ export interface operations {
       }
     }
   }
+  current: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['CurrentSession']
+        }
+      }
+      /** @description Not signed in */
+      401: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+    }
+  }
   sign_out: {
     parameters: {
       query?: never
@@ -5711,6 +5814,25 @@ export interface operations {
         }
         content: {
           'application/problem+json': components['schemas']['Problem']
+        }
+      }
+    }
+  }
+  providers: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['SignInProviders']
         }
       }
     }
