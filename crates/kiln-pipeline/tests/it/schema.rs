@@ -224,6 +224,26 @@ fn real_pipelines_pass() {
     }
 }
 
+/// Spellings the compiler accepts that no example uses: an empty mapping
+/// written as a bare key, and output types with spaces.
+#[test]
+fn compiler_shorthands_pass() {
+    const BASE: &str = "version: 0\non: [push]\nvars:\njobs:\n  a:\n";
+    let jobs = [
+        "    env:\n    services:\n    steps:\n      - run: x\n        env:\n        outputs:\n",
+        "    steps:\n      - run: x\n        outputs: {a: list( string ), b: ' int '}\n",
+    ];
+    let mut checker = Checker::new(kiln_proto::DESCRIPTOR_SET).unwrap();
+    for job in jobs {
+        let src = format!("{BASE}{job}");
+        if let Err(d) = kiln_pipeline::compile("p.yaml", &src, &mut checker) {
+            panic!("the compiler refuses\n{src}\n{d}");
+        }
+        let found = problems(&src);
+        assert!(found.is_empty(), "{src}\n{}", found.join("\n"));
+    }
+}
+
 /// Mistakes the compiler refuses, which an editor should flag too.
 #[test]
 fn near_misses_fail() {

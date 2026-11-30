@@ -35,7 +35,7 @@ pub use compile::keys;
 
 /// The JSON Schema (draft-07) for `.kiln/pipeline.yaml`, for editors: it
 /// checks shapes, and the compiler checks the rest. Written by hand and
-/// tested against [`keys`] (`tests/it/schema.rs`); `kiln schema pipeline`
+/// tested against `keys` (`tests/it/schema.rs`); `kiln schema pipeline`
 /// prints it, and the docs site serves it.
 pub const PIPELINE_SCHEMA: &str = include_str!("../schema/pipeline.json");
 #[cfg(feature = "compile")]

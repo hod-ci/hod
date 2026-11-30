@@ -5,7 +5,7 @@ use buffa::MessageField;
 use kiln_proto::kiln::v1 as ir;
 use yaml_rust2::scanner::TScalarStyle;
 
-use super::names::closest;
+use super::names::{closest, one_of};
 use super::{CONCURRENCY_KEYS, Compiler, MAX_RETRIES, MatrixKeys, RETRY_KEYS, Scope};
 use crate::yaml::{Kind, Node};
 
@@ -87,7 +87,10 @@ impl Compiler<'_> {
                         .unwrap_or_default();
                     self.diags.add(
                         e.value.pos,
-                        format!("{w}: unknown policy {other:?}{hint}; use buffer_all, buffer_one, skip, cancel_other or allow"),
+                        format!(
+                            "{w}: unknown policy {other:?}{hint}; use {}",
+                            one_of(super::keys::CONCURRENCY_POLICIES)
+                        ),
                     );
                     ok = false;
                 }
@@ -264,7 +267,10 @@ impl Compiler<'_> {
                                 other => {
                                     self.diags.add(
                                         e.value.pos,
-                                        format!("{rwhat}: when: unknown {other:?}; use failure, timeout or error"),
+                                        format!(
+                                            "{rwhat}: when: unknown {other:?}; use {}",
+                                            one_of(super::keys::RETRY_WHEN)
+                                        ),
                                     );
                                     continue;
                                 }

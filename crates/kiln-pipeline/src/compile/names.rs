@@ -64,3 +64,13 @@ pub(super) fn first_line(s: &str, max: usize) -> String {
     }
     line
 }
+
+/// `a, b or c`: the values an error offers, from the list the compiler
+/// checks against, so the two can't drift apart.
+pub(super) fn one_of(values: &[&str]) -> String {
+    match values {
+        [] => String::new(),
+        [one] => (*one).to_owned(),
+        [rest @ .., last] => format!("{} or {last}", rest.join(", ")),
+    }
+}

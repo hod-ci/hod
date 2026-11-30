@@ -36,7 +36,10 @@
     },
     "vars": {
       "description": "Named CEL expressions, evaluated once per run; read as vars.<name>.",
-      "type": "object",
+      "type": [
+        "object",
+        "null"
+      ],
       "propertyNames": {
         "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
       },
@@ -145,7 +148,10 @@
     },
     "env": {
       "description": "Environment variables. Values are templates: ${{ … }} puts an expression's value in.",
-      "type": "object",
+      "type": [
+        "object",
+        "null"
+      ],
       "propertyNames": {
         "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
       },
@@ -494,7 +500,10 @@
     },
     "services": {
       "description": "Containers beside the job, sharing its network: steps reach them at localhost and at their name.",
-      "type": "object",
+      "type": [
+        "object",
+        "null"
+      ],
       "propertyNames": {
         "pattern": "^(?!localhost$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$"
       },
@@ -613,7 +622,10 @@
         },
         "with": {
           "description": "The component's inputs.",
-          "type": "object",
+          "type": [
+            "object",
+            "null"
+          ],
           "additionalProperties": {
             "anyOf": [
               {
@@ -657,12 +669,24 @@
         },
         "outputs": {
           "description": "Typed values the step writes, one file each in $KILN_OUTPUTS.",
-          "type": "object",
+          "type": [
+            "object",
+            "null"
+          ],
           "propertyNames": {
             "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
           },
           "additionalProperties": {
-            "$ref": "#/definitions/output_type"
+            "anyOf": [
+              {
+                "$ref": "#/definitions/output_type"
+              },
+              {
+                "description": "An output type written with spaces, such as list( string ).",
+                "type": "string",
+                "pattern": "^\\s*(s\\s*t\\s*r\\s*i\\s*n\\s*g|b\\s*o\\s*o\\s*l|i\\s*n\\s*t|l\\s*i\\s*s\\s*t\\s*\\(\\s*s\\s*t\\s*r\\s*i\\s*n\\s*g\\s*\\))\\s*$"
+              }
+            ]
           }
         },
         "push": {
@@ -829,7 +853,10 @@
         },
         "with": {
           "description": "The template's inputs.",
-          "type": "object"
+          "type": [
+            "object",
+            "null"
+          ]
         },
         "needs": {
           "description": "Jobs that must end first.",
