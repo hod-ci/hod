@@ -160,7 +160,7 @@ Decided with the user on 2026-11-27, from [design/research/oidc.md](research/oid
 - [x] **Fork runs get no identity,** checked at assignment and at every mint. There is no Kiln-side release rule: the trust policy is the rule.
 - [x] **`kiln local run`** signs nothing: each grant needs `--identity NAME=cmd:…` (run again before the token expires) or `file:…`.
 
-**Done:** a step on a real runner logs in to a real Vault's JWT auth with its token, and a role bound to another project's subject refuses it (`a_step_logs_in_to_vault_with_its_oidc_token`). [docs/self-hosting.md](../docs/content/self-hosting/index.md) shows AWS, GCP, Azure and Vault trust policies that check `sub` and `aud`.
+**Done:** a step on a real runner logs in to a real Vault's JWT auth with its token, and a role bound to another project's subject refuses it (`a_step_logs_in_to_vault_with_its_oidc_token`). [OIDC identity](../docs/content/self-hosting/oidc.md) shows AWS, GCP, Azure and Vault trust policies that check `sub` and `aud`.
 
 ## 7. The job is the boundary
 

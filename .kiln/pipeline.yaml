@@ -90,7 +90,7 @@ jobs:
   # and the build, which fails on dead links and anchors. It reads
   # api/openapi.json for the API reference page.
   docs:
-    if: changed("docs/**", "api/openapi.json", ".kiln/pipeline.yaml")
+    if: changed("docs/**", "api/openapi.json", "ui/scripts/licences.mjs", ".kiln/pipeline.yaml")
     image: node:24-slim
     cache:
       - paths: [/opt/pnpm-store]
@@ -105,12 +105,13 @@ jobs:
 
   # External links in the docs, checked at night rather than on every pull
   # request, so another site's outage never fails a build. The build
-  # checks internal links itself.
+  # checks internal links itself, so only http(s) links are checked here.
+  # Kiln's own repository is private for now, so it answers 404 to lychee.
   links:
     if: event.type == "schedule" && event.name == "nightly"
     image: lycheeverse/lychee:0.24.2-alpine
     steps:
-      - run: lychee --no-progress --exclude-path docs/node_modules 'docs/content/**/*.md' 'docs/content/**/*.mdx' README.md
+      - run: lychee --no-progress --scheme https --scheme http --exclude 'github\.com/itayporezky/kiln' --exclude-path docs/node_modules 'docs/content/**/*.md' 'docs/content/**/*.mdx' README.md
 
   celcheck:
     image: golang:1.27

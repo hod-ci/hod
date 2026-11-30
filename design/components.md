@@ -417,7 +417,7 @@ What C1 left for later:
   - every example passes `kiln component test`; the offline ones run in `just test`;
   - a `publish-components` job publishes `components/<name>` on a `<name>/v1.2.0` tag;
   - the cache presets move here later (KIL-129): they're Rust today.
-- [x] Docs: the lock format ([docs/content/reference/lock.md](../docs/content/reference/lock.md), for a Renovate manager), `[components]` in [self-hosting.md](../docs/content/self-hosting/index.md).
+- [x] Docs: the lock format ([docs/content/reference/lock.md](../docs/content/reference/lock.md), for a Renovate manager), `[components]` in [Components](../docs/content/self-hosting/components.md).
 
 **Done when** (status 2026-11-28):
 - [ ] Kiln's own pipeline uses `kiln/install-release` from a registry, locked by digest, in place of install-squawk and the cargo-deny and nextest scripts. This waits for publishing to ghcr.io and the real project key (KIL-130); the same path is tested end to end against zot;

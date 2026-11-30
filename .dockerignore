@@ -12,3 +12,6 @@ fuzz/target/
 # The web UI's packages and build: the image builds them itself.
 ui/node_modules/
 ui/dist/
+# The docs site's packages and build: not part of the image.
+docs/node_modules/
+docs/doc_build/

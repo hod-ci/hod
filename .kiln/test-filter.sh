@@ -20,18 +20,26 @@ if [ -z "$base" ] || ! changed=$(git diff --name-only "$base...HEAD" 2>/dev/null
     exit
 fi
 filter=
+add() {
+    case " $filter " in
+    *"rdeps($1)"*) ;;
+    *) filter="${filter:+$filter | }rdeps($1)" ;;
+    esac
+}
 for f in $changed; do
     case "$f" in
     crates/*/*)
         crate=${f#crates/}
-        crate=${crate%%/*}
-        case " $filter " in
-        *"rdeps($crate)"*) ;;
-        *) filter="${filter:+$filter | }rdeps($crate)" ;;
-        esac
+        add "${crate%%/*}"
         ;;
-    # Docs, design docs, research, the README and the fuzz targets (fuzzed
-    # at night) change no test.
+    # Docs that tests read: the runner's reference (kiln-runner), the docs
+    # pages and the README, whose pipelines and generated CLI reference the
+    # kiln crate checks, and the example components (kiln-pipeline).
+    docs/content/reference/runner.md) add kiln-runner ;;
+    docs/content/* | README.md) add kiln ;;
+    docs/examples/*) add kiln-pipeline ;;
+    # Other docs, design docs, research and the fuzz targets (fuzzed at
+    # night) change no test.
     docs/* | design/* | *.md | LICENSE* | LICENSES/* | fuzz/*) ;;
     # The workspace, toolchain and test settings, protos, the API document,
     # the pipeline, the test services: everything.
