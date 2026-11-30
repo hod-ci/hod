@@ -71,7 +71,7 @@ The fastest path to Kiln running its own pipeline on its own server, with the mi
   - [x] the server keeps each running job's log in memory and writes the complete log to blob storage when the job ends;
   - [x] one server only; fan-out across servers comes with multiple servers (milestone 4).
 - [x] CLI, on the REST API ([rest-api.md](rest-api.md)):
-  - [x] `kiln run`;
+  - [x] `kiln run list`;
   - [x] `kiln logs <project>#<number> [-f]`: `-f` polls the log endpoint with byte offsets until the run ends;
   - [x] `kiln cancel <project>#<number>`.
 - [x] `compose.yaml` gains a `kiln runner`.
