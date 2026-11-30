@@ -568,3 +568,59 @@ async fn changes_go_to_the_audit_log() {
     let r = t.send(Method::GET, "/orgs/acme/audit", &member, None).await;
     assert_eq!(r.status(), StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn a_users_login_code_signs_the_browser_in_as_that_user() {
+    let Some(t) = Setup::new().await else {
+        return;
+    };
+    let r = t
+        .send(
+            Method::POST,
+            "/users",
+            &As::Admin,
+            Some(json!({"name": "root", "server_admin": true})),
+        )
+        .await;
+    assert_eq!(r.status(), StatusCode::CREATED);
+    let user: User = r.json().await.unwrap();
+    let session = As::Session(
+        t.s.session_for(UserId::from_uuid(user.id.parse().unwrap()))
+            .await,
+    );
+    let r = t
+        .send(Method::POST, "/sessions/codes", &session, None)
+        .await;
+    assert_eq!(r.status(), StatusCode::CREATED);
+    let code: kiln_api::LoginCode = r.json().await.unwrap();
+    let r = t
+        .send(
+            Method::POST,
+            "/sessions",
+            &As::Nobody,
+            Some(json!({"code": code.code})),
+        )
+        .await;
+    assert_eq!(r.status(), StatusCode::NO_CONTENT);
+    let cookie = r.headers()["set-cookie"].to_str().unwrap();
+    let cookie = As::Session(cookie.split(';').next().unwrap().to_string());
+    // The new session is the user's, not the admin token's: it is
+    // recorded as the user, and ends with the user's access.
+    let r = t
+        .send(
+            Method::PATCH,
+            "/orgs/acme",
+            &cookie,
+            Some(json!({"default_project_role": "read"})),
+        )
+        .await;
+    assert_eq!(r.status(), StatusCode::OK);
+    let page: AuditPage = t
+        .send(Method::GET, "/orgs/acme/audit?limit=1", &As::Admin, None)
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(page.events[0].action, "OrgSettings");
+    assert_eq!(page.events[0].actor, user.id);
+}

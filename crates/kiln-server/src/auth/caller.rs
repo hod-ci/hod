@@ -150,7 +150,8 @@ impl Caller {
         })
     }
 
-    fn user(&self) -> Option<UserId> {
+    /// The signed-in user, if the caller is one (not the admin token).
+    pub(crate) fn user(&self) -> Option<UserId> {
         match self.principal {
             Principal::User(u) => Some(u),
             Principal::Anonymous | Principal::ServerAdmin => None,
@@ -185,7 +186,11 @@ impl Caller {
         project: &str,
         action: Action,
     ) -> Result<ProjectAccess, ApiError> {
-        let missing = || format!("no project {project:?}");
+        let missing = || {
+            format!(
+                "no project {project:?}: projects are created by their first run (kiln run trigger)"
+            )
+        };
         let org_id = self.find_org(app, org).await?;
         let Some(p) = app.store.project(org_id, project).await? else {
             return Err(match self.principal {

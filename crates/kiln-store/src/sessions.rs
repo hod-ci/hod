@@ -43,13 +43,21 @@ impl Default for SessionLimits {
 pub const LOGIN_CODE_LIFETIME: Duration = Duration::from_secs(60);
 
 impl Store {
-    /// Keeps a login code for [`LOGIN_CODE_LIFETIME`].
-    pub async fn create_login_code(&self, code_hash: &[u8], admin: &[u8]) -> Result<()> {
+    /// Keeps a login code for [`LOGIN_CODE_LIFETIME`], made while the
+    /// admin token was `admin`, by `user` (or by the admin token itself).
+    /// A user's code signs the browser in as that user.
+    pub async fn create_login_code(
+        &self,
+        code_hash: &[u8],
+        admin: &[u8],
+        user: Option<UserId>,
+    ) -> Result<()> {
         sqlx::query!(
-            "INSERT INTO ui_login_codes (code_hash, admin, expires_at)
-             VALUES ($1, $2, kiln_now() + make_interval(secs => $3))",
+            "INSERT INTO ui_login_codes (code_hash, admin, user_id, expires_at)
+             VALUES ($1, $2, $3, kiln_now() + make_interval(secs => $4))",
             code_hash,
             admin,
+            user.map(UserId::as_uuid),
             LOGIN_CODE_LIFETIME.as_secs_f64()
         )
         .execute(&self.pool)
@@ -57,18 +65,25 @@ impl Store {
         Ok(())
     }
 
-    /// Uses up a login code: whether it existed, hadn't expired and was
-    /// made with the admin token `admin`. A code works once, even when two
-    /// requests race with it.
-    pub async fn use_login_code(&self, code_hash: &[u8], admin: &[u8]) -> Result<bool> {
+    /// Uses up a login code: who made it (`Some(None)` for the admin
+    /// token, `Some(Some(user))` for a user), if it existed, hadn't expired
+    /// and was made with the admin token `admin`. A code works once, even
+    /// when two requests race with it.
+    pub async fn use_login_code(
+        &self,
+        code_hash: &[u8],
+        admin: &[u8],
+    ) -> Result<Option<Option<UserId>>> {
         let row = sqlx::query!(
             "DELETE FROM ui_login_codes WHERE code_hash = $1
-             RETURNING expires_at > kiln_now() AS \"live!\", admin",
+             RETURNING expires_at > kiln_now() AS \"live!\", admin, user_id",
             code_hash
         )
         .fetch_optional(&self.pool)
         .await?;
-        Ok(row.is_some_and(|r| r.live && r.admin == admin))
+        Ok(row
+            .filter(|r| r.live && r.admin == admin)
+            .map(|r| r.user_id.map(UserId::from_uuid)))
     }
 
     /// Starts a session for `owner`.

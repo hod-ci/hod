@@ -36,7 +36,11 @@ pub(super) async fn create_login_code(
     let code =
         tokens::new(Kind::LoginCode).map_err(|e| ApiError::internal(format!("random: {e}")))?;
     app.store
-        .create_login_code(&tokens::hash(&code), &app.admin.fingerprint())
+        .create_login_code(
+            &tokens::hash(&code),
+            &app.admin.fingerprint(),
+            caller.user(),
+        )
         .await?;
     let expires_at = app.clock.now() + LOGIN_CODE_LIFETIME;
     Ok((StatusCode::CREATED, Json(LoginCode { code, expires_at })))
@@ -68,29 +72,31 @@ pub(super) async fn sign_in(
         return Err(cross_site());
     }
     let admin = app.admin.fingerprint();
-    let ok = match (req.code, req.token) {
+    // Who the session is for: the admin token, or the user who made the
+    // code, so that session ends with the user's own access.
+    let owner = match (req.code, req.token) {
         (Some(code), None) => {
             app.store
                 .use_login_code(&tokens::hash(&code), &admin)
                 .await?
         }
-        (None, Some(token)) => app.admin.accepts(&token),
+        (None, Some(token)) => app.admin.accepts(&token).then_some(None),
         _ => return Err(ApiError::bad_request("give exactly one of code and token")),
     };
-    if !ok {
+    let Some(user) = owner else {
         return Err(ApiError::new(
             StatusCode::FORBIDDEN,
             "that code or token isn't valid: a code works once, for a minute",
         ));
-    }
+    };
     let session =
         tokens::new(Kind::Session).map_err(|e| ApiError::internal(format!("random: {e}")))?;
+    let owner = match user {
+        Some(u) => kiln_store::SessionOwner::User(u),
+        None => kiln_store::SessionOwner::Admin(&admin),
+    };
     app.store
-        .create_session(
-            &tokens::hash(&session),
-            kiln_store::SessionOwner::Admin(&admin),
-            app.sessions,
-        )
+        .create_session(&tokens::hash(&session), owner, app.sessions)
         .await?;
     let max_age = app.sessions.max.as_secs();
     Ok(with_cookie(&app, &session, max_age))

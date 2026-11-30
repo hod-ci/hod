@@ -82,6 +82,14 @@ ALTER TABLE ui_sessions ADD CONSTRAINT ui_sessions_user_id_fkey
 ALTER TABLE ui_sessions ADD CONSTRAINT ui_sessions_one_owner
     CHECK ((admin IS NULL) <> (user_id IS NULL)) NOT VALID;
 
+-- A login code a user made (a server admin signed in as themselves) signs
+-- the browser in as that user, not as the admin token, so the session ends
+-- with the user's own access. `admin` still records the token, so changing
+-- it ends codes as before.
+ALTER TABLE ui_login_codes ADD COLUMN user_id uuid;
+ALTER TABLE ui_login_codes ADD CONSTRAINT ui_login_codes_user_id_fkey
+    FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE NOT VALID;
+
 -- Who changed what in an org, newest first (auth.md, section 2). It names
 -- its target rather than referencing it, so it outlives what it names.
 CREATE TABLE audit_events (

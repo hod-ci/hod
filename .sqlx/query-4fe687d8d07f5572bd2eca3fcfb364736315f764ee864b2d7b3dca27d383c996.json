@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "DELETE FROM ui_login_codes WHERE code_hash = $1\n             RETURNING expires_at > kiln_now() AS \"live!\", admin",
+  "query": "DELETE FROM ui_login_codes WHERE code_hash = $1\n             RETURNING expires_at > kiln_now() AS \"live!\", admin, user_id",
   "describe": {
     "columns": [
       {
@@ -19,6 +19,17 @@
             "name": "admin"
           }
         }
+      },
+      {
+        "ordinal": 2,
+        "name": "user_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "ui_login_codes",
+            "name": "user_id"
+          }
+        }
       }
     ],
     "parameters": {
@@ -28,8 +39,9 @@
     },
     "nullable": [
       null,
-      false
+      false,
+      true
     ]
   },
-  "hash": "acf161cf913e503ce538280d839ca80437ca55ada17432c0c799a0230ffbac48"
+  "hash": "4fe687d8d07f5572bd2eca3fcfb364736315f764ee864b2d7b3dca27d383c996"
 }
