@@ -67,8 +67,12 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Compile a pipeline and report problems
-    Validate(FileArg),
+    /// Compile a pipeline and report problems; -o json prints the compiled
+    /// pipeline (kiln.v1.Pipeline)
+    #[command(after_help = "Examples:
+  kiln validate
+  kiln validate -o json | jq '.jobs[].name'")]
+    Validate(ValidateArgs),
     /// Show what a pipeline would do for an event, without running it
     #[command(after_help = "Examples:
   kiln plan                                     a push of this branch
@@ -81,8 +85,7 @@ enum Cmd {
   kiln run --job test            test and the jobs it needs
   kiln run --network host        when containers can't reach the internet")]
     Run(run::RunArgs),
-    /// Print the compiled pipeline IR (kiln.v1.Pipeline) as JSON
-    Compile(FileArg),
+
     /// Save a server and its admin token, so other commands need neither
     #[command(after_help = "Examples:
   kiln login https://ci.example.com                            asks for the token
@@ -143,6 +146,14 @@ pub(crate) struct FileArg {
     /// Pipeline file [default: .kiln/pipeline.yaml in the current directory or the repository root]
     #[arg(short, long, value_name = "FILE")]
     file: Option<PathBuf>,
+}
+
+#[derive(Args)]
+struct ValidateArgs {
+    #[command(flatten)]
+    file: FileArg,
+    #[command(flatten)]
+    output: output::OutputArg,
 }
 
 #[derive(Args)]
@@ -227,25 +238,19 @@ fn run(cmd: Cmd) -> Result<ExitCode> {
             println!("kiln {VERSION}");
             Ok(ExitCode::SUCCESS)
         }
-        Cmd::Validate(f) => {
-            let (path, compiled) = load(&f)?;
+        Cmd::Validate(args) => {
+            let (path, compiled) = load(&args.file)?;
             let Some(p) = compiled else {
                 return Ok(ExitCode::FAILURE);
             };
-            let exprs = count_exprs(&p.ir);
-            println!(
-                "{}: ok ({} jobs, {exprs} expressions type-checked)",
-                path.display(),
-                p.ir.jobs.len()
-            );
-            Ok(ExitCode::SUCCESS)
-        }
-        Cmd::Compile(f) => {
-            let (_, compiled) = load(&f)?;
-            let Some(p) = compiled else {
-                return Ok(ExitCode::FAILURE);
-            };
-            println!("{}", serde_json::to_string_pretty(&p.ir)?);
+            args.output.print(&p.ir, || {
+                format!(
+                    "{}: ok ({} jobs, {} expressions type-checked)\n",
+                    path.display(),
+                    p.ir.jobs.len(),
+                    count_exprs(&p.ir)
+                )
+            })?;
             Ok(ExitCode::SUCCESS)
         }
         Cmd::Plan(args) => {

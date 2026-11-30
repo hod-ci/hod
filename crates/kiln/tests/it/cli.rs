@@ -177,8 +177,8 @@ fn plan_expand_shows_what_cache_presets_become() {
 }
 
 #[test]
-fn compile_prints_ir_json() {
-    let out = kiln(&["compile"]);
+fn validate_prints_ir_json() {
+    let out = kiln(&["validate", "-o", "json"]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     let ir: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(ir["sourcePath"], ".kiln/pipeline.yaml");

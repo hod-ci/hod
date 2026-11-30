@@ -12,10 +12,9 @@ Kiln CI: validate, plan and run pipelines
 Usage: kiln <COMMAND>
 
 Pipelines, on this machine:
-  validate    Compile a pipeline and report problems
+  validate    Compile a pipeline and report problems; -o json prints the compiled pipeline (kiln.v1.Pipeline)
   plan        Show what a pipeline would do for an event, without running it
   run         Run a pipeline on this machine, in Docker containers
-  compile     Print the compiled pipeline IR (kiln.v1.Pipeline) as JSON
   component   Write and test step components: `kiln component init`, `kiln component test`
   components  Lock the published components a pipeline uses: `kiln components update` writes kiln.lock
 
@@ -48,7 +47,7 @@ Options:
 ## kiln validate
 
 ```text
-Compile a pipeline and report problems
+Compile a pipeline and report problems; -o json prints the compiled pipeline (kiln.v1.Pipeline)
 
 Usage: kiln validate [OPTIONS]
 
@@ -56,8 +55,22 @@ Options:
   -f, --file <FILE>
           Pipeline file [default: .kiln/pipeline.yaml in the current directory or the repository root]
 
+  -o, --output <OUTPUT>
+          Output format
+
+          Possible values:
+          - table: Columns for people
+          - json:  The API's JSON
+          - yaml:  The API's fields as YAML
+
+          [default: table]
+
   -h, --help
-          Print help
+          Print help (see a summary with '-h')
+
+Examples:
+  kiln validate
+  kiln validate -o json | jq '.jobs[].name'
 ```
 
 ## kiln plan
@@ -191,21 +204,6 @@ Examples:
   kiln run                       every job a push of this branch would run
   kiln run --job test            test and the jobs it needs
   kiln run --network host        when containers can't reach the internet
-```
-
-## kiln compile
-
-```text
-Print the compiled pipeline IR (kiln.v1.Pipeline) as JSON
-
-Usage: kiln compile [OPTIONS]
-
-Options:
-  -f, --file <FILE>
-          Pipeline file [default: .kiln/pipeline.yaml in the current directory or the repository root]
-
-  -h, --help
-          Print help
 ```
 
 ## kiln login
