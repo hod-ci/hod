@@ -1,9 +1,10 @@
 //! Signing people in through Kiln's GitHub App (docs/design/auth.md,
 //! section 5). GitHub isn't an OIDC provider for people: this is the App's
 //! user authorization (the OAuth web flow, with PKCE), then `GET /user` for
-//! the numeric ID that identifies them, and the orgs and teams a role rule
+//! the numeric ID that identifies them, and the org memberships and teams a role rule
 //! may read. The user's token is dropped when that's done.
 
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use secrecy::{ExposeSecret, SecretString};
@@ -33,8 +34,12 @@ pub struct GitHubUser {
     pub name: Option<String>,
     /// Their public email, if they set one.
     pub email: Option<String>,
-    /// The orgs where the App is installed that they can see.
+    /// The orgs they are an active member of (not an outside
+    /// collaborator), among those where the App is installed with the
+    /// `members: read` permission.
     pub orgs: Vec<String>,
+    /// Their role in each of `orgs`: `admin` or `member`.
+    pub org_roles: BTreeMap<String, String>,
     /// Their teams as `org/slug`, if asked for: only in orgs where the App
     /// is installed with the `members: read` permission.
     pub teams: Option<Vec<String>>,
@@ -151,35 +156,36 @@ impl GitHubSignIn {
             email: Option<String>,
         }
         let user: User = self.get(&token, "/user").await?;
+        // Org memberships, not installations: an outside collaborator on one
+        // repository can see the org's installation, but isn't a member.
         #[derive(Deserialize)]
-        struct Account {
+        struct OrgRef {
             login: String,
-            #[serde(rename = "type")]
-            kind: String,
         }
         #[derive(Deserialize)]
-        struct Installation {
-            account: Account,
-        }
-        #[derive(Deserialize)]
-        struct Installations {
-            installations: Vec<Installation>,
+        struct Membership {
+            organization: OrgRef,
+            role: String,
+            #[serde(default)]
+            state: String,
         }
         let mut orgs = Vec::new();
+        let mut org_roles = BTreeMap::new();
         for page in 1..=MAX_PAGES {
-            let i: Installations = self
+            let m: Vec<Membership> = self
                 .get(
                     &token,
-                    &format!("/user/installations?per_page=100&page={page}"),
+                    &format!("/user/memberships/orgs?state=active&per_page=100&page={page}"),
                 )
                 .await?;
-            let n = i.installations.len();
-            orgs.extend(
-                i.installations
-                    .into_iter()
-                    .filter(|i| i.account.kind == "Organization")
-                    .map(|i| i.account.login),
-            );
+            let n = m.len();
+            for m in m
+                .into_iter()
+                .filter(|m| m.state.is_empty() || m.state == "active")
+            {
+                org_roles.insert(m.organization.login.clone(), m.role);
+                orgs.push(m.organization.login);
+            }
             if n < 100 {
                 break;
             }
@@ -218,6 +224,7 @@ impl GitHubSignIn {
             name: user.name.filter(|n| !n.is_empty()),
             email: user.email.filter(|e| !e.is_empty()),
             orgs,
+            org_roles,
             teams,
         })
     }
@@ -307,14 +314,13 @@ mod tests {
             .mount(&gh)
             .await;
         Mock::given(method("GET"))
-            .and(path("/api/v3/user/installations"))
+            .and(path("/api/v3/user/memberships/orgs"))
+            .and(query_param("state", "active"))
             .and(query_param("page", "1"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                "installations": [
-                    {"account": {"login": "acme", "type": "Organization"}},
-                    {"account": {"login": "octo", "type": "User"}}
-                ]
-            })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
+                {"organization": {"login": "acme"}, "role": "admin", "state": "active"},
+                {"organization": {"login": "pending"}, "role": "member", "state": "pending"}
+            ])))
             .mount(&gh)
             .await;
         Mock::given(method("GET"))
@@ -339,6 +345,7 @@ mod tests {
                 name: None,
                 email: Some("o@x.test".into()),
                 orgs: vec!["acme".into()],
+                org_roles: [("acme".to_string(), "admin".to_string())].into(),
                 teams: Some(vec!["acme/sre".into()]),
             }
         );

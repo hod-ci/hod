@@ -186,11 +186,12 @@ AuditEvent (org, at, actor, action, target, details)
      - exchanges the code (PKCE S256; `client_secret_basic`, or `_post` when that's all the provider lists);
      - for OIDC, verifies the ID token with `jsonwebtoken`. The signature is checked through the cached JWKS, refetched once on an unknown `kid`. Only public-key algorithms are allowed, never `none` or HS*. It then checks `iss`, `aud`, `azp` (required with several audiences), `exp`, `iat` (60 s leeway) and `nonce`;
      - adds the userinfo endpoint's claims that the ID token lacks, when its `sub` matches (Keycloak and Dex put groups there);
-     - for GitHub, calls `GET /user`, `GET /user/installations` (the orgs where the App is installed) and, only when some org's rule names `teams`, `GET /user/teams`;
+     - for GitHub, calls `GET /user`, `GET /user/memberships/orgs?state=active` (the orgs they're a member of, with their role, among those where the App is installed) and, only when some org's rule names `teams`, `GET /user/teams`;
      - drops the provider's access token.
   3. It finds or creates the user by `(issuer, subject)`, refreshing their name, email and login. It refuses a disabled user, applies each org's role rule, deletes any session the browser had, creates a **new** session (`user_id`, `authenticated_at`), and clears the `kiln_login` cookie.
   4. It answers 200 with a page that moves on by itself (`<meta http-equiv=refresh>`), not a 302. Browsers don't send a `SameSite=Strict` cookie on a redirect chain that a provider's page started, so the session cookie stays Strict.
-  5. Failures go to `/login?error=<code>` (`expired`, `refused`, `failed`, `disabled`, `provider_unavailable`, `unknown_provider`, `server_error`). The details go to the server's log only.
+  5. One `kiln_login` cookie per browser: two sign-ins started at once in two tabs leave only the second one's, so the first to finish gets `expired` and is clicked again (as oauth2-proxy does). Left so on 2026-11-30.
+  6. Failures go to `/login?error=<code>` (`expired`, `refused`, `failed`, `disabled`, `provider_unavailable`, `unknown_provider`, `server_error`). The details go to the server's log only.
 - **OAuth without the `oauth2` crate.** Resolved, `oauth2` 5 pulled 84 crates, including second copies of `rand`, `sha2`, `base64` and `thiserror`, and `chrono`. PKCE and the code exchange are about 60 lines over Kiln's reqwest (`auth/oidc.rs`, `kiln-forge/src/github_signin.rs`).
 - **The role rule** is CEL over `claims`, set per org with `PATCH /orgs/{org}` (`role_rule`; `""` removes it), for example:
 
@@ -322,5 +323,5 @@ Everything that works today keeps working.
 ## 9. Left for the team to settle while building
 
 - Whether `viewer` sees org-level components and runner lists.
-- ~~The exact claims a GitHub role rule sees~~ Settled with the user on 2026-11-30: `id`, `login`, `name`, `email`, `orgs` (orgs where the App is installed), and `teams` (`org/slug`). Teams are read only when a rule names `teams`. All of these are read at every sign-in.
+- ~~The exact claims a GitHub role rule sees~~ Settled with the user on 2026-11-30: `id`, `login`, `name`, `email`, `orgs` and `org_roles` (active memberships from `/user/memberships/orgs`, `admin` or `member`), and `teams` (`org/slug`). The first plan read orgs from `/user/installations`, which the review found lists an org to an outside collaborator on one of its repositories, so it was changed the same day. Teams are read only when a rule names `teams`. All of these are read at every sign-in.
 - Whether disabling a user is a server-admin route, or waits for A4's UI. A2 added `Store::set_user_disabled` without a route.

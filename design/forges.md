@@ -138,7 +138,7 @@ Kiln talks to GitHub as a GitHub App ([ADR-0015](adr/0015-github-app.md)).
 
 **Setup.** `kiln github setup --server <KILN_PUBLIC_URL> [--org <kiln org>] [--github-org <github org>]` runs GitHub's manifest flow from the admin's machine:
 1. It listens on `127.0.0.1` and opens the browser on a page that posts the manifest to `github.com/settings/apps/new` (or the org's `organizations/<org>/settings/apps/new`) with a random `state`.
-2. The manifest asks for `contents: write` (clones, and `push:` grants), `checks: write`, `pull_requests: read` and `metadata: read`, and the events `push`, `pull_request`, `check_run` and `check_suite`. The webhook goes to `<KILN_PUBLIC_URL>/api/v1/orgs/<org>/webhooks/github`, or to `--webhook-url` (a relay, in development). The App is private.
+2. The manifest asks for `contents: write` (clones, and `push:` grants), `checks: write`, `pull_requests: read`, `metadata: read` and `members: read` (org memberships and teams at sign-in, [auth.md](auth.md) section 5), the sign-in callback `<KILN_PUBLIC_URL>/login/github/callback`, and the events `push`, `pull_request`, `check_run` and `check_suite`. The webhook goes to `<KILN_PUBLIC_URL>/api/v1/orgs/<org>/webhooks/github`, or to `--webhook-url` (a relay, in development). The App is private.
 3. The person confirms on GitHub, which redirects back to the CLI with a code. The CLI checks `state`, exchanges the code (`POST /app-manifests/{code}/conversions`, within an hour), writes `github-app.pem` and `github-app.env` readable only by the admin, and prints the server config and the link that installs the App on repositories.
 
 The server's config:

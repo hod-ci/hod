@@ -316,6 +316,7 @@ async fn callback_inner(
             "name": u.name,
             "email": u.email,
             "orgs": u.orgs,
+            "org_roles": u.org_roles,
         });
         if let Some(t) = u.teams {
             claims["teams"] = json!(t);

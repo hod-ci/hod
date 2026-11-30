@@ -486,11 +486,11 @@ async fn fake_github(teams_calls: Arc<Mutex<usize>>) -> String {
             get(|| async { axum::Json(json!({"id": 4242, "login": "octo", "name": "Octo Cat"})) }),
         )
         .route(
-            "/api/user/installations",
+            "/api/user/memberships/orgs",
             get(|| async {
-                axum::Json(json!({"installations": [
-                    {"account": {"login": "acme-gh", "type": "Organization"}}
-                ]}))
+                axum::Json(json!([
+                    {"organization": {"login": "acme-gh"}, "role": "member", "state": "active"}
+                ]))
             }),
         )
         .route(
@@ -567,7 +567,7 @@ async fn github_sign_in_reads_orgs_and_teams_only_when_a_rule_needs_them() {
 
     set_rule(
         &s,
-        r#""acme-gh/sre" in claims.teams && "acme-gh" in claims.orgs ? "member" : """#,
+        r#""acme-gh/sre" in claims.teams && claims.org_roles["acme-gh"] == "member" ? "member" : """#,
     )
     .await;
     let r = c
