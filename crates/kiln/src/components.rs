@@ -37,7 +37,7 @@ pub(crate) enum ComponentsCmd {
 
 A locked version whose tag now points at another digest is refused: a moved
 tag is a probable compromise, not an update.")]
-    Update(UpdateArgs),
+    Update(crate::api::WithServer<UpdateArgs>),
 }
 
 #[derive(Args)]
@@ -62,9 +62,9 @@ pub(crate) struct UpdateArgs {
     verify: bool,
 }
 
-pub(crate) fn run(cmd: ComponentsCmd, server: &crate::api::ServerArgs) -> Result<ExitCode> {
+pub(crate) fn run(cmd: ComponentsCmd) -> Result<ExitCode> {
     match cmd {
-        ComponentsCmd::Update(args) => update(&args, logged_in(server)),
+        ComponentsCmd::Update(a) => update(&a.args, logged_in(&a.server)),
     }
 }
 
@@ -79,11 +79,7 @@ fn logged_in(args: &crate::api::ServerArgs) -> Option<crate::api::Api> {
 /// [`logged_in`] with the server named by the environment or `kiln login`
 /// alone, for the commands that compile without server flags.
 fn logged_in_env() -> Option<crate::api::Api> {
-    logged_in(&crate::api::ServerArgs {
-        server: std::env::var("KILN_SERVER").ok().filter(|s| !s.is_empty()),
-        org: std::env::var("KILN_ORG").ok().filter(|s| !s.is_empty()),
-        ..Default::default()
-    })
+    logged_in(&crate::api::ServerArgs::from_env().ok()?)
 }
 
 /// The `kiln/` prefix, overridden with `KILN_COMPONENTS_PREFIX` (a test or

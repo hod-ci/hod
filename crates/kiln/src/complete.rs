@@ -13,7 +13,7 @@ use std::process::ExitCode;
 use std::sync::mpsc;
 use std::time::Duration;
 
-use clap::{Args, FromArgMatches, ValueEnum};
+use clap::{Args, ValueEnum};
 use clap_complete::engine::CompletionCandidate;
 use time::OffsetDateTime;
 
@@ -194,10 +194,7 @@ pub(crate) fn secrets() -> Vec<CompletionCandidate> {
 /// being completed isn't parsed, so clap reads the server flags from their
 /// variables alone, as it would for a real command.
 fn api() -> Result<(Api, String)> {
-    let cmd = ServerArgs::augment_args(clap::Command::new("kiln").no_binary_name(true));
-    let matches = cmd.try_get_matches_from(std::iter::empty::<&str>())?;
-    let args = ServerArgs::from_arg_matches(&matches)?;
-    let api = Api::new(&args)?;
+    let api = Api::new(&ServerArgs::from_env()?)?;
     let org = api.org()?;
     Ok((api, org))
 }

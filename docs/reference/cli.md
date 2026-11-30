@@ -9,7 +9,7 @@ The same text as `kiln <command> --help`. Design: [docs/design/cli.md](../design
 ```text
 Kiln CI: validate, plan and run pipelines
 
-Usage: kiln [OPTIONS] <COMMAND>
+Usage: kiln <COMMAND>
 
 Pipelines, on this machine:
   validate    Compile a pipeline and report problems
@@ -43,12 +43,6 @@ Other:
 Options:
   -h, --help     Print help
   -V, --version  Print version
-
-Server options:
-      --server <URL>    Kiln server URL [env: KILN_SERVER]
-      --org <ORG>       Org [default: the server's org] [env: KILN_ORG]
-      --ca-cert <FILE>  A CA certificate (PEM) to trust for the server, besides the system's [env: KILN_CA_CERT]
-      --insecure-http   Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust [env: KILN_INSECURE_HTTP]
 ```
 
 ## kiln validate
@@ -64,27 +58,6 @@ Options:
 
   -h, --help
           Print help
-
-Server options:
-      --server <URL>
-          Kiln server URL
-
-          [env: KILN_SERVER]
-
-      --org <ORG>
-          Org [default: the server's org]
-
-          [env: KILN_ORG]
-
-      --ca-cert <FILE>
-          A CA certificate (PEM) to trust for the server, besides the system's
-
-          [env: KILN_CA_CERT]
-
-      --insecure-http
-          Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
-
-          [env: KILN_INSECURE_HTTP]
 ```
 
 ## kiln plan
@@ -129,27 +102,6 @@ Options:
 
   -h, --help
           Print help
-
-Server options:
-      --server <URL>
-          Kiln server URL
-
-          [env: KILN_SERVER]
-
-      --org <ORG>
-          Org [default: the server's org]
-
-          [env: KILN_ORG]
-
-      --ca-cert <FILE>
-          A CA certificate (PEM) to trust for the server, besides the system's
-
-          [env: KILN_CA_CERT]
-
-      --insecure-http
-          Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
-
-          [env: KILN_INSECURE_HTTP]
 
 Examples:
   kiln plan                                     a push of this branch
@@ -235,27 +187,6 @@ Options:
   -h, --help
           Print help
 
-Server options:
-      --server <URL>
-          Kiln server URL
-
-          [env: KILN_SERVER]
-
-      --org <ORG>
-          Org [default: the server's org]
-
-          [env: KILN_ORG]
-
-      --ca-cert <FILE>
-          A CA certificate (PEM) to trust for the server, besides the system's
-
-          [env: KILN_CA_CERT]
-
-      --insecure-http
-          Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
-
-          [env: KILN_INSECURE_HTTP]
-
 Examples:
   kiln run                       every job a push of this branch would run
   kiln run --job test            test and the jobs it needs
@@ -275,27 +206,6 @@ Options:
 
   -h, --help
           Print help
-
-Server options:
-      --server <URL>
-          Kiln server URL
-
-          [env: KILN_SERVER]
-
-      --org <ORG>
-          Org [default: the server's org]
-
-          [env: KILN_ORG]
-
-      --ca-cert <FILE>
-          A CA certificate (PEM) to trust for the server, besides the system's
-
-          [env: KILN_CA_CERT]
-
-      --insecure-http
-          Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
-
-          [env: KILN_INSECURE_HTTP]
 ```
 
 ## kiln login
@@ -347,7 +257,7 @@ Examples:
 ```text
 Forget a saved server and its token
 
-Usage: kiln logout [OPTIONS] [URL]
+Usage: kiln logout [URL]
 
 Arguments:
   [URL]
@@ -356,27 +266,6 @@ Arguments:
 Options:
   -h, --help
           Print help
-
-Server options:
-      --server <URL>
-          Kiln server URL
-
-          [env: KILN_SERVER]
-
-      --org <ORG>
-          Org [default: the server's org]
-
-          [env: KILN_ORG]
-
-      --ca-cert <FILE>
-          A CA certificate (PEM) to trust for the server, besides the system's
-
-          [env: KILN_CA_CERT]
-
-      --insecure-http
-          Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
-
-          [env: KILN_INSECURE_HTTP]
 ```
 
 ## kiln ui
@@ -2235,7 +2124,7 @@ Server options:
 ```text
 Write and test step components: `kiln component init`, `kiln component test`
 
-Usage: kiln component [OPTIONS] <COMMAND>
+Usage: kiln component <COMMAND>
 
 Commands:
   init     Write a new component: a component.yaml with an example, and an entrypoint script
@@ -2246,27 +2135,6 @@ Commands:
 Options:
   -h, --help
           Print help
-
-Server options:
-      --server <URL>
-          Kiln server URL
-
-          [env: KILN_SERVER]
-
-      --org <ORG>
-          Org [default: the server's org]
-
-          [env: KILN_ORG]
-
-      --ca-cert <FILE>
-          A CA certificate (PEM) to trust for the server, besides the system's
-
-          [env: KILN_CA_CERT]
-
-      --insecure-http
-          Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
-
-          [env: KILN_INSECURE_HTTP]
 ```
 
 ## kiln component init
@@ -2292,27 +2160,6 @@ Options:
 
   -h, --help
           Print help (see a summary with '-h')
-
-Server options:
-      --server <URL>
-          Kiln server URL
-
-          [env: KILN_SERVER]
-
-      --org <ORG>
-          Org [default: the server's org]
-
-          [env: KILN_ORG]
-
-      --ca-cert <FILE>
-          A CA certificate (PEM) to trust for the server, besides the system's
-
-          [env: KILN_CA_CERT]
-
-      --insecure-http
-          Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
-
-          [env: KILN_INSECURE_HTTP]
 
 Examples:
   kiln component init .kiln/components/setup-tool
@@ -2347,27 +2194,6 @@ Options:
   -h, --help
           Print help
 
-Server options:
-      --server <URL>
-          Kiln server URL
-
-          [env: KILN_SERVER]
-
-      --org <ORG>
-          Org [default: the server's org]
-
-          [env: KILN_ORG]
-
-      --ca-cert <FILE>
-          A CA certificate (PEM) to trust for the server, besides the system's
-
-          [env: KILN_CA_CERT]
-
-      --insecure-http
-          Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
-
-          [env: KILN_INSECURE_HTTP]
-
 Examples:
   kiln component test .kiln/components/setup-tool
   kiln component test .kiln/components/notify --secret SLACK_TOKEN=env:SLACK_TOKEN
@@ -2399,27 +2225,6 @@ Options:
   -h, --help
           Print help
 
-Server options:
-      --server <URL>
-          Kiln server URL
-
-          [env: KILN_SERVER]
-
-      --org <ORG>
-          Org [default: the server's org]
-
-          [env: KILN_ORG]
-
-      --ca-cert <FILE>
-          A CA certificate (PEM) to trust for the server, besides the system's
-
-          [env: KILN_CA_CERT]
-
-      --insecure-http
-          Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
-
-          [env: KILN_INSECURE_HTTP]
-
 Examples:
   kiln component publish components/setup-go --to ghcr.io/acme/components/setup-go:1.2.0 --key signing.pem
   kiln component publish . --to localhost:5000/tools/notify:0.1.0 --no-sign
@@ -2435,7 +2240,7 @@ For a keyless signature, publish with --no-sign from GitHub or GitLab CI and run
 ```text
 Lock the published components a pipeline uses: `kiln components update` writes kiln.lock
 
-Usage: kiln components [OPTIONS] <COMMAND>
+Usage: kiln components <COMMAND>
 
 Commands:
   update  Resolve the published components the pipeline uses and write kiln.lock: the highest version in each range that is signed and, for third-party components, 3 days old
@@ -2444,27 +2249,6 @@ Commands:
 Options:
   -h, --help
           Print help
-
-Server options:
-      --server <URL>
-          Kiln server URL
-
-          [env: KILN_SERVER]
-
-      --org <ORG>
-          Org [default: the server's org]
-
-          [env: KILN_ORG]
-
-      --ca-cert <FILE>
-          A CA certificate (PEM) to trust for the server, besides the system's
-
-          [env: KILN_CA_CERT]
-
-      --insecure-http
-          Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
-
-          [env: KILN_INSECURE_HTTP]
 ```
 
 ## kiln components update
@@ -2534,7 +2318,7 @@ tag is a probable compromise, not an update.
 ```text
 Print the line that turns on shell completion, with run numbers and job names from the server
 
-Usage: kiln completion [OPTIONS] <SHELL>
+Usage: kiln completion <SHELL>
 
 Arguments:
   <SHELL>
@@ -2546,27 +2330,6 @@ Options:
   -h, --help
           Print help
 
-Server options:
-      --server <URL>
-          Kiln server URL
-
-          [env: KILN_SERVER]
-
-      --org <ORG>
-          Org [default: the server's org]
-
-          [env: KILN_ORG]
-
-      --ca-cert <FILE>
-          A CA certificate (PEM) to trust for the server, besides the system's
-
-          [env: KILN_CA_CERT]
-
-      --insecure-http
-          Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
-
-          [env: KILN_INSECURE_HTTP]
-
 Examples:
   source <(kiln completion bash)    try it in this shell
   kiln completion zsh >> ~/.zshrc   for every new shell
@@ -2577,30 +2340,9 @@ Examples:
 ```text
 Print the version
 
-Usage: kiln version [OPTIONS]
+Usage: kiln version
 
 Options:
   -h, --help
           Print help
-
-Server options:
-      --server <URL>
-          Kiln server URL
-
-          [env: KILN_SERVER]
-
-      --org <ORG>
-          Org [default: the server's org]
-
-          [env: KILN_ORG]
-
-      --ca-cert <FILE>
-          A CA certificate (PEM) to trust for the server, besides the system's
-
-          [env: KILN_CA_CERT]
-
-      --insecure-http
-          Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
-
-          [env: KILN_INSECURE_HTTP]
 ```

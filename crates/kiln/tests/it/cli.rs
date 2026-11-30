@@ -188,6 +188,25 @@ fn compile_prints_ir_json() {
     assert_eq!(ir["vars"][0]["expr"]["resultType"], "bool");
 }
 
+/// Server options are on the commands that talk to a server only: a local
+/// command refuses them instead of ignoring them.
+#[test]
+fn local_commands_take_no_server_options() {
+    for args in [
+        &["validate", "--server", "https://ci.example.com"][..],
+        &["plan", "--org", "acme"],
+        &["completion", "bash", "--insecure-http"],
+    ] {
+        let out = kiln(args);
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        assert!(
+            text(&out.stderr).contains("unexpected argument"),
+            "{}",
+            text(&out.stderr)
+        );
+    }
+}
+
 #[test]
 fn missing_file() {
     let out = kiln(&["validate", "--file", "nope.yaml"]);

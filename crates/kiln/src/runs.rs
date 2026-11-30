@@ -22,6 +22,8 @@ pub(crate) struct RunsCmd {
     sub: Option<RunsSub>,
     #[command(flatten)]
     list: RunsArgs,
+    #[command(flatten)]
+    server: ServerArgs,
 }
 
 #[derive(Subcommand)]
@@ -55,7 +57,8 @@ pub(crate) enum RunsSub {
 }
 
 /// Runs `kiln runs`.
-pub(crate) fn runs_cmd(cmd: RunsCmd, server: &ServerArgs) -> Result<ExitCode> {
+pub(crate) fn runs_cmd(cmd: RunsCmd) -> Result<ExitCode> {
+    let server = &cmd.server;
     match cmd.sub {
         None => runs(cmd.list, server),
         Some(RunsSub::List(args)) => runs(args, server),

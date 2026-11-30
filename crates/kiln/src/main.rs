@@ -9,6 +9,8 @@ use buffa::MessageField;
 use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 use kiln_pipeline::{Pipeline, ir};
 
+use api::{ServerGroup, WithServer};
+
 mod api;
 mod complete;
 mod component;
@@ -61,8 +63,6 @@ const DEFAULT_FILE: &str = ".kiln/pipeline.yaml";
 struct Cli {
     #[command(subcommand)]
     command: Cmd,
-    #[command(flatten)]
-    server: api::ServerArgs,
 }
 
 #[derive(Subcommand)]
@@ -87,40 +87,35 @@ enum Cmd {
     #[command(after_help = "Examples:
   kiln login https://ci.example.com                            asks for the token
   echo \"$TOKEN\" | kiln login https://ci.example.com --with-token")]
-    Login(login::LoginArgs),
+    Login(WithServer<login::LoginArgs>),
     /// Forget a saved server and its token
     Logout(login::LogoutArgs),
     /// Open the server's web UI in a browser, already signed in
-    Ui(ui::UiArgs),
+    Ui(WithServer<ui::UiArgs>),
     /// List, follow, trigger, rerun and cancel a server's runs
     Runs(runs::RunsCmd),
     /// Print a run's job logs; -f follows them (kiln runs logs)
     #[command(after_help = LOGS_EXAMPLES)]
-    Logs(logs::LogsArgs),
+    Logs(WithServer<logs::LogsArgs>),
     /// Follow a run until it ends, then exit with its result (kiln runs watch)
     #[command(after_help = WATCH_EXAMPLES)]
-    Watch(view::WatchArgs),
+    Watch(WithServer<view::WatchArgs>),
     /// Show a run's jobs and why the failed ones failed (kiln runs view)
     #[command(after_help = VIEW_EXAMPLES)]
-    View(view::ViewArgs),
+    View(WithServer<view::ViewArgs>),
     /// Run jobs for a server, and manage runner registration tokens
-    #[command(subcommand)]
-    Runner(runner::RunnerCmd),
+    Runner(ServerGroup<runner::RunnerCmd>),
     /// Connect a Kiln server to GitHub: `kiln github setup` registers its
     /// GitHub App
-    #[command(subcommand)]
-    Github(github::GithubCmd),
+    Github(ServerGroup<github::GithubCmd>),
     /// See the webhook deliveries a server received
-    #[command(subcommand)]
-    Webhooks(deliveries::WebhooksCmd),
+    Webhooks(ServerGroup<deliveries::WebhooksCmd>),
     /// Run a project's pipeline on a cron: create, list, pause and run
     /// schedules
-    #[command(subcommand)]
-    Schedules(schedules::SchedulesCmd),
+    Schedules(ServerGroup<schedules::SchedulesCmd>),
     /// Store secrets on a server for pipelines to use: set, list and
     /// delete them; values are never shown
-    #[command(subcommand)]
-    Secrets(secrets::SecretsCmd),
+    Secrets(ServerGroup<secrets::SecretsCmd>),
     /// Write and test step components: `kiln component init`, `kiln
     /// component test`
     #[command(subcommand)]
@@ -213,7 +208,7 @@ fn main() -> ExitCode {
         Ok(cli) => cli,
         Err(e) => e.format(&mut cli_command()).exit(),
     };
-    match run(cli.command, &cli.server) {
+    match run(cli.command) {
         Ok(code) => code,
         Err(e) => {
             eprintln!("kiln: {e:#}");
@@ -224,7 +219,7 @@ fn main() -> ExitCode {
 
 type Result<T> = anyhow::Result<T>;
 
-fn run(cmd: Cmd, server: &api::ServerArgs) -> Result<ExitCode> {
+fn run(cmd: Cmd) -> Result<ExitCode> {
     match cmd {
         Cmd::Completion(args) => complete::completion(args),
         Cmd::Docs(args) => help::docs(args, cli_command()),
@@ -265,19 +260,19 @@ fn run(cmd: Cmd, server: &api::ServerArgs) -> Result<ExitCode> {
         }
         Cmd::Run(args) => run::run(args),
         Cmd::Component(cmd) => component::run(cmd),
-        Cmd::Components(cmd) => components::run(cmd, server),
-        Cmd::Login(args) => login::login(args, server),
+        Cmd::Components(cmd) => components::run(cmd),
+        Cmd::Login(a) => login::login(a.args, &a.server),
         Cmd::Logout(args) => login::logout(args),
-        Cmd::Ui(args) => ui::ui(args, server),
-        Cmd::Runs(cmd) => runs::runs_cmd(cmd, server),
-        Cmd::Logs(args) => logs::logs(args, server),
-        Cmd::Watch(args) => view::watch(args, server),
-        Cmd::View(args) => view::view(args, server),
-        Cmd::Runner(cmd) => runner::run(cmd, server),
-        Cmd::Github(cmd) => github::run(cmd, server),
-        Cmd::Webhooks(cmd) => deliveries::webhooks(cmd, server),
-        Cmd::Schedules(cmd) => schedules::run(cmd, server),
-        Cmd::Secrets(cmd) => secrets::run(cmd, server),
+        Cmd::Ui(a) => ui::ui(a.args, &a.server),
+        Cmd::Runs(cmd) => runs::runs_cmd(cmd),
+        Cmd::Logs(a) => logs::logs(a.args, &a.server),
+        Cmd::Watch(a) => view::watch(a.args, &a.server),
+        Cmd::View(a) => view::view(a.args, &a.server),
+        Cmd::Runner(g) => runner::run(g.cmd, &g.server),
+        Cmd::Github(g) => github::run(g.cmd, &g.server),
+        Cmd::Webhooks(g) => deliveries::webhooks(g.cmd, &g.server),
+        Cmd::Schedules(g) => schedules::run(g.cmd, &g.server),
+        Cmd::Secrets(g) => secrets::run(g.cmd, &g.server),
     }
 }
 

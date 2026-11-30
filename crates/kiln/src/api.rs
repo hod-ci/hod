@@ -1,5 +1,5 @@
 //! A Kiln server's REST API from the CLI (docs/design/rest-api.md): which
-//! server to talk to (the global `--server`, or `KILN_SERVER`), its admin
+//! server to talk to (`--server`, or `KILN_SERVER`), its admin
 //! token (`KILN_TOKEN`; never a flag, so it doesn't show up in `ps`), and
 //! the HTTP client.
 
@@ -12,8 +12,9 @@ use secrecy::{ExposeSecret, SecretString};
 
 use crate::Result;
 
-/// Where the server is, and which org to use: global flags, for every
-/// command that talks to a server.
+/// Where the server is, and which org to use: the server options, on every
+/// command that talks to a server ([`WithServer`], [`ServerGroup`]) and on
+/// no other.
 #[derive(Args, Clone, Default)]
 pub(crate) struct ServerArgs {
     /// Kiln server URL
@@ -32,7 +33,37 @@ pub(crate) struct ServerArgs {
     pub(crate) tls: kiln_api::TlsArgs,
 }
 
+/// A command that talks to a server: its own arguments and the server
+/// options. Commands that never talk to one don't take them.
+#[derive(Args)]
+pub(crate) struct WithServer<T: Args> {
+    #[command(flatten)]
+    pub(crate) args: T,
+    #[command(flatten)]
+    pub(crate) server: ServerArgs,
+}
+
+/// A group of commands that talk to a server. The server options are
+/// global within the group, so they can follow any of its subcommands.
+#[derive(Args)]
+pub(crate) struct ServerGroup<S: clap::Subcommand> {
+    #[command(subcommand)]
+    pub(crate) cmd: S,
+    #[command(flatten)]
+    pub(crate) server: ServerArgs,
+}
+
 impl ServerArgs {
+    /// The server options from their environment variables alone, for code
+    /// that runs without them on its command line: shell completion, and
+    /// the commands that compile a pipeline.
+    pub(crate) fn from_env() -> Result<Self> {
+        use clap::FromArgMatches as _;
+        let cmd = Self::augment_args(clap::Command::new("kiln").no_binary_name(true));
+        let matches = cmd.try_get_matches_from(std::iter::empty::<&str>())?;
+        Ok(Self::from_arg_matches(&matches)?)
+    }
+
     /// [`ServerArgs::resolve`], for commands that don't use the admin
     /// token (`kiln runner start`, `kiln github setup`).
     pub(crate) fn resolve_without_token(&self) -> Result<Server> {
