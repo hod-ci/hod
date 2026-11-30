@@ -163,7 +163,11 @@ impl Store {
             .execute(&mut *tx)
             .await?;
             sqlx::query!(
-                "UPDATE users SET name = $2, email = COALESCE($3, email), config_admin = $4
+                // Config only changes at a restart, which reconciles every
+                // user's flag over all their identities: a sign-in with
+                // another identity mustn't clear it.
+                "UPDATE users SET name = $2, email = COALESCE($3, email),
+                                  config_admin = config_admin OR $4
                  WHERE id = $1",
                 user,
                 id.name,

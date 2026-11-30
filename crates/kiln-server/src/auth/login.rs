@@ -363,7 +363,15 @@ async fn callback_inner(
         return Err(Fail("disabled"));
     }
     for r in &rules {
-        let role = match rule::eval(&r.rule, &who.claims) {
+        // Up to the evaluator's deadline of CPU: off the async workers.
+        let (source, claims) = (r.rule.clone(), who.claims.clone());
+        let evaluated = tokio::task::spawn_blocking(move || rule::eval(&source, &claims))
+            .await
+            .map_err(|e| {
+                tracing::error!(error = %e, "evaluating a role rule");
+                Fail("server_error")
+            })?;
+        let role = match evaluated {
             Ok(role) => role,
             Err(e) => {
                 // The user's roles in that org stay as they were.
@@ -410,7 +418,12 @@ async fn callback_inner(
 }
 
 /// The identity in an ID token's (and userinfo's) claims.
-fn oidc_who(issuer: &str, subject: String, claims: Map<String, Value>) -> Who {
+fn oidc_who(issuer: &str, subject: String, mut claims: Map<String, Value>) -> Who {
+    // An address the provider says it didn't verify is anyone's to type:
+    // a role rule never sees it.
+    if claims.get("email_verified") == Some(&Value::Bool(false)) {
+        claims.remove("email");
+    }
     let text = |k: &str| {
         claims
             .get(k)
@@ -518,5 +531,6 @@ mod tests {
             (w.login.as_str(), w.name.as_str(), w.email),
             ("u1", "u1", None)
         );
+        assert_eq!(w.claims.get("email"), None, "a role rule can't read it");
     }
 }

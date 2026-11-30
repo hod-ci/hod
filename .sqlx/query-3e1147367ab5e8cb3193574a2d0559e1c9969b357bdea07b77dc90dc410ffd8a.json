@@ -1,0 +1,24 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT (source = 'rule' AND role = 'owner')\n                      OR COALESCE(rule_role = 'owner', false) AS \"owner!\"\n               FROM org_members WHERE org_id = $1 AND user_id = $2",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "owner!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "3e1147367ab5e8cb3193574a2d0559e1c9969b357bdea07b77dc90dc410ffd8a"
+}

@@ -196,7 +196,19 @@ impl Store {
     /// ([`Error::NoSuchUser`]) a user that doesn't exist.
     pub async fn set_org_member(&self, org: OrgId, user: UserId, role: Role) -> Result<()> {
         let mut tx = self.pool.begin().await?;
-        if role != Role::Owner {
+        // An owner by the org's role rule stays one whatever the manual
+        // grant is: the member gets the higher of the two.
+        let rule_owner = sqlx::query_scalar!(
+            r#"SELECT (source = 'rule' AND role = 'owner')
+                      OR COALESCE(rule_role = 'owner', false) AS "owner!"
+               FROM org_members WHERE org_id = $1 AND user_id = $2"#,
+            org.0,
+            user.as_uuid()
+        )
+        .fetch_optional(&mut *tx)
+        .await?
+        .unwrap_or(false);
+        if role != Role::Owner && !rule_owner {
             last_owner_check(&mut tx, org, user).await?;
         }
         let r = sqlx::query!(

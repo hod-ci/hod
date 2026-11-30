@@ -192,6 +192,13 @@ pub(super) async fn update_org(
     ApiJson(req): ApiJson<UpdateOrg>,
 ) -> Result<Json<Org>, ApiError> {
     let org_id = caller.org(&app, &org, Action::OrgSettings).await?.org();
+    // Checked before anything is saved, so a bad rule changes nothing.
+    let role_rule = req.role_rule.map(|r| (!r.trim().is_empty()).then_some(r));
+    if let Some(Some(r)) = &role_rule {
+        crate::auth::rule::check(r)
+            .await
+            .map_err(|e| ApiError::bad_request(format!("role_rule: {e}")))?;
+    }
     if let Some(role) = req.default_project_role {
         app.store
             .set_default_project_role(org_id, project_role(role))
@@ -201,13 +208,7 @@ pub(super) async fn update_org(
             .audit(&app, org_id, Action::OrgSettings, "settings", details)
             .await?;
     }
-    if let Some(rule) = req.role_rule {
-        let rule = (!rule.trim().is_empty()).then_some(rule);
-        if let Some(r) = &rule {
-            crate::auth::rule::check(r)
-                .await
-                .map_err(|e| ApiError::bad_request(format!("role_rule: {e}")))?;
-        }
+    if let Some(rule) = role_rule {
         app.store.set_role_rule(org_id, rule.as_deref()).await?;
         let details = json!({ "role_rule": rule });
         caller
