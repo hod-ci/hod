@@ -111,6 +111,7 @@ fn the_jwt_is_rs256_signed_by_the_apps_key() {
 #[test]
 fn a_key_that_isnt_rsa_is_refused() {
     let app = GitHubApp {
+        client_secret: None,
         app_id: "1".into(),
         client_id: String::new(),
         private_key: "not a key".into(),

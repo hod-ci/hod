@@ -623,6 +623,7 @@ impl TestForge {
         let mut forge = Arc::into_inner(TestForge::new()).unwrap();
         forge.github = Some(
             kiln_forge::GitHub::new(&kiln_forge::GitHubApp {
+                client_secret: None,
                 app_id: "1".into(),
                 client_id: "Iv1.test".into(),
                 private_key: TEST_GITHUB_KEY.into(),

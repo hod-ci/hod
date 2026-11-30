@@ -146,6 +146,7 @@ pub fn test_github(api: &str) -> GitHub {
     )
     .unwrap();
     GitHub::new(&GitHubApp {
+        client_secret: None,
         app_id: "1".into(),
         client_id: "Iv1.test".into(),
         private_key: key.into(),

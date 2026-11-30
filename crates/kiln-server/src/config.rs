@@ -6,6 +6,10 @@ use std::path::Path;
 use secrecy::SecretString;
 use serde::Deserialize;
 
+mod auth;
+
+pub use auth::{AuthConfig, GITHUB_PROVIDER, IdentityRef, OidcProvider};
+
 /// Where the quick start lives, for error messages.
 const QUICK_START: &str =
     "see the quick start in docs/content/self-hosting/index.md (docker compose up)";
@@ -89,6 +93,8 @@ pub struct Config {
     /// `[[components.registries]]`: the server's registry credentials, for
     /// fetching components.
     pub component_registries: Vec<crate::components::RegistryFile>,
+    /// Sign-in providers and server admins (docs/design/auth.md, section 5).
+    pub auth: AuthConfig,
 }
 
 /// Where the image puts the kiln-runner builds.
@@ -149,6 +155,8 @@ struct GitHubFile {
     private_key_file: Option<std::path::PathBuf>,
     webhook_secret: Option<String>,
     url: Option<String>,
+    client_secret: Option<String>,
+    client_secret_file: Option<std::path::PathBuf>,
 }
 
 /// The file's `[secrets]` table.
@@ -198,6 +206,7 @@ struct File {
     oidc: Option<OidcFile>,
     runner_downloads: Option<std::path::PathBuf>,
     components: Option<crate::components::Policy>,
+    auth: Option<auth::AuthFile>,
 }
 
 /// Names the server's own top-level paths use, which the web UI's
@@ -227,7 +236,8 @@ impl Config {
     /// `KILN_FORGEJO_TOKEN`, `KILN_FORGEJO_WEBHOOK_SECRET`, `KILN_GITLAB_URL`,
     /// `KILN_GITLAB_TOKEN`, `KILN_GITLAB_WEBHOOK_SECRET`,
     /// `KILN_GITLAB_SIGNING_TOKEN`, `KILN_GITHUB_APP_ID`,
-    /// `KILN_GITHUB_CLIENT_ID`, `KILN_GITHUB_PRIVATE_KEY_FILE` (or
+    /// `KILN_GITHUB_CLIENT_ID`, `KILN_GITHUB_CLIENT_SECRET` (or
+    /// `KILN_GITHUB_CLIENT_SECRET_FILE`), `KILN_GITHUB_PRIVATE_KEY_FILE` (or
     /// `KILN_GITHUB_PRIVATE_KEY`), `KILN_GITHUB_WEBHOOK_SECRET`, `KILN_GITHUB_URL`,
     /// `KILN_CACHE_SCOPE_LIMIT` (bytes, or with a `K`, `M`, `G` or `T`
     /// suffix, in powers of 1024), `KILN_CACHE_KEEP_DAYS`,
@@ -237,8 +247,9 @@ impl Config {
     /// `KILN_SHUTDOWN_TIMEOUT` (a duration), and
     /// `KILN_TLS_CERT` and `KILN_TLS_KEY` (PEM files, both or neither), and
     /// `KILN_SECRETS_KEY_FILE` and `KILN_SECRETS_OLD_KEY_FILES`
-    /// (comma-separated paths), `KILN_OIDC_ISSUER_URL`, and
-    /// `KILN_RUNNER_DOWNLOADS` (a directory).
+    /// (comma-separated paths), `KILN_OIDC_ISSUER_URL`,
+    /// `KILN_RUNNER_DOWNLOADS` (a directory), and `KILN_AUTH_SERVER_ADMINS`
+    /// (comma-separated).
     pub fn load(
         file: Option<&Path>,
         env: impl Fn(&str) -> Option<String>,
@@ -477,6 +488,14 @@ impl Config {
         let mut components = f.components.unwrap_or_default();
         let component_registries = std::mem::take(&mut components.registries);
         let components = components.load()?;
+        let auth = auth::auth(
+            f.auth.unwrap_or_default(),
+            &env,
+            github
+                .as_ref()
+                .filter(|g| g.client_secret.is_some())
+                .map(|g| g.url.as_str()),
+        )?;
         Ok(Config {
             listen,
             public_url,
@@ -505,6 +524,7 @@ impl Config {
             runner_downloads,
             components,
             component_registries,
+            auth,
         })
     }
 }
@@ -623,6 +643,43 @@ fn github_app(
     if webhook_secret.len() < 20 {
         return Err("the GitHub App's webhook secret must be at least 20 characters".into());
     }
+    let client_secret_file = env("KILN_GITHUB_CLIENT_SECRET_FILE")
+        .map(std::path::PathBuf::from)
+        .or(gf.client_secret_file);
+    let client_secret = match (
+        env("KILN_GITHUB_CLIENT_SECRET").or(gf.client_secret),
+        client_secret_file,
+    ) {
+        (Some(_), Some(_)) => {
+            return Err(
+                "set the GitHub App's client secret or its file (KILN_GITHUB_CLIENT_SECRET_FILE), \
+                 not both"
+                    .into(),
+            );
+        }
+        (Some(s), None) => Some(s),
+        (None, Some(path)) => Some(
+            std::fs::read_to_string(&path)
+                .map_err(|e| {
+                    format!(
+                        "reading the GitHub App's client secret {}: {e}",
+                        path.display()
+                    )
+                })?
+                .trim()
+                .to_string(),
+        ),
+        (None, None) => None,
+    };
+    let client_id = env("KILN_GITHUB_CLIENT_ID")
+        .or(gf.client_id)
+        .unwrap_or_default();
+    if client_secret.is_some() && client_id.is_empty() {
+        return Err(
+            "GitHub sign-in needs the App's client ID (KILN_GITHUB_CLIENT_ID) with its secret"
+                .into(),
+        );
+    }
     let url = env("KILN_GITHUB_URL")
         .or(gf.url)
         .unwrap_or_else(|| "https://github.com".into())
@@ -641,9 +698,8 @@ fn github_app(
     }
     Ok(Some(kiln_forge::GitHubApp {
         app_id,
-        client_id: env("KILN_GITHUB_CLIENT_ID")
-            .or(gf.client_id)
-            .unwrap_or_default(),
+        client_id,
+        client_secret: client_secret.filter(|s| !s.is_empty()).map(Into::into),
         private_key: private_key.into(),
         webhook_secret: webhook_secret.into(),
         url,

@@ -554,3 +554,133 @@ fn org_names_the_servers_paths_use_are_refused() {
     vars.push(("KILN_ORG", "apis"));
     assert!(Config::load(None, env(&vars)).is_ok());
 }
+
+#[test]
+fn auth_providers_and_server_admins() {
+    let dir = std::env::temp_dir().join(format!("kiln-auth-config-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let secret = dir.join("okta");
+    std::fs::write(&secret, "s3cret-okta\n").unwrap();
+    let key = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../kiln-forge/tests/fixtures/github/test-app-key.pem"
+    );
+    let load = |toml: &str, extra: &[(&'static str, &str)]| {
+        let file = dir.join("kiln.toml");
+        std::fs::write(&file, toml).unwrap();
+        let mut vars = vec![("DATABASE_URL", "x"), ("KILN_ADMIN_TOKEN", TOKEN)];
+        vars.extend_from_slice(extra);
+        Config::load(Some(&file), env(&vars))
+    };
+    let okta = format!(
+        r#"
+[auth]
+server_admins = ["okta:00u1ab2c"]
+
+[[auth.providers]]
+name = "okta"
+issuer = "https://example.okta.com"
+client_id = "kiln"
+client_secret_file = "{}"
+scopes = ["groups", "openid"]
+"#,
+        secret.display()
+    );
+    let c = load(&okta, &[]).unwrap();
+    let p = &c.auth.providers[0];
+    assert_eq!(
+        (p.name.as_str(), p.issuer.as_str(), p.client_id.as_str()),
+        ("okta", "https://example.okta.com", "kiln")
+    );
+    assert_eq!(p.client_secret.expose_secret(), "s3cret-okta");
+    assert_eq!(p.scopes, ["openid", "groups"]);
+    assert_eq!(
+        c.auth.server_admins,
+        [IdentityRef {
+            issuer: "https://example.okta.com".into(),
+            subject: "00u1ab2c".into()
+        }]
+    );
+    assert!(
+        !format!("{c:?}").contains("s3cret-okta"),
+        "secrets stay out of logs"
+    );
+    // Default scopes; the environment's admins win over the file's.
+    let c = load(
+        &okta.replace("scopes = [\"groups\", \"openid\"]\n", ""),
+        &[("KILN_AUTH_SERVER_ADMINS", "okta:a, okta:b")],
+    )
+    .unwrap();
+    assert_eq!(c.auth.providers[0].scopes, ["openid", "profile", "email"]);
+    assert_eq!(c.auth.server_admins.len(), 2);
+
+    // GitHub admins need GitHub sign-in, and a numeric ID.
+    let github = [
+        ("KILN_GITHUB_APP_ID", "123"),
+        ("KILN_GITHUB_CLIENT_ID", "Iv1.abc"),
+        ("KILN_GITHUB_PRIVATE_KEY_FILE", key),
+        ("KILN_GITHUB_WEBHOOK_SECRET", "a-github-webhook-secret"),
+    ];
+    let admins = |v: &'static str| {
+        let mut vars = github.to_vec();
+        vars.push(("KILN_AUTH_SERVER_ADMINS", v));
+        vars
+    };
+    let e = load("", &admins("github:42")).unwrap_err();
+    assert!(e.contains("GitHub sign-in isn't set up"), "{e}");
+    let mut vars = admins("github:42");
+    vars.push(("KILN_GITHUB_CLIENT_SECRET", "gh-secret"));
+    let c = load("", &vars).unwrap();
+    assert_eq!(
+        c.github.unwrap().client_secret.unwrap().expose_secret(),
+        "gh-secret"
+    );
+    assert_eq!(c.auth.server_admins[0].issuer, "https://github.com");
+    let mut vars = admins("github:octocat");
+    vars.push(("KILN_GITHUB_CLIENT_SECRET", "gh-secret"));
+    assert!(load("", &vars).unwrap_err().contains("numeric"));
+
+    // Refused: unknown providers in admins, bad names, http issuers away
+    // from localhost, a missing secret, duplicates, "github".
+    for (toml, want) in [
+        (
+            okta.replace("okta:00u1ab2c", "keycloak:1"),
+            "no provider named",
+        ),
+        (
+            okta.replace("name = \"okta\"", "name = \"Okta\""),
+            "lowercase",
+        ),
+        (
+            okta.replace("name = \"okta\"", "name = \"github\""),
+            "GitHub App",
+        ),
+        (
+            okta.replace("https://example.okta.com", "http://example.okta.com"),
+            "https",
+        ),
+        (
+            okta.replace(
+                &format!("client_secret_file = \"{}\"", secret.display()),
+                "",
+            ),
+            "client_secret",
+        ),
+        (
+            format!(
+                "{okta}\n[[auth.providers]]\nname = \"okta\"\nissuer = \"https://x\"\nclient_id = \"c\"\nclient_secret = \"s\"\n"
+            ),
+            "two providers",
+        ),
+    ] {
+        let e = load(&toml, &[]).unwrap_err();
+        assert!(e.contains(want), "{want}: {e}");
+    }
+    // http is fine on the machine itself.
+    load(
+        &okta.replace("https://example.okta.com", "http://127.0.0.1:5556/dex"),
+        &[],
+    )
+    .unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+}

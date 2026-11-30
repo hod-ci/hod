@@ -28,6 +28,7 @@ globset.workspace = true
 hex.workspace = true
 hmac.workspace = true
 jiff.workspace = true
+jsonwebtoken.workspace = true
 kiln-api = { workspace = true, features = ["openapi"] }
 kiln-cel.workspace = true
 # unmaskable(): which values can be secrets.

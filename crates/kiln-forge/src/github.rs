@@ -46,6 +46,9 @@ pub struct GitHubApp {
     /// The App's client ID: the JWT's issuer, as GitHub recommends. The App
     /// ID is used when it is empty.
     pub client_id: String,
+    /// The App's client secret, for signing people in through the App
+    /// (docs/design/auth.md, section 5). Sign-in is off without it.
+    pub client_secret: Option<SecretString>,
     /// The App's private key, PEM (PKCS#1 as GitHub gives it, or PKCS#8).
     pub private_key: SecretString,
     /// The webhook secret.
