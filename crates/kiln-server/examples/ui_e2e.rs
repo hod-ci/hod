@@ -165,13 +165,14 @@ async fn run_fake_runner(url: String) {
         .expect("registering the fake runner")
         .into_owned();
     let c = client(&url, Some(&reg.credential.token));
-    let running = Arc::new(Mutex::new(HashMap::<String, u64>::new()));
+    // Running jobs: their lease, their script's task, and their token.
+    let running = Arc::new(Mutex::new(HashMap::<String, Running>::new()));
     loop {
         let now: Vec<(String, u64)> = running
             .lock()
             .expect("lock")
             .iter()
-            .map(|(k, v)| (k.clone(), *v))
+            .map(|(k, v)| (k.clone(), v.lease))
             .collect();
         let free = 16u32.saturating_sub(u32::try_from(now.len()).unwrap_or(16));
         let r = c
@@ -192,22 +193,61 @@ async fn run_fake_runner(url: String) {
             .map(|r| r.into_owned());
         if let Ok(r) = r {
             for action in &r.actions {
-                if let Some(runner_action::Action::RunJob(a)) = &action.action {
-                    let a = (**a).clone();
-                    running
-                        .lock()
-                        .expect("lock")
-                        .insert(a.job_id.clone(), a.lease);
-                    let (url, running) = (url.clone(), running.clone());
-                    tokio::spawn(async move {
-                        play(&url, &a).await;
-                        running.lock().expect("lock").remove(&a.job_id);
-                    });
+                match &action.action {
+                    Some(runner_action::Action::RunJob(a)) => {
+                        let a = (**a).clone();
+                        // Holds the map until the job is in it, so a script
+                        // that ends at once can't be removed first.
+                        let mut held = running.lock().expect("lock");
+                        let (url2, running2) = (url.clone(), running.clone());
+                        let job = a.job_id.clone();
+                        let (lease, token) = (a.lease, a.job_token.clone());
+                        let task = tokio::spawn(async move {
+                            play(&url2, &a).await;
+                            running2.lock().expect("lock").remove(&a.job_id);
+                        });
+                        held.insert(
+                            job,
+                            Running {
+                                lease,
+                                task: task.abort_handle(),
+                                token,
+                            },
+                        );
+                    }
+                    // Cancelled on the server: the script stops, and the
+                    // job ends as cancelled, as a real runner's would.
+                    Some(runner_action::Action::CancelJob(c)) => {
+                        let gone = running.lock().expect("lock").remove(&c.job_id);
+                        if let Some(job) = gone {
+                            job.task.abort();
+                            let jc = client(&url, Some(&job.token));
+                            let id = c.job_id.clone();
+                            tokio::spawn(async move {
+                                let _ = jc
+                                    .complete_job(rp::CompleteJobRequest {
+                                        job_id: id,
+                                        outcome: rp::JobOutcome::JOB_OUTCOME_CANCELLED.into(),
+                                        reason: "cancelled".into(),
+                                        ..Default::default()
+                                    })
+                                    .await;
+                            });
+                        }
+                    }
+                    _ => {}
                 }
             }
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
+}
+
+/// A job the fake runner is playing.
+struct Running {
+    lease: u64,
+    task: tokio::task::AbortHandle,
+    token: String,
 }
 
 /// Pushes a job's events in order: steps, their output and how they ended.
