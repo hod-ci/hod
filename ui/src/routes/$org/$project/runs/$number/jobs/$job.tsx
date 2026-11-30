@@ -27,6 +27,15 @@ function JobPage() {
   const qc = useQueryClient()
   const [target, setTarget] = useState<LogTarget>({ kind: 'job' })
   const [focus, setFocus] = useState<LogFocus | null>(null)
+  // The page stays mounted from job to job and attempt to attempt: a step
+  // or service picked in one isn't the next one's.
+  const shown = `${name}\n${wanted ?? ''}`
+  const [shownFor, setShownFor] = useState(shown)
+  if (shownFor !== shown) {
+    setShownFor(shown)
+    setTarget({ kind: 'job' })
+    setFocus(null)
+  }
   if (job.error && !job.data) return <ErrorPanel error={job.error} />
   if (!job.data) return null
   const attempts = job.data.attempts ?? []

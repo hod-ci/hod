@@ -113,6 +113,11 @@ export class LogBody {
   }
 
   set(next: Partial<BodyState>) {
+    // Another log: lines drawn for the last one (same row numbers, same
+    // group IDs) are drawn again.
+    if (next.store !== undefined && next.store !== this.s.store) {
+      for (const el of this.pool) delete el.dataset.k
+    }
     Object.assign(this.s, next)
     this.schedule()
   }
@@ -261,7 +266,7 @@ export class LogBody {
     ]
       .filter(Boolean)
       .join(' ')
-    const key = `${e.kind}${n || (e.kind === 'live' ? e.i : 0)}:${row ? row.plain.length : -1}:${row?.ts}:${s.stamps}:${hits ? hits.length : 0}:${n === s.current}:${s.heads.get(n) ? s.folded.has(s.heads.get(n)?.id ?? 0) : ''}:${e.kind === 'live' ? row?.plain : ''}`
+    const key = `${e.kind}${n || (e.kind === 'live' ? e.i : 0)}:${row ? row.plain.length : -1}:${row?.ts}:${s.stamps}:${hits ? hits.map((h) => h.join('-')).join(',') : ''}:${n === s.current}:${s.heads.get(n) ? s.folded.has(s.heads.get(n)?.id ?? 0) : ''}:${e.kind === 'live' ? row?.plain : ''}`
     if (el.dataset.k === key) return
     el.dataset.k = key
     if (n) {

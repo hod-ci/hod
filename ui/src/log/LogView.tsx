@@ -150,7 +150,7 @@ export function LogView({
         <span className="shrink-0 text-faint">
           {snap.total ? `${snap.total.toLocaleString()} lines` : ''}
         </span>
-        {!snap.complete && !snap.loading && (
+        {!snap.complete && !snap.loading && snap.error == null && (
           <span className="inline-flex shrink-0 items-center gap-1 text-running">
             <span aria-hidden className="size-1.5 animate-pulse rounded-full bg-running" />
             Live

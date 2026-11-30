@@ -192,6 +192,15 @@ fn run_page(assets: &Assets, at: &RunPage, first: Option<&str>) -> Response {
         HeaderValue::from_static("text/html; charset=utf-8"),
     );
     secure(&mut r);
+    if first.is_some() {
+        // The run's data is the viewer's: no shared cache keeps it.
+        r.headers_mut().insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("private, no-cache"),
+        );
+    }
+    r.headers_mut()
+        .insert(header::VARY, HeaderValue::from_static("Cookie"));
     r
 }
 

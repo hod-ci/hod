@@ -9,7 +9,13 @@ import { JobList } from './JobList'
 
 type View = 'graph' | 'list'
 const VIEW_KEY = 'kiln.jobs.view'
-const savedView = (): View => (localStorage.getItem(VIEW_KEY) === 'list' ? 'list' : 'graph')
+const savedView = (): View => {
+  try {
+    return localStorage.getItem(VIEW_KEY) === 'list' ? 'list' : 'graph'
+  } catch {
+    return 'graph'
+  }
+}
 
 type Run = Schemas['Run']
 
@@ -17,7 +23,9 @@ export function JobsPanel({ org, run, selected }: { org: string; run: Run; selec
   useJobKeys(org, run, selected)
   const [view, setView] = useState<View>(savedView)
   const pick = (v: View) => {
-    localStorage.setItem(VIEW_KEY, v)
+    try {
+      localStorage.setItem(VIEW_KEY, v)
+    } catch {}
     setView(v)
   }
   const sel = selected ? { selected } : {}

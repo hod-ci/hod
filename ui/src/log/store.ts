@@ -163,6 +163,8 @@ export class LogStore {
           this.addStyles(r.styles)
           this.grow(r.total)
           this.put(r.rows)
+          // A block read again after a failure: the log reads again.
+          this.error = null
           this.changed()
         })
         .catch((e: unknown) => {

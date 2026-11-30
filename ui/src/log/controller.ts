@@ -2,7 +2,7 @@
 // row, folding, selecting rows, and keeping what's on screen in place as
 // rows load, wrap or fold (docs/design/logs.md, section 8). React only
 // draws the toolbar around it (LogView.tsx), from `snapshot()`.
-import type { Schemas } from '~/api/client'
+import { ApiError, type Schemas } from '~/api/client'
 import { readEvents } from '~/events/sse'
 import { backoff } from '~/events/stream'
 import { type BodyHooks, LINE_H, LogBody, type Stamps } from './body'
@@ -61,10 +61,26 @@ const noFind: FindState = { q: '', hits: 0, more: false, index: -1, busy: false,
 /** Hits fetched per search; past it, "1,000+". */
 const MAX_HITS = 1000
 
+/** localStorage, which may be blocked: then preferences aren't kept. */
+const stored = {
+  get: (k: string): string | null => {
+    try {
+      return localStorage.getItem(k)
+    } catch {
+      return null
+    }
+  },
+  set: (k: string, v: string) => {
+    try {
+      localStorage.setItem(k, v)
+    } catch {}
+  },
+}
+
 const prefs = {
-  wrap: () => localStorage.getItem('kiln.log.wrap') !== 'off',
+  wrap: () => stored.get('kiln.log.wrap') !== 'off',
   stamps: (): Stamps => {
-    const v = localStorage.getItem('kiln.log.stamps')
+    const v = stored.get('kiln.log.stamps')
     return v === 'time' || v === 'elapsed' ? v : 'off'
   },
 }
@@ -84,6 +100,8 @@ export class LogController {
   private error: unknown = null
   private t0 = 0
   private unseen = 0
+  /** Rows (final and live) there were when the view last followed the end. */
+  private seen = 0
   private ended: Schemas['LogEnd'] | null = null
   private stream: AbortController | null = null
   private frame = 0
@@ -109,7 +127,7 @@ export class LogController {
       scrolled: (atEnd) => {
         if (this.following !== atEnd && this.store && !this.store.complete) {
           this.following = atEnd
-          if (atEnd) this.unseen = 0
+          if (atEnd) this.markSeen()
           this.emit()
         }
       },
@@ -166,6 +184,7 @@ export class LogController {
     this.stream?.abort()
     this.stream = null
     this.unseen = 0
+    this.seen = 0
     this.ended = null
     this.overview = null
     this.find = noFind
@@ -195,6 +214,8 @@ export class LogController {
       let target: number | null = opening.lines?.[0] ?? null
       if (target === null && opening.failed) {
         const o = await get<Schemas['LogOverview']>(src, '/rows/overview', { buckets: 1 })
+        // Another log was opened while this one waited.
+        if (this.store !== store) return
         target = o.first_error ?? this.endOfStep(opening.failedStep)
         // The first error is where reading starts: selected, so `e` goes
         // on from it. The URL keeps no #L for it.
@@ -211,6 +232,7 @@ export class LogController {
         this.following = !store.complete
         this.body.scrollToLine(0, 'end')
       }
+      this.markSeen()
       if (!store.complete) this.follow$(store)
       void this.loadOverview(store)
     } catch (e) {
@@ -240,6 +262,19 @@ export class LogController {
             cache: 'no-store',
             signal: abort.signal,
           })
+          // A refusal that won't change by asking again (no such log, no
+          // access, signed out) stops the stream and says so; the page's
+          // own requests take a signed-out browser to sign in.
+          if (r.status >= 400 && r.status < 500 && r.status !== 408 && r.status !== 429) {
+            let problem: Schemas['Problem'] | undefined
+            try {
+              problem = (await r.json()) as Schemas['Problem']
+            } catch {}
+            if (this.store !== store) return
+            this.error = new ApiError(r.status, problem)
+            this.emit()
+            return
+          }
           if (!r.ok || !r.body) throw new Error(`rows stream: ${r.status}`)
           for await (const e of readEvents(r.body)) {
             if (abort.signal.aborted || this.store !== store) return
@@ -262,8 +297,6 @@ export class LogController {
     } catch {
       return
     }
-    // Lines printed while scrolled up: final rows and the live area's.
-    const before = store.total + store.live.length
     if (kind === 'rows') {
       const ev = body as RowsEvent
       store.addStyles(ev.styles)
@@ -278,7 +311,6 @@ export class LogController {
       const ev = body as RowsEvent
       store.addStyles(ev.styles)
       store.setLive(ev.rows)
-      if (!this.following) this.unseen += Math.max(0, store.total + store.live.length - before)
     } else if (kind === 'end') {
       store.complete = true
       store.setLive([])
@@ -289,6 +321,12 @@ export class LogController {
       this.onEnd?.(this.ended)
     } else {
       return
+    }
+    // Lines printed while scrolled up: final rows and the live area's. A
+    // live row turning final counts once.
+    if (kind !== 'end') {
+      if (this.following) this.markSeen()
+      else this.unseen = Math.max(this.unseen, store.total + store.live.length - this.seen)
     }
     // Many events in one frame: one layout.
     if (!this.frame) {
@@ -416,7 +454,9 @@ export class LogController {
       if (token !== this.findToken) return
       const detail = (e as { problem?: { detail?: string } }).problem?.detail
       this.find = { ...noFind, q, error: detail ?? 'The search failed' }
+      this.hitRows = []
       this.body.set({ hits: new Map(), current: null })
+      this.minimap?.set({ hits: [] })
     }
     this.emit()
   }
@@ -481,7 +521,8 @@ export class LogController {
             : null
       if (top !== null) this.body.scroller.scrollTop = (top + anchor.offset) * LINE_H
     }
-    if (store.error && !this.error) this.emit()
+    // A block that failed, or read again since: the error panel follows.
+    if (!this.error && this.snap.error !== (store.error ?? null)) this.emit()
   }
 
   private refit() {
@@ -539,7 +580,7 @@ export class LogController {
 
   setWrap(wrap: boolean) {
     this.wrap = wrap
-    localStorage.setItem('kiln.log.wrap', wrap ? 'on' : 'off')
+    stored.set('kiln.log.wrap', wrap ? 'on' : 'off')
     this.body.set({ wrap })
     this.refit()
     this.emit()
@@ -547,15 +588,20 @@ export class LogController {
 
   setStamps(stamps: Stamps) {
     this.stamps = stamps
-    localStorage.setItem('kiln.log.stamps', stamps)
+    stored.set('kiln.log.stamps', stamps)
     this.body.set({ stamps, t0: this.t0 })
     this.refit()
     this.emit()
   }
 
+  private markSeen() {
+    this.unseen = 0
+    this.seen = (this.store?.total ?? 0) + (this.store?.live.length ?? 0)
+  }
+
   follow() {
     this.following = true
-    this.unseen = 0
+    this.markSeen()
     this.body.scrollToLine(0, 'end')
     this.emit()
   }
