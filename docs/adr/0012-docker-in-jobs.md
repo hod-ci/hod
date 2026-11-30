@@ -16,7 +16,7 @@ There are three common ways to give a job a daemon:
 - **Paths are the same on both sides.** The sidecar mounts the workspace at `/workspace` and the same per-job volume at `/tmp` as the job container. Bind mounts of the workspace or of temp directories in `docker run -v` then work as they do on a laptop.
 - The sidecar never runs in the host's network namespace. With the runner's network set to `host` or unset, each job gets a network of its own, removed with it.
 - The CLI comes from the dind image. It is copied once per image into a volume, and job containers mount it at `/usr/local/bin/docker`. Job images don't need Docker installed.
-- **Runners opt in** with `kiln runner start --allow-docker`, which adds the capability `dind`. Jobs with `docker: true` need that capability, so they are only dispatched to such runners. A job process on a runner without it refuses the job. `kiln run` allows it by default: it runs your own pipeline on your own machine.
+- **Runners opt in** with `kiln runner start --allow-docker`, which adds the capability `dind`. Jobs with `docker: true` need that capability, so they are only dispatched to such runners. A job process on a runner without it refuses the job. `kiln local run` allows it by default: it runs your own pipeline on your own machine.
 
 ## Consequences
 - Kiln's own tests run in CI unchanged, with `KILN_REQUIRE_DOCKER` and `KILN_REQUIRE_DB` set.

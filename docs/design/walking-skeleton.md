@@ -4,14 +4,14 @@ Tracks the work for milestone 1 (ARCHITECTURE.md, Milestones): Kiln builds itsel
 
 Decisions this builds on: [ADR-0008](../adr/0008-postgres.md) (Postgres), [ADR-0009](../adr/0009-blob-storage.md) (blob storage), [ADR-0010](../adr/0010-sync-engine-async-edges.md) (sync engine, async edges), [ADR-0011](../adr/0011-multi-org.md) (multi-org), [runner-protocol.md](runner-protocol.md) and [testing.md](testing.md).
 
-Each phase ends with something that runs. After every phase, `kiln run` on Kiln's own pipeline must still pass, and `just test` (which can't skip Docker or Postgres tests) must pass.
+Each phase ends with something that runs. After every phase, `kiln local run` on Kiln's own pipeline must still pass, and `just test` (which can't skip Docker or Postgres tests) must pass.
 
 Order (revised 2026-11-19): the shortest path to something useful comes first. Runners run jobs (4), then Kiln builds itself on every push through a forge (5), then the server's step cache (6), the first server feature that sets Kiln apart. Hardening (7) and the production-grade log hub (8) come after, and may move to milestone 2. Every CI system has leases and requeueing; nobody picks Kiln for them, so they are built well enough to be correct first and tested in depth later.
 
 ## Phase 1: Engine ready for the runner (no server)
 - [x] Engine entry point that runs **one job** from an assignment (IR, event, job name, needed jobs' results and outputs).
 - [x] Storage trait for step-cache entries and outputs. The local implementation is today's disk store.
-- [x] `kiln run` rebuilt on the one-job entry point and the storage trait, with its behaviour unchanged.
+- [x] `kiln local run` rebuilt on the one-job entry point and the storage trait, with its behaviour unchanged.
 - [x] Supervisor ↔ job pipe protocol: length-prefixed protobuf in an internal proto package (not `kiln.v1`).
 - [x] `kiln runner job`: runs one job in a child process, sends events over the pipe, and asks the supervisor for cache and blob operations. SIGTERM cancels the job.
 
@@ -173,7 +173,7 @@ Decisions made along the way:
 - **Tests with real runners use 10 s leases** (`TestServer::e2e_settings`). With 3 s, a runner fenced jobs on a loaded machine, before phase 7 as after (measured against the pre-phase-7 code), and Kiln's own pipeline, which runs every test in one `cargo test` process, failed on it. Protocol tests with a fake runner keep 3 s.
 - **Steps that push must reach the server's public URL from their container.** In Kiln's own pipeline the e2e runner's job containers were on a bridge network, where `127.0.0.1` isn't the server: the checkout worked, the push didn't. The Forgejo e2e runners use the host network, like the test Forgejo.
 
-**Done when:** every item above is checked. Done 2026-11-22: `just test` (240 tests) and `kiln run --network host` on Kiln's own pipeline pass.
+**Done when:** every item above is checked. Done 2026-11-22: `just test` (240 tests) and `kiln local run --network host` on Kiln's own pipeline pass.
 
 ## Phase 8: The real log hub (milestone 2)
 Planned 2026-11-23 after looking at GitLab's trace chunks, Forgejo's running logs, Woodpecker, and SSE behind proxies.
@@ -215,13 +215,13 @@ Decisions made along the way:
 
 **Done when:** a repository on GitHub with the App installed builds on every push and pull request, and shows each job as a check run that can be rerun from GitHub. Done 2026-11-23: by hand on a throwaway private repository, with the dev server behind a smee.io relay (`just dev-github-setup`). A push to main and a pull request got check runs; a failing `test` showed its step's error; "Re-run" started attempt 2 with new check runs; the pipeline was fetched and the repository cloned with installation tokens; a step with `push: ["refs/tags/v*"]` pushed a tag through the git proxy, and that push started no run. The check found two bugs, fixed in 5ced50a (one forge that didn't answer held up every forge's statuses) and 900e658 (the git credential's URL scope never matched `.git` clone URLs).
 
-## Alongside: `kiln run` for early users
-`kiln run` already works on its own: it runs Kiln pipelines locally, with the step cache. Putting it in front of a few people now tests the pipeline format, the hardest thing to change later, long before the server is ready.
+## Alongside: `kiln local run` for early users
+`kiln local run` already works on its own: it runs Kiln pipelines locally, with the step cache. Putting it in front of a few people now tests the pipeline format, the hardest thing to change later, long before the server is ready.
 
-- [x] `kiln run` copies the working tree and `.git` once, when the run starts: edits made during a run no longer reach its later jobs (execution.md, section 4).
-- [x] `kiln run --files <dir>` (then `--outputs`; renamed when typed outputs came) copies each job's `files:` into `<dir>/<job>/` when the run ends.
+- [x] `kiln local run` copies the working tree and `.git` once, when the run starts: edits made during a run no longer reach its later jobs (execution.md, section 4).
+- [x] `kiln local run --files <dir>` (then `--outputs`; renamed when typed outputs came) copies each job's `files:` into `<dir>/<job>/` when the run ends.
 - [x] Static Linux binaries: a `dist` job in `.kiln/pipeline.yaml` (tags and manual runs) builds `kiln` (and, since the runner split, `kiln-runner`) for `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl` with cargo-zigbuild (`.kiln/dist.sh` pins zig and cargo-zigbuild) into `dist/kiln-<version>-<target>.tar.gz` (and `kiln-runner-…`) and `dist/SHA256SUMS`. The `release` placeholder job is gone: publishing needs a GitHub token, so it's done by hand. Kiln has secrets now (milestone 3), so publishing from the pipeline can follow.
-- [ ] A private GitHub repository, `itayporezky/kiln`, with releases: `just release <version>` tags, builds with `kiln run --job dist --files`, and publishes a GitHub release. The first is `0.0.1-alpha.1`: under 0.1, since VISION.md still allows renaming Kiln before then.
+- [ ] A private GitHub repository, `itayporezky/kiln`, with releases: `just release <version>` tags, builds with `kiln local run --job dist --files`, and publishes a GitHub release. The first is `0.0.1-alpha.1`: under 0.1, since VISION.md still allows renaming Kiln before then.
 - [x] `install.sh` (POSIX sh, shellcheck clean): downloads with `gh` when it is logged in, else with `GITHUB_TOKEN`, checks `SHA256SUMS`, installs to `~/.local/bin`.
 - [x] [docs/getting-started.md](../getting-started.md): installing, a first pipeline, `kiln validate`/`plan`/`run`, events, caches, outputs, `docker: true`, logs, troubleshooting, and a GitHub Actions table. A test validates its pipelines. The README points to it.
 - [ ] Collect feedback on the format (the "Pipeline format" issue template); record changes in `docs/design/pipeline-format.md`.

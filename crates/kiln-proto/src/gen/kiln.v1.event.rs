@@ -841,7 +841,7 @@ pub struct Repository {
     )]
     pub default_branch: ::buffa::alloc::string::String,
     /// The forge that sent the event: "forgejo" (also Gitea); later "github",
-    /// "gitlab". Empty for manual runs and `kiln run`.
+    /// "gitlab". Empty for manual runs and `kiln local run`.
     ///
     /// Field 3: `forge`
     #[serde(

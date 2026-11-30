@@ -364,7 +364,7 @@ impl Git {
     /// The files of the local components `pipeline` uses, from the commit's
     /// tree: every path under each one's directory, with its kind, each
     /// `component.yaml`, and the symlinks there with what they point to
-    /// inside the repository, followed as `kiln run` follows them
+    /// inside the repository, followed as `kiln local run` follows them
     /// (`kiln_pipeline::files::resolve`). A component that isn't there is
     /// left to the compiler to report.
     fn components(

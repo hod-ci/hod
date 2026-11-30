@@ -1,4 +1,4 @@
-//! The developer's own checkout, for the `kiln` CLI and `kiln run` (KIL-100).
+//! The developer's own checkout, for the `kiln` CLI and `kiln local run` (KIL-100).
 //!
 //! The opposite of the rest of this crate: these are repositories the user
 //! works in, so they are opened as git opens them, with the system, user and

@@ -1,16 +1,34 @@
-//! `kiln run`: runs a pipeline on this machine.
+//! `kiln local run`: runs a pipeline on this machine.
 
 use anyhow::Context as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use clap::Args;
+use clap::{Args, Subcommand};
 use kiln_engine::{Options, Source};
 use kiln_executor::Docker;
 
 use crate::console::Console;
 use crate::{EventArgs, FileArg, Result, event, load};
+
+/// `kiln local`: what runs on this machine rather than on a server.
+#[derive(Subcommand)]
+pub(crate) enum LocalCmd {
+    /// Run a pipeline on this machine, in Docker containers
+    #[command(after_help = "Examples:
+  kiln local run                   every job a push of this branch would run
+  kiln local run --job test        test and the jobs it needs
+  kiln local run --network host    when containers can't reach the internet")]
+    Run(RunArgs),
+}
+
+/// Runs `kiln local`.
+pub(crate) fn local(cmd: LocalCmd) -> Result<ExitCode> {
+    match cmd {
+        LocalCmd::Run(args) => run(args),
+    }
+}
 
 mod identity;
 pub(crate) mod secrets;
@@ -116,7 +134,7 @@ pub(crate) fn run(args: RunArgs) -> Result<ExitCode> {
         .any(|j| j.image.is_set() || !j.runs_on.iter().any(|l| l == "macos" || l == "windows"));
     if needs_docker && !Docker::new().available() {
         return Err(anyhow::anyhow!(
-            "Docker isn't available. kiln run needs it for jobs with an image, and for jobs \
+            "Docker isn't available. kiln local run needs it for jobs with an image, and for jobs \
                     without runs-on macos or windows (they use --default-image). Start Docker and retry."
         ));
     }

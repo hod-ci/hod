@@ -313,10 +313,10 @@ install:
 check: gen-check sqlx-check lint lint-migrations deny test build
 
 # Tags v<version> on main, builds the release archives with Kiln's own
-# `dist` job (kiln run, from a clean worktree of the tag), pushes the tag to
+# `dist` job (kiln local run, from a clean worktree of the tag), pushes the tag to
 # the `github` remote (itayporezky/kiln) and creates a GitHub release with
 # the archives, SHA256SUMS and install.sh. Versions with a pre-release part
-# (0.0.1-alpha.1) become pre-releases. Extra arguments go to kiln run.
+# (0.0.1-alpha.1) become pre-releases. Extra arguments go to kiln local run.
 # Release the kiln CLI on GitHub: just release 0.0.1-alpha.1 [--network host]
 release version *kiln_run_args:
     #!/usr/bin/env bash
@@ -346,7 +346,7 @@ release version *kiln_run_args:
     git tag -a "$tag" -m "kiln $version"
     # Build from exactly what is tagged: a worktree has no untracked files.
     git worktree add --quiet --detach "$tmp/src" "$tag"
-    if ! (cd "$tmp/src" && "$kiln" run --event tag --ref "$tag" --job dist --files "$tmp/out" {{kiln_run_args}}); then
+    if ! (cd "$tmp/src" && "$kiln" local run --event tag --ref "$tag" --job dist --files "$tmp/out" {{kiln_run_args}}); then
         echo "the dist job failed; $tag was deleted"; exit 1
     fi
     git push --quiet github "refs/tags/$tag"

@@ -1,6 +1,6 @@
 //! Concurrency groups: which group a run or a job joins, and how
 //! (pipeline-format.md, section 12). The server plans runs with these, and
-//! `kiln run` and `kiln plan` use the same rules.
+//! `kiln local run` and `kiln plan` use the same rules.
 
 use std::fmt;
 

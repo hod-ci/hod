@@ -1,16 +1,16 @@
 # Secrets (milestone 3): design and phases
 
-Tracks the secrets work for milestone 3 (ARCHITECTURE.md, Milestones): pipelines get credentials for private registries, publishing, deploys and notifications, in `kiln run` and on the server, plus short-lived OIDC identity for clouds and Vault. Planned 2026-11-25, from the research in [docs/research/secrets.md](../research/secrets.md): a dozen CI systems, eight incidents, and Postgres and Rust specifics. Phase S1 (grants and local secrets in `kiln run`) was built on 2026-11-25, S2 (masking hardening and leftover processes) and S3 (storage, API and CLI on the server) on 2026-11-26, S4 (releasing secrets to jobs) and S5 (host runners, the job boundary) on 2026-11-27, and S6 (OIDC identity, researched in [docs/research/oidc.md](../research/oidc.md)) the same day.
+Tracks the secrets work for milestone 3 (ARCHITECTURE.md, Milestones): pipelines get credentials for private registries, publishing, deploys and notifications, in `kiln local run` and on the server, plus short-lived OIDC identity for clouds and Vault. Planned 2026-11-25, from the research in [docs/research/secrets.md](../research/secrets.md): a dozen CI systems, eight incidents, and Postgres and Rust specifics. Phase S1 (grants and local secrets in `kiln local run`) was built on 2026-11-25, S2 (masking hardening and leftover processes) and S3 (storage, API and CLI on the server) on 2026-11-26, S4 (releasing secrets to jobs) and S5 (host runners, the job boundary) on 2026-11-27, and S6 (OIDC identity, researched in [docs/research/oidc.md](../research/oidc.md)) the same day.
 
 Decided with the user on 2026-11-25:
-- **Kinds:** local secrets (`kiln run`), then static secrets stored on the server, then OIDC identity as the last phase. OIDC moves into milestone 3 from milestone 4.
+- **Kinds:** local secrets (`kiln local run`), then static secrets stored on the server, then OIDC identity as the last phase. OIDC moves into milestone 3 from milestone 4.
 - **Release rules:** a stored secret can carry an optional CEL rule over the run's event, such as `event.is_default_branch || event.type == "tag"`. Without one, it is released to every run of its project that isn't from a fork.
 - **Grants:** per step, with a job-level shorthand that grants every step. The long form is `{ name, env }`.
 - **Delivery:** a file per secret by default, with a mapping to an environment variable on request.
 
 Storage decisions: [ADR-0018](../adr/0018-secrets-storage.md).
 
-Each phase ends with something that runs. After every phase, `just test` (with `KILN_REQUIRE_DOCKER` and `KILN_REQUIRE_DB` on) and `kiln run --network host` on Kiln's own pipeline must pass.
+Each phase ends with something that runs. After every phase, `just test` (with `KILN_REQUIRE_DOCKER` and `KILN_REQUIRE_DB` on) and `kiln local run --network host` on Kiln's own pipeline must pass.
 
 ## 1. What this protects, and what it doesn't
 
@@ -59,9 +59,9 @@ jobs:
   - URL-encoded (spaces as `%20` or `+`) and JSON-escaped forms, the latter also with non-ASCII as `\uXXXX`, as Python writes it;
   - encoded forms shorter than 8 bytes are left out. Values are replaced by `***`.
 - **Masked as bytes, before lines.** Executors mask each stream of a process's output (a step's, a service's) as it arrives, in pieces of any size, before splitting it into lines (`MaskStream`, in `crates/kiln-executor/src/mask.rs`, on aho-corasick). The masker holds back only bytes that could still be the start of a value. No needle contains a raw newline, so it never holds a complete line: lines show up when they end, as before, and no idle timer is needed. Lines are cut at 64 KiB after masking, so a cut never splits a value. The engine masks every line it reports once more, which covers Kiln's own messages too, such as errors that quote a command's output; masking twice changes nothing. Whatever the pieces, the result is what masking the whole output at once gives: a property test and the `mask` fuzz target check that.
-- **Values shorter than 8 bytes are refused,** when stored and when `kiln run` reads them, because they can't be masked without hiding ordinary output (GitLab refuses too; Buildkite warns on every run). So is a multi-line value none of whose lines is 4 bytes or more, since none of its lines would be masked (`kiln_executor::unmaskable`).
+- **Values shorter than 8 bytes are refused,** when stored and when `kiln local run` reads them, because they can't be masked without hiding ordinary output (GitLab refuses too; Buildkite warns on every run). So is a multi-line value none of whose lines is 4 bytes or more, since none of its lines would be masked (`kiln_executor::unmaskable`).
 - **Not masked yet: wrapped base64.** `base64` wraps at 76 columns and `openssl base64` at 64, so the base64 of a value over about 57 bytes (a PEM key put in a Kubernetes Secret) is split over lines and none of them matches. GitHub, GitLab and Buildkite don't mask it either. Left for KIL-87.
-- **Masking happens before logs leave the machine:** in the executors and the engine, for `kiln run`'s log files and events alike. The runner runs the engine in its job process, so the lines it turns into `LogChunk`s are already masked; it has no masker of its own. The log hub never stores a value.
+- **Masking happens before logs leave the machine:** in the executors and the engine, for `kiln local run`'s log files and events alike. The runner runs the engine in its job process, so the lines it turns into `LogChunk`s are already masked; it has no masker of its own. The log hub never stores a value.
 - **Leftover processes.** Before a step that has secrets, the engine asks the executor for processes earlier steps left running. If there are any, it logs a warning in that step's log naming the steps that left them and the secrets now present, and runs the step: it only warns. Docker records each step's process group in the container and lists `/proc` there; the host checks the process groups of the steps it ran, so a host process that left its group isn't found.
 
 ## 4. Storage on the server
@@ -82,7 +82,7 @@ Full reasoning: [ADR-0018](../adr/0018-secrets-storage.md) and the research doc'
 
 ## 5. Releasing secrets to a job
 
-When the server assigns a job (`crates/kiln-server/src/runners/secrets.rs`), it takes the secrets granted to the job's steps that will run: a step whose `if:` is false for what the server knows (the event, vars, the results of the jobs it needs) needs nothing, as in `kiln run`. Then:
+When the server assigns a job (`crates/kiln-server/src/runners/secrets.rs`), it takes the secrets granted to the job's steps that will run: a step whose `if:` is false for what the server knows (the event, vars, the results of the jobs it needs) needs nothing, as in `kiln local run`. Then:
 
 1. **Forks get nothing.** If the run's event is from a fork, no secrets are released, and the job fails with a message saying so. Forges drop fork pull requests today (forges.md), but the check stands on its own and is tested.
 2. **Find each secret,** in the project first and then in the org.
@@ -92,20 +92,20 @@ When the server assigns a job (`crates/kiln-server/src/runners/secrets.rs`), it 
 
 ## 6. Phases
 
-### Phase S1: Grants and local secrets in `kiln run` (done 2026-11-25)
+### Phase S1: Grants and local secrets in `kiln local run` (done 2026-11-25)
 - [x] Compiler: `secrets` on jobs and steps (`crates/kiln-pipeline/src/compile/steps.rs`). The job-level form expands into every step; a step's own grant of the same name wins. Errors for empty lists, bad names, duplicates, built-in variable names, two secrets mapped to one variable, a variable also set in `env:`, and `cache:`.
 - [x] IR: `Step.secrets` (`proto/kiln/v1/pipeline.proto`, field 13): `StepSecret { name, env }`, names only.
 - [x] Engine: `Options::secrets`, values by name (`crates/kiln-engine/src/lib.rs`); each step gets what the IR grants it. Values stay out of `user_env` and `cache_key`, and a granted step is never looked up in or stored to the cache. A granted secret with no value fails the job (`setup`) before it starts. `granted_secrets()` lists what a run needs.
 - [x] Executors: `StepSpec::secrets` and `JobSpec::secrets` (`crates/kiln-executor`): the tmpfs for Docker, the 0700 directory for host, the env mapping in the wrapper.
-- [x] `kiln run --secret NAME=env:VAR`, `NAME=file:PATH` or `NAME=cmd:COMMAND` (`crates/kiln/src/run/secrets.rs`). `env:` and `file:` are taken exactly; `cmd:` drops one trailing newline. A granted secret without a `--secret` is prompted for on a TTY, and otherwise is an error before the run starts. A `--secret` nothing is granted gets a warning and isn't read. Grants of jobs and steps whose `if:` is already false for the event aren't asked for (one that depends on other jobs' results is). The variables `env:` sources read are removed from host steps' environment, so only a granted step sees the value. (Until S4 shipped, a granted job on a runner failed before it started; the server now supplies secrets.) Nothing is read that wasn't named: no default secrets file, and never the user's `gh` token.
+- [x] `kiln local run --secret NAME=env:VAR`, `NAME=file:PATH` or `NAME=cmd:COMMAND` (`crates/kiln/src/run/secrets.rs`). `env:` and `file:` are taken exactly; `cmd:` drops one trailing newline. A granted secret without a `--secret` is prompted for on a TTY, and otherwise is an error before the run starts. A `--secret` nothing is granted gets a warning and isn't read. Grants of jobs and steps whose `if:` is already false for the event aren't asked for (one that depends on other jobs' results is). The variables `env:` sources read are removed from host steps' environment, so only a granted step sees the value. (Until S4 shipped, a granted job on a runner failed before it started; the server now supplies secrets.) Nothing is read that wasn't named: no default secrets file, and never the user's `gh` token.
 - [x] Masking v1: `Masker` (now in `crates/kiln-executor/src/mask.rs`, Apache-2.0, so the runner can use it too) for exact values and each line of a value, overlaps merged. Applied to the job's events and log files: steps, setup and services.
 
-**Done when:** in `kiln run`, a granted step reads `/run/kiln/secrets/X` and, when mapped, `$X`; the step before and the step after can't; the value is masked in the logs; the step isn't cached; and the compile errors have tests.
+**Done when:** in `kiln local run`, a granted step reads `/run/kiln/secrets/X` and, when mapped, `$X`; the step before and the step after can't; the value is masked in the logs; the step isn't cached; and the compile errors have tests.
 
 ### Phase S2: Masking hardening and leftover processes (done 2026-11-26)
 - [x] `Masker`: the encodings in section 3; values split across chunks (masked as bytes, before lines are split and cut at 64 KiB); the whole job stream, including setup and services. Moved to `crates/kiln-executor/src/mask.rs`.
 - [x] No masker in the runner: the engine masks in the job process before `Events::log` and `Events::service_log` see a line, so `LogChunk`'s "secrets already masked" holds. The runner's own setup chunks (`crates/kiln-runner/src/assignment.rs`) are checkout errors, which hold no secret. S4's end-to-end test of the stored log checks it on a real runner.
-- [x] Values under 8 bytes are refused by `kiln run` (`kiln_executor::unmaskable`); whitespace around a value doesn't count, and a multi-line value needs a line of 4 bytes or more.
+- [x] Values under 8 bytes are refused by `kiln local run` (`kiln_executor::unmaskable`); whitespace around a value doesn't count, and a multi-line value needs a line of 4 bytes or more.
 - [x] The leftover-process warning before a granted step: a warning only.
 
 **Done when:** tests print a secret from a background process, base64-encoded, URL-encoded, JSON-escaped, split over two chunks, and from a service, and every one is masked. The warning appears when `server &` is still running.
@@ -127,7 +127,7 @@ When the server assigns a job (`crates/kiln-server/src/runners/secrets.rs`), it 
 ### Phase S4: Releasing secrets to jobs (done 2026-11-27)
 - [x] The release steps in section 5, when the server builds a job assignment (`crates/kiln-server/src/runners/secrets.rs`, called from `runners.rs`); a refused job ends through the same path as an assignment that fails.
 - [x] Protocol: `JobAssignment` field 19, `repeated SecretValue { name, value [debug_redact] }` (`proto/kiln/runner/v1/runner.proto`): each value once, by name, since the job process holds them all from `JobStart` anyway and the IR has the grants. The runner maps it into `Options::secrets` (`crates/kiln-runner/src/job_process.rs`).
-- [x] A reason code `secret` (a failure), for a missing or denied secret, on the server and in `kiln run` (where a missing secret was `setup`); migration `20261127000001_secret_release.sql` adds it.
+- [x] A reason code `secret` (a failure), for a missing or denied secret, on the server and in `kiln local run` (where a missing secret was `setup`); migration `20261127000001_secret_release.sql` adds it.
 - [x] `secret_releases` rows, with the job's `attempt`. `PR_SET_DUMPABLE` in the supervisor and the job process. Values as `SecretString` in the job process; the supervisor's copy and the pipe's frames are wiped.
 
 **Done when,** end to end on a test server with a real runner:
@@ -158,7 +158,7 @@ Decided with the user on 2026-11-27, from [docs/research/oidc.md](../research/oi
   - Tokens are masked (the masker now takes values while a job runs) and recorded in `identity_releases`.
 - [x] **Claims:** `sub` is `org:NAME@ID:project:NAME@ID:ref:REF`, with the names, IDs, ref, sha, event, run, job and step as claims of their own. A project has one pipeline, so the plan's "pipeline" part is gone. GCP's 127-byte subject limit is met by mapping shorter claims (self-hosting.md).
 - [x] **Fork runs get no identity,** checked at assignment and at every mint. There is no Kiln-side release rule: the trust policy is the rule.
-- [x] **`kiln run`** signs nothing: each grant needs `--identity NAME=cmd:…` (run again before the token expires) or `file:…`.
+- [x] **`kiln local run`** signs nothing: each grant needs `--identity NAME=cmd:…` (run again before the token expires) or `file:…`.
 
 **Done:** a step on a real runner logs in to a real Vault's JWT auth with its token, and a role bound to another project's subject refuses it (`a_step_logs_in_to_vault_with_its_oidc_token`). [docs/self-hosting.md](../self-hosting.md) shows AWS, GCP, Azure and Vault trust policies that check `sub` and `aud`.
 
@@ -190,7 +190,7 @@ jobs:
 - Component steps in a container of their own: `runs: container` components, phase C1 ([components.md](components.md), section 5).
 - Environments with required reviewers.
 - Parallel steps. If they come, they run as separate containers, so grants keep meaning something.
-- Reading secrets from external stores at run time (Vault, 1Password) in `kiln run`, beyond `cmd:`.
+- Reading secrets from external stores at run time (Vault, 1Password) in `kiln local run`, beyond `cmd:`.
 - OIDC, later: a supervisor socket that mints the step's granted audiences on demand (SPIFFE style), AWS session tags, ES256 as a second key, protected refs in claims, and a linter for trust policies (ADR-0019).
 
 ## 9. Left for the team to settle while building

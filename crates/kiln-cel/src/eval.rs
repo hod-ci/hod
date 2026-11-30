@@ -171,7 +171,7 @@ fn changed_files(event: &Value) -> Arc<Vec<Value>> {
 
 /// `changed(patterns...)`: whether a changed file matches one of the
 /// patterns. True when Kiln doesn't know what changed (no changed files: a
-/// tag, a manual run, `kiln run`), since skipping work that should have run
+/// tag, a manual run, `kiln local run`), since skipping work that should have run
 /// is the worse mistake.
 fn changed(
     files: &[Value],

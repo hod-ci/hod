@@ -1672,7 +1672,7 @@ async fn a_published_component_runs_from_the_servers_cache() {
         std::fs::read_to_string(dir.join("kiln.lock")).unwrap(),
         lock
     );
-    let mut args = vec!["run"];
+    let mut args = vec!["local", "run"];
     if let Ok(n) = std::env::var("KILN_DOCKER_NETWORK") {
         args.extend(["--network", n.leak()]);
     }

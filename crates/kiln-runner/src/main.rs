@@ -1,7 +1,7 @@
 //! `kiln-runner`: runs jobs for a Kiln server (ADR-0007, ADR-0010,
 //! runner-protocol.md). The supervisor (supervisor.rs) talks to the server
 //! and starts each job in its own process, `kiln-runner job`
-//! (job_process.rs), which runs it with the same engine as `kiln run`.
+//! (job_process.rs), which runs it with the same engine as `kiln local run`.
 //!
 //! People usually start it through the CLI, `kiln runner start`, which
 //! finds or installs this binary and hands over to it with the server and

@@ -346,7 +346,7 @@ jobs:
 
   # The release archives of the kiln CLI and kiln-runner (static Linux
   # binaries), for tags and manual runs, once lint and the tests pass. `just release` runs this
-  # job with `kiln run --files` and publishes its files.
+  # job with `kiln local run --files` and publishes its files.
   # .kiln/dist.sh pins zig and cargo-zigbuild, and the notices scripts pin
   # cargo-about; the tools are cached under /opt/kiln-dist.
   dist:

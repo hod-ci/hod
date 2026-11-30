@@ -18,7 +18,7 @@ A hosted Kiln will run jobs in microVMs, and some users will want Kubernetes run
 - Readiness is a `ready:` script, else the image's HEALTHCHECK, else listening ports.
 
 ## Consequences
-- One address works everywhere: in a container job, in `kiln run` and on a laptop.
+- One address works everywhere: in a container job, in `kiln local run` and on a laptop.
 - Services aren't privileged and need no runner capability.
 - Two services of one job can't use the same port; one needs `command:` to move. Two jobs on one runner can, since each has its own namespace.
 - With `docker: true`, containers the job starts through its daemon reach services at `localhost` too, through ports published on the shared loopback.

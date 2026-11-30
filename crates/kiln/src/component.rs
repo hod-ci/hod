@@ -14,7 +14,7 @@ use yaml_rust2::{Yaml, YamlLoader};
 
 use crate::Result;
 use crate::console::Console;
-use crate::run::secrets;
+use crate::local::secrets;
 
 #[derive(Subcommand)]
 pub(crate) enum ComponentCmd {

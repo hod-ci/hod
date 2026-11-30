@@ -86,7 +86,7 @@ impl Default for RunnerSettings {
             runner_gone: Duration::from_secs(10 * 60),
             queue_timeout: Duration::from_secs(24 * 3600),
             access_token_ttl: Duration::from_secs(3600),
-            // GitHub's default, and kiln run's.
+            // GitHub's default, and kiln local run's.
             job_timeout: Duration::from_secs(6 * 3600),
             max_job_timeout: None,
             // Buildkite allows 10 GiB per artifact.

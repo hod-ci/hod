@@ -232,7 +232,7 @@ fn run_pipeline_with_env(
     std::fs::write(dir.join("input.txt"), "data\n").unwrap();
     std::fs::write(dir.join(".kiln/pipeline.yaml"), pipeline).unwrap();
     let file = dir.join(".kiln/pipeline.yaml");
-    let mut args = vec!["run", "--file", file.to_str().unwrap()];
+    let mut args = vec!["local", "run", "--file", file.to_str().unwrap()];
     args.extend_from_slice(extra);
     crate::kiln_cmd()
         .args(&args)
@@ -267,7 +267,7 @@ fn run_succeeds_and_uses_the_cache() {
 fn run_pipeline_again(name: &str, extra: &[&str]) -> Output {
     let dir = crate::tmp(&format!("run-{name}"));
     let file = dir.join(".kiln/pipeline.yaml");
-    let mut args = vec!["run", "--file", file.to_str().unwrap()];
+    let mut args = vec!["local", "run", "--file", file.to_str().unwrap()];
     args.extend_from_slice(extra);
     crate::kiln_cmd()
         .args(&args)
@@ -343,7 +343,7 @@ fn run_refuses_outputs_inside_the_project() {
     assert!(git.success());
     let run = |dir: &str| {
         crate::kiln_cmd()
-            .args(["run", "--job", "nope", "--files", dir])
+            .args(["local", "run", "--job", "nope", "--files", dir])
             .env("KILN_CACHE_DIR", root.join("cache"))
             .current_dir(&root)
             .output()

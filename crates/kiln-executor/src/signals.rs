@@ -1,4 +1,4 @@
-//! Cancelling on Ctrl-C, SIGTERM and SIGHUP, for `kiln run` and
+//! Cancelling on Ctrl-C, SIGTERM and SIGHUP, for `kiln local run` and
 //! `kiln-runner job`.
 
 use std::sync::Arc;

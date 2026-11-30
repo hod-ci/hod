@@ -27,7 +27,7 @@ No CI system we studied embeds Postgres in its binary. Concourse, whose design i
 ## Consequences
 - One dialect, one set of migrations, and the scheduler is written once.
 - Postgres upgrades use Postgres's own tooling and images; Kiln doesn't own them.
-- Trying Kiln needs Docker Compose, not a single binary. `kiln run` still needs no server or database at all.
+- Trying Kiln needs Docker Compose, not a single binary. `kiln local run` still needs no server or database at all.
 - YugabyteDB speaks the Postgres protocol and could become a target later. We don't promise it.
 
 Alternatives considered (2026-11):

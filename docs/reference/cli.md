@@ -14,7 +14,7 @@ Usage: kiln <COMMAND>
 Pipelines, on this machine:
   validate    Compile a pipeline and report problems; -o json prints the compiled pipeline (kiln.v1.Pipeline)
   plan        Show what a pipeline would do for an event, without running it
-  run         Run a pipeline on this machine, in Docker containers
+  local       Run a pipeline on this machine, in Docker containers: `kiln local run`
   component   Write and test step components: `kiln component init`, `kiln component test`
   components  Lock the published components a pipeline uses: `kiln components update` writes kiln.lock
 
@@ -122,12 +122,28 @@ Examples:
   kiln plan --event tag --ref v1.2.0 --expand   a tag, with cache presets and templates expanded
 ```
 
-## kiln run
+## kiln local
+
+```text
+Run a pipeline on this machine, in Docker containers: `kiln local run`
+
+Usage: kiln local <COMMAND>
+
+Commands:
+  run   Run a pipeline on this machine, in Docker containers
+  help  Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help
+```
+
+## kiln local run
 
 ```text
 Run a pipeline on this machine, in Docker containers
 
-Usage: kiln run [OPTIONS]
+Usage: kiln local run [OPTIONS]
 
 Options:
   -f, --file <FILE>
@@ -201,9 +217,9 @@ Options:
           Print help
 
 Examples:
-  kiln run                       every job a push of this branch would run
-  kiln run --job test            test and the jobs it needs
-  kiln run --network host        when containers can't reach the internet
+  kiln local run                   every job a push of this branch would run
+  kiln local run --job test        test and the jobs it needs
+  kiln local run --network host    when containers can't reach the internet
 ```
 
 ## kiln login

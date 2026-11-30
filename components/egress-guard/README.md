@@ -13,7 +13,7 @@ jobs:
       - run: npm ci && npm test
 ```
 
-- **audit** (the default) allows everything and records it: `kiln run` and
+- **audit** (the default) allows everything and records it: `kiln local run` and
   `kiln view` show the hosts each step reached, and an `allow:` list to
   paste.
 - **block** allows the job's `allow:` and the `network:` its components

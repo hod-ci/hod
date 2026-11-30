@@ -1,6 +1,6 @@
 # Execution
 
-How Kiln runs a compiled pipeline: which jobs run, where, with which files, and when a step is skipped because its result is cached. `kiln run` and runners use the same engine (`crates/kiln-engine`) and executors (`crates/kiln-executor`), so there is one definition of what a run does ([pipeline-format.md](pipeline-format.md), section 8).
+How Kiln runs a compiled pipeline: which jobs run, where, with which files, and when a step is skipped because its result is cached. `kiln local run` and runners use the same engine (`crates/kiln-engine`) and executors (`crates/kiln-executor`), so there is one definition of what a run does ([pipeline-format.md](pipeline-format.md), section 8).
 
 ## 1. Jobs
 
@@ -46,11 +46,11 @@ notify:
 
 Jobs that are ready run in parallel, up to `-j` (the number of CPUs, at most 4, by default). When a job fails, independent jobs keep running; only the jobs that need it are affected.
 
-**Matrices** ([pipeline-format.md](pipeline-format.md), section 11) are compiled into one job per instance, named `test (linux, 1.22)`. `needs: [test]` waits for every instance, and `jobs.test` reads their results as one. `kiln run --job test` runs every instance (and what they need); `--job 'test (linux, 1.22)'` runs one. A matrix's `max_parallel` caps how many instances run at once, within `-j`. With `fail_fast`, the first instance to fail cancels the others: pending ones end `cancelled` ("fail_fast: test (linux, 1.22) failed"), and running ones are stopped, Docker jobs by removing their container, host jobs at their next step. Directories and container names use `kiln_pipeline::path_name`, a safe form of the name (`test.linux-1.22.<hash>`); `KILN_JOB` is the name itself.
+**Matrices** ([pipeline-format.md](pipeline-format.md), section 11) are compiled into one job per instance, named `test (linux, 1.22)`. `needs: [test]` waits for every instance, and `jobs.test` reads their results as one. `kiln local run --job test` runs every instance (and what they need); `--job 'test (linux, 1.22)'` runs one. A matrix's `max_parallel` caps how many instances run at once, within `-j`. With `fail_fast`, the first instance to fail cancels the others: pending ones end `cancelled` ("fail_fast: test (linux, 1.22) failed"), and running ones are stopped, Docker jobs by removing their container, host jobs at their next step. Directories and container names use `kiln_pipeline::path_name`, a safe form of the name (`test.linux-1.22.<hash>`); `KILN_JOB` is the name itself.
 
-**Timeouts, retries and allowed failures** ([pipeline-format.md](pipeline-format.md), section 13): each job has a watchdog that, at its time limit, interrupts it through its executor, as `fail_fast` does, and a step's limit stops just that step; host steps run in process groups of their own, and Ctrl-C reaches them through `kiln`'s signal handler. `kiln run` retries a job in the same run, and `-j` slot, as the server would: its report counts `attempts`. An allowed failure reads as `success` to the jobs that need it.
+**Timeouts, retries and allowed failures** ([pipeline-format.md](pipeline-format.md), section 13): each job has a watchdog that, at its time limit, interrupts it through its executor, as `fail_fast` does, and a step's limit stops just that step; host steps run in process groups of their own, and Ctrl-C reaches them through `kiln`'s signal handler. `kiln local run` retries a job in the same run, and `-j` slot, as the server would: its report counts `attempts`. An allowed failure reads as `success` to the jobs that need it.
 
-**Concurrency groups** ([pipeline-format.md](pipeline-format.md), section 12) act between runs, so `kiln run` ignores the pipeline's group and the policies. Jobs whose own groups evaluate to the same name run one at a time, in pipeline order, as the server queues one run's members of a group; a group that doesn't evaluate fails its job (`expression`). On the server, a job that a newer member of its group supersedes ends `cancelled` with reason code `superseded`.
+**Concurrency groups** ([pipeline-format.md](pipeline-format.md), section 12) act between runs, so `kiln local run` ignores the pipeline's group and the policies. Jobs whose own groups evaluate to the same name run one at a time, in pipeline order, as the server queues one run's members of a group; a group that doesn't evaluate fails its job (`expression`). On the server, a job that a newer member of its group supersedes ends `cancelled` with reason code `superseded`.
 
 ## 2. Steps
 
@@ -60,7 +60,7 @@ Each step's script runs with `bash -eo pipefail` if the environment has bash, el
 
 Environment, in increasing precedence:
 
-1. Kiln's variables: `CI=true`, `KILN=true`, `KILN_RUN_ID`, `KILN_RUN_ATTEMPT`, `KILN_JOB`, `KILN_EVENT`, `KILN_REF`, `KILN_SHA`, `KILN_BRANCH`, `KILN_TAG`, `KILN_SCHEDULE` (a scheduled run's schedule), `KILN_BASE_BRANCH` (a pull request's base branch), `KILN_WORKSPACE`, `KILN_OUTPUTS` (the directory a step writes its outputs to), `KILN_SECRETS` (the directory of a step's granted secrets), `KILN_IDENTITY_TOKEN_FILE` (a step's first OIDC token), and `DOCKER_HOST` for `docker: true` jobs. `env:` can't set `KILN` or these `KILN_*` names (`kiln_pipeline::BUILTIN_ENV`), nor the ones some steps get (`KILN_COMPONENT_DIR`, `KILN_INPUTS`, `KILN_EXPORTS`, `KILN_EXPORT_FILES`, `KILN_JOB_STATUS`: `kiln_pipeline::STEP_ENV`); other `KILN_*` names, such as the CLI's `KILN_SERVER`, are free, and are part of a step's cache key like any other variable. `KILN_RUN_ATTEMPT` is the run's attempt, from 1: rerunning a run's failed jobs on the server starts its next attempt (server-state.md). It is always 1 for `kiln run`.
+1. Kiln's variables: `CI=true`, `KILN=true`, `KILN_RUN_ID`, `KILN_RUN_ATTEMPT`, `KILN_JOB`, `KILN_EVENT`, `KILN_REF`, `KILN_SHA`, `KILN_BRANCH`, `KILN_TAG`, `KILN_SCHEDULE` (a scheduled run's schedule), `KILN_BASE_BRANCH` (a pull request's base branch), `KILN_WORKSPACE`, `KILN_OUTPUTS` (the directory a step writes its outputs to), `KILN_SECRETS` (the directory of a step's granted secrets), `KILN_IDENTITY_TOKEN_FILE` (a step's first OIDC token), and `DOCKER_HOST` for `docker: true` jobs. `env:` can't set `KILN` or these `KILN_*` names (`kiln_pipeline::BUILTIN_ENV`), nor the ones some steps get (`KILN_COMPONENT_DIR`, `KILN_INPUTS`, `KILN_EXPORTS`, `KILN_EXPORT_FILES`, `KILN_JOB_STATUS`: `kiln_pipeline::STEP_ENV`); other `KILN_*` names, such as the CLI's `KILN_SERVER`, are free, and are part of a step's cache key like any other variable. `KILN_RUN_ATTEMPT` is the run's attempt, from 1: rerunning a run's failed jobs on the server starts its next attempt (server-state.md). It is always 1 for `kiln local run`.
 2. The job's `env:`.
 3. The step's `env:`.
 
@@ -68,7 +68,7 @@ Expressions in `env:`, `image:` and `if:` are evaluated when the job starts, wit
 
 ## 3. Where jobs run (executors)
 
-| Job | Locally (`kiln run`) |
+| Job | Locally (`kiln local run`) |
 |---|---|
 | has `image:` | a container from that image |
 | no `image:`, `runs-on` names `macos` or `windows`, and that is this machine's OS | directly on this machine (host executor) |
@@ -103,8 +103,8 @@ The **host executor** runs steps with the user's shell in the job's workspace di
 
 Every job gets a fresh workspace, a copy of the source:
 
-- **Locally**, the source is the working tree as it is on disk when the run starts: tracked files plus untracked files that aren't ignored. Uncommitted changes are included, so `kiln run` tests what you have. Ignored files (`target/`, `node_modules/`) are not copied.
-- `kiln run` copies the source once, into `<run dir>/source/`, before any job starts, and every job's workspace is copied from there. Editing files or committing while a run goes on doesn't reach its later jobs (act does the same unless given `--bind`).
+- **Locally**, the source is the working tree as it is on disk when the run starts: tracked files plus untracked files that aren't ignored. Uncommitted changes are included, so `kiln local run` tests what you have. Ignored files (`target/`, `node_modules/`) are not copied.
+- `kiln local run` copies the source once, into `<run dir>/source/`, before any job starts, and every job's workspace is copied from there. Editing files or committing while a run goes on doesn't reach its later jobs (act does the same unless given `--bind`).
 - The repository's `.git` is copied too, into `<run dir>/git/`, by Kiln itself with no git binary: the git directory as it is (objects are hard links when the run directory is on the same file system, copies otherwise), with the original's `config`, `HEAD`, refs (files or reftable), index and submodules' git directories, so remotes, the current branch, `git status` and submodules look as they did. A worktree's own `HEAD` and index are used. The copy is mounted read-only at `<workspace>/.git` in containers, so tools like `git describe` and `buf breaking` work, and steps can't change the user's repository. If the copy fails (a broken repository), the live `.git` is mounted instead, with a warning.
 - On a runner, the source is a shallow checkout of the run's commit, which the supervisor fetches through the server's git proxy with gitoxide ([ADR-0014](../adr/0014-git-through-the-server.md); [pipeline-format.md](pipeline-format.md), section 6).
 
@@ -124,7 +124,7 @@ A pipeline at `<dir>/.kiln/pipeline.yaml` belongs to `<dir>`. Workspaces are del
 
 A job gets the files of all the jobs it needs, every instance of a matrix included, merged into one workspace. The same file from two of them is fine; the same path with different contents, or a file where another has a directory, fails the job before it starts, as `output_conflict` (a `failure`: the pipeline's fault), naming both jobs and the path. Before matrices, the later one silently won. So per-instance files go to per-instance paths, such as `dist/$TARGET/` with `TARGET: ${{ matrix.target }}`.
 
-Locally they are kept in `<run dir>/files/<job>/`, laid out like the workspace (`<job>` in its `path_name` form). `kiln run --files <dir>` copies them into `<dir>/<job>/` when the run ends (replacing that job's directory from an earlier run), so a local build's artifacts are easy to get at. Since a job's directory is replaced, `<dir>` must be outside the project or ignored by git (`out/` in `.gitignore`): a job named `docs` must never replace the project's own `docs/`, and files inside the project would be copied into the next run.
+Locally they are kept in `<run dir>/files/<job>/`, laid out like the workspace (`<job>` in its `path_name` form). `kiln local run --files <dir>` copies them into `<dir>/<job>/` when the run ends (replacing that job's directory from an earlier run), so a local build's artifacts are easy to get at. Since a job's directory is replaced, `<dir>` must be outside the project or ignored by git (`out/` in `.gitignore`): a job named `docs` must never replace the project's own `docs/`, and files inside the project would be copied into the next run.
 
 ### Outputs
 
@@ -143,7 +143,7 @@ A step with `cache.inputs` is skipped when a step with the same key already succ
 
 `cache.inputs` patterns are relative to the workspace root: `*` and `?` stay within a path segment, `**` crosses segments, and a pattern naming a directory (`proto/`) covers every file under it.
 
-Correctness rests on the inputs being complete: a step that reads a file it doesn't declare can be wrongly skipped. Declare generously. `kiln run --no-cache` runs every step.
+Correctness rests on the inputs being complete: a step that reads a file it doesn't declare can be wrongly skipped. Declare generously. `kiln local run --no-cache` runs every step.
 
 An entry holds `files/` (the step's files, laid out like the workspace) and `outputs/<name>` (each output as the step wrote it). The values a step reads from the jobs it needs reach it through `env:`, which is in the key. Locally, entries are stored in `~/.cache/kiln/steps/<key>/` (`$KILN_CACHE_DIR` overrides), and an entry becomes visible atomically, by renaming it into place. On a runner, the same keys index the server's cache, in the scopes the server picks from the run ([runner-protocol.md](runner-protocol.md), section 8): a hit is downloaded, checked against its SHA-256 and unpacked; a miss runs the step and uploads its files. A job without cache scopes (a tag run) runs every step and stores nothing, as `--no-cache` does.
 
@@ -156,23 +156,23 @@ An entry holds `files/` (the step's files, laid out like the workspace) and `out
 - Every problem is a log line, never a failure: the job only gets slower.
 - Locally they are kept in `~/.cache/kiln/deps/<family>/<key>/`, only the newest of a family; on a runner they are server cache entries of kind `dependency`.
 
-**Local retention.** At the end of each `kiln run`, local step and dependency cache entries unused for 7 days are deleted, as the server does. Then the least recently used entries go until together they hold at most 20 GiB (the server caps each scope at 10 GiB, but one machine holds the caches of all its projects). An entry's `done` file holds its size, and a hit touches a `used` file beside it. Entries still being built are never deleted.
+**Local retention.** At the end of each `kiln local run`, local step and dependency cache entries unused for 7 days are deleted, as the server does. Then the least recently used entries go until together they hold at most 20 GiB (the server caps each scope at 10 GiB, but one machine holds the caches of all its projects). An entry's `done` file holds its size, and a hit touches a `used` file beside it. Entries still being built are never deleted.
 
 ## 7. Logs and run state
 
-Each run gets a directory, `~/.cache/kiln/runs/<id>/`, with `logs/<job>/NN.log` per step (`00-setup.log` for image pulls), `logs/<job>/service-<name>.log` per service, `files/<job>/` and `outputs/<job>/`. `kiln run` keeps the 20 newest run directories.
+Each run gets a directory, `~/.cache/kiln/runs/<id>/`, with `logs/<job>/NN.log` per step (`00-setup.log` for image pulls), `logs/<job>/service-<name>.log` per service, `files/<job>/` and `outputs/<job>/`. `kiln local run` keeps the 20 newest run directories.
 
 Run events (job started, step started, log line, service log line, service ready or stopped, step finished, job finished) go to a `Reporter`. The CLI prints them; on a runner they go to the server, which turns them into stored state and live log streams (runner-protocol.md, section 6).
 
 ## 8. Cancellation
 
-The first Ctrl-C (or SIGTERM) cancels: running steps receive the interrupt, no new steps or jobs start, unfinished jobs end as `cancelled`, and containers are removed. A second Ctrl-C exits immediately and may leave containers behind. The next `kiln run` removes them: containers, networks and volumes labelled as a job's by a process on this host that no longer exists. The runner does the same when it starts and every 5 minutes, for job processes killed before they cleaned up. Image pulls stay in the job's process group, so a cancel stops them too. Leftovers from before the `dev.kiln.host` label have to be removed by hand: `docker rm -fv $(docker ps -aq --filter label=dev.kiln.job=true)`, then `docker volume rm` and `docker network rm` the rest with the same label.
+The first Ctrl-C (or SIGTERM) cancels: running steps receive the interrupt, no new steps or jobs start, unfinished jobs end as `cancelled`, and containers are removed. A second Ctrl-C exits immediately and may leave containers behind. The next `kiln local run` removes them: containers, networks and volumes labelled as a job's by a process on this host that no longer exists. The runner does the same when it starts and every 5 minutes, for job processes killed before they cleaned up. Image pulls stay in the job's process group, so a cancel stops them too. Leftovers from before the `dev.kiln.host` label have to be removed by hand: `docker rm -fv $(docker ps -aq --filter label=dev.kiln.job=true)`, then `docker volume rm` and `docker network rm` the rest with the same label.
 
 ## 9. One job at a time: the runner
 
 The runner doesn't run whole pipelines: the server decides which jobs run and in what order, and each of a runner's job processes runs one job with `kiln_engine::run_job` (a runner runs as many at once as it has `--slots`) ([ADR-0010](../adr/0010-sync-engine-async-edges.md)). It gets the job's IR snapshot, the event and the results of the jobs it needs, and doesn't re-decide the job's `if:`.
 
-Job files and step-cache entries go through the engine's `Storage` trait. Every operation exchanges directories: the engine stages what it stores, and reads what it gets back from a directory the storage provides. `kiln run` uses `LocalStorage`, the layout described in sections 5 and 6.
+Job files and step-cache entries go through the engine's `Storage` trait. Every operation exchanges directories: the engine stages what it stores, and reads what it gets back from a directory the storage provides. `kiln local run` uses `LocalStorage`, the layout described in sections 5 and 6.
 
 On a runner, each job runs in its own process, `kiln-runner job`:
 

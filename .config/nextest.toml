@@ -26,7 +26,7 @@ filter = 'package(kiln)'
 setup = 'kiln-runner'
 
 [profile.default]
-# Docker tests (kiln run, kiln runner) take minutes; anything past 60 s is
+# Docker tests (kiln local run, kiln runner) take minutes; anything past 60 s is
 # reported as slow, and a test still running after 10 minutes is killed, so
 # a deadlock in a long poll or a lease can't hang the suite.
 slow-timeout = { period = "60s", terminate-after = 10 }

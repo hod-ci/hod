@@ -24,7 +24,7 @@ body:
     id: confusing
     attributes:
       label: What was confusing or missing?
-      description: An error message, a key's name, how CEL expressions work, a feature that isn't in v0 yet, what kiln run did.
+      description: An error message, a key's name, how CEL expressions work, a feature that isn't in v0 yet, what kiln local run did.
     validations:
       required: true
   - type: input

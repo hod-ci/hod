@@ -2835,7 +2835,7 @@ pub struct JobView<'a> {
         super::super::__buffa::view::ConcurrencyView<'a>,
     >,
     /// How long the job may run (`timeout:`), in milliseconds; 0 means the
-    /// default: the server's, or `kiln run`'s.
+    /// default: the server's, or `kiln local run`'s.
     ///
     /// Field 13: `timeout_ms`
     pub timeout_ms: u64,
@@ -3998,7 +3998,7 @@ impl JobOwnedView {
         &self.0.reborrow().concurrency
     }
     /// How long the job may run (`timeout:`), in milliseconds; 0 means the
-    /// default: the server's, or `kiln run`'s.
+    /// default: the server's, or `kiln local run`'s.
     ///
     /// Field 13: `timeout_ms`
     #[must_use]
@@ -7285,7 +7285,7 @@ impl ::serde::Serialize for ConcurrencyOwnedView {
 #[derive(Clone, Debug, Default)]
 pub struct MatrixInstanceView<'a> {
     /// The job key the instance belongs to: what `needs`, `jobs.<name>` and
-    /// `kiln run --job` name.
+    /// `kiln local run --job` name.
     ///
     /// Field 1: `job`
     pub job: &'a str,
@@ -7621,7 +7621,7 @@ impl MatrixInstanceOwnedView {
         self.0.into_bytes()
     }
     /// The job key the instance belongs to: what `needs`, `jobs.<name>` and
-    /// `kiln run --job` name.
+    /// `kiln local run --job` name.
     ///
     /// Field 1: `job`
     #[must_use]

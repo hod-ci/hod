@@ -1,6 +1,6 @@
 //! Published components without a server: publish to a test registry,
 //! `kiln components update` (signatures, the cooldown, the tag-move alarm,
-//! `--verify`), and `kiln run` with the locked component.
+//! `--verify`), and `kiln local run` with the locked component.
 
 use std::path::{Path, PathBuf};
 use std::process::Output;
@@ -148,7 +148,7 @@ fn update_locks_signed_versions_and_run_uses_them() {
     assert!(out.status.success(), "{}", text(&out.stderr));
 
     // The run fetches the locked component and runs it.
-    let mut args = vec!["run"];
+    let mut args = vec!["local", "run"];
     let network = std::env::var("KILN_DOCKER_NETWORK").ok();
     if let Some(n) = &network {
         args.extend(["--network", n.as_str()]);
@@ -315,7 +315,7 @@ fn a_published_template_and_what_it_uses_are_locked_together() {
     );
 
     if kiln_executor::Docker::available_for_tests() {
-        let mut args = vec!["run"];
+        let mut args = vec!["local", "run"];
         let network = std::env::var("KILN_DOCKER_NETWORK").ok();
         if let Some(n) = &network {
             args.extend(["--network", n.as_str()]);

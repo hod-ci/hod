@@ -1,4 +1,4 @@
-//! Whether a job runs, once the jobs it needs have ended. `kiln run` and the
+//! Whether a job runs, once the jobs it needs have ended. `kiln local run` and the
 //! server's scheduler both decide with this, so a pipeline behaves the same
 //! locally and in CI (runner-protocol.md, section 4).
 

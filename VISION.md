@@ -25,7 +25,7 @@ Hosted options (GitHub Actions, CircleCI, Buildkite) fixed parts of this. They a
 
 ## Principles
 
-1. **Pipelines are code, and they run locally.** Every pipeline compiles to one typed intermediate representation (IR). `kiln run` on a laptop behaves the same as in CI.
+1. **Pipelines are code, and they run locally.** Every pipeline compiles to one typed intermediate representation (IR). `kiln local run` on a laptop behaves the same as in CI.
 2. **Every run is ephemeral and isolated.** Steps run in containers (microVMs later; macOS VMs for macOS, where containers don't exist). Runners keep no state between jobs.
 3. **Caching is built in, not configured.** Steps are content-addressed by their inputs. Same inputs means the step is skipped.
 4. **Extensions can't break the core.** Extensions are sandboxed with declared permissions. There is no in-process plugin model.

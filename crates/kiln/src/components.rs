@@ -1,6 +1,6 @@
 //! Published components on this machine (docs/design/components.md,
 //! section 8): `kiln components update` resolves and locks them in
-//! `kiln.lock`; `kiln run` and the other commands that compile fetch the
+//! `kiln.lock`; `kiln local run` and the other commands that compile fetch the
 //! locked digests into the cache.
 //!
 //! This is the path without a server: registries are reached directly with
@@ -377,7 +377,7 @@ fn update(args: &UpdateArgs, server: Option<crate::api::Api>) -> Result<ExitCode
             anyhow::anyhow!("no .kiln/pipeline.yaml here or at the repository root; pass --file")
         })?,
     };
-    let root = crate::run::project_root(&path);
+    let root = crate::local::project_root(&path);
     let src = std::fs::read_to_string(&path).with_context(|| path.display().to_string())?;
     // What the pipeline uses, and what its local templates' steps use;
     // published templates' own components are found as they're locked.

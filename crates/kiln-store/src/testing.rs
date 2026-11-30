@@ -25,7 +25,7 @@
 //!
 //! With `KILN_DOCKER_NETWORK=host`, the container uses the host's network on
 //! port 54330 instead of a published port, for machines where Docker's
-//! bridge network doesn't work (the same switch as `kiln run --network`).
+//! bridge network doesn't work (the same switch as `kiln local run --network`).
 //! The switch only matters when a test makes the container: tests connect
 //! the way the running container was made, so runs with and without it can
 //! share one.

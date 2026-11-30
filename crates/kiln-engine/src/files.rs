@@ -36,7 +36,7 @@ impl Source {
             ))
         };
         // Not from `GIT_DIR`: the runner lists checkouts Kiln made, and a
-        // GIT_DIR it inherited mustn't pick another repository. `kiln run`
+        // GIT_DIR it inherited mustn't pick another repository. `kiln local run`
         // finds `root` through kiln_git::Local, which does honour it.
         let repo = gix::discover(root).map_err(|e| fail("opening the git repository", &e))?;
         let Some(workdir) = repo.workdir() else {

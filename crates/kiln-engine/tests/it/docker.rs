@@ -251,7 +251,7 @@ jobs:
     assert_eq!(fails.code, Some(ReasonCode::Script));
     assert_eq!(fails.steps[0].outcome, StepOutcome::Failure(7));
     let noimage = r.job("noimage").unwrap();
-    // A setup problem is an error, which CEL and `kiln run` show as a
+    // A setup problem is an error, which CEL and `kiln local run` show as a
     // failure.
     assert_eq!(noimage.result, JobResult::Error);
     assert_eq!(noimage.result.cel(), "failure");
@@ -353,7 +353,7 @@ jobs:
 }
 
 /// Runs `pipeline` in Docker with `src` files and a state directory kept
-/// between calls, as `kiln run` does on one machine.
+/// between calls, as `kiln local run` does on one machine.
 struct Kept {
     dir: std::path::PathBuf,
 }

@@ -123,7 +123,7 @@ inputs:
 
 ## 7. Operating schedules
 
-- **Built:** `kiln schedules` creates, changes, pauses, resumes, runs now and deletes schedules, and shows each one's next fire times and fires (section 1). `kiln plan --event schedule --schedule nightly` and `kiln run --event schedule --schedule nightly` plan and run a scheduled run locally.
+- **Built:** `kiln schedules` creates, changes, pauses, resumes, runs now and deletes schedules, and shows each one's next fire times and fires (section 1). `kiln plan --event schedule --schedule nightly` and `kiln local run --event schedule --schedule nightly` plan and run a scheduled run locally.
 - **Later:** the audit log of who changed what; a schedules page in the web UI with next fire times, last result, pause state, skipped slots and owner.
 - **Safety for dangerous operations:** approval gates before manual runs (reusing `environment:` approvals), per-pipeline trigger permissions, and `dry_run` as a convention.
 

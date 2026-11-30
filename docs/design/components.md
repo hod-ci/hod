@@ -42,7 +42,7 @@ Decided for C2 on 2026-11-28, after more research ([research](../research/compon
 - **A version's age is the verified signature's time:** Rekor's integrated time under its SET, or an RFC 3161 timestamp. A signature without one (a key signature with no log entry) counts from when this server first saw the digest. The `org.opencontainers.image.created` annotation is never used: the publisher writes it, so it can be backdated. OCI registries keep no push time, and Renovate's `minimumReleaseAge` has one only for Docker Hub.
 - **Names:** only `kiln/` is built in (the first-party registry). Org policy can add prefixes (`acme/` → `registry.acme.com/ci`). Any other component is a full reference with a host (`ghcr.io/x/deploy@v3`); there's no default registry for bare names, which is Docker Hub's typosquatting pattern.
 - **Versions:** `@v1`, `@v1.4` and `@v1.4.2` (the `v` optional) take the highest exact semver tag in range, as GitLab's catalog does. Pre-releases only when written in full. Floating tags in the registry are ignored.
-- **The CLI goes through the server** for `kiln components update` and `kiln run` when it's logged in, so it gets the org's policy and registry credentials. Without a server, it talks to the registry with `~/.docker/config.json` and checks the signer recorded in the lock.
+- **The CLI goes through the server** for `kiln components update` and `kiln local run` when it's logged in, so it gets the org's policy and registry credentials. Without a server, it talks to the registry with `~/.docker/config.json` and checks the signer recorded in the lock.
 - **One manifest per component,** not an image index: no planned component has per-platform files. An index can come later without changing references.
 - **`kiln component publish`** signs with a P-256 key (`--key`) or not at all (`--no-sign`). Keyless signatures are made with `cosign sign` (v3) in GitHub or GitLab CI; Kiln verifies both. `--keyless` comes later.
 - **The first-party set lives in `components/` in the Kiln repo,** tagged `<name>/vX.Y.Z`, published by Kiln's own pipeline and signed with a Kiln project key whose public half is built into Kiln. Rotating it takes a Kiln release.
@@ -68,7 +68,7 @@ Decided for C3 on 2026-11-28, after more research ([research](../research/compon
 - **Blocked connections are rejected,** not dropped, so tools fail fast.
 - **A guard asks for `needs: { gateway: true }`.** Only first-party guards get it unless policy names others, and a job has at most one gateway guard.
 
-Each phase ends with something that runs. After every phase, `just test` (with `KILN_REQUIRE_DOCKER` and `KILN_REQUIRE_DB` on) and `kiln run --network host` on Kiln's own pipeline must pass.
+Each phase ends with something that runs. After every phase, `just test` (with `KILN_REQUIRE_DOCKER` and `KILN_REQUIRE_DB` on) and `kiln local run --network host` on Kiln's own pipeline must pass.
 
 ## 1. What this protects, and what it doesn't
 
@@ -135,7 +135,7 @@ needs:   { secrets: [SLACK_TOKEN], network: [slack.com] }
 - **A `runs: job` entrypoint** is a static binary, or a script with a `shell:` that the image has. That's how one component runs in any image, Alpine included, and later on macOS hosts.
 - **`$KILN_COMPONENT_DIR`** is the component's own directory, read-only, so an entrypoint can find its files.
 - **`runs: container` needs `image:`,** and the image needs `sh`: Kiln writes secrets and runs the entrypoint through it, as in the job container.
-- **Symlinks** resolve inside the repository, the same way in `kiln run`, on the server and on a runner (`kiln_pipeline::files::resolve`). A link inside the component stays a link in its copy. One pointing elsewhere in the repository, such as `common.sh -> ../../scripts/common.sh`, is followed when the job starts and its target copied in, since only the component's directory is mounted. One that leaves the repository (absolute, or `..` past the root), or points at nothing, is a compile error naming the link. The component's directory and its `component.yaml` may be links too.
+- **Symlinks** resolve inside the repository, the same way in `kiln local run`, on the server and on a runner (`kiln_pipeline::files::resolve`). A link inside the component stays a link in its copy. One pointing elsewhere in the repository, such as `common.sh -> ../../scripts/common.sh`, is followed when the job starts and its target copied in, since only the component's directory is mounted. One that leaves the repository (absolute, or `..` past the root), or points at nothing, is a compile error naming the link. The component's directory and its `component.yaml` may be links too.
 - **Unknown keys are errors,** as in the pipeline file.
 
 ## 3. Pipeline syntax
@@ -221,7 +221,7 @@ jobs:
 ## 6. `post:`
 
 - **When:** a component's `post:` runs after the job's steps, **in reverse order**, if its own step started. It runs whatever happened next: success, failure, a step or job timeout, or `fail_fast`; after a run cancel, which removes the job's containers, it is skipped for now (KIL-125). A timeout's `KILN_JOB_STATUS` is `cancelled`. A step skipped by its `if:`, or never reached, has no post.
-- **Timeouts and cancels stop only the running step** when the job has posts; the job's container stays until the posts are done. Posts run beyond the job's timeout, as GitHub's do (GitLab's `after_script` has to fit inside it). A second Ctrl-C in `kiln run` removes everything at once.
+- **Timeouts and cancels stop only the running step** when the job has posts; the job's container stays until the posts are done. Posts run beyond the job's timeout, as GitHub's do (GitLab's `after_script` has to fit inside it). A second Ctrl-C in `kiln local run` removes everything at once.
 - **How:** in the component's run mode, with the step's grants, file exports and every export, plus `KILN_JOB_STATUS` (`success`, `failure` or `cancelled`), and a timeout of its own (5 minutes by default, `post.timeout`).
 - **Result:** logged as a step of its own (`post: <name>`). A failed `post:` doesn't change the job's result unless the job had succeeded; the job then fails with `post` as the reason.
 - **On a lost runner** nothing runs. The next job gets a new container anyway.
@@ -252,7 +252,7 @@ jobs:
   - writes the lock;
   - `--verify` checks the lock is current, for a required check.
 - **The tag-move alarm:** a locked version whose tag now points to another digest is an error, not an update.
-- **A lock entry's version is its digest's:** the first time a server sees a `kiln.lock` entry, it checks that the version's tag (`1.2.3` or `v1.2.3`) points at the locked digest, and remembers the answer per org, repository and version (`component_tags`); a version with no tag, or whose tag names another digest, is refused, and so is one not written as `kiln components update` writes it (`1.2.3`, no `v`). Otherwise editing only the version in the lock would pass a policy block of `repository@version` or the `uses:` range. `kiln run` without a server trusts the digest, as before.
+- **A lock entry's version is its digest's:** the first time a server sees a `kiln.lock` entry, it checks that the version's tag (`1.2.3` or `v1.2.3`) points at the locked digest, and remembers the answer per org, repository and version (`component_tags`); a version with no tag, or whose tag names another digest, is refused, and so is one not written as `kiln components update` writes it (`1.2.3`, no `v`). Otherwise editing only the version in the lock would pass a policy block of `repository@version` or the `uses:` range. `kiln local run` without a server trusts the digest, as before.
 - **The cooldown:**
   - a third-party version must be 3 days old before `update` takes it;
   - first-party and the org's own components never wait;
@@ -361,10 +361,10 @@ inputs:
   - If the guard exits during the job, the job has no route out, and it fails with `setup` and the guard's last log lines.
   - The run lists the guards that were active.
 - **What the runner hands the guard:** its inputs as for any component, and `KILN_GUARD_HOSTS`, the `network:` lists of the job's components with their origins.
-- **The report:** the guard writes one JSON line per connection or lookup to `/kiln/guard/report.jsonl`. After the job, the runner matches them to the steps by time; steps in a job run one at a time, and a service's traffic shows under the step it happened during. `kiln run`, `kiln view` and the API show the hosts per step. In audit mode the report ends with an `allow:` list to paste.
+- **The report:** the guard writes one JSON line per connection or lookup to `/kiln/guard/report.jsonl`. After the job, the runner matches them to the steps by time; steps in a job run one at a time, and a service's traffic shows under the step it happened during. `kiln local run`, `kiln view` and the API show the hosts per step. In audit mode the report ends with an `allow:` list to paste.
 - **Who may be a gateway:**
   - `kiln/*` guards, and those named in the org's `[components] gateway` policy;
-  - `kiln run` also takes local ones, for developing a guard.
+  - `kiln local run` also takes local ones, for developing a guard.
 
   A job has at most one gateway guard, and a `lifetime: job` component can't be used as a step.
 - **`kiln/egress-guard`:**
@@ -400,7 +400,7 @@ What C1 left for later:
 
 ### Phase C2: Publishing, lock and trust (built 2026-11-28)
 - [x] The artifact format, and `kiln component publish` (push, attach the signature): `crates/kiln-oci` (references, versions, the artifact, registries through `oci-client`, key signing and verification of key and keyless bundles through `sigstore-verify`), `kiln component publish --key | --no-sign`. Tested against zot (referrers API) and registry:3 (the referrers tag).
-- [x] `kiln.lock` (`crates/kiln-pipeline/src/lock.rs`), the compiler's check against it (`compile_with_published`, IR `Component.published`), and `kiln components update` (diff, tag-move alarm, cooldown, `--now --reason`, `--verify`), without a server so far: registries directly, `kiln/` verified with the project key, third-party signers with `--signer`. `kiln run` fetches locked digests into `<cache>/components/`, pruned after 7 days unused. The digest pins the content, so a run doesn't re-verify the signature.
+- [x] `kiln.lock` (`crates/kiln-pipeline/src/lock.rs`), the compiler's check against it (`compile_with_published`, IR `Component.published`), and `kiln components update` (diff, tag-move alarm, cooldown, `--now --reason`, `--verify`), without a server so far: registries directly, `kiln/` verified with the project key, third-party signers with `--signer`. `kiln local run` fetches locked digests into `<cache>/components/`, pruned after 7 days unused. The digest pins the content, so a run doesn't re-verify the signature.
 - [x] Server (built 2026-11-28):
   - registry credentials in the server config (`[[components.registries]]`);
   - a resolver on `oci-client`;
@@ -408,7 +408,7 @@ What C1 left for later:
   - the per-org policy from `[components]`;
   - the artifact cache by digest and a runner endpoint;
   - the seal: a secret set with `--component kiln/deploy` goes only to steps running it, and those steps can't set `env:` or `dir:` (reason code `config`); refused at assignment;
-  - the CLI through the server when logged in: `POST /orgs/{org}/components/resolve` for `kiln components update`, `GET /orgs/{org}/components/{digest}/files` for `kiln run`.
+  - the CLI through the server when logged in: `POST /orgs/{org}/components/resolve` for `kiln components update`, `GET /orgs/{org}/components/{digest}/files` for `kiln local run`.
 - [x] Runner: fetch components by digest from the server, and pull images by digest. The files come through the assignment (`JobAssignment.components`, presigned blob URLs, checked against their SHA-256), so a runner never talks to a component's registry.
 - [x] `components/` in the Kiln repo (components/README.md):
   - `install-release`, `setup-go`, `npm-auth`, `oci-login` and `maven-settings` (`runs: job`). The credential files are exported tied to their secret, so removing them after each granted step is oci-login's logout;
@@ -448,7 +448,7 @@ Built in four commits after the docs (plan approved 2026-11-28):
   - `guards:`, `lifetime: job`, `needs: { gateway: true }` and the policy;
   - the gateway network, the route contract and dind's `--dns`;
   - failing closed on the host executor and when the guard exits;
-  - the report: step times, `job_guard_hosts`, the API, `kiln run` and `kiln view`.
+  - the report: step times, `job_guard_hosts`, the API, `kiln local run` and `kiln view`.
 
   Tested with a test guard (alpine and an nft script).
 - [x] **D. `kiln/egress-guard`** (built 2026-11-29; nftables through the `nft` program in an Alpine image, since the netlink crates are GPL or link GPL libraries):
@@ -480,7 +480,7 @@ Built in four commits after the docs (plan approved 2026-11-28):
 
 ## 13. Left for the team to settle while building
 
-- How `kiln component test` provides secrets to examples (probably `--secret`, as in `kiln run`).
+- How `kiln component test` provides secrets to examples (probably `--secret`, as in `kiln local run`).
 - Whether `post:` gets the job's result as an input.
 - The exact JSON shape of `$KILN_EXPORTS` lines, and whether `files` exports without a secret are needed.
 - Whether a job behind a gateway can reach the runner host through its internal network's bridge address (to check with `com.docker.network.bridge.inhibit_ipv4` while building C).

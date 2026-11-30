@@ -260,7 +260,7 @@ async fn a_pipeline_file_that_cant_be_used_is_a_pipeline_error() {
 }
 
 /// Symlinks in a component come with their targets inside the repository,
-/// so the server resolves them as `kiln run` does.
+/// so the server resolves them as `kiln local run` does.
 #[tokio::test]
 async fn fetches_the_links_in_components_and_their_targets() {
     use kiln_pipeline::{FileKind, Files};

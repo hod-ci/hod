@@ -1,6 +1,6 @@
 //! Failure handling (docs/design/pipeline-format.md, section 13): which
 //! `retry:` rule runs a job again, and which failures `allow_failure:`
-//! allows. `kiln run` and the server decide with these, so they agree.
+//! allows. `kiln local run` and the server decide with these, so they agree.
 
 use crate::ir;
 

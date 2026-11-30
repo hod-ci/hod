@@ -18,7 +18,7 @@ You need:
 - **Rust**
 - **Go 1.27+**, as a build tool only: it runs buf and builds the CEL checker module. buf and the protoc plugins are pinned in `tools/go.mod` and installed by `just tools`.
 - **[just](https://github.com/casey/just)**
-- **Docker**, for the tests and `kiln run`
+- **Docker**, for the tests and `kiln local run`
 - **Node 24+ and [pnpm](https://pnpm.io) 11+**, only for the web UI (`ui/`): `just ui-dev`, `just ui-check`, and server builds with `--features ui`. Rust work never needs them.
 - **[prek](https://prek.j178.dev)** 0.5.11 or later, for the git hooks: `cargo binstall prek`, `mise use prek`, `brew install prek` or `cargo install --locked prek`
 
@@ -35,7 +35,7 @@ just install  # install the kiln CLI into ~/.cargo/bin
 
 To build without Go, run `just celcheck` on a machine that has Go, then `KILN_CELCHECK_WASM=target/celcheck.wasm cargo build`.
 
-Kiln builds itself: `kiln run` in this repository runs `.kiln/pipeline.yaml`.
+Kiln builds itself: `kiln local run` in this repository runs `.kiln/pipeline.yaml`.
 
 ## Tests
 

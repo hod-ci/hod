@@ -21,11 +21,11 @@ mod context;
 mod deliveries;
 mod github;
 mod help;
+mod local;
 mod login;
 mod logs;
 mod output;
 mod publish;
-mod run;
 mod runner;
 mod runner_tokens;
 mod runs;
@@ -64,12 +64,10 @@ enum Cmd {
   kiln plan --event pull_request --base main    a pull request into main
   kiln plan --event tag --ref v1.2.0 --expand   a tag, with cache presets and templates expanded")]
     Plan(PlanArgs),
-    /// Run a pipeline on this machine, in Docker containers
-    #[command(after_help = "Examples:
-  kiln run                       every job a push of this branch would run
-  kiln run --job test            test and the jobs it needs
-  kiln run --network host        when containers can't reach the internet")]
-    Run(run::RunArgs),
+    /// Run a pipeline on this machine, in Docker containers: `kiln local
+    /// run`
+    #[command(subcommand)]
+    Local(local::LocalCmd),
 
     /// Save a server and its admin token, so other commands need neither
     #[command(after_help = "Examples:
@@ -244,7 +242,7 @@ fn run(cmd: Cmd) -> Result<ExitCode> {
             print!("{plan}");
             Ok(ExitCode::SUCCESS)
         }
-        Cmd::Run(args) => run::run(args),
+        Cmd::Local(cmd) => local::local(cmd),
         Cmd::Component(cmd) => component::run(cmd),
         Cmd::Components(cmd) => components::run(cmd),
         Cmd::Login(a) => login::login(a.args, &a.server),
@@ -293,7 +291,7 @@ pub(crate) fn load(f: &FileArg) -> Result<(PathBuf, Option<Pipeline>)> {
     let shown = path.to_string_lossy().into_owned();
     // Components (`uses: ./...`) are read from the same working tree;
     // published ones from the cache, fetched by the digests kiln.lock pins.
-    let root = run::project_root(&path);
+    let root = local::project_root(&path);
     let files = kiln_pipeline::FsFiles::new(&root);
     let (published, _) = components::published(&root, &src)?;
     match kiln_pipeline::compile_with_published(&shown, &src, &files, &published, &mut checker) {

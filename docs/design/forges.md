@@ -225,5 +225,5 @@ Every run's `repository.forge` is `gitlab`, and `full_name` is the project's pat
 - Annotations on check runs from failing steps, and `requested_action` buttons.
 - The real merge base of a GitHub pull request.
 - Approving fork pull requests, and an untrusted runner pool for them.
-- Commit statuses for runs started by `kiln run`, and links to a web UI.
+- Commit statuses for runs started by `kiln local run`, and links to a web UI.
 - Deliveries are processed one at a time within an org (up to 4 orgs at once, section 4); a slow fetch delays that org's next, and a failing one holds them back for up to about 6.5 minutes (its retries).

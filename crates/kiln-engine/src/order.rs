@@ -1,4 +1,4 @@
-//! `kiln run`'s scheduler: starts each job once its needs are done, as
+//! `kiln local run`'s scheduler: starts each job once its needs are done, as
 //! `parallelism`, `max_parallel` and concurrency groups allow, and runs a
 //! job again when a `retry:` rule says so.
 
@@ -63,7 +63,7 @@ impl<'a> Schedule<'a> {
             .collect();
         // Job-level concurrency groups: their jobs run one at a time, in IR
         // order. The pipeline's own group and the policies only matter
-        // between runs, which kiln run doesn't see; the server queues one
+        // between runs, which kiln local run doesn't see; the server queues one
         // run's members of a group the same way
         // (docs/design/pipeline-format.md, section 12).
         let mut groups = HashMap::new();

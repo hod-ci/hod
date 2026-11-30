@@ -3,7 +3,7 @@
 //! The engine schedules a compiled pipeline's jobs as a DAG, decides with real
 //! job results whether each job runs, prepares an isolated workspace per job,
 //! passes files to the jobs that need them, skips steps whose cache key is
-//! already stored, and reports everything as [`RunEvent`]s. `kiln run` uses
+//! already stored, and reports everything as [`RunEvent`]s. `kiln local run` uses
 //! [`run`] locally; the runner runs one job at a time with [`run_job`]
 //! (ADR-0010). Outputs and the step cache go through [`Storage`].
 
@@ -36,7 +36,7 @@ pub use files::{Inputs, Source, copy_entry, walk};
 pub use identity::{Identities, Token, UNKNOWN_EXPIRY_REFRESH};
 /// How a job ended. The engine reports the same six results as the server;
 /// [`JobResult::cel`] gives the four that `jobs.<name>.result` has in CEL,
-/// and that `kiln run` and the runner protocol use.
+/// and that `kiln local run` and the runner protocol use.
 pub use kiln_api::JobResult;
 pub use kiln_api::ReasonCode;
 pub use kiln_executor::{MASK, MIN_VALUE, MaskStream, Masker, unmaskable};
@@ -333,12 +333,12 @@ pub struct Options {
     /// value a job is granted is masked in all of its output.
     pub secrets: BTreeMap<String, secrecy::SecretString>,
     /// Where OIDC tokens for steps granted `identity:` come from: the
-    /// server, through a runner's supervisor, or `kiln run --identity`.
+    /// server, through a runner's supervisor, or `kiln local run --identity`.
     /// `None`: a step that is granted identity fails its job before it
     /// starts.
     pub identities: Option<Arc<dyn Identities>>,
     /// Variables of this process that host steps must not inherit: where
-    /// `kiln run --secret NAME=env:VAR` read its values. Containers never
+    /// `kiln local run --secret NAME=env:VAR` read its values. Containers never
     /// inherit this process's environment.
     pub hide_env: Vec<String>,
     /// The CA a runner checks its server's certificate with, when it isn't a
@@ -447,10 +447,10 @@ struct JobWork {
     env: Vec<(String, String)>,
     steps: Vec<StepWork>,
     caches: Vec<ir::DependencyCache>,
-    /// Its attempt, from 1 ([`RunCtx::attempt`], plus the retries `kiln run`
+    /// Its attempt, from 1 ([`RunCtx::attempt`], plus the retries `kiln local run`
     /// made).
     attempt: u32,
-    /// Retries `kiln run` made of it so far (logs go in `attempt-N/`).
+    /// Retries `kiln local run` made of it so far (logs go in `attempt-N/`).
     retried: u32,
     /// How long it may run: its `timeout:`, or [`Options::job_timeout`].
     timeout: Duration,
@@ -733,7 +733,7 @@ pub fn granted_secrets(
 }
 
 /// The names of the OIDC identity grants those jobs' steps have, decided
-/// the same way: what `kiln run --identity` must name.
+/// the same way: what `kiln local run --identity` must name.
 pub fn granted_identities(
     pipeline: &Pipeline,
     event: &ir::Event,
@@ -826,7 +826,7 @@ fn container_name(ctx: &RunCtx, job: &str, attempt: u32) -> String {
 
 /// Deletes all but the newest `keep` run directories in `state_dir/runs`.
 /// Of those kept, the host secrets and OIDC tokens of runs whose process is
-/// gone go too: a `kiln run` killed during a step that had them leaves
+/// gone go too: a `kiln local run` killed during a step that had them leaves
 /// their files behind.
 pub fn prune_runs(state_dir: &Path, keep: usize) {
     let Ok(entries) = fs::read_dir(state_dir.join("runs")) else {

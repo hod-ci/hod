@@ -43,7 +43,7 @@ Phase S6 of [docs/design/secrets.md](../design/secrets.md) gives steps short-liv
 - **`identity:` takes `{ audience }` or a list of `{ name, audience }`,** on a step or a job, like `secrets:`.
 - **Forks get no identity.** The server checks this at assignment and again at every mint.
 - **Kiln adds no release rule of its own:** the trust policy is the rule.
-- **`kiln run` signs nothing.** Each grant needs `--identity NAME=cmd:…` or `file:…`.
+- **`kiln local run` signs nothing.** Each grant needs `--identity NAME=cmd:…` or `file:…`.
 
 ## Consequences
 - Deploys to AWS, GCP, Azure and Vault need no stored cloud keys, and docs show a trust policy for each that checks `sub` and `aud`.

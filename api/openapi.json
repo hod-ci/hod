@@ -72,7 +72,7 @@
         "tags": [
           "components"
         ],
-        "summary": "A component's files, a gzipped tar, from the server's cache: for\n`kiln run` on a machine that can't reach the registry.",
+        "summary": "A component's files, a gzipped tar, from the server's cache: for\n`kiln local run` on a machine that can't reach the registry.",
         "operationId": "get_component_files",
         "parameters": [
           {

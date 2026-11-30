@@ -98,9 +98,9 @@ The conventions in section 2, without any full-screen UI. No server changes exce
 
 **Done when:** in a checkout of a repository the server builds, `git push && kiln watch` follows the new run with no flags; `kiln runs list -o json | jq` works; completion offers real run numbers; and none of the commands prompts when piped.
 
-### Phase B: A live view for `kiln run`
+### Phase B: A live view for `kiln local run`
 
-A local run has no web UI, so the terminal is its only interface. Today the logs of parallel jobs interleave in one stream. Phase B gives `kiln run` a live view in the style of Dagger and Buildx, built with `ratatui`, and it proves the widgets Phase C reuses. No server changes.
+A local run has no web UI, so the terminal is its only interface. Today the logs of parallel jobs interleave in one stream. Phase B gives `kiln local run` a live view in the style of Dagger and Buildx, built with `ratatui`, and it proves the widgets Phase C reuses. No server changes.
 
 - [ ] **Inline** (decided 2026-11-23): the view uses only the lines it needs, as Buildx does, not an alternate screen, so the terminal's scrollback stays.
 - [ ] A list of jobs with their state, current step and duration, updating live; cached steps marked.
@@ -111,7 +111,7 @@ A local run has no web UI, so the terminal is its only interface. Today the logs
 - [ ] Not on a terminal, or with `CI` set or `--plain`: today's job-prefixed lines, unchanged.
 - [ ] Tests: ratatui's `TestBackend` with insta snapshots, fed recorded `RunEvent`s.
 
-**Done when:** `kiln run` on Kiln's own pipeline shows the live view on a terminal, a failing job opens on its own, and the plain output and its snapshots are unchanged.
+**Done when:** `kiln local run` on Kiln's own pipeline shows the live view on a terminal, a failing job opens on its own, and the plain output and its snapshots are unchanged.
 
 ### Phase C: `kiln dash`, everything you're responsible for
 

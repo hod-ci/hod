@@ -2,7 +2,7 @@
 // source: kiln/v1/step.proto
 
 /// What happens to a job's steps and services, as the engine reports it:
-/// shared by `kiln run`, the runner protocol (`kiln.runner.v1.JobEvent`) and
+/// shared by `kiln local run`, the runner protocol (`kiln.runner.v1.JobEvent`) and
 /// the REST API's step outcomes.
 ///
 /// ServiceReady says a job's service started and is ready; the steps run

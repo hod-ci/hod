@@ -2215,7 +2215,7 @@ pub struct Job {
     )]
     pub concurrency: ::buffa::MessageField<Concurrency, ::buffa::Inline<Concurrency>>,
     /// How long the job may run (`timeout:`), in milliseconds; 0 means the
-    /// default: the server's, or `kiln run`'s.
+    /// default: the server's, or `kiln local run`'s.
     ///
     /// Field 13: `timeout_ms`
     #[serde(
@@ -4691,7 +4691,7 @@ pub const __CONCURRENCY_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa
 #[serde(default)]
 pub struct MatrixInstance {
     /// The job key the instance belongs to: what `needs`, `jobs.<name>` and
-    /// `kiln run --job` name.
+    /// `kiln local run --job` name.
     ///
     /// Field 1: `job`
     #[serde(

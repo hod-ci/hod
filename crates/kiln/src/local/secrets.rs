@@ -1,4 +1,4 @@
-//! `kiln run --secret`: where each secret a run needs comes from
+//! `kiln local run --secret`: where each secret a run needs comes from
 //! (docs/design/secrets.md, phase S1). Only what is named is read: no
 //! default secrets file, and never the user's forge token.
 
@@ -21,7 +21,7 @@ pub(crate) struct SecretArg {
 
 #[derive(Clone, Debug)]
 pub(crate) enum Source {
-    /// An environment variable of `kiln run`, exactly as set.
+    /// An environment variable of `kiln local run`, exactly as set.
     Env(String),
     /// A file's contents, exactly: SSH keys need their last newline.
     File(PathBuf),
@@ -93,7 +93,7 @@ pub(crate) fn resolve(
     for a in args {
         if given.insert(&a.name, &a.source).is_some() {
             return Err(anyhow::anyhow!(
-                "kiln run: --secret {} is given twice",
+                "kiln local run: --secret {} is given twice",
                 a.name
             ));
         }
@@ -114,14 +114,14 @@ pub(crate) fn resolve(
         };
         if let Some(why) = kiln_engine::unmaskable(value.expose_secret()) {
             return Err(anyhow::anyhow!(
-                "kiln run: secret {name} can't be used: {why}"
+                "kiln local run: secret {name} can't be used: {why}"
             ));
         }
         out.insert(name.clone(), value);
     }
     if !missing.is_empty() {
         return Err(anyhow::anyhow!(
-            "kiln run: no value for {}: say where each comes from, such as --secret {0}=env:{0}",
+            "kiln local run: no value for {}: say where each comes from, such as --secret {0}=env:{0}",
             missing.join(", ")
         ));
     }
@@ -139,20 +139,20 @@ pub(crate) fn read_source(flag: &str, name: &str, source: &Source) -> Result<Sec
         Source::Env(var) => std::env::var(var)
             .map_err(|e| match e {
                 std::env::VarError::NotPresent => {
-                    format!("kiln run: {flag} {name}: {var} isn't set")
+                    format!("kiln local run: {flag} {name}: {var} isn't set")
                 }
                 std::env::VarError::NotUnicode(_) => {
-                    format!("kiln run: {flag} {name}: {var} isn't UTF-8")
+                    format!("kiln local run: {flag} {name}: {var} isn't UTF-8")
                 }
             })
             .map_err(anyhow::Error::msg)?,
         Source::File(path) => {
             let bytes = std::fs::read(path)
-                .with_context(|| format!("kiln run: {flag} {name}: {}", path.display()))?;
+                .with_context(|| format!("kiln local run: {flag} {name}: {}", path.display()))?;
             String::from_utf8(bytes)
                 .map_err(|_| {
                     format!(
-                        "kiln run: {flag} {name}: {} isn't UTF-8 text",
+                        "kiln local run: {flag} {name}: {} isn't UTF-8 text",
                         path.display()
                     )
                 })
@@ -165,15 +165,17 @@ pub(crate) fn read_source(flag: &str, name: &str, source: &Source) -> Result<Sec
                 .stdin(Stdio::inherit())
                 .stderr(Stdio::inherit())
                 .output()
-                .with_context(|| format!("kiln run: {flag} {name}: running sh"))?;
+                .with_context(|| format!("kiln local run: {flag} {name}: running sh"))?;
             if !out.status.success() {
                 return Err(anyhow::anyhow!(
-                    "kiln run: {flag} {name}: the command failed ({})",
+                    "kiln local run: {flag} {name}: the command failed ({})",
                     out.status
                 ));
             }
             let mut s = String::from_utf8(out.stdout)
-                .map_err(|_| format!("kiln run: {flag} {name}: the command's output isn't UTF-8"))
+                .map_err(|_| {
+                    format!("kiln local run: {flag} {name}: the command's output isn't UTF-8")
+                })
                 .map_err(anyhow::Error::msg)?;
             if s.ends_with('\n') {
                 s.pop();
@@ -191,7 +193,7 @@ fn prompt(name: &str) -> Result<SecretString> {
     // interactive() checks stdin and stdout; the prompt is on stderr.
     if !std::io::stderr().is_terminal() {
         return Err(anyhow::anyhow!(
-            "kiln run: no value for {name}: pass --secret {name}=env:{name}"
+            "kiln local run: no value for {name}: pass --secret {name}=env:{name}"
         ));
     }
     let value = dialoguer::Password::new()

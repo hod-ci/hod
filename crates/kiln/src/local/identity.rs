@@ -1,4 +1,4 @@
-//! `kiln run --identity`: where the OIDC tokens of steps granted
+//! `kiln local run --identity`: where the OIDC tokens of steps granted
 //! `identity:` come from locally (docs/design/secrets.md, phase S6). There
 //! is no server to sign them, and a laptop shouldn't get a production
 //! identity by default, so each grant a run needs must be named: a command
@@ -65,7 +65,7 @@ pub(crate) fn resolve(
     for a in args {
         if given.insert(a.name.clone(), a.source.clone()).is_some() {
             return Err(anyhow::anyhow!(
-                "kiln run: --identity {} is given twice",
+                "kiln local run: --identity {} is given twice",
                 a.name
             ));
         }
@@ -80,7 +80,7 @@ pub(crate) fn resolve(
         .collect();
     if !missing.is_empty() {
         return Err(anyhow::anyhow!(
-            "kiln run: steps are granted identity {}, and nothing signs OIDC tokens locally: \
+            "kiln local run: steps are granted identity {}, and nothing signs OIDC tokens locally: \
              say where each comes from, such as --identity {}=cmd:'gcloud auth print-identity-token'",
             missing.join(", "),
             missing[0]

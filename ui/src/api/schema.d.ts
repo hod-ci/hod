@@ -33,7 +33,7 @@ export interface paths {
     }
     /**
      * A component's files, a gzipped tar, from the server's cache: for
-     *     `kiln run` on a machine that can't reach the registry.
+     *     `kiln local run` on a machine that can't reach the registry.
      */
     get: operations['get_component_files']
     put?: never

@@ -1,7 +1,7 @@
 //! A repository's files at a commit, as the compiler reads local
 //! components from them (docs/design/components.md), and how symlinks in
 //! them resolve: inside the repository only, the same way on the server,
-//! in `kiln run` and on a runner.
+//! in `kiln local run` and on a runner.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

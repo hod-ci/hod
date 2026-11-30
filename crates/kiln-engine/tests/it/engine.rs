@@ -84,7 +84,7 @@ impl Fixture {
 
     fn run(&self, pipeline: &str, tweak: impl FnOnce(&mut Options)) -> (RunReport, Arc<Collect>) {
         let mut checker = kiln_cel::Checker::new(kiln_proto::DESCRIPTOR_SET).unwrap();
-        // Components come from the source, as `kiln run` reads them.
+        // Components come from the source, as `kiln local run` reads them.
         let files = kiln_pipeline::FsFiles::new(self.src());
         let p = kiln_pipeline::compile_with_files("p.yaml", pipeline, &files, &mut checker)
             .unwrap_or_else(|d| panic!("{d}"));

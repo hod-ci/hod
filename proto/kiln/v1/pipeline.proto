@@ -119,7 +119,7 @@ message Job {
   // The job's concurrency group (job-level `concurrency:`), across runs.
   Concurrency concurrency = 12;
   // How long the job may run (`timeout:`), in milliseconds; 0 means the
-  // default: the server's, or `kiln run`'s.
+  // default: the server's, or `kiln local run`'s.
   uint64 timeout_ms = 13;
   // When a job that didn't succeed runs again (`retry:`): the first rule
   // that matches and has attempts left.
@@ -268,7 +268,7 @@ enum ConcurrencyPolicy {
 // MatrixInstance is one combination of a job's `matrix:` values.
 message MatrixInstance {
   // The job key the instance belongs to: what `needs`, `jobs.<name>` and
-  // `kiln run --job` name.
+  // `kiln local run --job` name.
   string job = 1;
   // Its values, readable as `matrix.<key>`, in the order of their matrix
   // entry's keys.

@@ -1,6 +1,6 @@
 Kiln is licensed in two parts.
 
-The kiln command line (`kiln run`, `kiln runner` and the client commands),
+The kiln command line (`kiln local run`, `kiln runner` and the client commands),
 the kiln-runner binary, and everything they are built from are licensed
 under the Apache License 2.0 (LICENSES/Apache-2.0.txt):
 

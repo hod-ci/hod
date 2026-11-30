@@ -3,7 +3,7 @@
 **Status:** Accepted · **Date:** 2026-11-18
 
 ## Context
-GitHub's `runs-on: ubuntu-latest` gives jobs a huge, implicit VM whose contents change weekly. Workflows silently depend on it, and tools like `act` can never reproduce it locally. Kiln promises that `kiln run` on a laptop behaves like CI. Kiln also needs macOS and Windows jobs eventually, which can't all run as Linux containers.
+GitHub's `runs-on: ubuntu-latest` gives jobs a huge, implicit VM whose contents change weekly. Workflows silently depend on it, and tools like `act` can never reproduce it locally. Kiln promises that `kiln local run` on a laptop behaves like CI. Kiln also needs macOS and Windows jobs eventually, which can't all run as Linux containers.
 
 ## Decision
 - Jobs declare `image:`. "Image" means the environment native to the platform: a Linux container, a Windows container, or a macOS VM image (Tart, distributed through OCI registries).

@@ -118,6 +118,6 @@ Tracked in Linear (team Kiln-app) until a phase picks them up.
 
 - **Trace view.** Runs are planned as OpenTelemetry traces, so a waterfall of jobs and steps comes almost free and shows the critical path.
 - **Status badges and embeds.** An SVG badge per project or branch, and preview images for links (the Open Graph tags are in section 3).
-- **The product ideas** in [the research](../research/ui.md#product-ideas): agent sessions, the fleet view, failure fingerprints, an inbox, `kiln run --share`, runs side by side, MCP Apps.
+- **The product ideas** in [the research](../research/ui.md#product-ideas): agent sessions, the fleet view, failure fingerprints, an inbox, `kiln local run --share`, runs side by side, MCP Apps.
 - **Tests for live updates.** An end-to-end test that drops connections mid-stream, (Kiln didn't adopt the Durable Streams protocol, so its conformance suite doesn't apply).
 - **Accessibility.** A live log viewer and a DAG are both hard for screen readers; design for them from the start. The job list beside the graph and the log viewer's rows and groups ([logs.md](logs.md), section 8) are where screen readers and keyboards get the same information; the failure cases to test are listed in [the research](../research/ui.md#components-base-ui-and-tanstack-table).

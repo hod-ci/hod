@@ -1,7 +1,7 @@
 //! OIDC tokens for steps granted `identity:` (docs/design/secrets.md, phase
 //! S6). Before such a step runs, its tokens are fetched from the run's
 //! [`Identities`] (the server through the runner's supervisor, or what
-//! `kiln run --identity` names), added to the job's masker, and written as
+//! `kiln local run --identity` names), added to the job's masker, and written as
 //! files. While it runs, a thread fetches each again at about 80% of its
 //! lifetime and replaces the file, so a step longer than a token's lifetime
 //! never reads an expired one. The files go when the step ends.

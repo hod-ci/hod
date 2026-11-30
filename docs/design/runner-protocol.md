@@ -74,7 +74,7 @@ Several servers can dispatch at once. Fairness between projects (so one busy pro
 
 ## 4. The job assignment
 
-The runner runs one job with the same engine as `kiln run` ([ADR-0010](../adr/0010-sync-engine-async-edges.md)). The assignment carries:
+The runner runs one job with the same engine as `kiln local run` ([ADR-0010](../adr/0010-sync-engine-async-edges.md)). The assignment carries:
 - job ID, its run's ID, attempt number and lease. The attempt counts every assignment of the job, across the run's attempts, so each attempt has its own log;
 - the **run attempt** (`run_attempt`, from 1): rerunning a run's failed jobs starts its next attempt. The engine passes it to steps as `KILN_RUN_ATTEMPT`;
 - the **job** (`kiln.v1.Job`) from the run's pipeline IR snapshot, the pipeline's vars, and the event (`kiln.v1.Event`). Other jobs aren't sent: the engine evaluates vars from the vars and the event exactly as it does locally;
@@ -88,7 +88,7 @@ The runner runs one job with the same engine as `kiln run` ([ADR-0010](../adr/00
 
 **Who evaluates what.**
 - The server decides whether a job runs (its `if:` and the `needs` results) and only assigns jobs that run.
-- The runner evaluates everything inside the job, as `kiln run` does: `image`, `env`, step `if:` and step `env`.
+- The runner evaluates everything inside the job, as `kiln local run` does: `image`, `env`, step `if:` and step `env`.
 - Vars are evaluated from the IR and event on both sides; they are deterministic. The server also expands a matrix the job needs into its instances and combines their results, since the runner sees only its own job.
 
 Later: secrets sent encrypted to the runner's key pair, and the job payload signed by the server. Until then the assignment is protected by TLS between the server and the runner.

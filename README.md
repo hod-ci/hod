@@ -32,7 +32,7 @@ jobs:
 
 ## Highlights
 
-- **Run it locally.** `kiln run` runs your pipeline in Docker with the same engine as the server, uncommitted changes included.
+- **Run it locally.** `kiln local run` runs your pipeline in Docker with the same engine as the server, uncommitted changes included.
 - **Checked before it runs.** Conditions are [CEL](https://cel.dev) expressions, type-checked at compile time. `kiln validate` reports a typo with its `file:line:col` before any job starts.
 - **A step cache.** A step whose inputs didn't change is skipped and its files are restored, on your machine and on the server.
 - **Explicit data flow.** Each job starts from a fresh copy of the repository. Only declared `files` pass between jobs.
@@ -55,7 +55,7 @@ Then, in a project with a `.kiln/pipeline.yaml`:
 ```sh
 kiln validate   # compile and type-check the pipeline
 kiln plan       # what would run for a push to this branch, and why
-kiln run        # run it in Docker
+kiln local run  # run it in Docker
 ```
 
 [Getting started](docs/getting-started.md) walks through a first pipeline, events, caches, files, and how GitHub Actions maps to Kiln.
