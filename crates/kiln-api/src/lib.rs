@@ -1492,3 +1492,211 @@ pub struct ResolvedComponent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub previous_manifest: Option<String>,
 }
+
+// ---- Users, roles and the audit log (docs/design/auth.md) --------------
+
+/// A role in an org, lowest first: `viewer` reads every project, `member`
+/// gets the org's default project role, `owner` manages the org.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum OrgRole {
+    /// Reads every project in the org.
+    Viewer,
+    /// Gets the org's default project role on every project.
+    Member,
+    /// Manages every project, the org's members, runners and secrets.
+    Owner,
+}
+
+/// A role on a project, lowest first: `read` sees runs, logs and files,
+/// `run` also triggers, cancels and reruns, `manage` also changes settings,
+/// secrets, schedules and members.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectRole {
+    /// Sees runs, jobs, logs and files.
+    Read,
+    /// Also triggers, cancels and reruns runs.
+    Run,
+    /// Also changes settings, secrets, schedules and members.
+    Manage,
+}
+
+/// A user. Users are server-wide; orgs give them roles.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct User {
+    /// User ID (a UUID).
+    pub id: String,
+    /// Display name.
+    pub name: String,
+    /// Email, for display only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
+    /// May do anything in every org.
+    pub server_admin: bool,
+    /// Treated as signed out everywhere.
+    pub disabled: bool,
+    /// When the user was created.
+    #[serde(with = "time::serde::rfc3339")]
+    #[cfg_attr(feature = "openapi", schema(value_type = String, format = DateTime))]
+    pub created_at: OffsetDateTime,
+}
+
+/// `GET /api/v1/users`: every user, oldest first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct UserList {
+    /// The users.
+    pub users: Vec<User>,
+}
+
+/// `POST /api/v1/users`: create a user. Until people sign in through a
+/// provider (auth.md, phase A2), a server admin creates users this way.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct CreateUser {
+    /// Display name.
+    pub name: String,
+    /// Email, for display only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
+    /// Make the user a server admin.
+    #[serde(default)]
+    pub server_admin: bool,
+}
+
+/// A user's membership of an org.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct OrgMember {
+    /// The user's ID.
+    pub user: String,
+    /// The user's name.
+    pub name: String,
+    /// The user's role in the org.
+    pub role: OrgRole,
+    /// `manual`, granted by a person, or `rule`, by the org's role rule.
+    pub source: String,
+    /// When the membership was created.
+    #[serde(with = "time::serde::rfc3339")]
+    #[cfg_attr(feature = "openapi", schema(value_type = String, format = DateTime))]
+    pub created_at: OffsetDateTime,
+}
+
+/// `GET /api/v1/orgs/{org}/members`: an org's members, by name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct OrgMemberList {
+    /// The members.
+    pub members: Vec<OrgMember>,
+}
+
+/// `PUT /api/v1/orgs/{org}/members/{user}`: give a user a role in the org.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct SetOrgMember {
+    /// The role.
+    pub role: OrgRole,
+}
+
+/// A member's own role on a project, raising what the org gives them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ProjectMember {
+    /// The user's ID.
+    pub user: String,
+    /// The user's name.
+    pub name: String,
+    /// The role on the project.
+    pub role: ProjectRole,
+}
+
+/// `GET /api/v1/orgs/{org}/projects/{project}/members`: the roles granted
+/// on a project, by name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ProjectMemberList {
+    /// The members with a role of their own on the project.
+    pub members: Vec<ProjectMember>,
+}
+
+/// `PUT /api/v1/orgs/{org}/projects/{project}/members/{user}`: give an org
+/// member a role on the project.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct SetProjectMember {
+    /// The role.
+    pub role: ProjectRole,
+}
+
+/// An org's settings.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Org {
+    /// Org name.
+    pub name: String,
+    /// The project role every member gets.
+    pub default_project_role: ProjectRole,
+}
+
+/// `PATCH /api/v1/orgs/{org}`: change an org's settings. Absent fields stay.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct UpdateOrg {
+    /// The project role every member gets.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_project_role: Option<ProjectRole>,
+}
+
+/// `PATCH /api/v1/orgs/{org}/projects/{project}`: change a project's
+/// settings. Absent fields stay.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(deny_unknown_fields)]
+pub struct UpdateProject {
+    /// Let anyone, signed in or not, read its runs, logs and files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public: Option<bool>,
+}
+
+/// An entry in an org's audit log: who changed what.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AuditEvent {
+    /// Event ID (a UUID); later events have greater IDs.
+    pub id: String,
+    /// When it happened.
+    #[serde(with = "time::serde::rfc3339")]
+    #[cfg_attr(feature = "openapi", schema(value_type = String, format = DateTime))]
+    pub at: OffsetDateTime,
+    /// Who did it: a user's ID, or `admin` for the admin token.
+    pub actor: String,
+    /// The user's name, if a user did it and still exists.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub actor_name: Option<String>,
+    /// What they did, such as `RunTrigger` or `OrgMembers`.
+    pub action: String,
+    /// What they did it to, such as `app/runs/12`.
+    pub target: String,
+    /// More about it.
+    #[cfg_attr(feature = "openapi", schema(value_type = Object))]
+    pub details: serde_json::Value,
+}
+
+/// `GET /api/v1/orgs/{org}/audit`: audit events, newest first.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct AuditPage {
+    /// The events.
+    pub events: Vec<AuditEvent>,
+    /// Pass as `cursor` for the next page; absent on the last.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_cursor: Option<String>,
+}

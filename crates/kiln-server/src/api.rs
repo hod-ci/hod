@@ -10,6 +10,7 @@
 mod components;
 mod events;
 mod logs;
+mod members;
 mod rows;
 mod runner_downloads;
 mod runners;
@@ -92,6 +93,17 @@ impl Modify for Credentials {
 fn routes() -> OpenApiRouter<Arc<App>> {
     let v1 = OpenApiRouter::new()
         .routes(routes!(server_info))
+        .routes(routes!(members::list_users, members::create_user))
+        .routes(routes!(members::get_org, members::update_org))
+        .routes(routes!(members::update_project))
+        .routes(routes!(members::list_org_members))
+        .routes(routes!(members::set_org_member, members::remove_org_member))
+        .routes(routes!(members::list_project_members))
+        .routes(routes!(
+            members::set_project_member,
+            members::remove_project_member
+        ))
+        .routes(routes!(members::list_audit))
         .routes(routes!(sessions::create_login_code))
         .routes(routes!(sessions::sign_in))
         .routes(routes!(sessions::sign_out))

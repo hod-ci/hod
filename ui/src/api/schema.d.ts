@@ -4,6 +4,41 @@
  */
 
 export interface paths {
+  '/api/v1/orgs/{org}': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** Get an org's settings. */
+    get: operations['get_org']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    /** Change an org's settings. */
+    patch: operations['update_org']
+    trace?: never
+  }
+  '/api/v1/orgs/{org}/audit': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** Read an org's audit log, newest first. */
+    get: operations['list_audit']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/api/v1/orgs/{org}/components/resolve': {
     parameters: {
       query?: never
@@ -71,6 +106,41 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  '/api/v1/orgs/{org}/members': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** List an org's members. */
+    get: operations['list_org_members']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/orgs/{org}/members/{user}': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    /** Give a user a role in an org, or change it. */
+    put: operations['set_org_member']
+    post?: never
+    /** Remove a user from an org, with their roles on its projects. */
+    delete: operations['remove_org_member']
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/api/v1/orgs/{org}/projects': {
     parameters: {
       query?: never
@@ -83,6 +153,61 @@ export interface paths {
     put?: never
     post?: never
     delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/orgs/{org}/projects/{project}': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    /** Change a project's settings, such as whether it is public. */
+    patch: operations['update_project']
+    trace?: never
+  }
+  '/api/v1/orgs/{org}/projects/{project}/members': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** List the roles granted on a project. */
+    get: operations['list_project_members']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/orgs/{org}/projects/{project}/members/{user}': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    /** Give an org member a role on a project, or change it. */
+    put: operations['set_project_member']
+    post?: never
+    /**
+     * Take a member's own role on a project away. The org's default project
+     *     role still applies.
+     */
+    delete: operations['remove_project_member']
     options?: never
     head?: never
     patch?: never
@@ -1019,10 +1144,59 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  '/api/v1/users': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** List users. */
+    get: operations['list_users']
+    put?: never
+    /**
+     * Create a user.
+     * @description Until people sign in through an identity provider (docs/design/auth.md,
+     *     phase A2), a server admin creates users and gives them roles.
+     */
+    post: operations['create_user']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
 }
 export type webhooks = Record<string, never>
 export interface components {
   schemas: {
+    /** @description An entry in an org's audit log: who changed what. */
+    AuditEvent: {
+      /** @description What they did, such as `RunTrigger` or `OrgMembers`. */
+      action: string
+      /** @description Who did it: a user's ID, or `admin` for the admin token. */
+      actor: string
+      /** @description The user's name, if a user did it and still exists. */
+      actor_name?: string | null
+      /**
+       * Format: date-time
+       * @description When it happened.
+       */
+      at: string
+      /** @description More about it. */
+      details: Record<string, never>
+      /** @description Event ID (a UUID); later events have greater IDs. */
+      id: string
+      /** @description What they did it to, such as `app/runs/12`. */
+      target: string
+    }
+    /** @description `GET /api/v1/orgs/{org}/audit`: audit events, newest first. */
+    AuditPage: {
+      /** @description The events. */
+      events: components['schemas']['AuditEvent'][]
+      /** @description Pass as `cursor` for the next page; absent on the last. */
+      next_cursor?: string | null
+    }
     /**
      * @description Create a registration token, which runners register with
      *     (runner-protocol.md, section 2).
@@ -1061,6 +1235,18 @@ export interface components {
       overlap?: components['schemas']['Overlap']
       /** @description An IANA time zone. `UTC` if absent. */
       timezone?: string
+    }
+    /**
+     * @description `POST /api/v1/users`: create a user. Until people sign in through a
+     *     provider (auth.md, phase A2), a server admin creates users this way.
+     */
+    CreateUser: {
+      /** @description Email, for display only. */
+      email?: string | null
+      /** @description Display name. */
+      name: string
+      /** @description Make the user a server admin. */
+      server_admin?: boolean
     }
     /** @description A webhook delivery: what a forge sent, and what Kiln did with it. */
     Delivery: {
@@ -1702,6 +1888,40 @@ export interface components {
      * @enum {string}
      */
     MarkLevel: 'error' | 'warning' | 'notice'
+    /** @description An org's settings. */
+    Org: {
+      /** @description The project role every member gets. */
+      default_project_role: components['schemas']['ProjectRole']
+      /** @description Org name. */
+      name: string
+    }
+    /** @description A user's membership of an org. */
+    OrgMember: {
+      /**
+       * Format: date-time
+       * @description When the membership was created.
+       */
+      created_at: string
+      /** @description The user's name. */
+      name: string
+      /** @description The user's role in the org. */
+      role: components['schemas']['OrgRole']
+      /** @description `manual`, granted by a person, or `rule`, by the org's role rule. */
+      source: string
+      /** @description The user's ID. */
+      user: string
+    }
+    /** @description `GET /api/v1/orgs/{org}/members`: an org's members, by name. */
+    OrgMemberList: {
+      /** @description The members. */
+      members: components['schemas']['OrgMember'][]
+    }
+    /**
+     * @description A role in an org, lowest first: `viewer` reads every project, `member`
+     *     gets the org's default project role, `owner` manages the org.
+     * @enum {string}
+     */
+    OrgRole: 'viewer' | 'member' | 'owner'
     /**
      * @description What a schedule's run does while the schedule's previous run is still
      *     going: the concurrency policies (pipeline-format.md, section 12),
@@ -1745,6 +1965,30 @@ export interface components {
       /** @description Projects, sorted by name. */
       projects: components['schemas']['Project'][]
     }
+    /** @description A member's own role on a project, raising what the org gives them. */
+    ProjectMember: {
+      /** @description The user's name. */
+      name: string
+      /** @description The role on the project. */
+      role: components['schemas']['ProjectRole']
+      /** @description The user's ID. */
+      user: string
+    }
+    /**
+     * @description `GET /api/v1/orgs/{org}/projects/{project}/members`: the roles granted
+     *     on a project, by name.
+     */
+    ProjectMemberList: {
+      /** @description The members with a role of their own on the project. */
+      members: components['schemas']['ProjectMember'][]
+    }
+    /**
+     * @description A role on a project, lowest first: `read` sees runs, logs and files,
+     *     `run` also triggers, cancels and reruns, `manage` also changes settings,
+     *     secrets, schedules and members.
+     * @enum {string}
+     */
+    ProjectRole: 'read' | 'run' | 'manage'
     /**
      * @description Why a job didn't succeed, for programs; `reason` says it for people.
      *     The code decides the job's result ([`ReasonCode::result`]).
@@ -2201,6 +2445,19 @@ export interface components {
      * @enum {string}
      */
     ServiceStatus: 'starting' | 'ready' | 'exited'
+    /** @description `PUT /api/v1/orgs/{org}/members/{user}`: give a user a role in the org. */
+    SetOrgMember: {
+      /** @description The role. */
+      role: components['schemas']['OrgRole']
+    }
+    /**
+     * @description `PUT /api/v1/orgs/{org}/projects/{project}/members/{user}`: give an org
+     *     member a role on the project.
+     */
+    SetProjectMember: {
+      /** @description The role. */
+      role: components['schemas']['ProjectRole']
+    }
     /**
      * @description `PUT /api/v1/orgs/{org}/secrets/{name}` or
      *     `PUT /api/v1/orgs/{org}/projects/{project}/secrets/{name}`: create a
@@ -2288,6 +2545,18 @@ export interface components {
        */
       sha: string
     }
+    /** @description `PATCH /api/v1/orgs/{org}`: change an org's settings. Absent fields stay. */
+    UpdateOrg: {
+      default_project_role?: components['schemas']['ProjectRole'] | null
+    }
+    /**
+     * @description `PATCH /api/v1/orgs/{org}/projects/{project}`: change a project's
+     *     settings. Absent fields stay.
+     */
+    UpdateProject: {
+      /** @description Let anyone, signed in or not, read its runs, logs and files. */
+      public?: boolean | null
+    }
     /**
      * @description `PATCH /api/v1/orgs/{org}/projects/{project}/schedules/{name}`: change
      *     a schedule. Absent fields stay as they are.
@@ -2317,6 +2586,29 @@ export interface components {
       /** @description The rule, as in [`Secret::rule`]; empty for none. */
       rule: string
     }
+    /** @description A user. Users are server-wide; orgs give them roles. */
+    User: {
+      /**
+       * Format: date-time
+       * @description When the user was created.
+       */
+      created_at: string
+      /** @description Treated as signed out everywhere. */
+      disabled: boolean
+      /** @description Email, for display only. */
+      email?: string | null
+      /** @description User ID (a UUID). */
+      id: string
+      /** @description Display name. */
+      name: string
+      /** @description May do anything in every org. */
+      server_admin: boolean
+    }
+    /** @description `GET /api/v1/users`: every user, oldest first. */
+    UserList: {
+      /** @description The users. */
+      users: components['schemas']['User'][]
+    }
   }
   responses: never
   parameters: never
@@ -2326,6 +2618,135 @@ export interface components {
 }
 export type $defs = Record<string, never>
 export interface operations {
+  get_org: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        /** @description Org name */
+        org: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['Org']
+        }
+      }
+      /** @description No such org */
+      404: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+    }
+  }
+  update_org: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        /** @description Org name */
+        org: string
+      }
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['UpdateOrg']
+      }
+    }
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['Org']
+        }
+      }
+      /** @description Not an owner of the org */
+      403: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+      /** @description No such org */
+      404: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+    }
+  }
+  list_audit: {
+    parameters: {
+      query?: {
+        /** @description Most events to return: 50 by default, at most 500. */
+        limit?: number
+        /** @description `next_cursor` from the previous page. */
+        cursor?: string
+      }
+      header?: never
+      path: {
+        /** @description Org name */
+        org: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['AuditPage']
+        }
+      }
+      /** @description Bad limit or cursor */
+      400: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+      /** @description Not an owner of the org */
+      403: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+      /** @description No such org */
+      404: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+    }
+  }
   resolve_components: {
     parameters: {
       query?: never
@@ -2450,6 +2871,150 @@ export interface operations {
       }
     }
   }
+  list_org_members: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        /** @description Org name */
+        org: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['OrgMemberList']
+        }
+      }
+      /** @description Not an owner of the org */
+      403: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+      /** @description No such org */
+      404: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+    }
+  }
+  set_org_member: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        /** @description Org name */
+        org: string
+        /** @description User ID */
+        user: string
+      }
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['SetOrgMember']
+      }
+    }
+    responses: {
+      /** @description The user has the role */
+      204: {
+        headers: {
+          [name: string]: unknown
+        }
+        content?: never
+      }
+      /** @description Not an owner of the org */
+      403: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+      /** @description No such org or user */
+      404: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+      /** @description It would leave the org without an owner */
+      409: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+    }
+  }
+  remove_org_member: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        /** @description Org name */
+        org: string
+        /** @description User ID */
+        user: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Removed */
+      204: {
+        headers: {
+          [name: string]: unknown
+        }
+        content?: never
+      }
+      /** @description Not an owner of the org */
+      403: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+      /** @description No such org, user or membership */
+      404: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+      /** @description The org's last owner */
+      409: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+    }
+  }
   list_projects: {
     parameters: {
       query?: {
@@ -2488,6 +3053,193 @@ export interface operations {
         }
       }
       /** @description No such org */
+      404: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+    }
+  }
+  update_project: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        /** @description Org name */
+        org: string
+        /** @description Project name */
+        project: string
+      }
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['UpdateProject']
+      }
+    }
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['Project']
+        }
+      }
+      /** @description No manage role on the project */
+      403: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+      /** @description No such org or project */
+      404: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+    }
+  }
+  list_project_members: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        /** @description Org name */
+        org: string
+        /** @description Project name */
+        project: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['ProjectMemberList']
+        }
+      }
+      /** @description No manage role on the project */
+      403: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+      /** @description No such org or project */
+      404: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+    }
+  }
+  set_project_member: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        /** @description Org name */
+        org: string
+        /** @description Project name */
+        project: string
+        /** @description User ID */
+        user: string
+      }
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['SetProjectMember']
+      }
+    }
+    responses: {
+      /** @description The user has the role */
+      204: {
+        headers: {
+          [name: string]: unknown
+        }
+        content?: never
+      }
+      /** @description No manage role on the project */
+      403: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+      /** @description No such org, project or user */
+      404: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+      /** @description The user isn't a member of the org */
+      422: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+    }
+  }
+  remove_project_member: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        /** @description Org name */
+        org: string
+        /** @description Project name */
+        project: string
+        /** @description User ID */
+        user: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Removed */
+      204: {
+        headers: {
+          [name: string]: unknown
+        }
+        content?: never
+      }
+      /** @description No manage role on the project */
+      403: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+      /** @description No such org, project, user or role */
       404: {
         headers: {
           [name: string]: unknown
@@ -4947,6 +5699,75 @@ export interface operations {
         content?: never
       }
       /** @description A request from another site */
+      403: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+    }
+  }
+  list_users: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['UserList']
+        }
+      }
+      /** @description Not a server admin */
+      403: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+    }
+  }
+  create_user: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CreateUser']
+      }
+    }
+    responses: {
+      201: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['User']
+        }
+      }
+      /** @description An empty name */
+      400: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+      /** @description Not a server admin */
       403: {
         headers: {
           [name: string]: unknown

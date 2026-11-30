@@ -6,6 +6,187 @@
     "version": "v1"
   },
   "paths": {
+    "/api/v1/orgs/{org}": {
+      "get": {
+        "tags": [
+          "members"
+        ],
+        "summary": "Get an org's settings.",
+        "operationId": "get_org",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Org name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Org"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such org",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "members"
+        ],
+        "summary": "Change an org's settings.",
+        "operationId": "update_org",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Org name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateOrg"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Org"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an owner of the org",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such org",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/audit": {
+      "get": {
+        "tags": [
+          "members"
+        ],
+        "summary": "Read an org's audit log, newest first.",
+        "operationId": "list_audit",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Org name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Most events to return: 50 by default, at most 500.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "`next_cursor` from the previous page.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad limit or cursor",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an owner of the org",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such org",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{org}/components/resolve": {
       "post": {
         "tags": [
@@ -196,6 +377,193 @@
         "x-kiln-stability": "experimental"
       }
     },
+    "/api/v1/orgs/{org}/members": {
+      "get": {
+        "tags": [
+          "members"
+        ],
+        "summary": "List an org's members.",
+        "operationId": "list_org_members",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Org name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrgMemberList"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not an owner of the org",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such org",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/members/{user}": {
+      "put": {
+        "tags": [
+          "members"
+        ],
+        "summary": "Give a user a role in an org, or change it.",
+        "operationId": "set_org_member",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Org name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "user",
+            "in": "path",
+            "description": "User ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetOrgMember"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The user has the role"
+          },
+          "403": {
+            "description": "Not an owner of the org",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such org or user",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "It would leave the org without an owner",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "members"
+        ],
+        "summary": "Remove a user from an org, with their roles on its projects.",
+        "operationId": "remove_org_member",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Org name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "user",
+            "in": "path",
+            "description": "User ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed"
+          },
+          "403": {
+            "description": "Not an owner of the org",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such org, user or membership",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The org's last owner",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/orgs/{org}/projects": {
       "get": {
         "tags": [
@@ -263,6 +631,280 @@
             "session_cookie": []
           }
         ]
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}": {
+      "patch": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Change a project's settings, such as whether it is public.",
+        "operationId": "update_project",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Org name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "description": "Project name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateProject"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Project"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "No manage role on the project",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such org or project",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/members": {
+      "get": {
+        "tags": [
+          "members"
+        ],
+        "summary": "List the roles granted on a project.",
+        "operationId": "list_project_members",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Org name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "description": "Project name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectMemberList"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "No manage role on the project",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such org or project",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/orgs/{org}/projects/{project}/members/{user}": {
+      "put": {
+        "tags": [
+          "members"
+        ],
+        "summary": "Give an org member a role on a project, or change it.",
+        "operationId": "set_project_member",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Org name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "description": "Project name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "user",
+            "in": "path",
+            "description": "User ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetProjectMember"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The user has the role"
+          },
+          "403": {
+            "description": "No manage role on the project",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such org, project or user",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The user isn't a member of the org",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "members"
+        ],
+        "summary": "Take a member's own role on a project away. The org's default project\nrole still applies.",
+        "operationId": "remove_project_member",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Org name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "path",
+            "description": "Project name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "user",
+            "in": "path",
+            "description": "User ID",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed"
+          },
+          "403": {
+            "description": "No manage role on the project",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such org, project, user or role",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/orgs/{org}/projects/{project}/runs": {
@@ -4715,10 +5357,158 @@
         ],
         "x-kiln-stability": "experimental"
       }
+    },
+    "/api/v1/users": {
+      "get": {
+        "tags": [
+          "users"
+        ],
+        "summary": "List users.",
+        "operationId": "list_users",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserList"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a server admin",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "users"
+        ],
+        "summary": "Create a user.",
+        "description": "Until people sign in through an identity provider (docs/design/auth.md,\nphase A2), a server admin creates users and gives them roles.",
+        "operationId": "create_user",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateUser"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/User"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "An empty name",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a server admin",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
     "schemas": {
+      "AuditEvent": {
+        "type": "object",
+        "description": "An entry in an org's audit log: who changed what.",
+        "required": [
+          "id",
+          "at",
+          "actor",
+          "action",
+          "target",
+          "details"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "What they did, such as `RunTrigger` or `OrgMembers`."
+          },
+          "actor": {
+            "type": "string",
+            "description": "Who did it: a user's ID, or `admin` for the admin token."
+          },
+          "actor_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The user's name, if a user did it and still exists."
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When it happened."
+          },
+          "details": {
+            "type": "object",
+            "description": "More about it."
+          },
+          "id": {
+            "type": "string",
+            "description": "Event ID (a UUID); later events have greater IDs."
+          },
+          "target": {
+            "type": "string",
+            "description": "What they did it to, such as `app/runs/12`."
+          }
+        }
+      },
+      "AuditPage": {
+        "type": "object",
+        "description": "`GET /api/v1/orgs/{org}/audit`: audit events, newest first.",
+        "required": [
+          "events"
+        ],
+        "properties": {
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AuditEvent"
+            },
+            "description": "The events."
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Pass as `cursor` for the next page; absent on the last."
+          }
+        }
+      },
       "CreateRunnerToken": {
         "type": "object",
         "description": "Create a registration token, which runners register with\n(runner-protocol.md, section 2).",
@@ -4780,6 +5570,31 @@
           "timezone": {
             "type": "string",
             "description": "An IANA time zone. `UTC` if absent."
+          }
+        },
+        "additionalProperties": false
+      },
+      "CreateUser": {
+        "type": "object",
+        "description": "`POST /api/v1/users`: create a user. Until people sign in through a\nprovider (auth.md, phase A2), a server admin creates users this way.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Email, for display only."
+          },
+          "name": {
+            "type": "string",
+            "description": "Display name."
+          },
+          "server_admin": {
+            "type": "boolean",
+            "description": "Make the user a server admin."
           }
         },
         "additionalProperties": false
@@ -6018,6 +6833,83 @@
           "notice"
         ]
       },
+      "Org": {
+        "type": "object",
+        "description": "An org's settings.",
+        "required": [
+          "name",
+          "default_project_role"
+        ],
+        "properties": {
+          "default_project_role": {
+            "$ref": "#/components/schemas/ProjectRole",
+            "description": "The project role every member gets."
+          },
+          "name": {
+            "type": "string",
+            "description": "Org name."
+          }
+        }
+      },
+      "OrgMember": {
+        "type": "object",
+        "description": "A user's membership of an org.",
+        "required": [
+          "user",
+          "name",
+          "role",
+          "source",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the membership was created."
+          },
+          "name": {
+            "type": "string",
+            "description": "The user's name."
+          },
+          "role": {
+            "$ref": "#/components/schemas/OrgRole",
+            "description": "The user's role in the org."
+          },
+          "source": {
+            "type": "string",
+            "description": "`manual`, granted by a person, or `rule`, by the org's role rule."
+          },
+          "user": {
+            "type": "string",
+            "description": "The user's ID."
+          }
+        }
+      },
+      "OrgMemberList": {
+        "type": "object",
+        "description": "`GET /api/v1/orgs/{org}/members`: an org's members, by name.",
+        "required": [
+          "members"
+        ],
+        "properties": {
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OrgMember"
+            },
+            "description": "The members."
+          }
+        }
+      },
+      "OrgRole": {
+        "type": "string",
+        "description": "A role in an org, lowest first: `viewer` reads every project, `member`\ngets the org's default project role, `owner` manages the org.",
+        "enum": [
+          "viewer",
+          "member",
+          "owner"
+        ]
+      },
       "Overlap": {
         "type": "string",
         "description": "What a schedule's run does while the schedule's previous run is still\ngoing: the concurrency policies (pipeline-format.md, section 12),\nplus `allow`.",
@@ -6101,6 +6993,54 @@
             "description": "Projects, sorted by name."
           }
         }
+      },
+      "ProjectMember": {
+        "type": "object",
+        "description": "A member's own role on a project, raising what the org gives them.",
+        "required": [
+          "user",
+          "name",
+          "role"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The user's name."
+          },
+          "role": {
+            "$ref": "#/components/schemas/ProjectRole",
+            "description": "The role on the project."
+          },
+          "user": {
+            "type": "string",
+            "description": "The user's ID."
+          }
+        }
+      },
+      "ProjectMemberList": {
+        "type": "object",
+        "description": "`GET /api/v1/orgs/{org}/projects/{project}/members`: the roles granted\non a project, by name.",
+        "required": [
+          "members"
+        ],
+        "properties": {
+          "members": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectMember"
+            },
+            "description": "The members with a role of their own on the project."
+          }
+        }
+      },
+      "ProjectRole": {
+        "type": "string",
+        "description": "A role on a project, lowest first: `read` sees runs, logs and files,\n`run` also triggers, cancels and reruns, `manage` also changes settings,\nsecrets, schedules and members.",
+        "enum": [
+          "read",
+          "run",
+          "manage"
+        ]
       },
       "ReasonCode": {
         "type": "string",
@@ -6950,6 +7890,34 @@
           "exited"
         ]
       },
+      "SetOrgMember": {
+        "type": "object",
+        "description": "`PUT /api/v1/orgs/{org}/members/{user}`: give a user a role in the org.",
+        "required": [
+          "role"
+        ],
+        "properties": {
+          "role": {
+            "$ref": "#/components/schemas/OrgRole",
+            "description": "The role."
+          }
+        },
+        "additionalProperties": false
+      },
+      "SetProjectMember": {
+        "type": "object",
+        "description": "`PUT /api/v1/orgs/{org}/projects/{project}/members/{user}`: give an org\nmember a role on the project.",
+        "required": [
+          "role"
+        ],
+        "properties": {
+          "role": {
+            "$ref": "#/components/schemas/ProjectRole",
+            "description": "The role."
+          }
+        },
+        "additionalProperties": false
+      },
       "SetSecret": {
         "type": "object",
         "description": "`PUT /api/v1/orgs/{org}/secrets/{name}` or\n`PUT /api/v1/orgs/{org}/projects/{project}/secrets/{name}`: create a\nsecret or replace its value.",
@@ -7092,6 +8060,38 @@
         },
         "additionalProperties": false
       },
+      "UpdateOrg": {
+        "type": "object",
+        "description": "`PATCH /api/v1/orgs/{org}`: change an org's settings. Absent fields stay.",
+        "properties": {
+          "default_project_role": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProjectRole",
+                "description": "The project role every member gets."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "UpdateProject": {
+        "type": "object",
+        "description": "`PATCH /api/v1/orgs/{org}/projects/{project}`: change a project's\nsettings. Absent fields stay.",
+        "properties": {
+          "public": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Let anyone, signed in or not, read its runs, logs and files."
+          }
+        },
+        "additionalProperties": false
+      },
       "UpdateSchedule": {
         "type": "object",
         "description": "`PATCH /api/v1/orgs/{org}/projects/{project}/schedules/{name}`: change\na schedule. Absent fields stay as they are.",
@@ -7160,6 +8160,63 @@
           }
         },
         "additionalProperties": false
+      },
+      "User": {
+        "type": "object",
+        "description": "A user. Users are server-wide; orgs give them roles.",
+        "required": [
+          "id",
+          "name",
+          "server_admin",
+          "disabled",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the user was created."
+          },
+          "disabled": {
+            "type": "boolean",
+            "description": "Treated as signed out everywhere."
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Email, for display only."
+          },
+          "id": {
+            "type": "string",
+            "description": "User ID (a UUID)."
+          },
+          "name": {
+            "type": "string",
+            "description": "Display name."
+          },
+          "server_admin": {
+            "type": "boolean",
+            "description": "May do anything in every org."
+          }
+        }
+      },
+      "UserList": {
+        "type": "object",
+        "description": "`GET /api/v1/users`: every user, oldest first.",
+        "required": [
+          "users"
+        ],
+        "properties": {
+          "users": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/User"
+            },
+            "description": "The users."
+          }
+        }
       }
     },
     "securitySchemes": {
