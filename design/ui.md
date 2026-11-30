@@ -1,6 +1,6 @@
 # Web UI
 
-The app shell is built (UI phase 3, 2026-11-29): `ui/`, served by kiln-server with the `ui` feature, signing in through sessions and `kiln ui`, the frame, the theme, base components, and the org's projects and latest runs kept live by the event stream. So is the run page (UI phase 4, 2026-11-30): the run's header and actions, its job graph and job list, the selected job's steps, and the log viewer ([logs.md](logs.md), section 8), with the first screen's data and link previews in the page. Run lists and ⌘K aren't built yet. What phases 3 and 4 left out is at the end of section 5. Background: [VISION.md](../VISION.md) ("Look and feel"), [ARCHITECTURE.md](../ARCHITECTURE.md) ("Web UI"), [research on live updates](research/live-updates.md), and [research on the stack and product](research/ui.md) (2026-11-29). The log viewer has its own design: [logs.md](logs.md).
+The app shell is built (UI phase 3, 2026-11-29): `ui/`, served by kiln-server with the `ui` feature, signing in through sessions and `kiln ui`, the frame, the theme, base components, and the org's projects and latest runs kept live by the event stream. So is the run page (UI phase 4, 2026-11-30): the run's header and actions, its job graph and job list, the selected job's steps, and the log viewer ([logs.md](logs.md), section 8), with the first screen's data and link previews in the page. Run lists and ⌘K (UI phase 5) are designed in section 5 and being built. What phases 3 and 4 left out is at the end of section 6. Background: [VISION.md](../VISION.md) ("Look and feel"), [ARCHITECTURE.md](../ARCHITECTURE.md) ("Web UI"), [research on live updates](research/live-updates.md), and [research on the stack and product](research/ui.md) (2026-11-29). The log viewer has its own design: [logs.md](logs.md).
 
 ## 1. Principles
 
@@ -18,7 +18,7 @@ Chosen 2026-11-29; the options looked at and the reasons are in [the research](r
 | Layer | Choice |
 |---|---|
 | Framework | React 19 with the React Compiler |
-| Routing and data | TanStack Router, TanStack Query, and TanStack DB for live queries over data kept in the browser (section 4). No TanStack Start |
+| Routing and data | TanStack Router and TanStack Query (section 4). TanStack DB waits for a screen that joins data already in the browser, such as agents and the fleet view (decided 2026-11-30, section 5). No TanStack Start |
 | API types | Generated from `api/openapi.json` (`openapi-typescript` and `openapi-fetch`); protobuf-es stays for the TypeScript SDK |
 | Styling | Tailwind v4, with tokens exported from the FigCraft mockups (`design/mockups/kiln-ui.figcraft`) as `@theme`. No shadcn styles |
 | Components | Plain HTML where it's enough (`<dialog>`, `popover`, anchor positioning), and Base UI for menus, popovers, tooltips, tabs, selects and the combobox behind ⌘K, all styled by Kiln in its own `ui/` components |
@@ -29,7 +29,7 @@ Chosen 2026-11-29; the options looked at and the reasons are in [the research](r
 | Kiln's code in the browser | `kiln-pipeline` and `kiln-cel` compiled to WebAssembly: the job graph from the real compiler, why a job was skipped, what a diff would run |
 | Tooling | Vite, Vitest, Biome, pnpm (with `minimumReleaseAge` and install scripts off), Playwright |
 
-**The look:** Ember accent and cyan for running (in the FigCraft file), Railway and Buildkite as references. Type is IBM Plex Sans for the interface and IBM Plex Mono for logs and data (chosen 2026-11-29: one family, technical without being the default look; OFL, served from the binary, never from a font CDN). No Inter, though the mockups use it; Buildkite-level density; colour only for state, and always with an icon or text beside it; motion only for state changes, and none when the OS asks for reduced motion.
+**The look:** "pottery kiln", from the FigCraft file's "Brand explorations" collection (chosen 2026-11-30, replacing the first Ember-and-cyan palette): Soot for dark and Clay for light, stone surfaces with warmth only in the accent and status colours, a terracotta accent, celadon for passed, iron red for failed, cobalt for running, brush-drawn status marks, near-matte glazed history bars, and the bottle-kiln icon. The kiln illustration appears only in empty states, sign-in and errors, never as page decoration. Railway and Buildkite are the references for layout and density. Type is IBM Plex Sans for the interface and IBM Plex Mono for logs and data (chosen 2026-11-29: one family, technical without being the default look; OFL, served from the binary, never from a font CDN). No Inter, though the mockups use it; Buildkite-level density; colour only for state, and always with an icon or text beside it; motion only for state changes, and none when the OS asks for reduced motion.
 
 **Speed** comes from the data layer, not the framework: fetching on hover and focus, cached data shown at once, actions that show their result immediately, virtual lists, and a budget of 100 ms per interaction checked in CI.
 
@@ -66,7 +66,7 @@ What CI needs is push while someone is watching a run that changes constantly.
 
 ### On the client
 
-- **Cache:** TanStack Query shows the cached result at once and refreshes it in the background. Events update or invalidate cached queries. TanStack DB keeps lists the UI filters and joins live (runs, jobs, agents) as collections, so a filter change is a query in the browser rather than a request; it's a release candidate (1.0 RC1, 2026-10-29), and Query alone remains the fallback. There is no IndexedDB store; an old run opens after one request, then stays cached for the session.
+- **Cache:** TanStack Query shows the cached result at once and refreshes it in the background. Events update or invalidate cached queries. Run lists are filtered on the server, because a project has thousands of runs and lists page by cursor; events patch the cached pages in place (section 5). There is no IndexedDB store; an old run opens after one request, then stays cached for the session.
 - **Optimistic actions:** cancel, rerun, approve and quarantine update the screen at once. Each request carries an action ID, so the server applies a resent action only once. When the server rejects one, the screen rolls back and says why. The server's next event confirms the result, as in Linear.
 - **Transport interface:** the store reads events through one small interface, so that WebTransport can be added later for pages with many live logs without touching the rest of the UI.
 
@@ -82,7 +82,33 @@ What CI needs is push while someone is watching a run that changes constantly.
 - **WebTransport** once log-heavy pages show that SSE is the bottleneck, and with an SSE fallback, since UDP 443 is often blocked in companies.
 - **A local database** only if Kiln ever needs to work offline, which no CI use case calls for today.
 
-## 5. Open questions
+## 5. Run lists and ⌘K (phase 5)
+
+Decided 2026-11-30, from the FigCraft frames "Org home", "Project runs", "Command palette" and the Soot and Clay tiles.
+
+### Screens
+
+- **Run row,** shared by every list: a status mark, the run's title (the pull request's title, else the head commit's subject), and a line with the project (on org-wide lists), `#n`, the branch (⎇) or tag (◇), the short SHA, and "push by maya", "pull request #418" or "schedule nightly" (or what a waiting run waits for). On the right: one pill per job, the duration (counting up while running, from the server's clock) and when it started. Rows group by day ("Today · 6 runs · 2 failed").
+- **Project page** (`/acme/app`): a compact header (name, repository, default branch; "Open on GitHub ↗", "Rerun failed" for the default branch's latest failed run, "Run pipeline" on the default branch), the run list, and beside it a history card for the default branch's last 24 runs. A filter bar above the list: text (number, SHA prefix, branch or title), Status, Branch (including "any but `renovate/*`"), Trigger and Mine. Filters live in the URL, so a filtered list can be shared.
+- **Org home** (`/acme`): a header with the org's counts and its runners (online and busy, for org members), a card per project (status pill, history bars, latest run) and the latest runs. "All runs" (`/acme/runs`) is the same list as a project's, across projects, with a project filter.
+- **History bars:** one bar per run, its height from the duration, in the status colours, near-matte. The shelf under them turns red under the current failing stretch, the newest run has an ember glow and a dot, and a run that passed only on a retry is green with a red base (Kiln doesn't detect flakiness; this shows retries, nothing more). Above them: the share passing, the median duration and the slowest job.
+- **Branches, pull requests and schedules tabs** come later (KIL-168).
+
+### Keys
+
+`j`/`k` move through a list, `↵` opens, `r` reruns the selected run's failed jobs, `/` focuses the filter, `N` runs the pipeline. ⌘K (Ctrl+K) opens the palette anywhere.
+
+### ⌘K
+
+A combobox in a dialog. Results come from `GET /orgs/{org}/search` (runs, failed jobs of those runs, projects), scoped to the current project until ⌫ removes the scope, and filtered by what the caller may see. Actions (rerun failed, run pipeline, go to, theme, sign out) are matched in the browser; `>` shows only actions. `↵` opens, `⌘↵` opens in a new tab; with no query, it shows recent items. Searching logs across runs comes later (KIL-169); today a log is searched inside its job.
+
+### Data
+
+- **Filters run on the server** (`status`, `trigger`, `mine`, `q`, `branch_not`, on both run lists), and the UI pages with `useInfiniteQuery`. Run hints patch cached pages in place by run id; a new run invalidates the lists, at most once a second, since only the server knows which filters it matches.
+- **No TanStack DB** for now (decided 2026-11-30): it would filter what the browser holds, but a list holds a page of thousands of runs. It waits for a screen that joins loaded data, such as the fleet view.
+- Runs carry `title` and `actor`, and list responses carry job summaries for the pills. Project lists take `history=N` for the default branch's last runs. A trigger may name only a branch; the server resolves its head.
+
+## 6. Open questions
 
 ### Logs
 
@@ -106,13 +132,13 @@ Designed in [logs.md](logs.md): the server's log hub turns terminal output into 
 
 - ~~The UI's authentication: cookies with CSRF protection, or bearer tokens kept in the browser.~~ Decided 2026-11-29: a session cookie, checked against cross-site requests by `Sec-Fetch-Site` (section 3). Until accounts exist (KIL-46), `kiln ui` signs the browser in with a one-time code, or the admin token is pasted; sign-in through OIDC providers and the GitHub App ([auth.md](auth.md), phase A2) will create the same sessions, bound to a user.
 - ~~Where the UI sits in the milestones.~~ Decided 2026-11-29: in milestone 3, after components and before failure triage, whose results the UI shows ([ARCHITECTURE.md](../ARCHITECTURE.md), milestones).
-- **Left out of phase 3** (Linear, Kiln-app): the first screen's data and Open Graph tags in `index.html`, with the run page (KIL-156, done in phase 4); TanStack DB, with phase 5's lists; Playwright in Kiln's own pipeline, which needs Postgres and a browser in one job (KIL-157); one stream shared by all tabs, and slower streams in hidden tabs (KIL-158); the 100 ms interaction budget in CI (KIL-159); closing open streams when their session ends (KIL-161); the web fonts' non-Latin subsets and `.woff` copies, embedded but rarely used (KIL-160).
+- **Left out of phase 3** (Linear, Kiln-app): the first screen's data and Open Graph tags in `index.html`, with the run page (KIL-156, done in phase 4); TanStack DB, with phase 5's lists (then deferred again, section 5); Playwright in Kiln's own pipeline, which needs Postgres and a browser in one job (KIL-157); one stream shared by all tabs, and slower streams in hidden tabs (KIL-158); the 100 ms interaction budget in CI (KIL-159); closing open streams when their session ends (KIL-161); the web fonts' non-Latin subsets and `.woff` copies, embedded but rarely used (KIL-160).
 - **Left out of phase 4** (Linear, Kiln-app): rich link previews, through a Slack app or signed share links (KIL-162); the log viewer's leftovers, such as an errors-only filter, attempts side by side, copy for an agent and rows as a list for screen readers (KIL-163); the commit's title and a run-wide steps summary in the API, for the header (KIL-164); the job graph from the real compiler in WebAssembly, and run pages following their run's topic rather than the org's (KIL-165). The "Why it failed" card in the mockups waits for triage.
 - ~~The order of the first phases.~~ Decided 2026-11-29, backend first so each UI phase has its data: (1) run and job events over SSE (section 4); (2) log rows ([logs.md](logs.md), done 2026-11-29); (3) the app shell: `ui/`, the `ui` cargo feature, API types, sessions and `kiln ui`, tokens, fonts and base components, the layout, and the org's projects kept live by the event stream (the first screen's data and link previews wait for the run page); (4) the run page: job graph, job list, log viewer; (5) run lists and ⌘K. Agent sessions and the fleet view follow.
 - ~~The event format: hints only, or hints with the changed fields.~~ Decided 2026-11-29: hints with the fields a list shows (status, result, attempt, times), so run lists stay live without a request; anything more is fetched.
 - ~~Live log streaming: Durable Streams' protocol, or Kiln's own headers?~~ Decided in phase 8 (2026-11-23): Kiln's own headers and SSE events with Durable Streams' semantics (byte offsets, `Last-Event-ID` resumes), and log text as JSON so a bare `\r` survives ([rest-api.md](rest-api.md), section 5; [research](research/live-updates.md#durable-streams)).
 
-## 6. Later
+## 7. Later
 
 Tracked in Linear (team Kiln-app) until a phase picks them up.
 
