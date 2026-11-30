@@ -1,0 +1,11 @@
+-- no-transaction
+-- A user's sessions, for ending them all when the user is deleted or
+-- disabled (docs/design/auth.md, section 2). The statement must be alone in
+-- the file: Postgres runs several statements sent at once in one implicit
+-- transaction, where CONCURRENTLY isn't allowed.
+-- So it can't SET lock_timeout first either; its SHARE UPDATE EXCLUSIVE
+-- lock blocks no reads or writes. sqlx runs the file outside a transaction
+-- (`-- no-transaction` above), which squawk's assume_in_transaction can't
+-- see:
+-- squawk-ignore ban-concurrent-index-creation-in-transaction, require-lock-timeout
+CREATE INDEX CONCURRENTLY ui_sessions_by_user ON ui_sessions (user_id);

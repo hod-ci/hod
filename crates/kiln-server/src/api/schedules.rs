@@ -423,16 +423,11 @@ pub(super) async fn list_fires(
 }
 
 async fn find_project(app: &App, org: OrgId, name: &str) -> Result<Project, ApiError> {
-    app.store
-        .list_projects(org)
-        .await?
-        .into_iter()
-        .find(|p| p.name == name)
-        .ok_or_else(|| {
-            ApiError::not_found(format!(
-                "no project {name:?}: projects are created by their first run (kiln run trigger)"
-            ))
-        })
+    app.store.project(org, name).await?.ok_or_else(|| {
+        ApiError::not_found(format!(
+            "no project {name:?}: projects are created by their first run (kiln run trigger)"
+        ))
+    })
 }
 
 async fn get(

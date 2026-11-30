@@ -1,0 +1,252 @@
+//! Users, memberships and what they grant (docs/design/auth.md, section 2).
+
+use kiln_auth::{Grants, ProjectRole, Role};
+use kiln_store::testing::database;
+use kiln_store::{
+    AuditActor, Error, NewAuditEvent, OrgId, SessionOwner, Store, UserId, Visible,
+    sessions::SessionLimits,
+};
+use uuid::Uuid;
+
+async fn setup(store: &Store) -> (OrgId, Uuid) {
+    let org = store.ensure_org("acme").await.unwrap();
+    let project = store
+        .ensure_project(org, "https://git.test/acme/app", "app", "main")
+        .await
+        .unwrap();
+    (org, project.id)
+}
+
+async fn user(store: &Store, name: &str) -> UserId {
+    store.create_user(name, None, false).await.unwrap().id
+}
+
+#[tokio::test]
+async fn grants_follow_memberships() {
+    let Some(store) = database().await else {
+        return;
+    };
+    let (org, app) = setup(&store).await;
+    let alice = user(&store, "alice").await;
+
+    let g = store.grants(org, Some(app), Some(alice)).await.unwrap();
+    assert_eq!(g, Grants::NONE);
+    assert_eq!(
+        store.grants(org, Some(app), None).await.unwrap(),
+        Grants::NONE
+    );
+
+    store
+        .set_org_member(org, alice, Role::Viewer)
+        .await
+        .unwrap();
+    store
+        .set_project_member(org, app, alice, ProjectRole::Manage)
+        .await
+        .unwrap();
+    store
+        .set_default_project_role(org, ProjectRole::Read)
+        .await
+        .unwrap();
+    let g = store.grants(org, Some(app), Some(alice)).await.unwrap();
+    assert_eq!(g.org_role, Some(Role::Viewer));
+    assert_eq!(g.project_role, Some(ProjectRole::Manage));
+    assert_eq!(g.org_default, ProjectRole::Read);
+    assert!(!g.public && !g.server_admin);
+
+    // Org-level grants carry no project role.
+    let g = store.grants(org, None, Some(alice)).await.unwrap();
+    assert_eq!(g.project_role, None);
+    assert_eq!(g.org_role, Some(Role::Viewer));
+}
+
+#[tokio::test]
+async fn public_projects_show_in_grants_and_visibility() {
+    let Some(store) = database().await else {
+        return;
+    };
+    let (org, app) = setup(&store).await;
+    let web = store
+        .ensure_project(org, "https://git.test/acme/web", "web", "main")
+        .await
+        .unwrap();
+    assert!(!store.grants(org, None, None).await.unwrap().public);
+
+    store.set_project_public(org, app, true).await.unwrap();
+    assert!(store.grants(org, None, None).await.unwrap().public);
+    assert!(store.grants(org, Some(app), None).await.unwrap().public);
+    assert!(!store.grants(org, Some(web.id), None).await.unwrap().public);
+    assert_eq!(store.public_projects(org).await.unwrap(), [app]);
+
+    let visible = Visible::Projects(store.public_projects(org).await.unwrap());
+    let names: Vec<_> = store
+        .list_projects(org, &visible)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|p| (p.name, p.public))
+        .collect();
+    assert_eq!(names, [("app".to_string(), true)]);
+    assert!(store.project(org, "app").await.unwrap().unwrap().public);
+    assert_eq!(store.project(org, "nope").await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn an_org_keeps_its_last_owner() {
+    let Some(store) = database().await else {
+        return;
+    };
+    let (org, _) = setup(&store).await;
+    let (alice, bob) = (user(&store, "alice").await, user(&store, "bob").await);
+
+    store.set_org_member(org, alice, Role::Owner).await.unwrap();
+    assert!(matches!(
+        store.set_org_member(org, alice, Role::Member).await,
+        Err(Error::LastOwner)
+    ));
+    assert!(matches!(
+        store.remove_org_member(org, alice).await,
+        Err(Error::LastOwner)
+    ));
+
+    store.set_org_member(org, bob, Role::Owner).await.unwrap();
+    store
+        .set_org_member(org, alice, Role::Member)
+        .await
+        .unwrap();
+    assert!(matches!(
+        store.remove_org_member(org, bob).await,
+        Err(Error::LastOwner)
+    ));
+    let roles: Vec<_> = store
+        .org_members(org)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|m| (m.name, m.role))
+        .collect();
+    assert_eq!(
+        roles,
+        [
+            ("alice".to_string(), Role::Member),
+            ("bob".to_string(), Role::Owner)
+        ]
+    );
+    // A member who isn't an owner can always leave.
+    assert!(store.remove_org_member(org, alice).await.unwrap());
+}
+
+#[tokio::test]
+async fn project_roles_need_and_go_with_the_membership() {
+    let Some(store) = database().await else {
+        return;
+    };
+    let (org, app) = setup(&store).await;
+    let alice = user(&store, "alice").await;
+    assert!(matches!(
+        store
+            .set_project_member(org, app, alice, ProjectRole::Run)
+            .await,
+        Err(Error::NotMember)
+    ));
+    assert!(matches!(
+        store
+            .set_org_member(org, UserId::from_uuid(Uuid::now_v7()), Role::Member)
+            .await,
+        Err(Error::NoSuchUser)
+    ));
+
+    store
+        .set_org_member(org, alice, Role::Member)
+        .await
+        .unwrap();
+    store
+        .set_project_member(org, app, alice, ProjectRole::Manage)
+        .await
+        .unwrap();
+    assert_eq!(store.project_members(org, app).await.unwrap().len(), 1);
+    store.remove_org_member(org, alice).await.unwrap();
+    assert!(store.project_members(org, app).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn user_sessions_end_with_the_user() {
+    let Some(store) = database().await else {
+        return;
+    };
+    let limits = SessionLimits::default();
+    let alice = user(&store, "alice").await;
+    store
+        .create_session(b"user-session", SessionOwner::User(alice), limits)
+        .await
+        .unwrap();
+    store
+        .create_session(b"admin-session", SessionOwner::Admin(b"fp"), limits)
+        .await
+        .unwrap();
+
+    let live = |hash: &'static [u8], admin: &'static [u8]| {
+        let store = store.clone();
+        async move { store.live_session(hash, admin, limits).await.unwrap() }
+    };
+    assert_eq!(live(b"user-session", b"other").await, Some(Some(alice)));
+    assert_eq!(live(b"admin-session", b"fp").await, Some(None));
+    // An admin session ends with the admin token; a user's doesn't.
+    assert_eq!(live(b"admin-session", b"other").await, None);
+
+    sqlx::query("UPDATE users SET disabled_at = now() WHERE id = $1")
+        .bind(alice.as_uuid())
+        .execute(store.pool())
+        .await
+        .unwrap();
+    assert_eq!(live(b"user-session", b"other").await, None);
+    let g = store.grants(store.ensure_org("acme").await.unwrap(), None, Some(alice));
+    assert!(!g.await.unwrap().server_admin);
+}
+
+#[tokio::test]
+async fn the_audit_log_reads_newest_first() {
+    let Some(store) = database().await else {
+        return;
+    };
+    let (org, _) = setup(&store).await;
+    let alice = store
+        .create_user("alice", Some("alice@example.com"), true)
+        .await
+        .unwrap();
+    for (actor, action) in [
+        (AuditActor::AdminToken, "OrgMembers"),
+        (AuditActor::User(alice.id), "RunTrigger"),
+    ] {
+        store
+            .record_audit(
+                org,
+                &NewAuditEvent {
+                    actor,
+                    action,
+                    target: "app/runs/1".into(),
+                    details: serde_json::json!({"n": 1}),
+                },
+            )
+            .await
+            .unwrap();
+    }
+    let events = store.audit_events(org, None, 10).await.unwrap();
+    let got: Vec<_> = events
+        .iter()
+        .map(|e| (e.action.as_str(), e.actor, e.actor_name.as_deref()))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("RunTrigger", AuditActor::User(alice.id), Some("alice")),
+            ("OrgMembers", AuditActor::AdminToken, None),
+        ]
+    );
+    assert_eq!(events[0].details, serde_json::json!({"n": 1}));
+    let older = store
+        .audit_events(org, Some(events[0].id), 10)
+        .await
+        .unwrap();
+    assert_eq!(older.len(), 1);
+}

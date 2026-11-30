@@ -283,10 +283,8 @@ pub(super) async fn delete_project_secret(
 
 async fn project_id(app: &App, org: OrgId, name: &str) -> Result<Uuid, ApiError> {
     app.store
-        .list_projects(org)
+        .project(org, name)
         .await?
-        .into_iter()
-        .find(|p| p.name == name)
         .map(|p| p.id)
         .ok_or_else(|| {
             ApiError::not_found(format!(

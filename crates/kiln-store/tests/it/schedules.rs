@@ -46,7 +46,11 @@ async fn setup(store: &Store) -> (OrgId, Uuid) {
 }
 
 async fn run(store: &Store, org: OrgId, sha: &str) -> Uuid {
-    let project = store.list_projects(org).await.unwrap().remove(0);
+    let project = store
+        .list_projects(org, &kiln_store::Visible::All)
+        .await
+        .unwrap()
+        .remove(0);
     let mut tx = store.begin(org).await.unwrap();
     let (id, _) = tx
         .create_run(NewRun {
@@ -72,7 +76,11 @@ async fn schedules_are_created_listed_changed_and_paused() {
         return;
     };
     let (org, id) = setup(&store).await;
-    let project = store.list_projects(org).await.unwrap().remove(0);
+    let project = store
+        .list_projects(org, &kiln_store::Visible::All)
+        .await
+        .unwrap()
+        .remove(0);
     // One name per project.
     let again = store
         .create_schedule(

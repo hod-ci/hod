@@ -3852,6 +3852,7 @@ version = "0.0.0"
 dependencies = [
  "getrandom 0.3.4",
  "kiln-api",
+ "kiln-auth",
  "kiln-log",
  "kiln-store",
  "serde_json",

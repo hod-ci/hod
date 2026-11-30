@@ -1,0 +1,58 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT o.default_project_role,\n                      (SELECT role FROM org_members WHERE org_id = $1 AND user_id = $3) AS org_role,\n                      (SELECT role FROM project_members\n                       WHERE org_id = $1 AND project_id = $2 AND user_id = $3) AS project_role,\n                      CASE WHEN $2::uuid IS NULL\n                           THEN EXISTS (SELECT 1 FROM projects WHERE org_id = $1 AND public)\n                           ELSE COALESCE((SELECT public FROM projects WHERE org_id = $1 AND id = $2),\n                                         false)\n                      END AS \"public!\",\n                      COALESCE((SELECT server_admin FROM users\n                                WHERE id = $3 AND disabled_at IS NULL), false) AS \"server_admin!\"\n               FROM orgs o WHERE o.id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "default_project_role",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "orgs",
+            "name": "default_project_role"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "org_role",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "project_role",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "public!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 4,
+        "name": "server_admin!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      null,
+      null,
+      null
+    ]
+  },
+  "hash": "df55ca91e9b6adbe0eaa12bc8d9284da26ddd4d871f0afc4a78a10556212ab98"
+}

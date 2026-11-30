@@ -20,6 +20,33 @@ pub struct Project {
     pub repo_url: String,
     /// Default branch name.
     pub default_branch: String,
+    /// Anyone may read its runs, logs and files (docs/design/auth.md).
+    pub public: bool,
+}
+
+/// Which projects a caller may see in an org: all of them, or only these
+/// (docs/design/auth.md, section 4). Lists take it, so they filter in SQL.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Visible {
+    /// Every project.
+    All,
+    /// Only the projects with these IDs.
+    Projects(Vec<Uuid>),
+}
+
+impl Visible {
+    /// The project IDs to keep, or `None` for all.
+    pub fn ids(&self) -> Option<&[Uuid]> {
+        match self {
+            Visible::All => None,
+            Visible::Projects(ids) => Some(ids),
+        }
+    }
+
+    /// Whether the project with ID `project` is visible.
+    pub fn contains(&self, project: Uuid) -> bool {
+        self.ids().is_none_or(|ids| ids.contains(&project))
+    }
 }
 
 /// Which runs [`Store::list_runs`] returns; `None` matches any.
@@ -31,6 +58,8 @@ pub struct RunFilter<'a> {
     pub git_ref: Option<&'a str>,
     /// Only runs of this commit.
     pub sha: Option<&'a str>,
+    /// Only runs of these projects, by ID.
+    pub projects: Option<&'a [Uuid]>,
 }
 
 /// A job to create with a run.
@@ -300,7 +329,7 @@ impl Store {
                    VALUES ($1, $2, $3, $4, $5)
                    ON CONFLICT (org_id, repo_url)
                      DO UPDATE SET default_branch = EXCLUDED.default_branch
-                   RETURNING id, name, repo_url, default_branch"#,
+                   RETURNING id, name, repo_url, default_branch, public"#,
                 org.0,
                 Uuid::now_v7(),
                 candidate,
@@ -316,6 +345,7 @@ impl Store {
                         name: r.name,
                         repo_url: r.repo_url,
                         default_branch: r.default_branch,
+                        public: r.public,
                     });
                 }
                 Err(sqlx::Error::Database(e))
@@ -430,13 +460,28 @@ impl Store {
         .await?)
     }
 
-    /// An org's projects, sorted by name.
-    pub async fn list_projects(&self, org: OrgId) -> Result<Vec<Project>> {
+    /// The project named `name` in `org`, if it exists.
+    pub async fn project(&self, org: OrgId, name: &str) -> Result<Option<Project>> {
         Ok(sqlx::query_as!(
             Project,
-            "SELECT id, name, repo_url, default_branch FROM projects
-             WHERE org_id = $1 ORDER BY name",
-            org.0
+            "SELECT id, name, repo_url, default_branch, public FROM projects
+             WHERE org_id = $1 AND name = $2",
+            org.0,
+            name
+        )
+        .fetch_optional(&self.pool)
+        .await?)
+    }
+
+    /// An org's projects that `visible` keeps, sorted by name.
+    pub async fn list_projects(&self, org: OrgId, visible: &Visible) -> Result<Vec<Project>> {
+        Ok(sqlx::query_as!(
+            Project,
+            "SELECT id, name, repo_url, default_branch, public FROM projects
+             WHERE org_id = $1 AND ($2::uuid[] IS NULL OR id = ANY($2))
+             ORDER BY name",
+            org.0,
+            visible.ids()
         )
         .fetch_all(&self.pool)
         .await?)
@@ -474,6 +519,7 @@ impl Store {
                  AND ($4::uuid IS NULL OR r.id < $4)
                  AND ($6::text IS NULL OR r.ref = $6)
                  AND ($7::text IS NULL OR r.sha = $7)
+                 AND ($8::uuid[] IS NULL OR r.project_id = ANY($8))
                ORDER BY r.id DESC
                LIMIT $5"#,
             org.0,
@@ -482,7 +528,8 @@ impl Store {
             before,
             limit,
             filter.git_ref,
-            filter.sha
+            filter.sha,
+            filter.projects
         )
         .fetch_all(&self.pool)
         .await?;

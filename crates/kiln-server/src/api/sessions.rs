@@ -85,7 +85,11 @@ pub(super) async fn sign_in(
     let session =
         tokens::new(Kind::Session).map_err(|e| ApiError::internal(format!("random: {e}")))?;
     app.store
-        .create_session(&tokens::hash(&session), &admin, app.sessions)
+        .create_session(
+            &tokens::hash(&session),
+            kiln_store::SessionOwner::Admin(&admin),
+            app.sessions,
+        )
         .await?;
     let max_age = app.sessions.max.as_secs();
     Ok(with_cookie(&app, &session, max_age))

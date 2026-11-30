@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH s AS (\n                   SELECT s.token_hash, s.user_id,\n                          s.last_used_at < kiln_now() - interval '1 minute' AS stale\n                   FROM ui_sessions s LEFT JOIN users u ON u.id = s.user_id\n                   WHERE s.token_hash = $1\n                     AND (s.admin = $2 OR (s.user_id IS NOT NULL AND u.disabled_at IS NULL))\n                     AND s.expires_at > kiln_now()\n                     AND s.last_used_at > kiln_now() - make_interval(secs => $3)\n               ), touched AS (\n                   UPDATE ui_sessions SET last_used_at = kiln_now()\n                   WHERE token_hash IN (SELECT token_hash FROM s WHERE stale)\n               )\n               SELECT user_id FROM s",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "user_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "ui_sessions",
+            "name": "user_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Bytea",
+        "Float8"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "7da66ef95999399eeba9bd409d8256560fe9a291423a89d5e1da935fffe015da"
+}

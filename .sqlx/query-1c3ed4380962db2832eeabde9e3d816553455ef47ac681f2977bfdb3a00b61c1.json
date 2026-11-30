@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, name, repo_url, default_branch FROM projects\n             WHERE org_id = $1 ORDER BY name",
+  "query": "SELECT id, name, repo_url, default_branch, public FROM projects\n             WHERE org_id = $1 AND ($2::uuid[] IS NULL OR id = ANY($2))\n             ORDER BY name",
   "describe": {
     "columns": [
       {
@@ -46,19 +46,32 @@
             "name": "default_branch"
           }
         }
+      },
+      {
+        "ordinal": 4,
+        "name": "public",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "public"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
-        "Uuid"
+        "Uuid",
+        "UuidArray"
       ]
     },
     "nullable": [
       false,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "e272a9664aad2e21a0fb7689bf501a7439e172a6de5f03c0fdd79fe44ab514a3"
+  "hash": "1c3ed4380962db2832eeabde9e3d816553455ef47ac681f2977bfdb3a00b61c1"
 }

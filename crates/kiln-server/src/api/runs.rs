@@ -148,6 +148,7 @@ pub(super) async fn list_runs(
         project: q.project.as_deref().filter(|p| !p.is_empty()),
         git_ref: git_ref.as_deref(),
         sha: q.sha.as_deref().filter(|s| !s.is_empty()),
+        projects: None,
     };
     page(&app, &org, org_id, &filter, q.limit, q.cursor.as_deref()).await
 }
@@ -183,6 +184,7 @@ pub(super) async fn list_project_runs(
         project: Some(&project),
         git_ref: git_ref.as_deref(),
         sha: q.sha.as_deref().filter(|s| !s.is_empty()),
+        projects: None,
     };
     page(&app, &org, org_id, &filter, q.limit, q.cursor.as_deref()).await
 }
@@ -227,7 +229,7 @@ pub(super) async fn list_projects(
     };
     let projects = app
         .store
-        .list_projects(org_id)
+        .list_projects(org_id, &kiln_store::Visible::All)
         .await?
         .into_iter()
         .filter(|p| want.is_none() || kiln_api::repo_key(&p.repo_url) == want)

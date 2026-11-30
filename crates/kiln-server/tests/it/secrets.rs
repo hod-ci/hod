@@ -515,7 +515,7 @@ async fn secrets_are_set_listed_changed_and_deleted_without_values() {
 async fn created_id(s: &kiln_server::testing::TestServer) -> Uuid {
     s.app
         .store
-        .list_projects(s.app.org)
+        .list_projects(s.app.org, &kiln_store::Visible::All)
         .await
         .unwrap()
         .into_iter()

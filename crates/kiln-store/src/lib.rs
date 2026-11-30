@@ -11,6 +11,7 @@ use sqlx::migrate::Migrator;
 use sqlx::postgres::PgPoolOptions;
 use uuid::Uuid;
 
+pub mod audit;
 pub mod cache;
 pub mod clock;
 pub mod components;
@@ -27,14 +28,19 @@ pub mod secrets;
 pub mod sessions;
 #[cfg(feature = "testing")]
 pub mod testing;
+pub mod users;
 
+pub use audit::{AuditActor, AuditEvent, NewAuditEvent};
 pub use cache::{CacheContext, CacheEntry, NewCacheEntry};
 pub use clock::Clock;
 pub use forges::{ClaimedDelivery, Delivery, DeliveryStatus, NewDelivery, NewStatus, StoredStatus};
+pub use kiln_auth::UserId;
 pub use runners::{
     AssertionId, JobToken, NewRunner, RegistrationToken, Runner, RunnerInfo, RunnerKey, RunnerRow,
 };
-pub use runs::{Ending, Job, LockedRun, NewJob, NewRun, Project, Run, RunFilter, RunTx};
+pub use runs::{Ending, Job, LockedRun, NewJob, NewRun, Project, Run, RunFilter, RunTx, Visible};
+pub use sessions::SessionOwner;
+pub use users::{OrgMember, ProjectMember, User};
 
 /// The schema's migrations, applied by [`Store::migrate`].
 pub static MIGRATOR: Migrator = sqlx::migrate!();
@@ -86,6 +92,15 @@ pub enum Error {
         major = MIN_POSTGRES / 10000
     )]
     OldPostgres(String),
+    /// The change would leave an org without an owner.
+    #[error("an org needs an owner: this is its last one")]
+    LastOwner,
+    /// A project role for someone who isn't a member of the org.
+    #[error("the user isn't a member of the org")]
+    NotMember,
+    /// A membership for a user that doesn't exist.
+    #[error("no such user")]
+    NoSuchUser,
 }
 
 /// A count, size, offset or sequence number as a Postgres `bigint`. Past

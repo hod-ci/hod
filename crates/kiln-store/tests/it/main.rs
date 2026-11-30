@@ -16,3 +16,4 @@ mod runners;
 mod schedules;
 mod secrets;
 mod store;
+mod users;

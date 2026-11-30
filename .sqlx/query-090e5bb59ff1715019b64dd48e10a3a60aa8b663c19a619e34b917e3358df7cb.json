@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO projects (org_id, id, name, repo_url, default_branch)\n                   VALUES ($1, $2, $3, $4, $5)\n                   ON CONFLICT (org_id, repo_url)\n                     DO UPDATE SET default_branch = EXCLUDED.default_branch\n                   RETURNING id, name, repo_url, default_branch",
+  "query": "SELECT id, name, repo_url, default_branch, public FROM projects\n             WHERE org_id = $1 AND name = $2",
   "describe": {
     "columns": [
       {
@@ -46,14 +46,22 @@
             "name": "default_branch"
           }
         }
+      },
+      {
+        "ordinal": 4,
+        "name": "public",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "projects",
+            "name": "public"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
         "Uuid",
-        "Uuid",
-        "Text",
-        "Text",
         "Text"
       ]
     },
@@ -61,8 +69,9 @@
       false,
       false,
       false,
+      false,
       false
     ]
   },
-  "hash": "d6194491abe45f34fc8ea793cf50b833f9f7b96a6b602166a0cd4f3dead375f3"
+  "hash": "090e5bb59ff1715019b64dd48e10a3a60aa8b663c19a619e34b917e3358df7cb"
 }

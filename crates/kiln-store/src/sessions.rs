@@ -1,12 +1,24 @@
 //! The web UI's sessions and the one-time codes that start them
-//! (docs/design/rest-api.md, section 7). Not org data: a session is the
-//! admin's, like the admin token. Tokens and codes are stored only as
-//! hashes; `admin` is a hash of the admin token that made them, so a
-//! session ends when the token changes.
+//! (docs/design/rest-api.md, section 7). Not org data. A session is either
+//! the admin token's or a user's (docs/design/auth.md, section 2). Tokens
+//! and codes are stored only as hashes; an admin session records a hash of
+//! the admin token that made it, so it ends when the token changes. A
+//! user's session ends when the user is disabled or deleted.
 
 use std::time::Duration;
 
+use kiln_auth::UserId;
+
 use crate::{Result, Store};
+
+/// Whose a session is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionOwner<'a> {
+    /// Signed in with the admin token whose fingerprint this is.
+    Admin(&'a [u8]),
+    /// A user's.
+    User(UserId),
+}
 
 /// How long sessions last.
 #[derive(Debug, Clone, Copy)]
@@ -59,18 +71,23 @@ impl Store {
         Ok(row.is_some_and(|r| r.live && r.admin == admin))
     }
 
-    /// Starts a session signed in by the admin token `admin`.
+    /// Starts a session for `owner`.
     pub async fn create_session(
         &self,
         token_hash: &[u8],
-        admin: &[u8],
+        owner: SessionOwner<'_>,
         limits: SessionLimits,
     ) -> Result<()> {
+        let (admin, user) = match owner {
+            SessionOwner::Admin(a) => (Some(a), None),
+            SessionOwner::User(u) => (None, Some(u.as_uuid())),
+        };
         sqlx::query!(
-            "INSERT INTO ui_sessions (token_hash, admin, expires_at)
-             VALUES ($1, $2, kiln_now() + make_interval(secs => $3))",
+            "INSERT INTO ui_sessions (token_hash, admin, user_id, expires_at)
+             VALUES ($1, $2, $3, kiln_now() + make_interval(secs => $4))",
             token_hash,
             admin,
+            user,
             limits.max.as_secs_f64()
         )
         .execute(&self.pool)
@@ -78,35 +95,38 @@ impl Store {
         Ok(())
     }
 
-    /// Whether the session whose token hashes to `token_hash` is live: not
-    /// past its end, used within `limits.idle`, and made with the admin
-    /// token `admin`. Marks it used, writing that at most once a minute.
-    pub async fn session_is_live(
+    /// The live session whose token hashes to `token_hash`, if there is
+    /// one: not past its end and used within `limits.idle`, and either made
+    /// with the admin token `admin` (`Some(None)`) or a user's whose account
+    /// isn't disabled (`Some(Some(user))`). Marks it used, writing that at
+    /// most once a minute.
+    pub async fn live_session(
         &self,
         token_hash: &[u8],
         admin: &[u8],
         limits: SessionLimits,
-    ) -> Result<bool> {
+    ) -> Result<Option<Option<UserId>>> {
         let row = sqlx::query!(
             r#"WITH s AS (
-                   SELECT token_hash,
-                          last_used_at < kiln_now() - interval '1 minute' AS stale
-                   FROM ui_sessions
-                   WHERE token_hash = $1 AND admin = $2
-                     AND expires_at > kiln_now()
-                     AND last_used_at > kiln_now() - make_interval(secs => $3)
+                   SELECT s.token_hash, s.user_id,
+                          s.last_used_at < kiln_now() - interval '1 minute' AS stale
+                   FROM ui_sessions s LEFT JOIN users u ON u.id = s.user_id
+                   WHERE s.token_hash = $1
+                     AND (s.admin = $2 OR (s.user_id IS NOT NULL AND u.disabled_at IS NULL))
+                     AND s.expires_at > kiln_now()
+                     AND s.last_used_at > kiln_now() - make_interval(secs => $3)
                ), touched AS (
                    UPDATE ui_sessions SET last_used_at = kiln_now()
                    WHERE token_hash IN (SELECT token_hash FROM s WHERE stale)
                )
-               SELECT 1 AS "found!" FROM s"#,
+               SELECT user_id FROM s"#,
             token_hash,
             admin,
             limits.idle.as_secs_f64()
         )
         .fetch_optional(&self.pool)
         .await?;
-        Ok(row.is_some())
+        Ok(row.map(|r| r.user_id.map(UserId::from_uuid)))
     }
 
     /// Ends a session. Whether there was one.
@@ -119,7 +139,8 @@ impl Store {
     }
 
     /// Deletes ended sessions and expired login codes. Sessions of an old
-    /// admin token go when they would have expired anyway.
+    /// admin token, or of a disabled user, go when they would have expired
+    /// anyway.
     pub async fn delete_expired_sessions(&self, limits: SessionLimits) -> Result<()> {
         sqlx::query!(
             "DELETE FROM ui_sessions

@@ -9,6 +9,7 @@ license = "AGPL-3.0-only"
 [dependencies]
 getrandom.workspace = true
 kiln-api.workspace = true
+kiln-auth.workspace = true
 kiln-log.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
@@ -24,6 +25,8 @@ zstd.workspace = true
 testing = []
 
 [dev-dependencies]
+kiln-auth.workspace = true
+serde_json.workspace = true
 kiln-log.workspace = true
 kiln-store = { workspace = true, features = ["testing"] }
 time = { workspace = true, features = ["macros"] }

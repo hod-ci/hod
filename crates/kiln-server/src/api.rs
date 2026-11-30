@@ -306,12 +306,13 @@ pub(crate) async fn admin(
     };
     let live = app
         .store
-        .session_is_live(
+        .live_session(
             &crate::tokens::hash(session),
             &app.admin.fingerprint(),
             app.sessions,
         )
-        .await?;
+        .await?
+        .is_some();
     if !live {
         return Err(ApiError::new(
             StatusCode::UNAUTHORIZED,
