@@ -357,7 +357,7 @@ export class LogController {
 
   /** The minimap, drawn in `host`. */
   attachMinimap(host: HTMLElement) {
-    this.minimap = new Minimap(host, (n) => this.goTo(n))
+    this.minimap = new Minimap(host, (n) => this.scrollToRow(n))
   }
 
   private async loadOverview(store: LogStore): Promise<Schemas['LogOverview'] | null> {
@@ -551,6 +551,19 @@ export class LogController {
     if (top != null) this.body.scrollToLine(top, 'third')
     this.following = false
     this.emit()
+  }
+
+  /**
+   * Scrolls so row `n` is at the top, as a scrollbar would: folds stay as
+   * they are, and a folded row's place is estimated from its share of the
+   * log.
+   */
+  scrollToRow(n: number) {
+    const d = this.body.s.display
+    const total = this.store?.total ?? 0
+    if (!d || !total) return
+    const top = d.topOf(n) ?? (n / total) * d.height
+    this.body.scrollToLine(top, 'top')
   }
 
   /** Scrolls to a step's header (`null`: the setup), unfolding it. */

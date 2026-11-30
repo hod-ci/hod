@@ -238,6 +238,16 @@
   contain: strict;
 }
 
+/* The minimap beside the log is its scrollbar: no second one. Without
+   wrapping, a thin one stays for scrolling sideways. */
+.log-scroll {
+  scrollbar-width: none;
+}
+
+.log-scroll.log-nowrap {
+  scrollbar-width: thin;
+}
+
 .log-scroll:focus-visible {
   outline-offset: -2px;
 }

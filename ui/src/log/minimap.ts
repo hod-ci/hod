@@ -121,12 +121,18 @@ export class Minimap {
     }
     g.fillStyle = color('--color-accent')
     for (const n of this.s.hits) g.fillRect(1, y(n), w - 2, 2)
+    // The part on screen, drawn as the scrollbar's thumb.
     const v = this.s.view
     if (v) {
       const top = y(v[0])
+      const hh = Math.max(12, y(v[1] + 1) - top)
+      g.globalAlpha = 0.28
+      g.fillStyle = color('--color-secondary')
+      g.fillRect(0, top, w, hh)
+      g.globalAlpha = 1
       g.strokeStyle = color('--color-secondary')
       g.lineWidth = 1
-      g.strokeRect(0.5, top + 0.5, w - 1, Math.max(4, y(v[1] + 1) - top) - 1)
+      g.strokeRect(0.5, top + 0.5, w - 1, hh - 1)
     }
   }
 }

@@ -300,7 +300,7 @@ export function LogView({
             </button>
           )}
         </div>
-        <div ref={map} className="w-3 shrink-0 border-subtle border-l" />
+        <div ref={map} className="w-3.5 shrink-0 border-subtle border-l" />
       </div>
       <p aria-live="polite" className="sr-only">
         {snap.ended ? `The job ended${snap.ended.result ? `: ${snap.ended.result}` : ''}.` : ''}
