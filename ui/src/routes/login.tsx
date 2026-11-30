@@ -18,6 +18,8 @@ interface LoginSearch {
   next?: string
   /** Why a sign-in through a provider failed: the server's code. */
   error?: string
+  /** A change needed a recent sign-in (step-up): sign in again. */
+  reauth?: boolean
 }
 
 export const Route = createFileRoute('/login')({
@@ -26,6 +28,7 @@ export const Route = createFileRoute('/login')({
     if (typeof s.code === 'string') out.code = s.code
     if (typeof s.next === 'string') out.next = s.next
     if (typeof s.error === 'string') out.error = s.error
+    if (s.reauth === 1 || s.reauth === '1' || s.reauth === true) out.reauth = true
     return out
   },
   component: Login,
@@ -57,6 +60,10 @@ const providerErrors: Record<string, { title: string; text: string }> = {
     title: 'No such sign-in provider',
     text: "The server isn't set up to sign in that way.",
   },
+  reauth_failed: {
+    title: "Couldn't confirm it's you",
+    text: "The identity provider didn't ask you to sign in again. Try again; if it keeps happening, the provider may not support re-authentication.",
+  },
 }
 
 function providerError(code: string) {
@@ -75,7 +82,7 @@ function label(p: { name: string; kind: string }) {
 }
 
 function Login() {
-  const { code, next, error: providerFailure } = Route.useSearch()
+  const { code, next, error: providerFailure, reauth } = Route.useSearch()
   const navigate = useNavigate()
   const qc = useQueryClient()
   const providers = useQuery(providersQuery).data?.providers ?? []
@@ -145,6 +152,11 @@ function Login() {
         <h1 className="font-semibold text-[17px]">Sign in to Kiln</h1>
       </div>
       {failure && !error && <ErrorPanel title={failure.title} error={failure.text} />}
+      {reauth && !failure && !error && (
+        <p className="text-secondary">
+          That change needs a recent sign-in. Sign in again to continue.
+        </p>
+      )}
       {error &&
         (error.error instanceof ApiError && error.error.status === 403 ? (
           <ErrorPanel
@@ -166,7 +178,7 @@ function Login() {
               // provider.
               <a
                 key={p.name}
-                href={`/login/${encodeURIComponent(p.name)}?next=${encodeURIComponent(safeNext(next))}`}
+                href={`/login/${encodeURIComponent(p.name)}?next=${encodeURIComponent(safeNext(next))}${reauth ? '&reauth=1' : ''}`}
                 className="flex h-9 w-full items-center justify-center rounded-md bg-accent font-medium text-[13px] text-on hover:brightness-110"
               >
                 Continue with {label(p)}

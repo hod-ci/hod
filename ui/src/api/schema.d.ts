@@ -935,6 +935,73 @@ export interface paths {
     patch: operations['update_org_secret']
     trace?: never
   }
+  '/api/v1/orgs/{org}/tokens': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /**
+     * List personal tokens in an org, newest first: yours, or with
+     *     `all=true` everyone's (owners only). Never their secrets.
+     */
+    get: operations['list_tokens']
+    put?: never
+    /**
+     * Mint a personal token for yourself.
+     * @description Needs a browser session signed in under 10 minutes ago: a token can't
+     *     mint another. The response is the only place the token appears.
+     */
+    post: operations['create_token']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/orgs/{org}/tokens/cli-codes': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /**
+     * Approve a token `kiln login` asked for.
+     * @description Needs a browser session signed in under 10 minutes ago. Answers where
+     *     to send the browser: `kiln login`'s address on 127.0.0.1, with a code
+     *     the CLI trades for the token within a minute.
+     */
+    post: operations['create_cli_code']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/orgs/{org}/tokens/{id}': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    post?: never
+    /**
+     * Revoke a personal token: your own, or as an owner anyone's in the org.
+     *     It stops working at once, and the streams it opened end.
+     */
+    delete: operations['revoke_token']
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/api/v1/orgs/{org}/webhooks/deliveries': {
     parameters: {
       query?: never
@@ -1171,6 +1238,44 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  '/api/v1/tokens/current': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /** The personal token this request was sent with: its org, cap and expiry. */
+    get: operations['current_token']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
+  '/api/v1/tokens/exchange': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    get?: never
+    put?: never
+    /**
+     * Trade a `kiln login` code and its PKCE verifier for the token.
+     * @description Needs no credentials: the code works once, within a minute, and only
+     *     with the verifier whose SHA-256 the CLI sent when it asked.
+     */
+    post: operations['exchange_cli_code']
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/api/v1/users': {
     parameters: {
       query?: never
@@ -1225,6 +1330,37 @@ export interface components {
       next_cursor?: string | null
     }
     /**
+     * @description Where the browser goes next: `kiln login`'s loopback address, with a
+     *     one-time code.
+     */
+    CliCodeRedirect: {
+      /** @description `http://127.0.0.1:<port>/callback?code=…&state=…`. */
+      redirect: string
+    }
+    /**
+     * @description `POST /api/v1/orgs/{org}/tokens/cli-codes`: approve a token `kiln login`
+     *     asked for. Needs a browser session signed in under 10 minutes ago.
+     */
+    CreateCliCode: {
+      /** @description The CLI's PKCE challenge: base64url SHA-256 of its verifier (S256). */
+      code_challenge: string
+      /**
+       * Format: int32
+       * @description How many days it lasts [default: 30].
+       */
+      days?: number | null
+      /** @description What the token is for, such as `kiln on laptop`. */
+      name: string
+      /**
+       * Format: int32
+       * @description The port `kiln login` listens on, on 127.0.0.1 (1024 to 65535).
+       */
+      port: number
+      role?: components['schemas']['TokenRole'] | null
+      /** @description The CLI's state, handed back to it unchanged. */
+      state: string
+    }
+    /**
      * @description Create a registration token, which runners register with
      *     (runner-protocol.md, section 2).
      */
@@ -1264,6 +1400,21 @@ export interface components {
       timezone?: string
     }
     /**
+     * @description `POST /api/v1/orgs/{org}/tokens`: mint a personal token for yourself.
+     *     Needs a browser session signed in under 10 minutes ago.
+     */
+    CreateToken: {
+      /**
+       * Format: int32
+       * @description How many days it lasts [default: 30, at most the org's
+       *     `token_max_days`].
+       */
+      days?: number | null
+      /** @description What it is for. */
+      name: string
+      role?: components['schemas']['TokenRole'] | null
+    }
+    /**
      * @description `POST /api/v1/users`: create a user. People who sign in through a
      *     provider get one at their first sign-in (auth.md, section 5); a server
      *     admin can also create them this way.
@@ -1276,6 +1427,13 @@ export interface components {
       /** @description Make the user a server admin. */
       server_admin?: boolean
     }
+    /** @description A new personal token, shown this once. */
+    CreatedToken: {
+      /** @description What it is. */
+      info: components['schemas']['PersonalToken']
+      /** @description The token, starting with `kpat_`. Send it as `Authorization: Bearer`. */
+      token: string
+    }
     /** @description `GET /api/v1/sessions/current`: who the caller is. Experimental. */
     CurrentSession: {
       /**
@@ -1283,6 +1441,12 @@ export interface components {
        *     has given a role yet.
        */
       orgs: components['schemas']['Membership'][]
+      /**
+       * @description The provider the session signed in through, which step-up sends the
+       *     user back to. Absent for sessions from login codes or the admin
+       *     token.
+       */
+      provider?: string | null
       /** @description May do anything in every org. */
       server_admin: boolean
       user?: components['schemas']['User'] | null
@@ -1333,6 +1497,16 @@ export interface components {
      * @enum {string}
      */
     DeliveryStatus: 'pending' | 'done' | 'ignored' | 'failed'
+    /**
+     * @description `POST /api/v1/tokens/exchange`: trade a `kiln login` code and its PKCE
+     *     verifier for the token.
+     */
+    ExchangeCliCode: {
+      /** @description The code from the loopback redirect. */
+      code: string
+      /** @description The verifier whose SHA-256 was the challenge. */
+      code_verifier: string
+    }
     /** @description One slot of a schedule, and what became of it. */
     Fire: {
       /**
@@ -1945,6 +2119,11 @@ export interface components {
        *     `"member"`, `"viewer"` or `""` (design/auth.md, section 5).
        */
       role_rule?: string | null
+      /**
+       * Format: int32
+       * @description The longest a personal token may last, in days.
+       */
+      token_max_days: number
     }
     /** @description A user's membership of an org. */
     OrgMember: {
@@ -1980,11 +2159,53 @@ export interface components {
      * @enum {string}
      */
     Overlap: 'skip' | 'buffer_one' | 'buffer_all' | 'cancel_other' | 'allow'
+    /** @description A personal token, without its secret. */
+    PersonalToken: {
+      /**
+       * Format: date-time
+       * @description When it was made.
+       */
+      created_at: string
+      /**
+       * Format: date-time
+       * @description When it stops working.
+       */
+      expires_at: string
+      /** @description Token ID (a UUID). */
+      id: string
+      /**
+       * Format: date-time
+       * @description When it was last used, to the minute.
+       */
+      last_used_at?: string | null
+      /** @description What it is for. */
+      name: string
+      /** @description The org it works in. */
+      org: string
+      /** @description The most it may do. */
+      role: components['schemas']['TokenRole']
+      /** @description Whose it is: the user's ID. */
+      user: string
+      /** @description The user's name. */
+      user_name: string
+    }
+    /** @description `GET /api/v1/orgs/{org}/tokens`: personal tokens, newest first. */
+    PersonalTokenList: {
+      /** @description The tokens. */
+      tokens: components['schemas']['PersonalToken'][]
+    }
     /**
      * @description An error response (RFC 9457 problem details), served as
      *     `application/problem+json`.
      */
     Problem: {
+      /**
+       * @description What went wrong, for programs, when they can do something about it.
+       *     `reauth`: a 401 for a session whose sign-in is too old for this
+       *     change (step-up, design/auth.md section 6); sign in again through
+       *     the session's provider and retry.
+       */
+      code?: string | null
       /** @description What went wrong, for people. */
       detail: string
       /**
@@ -2586,6 +2807,15 @@ export interface components {
      */
     StepOutcome: 'success' | 'failure' | 'skipped' | 'cached' | 'cancelled' | 'timed_out'
     /**
+     * @description The most a personal token may do, lowest first; it also never does
+     *     more than its user may. `read` reads; `run` also triggers, cancels and
+     *     reruns runs and creates projects; `manage` also changes project
+     *     settings, secrets and schedules; `owner` also the org's secrets,
+     *     runners, members and settings.
+     * @enum {string}
+     */
+    TokenRole: 'read' | 'run' | 'manage' | 'owner'
+    /**
      * @description `POST /api/v1/orgs/{org}/runs`: start a manual run of a repository at a
      *     commit. The project is created on the first trigger for a repository URL.
      */
@@ -2616,6 +2846,12 @@ export interface components {
        *     leaves the roles it gave.
        */
       role_rule?: string | null
+      /**
+       * Format: int32
+       * @description The longest a personal token may last, in days (1 to 3650). Tokens
+       *     made before keep their expiry.
+       */
+      token_max_days?: number | null
     }
     /**
      * @description `PATCH /api/v1/orgs/{org}/projects/{project}`: change a project's
@@ -5359,6 +5595,206 @@ export interface operations {
       }
     }
   }
+  list_tokens: {
+    parameters: {
+      query?: {
+        /** @description Everyone's tokens in the org (owners only), not just yours. */
+        all?: boolean
+      }
+      header?: never
+      path: {
+        /** @description Org name */
+        org: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['PersonalTokenList']
+        }
+      }
+      /** @description `all` without the owner role */
+      403: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+      /** @description No such org */
+      404: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+    }
+  }
+  create_token: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        /** @description Org name */
+        org: string
+      }
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CreateToken']
+      }
+    }
+    responses: {
+      /** @description The new token, shown this once */
+      201: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['CreatedToken']
+        }
+      }
+      /** @description A role above your own, or more days than the org allows */
+      400: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+      /** @description Not signed in, or signed in too long ago (code `reauth`) */
+      401: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+      /** @description A token, or the admin token */
+      403: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+      /** @description No such org */
+      404: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+    }
+  }
+  create_cli_code: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        /** @description Org name */
+        org: string
+      }
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CreateCliCode']
+      }
+    }
+    responses: {
+      201: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['CliCodeRedirect']
+        }
+      }
+      /** @description A bad port, state or challenge; a role above your own, or more days than the org allows */
+      400: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+      /** @description Not signed in, or signed in too long ago (code `reauth`) */
+      401: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+      /** @description A token, or the admin token */
+      403: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+      /** @description No such org */
+      404: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+    }
+  }
+  revoke_token: {
+    parameters: {
+      query?: never
+      header?: never
+      path: {
+        /** @description Org name */
+        org: string
+        /** @description Token ID */
+        id: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      /** @description Revoked */
+      204: {
+        headers: {
+          [name: string]: unknown
+        }
+        content?: never
+      }
+      /** @description No such org, or no such token of yours */
+      404: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+    }
+  }
   list_deliveries: {
     parameters: {
       query?: {
@@ -5834,6 +6270,67 @@ export interface operations {
         }
         content: {
           'application/json': components['schemas']['SignInProviders']
+        }
+      }
+    }
+  }
+  current_token: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['PersonalToken']
+        }
+      }
+      /** @description The request wasn't sent with a personal token */
+      404: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+    }
+  }
+  exchange_cli_code: {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ExchangeCliCode']
+      }
+    }
+    responses: {
+      /** @description The new token, shown this once */
+      201: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['CreatedToken']
+        }
+      }
+      /** @description A code that is used, expired or unknown, or the wrong verifier */
+      400: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
         }
       }
     }

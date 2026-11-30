@@ -1,22 +1,28 @@
-import { QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createRouter, RouterProvider } from '@tanstack/react-router'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { isUnauthorized } from './api/client'
 import { seedFirstScreen } from './api/first'
+import { isReauth, reauthenticate } from './api/reauth'
 import { TooltipProvider } from './components/Tooltip'
 import { routeTree } from './routeTree.gen'
 import './styles/app.css'
 
+/** A 401: sign in again for step-up, or because the session ended. */
+function unauthorized(e: unknown) {
+  if (isReauth(e)) {
+    void reauthenticate(queryClient, router.state.location.href)
+  } else if (isUnauthorized(e) && router.state.location.pathname !== '/login') {
+    void router.navigate({ to: '/login', search: { next: router.state.location.href } })
+  }
+}
+
 const queryClient: QueryClient = new QueryClient({
-  queryCache: new QueryCache({
-    // A session that ended while a page was open: back to signing in.
-    onError: (e) => {
-      if (isUnauthorized(e) && router.state.location.pathname !== '/login') {
-        void router.navigate({ to: '/login', search: { next: router.state.location.href } })
-      }
-    },
-  }),
+  // A session that ended while a page was open: back to signing in.
+  queryCache: new QueryCache({ onError: unauthorized }),
+  // A change that needs a recent sign-in, or whose session ended.
+  mutationCache: new MutationCache({ onError: unauthorized }),
   defaultOptions: {
     queries: {
       // The event stream says when data changed; no polling, no refetch on focus.
