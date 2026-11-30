@@ -31,7 +31,7 @@ For pushes, GitHub gives `GITHUB_TOKEN` `contents: write` per job. The token is 
 - **Pull request runs never get push tokens.** The grant is ignored, and the plan says so.
 - **Pushes made by Kiln don't start runs.** The proxy records each ref and commit it forwards, for a day, before the push reaches the forge, and a push event for exactly that ref and commit is ignored. This is GitHub's loop guard, and it covers tags too: a tag Kiln pushes doesn't trigger a tag run. Matching the pusher's account instead would also ignore people who push with the account Kiln's token belongs to, as in a dev setup.
 - The proxy refuses deletions, push certificates and compressed pushes. `.git` is read-only in jobs, so steps push a commit to a new ref (`HEAD:refs/tags/v1.2.0`).
-- Push tokens (`kpush_`) are passed to the step out of band (`docker exec --env NAME`, with the value in the CLI's environment), never on a command line where `ps` would show them.
+- Push tokens (`kiln_push_`) are passed to the step out of band (`docker exec --env NAME`, with the value in the CLI's environment), never on a command line where `ps` would show them.
 - Repositories that aren't on a configured forge (URLs triggered by an admin) are still cloned directly and must be public.
 
 ## Consequences

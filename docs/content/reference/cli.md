@@ -263,7 +263,7 @@ Arguments:
 
 Options:
       --with-token
-          Read a token from stdin instead of getting one through the browser: a personal token (kpat_) or the admin token
+          Read a token from stdin instead of getting one through the browser: a personal token (kiln_pat_) or the admin token
 
       --web
           Get a token through the browser even without a terminal
@@ -1140,7 +1140,7 @@ Server options:
 Arguments after `start` go to `kiln-runner start`; `kiln runner start --help` lists them. Without kiln-runner on PATH, this installs the server's own build first: it asks on a terminal, and elsewhere needs `kiln runner install` first.
 
 Examples:
-  KILN_RUNNER_TOKEN=kreg_… kiln runner start --server https://ci.example.com
+  KILN_RUNNER_TOKEN=kiln_reg_… kiln runner start --server https://ci.example.com
   kiln runner start --labels linux,amd64,gpu --slots 2
   kiln runner start --ephemeral          take one job, then exit
 ```

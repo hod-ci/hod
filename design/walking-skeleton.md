@@ -143,9 +143,9 @@ Found along the way: Go leaves its module cache read-only, so paths are made own
 ## Phase 7: Hardening (milestone 2)
 Planned 2026-11-22 after researching GitHub, GitLab, Buildkite, Forgejo, CircleCI, Drone and Woodpecker ([ADR-0013](adr/0013-runner-identity-and-job-tokens.md), [ADR-0014](adr/0014-git-through-the-server.md)).
 
-- [x] Registration tokens (`kreg_`) through the admin API and `kiln runner-tokens`: per pool, reusable or one-time, optional expiry. `KILN_RUNNER_TOKEN` stays as a bootstrap token.
-- [x] Runner identity is an Ed25519 key pair kept in a state directory; 1 h access tokens (`kacc_`) from `GetAccessToken` with a signed JWT assertion; a restarted runner keeps its identity and its jobs; `DELETE /api/v1/runners/{id}` deregisters one.
-- [x] Job tokens (`kjob_`), valid while their job's lease is, for the job's RPCs and its clone.
+- [x] Registration tokens (`kiln_reg_`) through the admin API and `kiln runner-tokens`: per pool, reusable or one-time, optional expiry. `KILN_RUNNER_TOKEN` stays as a bootstrap token.
+- [x] Runner identity is an Ed25519 key pair kept in a state directory; 1 h access tokens (`kiln_runner_`) from `GetAccessToken` with a signed JWT assertion; a restarted runner keeps its identity and its jobs; `DELETE /api/v1/runners/{id}` deregisters one.
+- [x] Job tokens (`kiln_job_`), valid while their job's lease is, for the job's RPCs and its clone.
 - [x] Private repositories: runners clone through the server's git proxy with the job token; the server reads pipelines with its forge token. No forge credential reaches a runner.
 - [x] Push-back: a step grant `push: [ref patterns]`, enforced by the proxy, never on pull requests; pushes Kiln's jobs made through the proxy start no runs.
 - [x] TLS:

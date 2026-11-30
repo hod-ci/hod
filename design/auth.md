@@ -19,7 +19,7 @@ Decided with the user on 2026-11-30:
   Members get the org's default project role (`run` unless changed), and a project can raise it.
 - **Groups:** Kiln has no teams of its own in these phases. Identity-provider groups reach roles through the mapping rule. Flat, Buildkite-style teams come later.
 - **Tokens:**
-  - personal `kpat_` tokens, one org each;
+  - personal `kiln_pat_` tokens, one org each;
   - a role at most the user's own;
   - expiry required: 30 days by default, with a maximum the org can set;
   - org owners can list and revoke them;
@@ -115,8 +115,8 @@ AuditEvent (org, at, actor, action, target, details)
 
 **Unchanged:** these keep authenticating as they do today.
 - webhooks (signatures);
-- the runner RPCs (`kacc_`, `kjob_`);
-- the git proxy (`kjob_`, `kpush_`);
+- the runner RPCs (`kiln_runner_`, `kiln_job_`);
+- the git proxy (`kiln_job_`, `kiln_push_`);
 - signed blob URLs;
 - OIDC discovery;
 - runner downloads;
@@ -144,7 +144,7 @@ AuditEvent (org, at, actor, action, target, details)
   - `admin.rs`: today's `AdminAuth`, cookies and `same_origin`, moved.
   - `caller.rs`: the `Caller` extractor, replacing `Admin` in `api.rs`. In order:
     1. a bearer admin token gives `ServerAdmin` (a wrong bearer token gives 403);
-    2. a bearer `kpat_` gives `Token` (A3);
+    2. a bearer `kiln_pat_` gives `Token` (A3);
     3. a session cookie gives `User`, or `ServerAdmin` for admin-token sessions, with the same-origin check on writes;
     4. otherwise `Anonymous`.
   - **Proofs:** `caller.org(&app, org, Action) -> OrgAccess`, `caller.project(&app, org, project, Action) -> ProjectAccess` and `caller.server(Action)`.
@@ -222,17 +222,17 @@ Decided with the user on 2026-11-30, while planning A3 (prior art in brackets):
 - **GitHub step-up is a round trip with `prompt=select_account`.** GitHub has no `max_age` or `prompt=login`, so a browser signed in to GitHub is asked only to click. It still defeats a stolen Kiln cookie alone. OIDC providers get `prompt=login&max_age=0`, and the callback checks `auth_time`.
 
 Settled while building (2026-11-30):
-- **`kpat_` tokens** are `kpat_`, 32 random bytes in hex, and the CRC-32 of those bytes in hex (77 characters; `kiln_auth::token`). The checksum lets the server, and secret scanners, turn away a mistyped or made-up token without a lookup; hex matches Kiln's other tokens. They're stored as SHA-256.
+- **`kiln_pat_` tokens** use Kiln's one token format (ADR-0013, `kiln_auth::token`): `kiln_pat_`, 32 random bytes as 43 base62 characters, and the base62 CRC-32 of those characters (58 characters). The checksum lets the server, and secret scanners, turn away a mistyped or made-up token without a lookup. They're stored as SHA-256.
 - **One org, a cap, an expiry.** 30 days by default; at most the org's `token_max_days` (365 by default, as GitLab's; GitHub's is 366), set with `PATCH /orgs/{org}`. A cap above what the user's org role allows is refused (400). `last_used_at` is written at most once a minute.
 - **Tied to the membership.** `personal_tokens` refers to `org_members` with `ON DELETE CASCADE`, so leaving the org, or a role rule taking the role away, deletes the user's tokens there. A disabled user's tokens stop working. A token sent to another org's routes gets 404, as if the org didn't exist.
 - **Routes:** `POST`/`GET /orgs/{org}/tokens` (`?all=true` for owners), `DELETE /orgs/{org}/tokens/{id}` (your own; owners anyone's; a token may revoke itself), `GET /tokens/current`. Revoking announces the token's hash on `kiln_access`, so the streams it opened end.
 - **`kiln login <server>`** (`crates/kiln/src/login.rs`):
   1. binds `127.0.0.1` on a random port (RFC 8252);
   2. opens `<server>/cli-login?port=&state=&code_challenge=&name=` (and `org`, `role`, `days` when given), the UI's consent page, which shows what's asked and has Approve and Deny;
-  3. Approve posts `POST /orgs/{org}/tokens/cli-codes` (a browser session with step-up), which keeps a `kcli_` code for 60 s and answers `http://127.0.0.1:<port>/callback?code=…&state=…`; the host is always the loopback address and the port at least 1024;
+  3. Approve posts `POST /orgs/{org}/tokens/cli-codes` (a browser session with step-up), which keeps a `kiln_cli_` code for 60 s and answers `http://127.0.0.1:<port>/callback?code=…&state=…`; the host is always the loopback address and the port at least 1024;
   4. the CLI checks the state, trades the code and its PKCE verifier at `POST /tokens/exchange` (no credentials; a wrong verifier uses the code up), and saves the token under its org in `hosts.yaml`.
 
-  `--with-token` stays for headless machines: a `kpat_` token is saved for its org (`GET /tokens/current`), any other for every org. Without a terminal, `--web` asks for the browser anyway. There's no device flow (research: device-code phishing). `kiln logout` revokes the tokens it saved; `kiln token create` runs the same flow and prints the token; `kiln token list`/`revoke`.
+  `--with-token` stays for headless machines: a `kiln_pat_` token is saved for its org (`GET /tokens/current`), any other for every org. Without a terminal, `--web` asks for the browser anyway. There's no device flow (research: device-code phishing). `kiln logout` revokes the tokens it saved; `kiln token create` runs the same flow and prints the token; `kiln token list`/`revoke`.
 - **Step-up:** the actions `kiln_auth::freshness` marks (secret writes, runners, members, org settings, users, login codes, minting) need a session with `authenticated_at` within 10 minutes when they change something. Otherwise the server answers 401 with `Problem.code = "reauth"`, and the UI sends the user to `/login/<the session's provider>?reauth=1&next=<the page>` (`ui_sessions.provider`; `/login?reauth=1` for sessions without one). A re-sign-in through OIDC that comes back without a recent `auth_time` fails with `reauth_failed`. Sessions from `kiln ui` codes and the admin token count from their start, so their re-sign-in is another code or the token. A session from an OIDC sign-in counts from the ID token's `auth_time` when there is one (found in review): a sign-in the provider waved through on an older session of its own doesn't pass for a recent one. Disabling a user ends the streams their sessions and tokens opened.
 
 ## 7. Phases
@@ -310,7 +310,7 @@ Everything that works today keeps working.
 
 ### Phase A3: Tokens, `kiln login`, step-up (built 2026-11-30)
 
-- [x] `kpat_` tokens in `kiln-auth` (format and checksum, with the fuzz target `kpat_check`) and `kiln-store` (`personal_tokens`, `cli_codes`, `orgs.token_max_days`, `ui_sessions.provider`, `login_attempts.reauth`).
+- [x] `kiln_pat_` tokens in `kiln-auth` (the format every kind shares, with its checksum and the fuzz target `token_check`) and `kiln-store` (`personal_tokens`, `cli_codes`, `orgs.token_max_days`, `ui_sessions.provider`, `login_attempts.reauth`).
 - [x] `Principal::Token` and `TokenRole` (the cap), the actions `TokenCreate`, `OwnTokens`, `OrgTokens`, `kiln_auth::freshness`; the token routes and the org's maximum lifetime.
 - [x] `kiln login` through the browser (`crates/kiln/src/login.rs`), a token per org in `hosts.yaml`; `kiln token create/list/revoke`; `kiln logout` revokes.
 - [x] Step-up checks on the actions marked in section 3; `reauth` handled by the UI; re-sign-in with `prompt=login&max_age=0` and an `auth_time` check (OIDC), `prompt=select_account` (GitHub); the consent page `/cli-login`.

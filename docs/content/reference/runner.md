@@ -102,7 +102,7 @@ Server options:
           [env: KILN_INSECURE_HTTP]
 
 Examples:
-  KILN_RUNNER_TOKEN=kreg_… kiln-runner start --server https://ci.example.com
+  KILN_RUNNER_TOKEN=kiln_reg_… kiln-runner start --server https://ci.example.com
   kiln-runner start --server https://ci.example.com --labels linux,amd64,gpu --slots 2
   kiln-runner start --server https://ci.example.com --ephemeral   take one job, then exit
 ```

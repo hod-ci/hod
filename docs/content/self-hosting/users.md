@@ -49,7 +49,7 @@ Changes are recorded in the org's audit log (`GET /orgs/default/audit`).
 
 ## Personal tokens and `kiln login`
 
-People use the CLI with **personal tokens** (`kpat_…`). A token works in one org, does what its user may there but no more than its role (`read`, `run`, `manage` or `owner`), and always expires: in 30 days unless asked otherwise, and never later than the org allows (365 days unless an owner changes it with `PATCH /orgs/default` and `{"token_max_days": 90}`). It stops working when it's revoked, when its user leaves the org, and when the user is disabled.
+People use the CLI with **personal tokens** (`kiln_pat_…`). A token works in one org, does what its user may there but no more than its role (`read`, `run`, `manage` or `owner`), and always expires: in 30 days unless asked otherwise, and never later than the org allows (365 days unless an owner changes it with `PATCH /orgs/default` and `{"token_max_days": 90}`). It stops working when it's revoked, when its user leaves the org, and when the user is disabled.
 
 ```sh
 kiln login https://ci.example.com              # approve a token in the browser; saved in ~/.config/kiln/hosts.yaml
@@ -63,3 +63,25 @@ kiln logout                                    # forgets the server and revokes 
 `kiln login` listens on `127.0.0.1` and opens the server's `/cli-login` page, where you approve the token; the browser then hands the CLI a one-time code it trades for the token (the RFC 8252 loopback flow, with PKCE). There's no device-code flow: it lets an attacker get a victim to approve the attacker's session. On a machine without a browser, make a token elsewhere and pipe it in with `kiln login <url> --with-token`.
 
 **Re-authentication.** Writing secrets, creating runner registration tokens, changing members or org settings, and minting a token need a sign-in less than 10 minutes old when done from the web UI: the UI sends you back through your identity provider first. OIDC providers are asked to sign you in again (`prompt=login`, `max_age=0`), and Kiln checks the ID token's `auth_time`. GitHub can't be asked that: it shows its account picker, so a person has to click, but a browser signed in to GitHub isn't asked for a password. Tokens, and the admin token, aren't asked to re-authenticate: as with GitHub's sudo mode, they're credentials made on purpose, and only a browser session can mint one.
+
+## Token formats
+
+Every token Kiln makes has the same shape, so secret scanners can find a leaked one:
+
+| Prefix | What it is |
+|---|---|
+| `kiln_pat_` | A personal token, for the API and the CLI |
+| `kiln_reg_` | A runner registration token |
+| `kiln_runner_` | A runner's access token (one hour) |
+| `kiln_job_` | One job's token, for its RPCs and its clone |
+| `kiln_push_` | One step's push grant |
+| `kiln_sess_` | A web UI session, in its cookie |
+| `kiln_login_`, `kiln_cli_` | One-time sign-in codes (one minute) |
+
+After the prefix come 43 random characters and a 6-character checksum, all letters and digits. To scan for Kiln tokens with gitleaks, trufflehog or GitHub's custom patterns, use:
+
+```
+kiln_(reg|runner|job|push|sess|login|cli|pat)_[0-9A-Za-z]{43}[0-4][0-9A-Za-z]{5}
+```
+
+The last 6 characters are the CRC-32 of the 43 before them, in base62 (`0-9A-Za-z`), so a scanner can drop look-alikes without asking the server. The format follows GitHub's and the [ASF draft standard for scannable secret tokens](https://tooling.apache.org/draft-asf-token-standard). If a token leaks, revoke it: `kiln token revoke` for a personal token, `kiln runner tokens revoke` for a registration token.
