@@ -1,0 +1,177 @@
+# Docs site
+
+Planned 2026-11-30, not built. Phases D1 to D3 are decided. D4 (hosting) and D5 (versioning) wait for the repo to go public and for the first release. The tool choice is [ADR-0021](../adr/0021-rspress-docs-site.md).
+
+Kiln's user docs are loose Markdown files today: [getting-started.md](../getting-started.md), [self-hosting.md](../self-hosting.md) and [reference/](../reference/). They sit in `docs/` next to the internal docs (ADRs, design docs, research), and nothing turns them into a site. This plan gives Kiln a docs site built from the repository, keeps the reference generated from the code, and makes every page readable by coding agents as well as people.
+
+## 1. Practice in 2026
+
+- **Docs as code.** The docs live in the repository and change in the same commit as the code. CI checks them.
+- **Reference is generated, guides are written.** Anything that can drift from the code is generated from it, and CI fails when the committed copy is stale. Kiln already does this for `api/openapi.json` (utoipa) and the CLI and runner references (clap). People write the rest, split by the Diátaxis types: tutorials, how-to guides, reference, explanation.
+- **Examples are tested.** An example that isn't run in CI is the most common kind of doc rot.
+- **Agents read the docs.** Developer docs now publish `llms.txt` and `llms-full.txt`, and serve each page as Markdown at a `.md` URL or for `Accept: text/markdown`. One count in November 2026 found 17 of 20 agent-framework doc sites with `llms.txt`. Cursor, Claude Code and Copilot look for it. The HTML of a page can cost about 40 times the tokens of its Markdown.
+- **Drift checks come in two layers:** mechanical checks in CI, and agents that read a diff and propose a docs change for a person to review.
+
+## 2. Prior art
+
+### Tools
+
+| Tool | Stack | Versioning | Search | Agent output | Notes |
+|---|---|---|---|---|---|
+| **Rspress 2** (chosen) | Rsbuild/Rspack, React 19 | Built in (`multiVersion`) | Built in, local | `llms.txt`, `llms-full.txt`, a `.md` per page, on by default since 2.1 | MIT, team-maintained (Rstack). Official plugins, no OpenAPI plugin |
+| Starlight | Astro | Plugin (`starlight-versions`, pre-1.0) or a site per release | Pagefind, built in | Plugin (`starlight-llms-txt`) | Least JavaScript, larger community |
+| Docusaurus | React | Built in, the most mature | Algolia DocSearch | Plugins | The safe default; heavier |
+| Blume | Astro + Vite | `blume version` copies the docs; generated API pages not versioned | Orama, built in | Everything, plus an MCP server (needs a server) | One maintainer, launched mid-2026, breaking 2.0 within months. Built-in OpenAPI pages |
+| Hugo + Docsy | Go | Good | Built in or Algolia | Not built in | The CNCF default (Kubernetes, OpenTelemetry, gRPC); Go templates, dated look |
+| Fumadocs, Nextra | Next.js | Partial | Built in | Built in or plugin | Fit only when the site is a Next.js app |
+| mdBook 0.5 | Rust | None | Built in | None | Rust-native and minimal |
+
+Rspress has versioning, search and agent output built in, shares React with Kiln's UI, and is maintained by a team. Blume fits Kiln's needs better on paper (OpenAPI pages, agent features), but a one-person project is too much risk for something kept for years. Look at it again if it gains maintainers.
+
+### Where projects keep their docs
+
+| Project | Code in one repo | Docs site |
+|---|---|---|
+| Woodpecker CI | server, agent, CLI, web UI | In the repo (`docs/`, Docusaurus, versioned) |
+| Dagger | engine, CLI, SDKs | In the repo (`docs/`, Docusaurus) |
+| Grafana | backend, frontend, packages | In the repo (`docs/`) |
+| Concourse | server, worker, CLI, web UI | Separate repo |
+| Nomad | server, client, CLI, UI | Moved out to HashiCorp's shared docs |
+| Gitea | server and web UI | Moved out; `docs/` holds developer notes |
+| Temporal | server | Separate repo; `docs/` holds architecture notes |
+
+Projects move docs out when separate teams own them, when many people contribute only to the docs or translations, or when release schedules differ. None applies to Kiln, so the site stays in this repository.
+
+### Docs licences
+
+Woodpecker and GitLab: CC-BY-SA-4.0. Kubernetes: CC-BY-4.0. Rust and Astro: the code's licence. Kiln uses **CC-BY-4.0** for the prose, so anyone can reuse it with attribution, and **Apache-2.0** for code samples, so they can be pasted into anything.
+
+Sources: [Rspress 2.0](https://rspress.rs/blog/rspress-v2), [Rspress 2.1](https://rspress.rs/blog/rspress-v2-1), [Rspress multi-version](https://rspress.rs/guide/basic/multi-version), [Rspress SSG-MD](https://rspress.rs/guide/basic/ssg-md), [Rspress AI](https://rspress.rs/guide/start/ai), [Blume](https://useblume.dev/docs/content/versioning), [InfoQ on Blume](https://www.infoq.com/news/2026/09/blume-docs-ai/), [PkgPulse: docs frameworks 2026](https://www.pkgpulse.com/guides/best-documentation-frameworks-2026), [CNCF: project website tools](https://www.cncf.io/blog/2023/01/19/fast-and-effective-tools-for-cncf-and-open-source-project-websites/), [Vercel: serving docs to agents](https://vercel.com/kb/guide/how-to-serve-documentation-for-agents), [Cloudflare: Markdown for agents](https://developers.cloudflare.com/fundamentals/reference/markdown-for-agents), [DEV: llms.txt in agent framework docs](https://dev.to/sarathkavuru/ai-agent-framework-docs-compared-17-of-20-publish-llmstxt-but-the-overview-page-costs-41x-more-4lpa), [AgentPatterns: continuous documentation](https://www.agentpatterns.ai/workflows/continuous-documentation/). Repository layouts were read from GitHub on 2026-11-30.
+
+## 3. Layout
+
+`docs/` becomes the site. The internal docs move out to a new top-level `design/`.
+
+```
+docs/                          the Rspress project (published)
+  package.json, pnpm-lock.yaml
+  pnpm-workspace.yaml          supply-chain settings copied from ui/
+  rspress.config.ts            root: 'content'
+  theme/                       Kiln's colours and fonts
+  public/                      static files; openapi.json copied in at build
+  content/                     the pages
+    index.md
+    start/                     from getting-started.md
+    self-hosting/              from self-hosting.md
+    reference/
+      pipeline.md              hand-written (D2)
+      cli.md, runner.md        generated (just cli-docs)
+      lock.md
+      api.mdx                  Scalar over openapi.json
+  examples/                    pipeline examples, compiled by the tests
+
+design/                        internal, not published
+  *.md                         design docs (from docs/design/)
+  adr/                         from docs/adr/
+  research/                    from docs/research/
+  mockups/
+```
+
+- **Pages live in `docs/content/`,** so `node_modules`, configuration and theme code never mix with pages.
+- **`docs/examples/` stays where it is.** `crates/kiln-pipeline/tests/it/compile.rs`, `templates.rs` and the fuzz seeds read it, and pages include examples from it.
+- **`docs/pnpm-workspace.yaml` copies the UI's settings:** `minimumReleaseAge: 4320`, `strictDepBuilds`, `blockExoticSubdeps`, `allowBuilds: {}`. The docs are their own pnpm project, not a workspace shared with `ui/`. They have different dependencies and are checked by different jobs.
+- **Moving the internal docs** rewrites about 460 references (`docs/design` alone appears 412 times in 231 files, mostly code comments). The move is one commit made with `git mv` and sed. `git grep -E 'docs/(design|adr|research)'` must find nothing afterwards.
+
+## 4. Pages
+
+Split by Diátaxis. Each existing file is split along its `##` sections, so one page answers one question.
+
+| Section | Pages | From |
+|---|---|---|
+| Get started | Install · A first pipeline · Running it · Troubleshooting · Coming from GitHub Actions | getting-started.md |
+| Self-hosting | Quick start · Configuration · Database · Runners · Forgejo and Gitea · GitLab · GitHub · TLS · Secrets · OIDC identity · Components · Web UI · REST API · Upgrading · Licences | self-hosting.md |
+| Reference | Pipeline · CLI · Runner · `kiln.lock` · REST API | reference/, D2, api/openapi.json |
+
+Explanation pages (how the engine schedules, why CEL, how secrets are masked) aren't in D1. When they come, they are written for users from the design docs and ADRs, not published copies of them.
+
+## 5. Generated content
+
+The rule: **generated files are committed, and a check fails when a fresh copy differs.** That's how `api/openapi.json` and the CLI reference work today.
+
+- **CLI and runner reference.** `just cli-docs` writes `docs/content/reference/cli.md` and `runner.md`. The up-to-date tests change their paths: `crates/kiln/src/help.rs` and `crates/kiln-runner/src/main.rs`. The generator may need Rspress frontmatter (`title`, `description`), added by the `__docs` command.
+- **REST API reference.** The site's build copies `api/openapi.json` to `docs/public/openapi.json` (gitignored: it's a build input, and `api/openapi.json` stays the one committed copy). `reference/api.mdx` renders it with Scalar (`@scalar/api-reference-react`, MIT) inside `<BrowserOnly>`, since Rspress renders every page on the server to produce its Markdown. The Markdown copy of that page links to `/openapi.json`, which agents read directly.
+- **Pipeline reference** is hand-written in D2 and checked against a generated JSON Schema in D3.
+
+## 6. Agent-readable output
+
+Rspress's defaults, kept on:
+- `llms.txt` and `llms-full.txt` at the root;
+- a `.md` copy of every page, linked from the HTML;
+- the "Copy Markdown" button;
+- WebMCP tools in the browser.
+
+Serving Markdown for `Accept: text/markdown` depends on the host, so it belongs to D4. `llms.txt` gets a short custom header (`llms.llmsTxt`): what Kiln is, and where the pipeline reference and the OpenAPI document are.
+
+## 7. Look
+
+The site uses the web UI's tokens ([ui.md](ui.md)): Ember `#FF7A45` dark and `#DE5A1F` light as the accent, IBM Plex Sans and Mono, dark and light themes. They're set through Rspress's CSS variables in `docs/theme/`; the components are Rspress's own. No ejected components in D1.
+
+## 8. Checks
+
+- **just recipes:**
+  - `docs-install`;
+  - `docs-dev` (live reload);
+  - `docs-build`: copies `openapi.json`, then `rspress build`;
+  - `docs-check`: biome, then the build.
+- **A `docs` job in `.kiln/pipeline.yaml`**, built like the `ui` job:
+  - `node:24-slim`, with a pnpm store cache keyed on `docs/pnpm-lock.yaml`;
+  - `pnpm install --frozen-lockfile`, biome, `pnpm licences`, `rspress build`;
+  - it runs when `changed("docs/**", "api/openapi.json")`.
+- **Broken links fail the build.** Rspress 2.1 checks internal links and anchors by default (`markdown.link.checkAnchors`). External links wait for D6.
+- **Examples are compiled by the pipeline tests,** as today. A page shows an example by including the file, never by copying it.
+- **Generated references** are checked by the existing Rust tests and the OpenAPI job.
+
+## 9. Licence
+
+- `docs/content/` is under **CC-BY-4.0**, and the code samples in it under **Apache-2.0**. `LICENSE` gains this as a third part, and `LICENSES/CC-BY-4.0.txt` is added.
+- The site's own code (`rspress.config.ts`, `theme/`) and `docs/examples/` are Apache-2.0, like everything else not listed as AGPL.
+- The CLA already covers the whole repository.
+- `pnpm licences` checks the site's dependencies the way the UI's are checked.
+
+## 10. Phases
+
+### D1: the site
+- [ ] Move `docs/design`, `docs/adr`, `docs/research` and `docs/design/mockups` to `design/`, `design/adr/`, `design/research/` and `design/mockups/`, and rewrite every reference. This is one commit. Then `git grep -E 'docs/(design|adr|research)'` finds nothing, and the links checked with `ls` resolve.
+- [ ] Scaffold Rspress 2.1 in `docs/` (`package.json`, lockfile, `pnpm-workspace.yaml`, `rspress.config.ts` with `root: 'content'`, `.gitignore` for `public/openapi.json` and `doc_build/`).
+- [ ] Split getting-started.md and self-hosting.md into pages (section 4), with sidebar order in `_meta.json`. README, CONTRIBUTING, ARCHITECTURE and CLAUDE.md link to the new places.
+- [ ] Move the references to `docs/content/reference/`, point `just cli-docs` and the up-to-date tests at them, and add frontmatter.
+- [ ] The REST API page with Scalar.
+- [ ] Theme tokens (section 7).
+- [ ] just recipes and the `docs` pipeline job (section 8).
+- [ ] Licence (section 9).
+
+### D2: the pipeline reference
+- [ ] A hand-written reference, distilled from [pipeline-format.md](pipeline-format.md): every key, its type, its default, and an example.
+- [ ] Every example in it is a file in `docs/examples/`, compiled by the pipeline tests.
+
+### D3: JSON Schema
+- [ ] Generate a JSON Schema for pipeline files from the protos ([ADR-0001](../adr/0001-protobuf-ir.md) says editor support comes from the protos). It's committed and checked like the other generated files.
+- [ ] Editor autocomplete: a `# yaml-language-server: $schema=` line in examples, and a SchemaStore entry once the repo is public.
+- [ ] A test fails when the pipeline reference doesn't mention a key in the schema.
+
+### D4: hosting (when the repo goes public)
+- [ ] Choose the host and domain. The candidates are GitHub Pages, Cloudflare Pages and Netlify; this choice is the user's.
+- [ ] Deploy from Kiln's own pipeline, with a preview per pull request.
+- [ ] Serve Markdown for `Accept: text/markdown`.
+
+### D5: versions (at the first release that isn't a prerelease)
+- [ ] Turn on `multiVersion`. Each release copies `docs/content` and the current `openapi.json` into its version's folder, so an old version's API page shows that version's API.
+
+### D6: prose and link checks
+- [ ] Vale with a Kiln vocabulary.
+- [ ] lychee for external links, on a schedule rather than on every pull request.
+
+## 11. Left open
+
+- The host and domain (D4).
+- When to start keeping versions (D5): the first non-prerelease is the plan, but alphas might need it if early users run old versions.
