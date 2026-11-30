@@ -43,7 +43,7 @@ test('signed in by a code, the home shows runs as they happen', async ({ page, r
   const name = page.getByRole('link', { name: run.project, exact: true })
   const card = page.getByRole('listitem').filter({ has: name })
   await expect(card).toBeVisible()
-  await expect(card.getByText('Waiting')).toBeVisible()
+  await expect(card.getByText('Waiting', { exact: true })).toBeVisible()
 
   // Cancelled elsewhere: the state follows.
   const c = await request.post(
@@ -53,12 +53,12 @@ test('signed in by a code, the home shows runs as they happen', async ({ page, r
     },
   )
   expect(c.ok()).toBe(true)
-  await expect(card.getByText('Cancelled')).toBeVisible()
+  await expect(card.getByText('Cancelled', { exact: true })).toBeVisible()
 
   // The project's page lists the run.
   await name.click()
   await expect(page.getByRole('heading', { name: run.project })).toBeVisible()
-  await expect(page.getByText(`#${run.number}`)).toBeVisible()
+  await expect(page.getByText(`#${run.number}`, { exact: true }).first()).toBeVisible()
 })
 
 test('the theme menu, signing out, and signing in with the token', async ({ page, request }) => {
