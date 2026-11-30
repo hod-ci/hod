@@ -1,14 +1,14 @@
 //! `kiln.lock`, at the repository root: the published components a
 //! pipeline uses, each pinned to the digest it resolved to
 //! (docs/design/components.md, section 8). Written by
-//! `kiln components update`; the compiler refuses a published `uses:` that
+//! `kiln component update`; the compiler refuses a published `uses:` that
 //! isn't in it. Local components need no entry: the commit pins them.
 //!
 //! The format is plain YAML, keys sorted, so a diff shows what changed and a
 //! bot (Renovate) can update it:
 //!
 //! ```yaml
-//! # kiln.lock: written by `kiln components update`
+//! # kiln.lock: written by `kiln component update`
 //! version: 1
 //! components:
 //!   kiln/setup-go@v1:
@@ -134,7 +134,7 @@ impl Lock {
     /// Writes the lock, keys sorted.
     pub fn to_yaml(&self) -> String {
         let mut out = String::from(
-            "# kiln.lock: written by `kiln components update`; don't edit by hand\nversion: 1\n",
+            "# kiln.lock: written by `kiln component update`; don't edit by hand\nversion: 1\n",
         );
         if self.components.is_empty() {
             out.push_str("components: {}\n");

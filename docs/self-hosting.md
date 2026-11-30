@@ -25,7 +25,7 @@ kiln run list                # recent runs
 kiln logs app#1 -f            # follow a run's job logs until it ends
 kiln run cancel app#1
 kiln run rerun app#1         # rerun its failed jobs as attempt 2 (--all: every job)
-kiln webhooks deliveries      # webhook deliveries, and the run (or reason) of each
+kiln webhook deliveries      # webhook deliveries, and the run (or reason) of each
 ```
 
 In a checkout of a repository the server builds, the CLI works out the project from the `origin` remote, and the branch and commit from git, so most commands need no arguments:
@@ -123,7 +123,7 @@ Forgejo (or Gitea) can start runs on every push and pull request, and shows a st
 1. Set `KILN_FORGEJO_URL`, `KILN_FORGEJO_TOKEN` (an API token that may write commit statuses) and `KILN_FORGEJO_WEBHOOK_SECRET` (32+ characters).
 2. Add a webhook to the repository: URL `<KILN_PUBLIC_URL>/api/v1/orgs/default/webhooks/forgejo`, content type JSON, that secret, push and pull request events.
 
-The pipeline's `on:` decides which events start runs. `kiln webhooks deliveries` shows what each webhook did, and why one started no run. Repositories may be private: the server reads them with its token, and runners clone through the server, so the token never leaves it ([ADR-0014](adr/0014-git-through-the-server.md)). Pull requests from forks don't run yet.
+The pipeline's `on:` decides which events start runs. `kiln webhook deliveries` shows what each webhook did, and why one started no run. Repositories may be private: the server reads them with its token, and runners clone through the server, so the token never leaves it ([ADR-0014](adr/0014-git-through-the-server.md)). Pull requests from forks don't run yet.
 
 ## GitLab
 
@@ -164,7 +164,7 @@ The server also stops, with an error and a non-zero exit, if one of its backgrou
 
 ## Secrets
 
-The server stores secrets for pipelines (`kiln secrets set`, [design/secrets.md](design/secrets.md)) encrypted with a key that never goes into the database ([ADR-0018](adr/0018-secrets-storage.md)). Postgres, its logs, replicas and backups only ever hold ciphertext.
+The server stores secrets for pipelines (`kiln secret set`, [design/secrets.md](design/secrets.md)) encrypted with a key that never goes into the database ([ADR-0018](adr/0018-secrets-storage.md)). Postgres, its logs, replicas and backups only ever hold ciphertext.
 
 ```sh
 kiln-server generate-key /etc/kiln/secrets.key     # mode 0600; never replaces a file
@@ -290,7 +290,7 @@ password_file = "/run/secrets/registry-token"
 - **The policy** is stored per org in Postgres and replaced from this file on
   every start. Blocking a version stops the next run that uses it, even if
   it is already locked.
-- **A secret sealed to components** (`kiln secrets set DEPLOY_KEY
+- **A secret sealed to components** (`kiln secret set DEPLOY_KEY
   --component kiln/deploy`) is released only to steps running one of them,
   and those steps can't set `env:` or `dir:`.
 

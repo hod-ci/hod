@@ -1,5 +1,5 @@
 //! Published components without a server: publish to a test registry,
-//! `kiln components update` (signatures, the cooldown, the tag-move alarm,
+//! `kiln component update` (signatures, the cooldown, the tag-move alarm,
 //! `--verify`), and `kiln local run` with the locked component.
 
 use std::path::{Path, PathBuf};
@@ -107,7 +107,7 @@ fn update_locks_signed_versions_and_run_uses_them() {
     .unwrap();
 
     // A third-party component needs its signer.
-    let out = r.kiln(&["components", "update"], None);
+    let out = r.kiln(&["component", "update"], None);
     assert!(!out.status.success());
     assert!(
         text(&out.stderr).contains("--signer"),
@@ -118,7 +118,7 @@ fn update_locks_signed_versions_and_run_uses_them() {
     // The vendor's version is new: held back; first-party isn't.
     let signer = format!("key:{}", r.dir.join("vendor.pub").display());
     let t0 = "2026-12-01T00:00:00Z";
-    let out = r.kiln(&["components", "update", "--signer", &signer], Some(t0));
+    let out = r.kiln(&["component", "update", "--signer", &signer], Some(t0));
     assert!(!out.status.success(), "{}", text(&out.stdout));
     assert!(
         text(&out.stderr).contains("younger than the 3-day cooldown"),
@@ -128,7 +128,7 @@ fn update_locks_signed_versions_and_run_uses_them() {
 
     // Four days later it is taken.
     let t4 = "2026-12-05T00:00:00Z";
-    let out = r.kiln(&["components", "update", "--signer", &signer], Some(t4));
+    let out = r.kiln(&["component", "update", "--signer", &signer], Some(t4));
     assert!(
         out.status.success(),
         "{}\n{}",
@@ -142,7 +142,7 @@ fn update_locks_signed_versions_and_run_uses_them() {
     );
     assert!(lock.contains(&format!("{vendor}@v1")), "{lock}");
     let out = r.kiln(
-        &["components", "update", "--verify", "--signer", &signer],
+        &["component", "update", "--verify", "--signer", &signer],
         Some(t4),
     );
     assert!(out.status.success(), "{}", text(&out.stderr));
@@ -164,7 +164,7 @@ fn update_locks_signed_versions_and_run_uses_them() {
     component(&r.dir, "hello", "hi from v1.1");
     r.publish("hello", &format!("{}hello", r.prefix), "1.1.0", "kiln.pem");
     let out = r.kiln(
-        &["components", "update", "--verify", "--signer", &signer],
+        &["component", "update", "--verify", "--signer", &signer],
         Some(t4),
     );
     assert!(!out.status.success());
@@ -174,7 +174,7 @@ fn update_locks_signed_versions_and_run_uses_them() {
     r.publish("tool", &vendor, "1.1.0", "vendor.pem");
     let out = r.kiln(
         &[
-            "components",
+            "component",
             "update",
             "--signer",
             &signer,
@@ -201,7 +201,7 @@ fn update_locks_signed_versions_and_run_uses_them() {
     rt.block_on(kiln_oci::Registry::new(kiln_oci::Auths::anonymous()).push(&vendor, "1.1.0", &a))
         .unwrap();
     let out = r.kiln(
-        &["components", "update", "--signer", &signer],
+        &["component", "update", "--signer", &signer],
         Some("2026-12-30T00:00:00Z"),
     );
     assert!(!out.status.success());
@@ -226,7 +226,7 @@ fn a_wrong_signature_is_refused() {
     .unwrap();
     let signer = format!("key:{}", r.dir.join("vendor.pub").display());
     let out = r.kiln(
-        &["components", "update", "--signer", &signer],
+        &["component", "update", "--signer", &signer],
         Some("2027-01-01T00:00:00Z"),
     );
     assert!(!out.status.success());
@@ -257,7 +257,7 @@ fn a_wrong_signature_is_refused() {
     )
     .unwrap();
     let out = r.kiln(
-        &["components", "update", "--signer", &signer],
+        &["component", "update", "--signer", &signer],
         Some("2027-01-01T00:00:00Z"),
     );
     assert!(
@@ -291,7 +291,7 @@ fn a_published_template_and_what_it_uses_are_locked_together() {
     )
     .unwrap();
 
-    let out = r.kiln(&["components", "update"], None);
+    let out = r.kiln(&["component", "update"], None);
     assert!(
         out.status.success(),
         "{}\n{}",
@@ -303,7 +303,7 @@ fn a_published_template_and_what_it_uses_are_locked_together() {
         lock.contains("kiln/svc@v1") && lock.contains("kiln/tool@v1"),
         "{lock}"
     );
-    let out = r.kiln(&["components", "update", "--verify"], None);
+    let out = r.kiln(&["component", "update", "--verify"], None);
     assert!(out.status.success(), "{}", text(&out.stderr));
 
     let out = r.kiln(&["plan", "--expand"], None);

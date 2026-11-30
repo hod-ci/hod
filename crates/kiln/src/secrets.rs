@@ -1,4 +1,4 @@
-//! `kiln secrets`: a server's stored secrets (docs/design/secrets.md,
+//! `kiln secret`: a server's stored secrets (docs/design/secrets.md,
 //! section 4). Values are write-only: `set` sends one, and nothing ever
 //! shows one. A value comes from a file, stdin or a prompt, never from an
 //! argument, which shell history and `ps` would keep.
@@ -18,7 +18,7 @@ use crate::api::{Api, ServerArgs};
 use crate::context;
 use crate::output::{OutputArg, duration, table};
 
-/// `kiln secrets`.
+/// `kiln secret`.
 #[derive(Subcommand)]
 pub(crate) enum SecretsCmd {
     /// List secrets, without values: what this checkout's project sees,
@@ -27,9 +27,9 @@ pub(crate) enum SecretsCmd {
     /// Store a secret, or replace its value
     #[command(
         after_help = "The value is read from --file, else from stdin, else asked for:
-  kiln secrets set NPM_TOKEN < token.txt
-  gh auth token | kiln secrets set GH_TOKEN --org-wide
-  kiln secrets set DEPLOY_KEY --file deploy_key --rule 'event.is_default_branch'
+  kiln secret set NPM_TOKEN < token.txt
+  gh auth token | kiln secret set GH_TOKEN --org-wide
+  kiln secret set DEPLOY_KEY --file deploy_key --rule 'event.is_default_branch'
 
 From stdin, one trailing newline is dropped; a --file is taken as it is.
 A rule is CEL over the run's event; the secret is released only to runs it
@@ -67,7 +67,7 @@ pub(crate) struct NameArgs {
     scope: ScopeArgs,
 }
 
-/// `kiln secrets list`.
+/// `kiln secret list`.
 #[derive(Args)]
 pub(crate) struct ListArgs {
     /// What this project's runs see: its secrets and the org's [default:
@@ -81,7 +81,7 @@ pub(crate) struct ListArgs {
     output: OutputArg,
 }
 
-/// `kiln secrets set`.
+/// `kiln secret set`.
 #[derive(Args)]
 pub(crate) struct SetArgs {
     /// The secret's name, as pipelines grant it: secrets: [NAME]
@@ -111,7 +111,7 @@ pub(crate) struct SetArgs {
     output: OutputArg,
 }
 
-/// `kiln secrets edit`.
+/// `kiln secret edit`.
 #[derive(Args)]
 #[command(group = clap::ArgGroup::new("change").required(true).args(["rule", "no_rule"]))]
 pub(crate) struct EditArgs {
@@ -130,7 +130,7 @@ pub(crate) struct EditArgs {
     output: OutputArg,
 }
 
-/// Runs `kiln secrets`.
+/// Runs `kiln secret`.
 pub(crate) fn run(cmd: SecretsCmd, server: &ServerArgs) -> Result<ExitCode> {
     let api = Api::new(server)?;
     let org = api.org()?;

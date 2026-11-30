@@ -15,8 +15,7 @@ Pipelines, on this machine:
   validate    Compile a pipeline and report problems; -o json prints the compiled pipeline (kiln.v1.Pipeline)
   plan        Show what a pipeline would do for an event, without running it
   local       Run a pipeline on this machine, in Docker containers: `kiln local run`
-  component   Write and test step components: `kiln component init`, `kiln component test`
-  components  Lock the published components a pipeline uses: `kiln components update` writes kiln.lock
+  component   Write, test and publish step components, and lock the published ones a pipeline uses (kiln.lock)
 
 Runs on a server:
   login       Save a server and its admin token, so other commands need neither
@@ -26,13 +25,13 @@ Runs on a server:
   view        Show a run's jobs and, for failed ones, the failing step (kiln run view)
   watch       Follow a run until it ends, then exit with its result (kiln run watch)
   logs        Print a run's job logs; -f follows them until the run ends (kiln run logs)
-  schedules   Run a project's pipeline on a cron: create, list, pause and run schedules
-  secrets     Store secrets on a server for pipelines to use: set, list and delete them; values are never shown
+  schedule    Run a project's pipeline on a cron: create, list, pause and run schedules
+  secret      Store secrets on a server for pipelines to use: set, list and delete them; values are never shown
 
 Server admin:
   runner      Run jobs for a server, and manage runner registration tokens
   github      Connect a Kiln server to GitHub: `kiln github setup` registers its GitHub App
-  webhooks    See the webhook deliveries a server received
+  webhook     See the webhook deliveries a server received
 
 Other:
   completion  Print the line that turns on shell completion, with run numbers and job names from the server
@@ -1067,12 +1066,12 @@ Server options:
           [env: KILN_INSECURE_HTTP]
 ```
 
-## kiln webhooks
+## kiln webhook
 
 ```text
 See the webhook deliveries a server received
 
-Usage: kiln webhooks [OPTIONS] <COMMAND>
+Usage: kiln webhook [OPTIONS] <COMMAND>
 
 Commands:
   deliveries  List the webhook deliveries the server received, and what each did
@@ -1104,12 +1103,12 @@ Server options:
           [env: KILN_INSECURE_HTTP]
 ```
 
-## kiln webhooks deliveries
+## kiln webhook deliveries
 
 ```text
 List the webhook deliveries the server received, and what each did
 
-Usage: kiln webhooks deliveries [OPTIONS]
+Usage: kiln webhook deliveries [OPTIONS]
 
 Options:
       --limit <LIMIT>
@@ -1152,12 +1151,12 @@ Server options:
           [env: KILN_INSECURE_HTTP]
 ```
 
-## kiln schedules
+## kiln schedule
 
 ```text
 Run a project's pipeline on a cron: create, list, pause and run schedules
 
-Usage: kiln schedules [OPTIONS] <COMMAND>
+Usage: kiln schedule [OPTIONS] <COMMAND>
 
 Commands:
   list     List schedules: when each fires next and what its last fire did
@@ -1197,12 +1196,12 @@ Server options:
           [env: KILN_INSECURE_HTTP]
 ```
 
-## kiln schedules list
+## kiln schedule list
 
 ```text
 List schedules: when each fires next and what its last fire did
 
-Usage: kiln schedules list [OPTIONS]
+Usage: kiln schedule list [OPTIONS]
 
 Options:
       --project <PROJECT>
@@ -1246,12 +1245,12 @@ Server options:
           [env: KILN_INSECURE_HTTP]
 ```
 
-## kiln schedules view
+## kiln schedule view
 
 ```text
 Show one schedule
 
-Usage: kiln schedules view [OPTIONS] <NAME>
+Usage: kiln schedule view [OPTIONS] <NAME>
 
 Arguments:
   <NAME>
@@ -1296,12 +1295,12 @@ Server options:
           [env: KILN_INSECURE_HTTP]
 ```
 
-## kiln schedules create
+## kiln schedule create
 
 ```text
 Create a schedule; every pipeline runs on its project's schedules
 
-Usage: kiln schedules create [OPTIONS] --cron <CRON> <NAME>
+Usage: kiln schedule create [OPTIONS] --cron <CRON> <NAME>
 
 Arguments:
   <NAME>
@@ -1370,20 +1369,20 @@ Server options:
           [env: KILN_INSECURE_HTTP]
 
 Examples:
-  kiln schedules create nightly --cron '0 3 * * *'
-  kiln schedules create nightly --cron 'H 3 * * 1-5' --timezone Europe/Berlin
-  kiln schedules create release-check --cron @daily --branch release/1.x --only-if-changed
+  kiln schedule create nightly --cron '0 3 * * *'
+  kiln schedule create nightly --cron 'H 3 * * 1-5' --timezone Europe/Berlin
+  kiln schedule create release-check --cron @daily --branch release/1.x --only-if-changed
 
 H in a field is one value hashed from the schedule, the same every time:
 'H 3 * * *' fires at one fixed minute past 3, so schedules spread out.
 ```
 
-## kiln schedules edit
+## kiln schedule edit
 
 ```text
 Change a schedule; flags not given stay as they are
 
-Usage: kiln schedules edit [OPTIONS] <NAME>
+Usage: kiln schedule edit [OPTIONS] <NAME>
 
 Arguments:
   <NAME>
@@ -1448,12 +1447,12 @@ Server options:
           [env: KILN_INSECURE_HTTP]
 ```
 
-## kiln schedules delete
+## kiln schedule delete
 
 ```text
 Delete a schedule; its runs stay
 
-Usage: kiln schedules delete [OPTIONS] <NAME>
+Usage: kiln schedule delete [OPTIONS] <NAME>
 
 Arguments:
   <NAME>
@@ -1498,12 +1497,12 @@ Server options:
           [env: KILN_INSECURE_HTTP]
 ```
 
-## kiln schedules pause
+## kiln schedule pause
 
 ```text
 Stop a schedule firing until it is resumed
 
-Usage: kiln schedules pause [OPTIONS] <NAME>
+Usage: kiln schedule pause [OPTIONS] <NAME>
 
 Arguments:
   <NAME>
@@ -1548,12 +1547,12 @@ Server options:
           [env: KILN_INSECURE_HTTP]
 ```
 
-## kiln schedules resume
+## kiln schedule resume
 
 ```text
 Resume a paused schedule from its next slot; missed slots don't run
 
-Usage: kiln schedules resume [OPTIONS] <NAME>
+Usage: kiln schedule resume [OPTIONS] <NAME>
 
 Arguments:
   <NAME>
@@ -1598,12 +1597,12 @@ Server options:
           [env: KILN_INSECURE_HTTP]
 ```
 
-## kiln schedules run
+## kiln schedule run
 
 ```text
 Run a schedule now, paused or not
 
-Usage: kiln schedules run [OPTIONS] <NAME>
+Usage: kiln schedule run [OPTIONS] <NAME>
 
 Arguments:
   <NAME>
@@ -1648,12 +1647,12 @@ Server options:
           [env: KILN_INSECURE_HTTP]
 ```
 
-## kiln schedules history
+## kiln schedule history
 
 ```text
 A schedule's fires, newest first: skipped and failed slots too
 
-Usage: kiln schedules history [OPTIONS] <NAME>
+Usage: kiln schedule history [OPTIONS] <NAME>
 
 Arguments:
   <NAME>
@@ -1703,12 +1702,12 @@ Server options:
           [env: KILN_INSECURE_HTTP]
 ```
 
-## kiln secrets
+## kiln secret
 
 ```text
 Store secrets on a server for pipelines to use: set, list and delete them; values are never shown
 
-Usage: kiln secrets [OPTIONS] <COMMAND>
+Usage: kiln secret [OPTIONS] <COMMAND>
 
 Commands:
   list    List secrets, without values: what this checkout's project sees, or the whole org's
@@ -1743,12 +1742,12 @@ Server options:
           [env: KILN_INSECURE_HTTP]
 ```
 
-## kiln secrets list
+## kiln secret list
 
 ```text
 List secrets, without values: what this checkout's project sees, or the whole org's
 
-Usage: kiln secrets list [OPTIONS]
+Usage: kiln secret list [OPTIONS]
 
 Options:
       --project <PROJECT>
@@ -1792,12 +1791,12 @@ Server options:
           [env: KILN_INSECURE_HTTP]
 ```
 
-## kiln secrets set
+## kiln secret set
 
 ```text
 Store a secret, or replace its value
 
-Usage: kiln secrets set [OPTIONS] <NAME>
+Usage: kiln secret set [OPTIONS] <NAME>
 
 Arguments:
   <NAME>
@@ -1857,21 +1856,21 @@ Server options:
           [env: KILN_INSECURE_HTTP]
 
 The value is read from --file, else from stdin, else asked for:
-  kiln secrets set NPM_TOKEN < token.txt
-  gh auth token | kiln secrets set GH_TOKEN --org-wide
-  kiln secrets set DEPLOY_KEY --file deploy_key --rule 'event.is_default_branch'
+  kiln secret set NPM_TOKEN < token.txt
+  gh auth token | kiln secret set GH_TOKEN --org-wide
+  kiln secret set DEPLOY_KEY --file deploy_key --rule 'event.is_default_branch'
 
 From stdin, one trailing newline is dropped; a --file is taken as it is.
 A rule is CEL over the run's event; the secret is released only to runs it
 holds for.
 ```
 
-## kiln secrets edit
+## kiln secret edit
 
 ```text
 Change a secret's rule, keeping its value
 
-Usage: kiln secrets edit [OPTIONS] <--rule <CEL>|--no-rule> <NAME>
+Usage: kiln secret edit [OPTIONS] <--rule <CEL>|--no-rule> <NAME>
 
 Arguments:
   <NAME>
@@ -1925,12 +1924,12 @@ Server options:
           [env: KILN_INSECURE_HTTP]
 ```
 
-## kiln secrets delete
+## kiln secret delete
 
 ```text
 Delete a secret
 
-Usage: kiln secrets delete [OPTIONS] <NAME>
+Usage: kiln secret delete [OPTIONS] <NAME>
 
 Arguments:
   <NAME>
@@ -1971,7 +1970,7 @@ Server options:
 ## kiln component
 
 ```text
-Write and test step components: `kiln component init`, `kiln component test`
+Write, test and publish step components, and lock the published ones a pipeline uses (kiln.lock)
 
 Usage: kiln component <COMMAND>
 
@@ -1979,6 +1978,7 @@ Commands:
   init     Write a new component: a component.yaml with an example, and an entrypoint script
   test     Run a component's examples (`examples:` in its component.yaml) on this machine, and check the outputs and exports they expect
   publish  Publish a component to an OCI registry, signed with a P-256 key (docs/design/components.md, section 8)
+  update   Resolve the published components the pipeline uses and write kiln.lock: the highest version in each range that is signed and, for third-party components, 3 days old
   help     Print this message or the help of the given subcommand(s)
 
 Options:
@@ -2084,28 +2084,12 @@ For a keyless signature, publish with --no-sign from GitHub or GitLab CI and run
 (without credential helpers), or KILN_REGISTRY_AUTH=user:token for the --to registry.
 ```
 
-## kiln components
-
-```text
-Lock the published components a pipeline uses: `kiln components update` writes kiln.lock
-
-Usage: kiln components <COMMAND>
-
-Commands:
-  update  Resolve the published components the pipeline uses and write kiln.lock: the highest version in each range that is signed and, for third-party components, 3 days old
-  help    Print this message or the help of the given subcommand(s)
-
-Options:
-  -h, --help
-          Print help
-```
-
-## kiln components update
+## kiln component update
 
 ```text
 Resolve the published components the pipeline uses and write kiln.lock: the highest version in each range that is signed and, for third-party components, 3 days old
 
-Usage: kiln components update [OPTIONS] [REFS]...
+Usage: kiln component update [OPTIONS] [REFS]...
 
 Arguments:
   [REFS]...
@@ -2113,7 +2097,7 @@ Arguments:
 
 Options:
   -f, --file <FILE>
-          The pipeline file; default: .kiln/pipeline.yaml
+          Pipeline file [default: .kiln/pipeline.yaml in the current directory or the repository root]
 
       --signer <SIGNER>
           Who may sign the third-party components: key:<PEM file>, keyless:<issuer>=<identity glob>, or unsigned; repeat for several
@@ -2152,11 +2136,11 @@ Server options:
           [env: KILN_INSECURE_HTTP]
 
 Examples:
-  kiln components update
-  kiln components update kiln/setup-go@v1
-  kiln components update ghcr.io/acme/deploy@v3 --signer keyless:https://token.actions.githubusercontent.com=https://github.com/acme/*/.github/workflows/release.yml@refs/tags/*
-  kiln components update --now --reason "CVE-2026-1234 fix"
-  kiln components update --verify      in CI: fail if kiln.lock isn't current
+  kiln component update
+  kiln component update kiln/setup-go@v1
+  kiln component update ghcr.io/acme/deploy@v3 --signer keyless:https://token.actions.githubusercontent.com=https://github.com/acme/*/.github/workflows/release.yml@refs/tags/*
+  kiln component update --now --reason "CVE-2026-1234 fix"
+  kiln component update --verify      in CI: fail if kiln.lock isn't current
 
 A locked version whose tag now points at another digest is refused: a moved
 tag is a probable compromise, not an update.

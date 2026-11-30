@@ -95,21 +95,17 @@ enum Cmd {
     /// GitHub App
     Github(ServerGroup<github::GithubCmd>),
     /// See the webhook deliveries a server received
-    Webhooks(ServerGroup<deliveries::WebhooksCmd>),
+    Webhook(ServerGroup<deliveries::WebhooksCmd>),
     /// Run a project's pipeline on a cron: create, list, pause and run
     /// schedules
-    Schedules(ServerGroup<schedules::SchedulesCmd>),
+    Schedule(ServerGroup<schedules::SchedulesCmd>),
     /// Store secrets on a server for pipelines to use: set, list and
     /// delete them; values are never shown
-    Secrets(ServerGroup<secrets::SecretsCmd>),
-    /// Write and test step components: `kiln component init`, `kiln
-    /// component test`
+    Secret(ServerGroup<secrets::SecretsCmd>),
+    /// Write, test and publish step components, and lock the published ones
+    /// a pipeline uses (kiln.lock)
     #[command(subcommand)]
     Component(component::ComponentCmd),
-    /// Lock the published components a pipeline uses: `kiln components
-    /// update` writes kiln.lock
-    #[command(subcommand)]
-    Components(components::ComponentsCmd),
     /// Print the line that turns on shell completion, with run numbers and
     /// job names from the server
     #[command(after_help = "Examples:
@@ -272,7 +268,7 @@ fn run(cmd: Cmd) -> Result<ExitCode> {
         }
         Cmd::Local(cmd) => local::local(cmd),
         Cmd::Component(cmd) => component::run(cmd),
-        Cmd::Components(cmd) => components::run(cmd),
+
         Cmd::Login(a) => login::login(a.args, &a.server),
         Cmd::Logout(args) => login::logout(args),
         Cmd::Ui(a) => ui::ui(a.args, &a.server),
@@ -282,9 +278,9 @@ fn run(cmd: Cmd) -> Result<ExitCode> {
         Cmd::View(a) => view::view(a.args, &a.server),
         Cmd::Runner(g) => runner::run(g.cmd, &g.server),
         Cmd::Github(g) => github::run(g.cmd, &g.server),
-        Cmd::Webhooks(g) => deliveries::webhooks(g.cmd, &g.server),
-        Cmd::Schedules(g) => schedules::run(g.cmd, &g.server),
-        Cmd::Secrets(g) => secrets::run(g.cmd, &g.server),
+        Cmd::Webhook(g) => deliveries::webhooks(g.cmd, &g.server),
+        Cmd::Schedule(g) => schedules::run(g.cmd, &g.server),
+        Cmd::Secret(g) => secrets::run(g.cmd, &g.server),
     }
 }
 

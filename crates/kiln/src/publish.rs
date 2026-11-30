@@ -9,7 +9,7 @@
 //!   tag has now, in the published `component.yaml`, so the lock pins the
 //!   image too.
 //! - A version is published once: a tag that already exists is refused, since
-//!   a moved tag is what `kiln components update` reports as a probable
+//!   a moved tag is what `kiln component update` reports as a probable
 //!   compromise.
 
 use std::path::Path;

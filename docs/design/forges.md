@@ -77,7 +77,7 @@ A background loop processes pending deliveries, each org's one at a time and old
 | A tag that doesn't point to a commit | `failed` |
 | Fetching fails, including the pipeline file's contents | retried after 1, 4, 16, 60 and 300 s, then `failed`; the org's newer deliveries wait for it meanwhile |
 
-`GET /api/v1/orgs/{org}/webhooks/deliveries` and `kiln webhooks deliveries` list them. Ended deliveries are deleted after 30 days.
+`GET /api/v1/orgs/{org}/webhooks/deliveries` and `kiln webhook deliveries` list them. Ended deliveries are deleted after 30 days.
 
 ## 5. Changed files
 

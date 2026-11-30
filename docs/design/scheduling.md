@@ -8,7 +8,7 @@ An ops pipeline is an ordinary pipeline. It lives in a git repo (often a dedicat
 
 ## Summary
 
-1. **Schedules live on the server, not in the pipeline** ([ADR-0017](../adr/0017-schedules-live-on-the-server.md)). They are created, changed, paused and run through the API and `kiln schedules`. **Every pipeline runs on its project's schedules**; jobs pick theirs with `event.name`.
+1. **Schedules live on the server, not in the pipeline** ([ADR-0017](../adr/0017-schedules-live-on-the-server.md)). They are created, changed, paused and run through the API and `kiln schedule`. **Every pipeline runs on its project's schedules**; jobs pick theirs with `event.name`.
 2. **Five-field cron in an IANA time zone**, with Jenkins' `H` to spread schedules out. Intervals, calendars, one-time runs and exclusions come later.
 3. **A scheduled run builds its branch's latest commit** (the default branch unless the schedule names one) and acts as `schedule`.
 4. **Each slot fires once**, across servers. After downtime only the latest missed slot fires, within a catch-up window. `overlap` is the runs' concurrency group.
@@ -20,12 +20,12 @@ An ops pipeline is an ordinary pipeline. It lives in a git repo (often a dedicat
 ## 1. Schedules on the server
 
 ```
-kiln schedules create nightly --cron 'H 3 * * *' --timezone Europe/Berlin
-kiln schedules create release-check --cron @daily --branch release/1.x --only-if-changed
-kiln schedules list
-kiln schedules pause nightly
-kiln schedules run nightly          # now, paused or not
-kiln schedules history nightly      # fires, skipped and failed ones too
+kiln schedule create nightly --cron 'H 3 * * *' --timezone Europe/Berlin
+kiln schedule create release-check --cron @daily --branch release/1.x --only-if-changed
+kiln schedule list
+kiln schedule pause nightly
+kiln schedule run nightly          # now, paused or not
+kiln schedule history nightly      # fires, skipped and failed ones too
 ```
 
 ```yaml
@@ -38,7 +38,7 @@ jobs:
 ```
 
 - A schedule belongs to a project and has a name unique in it. Its runs have `event.type == "schedule"`, `event.name` (and `KILN_SCHEDULE`) set to that name, and the branch's fields as a push of it would.
-- **No opt-in in the pipeline.** A pipeline runs on its project's schedules as it runs on a manual trigger; `on:` filters only push and pull request events. `on: schedule` is an error that points to `kiln schedules`. Jobs that shouldn't run on a schedule say `if: event.type != "schedule"`.
+- **No opt-in in the pipeline.** A pipeline runs on its project's schedules as it runs on a manual trigger; `on:` filters only push and pull request events. `on: schedule` is an error that points to `kiln schedule`. Jobs that shouldn't run on a schedule say `if: event.type != "schedule"`.
 - **Creating or changing a schedule checks it:** the cron and time zone parse, the branch exists, and the pipeline at the branch's head compiles. A pipeline that doesn't compile, or a repository that can't be read now, is a warning, not a refusal: it may be fixed before the first slot.
 - The project must exist: it is created by its first run (`kiln run trigger`, or a webhook).
 - **Why not in git:** the server would have to learn schedules from pushes, and every tool that does fails somewhere (Jenkins registers a cron only once the job runs; GitHub's schedules go missing silently). The org config repo can later declare schedules that the server applies, so changes can still be reviewed. See ADR-0017.
@@ -49,7 +49,7 @@ jobs:
 
 - **Cron:** five fields (`minute hour day-of-month month day-of-week`), the usual ranges, lists and steps, `L`, `W` and `#`, names (`MON`, `JAN`), and the macros `@hourly`, `@daily` (`@midnight`), `@weekly`, `@monthly`, `@yearly` (`@annually`). No seconds, no years.
 - **Time zone:** an IANA name, `UTC` by default. The server carries its own copy of the time zone database, so slim images work.
-- **`H`** in a field is one value of that field, hashed from the project and the schedule's name, as in Jenkins: `H 3 * * *` fires every day at the same minute past 3, and another schedule's minute is likely another. `H(0-29)` picks within a range; `H/15` picks the offset of a step. `H` in the day of the month picks from 1 to 28, so it fires every month. Spreading schedules this way keeps fire times predictable (`kiln schedules list` shows them), which a random delay wouldn't.
+- **`H`** in a field is one value of that field, hashed from the project and the schedule's name, as in Jenkins: `H 3 * * *` fires every day at the same minute past 3, and another schedule's minute is likely another. `H(0-29)` picks within a range; `H/15` picks the offset of a step. `H` in the day of the month picks from 1 to 28, so it fires every month. Spreading schedules this way keeps fire times predictable (`kiln schedule list` shows them), which a random delay wouldn't.
 - **Daylight saving:** when a time doesn't exist (clocks skip forward), it fires at the first valid time after it. When a time happens twice (clocks go back), it fires once, at the first.
 - The shortest interval is a minute, cron's.
 
@@ -99,7 +99,7 @@ inputs:
   dry_run: { type: bool, default: true }
 ```
 
-- Inputs become the CEL variable `inputs`, **type-checked when the pipeline compiles**. A schedule would set values for them (`kiln schedules create … --input dry_run=false`), checked against the pipeline when it is saved.
+- Inputs become the CEL variable `inputs`, **type-checked when the pipeline compiles**. A schedule would set values for them (`kiln schedule create … --input dry_run=false`), checked against the pipeline when it is saved.
 - The UI shows them as a form for manual runs, with "re-run with the same inputs" on every run.
 - Until then, a schedule's runs tell themselves apart by `event.name`.
 
@@ -123,7 +123,7 @@ inputs:
 
 ## 7. Operating schedules
 
-- **Built:** `kiln schedules` creates, changes, pauses, resumes, runs now and deletes schedules, and shows each one's next fire times and fires (section 1). `kiln plan --event schedule --schedule nightly` and `kiln local run --event schedule --schedule nightly` plan and run a scheduled run locally.
+- **Built:** `kiln schedule` creates, changes, pauses, resumes, runs now and deletes schedules, and shows each one's next fire times and fires (section 1). `kiln plan --event schedule --schedule nightly` and `kiln local run --event schedule --schedule nightly` plan and run a scheduled run locally.
 - **Later:** the audit log of who changed what; a schedules page in the web UI with next fire times, last result, pause state, skipped slots and owner.
 - **Safety for dangerous operations:** approval gates before manual runs (reusing `environment:` approvals), per-pipeline trigger permissions, and `dry_run` as a convention.
 

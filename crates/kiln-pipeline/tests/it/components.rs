@@ -429,7 +429,7 @@ fn a_published_component_must_be_locked_and_fetched() {
     let p = published(DIGEST, SETUP);
     let e = compile_published(&src, &files(&[]), &p).err().unwrap();
     assert!(
-        e.contains("isn't locked: there is no kiln.lock; run kiln components update"),
+        e.contains("isn't locked: there is no kiln.lock; run kiln component update"),
         "{e}"
     );
 

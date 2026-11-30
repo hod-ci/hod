@@ -102,7 +102,7 @@
             }
           },
           "404": {
-            "description": "Not in the org's cache: lock it with kiln components update",
+            "description": "Not in the org's cache: lock it with kiln component update",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -5939,7 +5939,7 @@
       },
       "ResolveComponents": {
         "type": "object",
-        "description": "`POST /api/v1/orgs/{org}/components/resolve`: resolve published\ncomponents under the org's policy, for `kiln components update`.",
+        "description": "`POST /api/v1/orgs/{org}/components/resolve`: resolve published\ncomponents under the org's policy, for `kiln component update`.",
         "required": [
           "refs"
         ],

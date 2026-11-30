@@ -1,4 +1,4 @@
-//! `kiln secrets` against an in-process kiln-server: values go in from
+//! `kiln secret` against an in-process kiln-server: values go in from
 //! stdin or a file and never come back out. Skipped when no Postgres is
 //! available.
 
@@ -7,14 +7,14 @@ use std::process::{Output, Stdio};
 
 use kiln_server::testing::{TEST_TOKEN, TestServer};
 
-/// Runs `kiln secrets ARGS`, with `stdin` piped in.
+/// Runs `kiln secret ARGS`, with `stdin` piped in.
 async fn kiln(server: &str, args: &[&str], stdin: &str) -> Output {
     let server = server.to_string();
     let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
     let stdin = stdin.to_string();
     tokio::task::spawn_blocking(move || {
         let mut child = crate::kiln_cmd()
-            .arg("secrets")
+            .arg("secret")
             .args(&args)
             .env("KILN_SERVER", server)
             .env("KILN_TOKEN", TEST_TOKEN)

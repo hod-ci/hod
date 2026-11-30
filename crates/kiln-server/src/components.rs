@@ -3,7 +3,7 @@
 //! server's registry credentials, caching them by digest, and verifying
 //! them under the policy of the day before a run compiles.
 //!
-//! The lock was written by `kiln components update`; here every locked
+//! The lock was written by `kiln component update`; here every locked
 //! digest is checked again on every run, so a version blocked after it was
 //! locked, or a source or signer the policy no longer allows, stops the
 //! next run. Runners get the files from blob storage, through the
@@ -603,11 +603,11 @@ pub fn lock_mismatch(written: &str, e: &Entry, prefixes: &Prefixes) -> Option<St
             r.repository
         ));
     }
-    // As `kiln components update` writes it: a `v` would slip past a
+    // As `kiln component update` writes it: a `v` would slip past a
     // policy block of the version.
     if kiln_oci::version::tag_version(&e.version).is_none_or(|v| v.to_string() != e.version) {
         return Some(format!(
-            "{} locks version {:?}, which isn't a version as `kiln components update` writes one",
+            "{} locks version {:?}, which isn't a version as `kiln component update` writes one",
             kiln_pipeline::lock::FILE,
             e.version
         ));
@@ -625,7 +625,7 @@ pub fn lock_mismatch(written: &str, e: &Entry, prefixes: &Prefixes) -> Option<St
 
 /// The digest `repository`'s tag for `version` points at: the tag is
 /// `v<version>` or `version`, as published tags are written either way:
-/// `v<version>` first, as `kiln components update` picks it when both
+/// `v<version>` first, as `kiln component update` picks it when both
 /// exist (`Range::candidates`). `None` if neither exists.
 pub(crate) async fn tag_digest(
     reg: &kiln_oci::Registry,
@@ -672,7 +672,7 @@ async fn store_artifact(
         .map_err(|e| chain(&e))
 }
 
-/// Resolves `refs` under `org`'s policy for `kiln components update`, as
+/// Resolves `refs` under `org`'s policy for `kiln component update`, as
 /// the CLI does without a server: the highest version in range signed by
 /// the source's signer, held back by the cooldown unless first-party, the
 /// org's own or `now`; a locked version whose tag moved is refused.

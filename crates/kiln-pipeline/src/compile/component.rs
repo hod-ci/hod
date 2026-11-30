@@ -386,7 +386,7 @@ impl Compiler<'_> {
             Ok(None) => {
                 self.diags.add(
                     uses.pos,
-                    format!("{what}: uses: {text} isn't locked: there is no {}; run kiln components update", crate::lock::FILE),
+                    format!("{what}: uses: {text} isn't locked: there is no {}; run kiln component update", crate::lock::FILE),
                 );
                 None
             }
@@ -419,7 +419,7 @@ impl Compiler<'_> {
             self.diags.add(
                 uses.pos,
                 format!(
-                    "{what}: uses: {text} isn't in {}; run kiln components update",
+                    "{what}: uses: {text} isn't in {}; run kiln component update",
                     crate::lock::FILE
                 ),
             );

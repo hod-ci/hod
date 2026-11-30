@@ -1441,7 +1441,7 @@ pub struct LockedComponent {
 }
 
 /// `POST /api/v1/orgs/{org}/components/resolve`: resolve published
-/// components under the org's policy, for `kiln components update`.
+/// components under the org's policy, for `kiln component update`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(deny_unknown_fields)]

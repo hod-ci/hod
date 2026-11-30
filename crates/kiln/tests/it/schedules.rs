@@ -1,4 +1,4 @@
-//! `kiln schedules` against an in-process kiln-server. Skipped when no
+//! `kiln schedule` against an in-process kiln-server. Skipped when no
 //! Postgres is available.
 
 use std::process::Output;
@@ -10,7 +10,7 @@ async fn kiln(server: &str, args: &[&str]) -> Output {
     let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
     tokio::task::spawn_blocking(move || {
         crate::kiln_cmd()
-            .arg("schedules")
+            .arg("schedule")
             .args(&args)
             .env("KILN_SERVER", server)
             .env("KILN_TOKEN", TEST_TOKEN)

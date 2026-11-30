@@ -1,5 +1,5 @@
 //! Published components on this machine (docs/design/components.md,
-//! section 8): `kiln components update` resolves and locks them in
+//! section 8): `kiln component update` resolves and locks them in
 //! `kiln.lock`; `kiln local run` and the other commands that compile fetch the
 //! locked digests into the cache.
 //!
@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use anyhow::Context as _;
-use clap::{Args, Subcommand};
+use clap::Args;
 use kiln_oci::{Auths, Prefixes, Ref, Registry, Signer, Trust};
 use kiln_pipeline::lock::{self, Entry, Lock};
 use yaml_rust2::{Yaml, YamlLoader};
@@ -23,30 +23,13 @@ use crate::Result;
 /// How old a third-party version must be before `update` takes it.
 const COOLDOWN: jiff::SignedDuration = jiff::SignedDuration::from_hours(72);
 
-#[derive(Subcommand)]
-pub(crate) enum ComponentsCmd {
-    /// Resolve the published components the pipeline uses and write
-    /// kiln.lock: the highest version in each range that is signed and, for
-    /// third-party components, 3 days old
-    #[command(after_help = "Examples:
-  kiln components update
-  kiln components update kiln/setup-go@v1
-  kiln components update ghcr.io/acme/deploy@v3 --signer keyless:https://token.actions.githubusercontent.com=https://github.com/acme/*/.github/workflows/release.yml@refs/tags/*
-  kiln components update --now --reason \"CVE-2026-1234 fix\"
-  kiln components update --verify      in CI: fail if kiln.lock isn't current
-
-A locked version whose tag now points at another digest is refused: a moved
-tag is a probable compromise, not an update.")]
-    Update(crate::api::WithServer<UpdateArgs>),
-}
-
+/// `kiln component update`.
 #[derive(Args)]
 pub(crate) struct UpdateArgs {
     /// Only these components (as `uses:` writes them); default: all
     refs: Vec<String>,
-    /// The pipeline file; default: .kiln/pipeline.yaml
-    #[arg(long, short = 'f', value_name = "FILE")]
-    file: Option<PathBuf>,
+    #[command(flatten)]
+    file: crate::FileArg,
     /// Who may sign the third-party components: key:<PEM file>,
     /// keyless:<issuer>=<identity glob>, or unsigned; repeat for several
     #[arg(long = "signer", value_name = "SIGNER")]
@@ -62,10 +45,9 @@ pub(crate) struct UpdateArgs {
     verify: bool,
 }
 
-pub(crate) fn run(cmd: ComponentsCmd) -> Result<ExitCode> {
-    match cmd {
-        ComponentsCmd::Update(a) => update(&a.args, logged_in(&a.server)),
-    }
+/// Runs `kiln component update`.
+pub(crate) fn update_cmd(a: crate::api::WithServer<UpdateArgs>) -> Result<ExitCode> {
+    update(&a.args, logged_in(&a.server))
 }
 
 /// The server this machine is logged in to (`kiln login`, or `KILN_SERVER`
@@ -232,7 +214,7 @@ pub(crate) fn published(
             let r = Ref::parse(&written, &prefixes)?;
             if r.repository != e.repository {
                 anyhow::bail!(
-                    "{}: {written} names {}, and its entry locks {}; run kiln components update",
+                    "{}: {written} names {}, and its entry locks {}; run kiln component update",
                     lock::FILE,
                     r.repository,
                     e.repository
@@ -240,7 +222,7 @@ pub(crate) fn published(
             }
             if !kiln_oci::version::tag_version(&e.version).is_some_and(|v| r.range.matches(&v)) {
                 anyhow::bail!(
-                    "{}: {written} locks version {}, outside {}; run kiln components update",
+                    "{}: {written} locks version {}, outside {}; run kiln component update",
                     lock::FILE,
                     e.version,
                     r.range
@@ -371,7 +353,7 @@ struct Outcome {
 }
 
 fn update(args: &UpdateArgs, server: Option<crate::api::Api>) -> Result<ExitCode> {
-    let path = match &args.file {
+    let path = match &args.file.file {
         Some(f) => f.clone(),
         None => crate::find_pipeline().ok_or_else(|| {
             anyhow::anyhow!("no .kiln/pipeline.yaml here or at the repository root; pass --file")
@@ -666,7 +648,7 @@ fn finish(args: &UpdateArgs, root: &Path, old: &Lock, new: &Lock) -> Result<Exit
             return Ok(ExitCode::SUCCESS);
         }
         eprintln!(
-            "{} isn't current: run kiln components update and commit it",
+            "{} isn't current: run kiln component update and commit it",
             lock::FILE
         );
         return Ok(ExitCode::FAILURE);

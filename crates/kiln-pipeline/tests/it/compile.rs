@@ -161,7 +161,7 @@ const ERROR_CASES: &[(&str, &str, &[&str])] = &[
         "schedule in on",
         "version: 0\non:\n  schedule: {}\njobs:\n  a:\n    steps: [{run: x}]\n",
         &[
-            "on: schedules aren't part of the pipeline: create them on the server with `kiln schedules create`, and every pipeline runs on them",
+            "on: schedules aren't part of the pipeline: create them on the server with `kiln schedule create`, and every pipeline runs on them",
         ],
     ),
     (

@@ -41,6 +41,19 @@ For a keyless signature, publish with --no-sign from GitHub or GitLab CI and run
 `cosign sign` (v3) on the printed digest. Credentials come from ~/.docker/config.json
 (without credential helpers), or KILN_REGISTRY_AUTH=user:token for the --to registry.")]
     Publish(PublishArgs),
+    /// Resolve the published components the pipeline uses and write
+    /// kiln.lock: the highest version in each range that is signed and, for
+    /// third-party components, 3 days old
+    #[command(after_help = "Examples:
+  kiln component update
+  kiln component update kiln/setup-go@v1
+  kiln component update ghcr.io/acme/deploy@v3 --signer keyless:https://token.actions.githubusercontent.com=https://github.com/acme/*/.github/workflows/release.yml@refs/tags/*
+  kiln component update --now --reason \"CVE-2026-1234 fix\"
+  kiln component update --verify      in CI: fail if kiln.lock isn't current
+
+A locked version whose tag now points at another digest is refused: a moved
+tag is a probable compromise, not an update.")]
+    Update(crate::api::WithServer<crate::components::UpdateArgs>),
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -107,6 +120,7 @@ pub(crate) fn run(cmd: ComponentCmd) -> Result<ExitCode> {
         ComponentCmd::Publish(args) => {
             crate::publish::run(&args.dir, &args.to, args.key.as_deref())
         }
+        ComponentCmd::Update(a) => crate::components::update_cmd(a),
     }
 }
 

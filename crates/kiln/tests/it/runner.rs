@@ -1458,7 +1458,7 @@ async fn a_runner_gets_stored_secrets_and_its_log_is_masked() {
     assert_eq!(got, [("NPM_TOKEN", 1, 1, Some(project))]);
 }
 
-/// A published component, locked by `kiln components update`, runs on a
+/// A published component, locked by `kiln component update`, runs on a
 /// runner that has no registry login: the server fetched and verified it,
 /// and the runner gets its files from the server's storage. Blocking the
 /// version in the org's policy stops the next run.
@@ -1542,7 +1542,7 @@ async fn published_hello_and(
             "kiln.pem",
         ]);
     }
-    cli(&["components", "update"]);
+    cli(&["component", "update"]);
     let lock = std::fs::read_to_string(dir.join("kiln.lock")).unwrap();
     let policy = kiln_server::components::Policy {
         kiln_prefix: Some(prefix),
@@ -1586,7 +1586,7 @@ async fn a_published_template_runs_on_the_server() {
     std::fs::create_dir_all(dir.join(".kiln")).unwrap();
     std::fs::write(dir.join(".kiln/pipeline.yaml"), pipeline).unwrap();
     let out = crate::kiln_cmd()
-        .args(["components", "update"])
+        .args(["component", "update"])
         .current_dir(&dir)
         .env("KILN_SERVER", &s.url)
         .env("KILN_TOKEN", TEST_TOKEN)
@@ -1612,7 +1612,7 @@ async fn published_server(policy: &kiln_server::components::Policy) -> Option<Te
     .await
 }
 
-/// A published component, locked by `kiln components update`, runs on a
+/// A published component, locked by `kiln component update`, runs on a
 /// runner that has no registry login: the server fetched and verified it,
 /// and the runner gets its files from the server's storage. Blocking the
 /// version in the org's policy stops the next run.
@@ -1654,7 +1654,7 @@ async fn a_published_component_runs_from_the_servers_cache() {
             .output()
             .unwrap()
     };
-    let out = cli(&["components", "update", "--verify"]);
+    let out = cli(&["component", "update", "--verify"]);
     assert!(
         out.status.success(),
         "{}{}",
@@ -1662,7 +1662,7 @@ async fn a_published_component_runs_from_the_servers_cache() {
         String::from_utf8_lossy(&out.stderr)
     );
     std::fs::remove_file(dir.join("kiln.lock")).unwrap();
-    let out = cli(&["components", "update"]);
+    let out = cli(&["component", "update"]);
     assert!(
         out.status.success(),
         "{}",

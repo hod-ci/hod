@@ -77,7 +77,7 @@ Full reasoning: [ADR-0018](../adr/0018-secrets-storage.md) and the research doc'
 - **The KEK** comes from a key file in v1, behind an async `KeyWrap` trait so KMS backends can come later: one line of base64 holding 32 bytes, refused if its group or others can read it. `KILN_SECRETS_KEY_FILE` or `secrets.key_file` names it; `kiln-server generate-key FILE` writes one with mode 0600 and never replaces a file. Its `kek_id` is a hash of it.
 - **Rotation** (`secrets/rotate.rs`): `secrets.old_key_files` (`KILN_SECRETS_OLD_KEY_FILES`) only open; `kiln-server rotate-key` rewraps every data key with the primary and reports rows it can't. The server refuses to start if secrets are stored and no key is configured, or a row's key isn't configured, and warns while old keys still wrap data keys. Operator steps: self-hosting.md, Secrets.
 - **Crates:** `aws-lc-rs` (`RandomizedNonceKey` with `AES_256_GCM`), already built into `kiln-server`; `secrecy` and `zeroize` for plaintext and keys in memory. No `pgcrypto`.
-- **Values are write-only.** The API (`PUT`, `PATCH`, `DELETE` and `GET` under `/orgs/{org}/secrets/{name}` and `/orgs/{org}/projects/{project}/secrets/{name}`, list at `/orgs/{org}/secrets`) and the CLI (`kiln secrets set|list|edit|delete`) never return one after it is saved, and no error quotes one. Values up to 48 KiB; `unmaskable` values are refused; rules must type-check as bool CEL over `event`. A project's secret wins over an org-wide one of the same name.
+- **Values are write-only.** The API (`PUT`, `PATCH`, `DELETE` and `GET` under `/orgs/{org}/secrets/{name}` and `/orgs/{org}/projects/{project}/secrets/{name}`, list at `/orgs/{org}/secrets`) and the CLI (`kiln secret set|list|edit|delete`) never return one after it is saved, and no error quotes one. Values up to 48 KiB; `unmaskable` values are refused; rules must type-check as bool CEL over `event`. A project's secret wins over an org-wide one of the same name.
 - **No core dumps.** `prctl(PR_SET_DUMPABLE, 0)` at startup in the server and the runner's supervisor. It also stops processes of the same user from attaching with `ptrace` or reading `/proc/<pid>/mem`.
 
 ## 5. Releasing secrets to a job
@@ -115,7 +115,7 @@ When the server assigns a job (`crates/kiln-server/src/runners/secrets.rs`), it 
 - [x] Crypto in `crates/kiln-server/src/secrets.rs` and `secrets/`: envelope encryption, associated data, the `KeyWrap` trait, the key-file implementation (`keyfile.rs`), the key ring and rotation (`rotate.rs`).
 - [x] Config: `secrets.key_file`, `secrets.old_key_files`, `KILN_SECRETS_KEY_FILE` and `KILN_SECRETS_OLD_KEY_FILES`. The refusals to start and the warnings. `kiln-server generate-key FILE` and `kiln-server rotate-key`. `PR_SET_DUMPABLE` at startup.
 - [x] API (`crates/kiln-server/src/api/secrets.rs`, wire types in `kiln-api`): set (create or replace), change the rule, delete and list, for org and project secrets. Rules are type-checked as bool CEL; values `unmaskable` refuses, or over 48 KiB, are refused; 503 without a key.
-- [x] CLI: `kiln secrets set|list|edit|delete` (`crates/kiln/src/secrets.rs`). A value comes from `--file`, stdin or a prompt, never from an argument; `--org-wide` for an org-wide secret.
+- [x] CLI: `kiln secret set|list|edit|delete` (`crates/kiln/src/secrets.rs`). A value comes from `--file`, stdin or a prompt, never from an argument; `--org-wide` for an org-wide secret.
 
 **Done when:**
 - the encryption round trip works;
@@ -142,7 +142,7 @@ When the server assigns a job (`crates/kiln-server/src/runners/secrets.rs`), it 
 - [x] Docs:
   - "the job is the boundary", with a build-then-publish example, `docs/examples/kiln-pipeline-secrets.yaml`, which a test compiles (`the_docs_examples_compile`);
   - pipeline-format.md and execution.md updated;
-  - `kiln secrets` in the reference (`docs/reference/cli.md`, generated).
+  - `kiln secret` in the reference (`docs/reference/cli.md`, generated).
 - Left as it is: a host job *without* secrets may still run beside a Docker job that has some, and the runner's user can reach that job's container through Docker. Run host jobs on runners of their own when that matters.
 
 **Done when:** two host jobs, one with secrets, never overlap; and the examples pass `kiln validate`.

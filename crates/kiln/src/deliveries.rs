@@ -1,4 +1,4 @@
-//! `kiln webhooks deliveries`: the forge webhooks a server received, and
+//! `kiln webhook deliveries`: the forge webhooks a server received, and
 //! what came of each.
 
 use std::process::ExitCode;
@@ -12,21 +12,21 @@ use crate::api::{Api, ServerArgs};
 use crate::output::OutputArg;
 use crate::output::{duration, table};
 
-/// `kiln webhooks`.
+/// `kiln webhook`.
 #[derive(Subcommand)]
 pub(crate) enum WebhooksCmd {
     /// List the webhook deliveries the server received, and what each did
     Deliveries(DeliveriesArgs),
 }
 
-/// Runs `kiln webhooks`.
+/// Runs `kiln webhook`.
 pub(crate) fn webhooks(cmd: WebhooksCmd, server: &ServerArgs) -> Result<ExitCode> {
     match cmd {
         WebhooksCmd::Deliveries(args) => deliveries(args, server),
     }
 }
 
-/// `kiln webhooks deliveries`.
+/// `kiln webhook deliveries`.
 #[derive(Args)]
 pub(crate) struct DeliveriesArgs {
     /// How many deliveries to show, newest first

@@ -1787,7 +1787,7 @@ export interface components {
     }
     /**
      * @description `POST /api/v1/orgs/{org}/components/resolve`: resolve published
-     *     components under the org's policy, for `kiln components update`.
+     *     components under the org's policy, for `kiln component update`.
      */
     ResolveComponents: {
       /**
@@ -2389,7 +2389,7 @@ export interface operations {
           'application/gzip': unknown
         }
       }
-      /** @description Not in the org's cache: lock it with kiln components update */
+      /** @description Not in the org's cache: lock it with kiln component update */
       404: {
         headers: {
           [name: string]: unknown

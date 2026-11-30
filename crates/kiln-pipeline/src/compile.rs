@@ -462,7 +462,7 @@ impl Compiler<'_> {
                 self.diags.add(
                     e.key_pos,
                     "on: schedules aren't part of the pipeline: create them on the server \
-                     with `kiln schedules create`, and every pipeline runs on them"
+                     with `kiln schedule create`, and every pipeline runs on them"
                         .to_string(),
                 );
                 continue;

@@ -1,5 +1,5 @@
 //! `/orgs/{org}/components`: published components under the org's policy
-//! (docs/design/components.md, section 8), for `kiln components update`
+//! (docs/design/components.md, section 8), for `kiln component update`
 //! and `kiln local run` on a machine logged in to the server.
 
 use std::sync::Arc;
@@ -58,7 +58,7 @@ pub(super) async fn resolve_components(
     ),
     responses(
         (status = OK, content_type = "application/gzip", description = "The files layer"),
-        (status = NOT_FOUND, body = Problem, content_type = "application/problem+json", description = "Not in the org's cache: lock it with kiln components update"),
+        (status = NOT_FOUND, body = Problem, content_type = "application/problem+json", description = "Not in the org's cache: lock it with kiln component update"),
     )
 )]
 pub(super) async fn get_component_files(

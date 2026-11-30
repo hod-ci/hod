@@ -42,7 +42,7 @@ Decided for C2 on 2026-11-28, after more research ([research](../research/compon
 - **A version's age is the verified signature's time:** Rekor's integrated time under its SET, or an RFC 3161 timestamp. A signature without one (a key signature with no log entry) counts from when this server first saw the digest. The `org.opencontainers.image.created` annotation is never used: the publisher writes it, so it can be backdated. OCI registries keep no push time, and Renovate's `minimumReleaseAge` has one only for Docker Hub.
 - **Names:** only `kiln/` is built in (the first-party registry). Org policy can add prefixes (`acme/` → `registry.acme.com/ci`). Any other component is a full reference with a host (`ghcr.io/x/deploy@v3`); there's no default registry for bare names, which is Docker Hub's typosquatting pattern.
 - **Versions:** `@v1`, `@v1.4` and `@v1.4.2` (the `v` optional) take the highest exact semver tag in range, as GitLab's catalog does. Pre-releases only when written in full. Floating tags in the registry are ignored.
-- **The CLI goes through the server** for `kiln components update` and `kiln local run` when it's logged in, so it gets the org's policy and registry credentials. Without a server, it talks to the registry with `~/.docker/config.json` and checks the signer recorded in the lock.
+- **The CLI goes through the server** for `kiln component update` and `kiln local run` when it's logged in, so it gets the org's policy and registry credentials. Without a server, it talks to the registry with `~/.docker/config.json` and checks the signer recorded in the lock.
 - **One manifest per component,** not an image index: no planned component has per-platform files. An index can come later without changing references.
 - **`kiln component publish`** signs with a P-256 key (`--key`) or not at all (`--no-sign`). Keyless signatures are made with `cosign sign` (v3) in GitHub or GitLab CI; Kiln verifies both. `--keyless` comes later.
 - **The first-party set lives in `components/` in the Kiln repo,** tagged `<name>/vX.Y.Z`, published by Kiln's own pipeline and signed with a Kiln project key whose public half is built into Kiln. Rotating it takes a Kiln release.
@@ -74,7 +74,7 @@ Each phase ends with something that runs. After every phase, `just test` (with `
 
 **Protects against:**
 - **Injection through inputs.** Inputs reach code as env vars and files, never as script text (GitHub's `${{ inputs.x }}` in `run:`, GitLab's `$[[ ]]`).
-- **A tag repointed upstream** (tj-actions in 2025; trivy-action in 2026, where 75 of its 76 tags were force-pushed). Pipelines use digests from `kiln.lock`, so a moved tag changes nothing. `kiln components update` reports the move as a probable compromise instead of taking it (C2).
+- **A tag repointed upstream** (tj-actions in 2025; trivy-action in 2026, where 75 of its 76 tags were force-pushed). Pipelines use digests from `kiln.lock`, so a moved tag changes nothing. `kiln component update` reports the move as a probable compromise instead of taking it (C2).
 - **A malicious new version** that looks like a normal release. A 3-day cooldown holds third-party versions back, and the update diff calls out new secrets, new hosts and a switch to `runs: job` (C2).
 - **Earlier steps reading a component's secret.** A `runs: container` component runs in its own container and PID namespace. Processes left behind by earlier steps can't read its environment or memory.
 - **Install scripts stealing registry credentials.** The `.npmrc` that `npm-auth` writes is only there during the steps granted `NPM_TOKEN`, so `npm ci` without the grant doesn't see it.
@@ -247,12 +247,12 @@ jobs:
   - the image digest.
 
   There's no nesting, so the closure is one level deep. The compiler refuses a published component that isn't in the lock. Local components need no entry: the commit pins them.
-- **`kiln components update [name]`:**
+- **`kiln component update [name]`:**
   - re-resolves and shows the manifest diff, with new secrets, new network hosts, new or changed `exports: files` paths and a switch to `runs: job` called out;
   - writes the lock;
   - `--verify` checks the lock is current, for a required check.
 - **The tag-move alarm:** a locked version whose tag now points to another digest is an error, not an update.
-- **A lock entry's version is its digest's:** the first time a server sees a `kiln.lock` entry, it checks that the version's tag (`1.2.3` or `v1.2.3`) points at the locked digest, and remembers the answer per org, repository and version (`component_tags`); a version with no tag, or whose tag names another digest, is refused, and so is one not written as `kiln components update` writes it (`1.2.3`, no `v`). Otherwise editing only the version in the lock would pass a policy block of `repository@version` or the `uses:` range. `kiln local run` without a server trusts the digest, as before.
+- **A lock entry's version is its digest's:** the first time a server sees a `kiln.lock` entry, it checks that the version's tag (`1.2.3` or `v1.2.3`) points at the locked digest, and remembers the answer per org, repository and version (`component_tags`); a version with no tag, or whose tag names another digest, is refused, and so is one not written as `kiln component update` writes it (`1.2.3`, no `v`). Otherwise editing only the version in the lock would pass a policy block of `repository@version` or the `uses:` range. `kiln local run` without a server trusts the digest, as before.
 - **The cooldown:**
   - a third-party version must be 3 days old before `update` takes it;
   - first-party and the org's own components never wait;
@@ -400,7 +400,7 @@ What C1 left for later:
 
 ### Phase C2: Publishing, lock and trust (built 2026-11-28)
 - [x] The artifact format, and `kiln component publish` (push, attach the signature): `crates/kiln-oci` (references, versions, the artifact, registries through `oci-client`, key signing and verification of key and keyless bundles through `sigstore-verify`), `kiln component publish --key | --no-sign`. Tested against zot (referrers API) and registry:3 (the referrers tag).
-- [x] `kiln.lock` (`crates/kiln-pipeline/src/lock.rs`), the compiler's check against it (`compile_with_published`, IR `Component.published`), and `kiln components update` (diff, tag-move alarm, cooldown, `--now --reason`, `--verify`), without a server so far: registries directly, `kiln/` verified with the project key, third-party signers with `--signer`. `kiln local run` fetches locked digests into `<cache>/components/`, pruned after 7 days unused. The digest pins the content, so a run doesn't re-verify the signature.
+- [x] `kiln.lock` (`crates/kiln-pipeline/src/lock.rs`), the compiler's check against it (`compile_with_published`, IR `Component.published`), and `kiln component update` (diff, tag-move alarm, cooldown, `--now --reason`, `--verify`), without a server so far: registries directly, `kiln/` verified with the project key, third-party signers with `--signer`. `kiln local run` fetches locked digests into `<cache>/components/`, pruned after 7 days unused. The digest pins the content, so a run doesn't re-verify the signature.
 - [x] Server (built 2026-11-28):
   - registry credentials in the server config (`[[components.registries]]`);
   - a resolver on `oci-client`;
@@ -408,7 +408,7 @@ What C1 left for later:
   - the per-org policy from `[components]`;
   - the artifact cache by digest and a runner endpoint;
   - the seal: a secret set with `--component kiln/deploy` goes only to steps running it, and those steps can't set `env:` or `dir:` (reason code `config`); refused at assignment;
-  - the CLI through the server when logged in: `POST /orgs/{org}/components/resolve` for `kiln components update`, `GET /orgs/{org}/components/{digest}/files` for `kiln local run`.
+  - the CLI through the server when logged in: `POST /orgs/{org}/components/resolve` for `kiln component update`, `GET /orgs/{org}/components/{digest}/files` for `kiln local run`.
 - [x] Runner: fetch components by digest from the server, and pull images by digest. The files come through the assignment (`JobAssignment.components`, presigned blob URLs, checked against their SHA-256), so a runner never talks to a component's registry.
 - [x] `components/` in the Kiln repo (components/README.md):
   - `install-release`, `setup-go`, `npm-auth`, `oci-login` and `maven-settings` (`runs: job`). The credential files are exported tied to their secret, so removing them after each granted step is oci-login's logout;
@@ -443,7 +443,7 @@ Built in four commits after the docs (plan approved 2026-11-28):
     - `inputs.*` in `runs-on`;
     - `kiln component test` examples for templates;
     - outputs of the caller's steps, read from other jobs.
-- [x] **B. Published templates** (built 2026-11-28): refs collected in two passes (the pipeline's, then its templates'), in the CLI, the server and `kiln components update`; one flat closure in `kiln.lock`.
+- [x] **B. Published templates** (built 2026-11-28): refs collected in two passes (the pipeline's, then its templates'), in the CLI, the server and `kiln component update`; one flat closure in `kiln.lock`.
 - [x] **C. Guards** (built 2026-11-29; `crates/kiln-executor/src/docker/gateway.rs`, `crates/kiln-engine/src/guard.rs`, table `job_guard_hosts`):
   - `guards:`, `lifetime: job`, `needs: { gateway: true }` and the policy;
   - the gateway network, the route contract and dind's `--dns`;

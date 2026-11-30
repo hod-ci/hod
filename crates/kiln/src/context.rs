@@ -233,7 +233,7 @@ pub(crate) fn run_of_head(api: &Api, org: &str, wait: Duration) -> Result<RunRef
             if !checkout.head_is_pushed() {
                 msg.push_str("\n  HEAD isn't pushed: git push, then kiln watch");
             } else {
-                msg.push_str("\n  does the pipeline's on: match this push? kiln webhooks deliveries shows what the server received");
+                msg.push_str("\n  does the pipeline's on: match this push? kiln webhook deliveries shows what the server received");
             }
             return Err(anyhow::Error::msg(msg));
         }

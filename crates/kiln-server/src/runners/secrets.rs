@@ -170,7 +170,7 @@ fn granted(job: &Job<'_>, vars: &VarValues) -> BTreeMap<String, Vec<usize>> {
 }
 
 /// Whether a secret's rule holds for the job's event; an empty rule always
-/// does. The rule sees `event` only, as `kiln secrets set --rule` checked.
+/// does. The rule sees `event` only, as `kiln secret set --rule` checked.
 fn rule_holds(job: &Job<'_>, row: &SealedRow) -> Result<bool, Refusal> {
     if row.rule.is_empty() {
         return Ok(true);

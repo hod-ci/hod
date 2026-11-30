@@ -1,7 +1,7 @@
 # kiln.lock
 
 `kiln.lock`, at the repository root, pins the published components a
-pipeline uses (docs/design/components.md, section 8). `kiln components
+pipeline uses (docs/design/components.md, section 8). `kiln component
 update` writes it; the compiler refuses a published `uses:` that isn't in
 it. Local components (`uses: ./…`) need no entry: the commit pins them.
 Templates (a job's `uses:`) are locked the same way, and so are the
@@ -9,7 +9,7 @@ published components a template's steps use: one flat list for the whole
 pipeline, found by reading each template's `component.yaml`.
 
 ```yaml
-# kiln.lock: written by `kiln components update`; don't edit by hand
+# kiln.lock: written by `kiln component update`; don't edit by hand
 version: 1
 components:
   "kiln/setup-go@v1":
@@ -43,6 +43,6 @@ components:
 For a dependency bot (a Renovate manager): the reference's `@v1` is the
 range; a new version is the highest exact semver tag in that range in the
 repository, and updating an entry means a new `version` and `digest` (and
-the signer and time, which only `kiln components update` can verify).
+the signer and time, which only `kiln component update` can verify).
 A locked version whose tag points at another digest is a moved tag: `kiln
 components update` refuses it as a probable compromise.

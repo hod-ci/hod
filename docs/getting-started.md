@@ -106,7 +106,7 @@ jobs:
 
 What each part does:
 
-- **`on`** says which events a forge would start runs for: pushes to `main` and tags starting with `v`, and pull requests. Schedules aren't here: they are created on the server (`kiln schedules create nightly --cron 'H 3 * * *'`), and every pipeline runs on its project's schedules. `kiln local run` runs your jobs whatever `on` says, so you can try any event; `kiln plan` shows whether it would trigger.
+- **`on`** says which events a forge would start runs for: pushes to `main` and tags starting with `v`, and pull requests. Schedules aren't here: they are created on the server (`kiln schedule create nightly --cron 'H 3 * * *'`), and every pipeline runs on its project's schedules. `kiln local run` runs your jobs whatever `on` says, so you can try any event; `kiln plan` shows whether it would trigger.
 - **`vars`** are named [CEL](https://cel.dev) expressions, computed once per run, that other expressions read as `vars.<name>`.
 - **`if`** on a job or a step is a CEL expression. Every expression is type-checked when the pipeline is compiled, so a typo in a field name is an error from `kiln validate`, not a job that silently never runs. Quote expressions that start with `!` or contain `: ` (YAML would read them otherwise).
 - **`needs`** orders jobs. A job runs when every job it needs succeeded, and is skipped otherwise, unless its `if` reads their results (`if: jobs.test.result == "failure"` runs a job when `test` failed). Jobs without `needs` between them run at the same time.
@@ -238,7 +238,7 @@ Kiln looks like GitHub Actions on purpose, but it isn't compatible with it, and 
 | `timeout-minutes: 30` | `timeout: 30m` |
 | `continue-on-error: true` | `allow_failure: true` |
 | `concurrency: {group: ..., cancel-in-progress: true}` | `concurrency: {group: ..., policy: cancel_other}` |
-| `on: schedule: - cron: ...` | `kiln schedules create nightly --cron '...'` on the server |
+| `on: schedule: - cron: ...` | `kiln schedule create nightly --cron '...'` on the server |
 | job `outputs:` from `$GITHUB_OUTPUT` | `outputs: {version: string}` on a step, written to `$KILN_OUTPUTS/version` |
 | a step's `uses:` of a third-party action | a component: `uses: ./.kiln/components/<name>` or a published one such as `kiln/setup-go@v1` ([components.md](design/components.md)) |
 | a reusable workflow (`uses: org/repo/.github/workflows/x.yml@v1` on a job) | a template: `uses:` on the job, `with:` for its inputs, `secrets: {its_name: YOUR_SECRET}` ([components.md](design/components.md), section 9) |

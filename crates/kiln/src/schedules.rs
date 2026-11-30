@@ -1,4 +1,4 @@
-//! `kiln schedules`: a server's schedules (docs/design/scheduling.md,
+//! `kiln schedule`: a server's schedules (docs/design/scheduling.md,
 //! ADR-0017). Schedules live on the server, not in the pipeline; the
 //! project comes from `--project` or the checkout.
 
@@ -17,7 +17,7 @@ use crate::output::OutputArg;
 use crate::output::{duration, table};
 use crate::runner_tokens::parse_duration;
 
-/// `kiln schedules`.
+/// `kiln schedule`.
 #[derive(Subcommand)]
 pub(crate) enum SchedulesCmd {
     /// List schedules: when each fires next and what its last fire did
@@ -26,9 +26,9 @@ pub(crate) enum SchedulesCmd {
     View(NameArgs),
     /// Create a schedule; every pipeline runs on its project's schedules
     #[command(after_help = "Examples:
-  kiln schedules create nightly --cron '0 3 * * *'
-  kiln schedules create nightly --cron 'H 3 * * 1-5' --timezone Europe/Berlin
-  kiln schedules create release-check --cron @daily --branch release/1.x --only-if-changed
+  kiln schedule create nightly --cron '0 3 * * *'
+  kiln schedule create nightly --cron 'H 3 * * 1-5' --timezone Europe/Berlin
+  kiln schedule create release-check --cron @daily --branch release/1.x --only-if-changed
 
 H in a field is one value hashed from the schedule, the same every time:
 'H 3 * * *' fires at one fixed minute past 3, so schedules spread out.")]
@@ -67,7 +67,7 @@ pub(crate) struct NameArgs {
     output: OutputArg,
 }
 
-/// `kiln schedules list`.
+/// `kiln schedule list`.
 #[derive(Args)]
 pub(crate) struct ListArgs {
     /// Only this project's schedules [default: this checkout's project]
@@ -84,7 +84,7 @@ pub(crate) struct ListArgs {
     output: OutputArg,
 }
 
-/// `kiln schedules create`.
+/// `kiln schedule create`.
 #[derive(Args)]
 pub(crate) struct CreateArgs {
     /// Its name: event.name and KILN_SCHEDULE in its runs
@@ -115,7 +115,7 @@ pub(crate) struct CreateArgs {
     output: OutputArg,
 }
 
-/// `kiln schedules edit`.
+/// `kiln schedule edit`.
 #[derive(Args)]
 pub(crate) struct EditArgs {
     /// The schedule's name
@@ -145,7 +145,7 @@ pub(crate) struct EditArgs {
     output: OutputArg,
 }
 
-/// `kiln schedules history`.
+/// `kiln schedule history`.
 #[derive(Args)]
 pub(crate) struct HistoryArgs {
     /// The schedule's name
@@ -167,7 +167,7 @@ fn parse_overlap(s: &str) -> std::result::Result<Overlap, String> {
     })
 }
 
-/// Runs `kiln schedules`.
+/// Runs `kiln schedule`.
 pub(crate) fn run(cmd: SchedulesCmd, server: &ServerArgs) -> Result<ExitCode> {
     let api = Api::new(server)?;
     let org = api.org()?;
@@ -231,7 +231,7 @@ pub(crate) fn run(cmd: SchedulesCmd, server: &ServerArgs) -> Result<ExitCode> {
             let f: Fire = api.send(api.post(&format!("{path}/run")))?;
             a.output.print(&f, || {
                 format!(
-                    "schedule {} fires now; its run starts in the background\n  kiln schedules history {} shows it\n",
+                    "schedule {} fires now; its run starts in the background\n  kiln schedule history {} shows it\n",
                     a.name, a.name
                 )
             })?;

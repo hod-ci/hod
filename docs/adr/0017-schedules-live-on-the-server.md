@@ -11,12 +11,12 @@ Nightly builds, ecosystem runs and scans need runs that start from a clock. CI t
 Kiln's server reads a pipeline only when an event comes. Schedules in the file would need a sync on every push to every branch that may hold one, a check at fire time, and a way to seed repositories that never push.
 
 ## Decision
-- **A schedule is a server object**, per org and project like other per-org data ([ADR-0011](0011-multi-org.md)): created, changed, paused and deleted through the API and `kiln schedules`. `on: schedule` in a pipeline is an error that says so.
+- **A schedule is a server object**, per org and project like other per-org data ([ADR-0011](0011-multi-org.md)): created, changed, paused and deleted through the API and `kiln schedule`. `on: schedule` in a pipeline is an error that says so.
 - **Every pipeline runs on its project's schedules**, like a manual run. Jobs pick what runs with `event.type == "schedule"` and `event.name`, the schedule's name.
 - Fire times are five-field cron in an IANA time zone, with Jenkins' `H`. A schedule's `overlap` is its runs' concurrency group, and the server fires each slot once across servers.
 
 ## Consequences
 - Nothing to sync: no push is needed for a schedule to exist, change or stop, and any branch can have one.
 - Schedule changes aren't reviewed in pull requests. The org config repo can later declare schedules that the server applies into the same table, as forge connections will be (forges.md, section 1), so there is still one source.
-- A name in `event.name == "..."` isn't checked against the server's schedules when the pipeline compiles; a typo means the job never runs on that schedule. `kiln schedules` shows each schedule's last fire, and creating one compiles the pipeline and warns about what would stop its runs.
+- A name in `event.name == "..."` isn't checked against the server's schedules when the pipeline compiles; a typo means the job never runs on that schedule. `kiln schedule` shows each schedule's last fire, and creating one compiles the pipeline and warns about what would stop its runs.
 - Scheduled runs act as `schedule`, not as whoever created the schedule, so nothing stops when that person leaves (GitLab's "take ownership"). Service accounts come with RBAC (KIL-46).

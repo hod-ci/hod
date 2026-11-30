@@ -3,7 +3,7 @@
 //! ([`artifact`]), registries ([`registry`]) and Sigstore signatures
 //! ([`signature`]).
 //!
-//! Used by the CLI (`kiln component publish`, `kiln components update`), the
+//! Used by the CLI (`kiln component publish`, `kiln component update`), the
 //! server (resolving, verifying and caching) and the runner, so it is
 //! Apache-2.0 and depends on no server crate.
 
