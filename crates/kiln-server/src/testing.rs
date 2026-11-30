@@ -149,6 +149,7 @@ impl TestServer {
                 &crate::tokens::hash(&token),
                 kiln_store::SessionOwner::User(user),
                 Some("idp"),
+                None,
                 self.app.sessions,
             )
             .await

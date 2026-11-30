@@ -98,7 +98,7 @@ pub(super) async fn sign_in(
         None => kiln_store::SessionOwner::Admin(&admin),
     };
     app.store
-        .create_session(&tokens::hash(&session), owner, None, app.sessions)
+        .create_session(&tokens::hash(&session), owner, None, None, app.sessions)
         .await?;
     let max_age = app.sessions.max.as_secs();
     Ok(with_cookie(&app, &session, max_age))
@@ -185,11 +185,17 @@ pub(super) async fn current(
     let user = app.store.user(id).await?.ok_or_else(|| {
         ApiError::new(StatusCode::UNAUTHORIZED, "the user is gone: sign in again")
     })?;
+    // A personal token works in one org: the others don't exist for it.
+    let only = match caller.token() {
+        Some((org, _)) => Some(app.store.org_name(org).await?),
+        None => None,
+    };
     let orgs = app
         .store
         .user_orgs(id)
         .await?
         .into_iter()
+        .filter(|(org, _)| only.as_ref().is_none_or(|o| o == org))
         .map(|(org, role)| Membership {
             org,
             role: super::members::org_role_to_api(role),

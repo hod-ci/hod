@@ -178,17 +178,25 @@ async fn user_sessions_end_with_the_user() {
     };
     let limits = SessionLimits::default();
     let alice = user(&store, "alice").await;
+    let an_hour_ago = store.clock().now() - std::time::Duration::from_secs(3600);
     store
         .create_session(
             b"user-session",
             SessionOwner::User(alice),
             Some("okta"),
+            Some(an_hour_ago),
             limits,
         )
         .await
         .unwrap();
     store
-        .create_session(b"admin-session", SessionOwner::Admin(b"fp"), None, limits)
+        .create_session(
+            b"admin-session",
+            SessionOwner::Admin(b"fp"),
+            None,
+            None,
+            limits,
+        )
         .await
         .unwrap();
 
@@ -208,7 +216,8 @@ async fn user_sessions_end_with_the_user() {
         .unwrap()
         .unwrap();
     assert_eq!(s.provider.as_deref(), Some("okta"));
-    assert!(s.authenticated_at <= s.expires_at);
+    // The provider's own sign-in time, not the session's start.
+    assert!((s.authenticated_at - an_hour_ago).abs() < time::Duration::seconds(1));
     // An admin session ends with the admin token; a user's doesn't.
     assert_eq!(live(b"admin-session", b"other").await, None);
 

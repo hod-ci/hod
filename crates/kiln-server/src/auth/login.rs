@@ -323,6 +323,8 @@ async fn callback_inner(
         tracing::error!(error = %e, "reading role rules");
         Fail("server_error")
     })?;
+    // When the provider says the user last signed in to it: OIDC only.
+    let mut auth_time = None;
     let who = if provider == GITHUB_PROVIDER
         && let Some((g, issuer)) = &app.sign_in.github
     {
@@ -368,6 +370,13 @@ async fn callback_inner(
             );
             return Err(Fail("reauth_failed"));
         }
+        // A sign-in the provider waved through on an older session of its
+        // own counts from then, so it doesn't pass for a recent one.
+        auth_time = id
+            .claims
+            .get("auth_time")
+            .and_then(Value::as_i64)
+            .and_then(|t| time::OffsetDateTime::from_unix_timestamp(t).ok());
         oidc_who(c.issuer(), id.subject, id.claims)
     } else {
         return Err(Fail("unknown_provider"));
@@ -439,6 +448,7 @@ async fn callback_inner(
             &tokens::hash(&session),
             SessionOwner::User(user.id),
             Some(provider),
+            auth_time,
             app.sessions,
         )
         .await

@@ -252,18 +252,35 @@ impl Store {
     }
 
     /// Disables or enables `user`. A disabled user is treated as signed out
-    /// everywhere and can't sign in. Whether the user exists.
+    /// everywhere and can't sign in: the streams their sessions and
+    /// personal tokens opened end. Whether the user exists.
     pub async fn set_user_disabled(&self, user: UserId, disabled: bool) -> Result<bool> {
-        Ok(sqlx::query!(
+        let mut tx = self.pool.begin().await?;
+        let found = sqlx::query!(
             "UPDATE users SET disabled_at = CASE WHEN $2 THEN COALESCE(disabled_at, kiln_now()) END
              WHERE id = $1",
             user.as_uuid(),
             disabled
         )
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await?
         .rows_affected()
-            == 1)
+            == 1;
+        if found && disabled {
+            let hashes = sqlx::query_scalar!(
+                r#"SELECT token_hash AS "hash!" FROM ui_sessions WHERE user_id = $1
+                   UNION ALL
+                   SELECT token_hash FROM personal_tokens WHERE user_id = $1"#,
+                user.as_uuid()
+            )
+            .fetch_all(&mut *tx)
+            .await?;
+            for hash in hashes {
+                announce_access(&mut *tx, &AccessChange::Session(hash)).await?;
+            }
+        }
+        tx.commit().await?;
+        Ok(found)
     }
 
     /// The orgs `user` has a role in, by name, with that role.

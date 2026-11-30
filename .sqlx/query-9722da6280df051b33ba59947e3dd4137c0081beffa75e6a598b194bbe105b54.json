@@ -1,0 +1,19 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO ui_sessions\n                 (token_hash, admin, user_id, expires_at, authenticated_at, provider)\n             VALUES ($1, $2, $3, kiln_now() + make_interval(secs => $4),\n                     LEAST(COALESCE($6, kiln_now()), kiln_now()), $5)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Bytea",
+        "Uuid",
+        "Float8",
+        "Text",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9722da6280df051b33ba59947e3dd4137c0081beffa75e6a598b194bbe105b54"
+}

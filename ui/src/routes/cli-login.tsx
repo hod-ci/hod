@@ -155,7 +155,10 @@ function CliLogin() {
           , never more than you can
         </dd>
         <dt className="text-secondary">Lasts</dt>
-        <dd>{search.days ?? 30} days, or until you revoke it</dd>
+        <dd>
+          {search.days ? `${search.days} days` : "30 days (fewer if the org's limit is lower)"}, or
+          until you revoke it
+        </dd>
       </dl>
       {approve.error && !isReauth(approve.error) && <ErrorPanel error={approve.error} />}
       <div className="flex gap-2 pt-2">

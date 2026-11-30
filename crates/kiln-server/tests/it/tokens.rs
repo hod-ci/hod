@@ -483,3 +483,26 @@ async fn revoking_a_token_ends_its_streams() {
         .await
         .expect("the stream ends");
 }
+
+#[tokio::test]
+async fn disabling_a_user_ends_their_token_streams() {
+    let Some(t) = Setup::new().await else {
+        return;
+    };
+    let (id, owner) = t.user("olive", Some("owner")).await;
+    let token = t.token(&owner, "read").await;
+    let mut events = t.stream("/orgs/acme/events", &token).await;
+    t.s.app.store.set_user_disabled(id, true).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(10), crate::auth::closes(&mut events))
+        .await
+        .expect("the stream ends");
+    let (status, _) = call(
+        &t,
+        Method::GET,
+        "/orgs/acme/projects/APP/runs",
+        &token,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}

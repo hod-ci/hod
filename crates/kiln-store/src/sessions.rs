@@ -104,11 +104,15 @@ impl Store {
     }
 
     /// Starts a session for `owner`, signed in through `provider` if one.
+    /// `authenticated_at` is when the provider says the user last proved
+    /// who they are (OIDC's `auth_time`), for step-up; without it, or if
+    /// it's in the future, now.
     pub async fn create_session(
         &self,
         token_hash: &[u8],
         owner: SessionOwner<'_>,
         provider: Option<&str>,
+        authenticated_at: Option<OffsetDateTime>,
         limits: SessionLimits,
     ) -> Result<()> {
         let (admin, user) = match owner {
@@ -118,12 +122,14 @@ impl Store {
         sqlx::query!(
             "INSERT INTO ui_sessions
                  (token_hash, admin, user_id, expires_at, authenticated_at, provider)
-             VALUES ($1, $2, $3, kiln_now() + make_interval(secs => $4), kiln_now(), $5)",
+             VALUES ($1, $2, $3, kiln_now() + make_interval(secs => $4),
+                     LEAST(COALESCE($6, kiln_now()), kiln_now()), $5)",
             token_hash,
             admin,
             user,
             limits.max.as_secs_f64(),
-            provider
+            provider,
+            authenticated_at
         )
         .execute(&self.pool)
         .await?;

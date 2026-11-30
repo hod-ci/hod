@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT token_hash AS \"hash!\" FROM ui_sessions WHERE user_id = $1\n                   UNION ALL\n                   SELECT token_hash FROM personal_tokens WHERE user_id = $1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "hash!",
+        "type_info": "Bytea",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "680ef76e9a9e63325df00a7f88ef82cf070ebdab6126eff80e8676a28ed3abeb"
+}

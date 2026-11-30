@@ -275,10 +275,12 @@ pub(super) async fn revoke_token(
     // Owners revoke anyone's; everyone else only their own.
     let (org_id, user, action) = match caller.org(&app, &org, Action::OrgTokens).await {
         Ok(access) => (access.org(), None, Action::OrgTokens),
-        Err(_) => {
+        // Not an owner: their own tokens only. Other errors stand.
+        Err(e) if matches!(e.status, StatusCode::FORBIDDEN | StatusCode::NOT_FOUND) => {
             let access = caller.org(&app, &org, Action::OwnTokens).await?;
             (access.org(), Some(user_of(&caller)?), Action::OwnTokens)
         }
+        Err(e) => return Err(e),
     };
     let missing = || ApiError::not_found(format!("no token {id:?}"));
     let uuid = Uuid::parse_str(&id).map_err(|_| missing())?;

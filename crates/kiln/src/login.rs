@@ -358,7 +358,10 @@ fn callback(mut stream: TcpStream, state: &str) -> Option<Result<String>> {
             "kiln login: the token was not approved in the browser ({e})"
         )));
     }
-    let code = q("code")?;
+    let Some(code) = q("code") else {
+        let _ = respond(&mut stream, "400 Bad Request", "No code in the address.");
+        return None;
+    };
     let _ = respond(
         &mut stream,
         "200 OK",

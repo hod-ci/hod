@@ -687,7 +687,16 @@ async fn step_up_signs_in_again_through_the_provider() {
     let fresh = finish(&s, &c, &at).await.unwrap();
     assert_eq!(runner_token(&fresh).await.status(), StatusCode::CREATED);
 
-    // An ordinary sign-in doesn't ask the provider for one.
-    to_callback(&s, &c, "idp").await;
+    // An ordinary sign-in doesn't ask the provider for one, and one the
+    // provider waved through on an hour-old sign-in of its own isn't
+    // recent either.
+    idp.knobs(IdpKnobs {
+        auth_time_ahead: i64::try_from(ahead).unwrap() - 3600,
+        ..IdpKnobs::default()
+    });
+    let at = to_callback(&s, &c, "idp").await;
     assert_eq!(idp.last_authorize("prompt"), None);
+    let silent = finish(&s, &c, &at).await.unwrap();
+    let r = runner_token(&silent).await;
+    assert_eq!(r.status(), StatusCode::UNAUTHORIZED);
 }
