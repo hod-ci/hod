@@ -1,0 +1,9 @@
+# pnpm settings (pnpm 11), the same supply-chain defaults as ui/: packages
+# must be three days old before they're installed, and no dependency runs
+# install scripts. vue-demi (inside Scalar's API reference) has one that
+# picks a Vue version; Vue 3 is its default, so it never needs to run.
+minimumReleaseAge: 4320
+strictDepBuilds: true
+blockExoticSubdeps: true
+allowBuilds:
+  vue-demi: false

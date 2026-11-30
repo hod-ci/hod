@@ -1,4 +1,4 @@
-Kiln is licensed in two parts.
+Kiln is licensed in three parts.
 
 The kiln command line (`kiln local run`, `kiln runner` and the client commands),
 the kiln-runner binary, and everything they are built from are licensed
@@ -14,6 +14,12 @@ The server is licensed under the GNU Affero General Public License, version 3
 only (LICENSES/AGPL-3.0-only.txt):
 
   crates/kiln-server, crates/kiln-store, crates/kiln-forge.
+
+The documentation's text, the pages in docs/content/, is licensed under the
+Creative Commons Attribution 4.0 International License
+(LICENSES/CC-BY-4.0.txt). The code samples in those pages, and the example
+files in docs/examples/, are Apache-2.0, so they can be copied into any
+project.
 
 Each crate's Cargo.toml states its license. Copyright (c) 2026 Itay Porezky.
 

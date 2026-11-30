@@ -4,7 +4,7 @@ Kiln is written in Rust ([ADR-0007](design/adr/0007-rust.md)). Read [ARCHITECTUR
 
 ## Contributor License Agreement
 
-Contributions to Kiln are under a contributor license agreement ([CLA.md](CLA.md), based on the Harmony agreements). You keep the copyright in your work. The agreement lets the project also offer Kiln under other terms, such as a hosted service built on the AGPL server ([ADR-0011](design/adr/0011-multi-org.md#self-hosted-and-saas)), and promises that your contribution stays available under the licence it was submitted under (Apache-2.0 or AGPL-3.0-only, see [LICENSE](LICENSE)). It covers the whole repository.
+Contributions to Kiln are under a contributor license agreement ([CLA.md](CLA.md), based on the Harmony agreements). You keep the copyright in your work. The agreement lets the project also offer Kiln under other terms, such as a hosted service built on the AGPL server ([ADR-0011](design/adr/0011-multi-org.md#self-hosted-and-saas)), and promises that your contribution stays available under the licence it was submitted under (Apache-2.0, AGPL-3.0-only or, for the documentation, CC-BY-4.0, see [LICENSE](LICENSE)). It covers the whole repository.
 
 - **Individuals:** on your first pull request, the CLA Assistant bot asks you to sign with one click. The signature covers all your later pull requests, and the bot's check must pass before a pull request is merged.
 - **Companies:** if you contribute as part of your job, your employer signs the [entity agreement](CLA-entity.md) as well. Open an issue to ask the maintainer where to send it.

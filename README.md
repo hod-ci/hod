@@ -86,4 +86,4 @@ Tell us what was hard to express with the **Pipeline format** [issue template](h
 
 ## License
 
-The `kiln` CLI and `kiln-runner` are [Apache-2.0](LICENSES/Apache-2.0.txt), and the server is [AGPL-3.0-only](LICENSES/AGPL-3.0-only.txt). [LICENSE](LICENSE) lists which crates are which.
+The `kiln` CLI and `kiln-runner` are [Apache-2.0](LICENSES/Apache-2.0.txt), and the server is [AGPL-3.0-only](LICENSES/AGPL-3.0-only.txt). The documentation is [CC-BY-4.0](LICENSES/CC-BY-4.0.txt), with code samples under Apache-2.0. [LICENSE](LICENSE) lists which parts are which.

@@ -86,6 +86,32 @@ jobs:
           diff -q /tmp/schema.committed.d.ts src/api/schema.d.ts || { echo "the UI's API types are out of date: run just ui-types"; exit 1; }
       - run: cd ui && pnpm build
 
+  # The docs site (docs/, design/docs-site.md): lint, types, licences,
+  # and the build, which fails on dead links and anchors. It reads
+  # api/openapi.json for the API reference page.
+  docs:
+    if: changed("docs/**", "api/openapi.json", ".kiln/pipeline.yaml")
+    image: node:24-slim
+    cache:
+      - paths: [/opt/pnpm-store]
+        key_files: [docs/pnpm-lock.yaml]
+    env:
+      npm_config_store_dir: /opt/pnpm-store
+      pnpm_config_store_dir: /opt/pnpm-store
+    steps:
+      - run: corepack enable && cd docs && pnpm install --frozen-lockfile
+      - run: cd docs && pnpm check && pnpm licences
+      - run: cd docs && pnpm build
+
+  # External links in the docs, checked at night rather than on every pull
+  # request, so another site's outage never fails a build. The build
+  # checks internal links itself.
+  links:
+    if: event.type == "schedule" && event.name == "nightly"
+    image: lycheeverse/lychee:0.24.2-alpine
+    steps:
+      - run: lychee --no-progress --exclude-path docs/node_modules 'docs/content/**/*.md' 'docs/content/**/*.mdx' README.md
+
   celcheck:
     image: golang:1.27
     cache: [go]

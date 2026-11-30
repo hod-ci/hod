@@ -83,6 +83,23 @@ ui-check: ui-install
     cd ui && pnpm check && pnpm test && pnpm licences && pnpm types
     git diff --exit-code --stat -- ui/src/api/schema.d.ts || { echo "the UI's API types are out of date: run just ui-types"; exit 1; }
 
+# The docs site (docs/, design/docs-site.md), built with Rspress; needs
+# Node 24+ and pnpm 11+ like the UI. Install its packages
+docs-install:
+    cd docs && pnpm install --frozen-lockfile
+
+# The docs site's dev server, with live reload
+docs-dev: docs-install
+    cd docs && pnpm dev
+
+# Build the docs site into docs/doc_build; fails on dead links and anchors
+docs-build: docs-install
+    cd docs && pnpm build
+
+# Lint and type-check the docs site, check its licences, and build it
+docs-check: docs-install
+    cd docs && pnpm check && pnpm licences && pnpm build
+
 # Write the CLI's and the runner's Markdown references (docs/reference/cli.md,
 # runner.md) and the CLI's man pages (target/man) from their command trees
 cli-docs:
