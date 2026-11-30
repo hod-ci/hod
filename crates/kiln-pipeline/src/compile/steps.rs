@@ -105,6 +105,15 @@ impl Compiler<'_> {
             } else {
                 let entries = self.mapping(item, &what);
                 if entries.is_empty() {
+                    // `mapping` has already reported anything but `{}`.
+                    if matches!(&item.kind, Kind::Map(pairs) if pairs.is_empty()) {
+                        self.diags.add(
+                            item.pos,
+                            format!(
+                                "{what}: an empty entry; give paths and key_files, or a preset name"
+                            ),
+                        );
+                    }
                     continue;
                 }
                 self.check_keys(&entries, super::keys::CACHE_ENTRY_KEYS, &[], &what);
@@ -325,15 +334,11 @@ impl Compiler<'_> {
             let (name, env) = if matches!(item.kind, Kind::Map(_)) {
                 let entries = self.mapping(item, what);
                 self.check_keys(&entries, super::keys::SECRET_KEYS, &[], what);
-                let (mut name, mut env) = (None, String::new());
+                let (mut name, mut env) = (None, None);
                 for e in &entries {
                     match e.key.as_str() {
                         "name" => name = self.scalar(&e.value, &format!("{what}: name")),
-                        "env" => {
-                            env = self
-                                .scalar(&e.value, &format!("{what}: env"))
-                                .unwrap_or_default()
-                        }
+                        "env" => env = self.scalar(&e.value, &format!("{what}: env")),
                         _ => {}
                     }
                 }
@@ -347,7 +352,7 @@ impl Compiler<'_> {
                 (name, env)
             } else {
                 match self.scalar(item, &format!("{what} item")) {
-                    Some(name) => (name, String::new()),
+                    Some(name) => (name, None),
                     None => continue,
                 }
             };
@@ -363,6 +368,13 @@ impl Compiler<'_> {
                     .add(item.pos, format!("{what}: {name} is granted twice"));
                 continue;
             }
+            // No `env:` is a file-only grant; an empty one is a mistake.
+            if env.as_deref().is_some_and(|e| e.trim().is_empty()) {
+                self.diags
+                    .add(item.pos, format!("{what}: env must not be empty"));
+                continue;
+            }
+            let env = env.unwrap_or_default();
             if !env.is_empty() {
                 if !is_ident(&env) {
                     self.diags.add(

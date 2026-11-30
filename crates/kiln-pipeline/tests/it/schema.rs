@@ -282,6 +282,14 @@ fn near_misses_fail() {
             "an output type",
             "    steps:\n      - run: x\n        outputs: {v: number}\n",
         ),
+        (
+            "an empty cache entry",
+            "    cache: [{}]\n    steps:\n      - run: x\n",
+        ),
+        (
+            "an empty secret env",
+            "    secrets: [{name: A_KEY, env: \"\"}]\n    steps:\n      - run: x\n",
+        ),
         ("no steps", "    image: alpine\n"),
         (
             "a template caller's job key",

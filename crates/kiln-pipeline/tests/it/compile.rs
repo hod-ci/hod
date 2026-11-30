@@ -303,6 +303,16 @@ const ERROR_CASES: &[(&str, &str, &[&str])] = &[
         &[r#"env "a-b" is not a valid variable name"#],
     ),
     (
+        "secret env empty",
+        "version: 0\non: [push]\njobs:\n  a:\n    steps:\n      - run: x\n        secrets: [{name: A_KEY, env: \"\"}]\n",
+        &["step 1: secrets: env must not be empty"],
+    ),
+    (
+        "secret env blank on a job",
+        "version: 0\non: [push]\njobs:\n  a:\n    secrets: [{name: A_KEY, env: '  '}]\n    steps: [{run: x}]\n",
+        &["secrets: env must not be empty"],
+    ),
+    (
         "secret env can't be a builtin",
         "version: 0\non: [push]\njobs:\n  a:\n    steps:\n      - run: x\n        secrets: [{name: A_KEY, env: KILN_SECRETS}]\n",
         &["KILN_SECRETS is set by Kiln and can't be changed"],
@@ -444,6 +454,11 @@ const ERROR_CASES: &[(&str, &str, &[&str])] = &[
         "cache without key files",
         "version: 0\non: [push]\njobs:\n  a:\n    cache: [{paths: [~/.m2]}]\n    steps: [{run: x}]\n",
         &["job a: cache: needs at least one entry in key_files"],
+    ),
+    (
+        "cache entry empty",
+        "version: 0\non: [push]\njobs:\n  a:\n    cache: [{}]\n    steps: [{run: x}]\n",
+        &["job a: cache: an empty entry; give paths and key_files, or a preset name"],
     ),
     (
         "cache paths a shell would run",
