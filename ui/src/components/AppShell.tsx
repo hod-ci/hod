@@ -83,7 +83,8 @@ export function AppShell({
       <main
         className={
           run
-            ? 'flex w-full flex-1 flex-col px-6 py-5'
+            ? // A run page fits the window, as in the mockups; the log scrolls inside.
+              'flex h-[calc(100dvh-3rem)] min-h-[600px] w-full flex-col overflow-hidden px-6 py-5'
             : 'mx-auto w-full max-w-6xl flex-1 px-4 py-6'
         }
       >

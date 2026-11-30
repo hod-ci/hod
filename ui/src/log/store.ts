@@ -130,11 +130,24 @@ export class LogStore {
     return this.blocks.get(Math.floor((n - 1) / BLOCK))?.[(n - 1) % BLOCK]
   }
 
+  /** The block holding row `n`. */
+  static blockOf(n: number): number {
+    return Math.floor((n - 1) / BLOCK)
+  }
+
   /** Fetches the blocks holding rows `from`..`to` that aren't here yet. */
   ensure(from: number, to: number) {
-    const a = Math.max(0, Math.floor((Math.max(1, from) - 1) / BLOCK))
-    const b = Math.floor((Math.min(this.total, to) - 1) / BLOCK)
-    for (let i = a; i <= b; i++) {
+    const a = Math.max(0, LogStore.blockOf(Math.max(1, from)))
+    const b = LogStore.blockOf(Math.min(this.total, to))
+    const blocks: number[] = []
+    for (let i = a; i <= b; i++) blocks.push(i)
+    this.ensureBlocks(blocks)
+  }
+
+  /** Fetches these blocks, unless they're here or on their way. */
+  ensureBlocks(blocks: Iterable<number>) {
+    for (const i of blocks) {
+      if (i < 0 || i * BLOCK >= this.total) continue
       const block = this.blocks.get(i)
       const full = Math.min(BLOCK, this.total - i * BLOCK)
       if (block && block.filter(Boolean).length >= full) {

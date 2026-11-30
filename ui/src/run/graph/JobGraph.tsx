@@ -224,6 +224,9 @@ export function useJobGraph(run: Run, selected: string | undefined) {
       draggable: false,
       selectable: false,
       focusable: false,
+      // React Flow turns pointer events off for nodes nobody can drag or
+      // select; these hold links and buttons.
+      style: { pointerEvents: 'all' },
       width: n.kind === 'block' ? blockWidth(n.jobs.length) : NODE_W,
       height: h,
     }
@@ -275,7 +278,7 @@ function Graph({ org, run, selected }: { org: string; run: Run; selected?: strin
   }, [signature, height])
   return (
     <GraphCtx value={{ org, run, selected, now, toggle: g.toggle }}>
-      <div style={{ height }} className="kiln-graph relative">
+      <div style={{ height, maxHeight: '34dvh' }} className="kiln-graph relative">
         <button
           type="button"
           onClick={() => void flow.fitView({ padding: 0.08, maxZoom: 1, duration: 200 })}

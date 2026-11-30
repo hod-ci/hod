@@ -143,7 +143,7 @@ export function LogView({
     <section
       ref={section}
       aria-label="Log"
-      className="flex min-h-[420px] min-w-0 flex-col overflow-hidden rounded-xl border border-subtle bg-surface"
+      className="flex min-h-[320px] min-w-0 flex-col overflow-hidden rounded-xl border border-subtle bg-surface"
     >
       <div className="flex h-11 shrink-0 items-center gap-2 border-subtle border-b px-3 text-[12px]">
         <h2 className="min-w-0 truncate font-mono text-[12.5px] text-primary">{title}</h2>

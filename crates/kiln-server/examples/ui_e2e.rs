@@ -1,10 +1,83 @@
-//! A server for the web UI's end-to-end tests (ui/e2e, `just ui-e2e`): a
-//! [`TestServer`] with a fresh test database on `KILN_E2E_PORT`, org
-//! `acme`, the test admin token, and a git repository with a pipeline to
-//! trigger. It writes `{url, token, repo_url, sha}` to `KILN_E2E_INFO`,
-//! then serves until killed. Build it with the `ui` feature to serve the UI.
+//! A server for the web UI's end-to-end tests (ui/e2e, `just ui-e2e`) and
+//! for trying the UI by hand: a [`TestServer`] with a fresh test database
+//! on `KILN_E2E_PORT`, org `acme`, the test admin token, and two
+//! repositories. The first has a one-job pipeline no runner takes, for
+//! tests that trigger runs themselves. The second's pipeline runs on a
+//! fake runner (over the runner protocol, no Docker, label `fake`) that
+//! plays a script for every job: `it` fails with tagged errors, `test (3)`
+//! keeps printing for ten minutes, `bulk` prints 200,000 lines, the rest
+//! pass, with colours, groups and a progress bar. It triggers one run of
+//! the second, writes `{url, token, repo_url, sha, project, run}` to
+//! `KILN_E2E_INFO` (the first repository; the demo run), then serves until
+//! killed. Build it with the `ui` feature to serve the UI.
 
-use kiln_server::testing::{GitRepo, TEST_TOKEN, TestOptions, TestServer};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use buffa::MessageField;
+use connectrpc::client::{ClientConfig, HttpClient};
+use kiln_pipeline::ir;
+use kiln_runner_proto::connect::kiln::runner::v1::RunnerServiceClient;
+use kiln_runner_proto::kiln::runner::v1 as rp;
+use kiln_server::testing::{GitRepo, TEST_RUNNER_TOKEN, TEST_TOKEN, TestOptions, TestServer};
+use rp::__buffa::oneof::{job_event, log_chunk, runner_action};
+
+const PIPELINE: &str = r#"version: 0
+on: [push]
+jobs:
+  lint:
+    runs-on: [fake]
+    steps:
+      - name: fmt
+        run: cargo fmt --check
+      - name: clippy
+        run: cargo clippy --workspace -- -D warnings
+  build:
+    runs-on: [fake]
+    steps:
+      - name: compile
+        run: cargo build --workspace
+  test:
+    runs-on: [fake]
+    needs: [build]
+    matrix:
+      shard: ['1', '2', '3', '4', '5', '6', '7', '8']
+    steps:
+      - name: nextest
+        env:
+          SHARD: "${{ matrix.shard }}"
+        run: cargo nextest run --partition count:$SHARD/8
+  it:
+    runs-on: [fake]
+    needs: [build]
+    steps:
+      - name: start postgres
+        run: docker compose up -d postgres
+      - name: integration tests
+        run: cargo test --test it
+  bulk:
+    runs-on: [fake]
+    steps:
+      - name: print a lot
+        run: ./print-a-lot.sh
+  publish:
+    runs-on: [fake]
+    needs: [test, it, lint]
+    steps:
+      - name: publish
+        run: ./publish.sh
+"#;
+
+type Client = RunnerServiceClient<HttpClient>;
+
+fn client(url: &str, token: Option<&str>) -> Client {
+    let mut config = ClientConfig::new(url.parse().expect("server URL"));
+    if let Some(t) = token {
+        config = config.with_default_header("authorization", format!("Bearer {t}"));
+    }
+    RunnerServiceClient::new(HttpClient::plaintext(), config)
+}
 
 #[tokio::main]
 async fn main() {
@@ -25,15 +98,35 @@ async fn main() {
         "ui-e2e",
         &[(
             ".kiln/pipeline.yaml",
-            "version: 0\non: [push]\njobs:\n  build:\n    steps: [{run: echo hi}]\n",
+            "version: 0\non: [push]\njobs:\n  build:\n    runs-on: [linux]\n    steps: [{run: echo hi}]\n",
         )],
     );
     let sha = repo.git(&["rev-parse", "HEAD"]).trim().to_string();
+    let demo = GitRepo::new("demo", &[(".kiln/pipeline.yaml", PIPELINE)]);
+    let demo_sha = demo.git(&["rev-parse", "HEAD"]).trim().to_string();
+
+    let url = server.url.clone();
+    tokio::spawn(async move { run_fake_runner(url).await });
+
+    // One run to look at straight away.
+    let run: serde_json::Value = kiln_tls::client()
+        .post(format!("{}/api/v1/orgs/acme/runs", server.url))
+        .bearer_auth(TEST_TOKEN)
+        .json(&serde_json::json!({ "repo_url": demo.url(), "sha": demo_sha }))
+        .send()
+        .await
+        .expect("triggering a run")
+        .json()
+        .await
+        .expect("the run");
+
     let info = serde_json::json!({
         "url": server.url,
         "token": TEST_TOKEN,
         "repo_url": repo.url(),
         "sha": sha,
+        "project": run["project"],
+        "run": run["number"],
     });
     if let Ok(path) = std::env::var("KILN_E2E_INFO") {
         let path = std::path::Path::new(&path);
@@ -45,5 +138,400 @@ async fn main() {
     println!("{info}");
     // Serves until killed; the repository and the database go with it.
     std::future::pending::<()>().await;
-    drop((server, repo));
+    drop((server, repo, demo));
+}
+
+/// Registers, then syncs every half second: takes what it's given, plays
+/// each job's script in a task of its own, and reports running jobs so
+/// their leases are renewed.
+async fn run_fake_runner(url: String) {
+    let key = kiln_runner_proto::identity::generate().expect("a key");
+    let reg = client(&url, None)
+        .register_runner(rp::RegisterRunnerRequest {
+            registration_token: TEST_RUNNER_TOKEN.into(),
+            public_key: key.verifying_key().to_bytes().to_vec(),
+            info: MessageField::some(rp::RunnerInfo {
+                name: "ui-e2e".into(),
+                // Only the demo pipeline's jobs ask for it: runs the
+                // tests trigger themselves stay queued.
+                labels: vec!["fake".into()],
+                capabilities: vec!["docker".into()],
+                slots: 16,
+                ..Default::default()
+            }),
+            ..Default::default()
+        })
+        .await
+        .expect("registering the fake runner")
+        .into_owned();
+    let c = client(&url, Some(&reg.credential.token));
+    let running = Arc::new(Mutex::new(HashMap::<String, u64>::new()));
+    loop {
+        let now: Vec<(String, u64)> = running
+            .lock()
+            .expect("lock")
+            .iter()
+            .map(|(k, v)| (k.clone(), *v))
+            .collect();
+        let free = 16u32.saturating_sub(u32::try_from(now.len()).unwrap_or(16));
+        let r = c
+            .sync(rp::SyncRequest {
+                runner_id: reg.runner_id.clone(),
+                free_slots: free,
+                running: now
+                    .iter()
+                    .map(|(j, lease)| rp::RunningJob {
+                        job_id: j.clone(),
+                        lease: *lease,
+                        ..Default::default()
+                    })
+                    .collect(),
+                ..Default::default()
+            })
+            .await
+            .map(|r| r.into_owned());
+        if let Ok(r) = r {
+            for action in &r.actions {
+                if let Some(runner_action::Action::RunJob(a)) = &action.action {
+                    let a = (**a).clone();
+                    running
+                        .lock()
+                        .expect("lock")
+                        .insert(a.job_id.clone(), a.lease);
+                    let (url, running) = (url.clone(), running.clone());
+                    tokio::spawn(async move {
+                        play(&url, &a).await;
+                        running.lock().expect("lock").remove(&a.job_id);
+                    });
+                }
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+}
+
+/// Pushes a job's events in order: steps, their output and how they ended.
+struct Player {
+    c: Client,
+    job: String,
+    seq: u64,
+    /// Bytes sent so far: offsets count across the job's whole log.
+    offset: u64,
+}
+
+impl Player {
+    async fn send(&mut self, events: Vec<job_event::Event>) {
+        let events = events
+            .into_iter()
+            .map(|e| {
+                self.seq += 1;
+                rp::JobEvent {
+                    seq: self.seq,
+                    time_ms: now_ms(),
+                    event: Some(e),
+                    ..Default::default()
+                }
+            })
+            .collect();
+        let _ = self
+            .c
+            .push_job_events(rp::PushJobEventsRequest {
+                job_id: self.job.clone(),
+                events,
+                ..Default::default()
+            })
+            .await;
+    }
+
+    /// Output of `step` (`None`: the setup); `kiln` for Kiln's own messages.
+    async fn out(&mut self, step: Option<u32>, text: &str, kiln: bool) {
+        let offset = &mut self.offset;
+        let chunk = rp::LogChunk {
+            stream: Some(match step {
+                Some(i) => log_chunk::Stream::Step(i),
+                None => log_chunk::Stream::Setup(true),
+            }),
+            offset: *offset,
+            data: text.as_bytes().to_vec(),
+            kiln,
+            ..Default::default()
+        };
+        *offset += text.len() as u64;
+        self.send(vec![chunk.into()]).await;
+    }
+
+    async fn start(&mut self, step: u32) {
+        self.send(vec![
+            ir::StepStarted {
+                step,
+                ..Default::default()
+            }
+            .into(),
+        ])
+        .await;
+    }
+
+    async fn finish(&mut self, step: u32, outcome: ir::StepOutcome, ms: u64) {
+        let exit_code = match outcome {
+            ir::StepOutcome::STEP_OUTCOME_SUCCESS => Some(0),
+            ir::StepOutcome::STEP_OUTCOME_FAILURE => Some(101),
+            _ => None,
+        };
+        self.send(vec![
+            ir::StepFinished {
+                step,
+                outcome: outcome.into(),
+                exit_code,
+                duration_ms: ms,
+                ..Default::default()
+            }
+            .into(),
+        ])
+        .await;
+    }
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| i64::try_from(d.as_millis()).unwrap_or_default())
+        .unwrap_or_default()
+}
+
+const GREEN: &str = "\x1b[32m";
+const RED: &str = "\x1b[1;31m";
+const DIM: &str = "\x1b[2m";
+const CYAN: &str = "\x1b[36m";
+const RESET: &str = "\x1b[0m";
+
+/// Plays `a`'s script and completes it.
+async fn play(url: &str, a: &rp::JobAssignment) {
+    use ir::StepOutcome as S;
+    let jc = client(url, Some(&a.job_token));
+    let mut p = Player {
+        c: jc.clone(),
+        job: a.job_id.clone(),
+        seq: 0,
+        offset: 0,
+    };
+    let name = a.job.name.clone();
+    let pause = |ms| tokio::time::sleep(Duration::from_millis(ms));
+
+    p.out(None, "pulling image rust:1.99\n", true).await;
+    p.out(None, "image rust:1.99 is up to date\n", true).await;
+    p.out(None, "checking out 3f1c2ab\n", true).await;
+    pause(300).await;
+
+    let ok = match name.as_str() {
+        "lint" => {
+            p.start(0).await;
+            p.out(Some(0), "cargo fmt --check\n", false).await;
+            p.finish(0, S::STEP_OUTCOME_SUCCESS, 1200).await;
+            p.start(1).await;
+            p.out(
+                Some(1),
+                &format!("{GREEN}    Checking{RESET} kiln-api v0.0.0\n"),
+                false,
+            )
+            .await;
+            p.out(
+                Some(1),
+                "::warning file=crates/kiln-api/src/lib.rs,line=88::unused import `fmt`\n",
+                false,
+            )
+            .await;
+            p.out(
+                Some(1),
+                &format!("{GREEN}    Finished{RESET} `dev` profile in 41.2s\n"),
+                false,
+            )
+            .await;
+            p.finish(1, S::STEP_OUTCOME_SUCCESS, 41_200).await;
+            true
+        }
+        "build" => {
+            p.start(0).await;
+            p.out(Some(0), "::group::Downloading crates\n", false).await;
+            for i in 0..40 {
+                p.out(
+                    Some(0),
+                    &format!("{DIM}  Downloaded{RESET} crate-{i:02} v1.{i}.0\n"),
+                    false,
+                )
+                .await;
+            }
+            p.out(Some(0), "::endgroup::\n", false).await;
+            // A progress bar: one row once the terminal model is done with it.
+            for pct in (0..=100).step_by(10) {
+                let bar = "#".repeat(pct / 5);
+                p.out(Some(0), &format!("\r[{bar:<20}] {pct:>3}%"), false)
+                    .await;
+            }
+            p.out(Some(0), "\n", false).await;
+            for i in 0..120 {
+                p.out(
+                    Some(0),
+                    &format!("{GREEN}   Compiling{RESET} dep-{i:03} v0.{i}.0\n"),
+                    false,
+                )
+                .await;
+            }
+            p.out(
+                Some(0),
+                &format!(
+                    "{GREEN}    Finished{RESET} `dev` profile [unoptimized + debuginfo] in 1m 48s\n"
+                ),
+                false,
+            )
+            .await;
+            p.finish(0, S::STEP_OUTCOME_SUCCESS, 108_000).await;
+            true
+        }
+        "it" => {
+            p.start(0).await;
+            p.out(Some(0), "Container kiln-postgres  Started\n", false)
+                .await;
+            p.finish(0, S::STEP_OUTCOME_SUCCESS, 3100).await;
+            p.start(1).await;
+            p.out(Some(1), "::group::Compiling\n", false).await;
+            for i in 0..30 {
+                p.out(
+                    Some(1),
+                    &format!("{GREEN}   Compiling{RESET} kiln-{i:02} v0.0.0\n"),
+                    false,
+                )
+                .await;
+            }
+            p.out(Some(1), "::endgroup::\n", false).await;
+            p.out(Some(1), "running 48 tests\n", false).await;
+            for i in 0..45 {
+                p.out(
+                    Some(1),
+                    &format!("test github::case_{i:02} ... {GREEN}ok{RESET}\n"),
+                    false,
+                )
+                .await;
+            }
+            p.out(
+                Some(1),
+                &format!("test github::git_credential_scope ... {RED}FAILED{RESET}\n"),
+                false,
+            )
+            .await;
+            p.out(
+                Some(1),
+                "\n---- github::git_credential_scope stdout ----\n",
+                false,
+            )
+            .await;
+            p.out(
+                Some(1),
+                "thread 'github::git_credential_scope' panicked at crates/kiln-forge/tests/it/github.rs:412:5:\n",
+                false,
+            )
+            .await;
+            p.out(
+                Some(1),
+                "::error file=crates/kiln-forge/tests/it/github.rs,line=412,col=5,title=git_credential_scope::assertion `left == right` failed\n",
+                false,
+            )
+            .await;
+            p.out(
+                Some(1),
+                &format!(
+                    "  left: {RED}\"acme-bot\"{RESET}\n right: {GREEN}\"x-access-token\"{RESET}\n"
+                ),
+                false,
+            )
+            .await;
+            p.out(
+                Some(1),
+                "see https://docs.example.com/kiln/credentials for details\n",
+                false,
+            )
+            .await;
+            p.out(
+                Some(1),
+                &format!("\ntest result: {RED}FAILED{RESET}. 47 passed; 1 failed; 0 ignored\n"),
+                false,
+            )
+            .await;
+            p.out(Some(1), "::error::test run failed (exit 101)\n", false)
+                .await;
+            p.finish(1, S::STEP_OUTCOME_FAILURE, 63_000).await;
+            false
+        }
+        "bulk" => {
+            p.start(0).await;
+            let mut text = String::new();
+            for i in 1..=200_000u32 {
+                if i % 10_000 == 1 {
+                    text.push_str(&format!("::group::Batch {}\n", i / 10_000 + 1));
+                }
+                text.push_str(&format!(
+                    "{DIM}{i:>6}{RESET} processed item-{i:06} in {}ms\n",
+                    i % 97
+                ));
+                if i % 10_000 == 0 {
+                    text.push_str("::endgroup::\n");
+                }
+                if i % 2_000 == 0 {
+                    p.out(Some(0), &text, false).await;
+                    text.clear();
+                }
+            }
+            p.finish(0, S::STEP_OUTCOME_SUCCESS, 95_000).await;
+            true
+        }
+        n if n.starts_with("test") => {
+            p.start(0).await;
+            let long = n.contains("(3)");
+            let lines = if long { 1200 } else { 60 };
+            for i in 0..lines {
+                p.out(
+                    Some(0),
+                    &format!(
+                        "{CYAN}        PASS{RESET} [   0.{:03}s] kiln-engine tests::case_{i:04}\n",
+                        i % 1000
+                    ),
+                    false,
+                )
+                .await;
+                if long {
+                    pause(500).await;
+                }
+            }
+            p.finish(
+                0,
+                S::STEP_OUTCOME_SUCCESS,
+                if long { 600_000 } else { 41_000 },
+            )
+            .await;
+            true
+        }
+        _ => {
+            p.start(0).await;
+            p.out(Some(0), "publishing\n", false).await;
+            p.finish(0, S::STEP_OUTCOME_SUCCESS, 2_000).await;
+            true
+        }
+    };
+    use rp::JobOutcome as O;
+    let _ = jc
+        .complete_job(rp::CompleteJobRequest {
+            job_id: a.job_id.clone(),
+            outcome: if ok {
+                O::JOB_OUTCOME_SUCCESS
+            } else {
+                O::JOB_OUTCOME_SCRIPT
+            }
+            .into(),
+            reason: if ok {
+                String::new()
+            } else {
+                "integration tests failed (exit 101)".into()
+            },
+            ..Default::default()
+        })
+        .await;
 }

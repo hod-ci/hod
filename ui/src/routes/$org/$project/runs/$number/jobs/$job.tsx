@@ -27,7 +27,7 @@ function JobPage() {
   const qc = useQueryClient()
   const [target, setTarget] = useState<LogTarget>({ kind: 'job' })
   const [focus, setFocus] = useState<LogFocus | null>(null)
-  if (job.error) return <ErrorPanel error={job.error} />
+  if (job.error && !job.data) return <ErrorPanel error={job.error} />
   if (!job.data) return null
   const attempts = job.data.attempts ?? []
   const attempt = attempts.find((a) => a.attempt === wanted) ?? attempts.at(-1)
@@ -53,7 +53,7 @@ function JobPage() {
     if (t.kind === 'job') setFocus((f) => ({ step: t.step ?? null, nonce: (f?.nonce ?? 0) + 1 }))
   }
   return (
-    <div className="grid min-h-[480px] flex-1 grid-cols-1 gap-4 lg:grid-cols-[300px_minmax(0,1fr)]">
+    <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 lg:grid-cols-[300px_minmax(0,1fr)]">
       <StepsPanel
         org={org}
         project={project}

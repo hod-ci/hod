@@ -10,6 +10,8 @@ interface Info {
   token: string
   repo_url: string
   sha: string
+  /** The demo run's project. */
+  project: string
 }
 const info = (): Info => JSON.parse(readFileSync(infoFile, 'utf8'))
 
@@ -26,7 +28,8 @@ test('signed in by a code, the home shows runs as they happen', async ({ page, r
   await page.goto(`/login?code=${await loginCode(request, i)}`)
   await expect(page).toHaveURL(/\/acme$/)
   await expect(page.getByRole('heading', { name: 'Projects' })).toBeVisible()
-  await expect(page.getByText('No projects yet')).toBeVisible()
+  // The demo run's project (run.spec.ts) is there from the start.
+  await expect(page.getByRole('link', { name: new RegExp(i.project) }).first()).toBeVisible()
   await expect(page.getByText('Live', { exact: true })).toBeVisible()
   await expect(page.getByText('AGPL-3.0-only')).toBeVisible()
 

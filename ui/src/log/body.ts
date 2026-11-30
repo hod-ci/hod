@@ -5,12 +5,10 @@
 // knows its width in columns.
 import type { Display, Entry, Group } from './display'
 import { brighten, cssColor } from './palette'
-import type { LogStore, Row, Style } from './store'
+import { LogStore, type Row, type Style } from './store'
 
 export const LINE_H = 20
 const OVERSCAN = 20
-/** Rows fetched around the ones on screen. */
-const PREFETCH = 300
 
 export type Stamps = 'off' | 'time' | 'elapsed'
 
@@ -194,6 +192,9 @@ export class LogBody {
     let i = 0
     let lo = Number.POSITIVE_INFINITY
     let hi = 0
+    // Only the blocks of rows shown, and their neighbours: folded rows
+    // between them aren't fetched.
+    const blocks = new Set<number>()
     while (e && e.top < bottom + OVERSCAN) {
       let el = this.pool[i]
       if (!el) {
@@ -208,13 +209,19 @@ export class LogBody {
       if (e.kind === 'row') {
         lo = Math.min(lo, e.n)
         hi = Math.max(hi, e.n)
+        const b = LogStore.blockOf(e.n)
+        if (!blocks.has(b)) {
+          blocks.add(b)
+          blocks.add(b - 1)
+          blocks.add(b + 1)
+        }
       }
       i++
       e = d.next(e)
     }
     for (; i < this.pool.length; i++) (this.pool[i] as HTMLDivElement).hidden = true
     if (hi > 0) {
-      store.ensure(lo - PREFETCH, hi + PREFETCH)
+      store.ensureBlocks(blocks)
       const first = d.at(top)
       const last = d.at(bottom - 1)
       this.hooks.viewed(first?.kind === 'row' ? first.n : lo, last?.kind === 'row' ? last.n : hi)

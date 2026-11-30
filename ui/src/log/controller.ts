@@ -196,8 +196,12 @@ export class LogController {
       if (target === null && opening.failed) {
         const o = await get<Schemas['LogOverview']>(src, '/rows/overview', { buckets: 1 })
         target = o.first_error ?? this.endOfStep(opening.failedStep)
+        // The first error is where reading starts: selected, so `e` goes
+        // on from it. The URL keeps no #L for it.
+        if (o.first_error != null) this.selected = [o.first_error, o.first_error]
       }
       this.initialFolds(target)
+      this.body.set({ selected: this.selected })
       this.loading = false
       this.relayout(false)
       if (target !== null) {
@@ -258,14 +262,14 @@ export class LogController {
     } catch {
       return
     }
+    // Lines printed while scrolled up: final rows and the live area's.
+    const before = store.total + store.live.length
     if (kind === 'rows') {
       const ev = body as RowsEvent
       store.addStyles(ev.styles)
-      const before = store.total
       const last = ev.rows.at(-1)?.n ?? 0
       store.grow(last)
       store.put(ev.rows)
-      if (!this.following) this.unseen += Math.max(0, store.total - before)
       if (Date.now() - this.overviewAt > 5000) void this.loadOverview(store)
       // A row in a group the page hasn't seen: the groups changed.
       const known = new Set(store.groups.map((g) => g.id))
@@ -274,6 +278,7 @@ export class LogController {
       const ev = body as RowsEvent
       store.addStyles(ev.styles)
       store.setLive(ev.rows)
+      if (!this.following) this.unseen += Math.max(0, store.total + store.live.length - before)
     } else if (kind === 'end') {
       store.complete = true
       store.setLive([])
@@ -317,17 +322,20 @@ export class LogController {
     this.minimap = new Minimap(host, (n) => this.goTo(n))
   }
 
-  private async loadOverview(store: LogStore) {
+  private async loadOverview(store: LogStore): Promise<Schemas['LogOverview'] | null> {
     this.overviewAt = Date.now()
     try {
       const o = await get<Schemas['LogOverview']>(store.src, '/rows/overview', {
         buckets: this.minimap?.buckets() ?? 200,
       })
-      if (this.store !== store) return
+      if (this.store !== store) return null
       this.overview = o
       this.minimap?.set({ overview: o, total: Math.max(o.total, store.total) })
       this.emit()
-    } catch {}
+      return o
+    } catch {
+      return null
+    }
   }
 
   /** The row the user is at: the selection, else the top of the view. */
@@ -339,8 +347,10 @@ export class LogController {
   /** Goes to the next (`1`) or previous (`-1`) row marked as an error. */
   async nextError(dir: 1 | -1) {
     const store = this.store
-    const o = this.overview
-    if (!store || !o) return
+    if (!store) return
+    // Pressed before the overview arrived: fetch it now.
+    const o = this.overview ?? (await this.loadOverview(store))
+    if (!o || this.store !== store) return
     const from = this.cursor()
     const buckets =
       dir > 0
@@ -439,8 +449,9 @@ export class LogController {
     for (const g of store.groups) {
       if (g.kind === 'setup' || g.kind === 'group' || g.collapsed) this.folded.add(g.id)
     }
-    if (target !== null)
-      for (const g of groupsOf(store.groups, target, store.total)) this.folded.delete(g.id)
+    // Opening at the end: the groups the last row is in stay open.
+    const at = target ?? store.total
+    for (const g of groupsOf(store.groups, at, store.total)) this.folded.delete(g.id)
   }
 
   /** Rebuilds what's shown, keeping the row at the top of the view in place. */

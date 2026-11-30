@@ -25,7 +25,8 @@ function RunPage() {
   const { org, project, number } = Route.useParams()
   const { job } = useParams({ strict: false })
   const run = useQuery(runQuery(org, project, number))
-  if (run.error) return <ErrorPanel error={run.error} />
+  // A failed refetch keeps what's shown; only nothing to show is an error.
+  if (run.error && !run.data) return <ErrorPanel error={run.error} />
   if (!run.data) return null
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4">
