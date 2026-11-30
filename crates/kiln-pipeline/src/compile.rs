@@ -5,6 +5,7 @@ mod exprs;
 mod failure;
 mod guards;
 mod jobs;
+pub mod keys;
 mod matrix;
 mod names;
 mod services;
@@ -25,6 +26,7 @@ use kiln_proto::kiln::v1 as ir;
 use crate::diag::{Diagnostics, Pos};
 use crate::files::Files;
 use crate::yaml::{self, Kind, Node};
+use keys::*;
 use names::closest;
 use steps::declared_outputs;
 use yaml_rust2::scanner::TScalarStyle;
@@ -32,56 +34,6 @@ use yaml_rust2::scanner::TScalarStyle;
 pub use component::{component_refs, export_problem, published_refs, published_refs_with};
 pub use failure::parse_duration;
 pub use services::is_service_name;
-
-// Keys accepted in v0, and keys from the design (design/) that v0 rejects
-// with "not supported in v0 yet" instead of "unknown key".
-const TOP_KEYS: &[&str] = &["version", "on", "vars", "concurrency", "jobs"];
-const TOP_FUTURE: &[&str] = &["inputs", "registries"];
-const TRIGGER_KEYS: &[&str] = &["push", "pull_request"];
-const TRIGGER_FUTURE: &[&str] = &["manual", "api"];
-const JOB_KEYS: &[&str] = &[
-    "needs",
-    "runs-on",
-    "image",
-    "if",
-    "env",
-    "docker",
-    "cache",
-    "steps",
-    "matrix",
-    "fail_fast",
-    "max_parallel",
-    "concurrency",
-    "timeout",
-    "retry",
-    "allow_failure",
-    "services",
-    "secrets",
-    "identity",
-    "guards",
-];
-const JOB_FUTURE: &[&str] = &["environment", "resources", "checkout", "post"];
-const STEP_KEYS: &[&str] = &[
-    "id",
-    "uses",
-    "with",
-    "name",
-    "run",
-    "dir",
-    "env",
-    "if",
-    "cache",
-    "files",
-    "outputs",
-    "push",
-    "timeout",
-    "allow_failure",
-    "secrets",
-    "identity",
-];
-const CONCURRENCY_KEYS: &[&str] = &["group", "policy"];
-const STEP_FUTURE: &[&str] = &["reports", "annotate", "image"];
-const RETRY_KEYS: &[&str] = &["when", "exit_codes", "max"];
 
 /// Most attempts one `retry:` rule may add (Buildkite's limit).
 pub const MAX_RETRIES: u32 = 10;
@@ -91,35 +43,6 @@ pub const MAX_MATRIX_JOBS: usize = 256;
 
 /// Most jobs a pipeline may have once its matrices are expanded.
 pub const MAX_JOBS: usize = 512;
-
-/// The types a step's `outputs:` may declare, as CEL writes them.
-pub const OUTPUT_TYPES: &[&str] = &["string", "bool", "int", "list(string)"];
-
-/// CEL's reserved words: an output can't be named one, since
-/// `jobs.x.outputs.<name>` wouldn't parse.
-const CEL_RESERVED: &[&str] = &[
-    "true",
-    "false",
-    "null",
-    "in",
-    "as",
-    "break",
-    "const",
-    "continue",
-    "else",
-    "for",
-    "function",
-    "if",
-    "import",
-    "let",
-    "loop",
-    "package",
-    "namespace",
-    "return",
-    "var",
-    "void",
-    "while",
-];
 
 /// Result types a `${{ }}` part may have; they are converted to text.
 const TEXT_TYPES: &[&str] = &["string", "int", "uint", "double", "bool", "dyn"];

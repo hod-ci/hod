@@ -107,7 +107,7 @@ impl Compiler<'_> {
                 if entries.is_empty() {
                     continue;
                 }
-                self.check_keys(&entries, &["paths", "key_files"], &[], &what);
+                self.check_keys(&entries, super::keys::CACHE_ENTRY_KEYS, &[], &what);
                 let mut c = ir::DependencyCache::default();
                 for e in &entries {
                     match e.key.as_str() {
@@ -324,7 +324,7 @@ impl Compiler<'_> {
         for item in items {
             let (name, env) = if matches!(item.kind, Kind::Map(_)) {
                 let entries = self.mapping(item, what);
-                self.check_keys(&entries, &["name", "env"], &[], what);
+                self.check_keys(&entries, super::keys::SECRET_KEYS, &[], what);
                 let (mut name, mut env) = (None, String::new());
                 for e in &entries {
                     match e.key.as_str() {
@@ -420,7 +420,7 @@ impl Compiler<'_> {
                 continue;
             }
             let entries = self.mapping(item, what);
-            self.check_keys(&entries, &["name", "audience"], &[], what);
+            self.check_keys(&entries, super::keys::IDENTITY_KEYS, &[], what);
             let (mut name, mut audience) = (None, None);
             for e in &entries {
                 match e.key.as_str() {
@@ -537,7 +537,12 @@ impl Compiler<'_> {
                 }
                 "cache" => {
                     let entries = self.mapping(&f.value, &format!("{what}: cache"));
-                    self.check_keys(&entries, &["inputs"], &[], &format!("{what}: cache"));
+                    self.check_keys(
+                        &entries,
+                        super::keys::STEP_CACHE_KEYS,
+                        &[],
+                        &format!("{what}: cache"),
+                    );
                     let mut cache = ir::StepCache::default();
                     for x in &entries {
                         cache.inputs = self.string_list(&x.value, &format!("{what}: cache.inputs"));

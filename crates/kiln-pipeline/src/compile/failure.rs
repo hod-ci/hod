@@ -82,8 +82,7 @@ impl Compiler<'_> {
                     ok = false;
                 }
                 Some(other) => {
-                    let known = ["buffer_all", "buffer_one", "skip", "cancel_other", "allow"];
-                    let hint = closest(other, &known)
+                    let hint = closest(other, super::keys::CONCURRENCY_POLICIES)
                         .map(|s| format!(" (did you mean {s:?}?)"))
                         .unwrap_or_default();
                     self.diags.add(
@@ -178,7 +177,7 @@ impl Compiler<'_> {
     pub(super) fn allow_failure(&mut self, n: &Node, what: &str) -> Option<ir::AllowFailure> {
         if let Kind::Map(_) = &n.kind {
             let entries = self.mapping(n, what);
-            self.check_keys(&entries, &["exit_codes"], &[], what);
+            self.check_keys(&entries, super::keys::ALLOW_FAILURE_KEYS, &[], what);
             let Some(e) = entries.iter().find(|e| e.key == "exit_codes") else {
                 self.diags.add(
                     n.pos,

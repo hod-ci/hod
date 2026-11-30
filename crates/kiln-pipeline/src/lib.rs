@@ -31,6 +31,8 @@ pub mod push;
 mod yaml;
 
 #[cfg(feature = "compile")]
+pub use compile::keys;
+#[cfg(feature = "compile")]
 pub use compile::{
     MAX_JOBS, MAX_MATRIX_JOBS, MAX_RETRIES, component_refs, export_problem, is_service_name,
     parse_duration, published_refs, published_refs_with,

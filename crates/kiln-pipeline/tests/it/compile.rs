@@ -1050,3 +1050,28 @@ fn steps_read_by_index() {
     let x = p.ir.jobs[0].steps[1].condition.as_option().unwrap();
     assert_eq!(x.result_type, "bool");
 }
+
+/// Every value the key lists name for an enum compiles, so the lists (and
+/// the JSON Schema checked against them) can't promise a value the
+/// compiler refuses.
+#[test]
+fn the_listed_enum_values_compile() {
+    use kiln_pipeline::keys::{CONCURRENCY_POLICIES, RETRY_WHEN};
+    for policy in CONCURRENCY_POLICIES {
+        let group = if *policy == "allow" {
+            ""
+        } else {
+            "\n  group: g"
+        };
+        let src = format!(
+            "version: 0\non: [push]\nconcurrency:\n  policy: {policy}{group}\njobs:\n  a:\n    steps:\n      - run: x\n"
+        );
+        assert!(compile_src(&src).is_ok(), "policy {policy}");
+    }
+    for when in RETRY_WHEN {
+        let src = format!(
+            "version: 0\non: [push]\njobs:\n  a:\n    retry: [{{when: [{when}]}}]\n    steps:\n      - run: x\n"
+        );
+        assert!(compile_src(&src).is_ok(), "when {when}");
+    }
+}

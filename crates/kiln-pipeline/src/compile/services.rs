@@ -22,7 +22,6 @@ impl Compiler<'_> {
     /// A job's `services:`: a mapping from names to a service, or to an
     /// image (`redis: redis:7`).
     pub(super) fn services(&mut self, n: &Node, job: &str, scope: Scope<'_>) -> Vec<ir::Service> {
-        const KEYS: &[&str] = &["image", "env", "command", "entrypoint", "ports", "ready"];
         let what = format!("{job}: services");
         let mut out = Vec::new();
         for e in self.mapping(n, &what) {
@@ -57,7 +56,7 @@ impl Compiler<'_> {
                 continue;
             }
             let entries = self.mapping(&e.value, &swhat);
-            self.check_keys(&entries, KEYS, &[], &swhat);
+            self.check_keys(&entries, super::keys::SERVICE_KEYS, &[], &swhat);
             let mut have_image = false;
             for f in &entries {
                 let fwhat = format!("{swhat}: {}", f.key);
@@ -128,7 +127,7 @@ impl Compiler<'_> {
                     "ready" => match &f.value.kind {
                         Kind::Map(_) => {
                             let r = self.mapping(&f.value, &fwhat);
-                            self.check_keys(&r, &["run", "timeout"], &[], &fwhat);
+                            self.check_keys(&r, super::keys::READY_KEYS, &[], &fwhat);
                             let mut have_run = false;
                             for g in &r {
                                 match g.key.as_str() {

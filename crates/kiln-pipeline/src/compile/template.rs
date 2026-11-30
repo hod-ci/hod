@@ -10,12 +10,9 @@ use kiln_proto::kiln::v1 as ir;
 
 use super::component::Manifest;
 use super::names::{closest, is_ident};
-use super::{Compiler, Entry, JOB_FUTURE, JOB_KEYS, Matrix, Want};
+use super::{CALLER_KEYS, Compiler, Entry, JOB_FUTURE, JOB_KEYS, Matrix, Want};
 use crate::diag::Pos;
 use crate::yaml::{Kind, Node};
-
-/// What a job that uses a template may set besides `uses:`.
-pub(super) const CALLER_KEYS: &[&str] = &["uses", "with", "needs", "if", "matrix", "secrets"];
 
 /// A template, as its `component.yaml` declares it.
 pub(super) struct Def {

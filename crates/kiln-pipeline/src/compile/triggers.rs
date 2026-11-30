@@ -46,8 +46,8 @@ impl Compiler<'_> {
                 let entries = self.mapping(filters, "on.push");
                 self.check_keys(
                     &entries,
-                    &["branches", "tags"],
-                    &["paths", "paths-ignore"],
+                    super::keys::PUSH_KEYS,
+                    super::keys::PUSH_FUTURE,
                     "on.push",
                 );
                 for e in &entries {
@@ -66,8 +66,8 @@ impl Compiler<'_> {
                 let entries = self.mapping(filters, "on.pull_request");
                 self.check_keys(
                     &entries,
-                    &["branches"],
-                    &["paths", "paths-ignore", "types"],
+                    super::keys::PULL_REQUEST_KEYS,
+                    super::keys::PULL_REQUEST_FUTURE,
                     "on.pull_request",
                 );
                 for e in &entries {

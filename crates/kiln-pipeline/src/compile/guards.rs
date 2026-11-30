@@ -25,7 +25,7 @@ impl Compiler<'_> {
         for (i, item) in items.iter().enumerate() {
             let what = format!("{what}: {}", i + 1);
             let entries = self.mapping(item, &what);
-            self.check_keys(&entries, &["uses", "with"], &[], &what);
+            self.check_keys(&entries, super::keys::GUARD_KEYS, &[], &what);
             let Some(uses) = entries.iter().find(|e| e.key == "uses") else {
                 self.diags
                     .add(item.pos, format!("{what}: missing required key \"uses\""));
