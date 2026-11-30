@@ -14,4 +14,5 @@ mod components;
 mod guards;
 mod plan;
 mod props;
+mod schema;
 mod templates;

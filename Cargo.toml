@@ -76,6 +76,9 @@ insta = "1.49.0"
 # Property tests (design/testing.md, section 3): PROPTEST_CASES raises
 # the case count in the nightly run.
 proptest = { version = "1", default-features = false, features = ["std", "bit-set"] }
+# Validates pipelines against crates/kiln-pipeline/schema/pipeline.json in
+# tests; no HTTP resolving.
+jsonschema = { version = "0.63", default-features = false }
 # Snapshot filters in the test helpers (kiln_server::testing::TestContext).
 regex = "1.13.2"
 object_store = { version = "0.14.2", features = ["aws"] }
