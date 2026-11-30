@@ -5,6 +5,7 @@ import { isUnauthorized } from '~/api/client'
 import { serverQuery } from '~/api/queries'
 import { AppShell } from '~/components/AppShell'
 import { useOrgEvents } from '~/events/useOrgEvents'
+import { PaletteProvider } from '~/palette/Palette'
 
 export const Route = createFileRoute('/$org')({
   beforeLoad: async ({ context, location }) => {
@@ -23,13 +24,15 @@ function OrgLayout() {
   const { project, number } = useParams({ strict: false })
   const live = useOrgEvents(org)
   return (
-    <AppShell
-      org={org}
-      live={live}
-      {...(project ? { project } : {})}
-      {...(project && number ? { run: number } : {})}
-    >
-      <Outlet />
-    </AppShell>
+    <PaletteProvider org={org}>
+      <AppShell
+        org={org}
+        live={live}
+        {...(project ? { project } : {})}
+        {...(project && number ? { run: number } : {})}
+      >
+        <Outlet />
+      </AppShell>
+    </PaletteProvider>
   )
 }

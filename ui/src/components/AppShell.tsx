@@ -3,12 +3,14 @@
 // asks for (design/ui.md, section 1).
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
-import { CircleUser, LogOut } from 'lucide-react'
+import { CircleUser, LogOut, Search } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 import { api } from '~/api/client'
 import { serverQuery } from '~/api/queries'
 import { getTheme, setTheme, type Theme } from '~/lib/theme'
+import { useOpenPalette } from '~/palette/Palette'
 import { IconButton } from './Button'
+import { Kbd } from './Kbd'
 import { Menu, MenuItem, MenuLabel, MenuRadioGroup, MenuRadioItem, MenuSeparator } from './Menu'
 
 export function AppShell({
@@ -79,7 +81,8 @@ export function AppShell({
             </>
           )}
         </nav>
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex items-center gap-3">
+          <SearchBox />
           <LiveIndicator live={live} />
           <AccountMenu />
         </div>
@@ -96,6 +99,24 @@ export function AppShell({
       </main>
       <Footer />
     </div>
+  )
+}
+
+/** The top bar's search box: it opens ⌘K. */
+function SearchBox() {
+  const open = useOpenPalette()
+  return (
+    <button
+      type="button"
+      onClick={open}
+      className="hidden h-8 w-64 items-center gap-2 rounded-md border border-subtle bg-surface px-2.5 text-[13px] text-faint transition-colors hover:border-strong md:flex"
+    >
+      <Search size={14} aria-hidden />
+      Search runs, jobs, logs…
+      <span className="ml-auto">
+        <Kbd>⌘K</Kbd>
+      </span>
+    </button>
   )
 }
 
