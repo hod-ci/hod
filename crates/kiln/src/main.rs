@@ -219,11 +219,26 @@ fn usage_error(e: clap::Error) -> ! {
         e.exit(); // --help and --version
     }
     let _ = e.print();
-    let first = std::env::args().nth(1);
-    if first.as_deref() == Some("run")
+    // `args_os`: `args` panics on an argument that isn't UTF-8.
+    let mut args = std::env::args_os().skip(1);
+    let on_run = args.next().is_some_and(|a| a == "run");
+    // Only `kiln run`'s own errors, not its subcommands' (`kiln run list
+    // --bogus`).
+    let cmd = cli_command();
+    let group = cmd.find_subcommand("run");
+    let in_sub = args.any(|a| {
+        a.to_str()
+            .is_some_and(|a| group.is_some_and(|g| g.find_subcommand(a).is_some()))
+    });
+    if on_run
+        && !in_sub
         && matches!(
             e.kind(),
-            ErrorKind::UnknownArgument | ErrorKind::InvalidSubcommand
+            ErrorKind::UnknownArgument
+                | ErrorKind::InvalidSubcommand
+                // A bare `kiln run` with KILN_SERVER set: clap counts the
+                // variable as an argument, so it doesn't show help.
+                | ErrorKind::MissingSubcommand
         )
     {
         eprintln!("\ntip: to run the pipeline on this machine, use kiln local run");

@@ -40,7 +40,7 @@ Sources: [dev.to: Go CLI frameworks in 2026](https://dev.to/dmaxdev/go-cli-frame
 - **Every interactive path has a form that needs no prompts:** flags and arguments only. Agents and scripts never get stuck on a prompt.
 - **Data goes to stdout and chatter to stderr.** Respect `NO_COLOR`.
 - **`-o json` and `-o yaml` are a contract.** Their fields are the REST API's types (`kiln-api`), so they're versioned with the API.
-- **Exit codes mean something:** 0 for success; 1 when a command fails, including `watch` or `run` on a run that didn't succeed; 2 for usage errors (clap's default).
+- **Exit codes mean something:** 0 for success; 1 when a command fails, including `watch` or `local run` on a run that didn't succeed; 2 for usage errors (clap's default).
 - **Errors end with the fix:** `401 → run kiln login`, `no project for github.com/x/y → kiln run trigger starts one`.
 - **Plain output is the reference behaviour,** and the snapshot tests keep testing it. Live views are layered on top.
 

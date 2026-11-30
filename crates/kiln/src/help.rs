@@ -54,28 +54,35 @@ pub(crate) fn command(cmd: Command) -> Command {
 /// The short forms of the run group's most used commands: `kiln logs`,
 /// `watch` and `view` take `kiln run …`'s about and examples, so the two
 /// can't drift apart.
-fn short_forms(mut cmd: Command) -> Command {
-    for name in ["logs", "watch", "view"] {
-        let full = cmd
-            .find_subcommand("run")
-            .and_then(|g| g.find_subcommand(name))
-            .unwrap_or_else(|| panic!("no kiln run {name}"));
-        let about = format!(
-            "{} (kiln run {name})",
-            full.get_about()
-                .map(ToString::to_string)
-                .unwrap_or_default()
-        );
-        let after = full.get_after_help().cloned();
-        cmd = cmd.mut_subcommand(name, |c| {
-            let c = c.about(about);
-            match after {
-                Some(a) => c.after_help(a),
-                None => c,
-            }
-        });
-    }
-    cmd
+fn short_forms(cmd: Command) -> Command {
+    let forms: Vec<_> = ["logs", "watch", "view"]
+        .into_iter()
+        .map(|name| {
+            let full = cmd
+                .find_subcommand("run")
+                .and_then(|g| g.find_subcommand(name))
+                .unwrap_or_else(|| panic!("no kiln run {name}"));
+            let about = format!(
+                "{} (kiln run {name})",
+                full.get_about()
+                    .map(ToString::to_string)
+                    .unwrap_or_default()
+            );
+            (name, about, full.get_after_help().cloned())
+        })
+        .collect();
+    // `mut_subcommands` keeps the order; `mut_subcommand` would move each
+    // to the end, after `version` in the reference and man pages.
+    cmd.mut_subcommands(|c| {
+        let Some((_, about, after)) = forms.iter().find(|(n, _, _)| c.get_name() == *n) else {
+            return c;
+        };
+        let c = c.about(about.clone());
+        match after {
+            Some(a) => c.after_help(a.clone()),
+            None => c,
+        }
+    })
 }
 
 fn hide_env_values(cmd: Command) -> Command {
