@@ -1,0 +1,45 @@
+---
+title: REST API reference
+description: "Every operation of the server's REST API, from its OpenAPI document."
+pageType: doc-wide
+---
+
+import { BrowserOnly } from '@rspress/core/runtime'
+
+# REST API reference
+
+The `kiln` CLI, the web UI and scripts all use the same REST API, under `/api/v1` on the server. Requests carry a token, `Authorization: Bearer <token>` (see [Users and roles](../self-hosting/users.md)); public projects' runs, logs and files can be read without one.
+
+The API is described by an OpenAPI 3.1 document, generated from the server's code: every server serves its own at `/api/v1/openapi.json`, and this page shows the one for this version of the docs, [openapi.json](/openapi.json).
+
+<BrowserOnly fallback={<p>Loading the API reference…</p>}>
+  {async () => {
+    const [{ ApiReferenceReact }] = await Promise.all([
+      import('@scalar/api-reference-react'),
+      import('@scalar/api-reference-react/style.css'),
+    ])
+    return (
+      <ApiReferenceReact
+        configuration={{
+          url: '/openapi.json',
+          hideClientButton: true,
+          // No Scalar services: no toolbar, telemetry, hosted AI or MCP.
+          showDeveloperTools: 'never',
+          telemetry: false,
+          agent: { disabled: true },
+          mcp: { disabled: true },
+          hideDarkModeToggle: true,
+          withDefaultFonts: false,
+          customCss: `
+            .scalar-app {
+              --scalar-font: 'IBM Plex Sans Variable', ui-sans-serif, system-ui, sans-serif;
+              --scalar-font-code: 'IBM Plex Mono', ui-monospace, monospace;
+            }
+            .light-mode { --scalar-color-accent: #de5a1f; }
+            .dark-mode { --scalar-color-accent: #ff7a45; }
+          `,
+        }}
+      />
+    )
+  }}
+</BrowserOnly>

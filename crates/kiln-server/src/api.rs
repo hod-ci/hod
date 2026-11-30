@@ -51,7 +51,7 @@ const MAX_LIMIT: u32 = 500;
 #[openapi(
     info(
         title = "Kiln API",
-        description = "The public API of a Kiln server: trigger, read, list, cancel and rerun runs, read jobs and their logs, and receive forge webhooks. Conventions: design/rest-api.md. Until Kiln 0.1, v1 may change in ways that break clients.",
+        description = "The public API of a Kiln server: trigger, read, list, cancel and rerun runs, read jobs and their logs, and receive forge webhooks. Until Kiln 0.1, v1 may change in ways that break clients.",
     ),
     modifiers(&Credentials),
     security(("bearer_token" = []), ("session_cookie" = [])),

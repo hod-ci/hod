@@ -2,7 +2,7 @@ import path from 'node:path'
 import { defineConfig } from '@rspress/core'
 
 // Kiln's docs site (design/docs-site.md). Pages live in content/; the
-// API reference reads public/openapi.json, copied from api/ by
+// API reference reads content/public/openapi.json, copied from api/ by
 // scripts/openapi.mjs before every build.
 export default defineConfig({
   root: 'content',
@@ -10,6 +10,10 @@ export default defineConfig({
   description:
     'Self-hosted, open-source CI/CD. Pipelines are typed and checked before they run, run the same on your laptop as on the server, and skip steps whose inputs did not change.',
   globalStyles: path.join(import.meta.dirname, 'theme/kiln.css'),
+  markdown: {
+    // public/openapi.json is a static file, not a page.
+    link: { checkDeadLinks: { excludes: ['/openapi.json'] } },
+  },
   llms: {
     // The default index, with a note on where the two contracts are.
     llmsTxt: ({ title, description, sections }) =>

@@ -27,3 +27,16 @@ html.rp-dark {
   --rp-c-brand-darker: #c8521f;
   --rp-c-brand-tint: rgb(255 122 69 / 0.16);
 }
+
+/* The home page: an ember glow instead of Rspress's blue and violet. */
+:root {
+  --rp-home-hero-secondary-color: #f5a04a;
+  --rp-home-background-bg:
+    radial-gradient(60% 55% at 50% 0%, rgb(222 90 31 / 0.14) 0%, #fff0 100%), #fff;
+}
+
+html.rp-dark {
+  --rp-home-hero-secondary-color: #ffb36b;
+  --rp-home-background-bg:
+    radial-gradient(60% 55% at 50% 0%, rgb(255 122 69 / 0.16) 0%, #12121200 100%), #121212;
+}

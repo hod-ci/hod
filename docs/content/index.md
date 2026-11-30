@@ -13,9 +13,6 @@ hero:
     - theme: alt
       text: Self-hosting
       link: /self-hosting/
-    - theme: alt
-      text: Pipeline reference
-      link: /reference/pipeline
 features:
   - title: Run it locally
     details: kiln local run runs your pipeline in Docker with the same engine as the server, uncommitted changes included.
