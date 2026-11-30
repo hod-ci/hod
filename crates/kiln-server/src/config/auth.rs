@@ -42,6 +42,23 @@ pub struct IdentityRef {
     pub subject: String,
 }
 
+/// A mistake in `[auth]`, said for the person who wrote it.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{0}")]
+pub struct AuthConfigError(String);
+
+impl From<String> for AuthConfigError {
+    fn from(s: String) -> Self {
+        AuthConfigError(s)
+    }
+}
+
+impl From<&str> for AuthConfigError {
+    fn from(s: &str) -> Self {
+        AuthConfigError(s.into())
+    }
+}
+
 /// The file's `[auth]` table.
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -74,7 +91,7 @@ pub(super) fn auth(
     f: AuthFile,
     env: &impl Fn(&str) -> Option<String>,
     github_url: Option<&str>,
-) -> Result<AuthConfig, String> {
+) -> Result<AuthConfig, AuthConfigError> {
     let mut providers: Vec<OidcProvider> = Vec::new();
     for p in f.providers {
         let provider = provider(p)?;
@@ -82,7 +99,8 @@ pub(super) fn auth(
             return Err(format!(
                 "auth.providers: two providers are named {:?}",
                 provider.name
-            ));
+            )
+            .into());
         }
         providers.push(provider);
     }
@@ -105,7 +123,7 @@ pub(super) fn auth(
     })
 }
 
-fn provider(p: ProviderFile) -> Result<OidcProvider, String> {
+fn provider(p: ProviderFile) -> Result<OidcProvider, AuthConfigError> {
     let name = p.name;
     let valid = !name.is_empty()
         && name.len() <= 32
@@ -116,7 +134,8 @@ fn provider(p: ProviderFile) -> Result<OidcProvider, String> {
     if !valid {
         return Err(format!(
             "auth.providers: name {name:?}: want lowercase letters, digits and '-', at most 32"
-        ));
+        )
+        .into());
     }
     if name == GITHUB_PROVIDER {
         return Err(
@@ -127,7 +146,7 @@ fn provider(p: ProviderFile) -> Result<OidcProvider, String> {
     }
     issuer_url(&name, &p.issuer)?;
     if p.client_id.is_empty() {
-        return Err(format!("auth.providers {name:?}: client_id is empty"));
+        return Err(format!("auth.providers {name:?}: client_id is empty").into());
     }
     let client_secret = match (p.client_secret, p.client_secret_file) {
         (Some(s), None) => s,
@@ -143,13 +162,12 @@ fn provider(p: ProviderFile) -> Result<OidcProvider, String> {
         _ => {
             return Err(format!(
                 "auth.providers {name:?}: set one of client_secret_file and client_secret"
-            ));
+            )
+            .into());
         }
     };
     if client_secret.is_empty() {
-        return Err(format!(
-            "auth.providers {name:?}: the client secret is empty"
-        ));
+        return Err(format!("auth.providers {name:?}: the client secret is empty").into());
     }
     let mut scopes = vec!["openid".to_string()];
     for s in p
@@ -157,9 +175,7 @@ fn provider(p: ProviderFile) -> Result<OidcProvider, String> {
         .unwrap_or_else(|| vec!["profile".into(), "email".into()])
     {
         if s.is_empty() || s.contains(char::is_whitespace) {
-            return Err(format!(
-                "auth.providers {name:?}: scope {s:?} isn't one word"
-            ));
+            return Err(format!("auth.providers {name:?}: scope {s:?} isn't one word").into());
         }
         if !scopes.contains(&s) {
             scopes.push(s);
@@ -177,9 +193,9 @@ fn provider(p: ProviderFile) -> Result<OidcProvider, String> {
 /// An issuer must be https, except on the machine itself (tests, a local
 /// identity provider), and have no query or fragment (OIDC Discovery,
 /// section 2).
-fn issuer_url(name: &str, issuer: &str) -> Result<(), String> {
+fn issuer_url(name: &str, issuer: &str) -> Result<(), AuthConfigError> {
     let u = url::Url::parse(issuer)
-        .map_err(|e| format!("auth.providers {name:?}: issuer {issuer:?}: {e}"))?;
+        .map_err(|e| AuthConfigError(format!("auth.providers {name:?}: issuer {issuer:?}: {e}")))?;
     let loopback = match u.host() {
         Some(url::Host::Domain(d)) => d == "localhost",
         Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
@@ -191,7 +207,8 @@ fn issuer_url(name: &str, issuer: &str) -> Result<(), String> {
         return Err(format!(
             "auth.providers {name:?}: issuer {issuer:?}: want an https URL with no query or \
              fragment (http only for localhost)"
-        ));
+        )
+        .into());
     }
     Ok(())
 }
@@ -202,8 +219,8 @@ fn server_admin(
     s: &str,
     providers: &[OidcProvider],
     github_url: Option<&str>,
-) -> Result<IdentityRef, String> {
-    let bad = |why: &str| format!("auth.server_admins {s:?}: {why}");
+) -> Result<IdentityRef, AuthConfigError> {
+    let bad = |why: &str| AuthConfigError(format!("auth.server_admins {s:?}: {why}"));
     let (who, subject) = s
         .split_once(':')
         .ok_or_else(|| bad("want github:<user ID> or <provider>:<subject>"))?;

@@ -495,7 +495,8 @@ impl Config {
                 .as_ref()
                 .filter(|g| g.client_secret.is_some())
                 .map(|g| g.url.as_str()),
-        )?;
+        )
+        .map_err(|e| e.to_string())?;
         Ok(Config {
             listen,
             public_url,

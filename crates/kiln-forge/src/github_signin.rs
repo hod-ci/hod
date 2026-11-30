@@ -16,6 +16,11 @@ const API_VERSION: &str = "2022-11-28";
 /// The most pages of orgs or teams read (100 a page).
 const MAX_PAGES: usize = 10;
 
+/// Why a GitHub sign-in failed: for the server's log.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{0}")]
+pub struct SignInError(String);
+
 /// Who signed in through GitHub.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GitHubUser {
@@ -98,7 +103,7 @@ impl GitHubSignIn {
         pkce_verifier: &str,
         redirect_uri: &str,
         teams: bool,
-    ) -> Result<GitHubUser, String> {
+    ) -> Result<GitHubUser, SignInError> {
         #[derive(Deserialize)]
         struct Token {
             access_token: Option<String>,
@@ -119,20 +124,23 @@ impl GitHubSignIn {
             ])
             .send()
             .await
-            .map_err(|e| format!("POST {url}: {}", kiln_api::Chain(&e)))?;
+            .map_err(|e| SignInError(format!("POST {url}: {}", kiln_api::Chain(&e))))?;
         if !r.status().is_success() {
-            return Err(format!("POST {url}: {}", r.status()));
+            return Err(SignInError(format!("POST {url}: {}", r.status())));
         }
         // GitHub answers a bad code with 200 and an `error`.
-        let t: Token = r.json().await.map_err(|e| format!("POST {url}: {e}"))?;
+        let t: Token = r
+            .json()
+            .await
+            .map_err(|e| SignInError(format!("POST {url}: {e}")))?;
         let token = match (t.access_token, t.error) {
             (Some(t), None) => SecretString::from(t),
             (_, e) => {
-                return Err(format!(
+                return Err(SignInError(format!(
                     "GitHub refused the code: {} {}",
                     e.unwrap_or_default(),
                     t.error_description.unwrap_or_default()
-                ));
+                )));
             }
         };
         #[derive(Deserialize)]
@@ -218,7 +226,7 @@ impl GitHubSignIn {
         &self,
         token: &SecretString,
         path: &str,
-    ) -> Result<T, String> {
+    ) -> Result<T, SignInError> {
         let url = format!("{}{path}", self.api);
         let r = self
             .http
@@ -228,11 +236,13 @@ impl GitHubSignIn {
             .bearer_auth(token.expose_secret())
             .send()
             .await
-            .map_err(|e| format!("GET {url}: {}", kiln_api::Chain(&e)))?;
+            .map_err(|e| SignInError(format!("GET {url}: {}", kiln_api::Chain(&e))))?;
         if !r.status().is_success() {
-            return Err(format!("GET {url}: {}", r.status()));
+            return Err(SignInError(format!("GET {url}: {}", r.status())));
         }
-        r.json().await.map_err(|e| format!("GET {url}: {e}"))
+        r.json()
+            .await
+            .map_err(|e| SignInError(format!("GET {url}: {e}")))
     }
 }
 
@@ -341,6 +351,6 @@ mod tests {
             .finish("bad", "ver", "https://ci.test/cb", false)
             .await
             .unwrap_err();
-        assert!(e.contains("bad_verification_code"), "{e}");
+        assert!(e.to_string().contains("bad_verification_code"), "{e}");
     }
 }
