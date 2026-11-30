@@ -461,6 +461,11 @@ const ERROR_CASES: &[(&str, &str, &[&str])] = &[
         &["job a: cache: an empty entry; give paths and key_files, or a preset name"],
     ),
     (
+        "cache entry null",
+        "version: 0\non: [push]\njobs:\n  a:\n    cache: [~]\n    steps: [{run: x}]\n",
+        &["job a: cache: an empty entry; give paths and key_files, or a preset name"],
+    ),
+    (
         "cache paths a shell would run",
         "version: 0\non: [push]\njobs:\n  a:\n    cache:\n      - {paths: ['$(id)/x', ../up, /], key_files: [/etc/passwd]}\n    steps: [{run: x}]\n",
         &[

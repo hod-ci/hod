@@ -83,7 +83,13 @@ impl Compiler<'_> {
         };
         let mut out: Vec<ir::DependencyCache> = Vec::new();
         for item in items {
-            let mut c = if let Kind::Scalar(name) = &item.kind {
+            let mut c = if item.is_null() {
+                self.diags.add(
+                    item.pos,
+                    format!("{what}: an empty entry; give paths and key_files, or a preset name"),
+                );
+                continue;
+            } else if let Kind::Scalar(name) = &item.kind {
                 match presets::cache_preset(&name.value) {
                     Some(c) => c,
                     None => {
