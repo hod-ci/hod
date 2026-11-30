@@ -1,8 +1,8 @@
 # Docs site
 
-Planned 2026-11-30, not built. Two phases: the site (phase 1) and a JSON Schema for pipeline files (phase 2). Hosting waits for the repo to go public, and versioned docs for the first stable release. The tool choice is [ADR-0021](adr/0021-rspress-docs-site.md).
+Planned 2026-11-30; phase 1 built 2026-11-30 (branch docs-site-p1). Two phases: the site (phase 1) and a JSON Schema for pipeline files (phase 2). Hosting waits for the repo to go public, and versioned docs for the first stable release. The tool choice is [ADR-0021](adr/0021-rspress-docs-site.md).
 
-Kiln's user docs are loose Markdown files today: `docs/getting-started.md`, `docs/self-hosting.md` and `docs/reference/`. They sit in `docs/` next to the internal docs (ADRs, design docs, research), and nothing turns them into a site. This plan gives Kiln a docs site built from the repository, keeps the reference generated from the code, and makes every page readable by coding agents as well as people.
+Before phase 1, Kiln's user docs were loose Markdown files, `docs/getting-started.md`, `docs/self-hosting.md` and `docs/reference/`, next to the internal docs (ADRs, design docs, research) in `docs/`, and nothing turned them into a site. This plan gives Kiln a docs site built from the repository, keeps the reference generated from the code, and makes every page readable by coding agents as well as people.
 
 ## 1. Practice in 2026
 
@@ -58,8 +58,8 @@ docs/                          the Rspress project (published)
   pnpm-workspace.yaml          supply-chain settings copied from ui/
   rspress.config.ts            root: 'content'
   theme/                       Kiln's colours and fonts
-  public/                      static files; openapi.json copied in at build
   content/                     the pages
+    public/                    static files; openapi.json copied in at build
     index.md
     start/                     from getting-started.md
     self-hosting/              from self-hosting.md
@@ -71,16 +71,16 @@ docs/                          the Rspress project (published)
   examples/                    pipeline examples, compiled by the tests
 
 design/                        internal, not published
-  *.md                         design docs (from design/)
-  adr/                         from design/adr/
-  research/                    from design/research/
+  *.md                         design docs (from docs/design/)
+  adr/                         from docs/adr/
+  research/                    from docs/research/
   mockups/
 ```
 
 - **Pages live in `docs/content/`,** so `node_modules`, configuration and theme code never mix with pages.
 - **`docs/examples/` stays where it is.** `crates/kiln-pipeline/tests/it/compile.rs`, `templates.rs` and the fuzz seeds read it, and pages include examples from it.
-- **`docs/pnpm-workspace.yaml` copies the UI's settings:** `minimumReleaseAge: 4320`, `strictDepBuilds`, `blockExoticSubdeps`, `allowBuilds: {}`. The docs are their own pnpm project, not a workspace shared with `ui/`. They have different dependencies and are checked by different jobs.
-- **Moving the internal docs** rewrites about 460 references (`design` alone appears 412 times in 231 files, mostly code comments). The move is one commit made with `git mv` and sed. `git grep -E 'docs/(design|adr|research)'` must find nothing afterwards.
+- **`docs/pnpm-workspace.yaml` copies the UI's settings:** `minimumReleaseAge: 4320`, `strictDepBuilds`, `blockExoticSubdeps`, `allowBuilds` (only vue-demi, inside Scalar, is named, and denied). The docs are their own pnpm project, not a workspace shared with `ui/`. They have different dependencies and are checked by different jobs.
+- **Moving the internal docs** rewrites about 460 references (`docs/design` alone appeared 412 times in 231 files, mostly code comments; migration comments too, so a database that applied them needs a reset). The move is one commit made with `git mv` and a script. `git grep -E 'docs/(design|adr|research)'` must find nothing afterwards.
 
 ## 4. Pages
 
@@ -89,7 +89,7 @@ Split by Diátaxis. Each existing file is split along its `##` sections, so one 
 | Section | Pages | From |
 |---|---|---|
 | Get started | Install · A first pipeline · Running it · Troubleshooting · Coming from GitHub Actions | getting-started.md |
-| Self-hosting | Quick start · Configuration · Database · Runners · Forgejo and Gitea · GitLab · GitHub · TLS · Secrets · OIDC identity · Components · Web UI · REST API · Upgrading · Licences | self-hosting.md |
+| Self-hosting | Quick start · Configuration · Database · Runners · Forgejo and Gitea · GitLab · GitHub · TLS · Secrets · OIDC identity · Components · Web UI · Users and roles · REST API · Upgrading and stopping · Licences | self-hosting.md |
 | Reference | Pipeline · CLI · Runner · `kiln.lock` · REST API | reference/, pipeline-format.md, api/openapi.json |
 
 Explanation pages (how the engine schedules, why CEL, how secrets are masked) aren't in phase 1. When they come, they are written for users from the design docs and ADRs, not published copies of them.
@@ -98,8 +98,8 @@ Explanation pages (how the engine schedules, why CEL, how secrets are masked) ar
 
 The rule: **generated files are committed, and a check fails when a fresh copy differs.** That's how `api/openapi.json` and the CLI reference work today.
 
-- **CLI and runner reference.** `just cli-docs` writes `docs/content/reference/cli.md` and `runner.md`. The up-to-date tests change their paths: `crates/kiln/src/help.rs` and `crates/kiln-runner/src/main.rs`. The generator may need Rspress frontmatter (`title`, `description`), added by the `__docs` command.
-- **REST API reference.** The site's build copies `api/openapi.json` to `docs/public/openapi.json` (gitignored: it's a build input, and `api/openapi.json` stays the one committed copy). `reference/api.mdx` renders it with Scalar (`@scalar/api-reference-react`, MIT) inside `<BrowserOnly>`, since Rspress renders every page on the server to produce its Markdown. The Markdown copy of that page links to `/openapi.json`, which agents read directly.
+- **CLI and runner reference.** `just cli-docs` writes `docs/content/reference/cli.md` and `runner.md`. The up-to-date tests change their paths: `crates/kiln/src/help.rs` and `crates/kiln-runner/src/main.rs`. The `__docs` commands write Rspress frontmatter (`title`, `description`) and no HTML comment, which MDX can't parse.
+- **REST API reference.** The site's build copies `api/openapi.json` to `docs/content/public/openapi.json` (Rspress serves `public/` from the pages' root) (gitignored: it's a build input, and `api/openapi.json` stays the one committed copy). `reference/api.mdx` renders it with Scalar (`@scalar/api-reference-react`, MIT) inside `<BrowserOnly>`, since Rspress renders every page on the server to produce its Markdown. The Markdown copy of that page links to `/openapi.json`, which agents read directly; that link is excluded from the dead-link check. Scalar's toolbar, telemetry, hosted AI and MCP are turned off.
 - **Pipeline reference** is hand-written in phase 1 and checked against a generated JSON Schema in phase 2.
 
 ## 6. Agent-readable output
@@ -114,7 +114,7 @@ Serving Markdown for `Accept: text/markdown` depends on the host, so it waits fo
 
 ## 7. Look
 
-The site uses the web UI's tokens ([ui.md](ui.md)): Ember `#FF7A45` dark and `#DE5A1F` light as the accent, IBM Plex Sans and Mono, dark and light themes. They're set through Rspress's CSS variables in `docs/theme/`; the components are Rspress's own. No ejected components in phase 1.
+The site uses the web UI's tokens ([ui.md](ui.md)): Ember `#FF7A45` dark and `#DE5A1F` light as the accent, IBM Plex Sans and Mono, dark and light themes. They're set through Rspress's CSS variables in `docs/theme/`; the components are Rspress's own. No ejected components in phase 1. The home page's glow is ember too.
 
 ## 8. Checks
 
@@ -126,9 +126,10 @@ The site uses the web UI's tokens ([ui.md](ui.md)): Ember `#FF7A45` dark and `#D
 - **A `docs` job in `.kiln/pipeline.yaml`**, built like the `ui` job:
   - `node:24-slim`, with a pnpm store cache keyed on `docs/pnpm-lock.yaml`;
   - `pnpm install --frozen-lockfile`, biome, `pnpm licences`, `rspress build`;
-  - it runs when `changed("docs/**", "api/openapi.json")`.
+  - it runs when `changed("docs/**", "api/openapi.json", ".kiln/pipeline.yaml")`.
+- **A nightly `links` job** runs lychee (`lycheeverse/lychee:0.24.2-alpine`) over the pages and the README.
 - **Broken links fail the build.** Rspress 2.1 checks internal links and anchors by default (`markdown.link.checkAnchors`). External links are checked by lychee, on a schedule rather than on every pull request, since other sites' outages shouldn't fail a build. No prose linter: Vale needs rules someone keeps up, and with one author it costs more than it saves.
-- **Examples are compiled by the pipeline tests,** as today. A page shows an example by including the file, never by copying it.
+- **Examples are compiled by the tests.** Every `version: 0` pipeline in the README and in any page is compiled by `doc_pipelines_validate` (`crates/kiln/tests/it/cli.rs`), and the example files in `docs/examples/` by the pipeline tests. A page shows an example file by including it (```` ```yaml file="<root>/examples/…" ````, where `<root>` is `docs/`), never by copying it.
 - **Generated references** are checked by the existing Rust tests and the OpenAPI job.
 
 ## 9. Licence
@@ -141,15 +142,15 @@ The site uses the web UI's tokens ([ui.md](ui.md)): Ember `#FF7A45` dark and `#D
 ## 10. Phases
 
 ### Phase 1: the site
-It's one phase, built as two commits: the move and scaffolding first, then the content.
+Built 2026-11-30 as five commits: the move, the Rspress setup, the pages and references, the API page, the pipeline reference.
 
-- [ ] Move `design`, `design/adr`, `design/research` and `design/mockups` to `design/`, `design/adr/`, `design/research/` and `design/mockups/`, and rewrite every reference. Then `git grep -E 'docs/(design|adr|research)'` finds nothing, and the links checked with `ls` resolve.
-- [ ] Scaffold Rspress 2.1 in `docs/` (`package.json`, lockfile, `pnpm-workspace.yaml`, `rspress.config.ts` with `root: 'content'`, `.gitignore` for `public/openapi.json` and `doc_build/`).
-- [ ] Theme tokens (section 7), just recipes and the `docs` pipeline job, with lychee on a schedule (section 8), and the licence (section 9).
-- [ ] Split getting-started.md and self-hosting.md into pages (section 4), with sidebar order in `_meta.json`. README, CONTRIBUTING, ARCHITECTURE and CLAUDE.md link to the new places.
-- [ ] Move the references to `docs/content/reference/`, point `just cli-docs` and the up-to-date tests at them, and add frontmatter.
-- [ ] The REST API page with Scalar.
-- [ ] The pipeline reference, hand-written from [pipeline-format.md](pipeline-format.md): every key, its type, its default, and an example. Every example is a file in `docs/examples/`, compiled by the pipeline tests.
+- [x] Move `docs/design`, `docs/adr` and `docs/research` to `design/`, `design/adr/` and `design/research/`, and rewrite every reference. The gitignored `docs/design/mockups/` and `docs/research/ci-migration/` move by hand in each checkout. Then `git grep -E 'docs/(design|adr|research)'` finds nothing, and the links checked with `ls` resolve.
+- [x] Scaffold Rspress 2.1 in `docs/` (`package.json`, lockfile, `pnpm-workspace.yaml`, `rspress.config.ts` with `root: 'content'`, `.gitignore` for `content/public/openapi.json` and `doc_build/`).
+- [x] Theme tokens (section 7), just recipes and the `docs` pipeline job, with lychee on a schedule (section 8), and the licence (section 9).
+- [x] Split getting-started.md and self-hosting.md into pages (section 4), with sidebar order in `_meta.json` and a top nav in `_nav.json`; Stopping went to the Upgrading page. README, ARCHITECTURE, the Dockerfile, Compose, install.sh, the release notes and the server's quick-start hint point to the new places.
+- [x] Move the references to `docs/content/reference/`, point `just cli-docs` and the up-to-date tests at them, and add frontmatter.
+- [x] The REST API page with Scalar.
+- [x] The pipeline reference, hand-written from [pipeline-format.md](pipeline-format.md) and the compiler's key lists: every key, its type, its default, and an example. Every example is a whole pipeline, compiled by `doc_pipelines_validate`; the component examples are included from `docs/examples/`.
 
 ### Phase 2: JSON Schema
 - [ ] Generate a JSON Schema for pipeline files from the protos ([ADR-0001](adr/0001-protobuf-ir.md) says editor support comes from the protos). It's committed and checked like the other generated files.
