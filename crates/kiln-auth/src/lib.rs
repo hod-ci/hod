@@ -197,6 +197,8 @@ actions! {
     ProjectSettings,
     /// Grant and revoke roles on a project.
     ProjectMembers,
+    /// Create a project, by triggering the first run of a repository.
+    ProjectCreate,
     /// List an org's projects and runs, or follow its events: the
     /// results are filtered to the projects the caller can read.
     OrgBrowse,
@@ -259,6 +261,7 @@ pub fn required(action: Action) -> Need {
         | ProjectMembers => Need::Project(ProjectRole::Manage),
         OrgBrowse => Need::Browse,
         OrgRead => Need::Org(Role::Viewer),
+        ProjectCreate => Need::Org(Role::Member),
         OrgSecrets | Runners | OrgMembers | OrgSettings | Deliveries | Audit => {
             Need::Org(Role::Owner)
         }

@@ -12,7 +12,7 @@ use axum::response::{IntoResponse, Response};
 use kiln_api::{LoginCode, Problem, SignIn};
 use kiln_store::sessions::LOGIN_CODE_LIFETIME;
 
-use super::{Admin, ApiError, ApiJson, cross_site};
+use super::{ApiError, ApiJson, Caller, cross_site};
 use crate::App;
 use crate::auth::{cookie, same_origin, session_cookie_name};
 use crate::tokens::{self, Kind};
@@ -30,8 +30,9 @@ use crate::tokens::{self, Kind};
 )]
 pub(super) async fn create_login_code(
     State(app): State<Arc<App>>,
-    _: Admin,
+    caller: Caller,
 ) -> Result<(StatusCode, Json<LoginCode>), ApiError> {
+    caller.server(&app, kiln_auth::Action::LoginCodes).await?;
     let code =
         tokens::new(Kind::LoginCode).map_err(|e| ApiError::internal(format!("random: {e}")))?;
     app.store

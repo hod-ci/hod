@@ -2,8 +2,10 @@
 //! in `kiln-api`; the OpenAPI document is generated from the handlers'
 //! `#[utoipa::path]` annotations and committed as `api/openapi.json`.
 //!
-//! Every route needs the admin token, except forge webhooks, which are
-//! signed instead, and the runner downloads, which are public. Errors are RFC 9457 problem details.
+//! Every handler authorizes its caller through [`Caller`] (auth/caller.rs;
+//! docs/design/auth.md), except forge webhooks, which are signed instead,
+//! and the runner downloads, which are public. Errors are RFC 9457 problem
+//! details.
 
 mod components;
 mod events;
@@ -27,14 +29,13 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
 use kiln_api::{PROBLEM_JSON, Problem, ServerInfo};
-use kiln_store::OrgId;
 use serde::de::DeserializeOwned;
 use utoipa::openapi::security::{ApiKey, ApiKeyValue, Http, HttpAuthScheme, SecurityScheme};
 use utoipa::{Modify, OpenApi};
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use crate::auth::AuthError;
+pub(crate) use crate::auth::Caller;
 use crate::{App, VERSION, advance};
 
 pub(crate) use logs::read_log;
@@ -51,8 +52,8 @@ const MAX_LIMIT: u32 = 500;
         title = "Kiln API",
         description = "The public API of a Kiln server: trigger, read, list, cancel and rerun runs, read jobs and their logs, and receive forge webhooks. Conventions: docs/design/rest-api.md. Until Kiln 0.1, v1 may change in ways that break clients.",
     ),
-    modifiers(&AdminToken),
-    security(("admin_token" = []), ("session_cookie" = [])),
+    modifiers(&Credentials),
+    security(("bearer_token" = []), ("session_cookie" = [])),
     components(schemas(
         Problem,
         kiln_api::LogText,
@@ -64,16 +65,17 @@ const MAX_LIMIT: u32 = 500;
 )]
 struct ApiDoc;
 
-/// Declares the admin bearer token and the web UI's session cookie.
-struct AdminToken;
+/// Declares the bearer token and the web UI's session cookie.
+struct Credentials;
 
-impl Modify for AdminToken {
+impl Modify for Credentials {
     fn modify(&self, openapi: &mut utoipa::openapi::OpenApi) {
         let components = openapi.components.get_or_insert_with(Default::default);
-        components.add_security_scheme(
-            "admin_token",
-            SecurityScheme::Http(Http::new(HttpAuthScheme::Bearer)),
+        let mut bearer = Http::new(HttpAuthScheme::Bearer);
+        bearer.description = Some(
+            "The admin token (`KILN_ADMIN_TOKEN`). What a caller may do follows its roles (docs/design/auth.md).".into(),
         );
+        components.add_security_scheme("bearer_token", SecurityScheme::Http(bearer));
         // The web UI's session (rest-api.md, section 7): `__Host-kiln_session`
         // when the server's public URL is https, else `kiln_session_<port>`.
         components.add_security_scheme(
@@ -271,60 +273,6 @@ impl From<kiln_store::Error> for ApiError {
 
 // ---- Extractors ---------------------------------------------------------
 
-/// The caller presented the admin token, as a bearer token or through a
-/// web UI session's cookie (rest-api.md, section 7). A cookie only counts
-/// for a change when it comes from the server's own pages.
-pub(crate) struct Admin;
-
-impl FromRequestParts<Arc<App>> for Admin {
-    type Rejection = ApiError;
-
-    async fn from_request_parts(parts: &mut Parts, app: &Arc<App>) -> Result<Self, ApiError> {
-        admin(app, &parts.method, &parts.headers).await
-    }
-}
-
-/// Whether a request carries the admin token or a live session ([`Admin`]).
-pub(crate) async fn admin(
-    app: &App,
-    method: &axum::http::Method,
-    headers: &axum::http::HeaderMap,
-) -> Result<Admin, ApiError> {
-    match app.admin.verify(headers) {
-        Ok(()) => return Ok(Admin),
-        Err(AuthError::Invalid) => {
-            return Err(ApiError::new(StatusCode::FORBIDDEN, "invalid token"));
-        }
-        Err(AuthError::Missing) => {}
-    }
-    let name = crate::auth::session_cookie_name(&app.public_url);
-    let Some(session) = crate::auth::cookie(headers, &name) else {
-        return Err(ApiError::new(
-            StatusCode::UNAUTHORIZED,
-            "missing bearer token (Authorization: Bearer <admin token>)",
-        ));
-    };
-    let live = app
-        .store
-        .live_session(
-            &crate::tokens::hash(session),
-            &app.admin.fingerprint(),
-            app.sessions,
-        )
-        .await?
-        .is_some();
-    if !live {
-        return Err(ApiError::new(
-            StatusCode::UNAUTHORIZED,
-            "the session has ended: sign in again",
-        ));
-    }
-    if !crate::auth::same_origin(method, headers, &app.public_url) {
-        return Err(cross_site());
-    }
-    Ok(Admin)
-}
-
 /// 404 as problem details, for paths nothing serves.
 pub(crate) fn not_found_problem() -> Response {
     ApiError::not_found("nothing here").into_response()
@@ -396,30 +344,27 @@ impl<S: Send + Sync, T: DeserializeOwned> FromRequestParts<S> for ApiQuery<T> {
         (status = FORBIDDEN, body = Problem, content_type = "application/problem+json", description = "Wrong token"),
     )
 )]
-async fn server_info(State(app): State<Arc<App>>, _: Admin) -> Json<ServerInfo> {
-    Json(ServerInfo {
+async fn server_info(
+    State(app): State<Arc<App>>,
+    caller: Caller,
+) -> Result<Json<ServerInfo>, ApiError> {
+    caller.server(&app, kiln_auth::Action::ServerInfo).await?;
+    Ok(Json(ServerInfo {
         version: VERSION.to_string(),
         source: crate::source_url(),
         org: app.org_name.clone(),
-    })
+    }))
 }
 
-/// The org named in the path.
-async fn org_id(app: &App, name: &str) -> Result<OrgId, ApiError> {
-    app.store
-        .org(name)
-        .await?
-        .ok_or_else(|| ApiError::not_found(format!("no org {name:?}")))
-}
-
+/// Run `number` of the project the caller was allowed into, with its jobs.
 async fn find_run(
     app: &App,
-    org: OrgId,
-    project: &str,
+    access: &crate::auth::ProjectAccess,
     number: i64,
 ) -> Result<(kiln_store::Run, Vec<kiln_store::Job>), ApiError> {
+    let project = &access.project().name;
     app.store
-        .get_run_by_number(org, project, number)
+        .get_run_by_number(access.org(), project, number)
         .await?
         .ok_or_else(|| ApiError::not_found(format!("no run {project}#{number}")))
 }

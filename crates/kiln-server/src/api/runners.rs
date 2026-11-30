@@ -10,8 +10,9 @@ use kiln_api::{
 };
 use uuid::Uuid;
 
-use super::{Admin, ApiError, ApiJson, ApiPath, org_id};
+use super::{ApiError, ApiJson, ApiPath, Caller};
 use crate::App;
+use kiln_auth::Action;
 
 /// The longest a registration token may last: a year.
 pub(super) const MAX_TOKEN_SECS: u64 = 366 * 24 * 3600;
@@ -35,11 +36,11 @@ pub(super) const MAX_TOKEN_SECS: u64 = 366 * 24 * 3600;
 )]
 pub(super) async fn create_runner_token(
     State(app): State<Arc<App>>,
-    _: Admin,
+    caller: Caller,
     ApiPath(org): ApiPath<String>,
     ApiJson(req): ApiJson<CreateRunnerToken>,
 ) -> Result<(StatusCode, Json<RunnerToken>), ApiError> {
-    let org_id = org_id(&app, &org).await?;
+    let org_id = caller.org(&app, &org, Action::Runners).await?.org();
     if !kiln_api::is_valid_name(&req.pool) {
         return Err(ApiError::bad_request(format!(
             "{:?} is not a pool name: letters, digits, '.', '_' and '-'",
@@ -71,6 +72,16 @@ pub(super) async fn create_runner_token(
         )
         .await?;
     tracing::info!(token = %t.id, pool = %t.pool, one_time = t.one_time, "registration token created");
+    let details = serde_json::json!({"pool": t.pool, "one_time": t.one_time});
+    caller
+        .audit(
+            &app,
+            org_id,
+            Action::Runners,
+            format!("runner-tokens/{}", t.id),
+            details,
+        )
+        .await?;
     let mut t = runner_token_to_api(t);
     t.token = Some(secret);
     Ok((StatusCode::CREATED, Json(t)))
@@ -89,10 +100,10 @@ pub(super) async fn create_runner_token(
 )]
 pub(super) async fn list_runner_tokens(
     State(app): State<Arc<App>>,
-    _: Admin,
+    caller: Caller,
     ApiPath(org): ApiPath<String>,
 ) -> Result<Json<RunnerTokenList>, ApiError> {
-    let org_id = org_id(&app, &org).await?;
+    let org_id = caller.org(&app, &org, Action::Runners).await?.org();
     let tokens = app
         .store
         .list_registration_tokens(org_id)
@@ -120,10 +131,10 @@ pub(super) async fn list_runner_tokens(
 )]
 pub(super) async fn delete_runner_token(
     State(app): State<Arc<App>>,
-    _: Admin,
+    caller: Caller,
     ApiPath((org, id)): ApiPath<(String, String)>,
 ) -> Result<StatusCode, ApiError> {
-    let org_id = org_id(&app, &org).await?;
+    let org_id = caller.org(&app, &org, Action::Runners).await?.org();
     let missing = || {
         ApiError::not_found(format!(
             "no registration token {id:?} created through the API"
@@ -134,6 +145,16 @@ pub(super) async fn delete_runner_token(
         return Err(missing());
     }
     tracing::info!(token = %uuid, "registration token deleted");
+    let details = serde_json::json!({"change": "delete"});
+    caller
+        .audit(
+            &app,
+            org_id,
+            Action::Runners,
+            format!("runner-tokens/{uuid}"),
+            details,
+        )
+        .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -150,10 +171,10 @@ pub(super) async fn delete_runner_token(
 )]
 pub(super) async fn list_runners(
     State(app): State<Arc<App>>,
-    _: Admin,
+    caller: Caller,
     ApiPath(org): ApiPath<String>,
 ) -> Result<Json<RunnerList>, ApiError> {
-    let org_id = org_id(&app, &org).await?;
+    let org_id = caller.org(&app, &org, Action::OrgRead).await?.org();
     let runners = app
         .store
         .list_runners(org_id)
@@ -196,16 +217,26 @@ pub(super) async fn list_runners(
 )]
 pub(super) async fn delete_runner(
     State(app): State<Arc<App>>,
-    _: Admin,
+    caller: Caller,
     ApiPath((org, id)): ApiPath<(String, String)>,
 ) -> Result<StatusCode, ApiError> {
-    let org_id = org_id(&app, &org).await?;
+    let org_id = caller.org(&app, &org, Action::Runners).await?.org();
     let missing = || ApiError::not_found(format!("no registered runner {id:?}"));
     let uuid = Uuid::parse_str(&id).map_err(|_| missing())?;
     if !app.store.deregister_runner(org_id, uuid).await? {
         return Err(missing());
     }
     tracing::info!(runner = %uuid, "runner deregistered");
+    let details = serde_json::json!({"change": "deregister"});
+    caller
+        .audit(
+            &app,
+            org_id,
+            Action::Runners,
+            format!("runners/{uuid}"),
+            details,
+        )
+        .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

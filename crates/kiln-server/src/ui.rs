@@ -61,8 +61,8 @@ pub async fn serve_app(
     else {
         return serve(assets, method, uri, headers);
     };
-    let first = match crate::api::admin(app, method, headers).await {
-        Ok(_) => first_screen(app, &at).await,
+    let first = match crate::api::Caller::from_request(app, method, headers).await {
+        Ok(caller) => first_screen(app, &caller, &at).await,
         Err(_) => None,
     };
     run_page(assets, &at, first.as_deref())
@@ -135,14 +135,23 @@ fn decode(s: &str) -> Option<String> {
 
 /// The run and job a run page shows, as the API returns them, in the
 /// JSON the UI seeds its cache with: `{org, project, number, run, job}`.
-/// `None` when either can't be read; the page then fetches them itself.
-async fn first_screen(app: &crate::App, at: &RunPage) -> Option<String> {
-    let run = crate::api::run_view(app, &at.org, &at.project, at.number)
+/// `None` when either can't be read, by this caller or at all; the page
+/// then fetches them itself.
+async fn first_screen(
+    app: &crate::App,
+    caller: &crate::api::Caller,
+    at: &RunPage,
+) -> Option<String> {
+    let access = caller
+        .project(app, &at.org, &at.project, kiln_auth::Action::RunRead)
+        .await
+        .ok()?;
+    let run = crate::api::run_view(app, &at.org, &access, at.number)
         .await
         .ok()?;
     let job = match &at.job {
         Some(j) => Some(
-            crate::api::job_view(app, &at.org, &at.project, at.number, j)
+            crate::api::job_view(app, &access, at.number, j)
                 .await
                 .ok()?,
         ),

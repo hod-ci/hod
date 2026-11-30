@@ -13,7 +13,7 @@ use kiln_store::NewDelivery;
 use serde::Deserialize;
 use utoipa::IntoParams;
 
-use super::{Admin, ApiError, ApiPath, ApiQuery, DEFAULT_LIMIT, MAX_LIMIT, org_id};
+use super::{ApiError, ApiPath, ApiQuery, Caller, DEFAULT_LIMIT, MAX_LIMIT};
 use crate::App;
 
 /// Receive a Forgejo (or Gitea) webhook.
@@ -190,7 +190,7 @@ pub(super) async fn receive_webhook(
     // The signature first: callers that can't sign learn nothing, not even
     // which orgs exist.
     forge.verify(headers, body).map_err(reject)?;
-    let org_id = org_id(app, org).await?;
+    let org_id = crate::auth::org_of_signed_request(app, org).await?;
     let delivery_id = forge.delivery_id(headers).map_err(reject)?;
     let event = forge.event_name(headers).map_err(reject)?;
     let mut new = NewDelivery {
@@ -261,11 +261,14 @@ pub(super) struct DeliveriesQuery {
 )]
 pub(super) async fn list_deliveries(
     State(app): State<Arc<App>>,
-    _: Admin,
+    caller: Caller,
     ApiPath(org): ApiPath<String>,
     ApiQuery(q): ApiQuery<DeliveriesQuery>,
 ) -> Result<Json<DeliveryList>, ApiError> {
-    let org_id = org_id(&app, &org).await?;
+    let org_id = caller
+        .org(&app, &org, kiln_auth::Action::Deliveries)
+        .await?
+        .org();
     let limit = q.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
     let deliveries = app
         .store

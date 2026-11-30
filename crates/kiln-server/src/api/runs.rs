@@ -16,16 +16,18 @@ use utoipa::IntoParams;
 use uuid::Uuid;
 
 use super::logs::service_to_api;
-use super::{
-    Admin, ApiError, ApiJson, ApiPath, ApiQuery, DEFAULT_LIMIT, MAX_LIMIT, find_run, org_id,
-};
+use super::{ApiError, ApiJson, ApiPath, ApiQuery, Caller, DEFAULT_LIMIT, MAX_LIMIT, find_run};
+use crate::auth::ProjectAccess;
 use crate::{App, advance, trigger};
+use kiln_auth::Action;
 
 /// Start a manual run of a repository at a commit.
 ///
 /// The server fetches `.kiln/pipeline.yaml` at that commit, compiles it, and
 /// stores the run with its jobs; jobs with nothing to wait for are queued at
-/// once. The project is created on the first trigger for a repository URL.
+/// once. The project is created on the first trigger for a repository URL,
+/// which needs the org's `member` role; an existing project's runs need its
+/// `run` role.
 #[utoipa::path(
     post,
     path = "/orgs/{org}/runs",
@@ -44,13 +46,21 @@ use crate::{App, advance, trigger};
 )]
 pub(super) async fn trigger_run(
     State(app): State<Arc<App>>,
-    _: Admin,
+    caller: Caller,
     ApiPath(org): ApiPath<String>,
     ApiJson(req): ApiJson<TriggerRun>,
 ) -> Result<Response, ApiError> {
-    let org_id = org_id(&app, &org).await?;
     let (repo_url, sha, git_ref) = (req.repo_url.trim(), req.sha.trim(), req.git_ref.trim());
-    let id = trigger::trigger(&app, org_id, repo_url, sha, git_ref)
+    let browse = caller.org(&app, &org, Action::OrgBrowse).await?;
+    let org_id = match caller
+        .project_by_repo(&app, &browse, repo_url, Action::RunTrigger)
+        .await?
+    {
+        Some(p) => p.org(),
+        None => caller.org(&app, &org, Action::ProjectCreate).await?.org(),
+    };
+    let actor = caller.actor_name(&app).await?;
+    let id = trigger::trigger(&app, org_id, repo_url, sha, git_ref, &actor)
         .await
         .map_err(|e| match e {
             trigger::Error::Invalid(m) | trigger::Error::Pipeline(m) => ApiError::bad_request(m),
@@ -68,6 +78,15 @@ pub(super) async fn trigger_run(
         .await?
         .ok_or_else(|| ApiError::internal(format!("run {id} vanished")))?;
     let run = run_to_api(&app, &org, org_id, run, jobs).await?;
+    caller
+        .audit(
+            &app,
+            org_id,
+            Action::RunTrigger,
+            format!("{}/runs/{}", run.project, run.number),
+            serde_json::json!({"repo_url": repo_url, "sha": sha, "ref": git_ref}),
+        )
+        .await?;
     let location = kiln_api::run_path(&org, &run.project, run.number);
     Ok((
         StatusCode::CREATED,
@@ -128,6 +147,8 @@ pub(super) struct PageQuery {
 #[utoipa::path(
     get,
     path = "/orgs/{org}/runs",
+    // Public projects can be read without signing in (auth.md).
+    security((), ("bearer_token" = []), ("session_cookie" = [])),
     tag = "runs",
     params(("org" = String, Path, description = "Org name"), ListQuery),
     responses(
@@ -138,25 +159,35 @@ pub(super) struct PageQuery {
 )]
 pub(super) async fn list_runs(
     State(app): State<Arc<App>>,
-    _: Admin,
+    caller: Caller,
     ApiPath(org): ApiPath<String>,
     ApiQuery(q): ApiQuery<ListQuery>,
 ) -> Result<Json<RunPage>, ApiError> {
-    let org_id = org_id(&app, &org).await?;
+    let access = caller.org(&app, &org, Action::OrgBrowse).await?;
     let git_ref = full_ref(q.git_ref.as_deref());
     let filter = RunFilter {
         project: q.project.as_deref().filter(|p| !p.is_empty()),
         git_ref: git_ref.as_deref(),
         sha: q.sha.as_deref().filter(|s| !s.is_empty()),
-        projects: None,
+        projects: access.visible().ids(),
     };
-    page(&app, &org, org_id, &filter, q.limit, q.cursor.as_deref()).await
+    page(
+        &app,
+        &org,
+        access.org(),
+        &filter,
+        q.limit,
+        q.cursor.as_deref(),
+    )
+    .await
 }
 
 /// List a project's runs, newest first, without their jobs.
 #[utoipa::path(
     get,
     path = "/orgs/{org}/projects/{project}/runs",
+    // Public projects can be read without signing in (auth.md).
+    security((), ("bearer_token" = []), ("session_cookie" = [])),
     tag = "runs",
     params(
         ("org" = String, Path, description = "Org name"),
@@ -171,14 +202,13 @@ pub(super) async fn list_runs(
 )]
 pub(super) async fn list_project_runs(
     State(app): State<Arc<App>>,
-    _: Admin,
+    caller: Caller,
     ApiPath((org, project)): ApiPath<(String, String)>,
     ApiQuery(q): ApiQuery<PageQuery>,
 ) -> Result<Json<RunPage>, ApiError> {
-    let org_id = org_id(&app, &org).await?;
-    if !app.store.project_exists(org_id, &project).await? {
-        return Err(ApiError::not_found(format!("no project {project:?}")));
-    }
+    let access = caller
+        .project(&app, &org, &project, Action::RunRead)
+        .await?;
     let git_ref = full_ref(q.git_ref.as_deref());
     let filter = RunFilter {
         project: Some(&project),
@@ -186,7 +216,15 @@ pub(super) async fn list_project_runs(
         sha: q.sha.as_deref().filter(|s| !s.is_empty()),
         projects: None,
     };
-    page(&app, &org, org_id, &filter, q.limit, q.cursor.as_deref()).await
+    page(
+        &app,
+        &org,
+        access.org(),
+        &filter,
+        q.limit,
+        q.cursor.as_deref(),
+    )
+    .await
 }
 
 /// Filtering an org's projects.
@@ -205,6 +243,8 @@ pub(super) struct ProjectQuery {
 #[utoipa::path(
     get,
     path = "/orgs/{org}/projects",
+    // Public projects can be read without signing in (auth.md).
+    security((), ("bearer_token" = []), ("session_cookie" = [])),
     tag = "projects",
     params(("org" = String, Path, description = "Org name"), ProjectQuery),
     responses(
@@ -215,11 +255,11 @@ pub(super) struct ProjectQuery {
 )]
 pub(super) async fn list_projects(
     State(app): State<Arc<App>>,
-    _: Admin,
+    caller: Caller,
     ApiPath(org): ApiPath<String>,
     ApiQuery(q): ApiQuery<ProjectQuery>,
 ) -> Result<Json<ProjectList>, ApiError> {
-    let org_id = org_id(&app, &org).await?;
+    let access = caller.org(&app, &org, Action::OrgBrowse).await?;
     let want = match q.repo.as_deref().filter(|r| !r.is_empty()) {
         None => None,
         Some(r) => Some(
@@ -229,7 +269,7 @@ pub(super) async fn list_projects(
     };
     let projects = app
         .store
-        .list_projects(org_id, &kiln_store::Visible::All)
+        .list_projects(access.org(), access.visible())
         .await?
         .into_iter()
         .filter(|p| want.is_none() || kiln_api::repo_key(&p.repo_url) == want)
@@ -237,6 +277,7 @@ pub(super) async fn list_projects(
             name: p.name,
             repo_url: p.repo_url,
             default_branch: p.default_branch,
+            public: p.public,
         })
         .collect();
     Ok(Json(ProjectList { projects }))
@@ -246,6 +287,8 @@ pub(super) async fn list_projects(
 #[utoipa::path(
     get,
     path = "/orgs/{org}/projects/{project}/runs/{number}",
+    // Public projects can be read without signing in (auth.md).
+    security((), ("bearer_token" = []), ("session_cookie" = [])),
     tag = "runs",
     params(
         ("org" = String, Path, description = "Org name"),
@@ -259,10 +302,13 @@ pub(super) async fn list_projects(
 )]
 pub(super) async fn get_run(
     State(app): State<Arc<App>>,
-    _: Admin,
+    caller: Caller,
     ApiPath((org, project, number)): ApiPath<(String, String, i64)>,
 ) -> Result<Json<Run>, ApiError> {
-    Ok(Json(run_view(&app, &org, &project, number).await?))
+    let access = caller
+        .project(&app, &org, &project, Action::RunRead)
+        .await?;
+    Ok(Json(run_view(&app, &org, &access, number).await?))
 }
 
 /// A run and its jobs, as `GET …/runs/{number}` returns it; also what the
@@ -270,12 +316,11 @@ pub(super) async fn get_run(
 pub(crate) async fn run_view(
     app: &App,
     org: &str,
-    project: &str,
+    access: &ProjectAccess,
     number: i64,
 ) -> Result<Run, ApiError> {
-    let org_id = org_id(app, org).await?;
-    let (run, jobs) = find_run(app, org_id, project, number).await?;
-    run_to_api(app, org, org_id, run, jobs).await
+    let (run, jobs) = find_run(app, access, number).await?;
+    run_to_api(app, org, access.org(), run, jobs).await
 }
 
 /// Cancel a run.
@@ -298,16 +343,29 @@ pub(crate) async fn run_view(
 )]
 pub(super) async fn cancel_run(
     State(app): State<Arc<App>>,
-    _: Admin,
+    caller: Caller,
     ApiPath((org, project, number)): ApiPath<(String, String, i64)>,
 ) -> Result<Json<Run>, ApiError> {
-    let org_id = org_id(&app, &org).await?;
-    let (run, _) = find_run(&app, org_id, &project, number).await?;
+    let access = caller
+        .project(&app, &org, &project, Action::RunCancel)
+        .await?;
+    let org_id = access.org();
+    let (run, _) = find_run(&app, &access, number).await?;
     advance::cancel_run(&app.store, org_id, run.id)
         .await
         .map_err(ApiError::from_advance)?;
     tracing::info!(run = %run.id, "run cancelled");
-    let (run, jobs) = find_run(&app, org_id, &project, number).await?;
+    let target = format!("{project}/runs/{number}");
+    caller
+        .audit(
+            &app,
+            org_id,
+            Action::RunCancel,
+            target,
+            serde_json::json!({}),
+        )
+        .await?;
+    let (run, jobs) = find_run(&app, &access, number).await?;
     let id = run.id;
     let mut out = to_api(&org, run, jobs);
     with_outputs(&app, org_id, id, &mut out.jobs).await?;
@@ -341,7 +399,7 @@ pub(super) async fn cancel_run(
 )]
 pub(super) async fn rerun_run(
     State(app): State<Arc<App>>,
-    _: Admin,
+    caller: Caller,
     ApiPath((org, project, number)): ApiPath<(String, String, i64)>,
     body: axum::body::Bytes,
 ) -> Result<Json<Run>, ApiError> {
@@ -350,8 +408,11 @@ pub(super) async fn rerun_run(
     } else {
         serde_json::from_slice(&body).map_err(|e| ApiError::bad_request(e.to_string()))?
     };
-    let org_id = org_id(&app, &org).await?;
-    let (run, _) = find_run(&app, org_id, &project, number).await?;
+    let access = caller
+        .project(&app, &org, &project, Action::RunRerun)
+        .await?;
+    let org_id = access.org();
+    let (run, _) = find_run(&app, &access, number).await?;
     let which = match req.jobs {
         RerunJobs::Failed => advance::Rerun::Failed,
         RerunJobs::All => advance::Rerun::All,
@@ -360,7 +421,13 @@ pub(super) async fn rerun_run(
         .await
         .map_err(ApiError::from_advance)?;
     tracing::info!(run = %run.id, attempt, ?which, "run rerun");
-    let (run, jobs) = find_run(&app, org_id, &project, number).await?;
+    let target = format!("{project}/runs/{number}");
+    let details =
+        serde_json::json!({"attempt": attempt, "jobs": format!("{which:?}").to_lowercase()});
+    caller
+        .audit(&app, org_id, Action::RunRerun, target, details)
+        .await?;
+    let (run, jobs) = find_run(&app, &access, number).await?;
     Ok(Json(run_to_api(&app, &org, org_id, run, jobs).await?))
 }
 
@@ -368,6 +435,8 @@ pub(super) async fn rerun_run(
 #[utoipa::path(
     get,
     path = "/orgs/{org}/projects/{project}/runs/{number}/jobs/{job}",
+    // Public projects can be read without signing in (auth.md).
+    security((), ("bearer_token" = []), ("session_cookie" = [])),
     tag = "runs",
     params(
         ("org" = String, Path, description = "Org name"),
@@ -382,22 +451,24 @@ pub(super) async fn rerun_run(
 )]
 pub(super) async fn get_job(
     State(app): State<Arc<App>>,
-    _: Admin,
+    caller: Caller,
     ApiPath((org, project, number, job)): ApiPath<(String, String, i64, String)>,
 ) -> Result<Json<Job>, ApiError> {
-    Ok(Json(job_view(&app, &org, &project, number, &job).await?))
+    let access = caller
+        .project(&app, &org, &project, Action::RunRead)
+        .await?;
+    Ok(Json(job_view(&app, &access, number, &job).await?))
 }
 
 /// A job of a run with its attempts, as `GET …/jobs/{job}` returns it.
 pub(crate) async fn job_view(
     app: &App,
-    org: &str,
-    project: &str,
+    access: &ProjectAccess,
     number: i64,
     job: &str,
 ) -> Result<Job, ApiError> {
-    let org_id = org_id(app, org).await?;
-    let (run, jobs) = find_run(app, org_id, project, number).await?;
+    let (org_id, project) = (access.org(), &access.project().name);
+    let (run, jobs) = find_run(app, access, number).await?;
     let job = jobs
         .into_iter()
         .find(|j| j.name == job)

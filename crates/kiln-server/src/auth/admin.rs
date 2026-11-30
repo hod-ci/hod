@@ -1,8 +1,7 @@
-//! Who is calling. For now only the admin token (docs/design/walking-skeleton.md,
-//! phase 2), as a bearer token or through the web UI's session cookie
-//! (docs/design/rest-api.md, section 7); runner credentials and job tokens
-//! come with the runner service. The REST API turns these errors into 401
-//! and 403 responses (api.rs).
+//! The admin token (docs/design/walking-skeleton.md, phase 2) and the web
+//! UI's session cookies (docs/design/rest-api.md, section 7): checking a
+//! bearer token, reading cookies, and refusing cross-site changes. The
+//! caller module turns these into a principal.
 
 use axum::http::{HeaderMap, Method, header};
 use sha2::{Digest, Sha256};

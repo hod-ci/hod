@@ -3806,6 +3806,7 @@ dependencies = [
  "hmac",
  "jiff 0.2.39",
  "kiln-api",
+ "kiln-auth",
  "kiln-cel",
  "kiln-executor",
  "kiln-forge",

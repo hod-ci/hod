@@ -15,6 +15,10 @@ async fn migrations_are_idempotent() {
 }
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the store's own test of the lookup kiln-server keeps to its auth module"
+)]
 async fn ensure_org_creates_once() {
     let Some(store) = database().await else {
         return;
@@ -222,8 +226,8 @@ async fn runs_are_numbered_listed_and_org_scoped() {
             .unwrap()
             .is_none()
     );
-    assert!(store.project_exists(org, "app").await.unwrap());
-    assert!(!store.project_exists(other, "app").await.unwrap());
+    assert!(store.project(org, "app").await.unwrap().is_some());
+    assert!(store.project(other, "app").await.unwrap().is_none());
 
     let all = RunFilter::default();
     let app = RunFilter {

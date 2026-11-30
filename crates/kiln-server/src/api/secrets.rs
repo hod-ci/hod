@@ -15,12 +15,10 @@ use serde::Deserialize;
 use utoipa::IntoParams;
 use uuid::Uuid;
 
-use super::{Admin, ApiError, ApiJson, ApiPath, ApiQuery, org_id};
+use super::{ApiError, ApiJson, ApiPath, ApiQuery, Caller};
 use crate::App;
 use crate::secrets::{Keyring, MAX_VALUE, SecretContext};
-
-/// Who sets secrets: the admin token is the only identity so far.
-const BY: &str = "admin";
+use kiln_auth::Action;
 
 /// How often a write that lost a race is tried again.
 const ATTEMPTS: usize = 5;
@@ -48,14 +46,21 @@ pub(super) struct SecretsQuery {
 )]
 pub(super) async fn list_secrets(
     State(app): State<Arc<App>>,
-    _: Admin,
+    caller: Caller,
     ApiPath(org): ApiPath<String>,
     ApiQuery(q): ApiQuery<SecretsQuery>,
 ) -> Result<Json<SecretList>, ApiError> {
-    let org_id = org_id(&app, &org).await?;
-    let project = match q.project {
-        Some(p) => Some(project_id(&app, org_id, &p).await?),
-        None => None,
+    let (org_id, project) = match q.project {
+        Some(p) => {
+            let access = caller
+                .project(&app, &org, &p, Action::ProjectSecretRead)
+                .await?;
+            (access.org(), Some(access.project().id))
+        }
+        None => (
+            caller.org(&app, &org, Action::OrgSecrets).await?.org(),
+            None,
+        ),
     };
     let secrets = app
         .store
@@ -83,10 +88,10 @@ pub(super) async fn list_secrets(
 )]
 pub(super) async fn get_org_secret(
     State(app): State<Arc<App>>,
-    _: Admin,
+    caller: Caller,
     ApiPath((org, name)): ApiPath<(String, String)>,
 ) -> Result<Json<Secret>, ApiError> {
-    let org_id = org_id(&app, &org).await?;
+    let org_id = caller.org(&app, &org, Action::OrgSecrets).await?.org();
     get(&app, org_id, None, &name).await.map(Json)
 }
 
@@ -112,12 +117,13 @@ pub(super) async fn get_org_secret(
 )]
 pub(super) async fn set_org_secret(
     State(app): State<Arc<App>>,
-    _: Admin,
+    caller: Caller,
     ApiPath((org, name)): ApiPath<(String, String)>,
     ApiJson(req): ApiJson<SetSecret>,
 ) -> Result<(StatusCode, Json<Secret>), ApiError> {
-    let org_id = org_id(&app, &org).await?;
-    set(&app, org_id, None, &name, req).await
+    let org_id = caller.org(&app, &org, Action::OrgSecrets).await?.org();
+    let w = Write::new(&app, &caller, org_id, None, &name).await?;
+    set(&app, &w, req).await
 }
 
 /// Change an org-wide secret's rule, keeping its value.
@@ -138,12 +144,13 @@ pub(super) async fn set_org_secret(
 )]
 pub(super) async fn update_org_secret(
     State(app): State<Arc<App>>,
-    _: Admin,
+    caller: Caller,
     ApiPath((org, name)): ApiPath<(String, String)>,
     ApiJson(req): ApiJson<UpdateSecret>,
 ) -> Result<Json<Secret>, ApiError> {
-    let org_id = org_id(&app, &org).await?;
-    update(&app, org_id, None, &name, req).await.map(Json)
+    let org_id = caller.org(&app, &org, Action::OrgSecrets).await?.org();
+    let w = Write::new(&app, &caller, org_id, None, &name).await?;
+    update(&app, &w, req).await.map(Json)
 }
 
 /// Delete an org-wide secret. Its releases stay in the audit trail.
@@ -162,11 +169,12 @@ pub(super) async fn update_org_secret(
 )]
 pub(super) async fn delete_org_secret(
     State(app): State<Arc<App>>,
-    _: Admin,
+    caller: Caller,
     ApiPath((org, name)): ApiPath<(String, String)>,
 ) -> Result<StatusCode, ApiError> {
-    let org_id = org_id(&app, &org).await?;
-    delete(&app, org_id, None, &name).await
+    let org_id = caller.org(&app, &org, Action::OrgSecrets).await?.org();
+    let w = Write::new(&app, &caller, org_id, None, &name).await?;
+    delete(&app, &w).await
 }
 
 /// A project's secret, without its value.
@@ -186,12 +194,15 @@ pub(super) async fn delete_org_secret(
 )]
 pub(super) async fn get_project_secret(
     State(app): State<Arc<App>>,
-    _: Admin,
+    caller: Caller,
     ApiPath((org, project, name)): ApiPath<(String, String, String)>,
 ) -> Result<Json<Secret>, ApiError> {
-    let org_id = org_id(&app, &org).await?;
-    let project = project_id(&app, org_id, &project).await?;
-    get(&app, org_id, Some(project), &name).await.map(Json)
+    let access = caller
+        .project(&app, &org, &project, Action::ProjectSecretRead)
+        .await?;
+    get(&app, access.org(), Some(access.project().id), &name)
+        .await
+        .map(Json)
 }
 
 /// Create a project's secret or replace its value. It wins over an
@@ -217,13 +228,15 @@ pub(super) async fn get_project_secret(
 )]
 pub(super) async fn set_project_secret(
     State(app): State<Arc<App>>,
-    _: Admin,
+    caller: Caller,
     ApiPath((org, project, name)): ApiPath<(String, String, String)>,
     ApiJson(req): ApiJson<SetSecret>,
 ) -> Result<(StatusCode, Json<Secret>), ApiError> {
-    let org_id = org_id(&app, &org).await?;
-    let project = project_id(&app, org_id, &project).await?;
-    set(&app, org_id, Some(project), &name, req).await
+    let access = caller
+        .project(&app, &org, &project, Action::ProjectSecretWrite)
+        .await?;
+    let w = Write::new(&app, &caller, access.org(), Some(access.project()), &name).await?;
+    set(&app, &w, req).await
 }
 
 /// Change a project's secret's rule, keeping its value.
@@ -245,15 +258,15 @@ pub(super) async fn set_project_secret(
 )]
 pub(super) async fn update_project_secret(
     State(app): State<Arc<App>>,
-    _: Admin,
+    caller: Caller,
     ApiPath((org, project, name)): ApiPath<(String, String, String)>,
     ApiJson(req): ApiJson<UpdateSecret>,
 ) -> Result<Json<Secret>, ApiError> {
-    let org_id = org_id(&app, &org).await?;
-    let project = project_id(&app, org_id, &project).await?;
-    update(&app, org_id, Some(project), &name, req)
-        .await
-        .map(Json)
+    let access = caller
+        .project(&app, &org, &project, Action::ProjectSecretWrite)
+        .await?;
+    let w = Write::new(&app, &caller, access.org(), Some(access.project()), &name).await?;
+    update(&app, &w, req).await.map(Json)
 }
 
 /// Delete a project's secret. Its releases stay in the audit trail.
@@ -273,24 +286,63 @@ pub(super) async fn update_project_secret(
 )]
 pub(super) async fn delete_project_secret(
     State(app): State<Arc<App>>,
-    _: Admin,
+    caller: Caller,
     ApiPath((org, project, name)): ApiPath<(String, String, String)>,
 ) -> Result<StatusCode, ApiError> {
-    let org_id = org_id(&app, &org).await?;
-    let project = project_id(&app, org_id, &project).await?;
-    delete(&app, org_id, Some(project), &name).await
+    let access = caller
+        .project(&app, &org, &project, Action::ProjectSecretWrite)
+        .await?;
+    let w = Write::new(&app, &caller, access.org(), Some(access.project()), &name).await?;
+    delete(&app, &w).await
 }
 
-async fn project_id(app: &App, org: OrgId, name: &str) -> Result<Uuid, ApiError> {
-    app.store
-        .project(org, name)
-        .await?
-        .map(|p| p.id)
-        .ok_or_else(|| {
-            ApiError::not_found(format!(
-                "no project {name:?}: projects are created by their first run (kiln run trigger)"
-            ))
+/// A change to one secret: where it is, who makes it, and how it is
+/// recorded in the audit log.
+struct Write<'a> {
+    caller: &'a Caller,
+    org: OrgId,
+    project: Option<Uuid>,
+    name: &'a str,
+    /// The caller's name, recorded on the secret.
+    by: String,
+    /// The audit log's target: `secrets/NAME` or `PROJECT/secrets/NAME`.
+    target: String,
+}
+
+impl<'a> Write<'a> {
+    async fn new(
+        app: &App,
+        caller: &'a Caller,
+        org: OrgId,
+        project: Option<&kiln_store::Project>,
+        name: &'a str,
+    ) -> Result<Write<'a>, ApiError> {
+        Ok(Write {
+            caller,
+            org,
+            project: project.map(|p| p.id),
+            name,
+            by: caller.actor_name(app).await?,
+            target: match project {
+                Some(p) => format!("{}/secrets/{name}", p.name),
+                None => format!("secrets/{name}"),
+            },
         })
+    }
+
+    fn action(&self) -> Action {
+        match self.project {
+            Some(_) => Action::ProjectSecretWrite,
+            None => Action::OrgSecrets,
+        }
+    }
+
+    async fn audit(&self, app: &App, what: &str) -> Result<(), ApiError> {
+        let details = serde_json::json!({ "change": what });
+        self.caller
+            .audit(app, self.org, self.action(), self.target.clone(), details)
+            .await
+    }
 }
 
 fn keys(app: &App) -> Result<&Keyring, ApiError> {
@@ -405,11 +457,10 @@ fn not_found(project: Option<Uuid>, name: &str) -> ApiError {
 
 async fn set(
     app: &App,
-    org: OrgId,
-    project: Option<Uuid>,
-    name: &str,
+    w: &Write<'_>,
     req: SetSecret,
 ) -> Result<(StatusCode, Json<Secret>), ApiError> {
+    let (org, project, name) = (w.org, w.project, w.name);
     let keys = keys(app)?;
     check_name(name)?;
     check_value(name, req.value.expose())?;
@@ -446,7 +497,7 @@ async fn set(
             sealed,
             rule: rule.clone(),
             components: req.components.clone(),
-            by: BY.into(),
+            by: w.by.clone(),
         };
         let status = match app.store.put_secret(org, put).await? {
             PutOutcome::Created => StatusCode::CREATED,
@@ -455,6 +506,7 @@ async fn set(
         };
         let s = get(app, org, project, name).await?;
         tracing::info!(secret = name, version = s.version, project = ?s.project, "secret set");
+        w.audit(app, "set").await?;
         return Ok((status, Json(s)));
     }
     Err(ApiError::new(
@@ -463,36 +515,29 @@ async fn set(
     ))
 }
 
-async fn update(
-    app: &App,
-    org: OrgId,
-    project: Option<Uuid>,
-    name: &str,
-    req: UpdateSecret,
-) -> Result<Secret, ApiError> {
+async fn update(app: &App, w: &Write<'_>, req: UpdateSecret) -> Result<Secret, ApiError> {
+    let (org, project, name) = (w.org, w.project, w.name);
     let rule = req.rule.trim();
     check_rule(rule).await?;
     if !app
         .store
-        .update_secret_rule(org, project, name, rule, BY)
+        .update_secret_rule(org, project, name, rule, &w.by)
         .await?
     {
         return Err(not_found(project, name));
     }
     tracing::info!(secret = name, rule, "secret rule changed");
+    w.audit(app, "rule").await?;
     get(app, org, project, name).await
 }
 
-async fn delete(
-    app: &App,
-    org: OrgId,
-    project: Option<Uuid>,
-    name: &str,
-) -> Result<StatusCode, ApiError> {
+async fn delete(app: &App, w: &Write<'_>) -> Result<StatusCode, ApiError> {
+    let (org, project, name) = (w.org, w.project, w.name);
     if !app.store.delete_secret(org, project, name).await? {
         return Err(not_found(project, name));
     }
     tracing::info!(secret = name, "secret deleted");
+    w.audit(app, "delete").await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

@@ -12,7 +12,7 @@ use serde::Deserialize;
 use utoipa::IntoParams;
 use uuid::Uuid;
 
-use super::{Admin, ApiError, ApiPath, ApiQuery, find_run, org_id};
+use super::{ApiError, ApiPath, ApiQuery, Caller, find_run};
 use crate::App;
 
 /// Where to read a job's log from.
@@ -34,6 +34,8 @@ pub(super) struct LogQuery {
 #[utoipa::path(
     get,
     path = "/orgs/{org}/projects/{project}/runs/{number}/jobs/{job}/log",
+    // Public projects can be read without signing in (auth.md).
+    security((), ("bearer_token" = []), ("session_cookie" = [])),
     tag = "runs",
     params(
         ("org" = String, Path, description = "Org name"),
@@ -54,11 +56,12 @@ pub(super) struct LogQuery {
 )]
 pub(super) async fn get_log(
     State(app): State<Arc<App>>,
-    _: Admin,
+    caller: Caller,
     ApiPath((org, project, number, job)): ApiPath<(String, String, i64, String)>,
     ApiQuery(q): ApiQuery<LogQuery>,
 ) -> Result<Response, ApiError> {
-    let (org_id, job, attempt) = log_attempt(&app, &org, &project, number, &job, q.attempt).await?;
+    let (org_id, job, attempt) =
+        log_attempt(&app, &caller, &org, &project, number, &job, q.attempt).await?;
     let offset = q.offset.unwrap_or(0);
     // A job back in the queue will have a new attempt: followers keep
     // following.
@@ -86,17 +89,22 @@ pub(super) async fn get_log(
 /// database; an ended one's moves to blob storage (logs.rs). Any server can
 /// read either.
 /// The org, job and attempt a log request names: the latest attempt
-/// unless `attempt` names another.
+/// unless `attempt` names another. The caller must be able to read the
+/// project.
 pub(super) async fn log_attempt(
     app: &App,
+    caller: &Caller,
     org: &str,
     project: &str,
     number: i64,
     job: &str,
     attempt: Option<i32>,
 ) -> Result<(OrgId, kiln_store::Job, i32), ApiError> {
-    let org_id = org_id(app, org).await?;
-    let (_, jobs) = find_run(app, org_id, project, number).await?;
+    let access = caller
+        .project(app, org, project, kiln_auth::Action::RunRead)
+        .await?;
+    let org_id = access.org();
+    let (_, jobs) = find_run(app, &access, number).await?;
     let job = jobs
         .into_iter()
         .find(|j| j.name == job)
@@ -124,6 +132,8 @@ pub(super) async fn log_attempt(
 #[utoipa::path(
     get,
     path = "/orgs/{org}/projects/{project}/runs/{number}/jobs/{job}/log/stream",
+    // Public projects can be read without signing in (auth.md).
+    security((), ("bearer_token" = []), ("session_cookie" = [])),
     tag = "runs",
     params(
         ("org" = String, Path, description = "Org name"),
@@ -141,12 +151,13 @@ pub(super) async fn log_attempt(
 )]
 pub(super) async fn stream_log(
     State(app): State<Arc<App>>,
-    _: Admin,
+    caller: Caller,
     headers: axum::http::HeaderMap,
     ApiPath((org, project, number, job)): ApiPath<(String, String, i64, String)>,
     ApiQuery(q): ApiQuery<LogQuery>,
 ) -> Result<Response, ApiError> {
-    let (org_id, job, attempt) = log_attempt(&app, &org, &project, number, &job, q.attempt).await?;
+    let (org_id, job, attempt) =
+        log_attempt(&app, &caller, &org, &project, number, &job, q.attempt).await?;
     let offset = headers
         .get("last-event-id")
         .and_then(|v| v.to_str().ok())
@@ -178,8 +189,13 @@ pub(super) fn service_to_api(s: kiln_store::logs::Service) -> Result<kiln_api::S
 
 /// The job a service log request names, checked against its pipeline:
 /// the service must be one of the job's.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the path's parts, as log_attempt"
+)]
 pub(super) async fn service_attempt(
     app: &App,
+    caller: &Caller,
     org: &str,
     project: &str,
     number: i64,
@@ -187,7 +203,8 @@ pub(super) async fn service_attempt(
     service: &str,
     attempt: Option<i32>,
 ) -> Result<(OrgId, kiln_store::Job, i32), ApiError> {
-    let (org_id, job, attempt) = log_attempt(app, org, project, number, job, attempt).await?;
+    let (org_id, job, attempt) =
+        log_attempt(app, caller, org, project, number, job, attempt).await?;
     let data = app
         .store
         .assignment_data(org_id, job.id)
@@ -218,6 +235,8 @@ pub(super) async fn service_attempt(
 #[utoipa::path(
     get,
     path = "/orgs/{org}/projects/{project}/runs/{number}/jobs/{job}/services/{service}/log",
+    // Public projects can be read without signing in (auth.md).
+    security((), ("bearer_token" = []), ("session_cookie" = [])),
     tag = "runs",
     params(
         ("org" = String, Path, description = "Org name"),
@@ -239,12 +258,14 @@ pub(super) async fn service_attempt(
 )]
 pub(super) async fn get_service_log(
     State(app): State<Arc<App>>,
-    _: Admin,
+    caller: Caller,
     ApiPath((org, project, number, job, service)): ApiPath<(String, String, i64, String, String)>,
     ApiQuery(q): ApiQuery<LogQuery>,
 ) -> Result<Response, ApiError> {
-    let (org_id, job, attempt) =
-        service_attempt(&app, &org, &project, number, &job, &service, q.attempt).await?;
+    let (org_id, job, attempt) = service_attempt(
+        &app, &caller, &org, &project, number, &job, &service, q.attempt,
+    )
+    .await?;
     let offset = q.offset.unwrap_or(0);
     let ended = attempt < job.attempt || job.status == JobStatus::Ended;
     let (data, complete) = read_log(&app, org_id, job.id, attempt, Some(&service), offset, ended)
@@ -271,6 +292,8 @@ pub(super) async fn get_service_log(
 #[utoipa::path(
     get,
     path = "/orgs/{org}/projects/{project}/runs/{number}/jobs/{job}/services/{service}/log/stream",
+    // Public projects can be read without signing in (auth.md).
+    security((), ("bearer_token" = []), ("session_cookie" = [])),
     tag = "runs",
     params(
         ("org" = String, Path, description = "Org name"),
@@ -289,13 +312,15 @@ pub(super) async fn get_service_log(
 )]
 pub(super) async fn stream_service_log(
     State(app): State<Arc<App>>,
-    _: Admin,
+    caller: Caller,
     headers: axum::http::HeaderMap,
     ApiPath((org, project, number, job, service)): ApiPath<(String, String, i64, String, String)>,
     ApiQuery(q): ApiQuery<LogQuery>,
 ) -> Result<Response, ApiError> {
-    let (org_id, job, attempt) =
-        service_attempt(&app, &org, &project, number, &job, &service, q.attempt).await?;
+    let (org_id, job, attempt) = service_attempt(
+        &app, &caller, &org, &project, number, &job, &service, q.attempt,
+    )
+    .await?;
     let offset = headers
         .get("last-event-id")
         .and_then(|v| v.to_str().ok())

@@ -184,6 +184,15 @@
             }
           }
         },
+        "security": [
+          {},
+          {
+            "bearer_token": []
+          },
+          {
+            "session_cookie": []
+          }
+        ],
         "x-kiln-stability": "experimental"
       }
     },
@@ -244,7 +253,16 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {},
+          {
+            "bearer_token": []
+          },
+          {
+            "session_cookie": []
+          }
+        ]
       }
     },
     "/api/v1/orgs/{org}/projects/{project}/runs": {
@@ -342,7 +360,16 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {},
+          {
+            "bearer_token": []
+          },
+          {
+            "session_cookie": []
+          }
+        ]
       }
     },
     "/api/v1/orgs/{org}/projects/{project}/runs/{number}": {
@@ -402,7 +429,16 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {},
+          {
+            "bearer_token": []
+          },
+          {
+            "session_cookie": []
+          }
+        ]
       }
     },
     "/api/v1/orgs/{org}/projects/{project}/runs/{number}/cancel": {
@@ -533,7 +569,16 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {},
+          {
+            "bearer_token": []
+          },
+          {
+            "session_cookie": []
+          }
+        ]
       }
     },
     "/api/v1/orgs/{org}/projects/{project}/runs/{number}/jobs/{job}/groups": {
@@ -615,6 +660,15 @@
             }
           }
         },
+        "security": [
+          {},
+          {
+            "bearer_token": []
+          },
+          {
+            "session_cookie": []
+          }
+        ],
         "x-kiln-stability": "experimental"
       }
     },
@@ -723,7 +777,16 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {},
+          {
+            "bearer_token": []
+          },
+          {
+            "session_cookie": []
+          }
+        ]
       }
     },
     "/api/v1/orgs/{org}/projects/{project}/runs/{number}/jobs/{job}/log/stream": {
@@ -829,7 +892,16 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {},
+          {
+            "bearer_token": []
+          },
+          {
+            "session_cookie": []
+          }
+        ]
       }
     },
     "/api/v1/orgs/{org}/projects/{project}/runs/{number}/jobs/{job}/rows": {
@@ -963,6 +1035,15 @@
             }
           }
         },
+        "security": [
+          {},
+          {
+            "bearer_token": []
+          },
+          {
+            "session_cookie": []
+          }
+        ],
         "x-kiln-stability": "experimental"
       }
     },
@@ -1066,6 +1147,15 @@
             }
           }
         },
+        "security": [
+          {},
+          {
+            "bearer_token": []
+          },
+          {
+            "session_cookie": []
+          }
+        ],
         "x-kiln-stability": "experimental"
       }
     },
@@ -1206,6 +1296,15 @@
             }
           }
         },
+        "security": [
+          {},
+          {
+            "bearer_token": []
+          },
+          {
+            "session_cookie": []
+          }
+        ],
         "x-kiln-stability": "experimental"
       }
     },
@@ -1332,6 +1431,15 @@
             }
           }
         },
+        "security": [
+          {},
+          {
+            "bearer_token": []
+          },
+          {
+            "session_cookie": []
+          }
+        ],
         "x-kiln-stability": "experimental"
       }
     },
@@ -1423,6 +1531,15 @@
             }
           }
         },
+        "security": [
+          {},
+          {
+            "bearer_token": []
+          },
+          {
+            "session_cookie": []
+          }
+        ],
         "x-kiln-stability": "experimental"
       }
     },
@@ -1540,7 +1657,16 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {},
+          {
+            "bearer_token": []
+          },
+          {
+            "session_cookie": []
+          }
+        ]
       }
     },
     "/api/v1/orgs/{org}/projects/{project}/runs/{number}/jobs/{job}/services/{service}/log/stream": {
@@ -1655,7 +1781,16 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {},
+          {
+            "bearer_token": []
+          },
+          {
+            "session_cookie": []
+          }
+        ]
       }
     },
     "/api/v1/orgs/{org}/projects/{project}/runs/{number}/jobs/{job}/services/{service}/rows": {
@@ -1798,6 +1933,15 @@
             }
           }
         },
+        "security": [
+          {},
+          {
+            "bearer_token": []
+          },
+          {
+            "session_cookie": []
+          }
+        ],
         "x-kiln-stability": "experimental"
       }
     },
@@ -1910,6 +2054,15 @@
             }
           }
         },
+        "security": [
+          {},
+          {
+            "bearer_token": []
+          },
+          {
+            "session_cookie": []
+          }
+        ],
         "x-kiln-stability": "experimental"
       }
     },
@@ -2059,6 +2212,15 @@
             }
           }
         },
+        "security": [
+          {},
+          {
+            "bearer_token": []
+          },
+          {
+            "session_cookie": []
+          }
+        ],
         "x-kiln-stability": "experimental"
       }
     },
@@ -2194,6 +2356,15 @@
             }
           }
         },
+        "security": [
+          {},
+          {
+            "bearer_token": []
+          },
+          {
+            "session_cookie": []
+          }
+        ],
         "x-kiln-stability": "experimental"
       }
     },
@@ -2442,7 +2613,16 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {},
+          {
+            "bearer_token": []
+          },
+          {
+            "session_cookie": []
+          }
+        ]
       },
       "delete": {
         "tags": [
@@ -2640,7 +2820,16 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {},
+          {
+            "bearer_token": []
+          },
+          {
+            "session_cookie": []
+          }
+        ]
       }
     },
     "/api/v1/orgs/{org}/projects/{project}/schedules/{name}/pause": {
@@ -3443,14 +3632,23 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {},
+          {
+            "bearer_token": []
+          },
+          {
+            "session_cookie": []
+          }
+        ]
       },
       "post": {
         "tags": [
           "runs"
         ],
         "summary": "Start a manual run of a repository at a commit.",
-        "description": "The server fetches `.kiln/pipeline.yaml` at that commit, compiles it, and\nstores the run with its jobs; jobs with nothing to wait for are queued at\nonce. The project is created on the first trigger for a repository URL.",
+        "description": "The server fetches `.kiln/pipeline.yaml` at that commit, compiles it, and\nstores the run with its jobs; jobs with nothing to wait for are queued at\nonce. The project is created on the first trigger for a repository URL,\nwhich needs the org's `member` role; an existing project's runs need its\n`run` role.",
         "operationId": "trigger_run",
         "parameters": [
           {
@@ -3572,7 +3770,16 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {},
+          {
+            "bearer_token": []
+          },
+          {
+            "session_cookie": []
+          }
+        ]
       }
     },
     "/api/v1/orgs/{org}/secrets": {
@@ -5869,6 +6076,10 @@
             "type": "string",
             "description": "Project name, unique in its org."
           },
+          "public": {
+            "type": "boolean",
+            "description": "Anyone, signed in or not, may read its runs, logs and files."
+          },
           "repo_url": {
             "type": "string",
             "description": "Repository URL the project builds."
@@ -6952,9 +7163,10 @@
       }
     },
     "securitySchemes": {
-      "admin_token": {
+      "bearer_token": {
         "type": "http",
-        "scheme": "bearer"
+        "scheme": "bearer",
+        "description": "The admin token (`KILN_ADMIN_TOKEN`). What a caller may do follows its roles (docs/design/auth.md)."
       },
       "session_cookie": {
         "type": "apiKey",
@@ -6966,7 +7178,7 @@
   },
   "security": [
     {
-      "admin_token": []
+      "bearer_token": []
     },
     {
       "session_cookie": []

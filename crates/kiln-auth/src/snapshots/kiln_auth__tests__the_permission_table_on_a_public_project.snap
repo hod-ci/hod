@@ -14,6 +14,7 @@ expression: table(true)
 | ProjectSecretWrite | the manage role on the project | 401 | 403 | 403 | yes | 403 | 403 | yes | yes | yes |
 | ProjectSettings | the manage role on the project | 401 | 403 | 403 | yes | 403 | 403 | yes | yes | yes |
 | ProjectMembers | the manage role on the project | 401 | 403 | 403 | yes | 403 | 403 | yes | yes | yes |
+| ProjectCreate | the member role in the org | 401 | 403 | 403 | 403 | yes | yes | yes | yes | yes |
 | OrgBrowse | read access to a project in the org | yes | yes | yes | yes | yes | yes | yes | yes | yes |
 | OrgRead | the viewer role in the org | 401 | 403 | yes | yes | yes | yes | yes | yes | yes |
 | OrgSecrets | the owner role in the org | 401 | 403 | 403 | 403 | 403 | 403 | yes | yes | yes |

@@ -449,17 +449,6 @@ impl Store {
         .await?)
     }
 
-    /// Whether a project named `name` exists in `org`.
-    pub async fn project_exists(&self, org: OrgId, name: &str) -> Result<bool> {
-        Ok(sqlx::query_scalar!(
-            r#"SELECT EXISTS (SELECT 1 FROM projects WHERE org_id = $1 AND name = $2) AS "e!""#,
-            org.0,
-            name
-        )
-        .fetch_one(&self.pool)
-        .await?)
-    }
-
     /// The project named `name` in `org`, if it exists.
     pub async fn project(&self, org: OrgId, name: &str) -> Result<Option<Project>> {
         Ok(sqlx::query_as!(
@@ -468,6 +457,19 @@ impl Store {
              WHERE org_id = $1 AND name = $2",
             org.0,
             name
+        )
+        .fetch_optional(&self.pool)
+        .await?)
+    }
+
+    /// The project of `org` whose repository URL is `repo_url`, if any.
+    pub async fn project_by_repo(&self, org: OrgId, repo_url: &str) -> Result<Option<Project>> {
+        Ok(sqlx::query_as!(
+            Project,
+            "SELECT id, name, repo_url, default_branch, public FROM projects
+             WHERE org_id = $1 AND repo_url = $2",
+            org.0,
+            repo_url
         )
         .fetch_optional(&self.pool)
         .await?)

@@ -526,6 +526,9 @@ pub struct Project {
     pub repo_url: String,
     /// The repository's default branch.
     pub default_branch: String,
+    /// Anyone, signed in or not, may read its runs, logs and files.
+    #[serde(default)]
+    pub public: bool,
 }
 
 /// `GET /api/v1/orgs/{org}/projects`: an org's projects, sorted by name.

@@ -109,14 +109,15 @@ pub enum Started {
     Unchanged(String),
 }
 
-/// Triggers a manual run of `repo_url` at `sha` in `org`. Returns the run's
-/// ID.
+/// Triggers a manual run of `repo_url` at `sha` in `org`, by `actor` (a
+/// user's name, or `admin` for the admin token). Returns the run's ID.
 pub async fn trigger(
     app: &App,
     org: OrgId,
     repo_url: &str,
     sha: &str,
     git_ref: &str,
+    actor: &str,
 ) -> Result<Uuid, Error> {
     let event = ir::Event {
         r#type: "manual".into(),
@@ -127,7 +128,7 @@ pub async fn trigger(
             ..Default::default()
         }),
         actor: MessageField::some(ir::Actor {
-            login: "admin".into(),
+            login: actor.into(),
             ..Default::default()
         }),
         ..Default::default()

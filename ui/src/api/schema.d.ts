@@ -730,7 +730,9 @@ export interface paths {
      * Start a manual run of a repository at a commit.
      * @description The server fetches `.kiln/pipeline.yaml` at that commit, compiles it, and
      *     stores the run with its jobs; jobs with nothing to wait for are queued at
-     *     once. The project is created on the first trigger for a repository URL.
+     *     once. The project is created on the first trigger for a repository URL,
+     *     which needs the org's `member` role; an existing project's runs need its
+     *     `run` role.
      */
     post: operations['trigger_run']
     delete?: never
@@ -1733,6 +1735,8 @@ export interface components {
       default_branch: string
       /** @description Project name, unique in its org. */
       name: string
+      /** @description Anyone, signed in or not, may read its runs, logs and files. */
+      public?: boolean
       /** @description Repository URL the project builds. */
       repo_url: string
     }

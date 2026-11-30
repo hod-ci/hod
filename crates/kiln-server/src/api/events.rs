@@ -10,7 +10,7 @@ use kiln_api::Problem;
 use serde::Deserialize;
 use utoipa::IntoParams;
 
-use super::{Admin, ApiError, ApiPath, ApiQuery, find_run, org_id};
+use super::{ApiError, ApiPath, ApiQuery, Caller, find_run};
 use crate::App;
 use crate::events::Topic;
 
@@ -38,6 +38,8 @@ pub(super) struct EventsQuery {
 #[utoipa::path(
     get,
     path = "/orgs/{org}/events",
+    // Public projects can be read without signing in (auth.md).
+    security((), ("bearer_token" = []), ("session_cookie" = [])),
     tag = "runs",
     // Public and documented, but may still change (ui.md, section 3).
     extensions(("x-kiln-stability" = json!("experimental"))),
@@ -54,21 +56,37 @@ pub(super) struct EventsQuery {
 )]
 pub(super) async fn stream_events(
     State(app): State<Arc<App>>,
-    _: Admin,
+    caller: Caller,
     ApiPath(org): ApiPath<String>,
     ApiQuery(q): ApiQuery<EventsQuery>,
 ) -> Result<Response, ApiError> {
-    let org = org_id(&app, &org).await?;
-    let topic = match (q.project, q.run) {
-        (None, None) => Topic::Org,
+    use kiln_auth::Action::{OrgBrowse, RunRead};
+    let (org, topic) = match (q.project, q.run) {
+        (None, None) => {
+            let access = caller.org(&app, &org, OrgBrowse).await?;
+            let topic = match access.visible() {
+                kiln_store::Visible::All => Topic::Org,
+                v => Topic::Projects(
+                    app.store
+                        .list_projects(access.org(), v)
+                        .await?
+                        .into_iter()
+                        .map(|p| p.name)
+                        .collect(),
+                ),
+            };
+            (access.org(), topic)
+        }
         (None, Some(_)) => return Err(ApiError::bad_request("run needs project")),
         (Some(p), None) => {
-            if !app.store.project_exists(org, &p).await? {
-                return Err(ApiError::not_found(format!("no project {p:?}")));
-            }
-            Topic::Project(p)
+            let access = caller.project(&app, &org, &p, RunRead).await?;
+            (access.org(), Topic::Project(p))
         }
-        (Some(p), Some(n)) => Topic::Run(find_run(&app, org, &p, n).await?.0.id),
+        (Some(p), Some(n)) => {
+            let access = caller.project(&app, &org, &p, RunRead).await?;
+            let run = find_run(&app, &access, n).await?.0.id;
+            (access.org(), Topic::Run(run))
+        }
     };
     let sse = crate::events::stream(app.clone(), org, topic);
     Ok((

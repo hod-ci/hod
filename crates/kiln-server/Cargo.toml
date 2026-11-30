@@ -40,6 +40,7 @@ kiln-git.workspace = true
 kiln-oci.workspace = true
 kiln-log.workspace = true
 kiln-store.workspace = true
+kiln-auth.workspace = true
 kiln-tls.workspace = true
 libc.workspace = true
 object_store.workspace = true

@@ -14,9 +14,10 @@ use kiln_store::{OrgId, Project};
 use serde::Deserialize;
 use utoipa::IntoParams;
 
-use super::{Admin, ApiError, ApiJson, ApiPath, ApiQuery, DEFAULT_LIMIT, MAX_LIMIT, org_id};
+use super::{ApiError, ApiJson, ApiPath, ApiQuery, Caller, DEFAULT_LIMIT, MAX_LIMIT};
 use crate::schedules::spec;
 use crate::{App, trigger};
+use kiln_auth::Action;
 
 /// The shortest catch-up window: a tick may come a little after its slot.
 const MIN_CATCH_UP: u64 = 60;
@@ -46,6 +47,8 @@ pub(super) struct FiresQuery {
 #[utoipa::path(
     get,
     path = "/orgs/{org}/schedules",
+    // Public projects can be read without signing in (auth.md).
+    security((), ("bearer_token" = []), ("session_cookie" = [])),
     tag = "schedules",
     params(("org" = String, Path, description = "Org name"), SchedulesQuery),
     responses(
@@ -55,16 +58,19 @@ pub(super) struct FiresQuery {
 )]
 pub(super) async fn list_schedules(
     State(app): State<Arc<App>>,
-    _: Admin,
+    caller: Caller,
     ApiPath(org): ApiPath<String>,
     ApiQuery(q): ApiQuery<SchedulesQuery>,
 ) -> Result<Json<ScheduleList>, ApiError> {
-    let org_id = org_id(&app, &org).await?;
+    // A filter, not a path: a project the caller can't read lists nothing,
+    // as one that doesn't exist does.
+    let access = caller.org(&app, &org, Action::OrgBrowse).await?;
     let schedules = app
         .store
-        .list_schedules(org_id, q.project.as_deref())
+        .list_schedules(access.org(), q.project.as_deref())
         .await?
         .into_iter()
+        .filter(|s| access.visible().contains(s.project_id))
         .map(|s| to_api(s, Vec::new()))
         .collect();
     Ok(Json(ScheduleList { schedules }))
@@ -92,12 +98,14 @@ pub(super) async fn list_schedules(
 )]
 pub(super) async fn create_schedule(
     State(app): State<Arc<App>>,
-    _: Admin,
+    caller: Caller,
     ApiPath((org, project)): ApiPath<(String, String)>,
     ApiJson(req): ApiJson<CreateSchedule>,
 ) -> Result<(StatusCode, Json<Schedule>), ApiError> {
-    let org_id = org_id(&app, &org).await?;
-    let project = find_project(&app, org_id, &project).await?;
+    let access = caller
+        .project(&app, &org, &project, Action::ScheduleWrite)
+        .await?;
+    let (org_id, project) = (access.org(), access.project().clone());
     if !kiln_api::is_valid_name(&req.name) {
         return Err(ApiError::bad_request(format!(
             "{:?} is not a schedule name: letters, digits, '.', '_' and '-'",
@@ -128,7 +136,7 @@ pub(super) async fn create_schedule(
                 name: req.name.clone(),
                 spec: new,
                 next_fire_at,
-                created_by: "admin".into(),
+                created_by: caller.actor_name(&app).await?,
             },
         )
         .await?;
@@ -139,6 +147,7 @@ pub(super) async fn create_schedule(
         ));
     }
     tracing::info!(project = %project.name, schedule = %req.name, "schedule created");
+    audit(&app, &caller, org_id, &project.name, &req.name, "create").await?;
     let s = get(&app, org_id, &project.name, &req.name).await?;
     Ok((StatusCode::CREATED, Json(to_api(s, warnings))))
 }
@@ -147,6 +156,8 @@ pub(super) async fn create_schedule(
 #[utoipa::path(
     get,
     path = "/orgs/{org}/projects/{project}/schedules/{name}",
+    // Public projects can be read without signing in (auth.md).
+    security((), ("bearer_token" = []), ("session_cookie" = [])),
     tag = "schedules",
     params(
         ("org" = String, Path, description = "Org name"),
@@ -160,10 +171,13 @@ pub(super) async fn create_schedule(
 )]
 pub(super) async fn get_schedule(
     State(app): State<Arc<App>>,
-    _: Admin,
+    caller: Caller,
     ApiPath((org, project, name)): ApiPath<(String, String, String)>,
 ) -> Result<Json<Schedule>, ApiError> {
-    let org_id = org_id(&app, &org).await?;
+    let org_id = caller
+        .project(&app, &org, &project, Action::ScheduleRead)
+        .await?
+        .org();
     Ok(Json(to_api(
         get(&app, org_id, &project, &name).await?,
         Vec::new(),
@@ -190,12 +204,14 @@ pub(super) async fn get_schedule(
 )]
 pub(super) async fn update_schedule(
     State(app): State<Arc<App>>,
-    _: Admin,
+    caller: Caller,
     ApiPath((org, project, name)): ApiPath<(String, String, String)>,
     ApiJson(req): ApiJson<UpdateSchedule>,
 ) -> Result<Json<Schedule>, ApiError> {
-    let org_id = org_id(&app, &org).await?;
-    let p = find_project(&app, org_id, &project).await?;
+    let access = caller
+        .project(&app, &org, &project, Action::ScheduleWrite)
+        .await?;
+    let (org_id, p) = (access.org(), access.project().clone());
     let old = get(&app, org_id, &p.name, &name).await?;
     let trimmed =
         |v: Option<String>, old: &str| v.map_or_else(|| old.to_string(), |v| v.trim().to_string());
@@ -232,6 +248,7 @@ pub(super) async fn update_schedule(
         .update_schedule(org_id, old.id, &new, next_fire_at)
         .await?;
     tracing::info!(project = %p.name, schedule = %name, "schedule changed");
+    audit(&app, &caller, org_id, &p.name, &name, "update").await?;
     let s = get(&app, org_id, &p.name, &name).await?;
     Ok(Json(to_api(s, warnings)))
 }
@@ -253,13 +270,17 @@ pub(super) async fn update_schedule(
 )]
 pub(super) async fn delete_schedule(
     State(app): State<Arc<App>>,
-    _: Admin,
+    caller: Caller,
     ApiPath((org, project, name)): ApiPath<(String, String, String)>,
 ) -> Result<StatusCode, ApiError> {
-    let org_id = org_id(&app, &org).await?;
+    let org_id = caller
+        .project(&app, &org, &project, Action::ScheduleWrite)
+        .await?
+        .org();
     let s = get(&app, org_id, &project, &name).await?;
     app.store.delete_schedule(org_id, s.id).await?;
     tracing::info!(project = %project, schedule = %name, "schedule deleted");
+    audit(&app, &caller, org_id, &project, &name, "delete").await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -280,10 +301,10 @@ pub(super) async fn delete_schedule(
 )]
 pub(super) async fn pause_schedule(
     State(app): State<Arc<App>>,
-    _: Admin,
+    caller: Caller,
     ApiPath((org, project, name)): ApiPath<(String, String, String)>,
 ) -> Result<Json<Schedule>, ApiError> {
-    set_paused(&app, &org, &project, &name, true).await
+    set_paused(&app, &caller, &org, &project, &name, true).await
 }
 
 /// Resume a paused schedule from its next slot after now: slots while it
@@ -304,20 +325,24 @@ pub(super) async fn pause_schedule(
 )]
 pub(super) async fn resume_schedule(
     State(app): State<Arc<App>>,
-    _: Admin,
+    caller: Caller,
     ApiPath((org, project, name)): ApiPath<(String, String, String)>,
 ) -> Result<Json<Schedule>, ApiError> {
-    set_paused(&app, &org, &project, &name, false).await
+    set_paused(&app, &caller, &org, &project, &name, false).await
 }
 
 async fn set_paused(
     app: &App,
+    caller: &Caller,
     org: &str,
     project: &str,
     name: &str,
     paused: bool,
 ) -> Result<Json<Schedule>, ApiError> {
-    let org_id = org_id(app, org).await?;
+    let org_id = caller
+        .project(app, org, project, Action::ScheduleWrite)
+        .await?
+        .org();
     let s = get(app, org_id, project, name).await?;
     let next = if paused || s.paused_at.is_none() {
         s.next_fire_at
@@ -335,6 +360,7 @@ async fn set_paused(
         .await?;
     let verb = if paused { "paused" } else { "resumed" };
     tracing::info!(project = %project, schedule = %name, "schedule {verb}");
+    audit(app, caller, org_id, project, name, verb).await?;
     Ok(Json(to_api(
         get(app, org_id, project, name).await?,
         Vec::new(),
@@ -359,10 +385,13 @@ async fn set_paused(
 )]
 pub(super) async fn run_schedule(
     State(app): State<Arc<App>>,
-    _: Admin,
+    caller: Caller,
     ApiPath((org, project, name)): ApiPath<(String, String, String)>,
 ) -> Result<(StatusCode, Json<Fire>), ApiError> {
-    let org_id = org_id(&app, &org).await?;
+    let org_id = caller
+        .project(&app, &org, &project, Action::ScheduleWrite)
+        .await?
+        .org();
     let s = get(&app, org_id, &project, &name).await?;
     let at = app.clock.now();
     let id = app
@@ -371,6 +400,7 @@ pub(super) async fn run_schedule(
         .await?
         .ok_or_else(|| ApiError::not_found("the schedule is gone"))?;
     tracing::info!(project = %project, schedule = %name, "schedule run by hand");
+    audit(&app, &caller, org_id, &project, &name, "run").await?;
     Ok((
         StatusCode::ACCEPTED,
         Json(Fire {
@@ -391,6 +421,8 @@ pub(super) async fn run_schedule(
 #[utoipa::path(
     get,
     path = "/orgs/{org}/projects/{project}/schedules/{name}/fires",
+    // Public projects can be read without signing in (auth.md).
+    security((), ("bearer_token" = []), ("session_cookie" = [])),
     tag = "schedules",
     params(
         ("org" = String, Path, description = "Org name"),
@@ -405,11 +437,14 @@ pub(super) async fn run_schedule(
 )]
 pub(super) async fn list_fires(
     State(app): State<Arc<App>>,
-    _: Admin,
+    caller: Caller,
     ApiPath((org, project, name)): ApiPath<(String, String, String)>,
     ApiQuery(q): ApiQuery<FiresQuery>,
 ) -> Result<Json<FireList>, ApiError> {
-    let org_id = org_id(&app, &org).await?;
+    let org_id = caller
+        .project(&app, &org, &project, Action::ScheduleRead)
+        .await?
+        .org();
     let s = get(&app, org_id, &project, &name).await?;
     let limit = q.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
     let fires = app
@@ -422,12 +457,20 @@ pub(super) async fn list_fires(
     Ok(Json(FireList { fires }))
 }
 
-async fn find_project(app: &App, org: OrgId, name: &str) -> Result<Project, ApiError> {
-    app.store.project(org, name).await?.ok_or_else(|| {
-        ApiError::not_found(format!(
-            "no project {name:?}: projects are created by their first run (kiln run trigger)"
-        ))
-    })
+/// Records a change to schedule `name` of `project` in the audit log.
+async fn audit(
+    app: &App,
+    caller: &Caller,
+    org: OrgId,
+    project: &str,
+    name: &str,
+    change: &str,
+) -> Result<(), ApiError> {
+    let target = format!("{project}/schedules/{name}");
+    let details = serde_json::json!({ "change": change });
+    caller
+        .audit(app, org, Action::ScheduleWrite, target, details)
+        .await
 }
 
 async fn get(

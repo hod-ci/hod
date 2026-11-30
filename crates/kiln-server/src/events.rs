@@ -223,6 +223,9 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 pub enum Topic {
     /// All of them.
     Org,
+    /// The runs of these projects, by name: an org's changes for a caller
+    /// who may read only some of its projects (docs/design/auth.md).
+    Projects(std::collections::HashSet<String>),
     /// One project's runs.
     Project(String),
     /// One run and its jobs.
@@ -233,6 +236,7 @@ impl Topic {
     fn wants(&self, project: &str, run: Uuid) -> bool {
         match self {
             Topic::Org => true,
+            Topic::Projects(ps) => ps.contains(project),
             Topic::Project(p) => p == project,
             Topic::Run(r) => *r == run,
         }
@@ -323,6 +327,9 @@ mod tests {
     fn topics_pick_their_changes() {
         let (a, b) = (Uuid::now_v7(), Uuid::now_v7());
         assert!(Topic::Org.wants("app", a));
+        let only_app = Topic::Projects(["app".to_string()].into());
+        assert!(only_app.wants("app", a));
+        assert!(!only_app.wants("web", a));
         assert!(Topic::Project("app".into()).wants("app", a));
         assert!(!Topic::Project("web".into()).wants("app", a));
         assert!(Topic::Run(a).wants("app", a));

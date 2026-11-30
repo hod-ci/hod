@@ -11,7 +11,7 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use kiln_api::{Problem, ResolveComponents, ResolvedComponents};
 
-use super::{Admin, ApiError, ApiJson, ApiPath, org_id};
+use super::{ApiError, ApiJson, ApiPath, Caller};
 use crate::App;
 
 /// Resolve published components under the org's policy: the version each
@@ -30,11 +30,14 @@ use crate::App;
 )]
 pub(super) async fn resolve_components(
     State(app): State<Arc<App>>,
-    _: Admin,
+    caller: Caller,
     ApiPath(org): ApiPath<String>,
     ApiJson(req): ApiJson<ResolveComponents>,
 ) -> Result<Json<ResolvedComponents>, ApiError> {
-    let org = org_id(&app, &org).await?;
+    let org = caller
+        .org(&app, &org, kiln_auth::Action::OrgRead)
+        .await?
+        .org();
     if req.refs.len() > 64 {
         return Err(ApiError::bad_request(
             "resolve at most 64 components at once",
@@ -63,10 +66,13 @@ pub(super) async fn resolve_components(
 )]
 pub(super) async fn get_component_files(
     State(app): State<Arc<App>>,
-    _: Admin,
+    caller: Caller,
     ApiPath((org, digest)): ApiPath<(String, String)>,
 ) -> Result<Response, ApiError> {
-    let org = org_id(&app, &org).await?;
+    let org = caller
+        .org(&app, &org, kiln_auth::Action::OrgRead)
+        .await?
+        .org();
     if !kiln_pipeline::lock::valid_digest(&digest) {
         return Err(ApiError::bad_request(format!(
             "{digest:?} isn't sha256:<hex>"

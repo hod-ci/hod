@@ -14,7 +14,7 @@ use serde::Deserialize;
 use utoipa::IntoParams;
 
 use super::logs::{log_attempt, service_attempt};
-use super::{Admin, ApiError, ApiPath, ApiQuery};
+use super::{ApiError, ApiPath, ApiQuery, Caller};
 use crate::App;
 use crate::rows::{LogRef, MAX_BUCKETS, MAX_PAGE, RowsState};
 
@@ -130,10 +130,11 @@ fn plain(fields: Option<&str>) -> Result<bool, ApiError> {
 
 async fn job_log(
     app: &App,
+    caller: &Caller,
     (org, project, number, job): &(String, String, i64, String),
     attempt: Option<i32>,
 ) -> Result<LogRef, ApiError> {
-    let (org, job, attempt) = log_attempt(app, org, project, *number, job, attempt).await?;
+    let (org, job, attempt) = log_attempt(app, caller, org, project, *number, job, attempt).await?;
     Ok(LogRef {
         org,
         job: job.id,
@@ -144,11 +145,12 @@ async fn job_log(
 
 async fn service_log(
     app: &App,
+    caller: &Caller,
     (org, project, number, job, service): &(String, String, i64, String, String),
     attempt: Option<i32>,
 ) -> Result<LogRef, ApiError> {
     let (org, job, attempt) =
-        service_attempt(app, org, project, *number, job, service, attempt).await?;
+        service_attempt(app, caller, org, project, *number, job, service, attempt).await?;
     Ok(LogRef {
         org,
         job: job.id,
@@ -241,6 +243,8 @@ async fn groups(app: &App, log: &LogRef) -> Result<LogGroups, ApiError> {
 #[utoipa::path(
     get,
     path = "/orgs/{org}/projects/{project}/runs/{number}/jobs/{job}/rows",
+    // Public projects can be read without signing in (auth.md).
+    security((), ("bearer_token" = []), ("session_cookie" = [])),
     tag = "runs",
     extensions(("x-kiln-stability" = json!("experimental"))),
     params(
@@ -258,11 +262,11 @@ async fn groups(app: &App, log: &LogRef) -> Result<LogGroups, ApiError> {
 )]
 pub(super) async fn get_rows(
     State(app): State<Arc<App>>,
-    _: Admin,
+    caller: Caller,
     ApiPath(path): ApiPath<(String, String, i64, String)>,
     ApiQuery(q): ApiQuery<RowsQuery>,
 ) -> Result<Json<LogRows>, ApiError> {
-    let log = job_log(&app, &path, q.attempt).await?;
+    let log = job_log(&app, &caller, &path, q.attempt).await?;
     Ok(Json(read(&app, &log, &q).await?))
 }
 
@@ -277,6 +281,8 @@ pub(super) async fn get_rows(
 #[utoipa::path(
     get,
     path = "/orgs/{org}/projects/{project}/runs/{number}/jobs/{job}/rows/stream",
+    // Public projects can be read without signing in (auth.md).
+    security((), ("bearer_token" = []), ("session_cookie" = [])),
     tag = "runs",
     extensions(("x-kiln-stability" = json!("experimental"))),
     params(
@@ -296,12 +302,12 @@ pub(super) async fn get_rows(
 )]
 pub(super) async fn stream_rows(
     State(app): State<Arc<App>>,
-    _: Admin,
+    caller: Caller,
     headers: HeaderMap,
     ApiPath(path): ApiPath<(String, String, i64, String)>,
     ApiQuery(q): ApiQuery<StreamQuery>,
 ) -> Result<Response, ApiError> {
-    let log = job_log(&app, &path, q.attempt).await?;
+    let log = job_log(&app, &caller, &path, q.attempt).await?;
     stream(app, log, &headers, &q).await
 }
 
@@ -313,6 +319,8 @@ pub(super) async fn stream_rows(
 #[utoipa::path(
     get,
     path = "/orgs/{org}/projects/{project}/runs/{number}/jobs/{job}/groups",
+    // Public projects can be read without signing in (auth.md).
+    security((), ("bearer_token" = []), ("session_cookie" = [])),
     tag = "runs",
     extensions(("x-kiln-stability" = json!("experimental"))),
     params(
@@ -329,11 +337,11 @@ pub(super) async fn stream_rows(
 )]
 pub(super) async fn get_groups(
     State(app): State<Arc<App>>,
-    _: Admin,
+    caller: Caller,
     ApiPath(path): ApiPath<(String, String, i64, String)>,
     ApiQuery(q): ApiQuery<AttemptQuery>,
 ) -> Result<Json<LogGroups>, ApiError> {
-    let log = job_log(&app, &path, q.attempt).await?;
+    let log = job_log(&app, &caller, &path, q.attempt).await?;
     Ok(Json(groups(&app, &log).await?))
 }
 
@@ -343,6 +351,8 @@ pub(super) async fn get_groups(
 #[utoipa::path(
     get,
     path = "/orgs/{org}/projects/{project}/runs/{number}/jobs/{job}/services/{service}/rows",
+    // Public projects can be read without signing in (auth.md).
+    security((), ("bearer_token" = []), ("session_cookie" = [])),
     tag = "runs",
     extensions(("x-kiln-stability" = json!("experimental"))),
     params(
@@ -361,11 +371,11 @@ pub(super) async fn get_groups(
 )]
 pub(super) async fn get_service_rows(
     State(app): State<Arc<App>>,
-    _: Admin,
+    caller: Caller,
     ApiPath(path): ApiPath<(String, String, i64, String, String)>,
     ApiQuery(q): ApiQuery<RowsQuery>,
 ) -> Result<Json<LogRows>, ApiError> {
-    let log = service_log(&app, &path, q.attempt).await?;
+    let log = service_log(&app, &caller, &path, q.attempt).await?;
     Ok(Json(read(&app, &log, &q).await?))
 }
 
@@ -375,6 +385,8 @@ pub(super) async fn get_service_rows(
 #[utoipa::path(
     get,
     path = "/orgs/{org}/projects/{project}/runs/{number}/jobs/{job}/services/{service}/rows/stream",
+    // Public projects can be read without signing in (auth.md).
+    security((), ("bearer_token" = []), ("session_cookie" = [])),
     tag = "runs",
     extensions(("x-kiln-stability" = json!("experimental"))),
     params(
@@ -395,12 +407,12 @@ pub(super) async fn get_service_rows(
 )]
 pub(super) async fn stream_service_rows(
     State(app): State<Arc<App>>,
-    _: Admin,
+    caller: Caller,
     headers: HeaderMap,
     ApiPath(path): ApiPath<(String, String, i64, String, String)>,
     ApiQuery(q): ApiQuery<StreamQuery>,
 ) -> Result<Response, ApiError> {
-    let log = service_log(&app, &path, q.attempt).await?;
+    let log = service_log(&app, &caller, &path, q.attempt).await?;
     stream(app, log, &headers, &q).await
 }
 
@@ -410,6 +422,8 @@ pub(super) async fn stream_service_rows(
 #[utoipa::path(
     get,
     path = "/orgs/{org}/projects/{project}/runs/{number}/jobs/{job}/services/{service}/groups",
+    // Public projects can be read without signing in (auth.md).
+    security((), ("bearer_token" = []), ("session_cookie" = [])),
     tag = "runs",
     extensions(("x-kiln-stability" = json!("experimental"))),
     params(
@@ -427,11 +441,11 @@ pub(super) async fn stream_service_rows(
 )]
 pub(super) async fn get_service_groups(
     State(app): State<Arc<App>>,
-    _: Admin,
+    caller: Caller,
     ApiPath(path): ApiPath<(String, String, i64, String, String)>,
     ApiQuery(q): ApiQuery<AttemptQuery>,
 ) -> Result<Json<LogGroups>, ApiError> {
-    let log = service_log(&app, &path, q.attempt).await?;
+    let log = service_log(&app, &caller, &path, q.attempt).await?;
     Ok(Json(groups(&app, &log).await?))
 }
 
@@ -444,6 +458,8 @@ pub(super) async fn get_service_groups(
 #[utoipa::path(
     get,
     path = "/orgs/{org}/projects/{project}/runs/{number}/jobs/{job}/rows/search",
+    // Public projects can be read without signing in (auth.md).
+    security((), ("bearer_token" = []), ("session_cookie" = [])),
     tag = "runs",
     extensions(("x-kiln-stability" = json!("experimental"))),
     params(
@@ -461,11 +477,11 @@ pub(super) async fn get_service_groups(
 )]
 pub(super) async fn search_rows(
     State(app): State<Arc<App>>,
-    _: Admin,
+    caller: Caller,
     ApiPath(path): ApiPath<(String, String, i64, String)>,
     ApiQuery(q): ApiQuery<SearchQuery>,
 ) -> Result<Json<LogSearch>, ApiError> {
-    let log = job_log(&app, &path, q.attempt).await?;
+    let log = job_log(&app, &caller, &path, q.attempt).await?;
     Ok(Json(search(&app, &log, &q).await?))
 }
 
@@ -477,6 +493,8 @@ pub(super) async fn search_rows(
 #[utoipa::path(
     get,
     path = "/orgs/{org}/projects/{project}/runs/{number}/jobs/{job}/rows/overview",
+    // Public projects can be read without signing in (auth.md).
+    security((), ("bearer_token" = []), ("session_cookie" = [])),
     tag = "runs",
     extensions(("x-kiln-stability" = json!("experimental"))),
     params(
@@ -494,11 +512,11 @@ pub(super) async fn search_rows(
 )]
 pub(super) async fn get_overview(
     State(app): State<Arc<App>>,
-    _: Admin,
+    caller: Caller,
     ApiPath(path): ApiPath<(String, String, i64, String)>,
     ApiQuery(q): ApiQuery<OverviewQuery>,
 ) -> Result<Json<LogOverview>, ApiError> {
-    let log = job_log(&app, &path, q.attempt).await?;
+    let log = job_log(&app, &caller, &path, q.attempt).await?;
     Ok(Json(overview(&app, &log, &q).await?))
 }
 
@@ -508,6 +526,8 @@ pub(super) async fn get_overview(
 #[utoipa::path(
     get,
     path = "/orgs/{org}/projects/{project}/runs/{number}/jobs/{job}/services/{service}/rows/search",
+    // Public projects can be read without signing in (auth.md).
+    security((), ("bearer_token" = []), ("session_cookie" = [])),
     tag = "runs",
     extensions(("x-kiln-stability" = json!("experimental"))),
     params(
@@ -526,11 +546,11 @@ pub(super) async fn get_overview(
 )]
 pub(super) async fn search_service_rows(
     State(app): State<Arc<App>>,
-    _: Admin,
+    caller: Caller,
     ApiPath(path): ApiPath<(String, String, i64, String, String)>,
     ApiQuery(q): ApiQuery<SearchQuery>,
 ) -> Result<Json<LogSearch>, ApiError> {
-    let log = service_log(&app, &path, q.attempt).await?;
+    let log = service_log(&app, &caller, &path, q.attempt).await?;
     Ok(Json(search(&app, &log, &q).await?))
 }
 
@@ -540,6 +560,8 @@ pub(super) async fn search_service_rows(
 #[utoipa::path(
     get,
     path = "/orgs/{org}/projects/{project}/runs/{number}/jobs/{job}/services/{service}/rows/overview",
+    // Public projects can be read without signing in (auth.md).
+    security((), ("bearer_token" = []), ("session_cookie" = [])),
     tag = "runs",
     extensions(("x-kiln-stability" = json!("experimental"))),
     params(
@@ -558,10 +580,10 @@ pub(super) async fn search_service_rows(
 )]
 pub(super) async fn get_service_overview(
     State(app): State<Arc<App>>,
-    _: Admin,
+    caller: Caller,
     ApiPath(path): ApiPath<(String, String, i64, String, String)>,
     ApiQuery(q): ApiQuery<OverviewQuery>,
 ) -> Result<Json<LogOverview>, ApiError> {
-    let log = service_log(&app, &path, q.attempt).await?;
+    let log = service_log(&app, &caller, &path, q.attempt).await?;
     Ok(Json(overview(&app, &log, &q).await?))
 }
