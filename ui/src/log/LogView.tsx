@@ -24,7 +24,9 @@ const idle: Snapshot = {
   wrap: true,
   stamps: 'off',
   following: false,
+  unseen: 0,
   selected: null,
+  ended: null,
 }
 
 export function LogView({
@@ -35,6 +37,7 @@ export function LogView({
   t0,
   focus,
   raw,
+  onEnd,
 }: {
   src: LogSource
   title: string
@@ -45,6 +48,8 @@ export function LogView({
   focus: LogFocus | null
   /** The raw bytes' URL. */
   raw: string
+  /** The attempt ended while the log was followed. */
+  onEnd?: () => void
 }) {
   const host = useRef<HTMLDivElement>(null)
   const [ctl, setCtl] = useState<LogController | null>(null)
@@ -69,6 +74,14 @@ export function LogView({
     if (ctl && focus) ctl.goToStep(focus.step)
   }, [ctl, focus])
 
+  useEffect(() => {
+    if (!ctl) return
+    ctl.onEnd = () => onEnd?.()
+    return () => {
+      ctl.onEnd = null
+    }
+  }, [ctl, onEnd])
+
   const copy = async () => {
     const range = ctl?.rangeOfView()
     if (!ctl || !range) return
@@ -85,6 +98,12 @@ export function LogView({
         <span className="text-faint">
           {snap.total ? `${snap.total.toLocaleString()} lines` : ''}
         </span>
+        {!snap.complete && !snap.loading && (
+          <span className="inline-flex items-center gap-1 text-running">
+            <span aria-hidden className="size-1.5 animate-pulse rounded-full bg-running" />
+            Live
+          </span>
+        )}
         <div className="ml-auto flex items-center gap-1">
           <select
             aria-label="Timestamps"
@@ -132,17 +151,22 @@ export function LogView({
         {!snap.loading && snap.total === 0 && snap.complete && (
           <p className="absolute top-3 left-4 text-[12px] text-faint">Nothing was printed.</p>
         )}
-        {!snap.complete && !snap.following && !snap.loading && snap.total > 0 && (
+        {!snap.complete && !snap.following && !snap.loading && (
           <button
             type="button"
             onClick={() => ctl?.follow()}
             className="absolute right-6 bottom-4 inline-flex h-8 items-center gap-1.5 rounded-full border border-running/40 bg-running-bg px-3 text-[12px] text-running shadow"
           >
             <ArrowDown size={13} aria-hidden />
-            Follow the end
+            {snap.unseen > 0
+              ? `${snap.unseen.toLocaleString()} new ${snap.unseen === 1 ? 'line' : 'lines'}`
+              : 'Follow the end'}
           </button>
         )}
       </div>
+      <p aria-live="polite" className="sr-only">
+        {snap.ended ? `The job ended${snap.ended.result ? `: ${snap.ended.result}` : ''}.` : ''}
+      </p>
     </section>
   )
 }

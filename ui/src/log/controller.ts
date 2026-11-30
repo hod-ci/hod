@@ -3,9 +3,20 @@
 // rows load, wrap or fold (docs/design/logs.md, section 8). React only
 // draws the toolbar around it (LogView.tsx), from `snapshot()`.
 import type { Schemas } from '~/api/client'
+import { readEvents } from '~/events/sse'
+import { backoff } from '~/events/stream'
 import { type BodyHooks, LINE_H, LogBody, type Stamps } from './body'
 import { Display, type Group, groupsOf, lastOf, segments } from './display'
 import { get, type LogSource, LogStore } from './store'
+
+/**
+ * `rows` and `live` events of `…/rows/stream` (kiln-api's LogRowsEvent and
+ * LogLive, which the OpenAPI document doesn't list).
+ */
+interface RowsEvent {
+  rows: Schemas['LogRow'][]
+  styles?: Record<string, Schemas['LogStyle']>
+}
 
 export interface Opening {
   /** `#L12` or `#L12-L20` from the URL. */
@@ -24,7 +35,11 @@ export interface Snapshot {
   wrap: boolean
   stamps: Stamps
   following: boolean
+  /** Rows that arrived while the view wasn't following the end. */
+  unseen: number
   selected: readonly [number, number] | null
+  /** The attempt ended while the page was open. */
+  ended: Schemas['LogEnd'] | null
 }
 
 const prefs = {
@@ -49,6 +64,13 @@ export class LogController {
   private loading = false
   private error: unknown = null
   private t0 = 0
+  private unseen = 0
+  private ended: Schemas['LogEnd'] | null = null
+  private stream: AbortController | null = null
+  private frame = 0
+  private groupsTimer: ReturnType<typeof setTimeout> | undefined
+  /** Called when the attempt ends while streaming. */
+  onEnd: ((end: Schemas['LogEnd']) => void) | null = null
 
   constructor(host: HTMLElement) {
     const hooks: BodyHooks = {
@@ -57,6 +79,7 @@ export class LogController {
       scrolled: (atEnd) => {
         if (this.following !== atEnd && this.store && !this.store.complete) {
           this.following = atEnd
+          if (atEnd) this.unseen = 0
           this.emit()
         }
       },
@@ -69,6 +92,9 @@ export class LogController {
   }
 
   destroy() {
+    this.stream?.abort()
+    cancelAnimationFrame(this.frame)
+    clearTimeout(this.groupsTimer)
     this.resize.disconnect()
     this.body.destroy()
     this.listeners.clear()
@@ -91,7 +117,9 @@ export class LogController {
       wrap: this.wrap,
       stamps: this.stamps,
       following: this.following,
+      unseen: this.unseen,
       selected: this.selected,
+      ended: this.ended,
     }
   }
 
@@ -102,6 +130,10 @@ export class LogController {
 
   /** Opens `src`, landing where `opening` says. */
   async open(src: LogSource, opening: Opening, t0: number) {
+    this.stream?.abort()
+    this.stream = null
+    this.unseen = 0
+    this.ended = null
     const store = new LogStore(src, () => this.relayout())
     this.store = store
     this.t0 = t0
@@ -137,12 +169,106 @@ export class LogController {
         this.following = !store.complete
         this.body.scrollToLine(0, 'end')
       }
+      if (!store.complete) this.follow$(store)
     } catch (e) {
       if (this.store !== store) return
       this.loading = false
       this.error = e
     }
     this.emit()
+  }
+
+  /**
+   * Streams rows as they become final, and the live area, until the
+   * attempt ends; reconnects from the last row held.
+   */
+  private follow$(store: LogStore) {
+    const abort = new AbortController()
+    this.stream = abort
+    void (async () => {
+      let failures = 0
+      while (!abort.signal.aborted && !store.complete) {
+        try {
+          const q = new URLSearchParams({ after: String(store.total) })
+          if (store.src.attempt) q.set('attempt', String(store.src.attempt))
+          const r = await fetch(`${store.src.base}/rows/stream?${q}`, {
+            credentials: 'same-origin',
+            headers: { accept: 'text/event-stream' },
+            cache: 'no-store',
+            signal: abort.signal,
+          })
+          if (!r.ok || !r.body) throw new Error(`rows stream: ${r.status}`)
+          for await (const e of readEvents(r.body)) {
+            if (abort.signal.aborted || this.store !== store) return
+            failures = 0
+            this.onStreamEvent(store, e.event, e.data)
+            if (store.complete) return
+          }
+        } catch {
+          if (abort.signal.aborted) return
+        }
+        await new Promise((ok) => setTimeout(ok, backoff(failures++)))
+      }
+    })()
+  }
+
+  private onStreamEvent(store: LogStore, kind: string, data: string) {
+    let body: unknown
+    try {
+      body = JSON.parse(data)
+    } catch {
+      return
+    }
+    if (kind === 'rows') {
+      const ev = body as RowsEvent
+      store.addStyles(ev.styles)
+      const before = store.total
+      const last = ev.rows.at(-1)?.n ?? 0
+      store.grow(last)
+      store.put(ev.rows)
+      if (!this.following) this.unseen += Math.max(0, store.total - before)
+      // A row in a group the page hasn't seen: the groups changed.
+      const known = new Set(store.groups.map((g) => g.id))
+      if (ev.rows.some((r) => r.group != null && !known.has(r.group))) this.refreshGroups(store)
+    } else if (kind === 'live') {
+      const ev = body as RowsEvent
+      store.addStyles(ev.styles)
+      store.setLive(ev.rows)
+    } else if (kind === 'end') {
+      store.complete = true
+      store.setLive([])
+      this.ended = body as Schemas['LogEnd']
+      this.following = false
+      this.refreshGroups(store, 0)
+      this.onEnd?.(this.ended)
+    } else {
+      return
+    }
+    // Many events in one frame: one layout.
+    if (!this.frame) {
+      this.frame = requestAnimationFrame(() => {
+        this.frame = 0
+        this.relayout()
+        this.emit()
+      })
+    }
+  }
+
+  private refreshGroups(store: LogStore, wait = 300) {
+    clearTimeout(this.groupsTimer)
+    this.groupsTimer = setTimeout(() => {
+      get<Schemas['LogGroups']>(store.src, '/groups')
+        .then((g) => {
+          if (this.store !== store) return
+          const known = new Set(store.groups.map((x) => x.id))
+          store.groups = g.groups
+          // New `::group::`s start folded, as on opening.
+          for (const x of g.groups)
+            if (!known.has(x.id) && x.kind === 'group') this.folded.add(x.id)
+          this.relayout()
+        })
+        .catch(() => {})
+    }, wait)
   }
 
   private endOfStep(step: number | null): number | null {
@@ -262,6 +388,7 @@ export class LogController {
 
   follow() {
     this.following = true
+    this.unseen = 0
     this.body.scrollToLine(0, 'end')
     this.emit()
   }

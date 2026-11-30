@@ -1,6 +1,6 @@
 // One job of a run: its steps beside its log. `?attempt=` picks an
 // attempt; the latest by default.
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createFileRoute } from '@tanstack/react-router'
 import { useState } from 'react'
 import { jobQuery } from '~/api/queries'
@@ -24,6 +24,7 @@ function JobPage() {
   const { org, project, number, job: name } = Route.useParams()
   const { attempt: wanted } = Route.useSearch()
   const job = useQuery(jobQuery(org, project, number, name))
+  const qc = useQueryClient()
   const [target, setTarget] = useState<LogTarget>({ kind: 'job' })
   const [focus, setFocus] = useState<LogFocus | null>(null)
   if (job.error) return <ErrorPanel error={job.error} />
@@ -71,6 +72,9 @@ function JobPage() {
           t0={Date.parse(attempt.started_at ?? attempt.assigned_at) || 0}
           focus={service ? null : focus}
           raw={`${src.base}/log?attempt=${attempt.attempt}`}
+          onEnd={() =>
+            void qc.invalidateQueries({ queryKey: jobQuery(org, project, number, name).queryKey })
+          }
         />
       ) : (
         <EmptyState title="Not started yet">{j.reason || 'The job hasn’t run.'}</EmptyState>
