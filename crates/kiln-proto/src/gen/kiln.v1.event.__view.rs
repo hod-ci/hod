@@ -1549,6 +1549,12 @@ pub struct ActorView<'a> {
     ///
     /// Field 1: `login`
     pub login: &'a str,
+    /// The forge's numeric ID for the user, as text; empty when the event
+    /// doesn't say. Logins can change hands; the ID never does, so a run is
+    /// linked to the Kiln user with that identity (docs/design/auth.md).
+    ///
+    /// Field 2: `id`
+    pub id: &'a str,
     pub __buffa_unknown_fields: ::buffa::UnknownFieldsView<'a>,
 }
 impl<'a> ::buffa::MessageView<'a> for ActorView<'a> {
@@ -1588,6 +1594,13 @@ impl<'a> ::buffa::MessageView<'a> for ActorView<'a> {
                 )?;
                 view.login = ::buffa::types::borrow_str(&mut cur)?;
             }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                view.id = ::buffa::types::borrow_str(&mut cur)?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, &mut cur, ctx.depth())?;
                 let span_len = before_tag.len() - cur.len();
@@ -1611,6 +1624,7 @@ impl<'a> ::buffa::MessageView<'a> for ActorView<'a> {
         let _ = __buffa_src;
         ::core::result::Result::Ok(super::super::Actor {
             login: self.login.to_string(),
+            id: self.id.to_string(),
             __buffa_unknown_fields: self.__buffa_unknown_fields.to_owned()?.into(),
             ..::core::default::Default::default()
         })
@@ -1625,6 +1639,9 @@ impl<'a> ::buffa::ViewEncode<'a> for ActorView<'a> {
         if !self.login.is_empty() {
             size += 1u64 + ::buffa::types::string_encoded_len(&self.login) as u64;
         }
+        if !self.id.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.id) as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -1638,6 +1655,9 @@ impl<'a> ::buffa::ViewEncode<'a> for ActorView<'a> {
         use ::buffa::Enumeration as _;
         if !self.login.is_empty() {
             ::buffa::types::put_string_field(1u32, &self.login, buf);
+        }
+        if !self.id.is_empty() {
+            ::buffa::types::put_string_field(2u32, &self.id, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -1662,6 +1682,9 @@ impl<'__a> ::serde::Serialize for ActorView<'__a> {
         let mut __map = __s.serialize_map(::core::option::Option::None)?;
         if !::buffa::json_helpers::skip_if::is_empty_str(self.login) {
             __map.serialize_entry("login", self.login)?;
+        }
+        if !::buffa::json_helpers::skip_if::is_empty_str(self.id) {
+            __map.serialize_entry("id", self.id)?;
         }
         __map.end()
     }
@@ -1756,6 +1779,15 @@ impl ActorOwnedView {
     #[must_use]
     pub fn login(&self) -> &'_ str {
         self.0.reborrow().login
+    }
+    /// The forge's numeric ID for the user, as text; empty when the event
+    /// doesn't say. Logins can change hands; the ID never does, so a run is
+    /// linked to the Kiln user with that identity (docs/design/auth.md).
+    ///
+    /// Field 2: `id`
+    #[must_use]
+    pub fn id(&self) -> &'_ str {
+        self.0.reborrow().id
     }
 }
 impl ::core::convert::From<::buffa::OwnedView<ActorView<'static>>> for ActorOwnedView {

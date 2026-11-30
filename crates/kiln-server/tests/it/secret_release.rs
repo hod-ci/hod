@@ -95,6 +95,7 @@ impl Fixture {
             unless_sha: None,
             default_group: None,
             new_project_only: false,
+            actor_user: None,
         };
         match trigger::start(&self.s.app, self.s.app.org, src)
             .await

@@ -383,6 +383,7 @@ async fn process(app: &App, f: ClaimedFire, now: OffsetDateTime) -> Result<(), k
         unless_sha,
         default_group,
         new_project_only: false,
+        actor_user: None,
     };
     match trigger::start(app, f.org, src).await {
         Ok(Started::Run(run)) => {

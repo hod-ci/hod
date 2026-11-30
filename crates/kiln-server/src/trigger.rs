@@ -94,6 +94,10 @@ pub struct Source {
     /// fetched. Fails with [`Error::ProjectExists`] otherwise, before
     /// anything is stored but the project's default branch.
     pub new_project_only: bool,
+    /// The Kiln user behind the run, if known: who triggered it by hand.
+    /// Without one, the event's actor is looked up among the forge
+    /// identities people signed in with (docs/design/auth.md, section 5).
+    pub actor_user: Option<kiln_store::UserId>,
 }
 
 /// What asked for a run.
@@ -118,8 +122,17 @@ pub enum Started {
     Unchanged(String),
 }
 
-/// Triggers a manual run of `repo_url` at `sha` in `org`, by `actor` (a
-/// user's name, or `admin` for the admin token). Returns the run's ID.
+/// Who triggers a manual run.
+#[derive(Debug, Clone, Copy)]
+pub struct ManualActor<'a> {
+    /// The user's name, or `admin` for the admin token.
+    pub name: &'a str,
+    /// The user, if not the admin token.
+    pub user: Option<kiln_store::UserId>,
+}
+
+/// Triggers a manual run of `repo_url` at `sha` in `org`, by `actor`.
+/// Returns the run's ID.
 /// With `new_project_only`, see [`Source::new_project_only`].
 pub async fn trigger(
     app: &App,
@@ -127,7 +140,7 @@ pub async fn trigger(
     repo_url: &str,
     sha: &str,
     git_ref: &str,
-    actor: &str,
+    actor: ManualActor<'_>,
     new_project_only: bool,
 ) -> Result<Uuid, Error> {
     let event = ir::Event {
@@ -139,7 +152,7 @@ pub async fn trigger(
             ..Default::default()
         }),
         actor: MessageField::some(ir::Actor {
-            login: actor.into(),
+            login: actor.name.into(),
             ..Default::default()
         }),
         ..Default::default()
@@ -153,6 +166,7 @@ pub async fn trigger(
         unless_sha: None,
         default_group: None,
         new_project_only,
+        actor_user: actor.user,
     };
     match start(app, org, source).await? {
         Started::Run(id) => Ok(id),
@@ -251,6 +265,23 @@ pub async fn start(app: &App, org: OrgId, src: Source) -> Result<Started, Error>
     if src.new_project_only && !created {
         return Err(Error::ProjectExists);
     }
+    // Who is behind the run: the caller of a manual run, else whoever
+    // signed in to Kiln with the forge account that sent the event.
+    let actor_user = match (src.actor_user, &on_forge) {
+        (Some(u), _) => Some(u),
+        (None, Some((f, _))) => {
+            let id = event.actor.as_option().map_or("", |a| a.id.as_str());
+            match f.identity_issuer() {
+                Some(issuer) if !id.is_empty() => app
+                    .store
+                    .user_by_identity(issuer, id)
+                    .await
+                    .map_err(|e| Error::Internal(kiln_api::Chain(&e).to_string()))?,
+                _ => None,
+            }
+        }
+        (None, None) => None,
+    };
     let forge = on_forge.map(|(f, repo)| (f.kind().to_string(), repo.to_string()));
     let mut jobs = new_jobs(&pipeline_ir);
     let group = with_groups(
@@ -270,7 +301,7 @@ pub async fn start(app: &App, org: OrgId, src: Source) -> Result<Started, Error>
         jobs,
         forge,
         group,
-        actor_user: None,
+        actor_user,
     };
     match advance::plan_run_for(&app.store, org, run, src.origin).await? {
         Some(id) => Ok(Started::Run(id)),

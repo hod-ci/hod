@@ -593,3 +593,33 @@ async fn github_sign_in_reads_orgs_and_teams_only_when_a_rule_needs_them() {
         Some(kiln_api::OrgRole::Member)
     );
 }
+
+#[tokio::test]
+async fn a_manual_run_is_linked_to_the_user_who_triggered_it() {
+    let idp = FakeIdp::start().await;
+    let Some(s) = start(&idp, |_| {}).await else {
+        return;
+    };
+    set_rule(&s, r#""member""#).await;
+    let cookie = sign_in(&s, "idp").await.unwrap();
+    let me = current(&s, &cookie).await.user.unwrap();
+    let repo = kiln_server::testing::GitRepo::new(
+        "sign-in-run",
+        &[(
+            ".kiln/pipeline.yaml",
+            "version: 0\non:\n  push: {}\njobs:\n  build:\n    steps: [{run: make}]\n",
+        )],
+    );
+    let r = client()
+        .post(format!("{}/api/v1/orgs/acme/runs", s.url))
+        .header(COOKIE, &cookie)
+        .json(&json!({"repo_url": repo.url(), "sha": repo.git(&["rev-parse", "HEAD"])}))
+        .send()
+        .await
+        .unwrap();
+    assert!(r.status().is_success(), "{:?}", r.text().await);
+    let run: Value = r.json().await.unwrap();
+    let id = run["id"].as_str().unwrap().parse().unwrap();
+    let user = s.app.store.run_actor_user(s.app.org, id).await.unwrap();
+    assert_eq!(user.map(|u| u.to_string()), Some(me.id));
+}

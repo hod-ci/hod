@@ -83,6 +83,10 @@ message Repository {
 message Actor {
   // Forge username.
   string login = 1;
+  // The forge's numeric ID for the user, as text; empty when the event
+  // doesn't say. Logins can change hands; the ID never does, so a run is
+  // linked to the Kiln user with that identity (docs/design/auth.md).
+  string id = 2;
 }
 
 // PullRequest describes the pull request of a pull request event.

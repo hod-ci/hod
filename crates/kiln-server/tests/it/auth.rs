@@ -544,7 +544,10 @@ async fn a_first_trigger_that_finds_the_project_made_meanwhile_needs_the_run_rol
         &t.repo.url(),
         &sha,
         "refs/heads/main",
-        "bob",
+        kiln_server::trigger::ManualActor {
+            name: "bob",
+            user: None,
+        },
         true,
     )
     .await;
@@ -573,7 +576,10 @@ async fn a_first_trigger_that_finds_the_project_made_meanwhile_needs_the_run_rol
         &other.url(),
         &sha,
         "refs/heads/main",
-        "bob",
+        kiln_server::trigger::ManualActor {
+            name: "bob",
+            user: None,
+        },
         true,
     )
     .await;

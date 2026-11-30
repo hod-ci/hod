@@ -30,7 +30,7 @@ fn fake_github(code: &'static str) -> (String, std::thread::JoinHandle<String>) 
         );
         let body = serde_json::json!({
             "id": 123, "slug": "kiln-ci-example-com", "client_id": "Iv1.abc",
-            "client_secret": "not-written", "webhook_secret": "whsec-0123456789abcdef0123",
+            "client_secret": "gh-client-secret", "webhook_secret": "whsec-0123456789abcdef0123",
             "pem": "-----BEGIN RSA PRIVATE KEY-----\nMII\n-----END RSA PRIVATE KEY-----\n",
             "html_url": "https://github.com/apps/kiln-ci-example-com",
         })
@@ -101,7 +101,10 @@ fn the_manifest_flow_writes_the_apps_credentials() {
         env.contains("KILN_GITHUB_WEBHOOK_SECRET=whsec-0123456789abcdef0123\n"),
         "{env}"
     );
-    assert!(!env.contains("not-written"), "{env}");
+    assert!(
+        env.contains("KILN_GITHUB_CLIENT_SECRET=gh-client-secret\n"),
+        "{env}"
+    );
     let pem = std::fs::read_to_string(out.join("github-app.pem")).unwrap();
     assert!(pem.starts_with("-----BEGIN RSA PRIVATE KEY-----"));
     #[cfg(unix)]

@@ -256,6 +256,10 @@ impl Forge for GitLab {
         true
     }
 
+    fn identity_issuer(&self) -> Option<&str> {
+        Some(&self.url)
+    }
+
     fn git_auth<'a>(
         &'a self,
         _repo: &'a RepoRef,
@@ -424,6 +428,8 @@ struct PushPayload {
     commits: Vec<PayloadCommit>,
     #[serde(default)]
     user_username: String,
+    #[serde(default)]
+    user_id: i64,
     project: Project,
 }
 
@@ -446,6 +452,8 @@ struct Project {
 struct User {
     #[serde(default)]
     username: String,
+    #[serde(default)]
+    id: i64,
 }
 
 #[derive(Deserialize)]
@@ -495,9 +503,14 @@ fn repository(p: &Project) -> ir::Repository {
     }
 }
 
-fn actor(username: &str) -> ir::Actor {
+fn actor(username: &str, id: i64) -> ir::Actor {
     ir::Actor {
         login: username.into(),
+        id: if id > 0 {
+            id.to_string()
+        } else {
+            String::new()
+        },
         ..Default::default()
     }
 }
@@ -506,7 +519,7 @@ fn convert_push(p: PushPayload) -> Result<Hook, WebhookError> {
     if is_zero_sha(&p.after) {
         return Ok(Hook::Ignore(format!("{} was deleted", p.git_ref)));
     }
-    let actor = actor(&p.user_username);
+    let actor = actor(&p.user_username, p.user_id);
     if let Some(tag) = p.git_ref.strip_prefix("refs/tags/") {
         let event = ir::Event {
             r#type: "tag".into(),
@@ -590,7 +603,10 @@ fn convert_merge_request(p: MergeRequestPayload) -> Result<Hook, WebhookError> {
         r#ref: format!("refs/merge-requests/{}/head", mr.iid),
         sha: mr.last_commit.id.clone(),
         repository: MessageField::some(repository(&p.project)),
-        actor: MessageField::some(actor(p.user.as_ref().map_or("", |u| &u.username))),
+        actor: MessageField::some(actor(
+            p.user.as_ref().map_or("", |u| &u.username),
+            p.user.as_ref().map_or(0, |u| u.id),
+        )),
         pull_request: MessageField::some(ir::PullRequest {
             number: mr.iid,
             title: mr.title.clone(),

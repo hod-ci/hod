@@ -1011,13 +1011,27 @@ pub struct Actor {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
     )]
     pub login: ::buffa::alloc::string::String,
+    /// The forge's numeric ID for the user, as text; empty when the event
+    /// doesn't say. Logins can change hands; the ID never does, so a run is
+    /// linked to the Kiln user with that identity (docs/design/auth.md).
+    ///
+    /// Field 2: `id`
+    #[serde(
+        rename = "id",
+        with = "::buffa::json_helpers::proto_string",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
+    )]
+    pub id: ::buffa::alloc::string::String,
     #[serde(skip)]
     #[doc(hidden)]
     pub __buffa_unknown_fields: ::buffa::UnknownFields,
 }
 impl ::core::fmt::Debug for Actor {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        f.debug_struct("Actor").field("login", &self.login).finish()
+        f.debug_struct("Actor")
+            .field("login", &self.login)
+            .field("id", &self.id)
+            .finish()
     }
 }
 impl Actor {
@@ -1050,6 +1064,9 @@ impl ::buffa::Message for Actor {
         if !self.login.is_empty() {
             size += 1u64 + ::buffa::types::string_encoded_len(&self.login) as u64;
         }
+        if !self.id.is_empty() {
+            size += 1u64 + ::buffa::types::string_encoded_len(&self.id) as u64;
+        }
         size += self.__buffa_unknown_fields.encoded_len() as u64;
         ::buffa::saturate_size(size)
     }
@@ -1062,6 +1079,9 @@ impl ::buffa::Message for Actor {
         use ::buffa::Enumeration as _;
         if !self.login.is_empty() {
             ::buffa::types::put_string_field(1u32, &self.login, buf);
+        }
+        if !self.id.is_empty() {
+            ::buffa::types::put_string_field(2u32, &self.id, buf);
         }
         self.__buffa_unknown_fields.write_to(buf);
     }
@@ -1083,6 +1103,13 @@ impl ::buffa::Message for Actor {
                 )?;
                 ::buffa::types::merge_string(&mut self.login, buf)?;
             }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.id, buf)?;
+            }
             _ => {
                 self.__buffa_unknown_fields
                     .push(::buffa::encoding::decode_unknown_field(tag, buf, ctx)?);
@@ -1092,6 +1119,7 @@ impl ::buffa::Message for Actor {
     }
     fn clear(&mut self) {
         self.login.clear();
+        self.id.clear();
         self.__buffa_unknown_fields.clear();
     }
 }

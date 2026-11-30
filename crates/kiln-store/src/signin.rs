@@ -201,6 +201,19 @@ impl Store {
         .map(UserId::from_uuid))
     }
 
+    /// The Kiln user behind run `run` of `org`, if known.
+    pub async fn run_actor_user(&self, org: OrgId, run: Uuid) -> Result<Option<UserId>> {
+        Ok(sqlx::query_scalar!(
+            "SELECT actor_user_id FROM runs WHERE org_id = $1 AND id = $2",
+            org.0,
+            run
+        )
+        .fetch_optional(&self.pool)
+        .await?
+        .flatten()
+        .map(UserId::from_uuid))
+    }
+
     /// Makes exactly the users with one of `admins`' identities (issuer,
     /// subject) config admins. How many users changed.
     pub async fn reconcile_config_admins(&self, admins: &[(String, String)]) -> Result<u64> {

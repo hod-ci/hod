@@ -79,6 +79,14 @@ pub trait Forge: Send + Sync {
         false
     }
 
+    /// The issuer of identities on this forge, as sign-in records them:
+    /// its web URL. An event's actor ID is a subject there, so a run can be
+    /// linked to the Kiln user who signed in with it. `None` for forges
+    /// people don't sign in with.
+    fn identity_issuer(&self) -> Option<&str> {
+        None
+    }
+
     /// How the server authenticates git over HTTP to `repo`, to fetch
     /// pipelines and to proxy runners' clones (ADR-0014). `None`: it can't,
     /// and only public repositories work.

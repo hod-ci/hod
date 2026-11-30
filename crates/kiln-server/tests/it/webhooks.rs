@@ -876,6 +876,53 @@ async fn push_grants_go_to_pushes_never_to_pull_requests() {
 // ---- GitHub -------------------------------------------------------------
 
 #[tokio::test]
+async fn runs_are_linked_to_the_user_who_signed_in_with_the_forge_account() {
+    let Some(f) = Fixture::github().await else {
+        return;
+    };
+    // Octo signed in to Kiln with GitHub (user ID 4242).
+    let octo =
+        f.s.app
+            .store
+            .sign_in_user(&kiln_store::SignedInIdentity {
+                issuer: "https://github.com",
+                subject: "4242",
+                login: "octo",
+                name: "Octo",
+                email: None,
+                config_admin: false,
+            })
+            .await
+            .unwrap()
+            .id;
+    let first = f.repo.git(&["rev-parse", "HEAD"]);
+    let mut push = f.push("trunk", "0000000000000000000000000000000000000000", &first);
+    push["sender"] = json!({"login": "octo-renamed", "id": 4242});
+    let d = f.run_for("push", &push).await;
+    assert_eq!(d.status, DeliveryStatus::Done, "{d:?}");
+    let run = f.get_run("app#1").await;
+    assert_eq!(f.event(&run).await.actor.id, "4242");
+    let org = f.s.app.org;
+    let actor = |id: String| {
+        let store = f.s.app.store.clone();
+        async move {
+            store
+                .run_actor_user(org, id.parse().unwrap())
+                .await
+                .unwrap()
+        }
+    };
+    assert_eq!(actor(run.id.clone()).await, Some(octo));
+
+    // Someone who never signed in: no user.
+    let second = f.repo.commit(&[("src/lib.rs", "fn main() {}\n")]);
+    let mut push = f.push("trunk", &first, &second);
+    push["sender"] = json!({"login": "stranger", "id": 7});
+    f.run_for("push", &push).await;
+    assert_eq!(actor(f.get_run("app#2").await.id).await, None);
+}
+
+#[tokio::test]
 async fn github_pushes_get_check_runs_that_are_updated_in_place() {
     let Some(f) = Fixture::github().await else {
         return;

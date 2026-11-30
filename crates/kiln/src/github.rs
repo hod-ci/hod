@@ -124,12 +124,16 @@ fn manifest(args: &SetupArgs, redirect: &str) -> Result<serde_json::Value> {
         "public": false,
         "hook_attributes": {"url": webhook, "active": true},
         "redirect_url": redirect,
+        // Signing people in through the App (docs/design/auth.md, section 5).
+        "callback_urls": [format!("{server}/login/github/callback")],
         "default_permissions": {
             // Clones, and pushes from steps with a push: grant (ADR-0014).
             "contents": "write",
             "checks": "write",
             "pull_requests": "read",
             "metadata": "read",
+            // Teams, for org role rules that read `claims.teams`.
+            "members": "read",
         },
         "default_events": ["push", "pull_request", "check_run", "check_suite"],
     }))
@@ -142,6 +146,9 @@ struct Conversion {
     slug: String,
     #[serde(default)]
     client_id: String,
+    /// For signing people in through the App.
+    #[serde(default)]
+    client_secret: String,
     webhook_secret: String,
     pem: String,
     #[serde(default)]
@@ -227,6 +234,12 @@ fn setup(args: &SetupArgs, open: impl FnOnce(&str)) -> Result<()> {
         pem_abs.display(),
         app.webhook_secret
     );
+    if !app.client_secret.is_empty() {
+        env.push_str(&format!(
+            "KILN_GITHUB_CLIENT_SECRET={}\n",
+            app.client_secret
+        ));
+    }
     if github != "https://github.com" {
         env.push_str(&format!("KILN_GITHUB_URL={github}\n"));
     }
@@ -264,6 +277,12 @@ fn setup(args: &SetupArgs, open: impl FnOnce(&str)) -> Result<()> {
     println!("  KILN_GITHUB_CLIENT_ID={}", app.client_id);
     println!("  KILN_GITHUB_PRIVATE_KEY_FILE={}", pem_abs.display());
     println!("  KILN_GITHUB_WEBHOOK_SECRET=(in {})", env_path.display());
+    if !app.client_secret.is_empty() {
+        println!(
+            "  KILN_GITHUB_CLIENT_SECRET=(in {}: people sign in with GitHub)",
+            env_path.display()
+        );
+    }
     println!();
     println!("Restart the server with them, then install the App on the repositories Kiln builds:");
     println!("  {github}/apps/{}/installations/new", app.slug);

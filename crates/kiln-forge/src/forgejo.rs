@@ -137,6 +137,10 @@ impl Forge for Forgejo {
         true
     }
 
+    fn identity_issuer(&self) -> Option<&str> {
+        Some(&self.url)
+    }
+
     fn git_auth<'a>(
         &'a self,
         _repo: &'a RepoRef,
@@ -327,6 +331,8 @@ struct Repository {
 struct User {
     #[serde(default)]
     login: String,
+    #[serde(default)]
+    id: u64,
 }
 
 #[derive(Deserialize)]
@@ -377,6 +383,11 @@ fn repository(r: &Repository) -> ir::Repository {
 fn actor(login: Option<&User>) -> ir::Actor {
     ir::Actor {
         login: login.map(|u| u.login.clone()).unwrap_or_default(),
+        id: login
+            .map(|u| u.id)
+            .filter(|id| *id > 0)
+            .map(|id| id.to_string())
+            .unwrap_or_default(),
         ..Default::default()
     }
 }

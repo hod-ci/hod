@@ -61,7 +61,10 @@ pub(super) async fn trigger_run(
             repo_url,
             sha,
             git_ref,
-            &actor,
+            trigger::ManualActor {
+                name: &actor,
+                user: caller.user(),
+            },
             new_project_only,
         )
         .await

@@ -711,6 +711,10 @@ impl Forge for TestForge {
         self.hooks().parse(event, body)
     }
 
+    fn identity_issuer(&self) -> Option<&str> {
+        self.hooks().identity_issuer()
+    }
+
     fn repo_for_url(&self, url: &str) -> Option<RepoRef> {
         self.forgejo.repo_for_url(url)
     }

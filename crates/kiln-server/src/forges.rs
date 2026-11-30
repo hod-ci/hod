@@ -194,6 +194,7 @@ async fn process(app: &App, d: ClaimedDelivery) -> Result<(), kiln_store::Error>
         unless_sha: None,
         default_group: None,
         new_project_only: false,
+        actor_user: None,
     };
     let span = tracing::info_span!("delivery", id = %d.id, event = %d.event, sha = %sha);
     match trigger::start(app, d.org, src).instrument(span).await {
