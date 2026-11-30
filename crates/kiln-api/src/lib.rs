@@ -181,6 +181,48 @@ pub struct LoginCode {
     pub expires_at: OffsetDateTime,
 }
 
+/// A provider people sign in with: `/login/<name>` starts it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SignInProvider {
+    /// Its name in `/login/<name>`.
+    pub name: String,
+    /// `github` (Kiln's GitHub App) or `oidc`.
+    pub kind: String,
+}
+
+/// `GET /api/v1/sessions/providers`: the providers people sign in with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SignInProviders {
+    /// GitHub first, then the OIDC providers in config order.
+    pub providers: Vec<SignInProvider>,
+}
+
+/// A signed-in user's role in an org.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Membership {
+    /// Org name.
+    pub org: String,
+    /// The user's role there.
+    pub role: OrgRole,
+}
+
+/// `GET /api/v1/sessions/current`: who the caller is. Experimental.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct CurrentSession {
+    /// The signed-in user; absent for the admin token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user: Option<User>,
+    /// May do anything in every org.
+    pub server_admin: bool,
+    /// The orgs the user has a role in, by name. Empty for a user nobody
+    /// has given a role yet.
+    pub orgs: Vec<Membership>,
+}
+
 /// `POST /api/v1/sessions`: sign a browser in, with exactly one of a login
 /// code or the admin token. Experimental.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1535,8 +1577,12 @@ pub struct User {
     /// Email, for display only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub email: Option<String>,
-    /// May do anything in every org.
+    /// May do anything in every org: granted through the API.
     pub server_admin: bool,
+    /// May do anything in every org because the server's config names one
+    /// of their identities (`[auth] server_admins`).
+    #[serde(default)]
+    pub config_admin: bool,
     /// Treated as signed out everywhere.
     pub disabled: bool,
     /// When the user was created.
@@ -1643,6 +1689,10 @@ pub struct Org {
     pub name: String,
     /// The project role every member gets.
     pub default_project_role: ProjectRole,
+    /// The role rule: CEL over a sign-in's `claims`, giving `"owner"`,
+    /// `"member"`, `"viewer"` or `""` (docs/design/auth.md, section 5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role_rule: Option<String>,
 }
 
 /// `PATCH /api/v1/orgs/{org}`: change an org's settings. Absent fields stay.
@@ -1653,6 +1703,10 @@ pub struct UpdateOrg {
     /// The project role every member gets.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_project_role: Option<ProjectRole>,
+    /// The role rule, checked when saved; `""` removes it. Removing it
+    /// leaves the roles it gave.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role_rule: Option<String>,
 }
 
 /// `PATCH /api/v1/orgs/{org}/projects/{project}`: change a project's

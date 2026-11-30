@@ -46,7 +46,7 @@ kiln-tls.workspace = true
 libc.workspace = true
 object_store.workspace = true
 # For the test helpers in testing.rs (deliver).
-reqwest = { workspace = true, features = ["json"] }
+reqwest = { workspace = true, features = ["json", "form"] }
 rustls.workspace = true
 rcgen = { workspace = true, optional = true }
 # Log search (rows/search).

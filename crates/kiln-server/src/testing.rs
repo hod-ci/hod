@@ -21,10 +21,12 @@ use uuid::Uuid;
 mod context;
 mod garage;
 mod gitlab;
+mod idp;
 mod vault;
 pub use context::{TestContext, filter_common, sandbox_dir};
 pub use garage::{GARAGE_BUCKET, GARAGE_IMAGE, GARAGE_PORT, Garage};
 pub use gitlab::{GITLAB_PORT, GitLabServer};
+pub use idp::{FakeIdp, IDP_CLIENT_ID, IDP_CLIENT_SECRET, IdpKnobs};
 pub use vault::{VAULT_IMAGE, VAULT_PORT, VaultServer};
 
 /// A git repository in a temporary directory, deleted on drop.
@@ -260,7 +262,13 @@ impl TestServer {
         .unwrap();
         let mut config = config;
         config.s3_options = s3_options;
+        config.auth = opts.auth;
+        let github_urls = opts.github.as_ref().map(|g| (g.1.clone(), g.2.clone()));
+        config.github = opts.github.map(|g| g.0);
         let mut app = crate::App::new(store, &config).await.unwrap();
+        if let Some((web, api)) = github_urls {
+            app.sign_in = std::mem::take(&mut app.sign_in).with_github_urls(&web, &api);
+        }
         if let Some(policy) = &opts.components {
             let json = serde_json::to_string(policy).unwrap();
             app.store
@@ -500,6 +508,11 @@ pub struct TestOptions {
     pub storage: TestStorage,
     /// The port to listen on: any free one (0) by default.
     pub port: u16,
+    /// Sign-in providers and server admins (docs/design/auth.md, section 5).
+    pub auth: crate::config::AuthConfig,
+    /// A GitHub App to configure, with its sign-in talking to these web
+    /// and API URLs (a fake GitHub) instead of GitHub's.
+    pub github: Option<(kiln_forge::GitHubApp, String, String)>,
 }
 
 /// A [`TestServer`]'s blob storage.
@@ -538,6 +551,8 @@ impl Default for TestOptions {
             extra_task: None,
             storage: TestStorage::File,
             port: 0,
+            auth: crate::config::AuthConfig::default(),
+            github: None,
         }
     }
 }

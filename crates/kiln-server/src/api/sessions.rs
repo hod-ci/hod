@@ -9,12 +9,14 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use kiln_api::{LoginCode, Problem, SignIn};
+use kiln_api::{
+    CurrentSession, LoginCode, Membership, Problem, SignIn, SignInProvider, SignInProviders,
+};
 use kiln_store::sessions::LOGIN_CODE_LIFETIME;
 
 use super::{ApiError, ApiJson, Caller, cross_site};
 use crate::App;
-use crate::auth::{cookie, same_origin, session_cookie_name};
+use crate::auth::{cookie, same_origin, session_cookie_name, set_cookie};
 use crate::tokens::{self, Kind};
 
 /// A one-time code that signs a browser in: `kiln ui` opens
@@ -130,22 +132,84 @@ pub(super) async fn sign_out(
     Ok(with_cookie(&app, "", 0))
 }
 
+/// The providers people sign in with: the login page lists them, and
+/// `/login/<name>` starts a sign-in. Needs no token. Experimental.
+#[utoipa::path(
+    get,
+    path = "/sessions/providers",
+    tag = "sessions",
+    security(()),
+    extensions(("x-kiln-stability" = json!("experimental"))),
+    responses(
+        (status = OK, body = SignInProviders),
+    )
+)]
+pub(super) async fn providers(State(app): State<Arc<App>>) -> Json<SignInProviders> {
+    Json(SignInProviders {
+        providers: app
+            .sign_in
+            .providers()
+            .into_iter()
+            .map(|p| SignInProvider {
+                name: p.name,
+                kind: p.kind.into(),
+            })
+            .collect(),
+    })
+}
+
+/// Who the caller is, and their orgs. Experimental.
+#[utoipa::path(
+    get,
+    path = "/sessions/current",
+    tag = "sessions",
+    extensions(("x-kiln-stability" = json!("experimental"))),
+    responses(
+        (status = OK, body = CurrentSession),
+        (status = UNAUTHORIZED, body = Problem, content_type = "application/problem+json", description = "Not signed in"),
+    )
+)]
+pub(super) async fn current(
+    State(app): State<Arc<App>>,
+    caller: Caller,
+) -> Result<Json<CurrentSession>, ApiError> {
+    caller.server(&app, kiln_auth::Action::ServerInfo).await?;
+    let Some(id) = caller.user() else {
+        return Ok(Json(CurrentSession {
+            user: None,
+            server_admin: true,
+            orgs: Vec::new(),
+        }));
+    };
+    let user = app.store.user(id).await?.ok_or_else(|| {
+        ApiError::new(StatusCode::UNAUTHORIZED, "the user is gone: sign in again")
+    })?;
+    let orgs = app
+        .store
+        .user_orgs(id)
+        .await?
+        .into_iter()
+        .map(|(org, role)| Membership {
+            org,
+            role: super::members::org_role_to_api(role),
+        })
+        .collect();
+    Ok(Json(CurrentSession {
+        server_admin: user.is_server_admin(),
+        user: Some(super::members::user_to_api(user)),
+        orgs,
+    }))
+}
+
 /// 204 setting the session cookie to `value` for `max_age` seconds; 0
 /// clears it.
 fn with_cookie(app: &App, value: &str, max_age: u64) -> Response {
-    let secure = if app.public_url.starts_with("https://") {
-        "; Secure"
-    } else {
-        ""
-    };
     let name = session_cookie_name(&app.public_url);
-    let cookie =
-        format!("{name}={value}; Path=/; HttpOnly; SameSite=Strict; Max-Age={max_age}{secure}");
     let mut r = StatusCode::NO_CONTENT.into_response();
-    // Tokens are hex behind an ASCII prefix: always a valid header value.
-    if let Ok(v) = HeaderValue::from_str(&cookie) {
-        r.headers_mut().insert(header::SET_COOKIE, v);
-    }
+    r.headers_mut().insert(
+        header::SET_COOKIE,
+        set_cookie(&app.public_url, &name, value, max_age, "Strict"),
+    );
     r.headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     r

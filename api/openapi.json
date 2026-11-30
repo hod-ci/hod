@@ -83,6 +83,16 @@
               }
             }
           },
+          "400": {
+            "description": "A role rule that doesn't check",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "403": {
             "description": "Not an owner of the org",
             "content": {
@@ -5331,6 +5341,35 @@
       }
     },
     "/api/v1/sessions/current": {
+      "get": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "Who the caller is, and their orgs. Experimental.",
+        "operationId": "current",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CurrentSession"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-kiln-stability": "experimental"
+      },
       "delete": {
         "tags": [
           "sessions"
@@ -5347,6 +5386,30 @@
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {}
+        ],
+        "x-kiln-stability": "experimental"
+      }
+    },
+    "/api/v1/sessions/providers": {
+      "get": {
+        "tags": [
+          "sessions"
+        ],
+        "summary": "The providers people sign in with: the login page lists them, and\n`/login/<name>` starts a sign-in. Needs no token. Experimental.",
+        "operationId": "providers",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignInProviders"
                 }
               }
             }
@@ -5598,6 +5661,38 @@
           }
         },
         "additionalProperties": false
+      },
+      "CurrentSession": {
+        "type": "object",
+        "description": "`GET /api/v1/sessions/current`: who the caller is. Experimental.",
+        "required": [
+          "server_admin",
+          "orgs"
+        ],
+        "properties": {
+          "orgs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Membership"
+            },
+            "description": "The orgs the user has a role in, by name. Empty for a user nobody\nhas given a role yet."
+          },
+          "server_admin": {
+            "type": "boolean",
+            "description": "May do anything in every org."
+          },
+          "user": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/User",
+                "description": "The signed-in user; absent for the admin token."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
       },
       "Delivery": {
         "type": "object",
@@ -6833,6 +6928,24 @@
           "notice"
         ]
       },
+      "Membership": {
+        "type": "object",
+        "description": "A signed-in user's role in an org.",
+        "required": [
+          "org",
+          "role"
+        ],
+        "properties": {
+          "org": {
+            "type": "string",
+            "description": "Org name."
+          },
+          "role": {
+            "$ref": "#/components/schemas/OrgRole",
+            "description": "The user's role there."
+          }
+        }
+      },
       "Org": {
         "type": "object",
         "description": "An org's settings.",
@@ -6848,6 +6961,13 @@
           "name": {
             "type": "string",
             "description": "Org name."
+          },
+          "role_rule": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The role rule: CEL over a sign-in's `claims`, giving `\"owner\"`,\n`\"member\"`, `\"viewer\"` or `\"\"` (docs/design/auth.md, section 5)."
           }
         }
       },
@@ -7970,6 +8090,40 @@
         },
         "additionalProperties": false
       },
+      "SignInProvider": {
+        "type": "object",
+        "description": "A provider people sign in with: `/login/<name>` starts it.",
+        "required": [
+          "name",
+          "kind"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "`github` (Kiln's GitHub App) or `oidc`."
+          },
+          "name": {
+            "type": "string",
+            "description": "Its name in `/login/<name>`."
+          }
+        }
+      },
+      "SignInProviders": {
+        "type": "object",
+        "description": "`GET /api/v1/sessions/providers`: the providers people sign in with.",
+        "required": [
+          "providers"
+        ],
+        "properties": {
+          "providers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SignInProvider"
+            },
+            "description": "GitHub first, then the OIDC providers in config order."
+          }
+        }
+      },
       "Step": {
         "type": "object",
         "description": "One step of a job attempt.",
@@ -8074,6 +8228,13 @@
                 "type": "null"
               }
             ]
+          },
+          "role_rule": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The role rule, checked when saved; `\"\"` removes it. Removing it\nleaves the roles it gave."
           }
         },
         "additionalProperties": false
@@ -8172,6 +8333,10 @@
           "created_at"
         ],
         "properties": {
+          "config_admin": {
+            "type": "boolean",
+            "description": "May do anything in every org because the server's config names one\nof their identities (`[auth] server_admins`)."
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -8198,7 +8363,7 @@
           },
           "server_admin": {
             "type": "boolean",
-            "description": "May do anything in every org."
+            "description": "May do anything in every org: granted through the API."
           }
         }
       },

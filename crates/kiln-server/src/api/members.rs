@@ -29,7 +29,7 @@ fn org_role(r: OrgRole) -> kiln_auth::Role {
     }
 }
 
-fn org_role_to_api(r: kiln_auth::Role) -> OrgRole {
+pub(super) fn org_role_to_api(r: kiln_auth::Role) -> OrgRole {
     match r {
         kiln_auth::Role::Viewer => OrgRole::Viewer,
         kiln_auth::Role::Member => OrgRole::Member,
@@ -53,12 +53,13 @@ fn project_role_to_api(r: kiln_auth::ProjectRole) -> ProjectRole {
     }
 }
 
-fn user_to_api(u: kiln_store::User) -> User {
+pub(super) fn user_to_api(u: kiln_store::User) -> User {
     User {
         id: u.id.to_string(),
         name: u.name,
         email: u.email,
         server_admin: u.server_admin,
+        config_admin: u.config_admin,
         disabled: u.disabled,
         created_at: u.created_at,
     }
@@ -179,6 +180,7 @@ pub(super) async fn get_org(
     request_body = UpdateOrg,
     responses(
         (status = OK, body = Org),
+        (status = BAD_REQUEST, body = Problem, content_type = "application/problem+json", description = "A role rule that doesn't check"),
         (status = FORBIDDEN, body = Problem, content_type = "application/problem+json", description = "Not an owner of the org"),
         (status = NOT_FOUND, body = Problem, content_type = "application/problem+json", description = "No such org"),
     )
@@ -199,6 +201,19 @@ pub(super) async fn update_org(
             .audit(&app, org_id, Action::OrgSettings, "settings", details)
             .await?;
     }
+    if let Some(rule) = req.role_rule {
+        let rule = (!rule.trim().is_empty()).then_some(rule);
+        if let Some(r) = &rule {
+            crate::auth::rule::check(r)
+                .await
+                .map_err(|e| ApiError::bad_request(format!("role_rule: {e}")))?;
+        }
+        app.store.set_role_rule(org_id, rule.as_deref()).await?;
+        let details = json!({ "role_rule": rule });
+        caller
+            .audit(&app, org_id, Action::OrgSettings, "settings", details)
+            .await?;
+    }
     org_to_api(&app, org, org_id).await.map(Json)
 }
 
@@ -206,6 +221,7 @@ async fn org_to_api(app: &App, name: String, org: OrgId) -> Result<Org, ApiError
     Ok(Org {
         name,
         default_project_role: project_role_to_api(app.store.default_project_role(org).await?),
+        role_rule: app.store.role_rule(org).await?,
     })
 }
 

@@ -221,6 +221,42 @@ impl Store {
         .rows_affected())
     }
 
+    /// Disables or enables `user`. A disabled user is treated as signed out
+    /// everywhere and can't sign in. Whether the user exists.
+    pub async fn set_user_disabled(&self, user: UserId, disabled: bool) -> Result<bool> {
+        Ok(sqlx::query!(
+            "UPDATE users SET disabled_at = CASE WHEN $2 THEN COALESCE(disabled_at, kiln_now()) END
+             WHERE id = $1",
+            user.as_uuid(),
+            disabled
+        )
+        .execute(&self.pool)
+        .await?
+        .rows_affected()
+            == 1)
+    }
+
+    /// The orgs `user` has a role in, by name, with that role.
+    pub async fn user_orgs(&self, user: UserId) -> Result<Vec<(String, Role)>> {
+        let rows = sqlx::query!(
+            r#"SELECT o.name, kiln_org_role(m.role, m.rule_role) AS "role!"
+               FROM org_members m JOIN orgs o ON o.id = m.org_id
+               WHERE m.user_id = $1 ORDER BY o.name"#,
+            user.as_uuid()
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter()
+            .map(|r| {
+                let role = r
+                    .role
+                    .parse()
+                    .map_err(|e: kiln_auth::UnknownRole| Error::Corrupt(e.to_string()))?;
+                Ok((r.name, role))
+            })
+            .collect()
+    }
+
     /// The orgs that have a role rule.
     pub async fn orgs_with_rules(&self) -> Result<Vec<OrgRule>> {
         let rows = sqlx::query!(

@@ -24,6 +24,12 @@ pub use value::{Reflector, display, to_text};
 /// Re-exported so callers can build and inspect values.
 pub use cel::Value;
 
+/// A JSON value as a CEL value: objects become maps, arrays lists. Used
+/// for claims (auth.md, section 5), whose shape no descriptor knows.
+pub fn from_json(v: &serde_json::Value) -> Value {
+    cel::to_value(v).unwrap_or(Value::Null)
+}
+
 /// cel-rust's map types, for building map values.
 pub mod objects_compat {
     pub use cel::objects::{Key, Map};

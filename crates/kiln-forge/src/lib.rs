@@ -19,12 +19,14 @@ pub use reqwest::header::HeaderMap;
 
 mod forgejo;
 mod github;
+mod github_signin;
 mod gitlab;
 
 pub use forgejo::{Forgejo, signature as forgejo_signature};
 pub use github::{
     GitHub, GitHubApp, check_run_body, check_run_name, signature as github_signature,
 };
+pub use github_signin::{GitHubSignIn, GitHubUser};
 pub use gitlab::{
     GitLab, SIGNATURE_TOLERANCE as GITLAB_SIGNATURE_TOLERANCE, signature as gitlab_signature,
 };

@@ -107,6 +107,8 @@ fn routes() -> OpenApiRouter<Arc<App>> {
         .routes(routes!(sessions::create_login_code))
         .routes(routes!(sessions::sign_in))
         .routes(routes!(sessions::sign_out))
+        .routes(routes!(sessions::providers))
+        .routes(routes!(sessions::current))
         .routes(routes!(runs::trigger_run, runs::list_runs))
         .routes(routes!(runs::list_projects))
         .routes(routes!(runs::list_project_runs))

@@ -80,7 +80,7 @@ pub struct GitHub {
 }
 
 /// The API URL for a GitHub web URL.
-fn api_url(url: &str) -> String {
+pub(crate) fn api_url(url: &str) -> String {
     if url == "https://github.com" {
         "https://api.github.com".into()
     } else {

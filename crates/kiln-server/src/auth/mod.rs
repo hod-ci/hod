@@ -8,6 +8,10 @@
 
 mod admin;
 mod caller;
+mod login;
+mod oidc;
+pub(crate) mod rule;
 
 pub use admin::*;
 pub(crate) use caller::{Caller, ProjectAccess, org_of_signed_request};
+pub use login::{Provider, SignIn, router};

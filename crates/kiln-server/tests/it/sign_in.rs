@@ -1,0 +1,595 @@
+//! Signing in through an OIDC provider and through the GitHub App
+//! (docs/design/auth.md, section 5), against [`FakeIdp`] and a fake GitHub.
+//! Skipped when no Postgres is available.
+
+use std::sync::{Arc, Mutex};
+
+use kiln_api::CurrentSession;
+use kiln_server::config::{AuthConfig, IdentityRef};
+use kiln_server::testing::{FakeIdp, IdpKnobs, TEST_TOKEN, TestOptions, TestServer};
+use reqwest::StatusCode;
+use reqwest::header::{COOKIE, LOCATION, SET_COOKIE};
+use serde_json::{Value, json};
+
+/// A client that doesn't follow redirects: the tests walk them.
+fn client() -> reqwest::Client {
+    kiln_tls::http(None)
+        .unwrap()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap()
+}
+
+async fn start(idp: &FakeIdp, auth: impl FnOnce(&mut AuthConfig)) -> Option<TestServer> {
+    let mut config = AuthConfig {
+        providers: vec![idp.provider("idp")],
+        server_admins: Vec::new(),
+    };
+    auth(&mut config);
+    TestServer::start_opts(TestOptions {
+        auth: config,
+        ..Default::default()
+    })
+    .await
+}
+
+/// The value `name` gets in a response's `Set-Cookie`s.
+fn set_cookie(r: &reqwest::Response, name: &str) -> Option<String> {
+    r.headers()
+        .get_all(SET_COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .find_map(|v| v.strip_prefix(&format!("{name}=")))
+        .map(|v| v.split(';').next().unwrap_or_default().to_string())
+}
+
+fn location(r: &reqwest::Response) -> String {
+    r.headers()[LOCATION].to_str().unwrap().to_string()
+}
+
+/// A browser part-way through signing in: back from the provider, before
+/// the callback.
+struct Returning {
+    callback: String,
+    login_cookie: String,
+}
+
+/// Starts signing in with `provider`, and goes through the provider.
+async fn to_callback(s: &TestServer, c: &reqwest::Client, provider: &str) -> Returning {
+    let r = c
+        .get(format!("{}/login/{provider}?next=/acme/app", s.url))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::SEE_OTHER, "{:?}", r.text().await);
+    let port = s.url.rsplit(':').next().unwrap();
+    let login_cookie = set_cookie(&r, &format!("kiln_login_{port}")).unwrap();
+    let r = c.get(location(&r)).send().await.unwrap();
+    assert!(r.status().is_redirection(), "{:?}", r.text().await);
+    Returning {
+        callback: location(&r),
+        login_cookie,
+    }
+}
+
+/// Finishes signing in: the session cookie header, or the login page's
+/// error code.
+async fn finish(s: &TestServer, c: &reqwest::Client, at: &Returning) -> Result<String, String> {
+    let port = s.url.rsplit(':').next().unwrap();
+    let r = c
+        .get(&at.callback)
+        .header(COOKIE, format!("kiln_login_{port}={}", at.login_cookie))
+        .send()
+        .await
+        .unwrap();
+    callback_result(s, r).await
+}
+
+async fn callback_result(s: &TestServer, r: reqwest::Response) -> Result<String, String> {
+    let port = s.url.rsplit(':').next().unwrap();
+    if r.status() == StatusCode::SEE_OTHER {
+        let to = location(&r);
+        return Err(to
+            .strip_prefix("/login?error=")
+            .unwrap_or_else(|| panic!("redirected to {to}"))
+            .to_string());
+    }
+    assert_eq!(r.status(), StatusCode::OK);
+    let name = format!("kiln_session_{port}");
+    let session = set_cookie(&r, &name).unwrap();
+    assert_eq!(
+        set_cookie(&r, &format!("kiln_login_{port}")).as_deref(),
+        Some("")
+    );
+    let page = r.text().await.unwrap();
+    assert!(page.contains("url=/acme/app"), "{page}");
+    Ok(format!("{name}={session}"))
+}
+
+async fn sign_in(s: &TestServer, provider: &str) -> Result<String, String> {
+    let c = client();
+    let at = to_callback(s, &c, provider).await;
+    finish(s, &c, &at).await
+}
+
+async fn current(s: &TestServer, cookie: &str) -> CurrentSession {
+    let r = client()
+        .get(format!("{}/api/v1/sessions/current", s.url))
+        .header(COOKIE, cookie)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    r.json().await.unwrap()
+}
+
+async fn set_rule(s: &TestServer, rule: &str) -> reqwest::Response {
+    client()
+        .patch(format!("{}/api/v1/orgs/acme", s.url))
+        .bearer_auth(TEST_TOKEN)
+        .json(&json!({ "role_rule": rule }))
+        .send()
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn signing_in_finds_or_creates_the_user() {
+    let idp = FakeIdp::start().await;
+    let Some(s) = start(&idp, |_| {}).await else {
+        return;
+    };
+    let providers: Value = client()
+        .get(format!("{}/api/v1/sessions/providers", s.url))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        providers,
+        json!({"providers": [{"name": "idp", "kind": "oidc"}]})
+    );
+
+    let cookie = sign_in(&s, "idp").await.unwrap();
+    let me = current(&s, &cookie).await;
+    let user = me.user.unwrap();
+    assert_eq!(user.name, "Alice");
+    assert!(me.orgs.is_empty(), "nobody gave a role yet");
+    assert!(!me.server_admin);
+    // No role: the org isn't there for them.
+    let r = client()
+        .get(format!("{}/api/v1/orgs/acme/projects", s.url))
+        .header(COOKIE, &cookie)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::NOT_FOUND);
+
+    // Signing in again finds the same user, with a new session.
+    idp.next(json!({"sub": "alice", "name": "Alice Smith"}));
+    let again = sign_in(&s, "idp").await.unwrap();
+    assert_ne!(again, cookie);
+    let me = current(&s, &again).await;
+    assert_eq!(me.user.as_ref().unwrap().id, user.id);
+    assert_eq!(me.user.unwrap().name, "Alice Smith");
+    // Someone else is another user.
+    idp.next(json!({"sub": "bob"}));
+    let bob = sign_in(&s, "idp").await.unwrap();
+    assert_ne!(current(&s, &bob).await.user.unwrap().id, user.id);
+
+    // A disabled user can't sign in, and their sessions end.
+    let id = kiln_store::UserId::from_uuid(user.id.parse().unwrap());
+    s.app.store.set_user_disabled(id, true).await.unwrap();
+    idp.next(json!({"sub": "alice"}));
+    assert_eq!(sign_in(&s, "idp").await.unwrap_err(), "disabled");
+    let r = client()
+        .get(format!("{}/api/v1/sessions/current", s.url))
+        .header(COOKIE, &again)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::UNAUTHORIZED);
+
+    // Unknown providers.
+    let r = client()
+        .get(format!("{}/login/nope", s.url))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(location(&r), "/login?error=unknown_provider");
+}
+
+#[tokio::test]
+async fn id_tokens_that_arent_for_this_sign_in_are_refused() {
+    let idp = FakeIdp::start().await;
+    let Some(s) = start(&idp, |_| {}).await else {
+        return;
+    };
+    let other_aud = json!(["kiln-test", "someone-else"]);
+    for (name, knobs) in [
+        (
+            "nonce",
+            IdpKnobs {
+                wrong_nonce: true,
+                ..Default::default()
+            },
+        ),
+        (
+            "aud",
+            IdpKnobs {
+                aud: Some(json!("someone-else")),
+                ..Default::default()
+            },
+        ),
+        (
+            "aud without azp",
+            IdpKnobs {
+                aud: Some(other_aud.clone()),
+                ..Default::default()
+            },
+        ),
+        (
+            "azp",
+            IdpKnobs {
+                aud: Some(other_aud.clone()),
+                azp: Some("someone-else".into()),
+                ..Default::default()
+            },
+        ),
+        (
+            "signature",
+            IdpKnobs {
+                bad_signature: true,
+                ..Default::default()
+            },
+        ),
+        (
+            "key",
+            IdpKnobs {
+                unknown_key: true,
+                ..Default::default()
+            },
+        ),
+        (
+            "hmac",
+            IdpKnobs {
+                hmac: true,
+                ..Default::default()
+            },
+        ),
+    ] {
+        idp.knobs(knobs);
+        assert_eq!(sign_in(&s, "idp").await.unwrap_err(), "failed", "{name}");
+    }
+    // Several audiences with Kiln as azp are fine.
+    idp.knobs(IdpKnobs {
+        aud: Some(other_aud),
+        azp: Some("kiln-test".into()),
+        ..Default::default()
+    });
+    sign_in(&s, "idp").await.unwrap();
+}
+
+#[tokio::test]
+async fn the_callback_needs_the_browser_that_started_it() {
+    let idp = FakeIdp::start().await;
+    let Some(s) = start(&idp, |_| {}).await else {
+        return;
+    };
+    let c = client();
+    // Without the sign-in cookie: another browser, given the link.
+    let at = to_callback(&s, &c, "idp").await;
+    let r = c.get(&at.callback).send().await.unwrap();
+    assert_eq!(callback_result(&s, r).await.unwrap_err(), "expired");
+    // ... which leaves it for the browser that started it.
+    finish(&s, &c, &at).await.unwrap();
+
+    // Another browser's own cookie doesn't do either.
+    let mine = to_callback(&s, &c, "idp").await;
+    let theirs = to_callback(&s, &c, "idp").await;
+    let swapped = Returning {
+        callback: mine.callback.clone(),
+        login_cookie: theirs.login_cookie.clone(),
+    };
+    assert_eq!(finish(&s, &c, &swapped).await.unwrap_err(), "expired");
+    finish(&s, &c, &theirs).await.unwrap();
+
+    // A callback works once.
+    let at = to_callback(&s, &c, "idp").await;
+    finish(&s, &c, &at).await.unwrap();
+    assert_eq!(finish(&s, &c, &at).await.unwrap_err(), "expired");
+
+    // And for ten minutes.
+    let at = to_callback(&s, &c, "idp").await;
+    s.advance(std::time::Duration::from_secs(11 * 60));
+    assert_eq!(finish(&s, &c, &at).await.unwrap_err(), "expired");
+
+    // The provider saying no.
+    let r = c
+        .get(format!(
+            "{}/login/idp/callback?error=access_denied&state=x",
+            s.url
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(callback_result(&s, r).await.unwrap_err(), "refused");
+}
+
+#[tokio::test]
+async fn a_rotated_key_is_fetched() {
+    let idp = FakeIdp::start().await;
+    let Some(s) = start(&idp, |_| {}).await else {
+        return;
+    };
+    sign_in(&s, "idp").await.unwrap();
+    sign_in(&s, "idp").await.unwrap();
+    assert_eq!(idp.jwks_fetches(), 1, "the JWKS is cached");
+    idp.rotate();
+    sign_in(&s, "idp").await.unwrap();
+    assert_eq!(idp.jwks_fetches(), 2);
+}
+
+#[tokio::test]
+async fn the_role_rule_gives_roles_at_sign_in() {
+    let idp = FakeIdp::start().await;
+    let Some(s) = start(&idp, |_| {}).await else {
+        return;
+    };
+    let r = set_rule(&s, "claims.groups.size()").await;
+    assert_eq!(r.status(), StatusCode::BAD_REQUEST);
+    // Someone else owns the org, so the rule may take roles away.
+    let boss: Value = client()
+        .post(format!("{}/api/v1/users", s.url))
+        .bearer_auth(TEST_TOKEN)
+        .json(&json!({"name": "boss"}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let boss = boss["id"].as_str().unwrap();
+    let r = client()
+        .put(format!("{}/api/v1/orgs/acme/members/{boss}", s.url))
+        .bearer_auth(TEST_TOKEN)
+        .json(&json!({"role": "owner"}))
+        .send()
+        .await
+        .unwrap();
+    assert!(r.status().is_success(), "{:?}", r.text().await);
+    let rule = r#""platform" in claims.groups ? "owner" : "eng" in claims.groups ? "member" : """#;
+    let r = set_rule(&s, rule).await;
+    assert_eq!(r.status(), StatusCode::OK);
+    let org: Value = r.json().await.unwrap();
+    assert_eq!(org["role_rule"], rule);
+
+    let role = |me: CurrentSession| me.orgs.first().map(|m| m.role);
+    idp.next(json!({"sub": "carol", "groups": ["eng"]}));
+    let cookie = sign_in(&s, "idp").await.unwrap();
+    assert_eq!(
+        role(current(&s, &cookie).await),
+        Some(kiln_api::OrgRole::Member)
+    );
+    let r = client()
+        .get(format!("{}/api/v1/orgs/acme/projects", s.url))
+        .header(COOKIE, &cookie)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+
+    // Groups from userinfo count when the ID token has none.
+    idp.next(json!({"sub": "carol"}));
+    idp.knobs(IdpKnobs {
+        userinfo: json!({"groups": ["platform"]}).as_object().unwrap().clone(),
+        ..Default::default()
+    });
+    let cookie = sign_in(&s, "idp").await.unwrap();
+    assert_eq!(
+        role(current(&s, &cookie).await),
+        Some(kiln_api::OrgRole::Owner)
+    );
+
+    // Leaving the group removes the role at the next sign-in; a manual
+    // grant stays.
+    idp.knobs(IdpKnobs::default());
+    idp.next(json!({"sub": "carol", "groups": []}));
+    let cookie = sign_in(&s, "idp").await.unwrap();
+    assert_eq!(role(current(&s, &cookie).await), None);
+    let id = current(&s, &cookie).await.user.unwrap().id;
+    let r = client()
+        .put(format!("{}/api/v1/orgs/acme/members/{id}", s.url))
+        .bearer_auth(TEST_TOKEN)
+        .json(&json!({"role": "viewer"}))
+        .send()
+        .await
+        .unwrap();
+    assert!(r.status().is_success(), "{:?}", r.text().await);
+    idp.next(json!({"sub": "carol", "groups": ["eng"]}));
+    let cookie = sign_in(&s, "idp").await.unwrap();
+    assert_eq!(
+        role(current(&s, &cookie).await),
+        Some(kiln_api::OrgRole::Member)
+    );
+    idp.next(json!({"sub": "carol", "groups": []}));
+    let cookie = sign_in(&s, "idp").await.unwrap();
+    assert_eq!(
+        role(current(&s, &cookie).await),
+        Some(kiln_api::OrgRole::Viewer)
+    );
+
+    // A rule that fails leaves roles as they were, and sign-in works.
+    set_rule(&s, r#""eng" in claims.groups ? "member" : "viewer""#).await;
+    idp.next(json!({"sub": "carol"}));
+    let cookie = sign_in(&s, "idp").await.unwrap();
+    assert_eq!(
+        role(current(&s, &cookie).await),
+        Some(kiln_api::OrgRole::Viewer)
+    );
+    // Removing the rule.
+    let r = set_rule(&s, "").await;
+    let org: Value = r.json().await.unwrap();
+    assert_eq!(org.get("role_rule"), None);
+}
+
+#[tokio::test]
+async fn config_names_server_admins_by_identity() {
+    let idp = FakeIdp::start().await;
+    let issuer = idp.issuer();
+    let Some(s) = start(&idp, |a| {
+        a.server_admins.push(IdentityRef {
+            issuer: issuer.clone(),
+            subject: "root".into(),
+        });
+    })
+    .await
+    else {
+        return;
+    };
+    idp.next(json!({"sub": "root"}));
+    let cookie = sign_in(&s, "idp").await.unwrap();
+    let me = current(&s, &cookie).await;
+    assert!(me.server_admin);
+    assert!(me.user.unwrap().config_admin);
+    let r = client()
+        .get(format!("{}/api/v1/users", s.url))
+        .header(COOKIE, &cookie)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    // Same subject, another login: still found by subject only.
+    idp.next(json!({"sub": "alice", "preferred_username": "root"}));
+    let cookie = sign_in(&s, "idp").await.unwrap();
+    assert!(!current(&s, &cookie).await.server_admin);
+}
+
+/// A fake GitHub: the OAuth endpoints and the API calls sign-in makes.
+async fn fake_github(teams_calls: Arc<Mutex<usize>>) -> String {
+    use axum::routing::{get, post};
+    let app = axum::Router::new()
+        .route(
+            "/login/oauth/access_token",
+            post(|body: String| async move {
+                if body.contains("code=good") && body.contains("code_verifier=") {
+                    axum::Json(json!({"access_token": "ghu_test"}))
+                } else {
+                    axum::Json(json!({"error": "bad_verification_code"}))
+                }
+            }),
+        )
+        .route(
+            "/api/user",
+            get(|| async { axum::Json(json!({"id": 4242, "login": "octo", "name": "Octo Cat"})) }),
+        )
+        .route(
+            "/api/user/installations",
+            get(|| async {
+                axum::Json(json!({"installations": [
+                    {"account": {"login": "acme-gh", "type": "Organization"}}
+                ]}))
+            }),
+        )
+        .route(
+            "/api/user/teams",
+            get(move || {
+                *teams_calls.lock().unwrap() += 1;
+                async { axum::Json(json!([{"slug": "sre", "organization": {"login": "acme-gh"}}])) }
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    url
+}
+
+#[tokio::test]
+async fn github_sign_in_reads_orgs_and_teams_only_when_a_rule_needs_them() {
+    let teams = Arc::new(Mutex::new(0));
+    let gh = fake_github(teams.clone()).await;
+    let app = kiln_forge::GitHubApp {
+        app_id: "1".into(),
+        client_id: "Iv1.test".into(),
+        client_secret: Some("gh-secret".into()),
+        private_key: kiln_server::testing::TEST_GITHUB_KEY.into(),
+        webhook_secret: kiln_server::testing::TEST_WEBHOOK_SECRET.into(),
+        url: "https://github.com".into(),
+    };
+    let Some(s) = TestServer::start_opts(TestOptions {
+        github: Some((app, gh.clone(), format!("{gh}/api"))),
+        ..Default::default()
+    })
+    .await
+    else {
+        return;
+    };
+    let c = client();
+    let r = c
+        .get(format!("{}/login/github?next=/acme/app", s.url))
+        .send()
+        .await
+        .unwrap();
+    let to = location(&r);
+    assert!(
+        to.starts_with(&format!("{gh}/login/oauth/authorize?client_id=Iv1.test")),
+        "{to}"
+    );
+    assert!(to.contains("code_challenge_method=S256"), "{to}");
+    let state = url::Url::parse(&to)
+        .unwrap()
+        .query_pairs()
+        .find(|(k, _)| k == "state")
+        .unwrap()
+        .1
+        .to_string();
+    let port = s.url.rsplit(':').next().unwrap();
+    let at = Returning {
+        callback: format!("{}/login/github/callback?code=good&state={state}", s.url),
+        login_cookie: set_cookie(&r, &format!("kiln_login_{port}")).unwrap(),
+    };
+    let cookie = finish(&s, &c, &at).await.unwrap();
+    let me = current(&s, &cookie).await;
+    assert_eq!(me.user.unwrap().name, "Octo Cat");
+    assert_eq!(*teams.lock().unwrap(), 0, "no rule reads teams");
+    let id = s
+        .app
+        .store
+        .user_by_identity("https://github.com", "4242")
+        .await
+        .unwrap();
+    assert!(
+        id.is_some(),
+        "the identity is GitHub's numeric ID at the App's URL"
+    );
+
+    set_rule(
+        &s,
+        r#""acme-gh/sre" in claims.teams && "acme-gh" in claims.orgs ? "member" : """#,
+    )
+    .await;
+    let r = c
+        .get(format!("{}/login/github?next=/acme/app", s.url))
+        .send()
+        .await
+        .unwrap();
+    let state = url::Url::parse(&location(&r))
+        .unwrap()
+        .query_pairs()
+        .find(|(k, _)| k == "state")
+        .unwrap()
+        .1
+        .to_string();
+    let at = Returning {
+        callback: format!("{}/login/github/callback?code=good&state={state}", s.url),
+        login_cookie: set_cookie(&r, &format!("kiln_login_{port}")).unwrap(),
+    };
+    let cookie = finish(&s, &c, &at).await.unwrap();
+    assert_eq!(*teams.lock().unwrap(), 1);
+    assert_eq!(
+        current(&s, &cookie).await.orgs.first().map(|m| m.role),
+        Some(kiln_api::OrgRole::Member)
+    );
+}

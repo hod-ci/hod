@@ -141,6 +141,8 @@ pub struct App {
     pub stopping: tokio_util::sync::CancellationToken,
     /// How long a stopping server waits for requests in flight.
     pub shutdown_timeout: std::time::Duration,
+    /// The providers people sign in with (docs/design/auth.md, section 5).
+    pub sign_in: auth::SignIn,
 }
 
 impl App {
@@ -246,7 +248,21 @@ impl App {
                 "kiln-runner downloads on"
             ),
         }
+        let sign_in = auth::SignIn::new(config);
+        let changed = store
+            .reconcile_config_admins(&sign_in.config_admins())
+            .await?;
+        if changed > 0 {
+            tracing::info!(
+                changed,
+                "server admins brought in line with [auth] server_admins"
+            );
+        }
+        for p in sign_in.providers() {
+            tracing::info!(provider = %p.name, kind = p.kind, "sign-in on");
+        }
         Ok(App {
+            sign_in,
             secrets: keys,
             oidc,
             clock: store.clock().clone(),
@@ -299,6 +315,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/blobs/{*key}", get(blobs::get).put(blobs::put))
         .merge(git::proxy::router())
         .merge(oidc::router())
+        .merge(auth::router())
         .merge(api::router())
         // The runner protocol, by its service's path.
         .route_service(

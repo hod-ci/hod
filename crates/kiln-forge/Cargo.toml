@@ -15,7 +15,7 @@ hmac.workspace = true
 kiln-api.workspace = true
 kiln-proto.workspace = true
 kiln-tls.workspace = true
-reqwest = { workspace = true, features = ["json"] }
+reqwest = { workspace = true, features = ["json", "form"] }
 rustls-pki-types.workspace = true
 secrecy.workspace = true
 serde.workspace = true

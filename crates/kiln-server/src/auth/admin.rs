@@ -90,6 +90,37 @@ pub fn session_cookie_name(public_url: &str) -> String {
     format!("kiln_session_{port}")
 }
 
+/// The name of the cookie that ties a sign-in under way to the browser
+/// that started it: as the session cookie's, with `login` for `session`.
+pub fn login_cookie_name(public_url: &str) -> String {
+    session_cookie_name(public_url).replacen("session", "login", 1)
+}
+
+/// A `Set-Cookie` value: `name=value` for `max_age` seconds (0 clears it),
+/// `HttpOnly`, on every path, `Secure` over https. `same_site` is `Strict`
+/// for the session; `Lax` for the sign-in cookie, which must come back
+/// with the provider's redirect.
+pub fn set_cookie(
+    public_url: &str,
+    name: &str,
+    value: &str,
+    max_age: u64,
+    same_site: &str,
+) -> axum::http::HeaderValue {
+    let secure = if public_url.starts_with("https://") {
+        "; Secure"
+    } else {
+        ""
+    };
+    let cookie = format!(
+        "{name}={value}; Path=/; HttpOnly; SameSite={same_site}; Max-Age={max_age}{secure}"
+    );
+    // Cookie values are hex or base64url behind an ASCII prefix: always a
+    // valid header value.
+    axum::http::HeaderValue::from_str(&cookie)
+        .unwrap_or_else(|_| axum::http::HeaderValue::from_static("invalid=; Max-Age=0"))
+}
+
 /// The value of cookie `name`, if the request sends it.
 pub fn cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     headers

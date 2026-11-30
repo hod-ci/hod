@@ -26,5 +26,6 @@ mod secret_release;
 mod secrets;
 mod server;
 mod sessions;
+mod sign_in;
 mod sse;
 mod webhooks;
