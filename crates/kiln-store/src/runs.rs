@@ -123,6 +123,9 @@ pub struct NewRun {
     /// Its concurrency group and the group's policy. The run joins the
     /// group when it is created, and waits until it is admitted.
     pub group: Option<(String, String)>,
+    /// The Kiln user behind it: who triggered it by hand, or who linked the
+    /// forge account whose event started it.
+    pub actor_user: Option<kiln_auth::UserId>,
 }
 
 /// The `LISTEN` channel on which every change to a run or its jobs is
@@ -633,9 +636,9 @@ impl RunTx {
         sqlx::query!(
             r#"INSERT INTO runs (org_id, id, project_id, number, status, trigger, sha, ref,
                                  event, pipeline_ir, forge, forge_repo, concurrency_group,
-                                 concurrency_policy, group_joined_at)
+                                 concurrency_policy, group_joined_at, actor_user_id)
                VALUES ($1, $2, $3, $4, 'queued', $5, $6, $7, $8, $9, $10, $11, $12, $13,
-                       CASE WHEN $12::text IS NULL THEN NULL ELSE kiln_now() END)"#,
+                       CASE WHEN $12::text IS NULL THEN NULL ELSE kiln_now() END, $14)"#,
             org,
             id,
             run.project_id,
@@ -648,7 +651,8 @@ impl RunTx {
             run.forge.as_ref().map(|f| f.0.as_str()),
             run.forge.as_ref().map(|f| f.1.as_str()),
             run.group.as_ref().map(|g| g.0.as_str()),
-            run.group.as_ref().map(|g| g.1.as_str())
+            run.group.as_ref().map(|g| g.1.as_str()),
+            run.actor_user.map(kiln_auth::UserId::as_uuid)
         )
         .execute(&mut *self.tx)
         .await?;

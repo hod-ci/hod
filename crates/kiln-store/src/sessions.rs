@@ -110,8 +110,8 @@ impl Store {
             SessionOwner::User(u) => (None, Some(u.as_uuid())),
         };
         sqlx::query!(
-            "INSERT INTO ui_sessions (token_hash, admin, user_id, expires_at)
-             VALUES ($1, $2, $3, kiln_now() + make_interval(secs => $4))",
+            "INSERT INTO ui_sessions (token_hash, admin, user_id, expires_at, authenticated_at)
+             VALUES ($1, $2, $3, kiln_now() + make_interval(secs => $4), kiln_now())",
             token_hash,
             admin,
             user,
@@ -176,7 +176,8 @@ impl Store {
         Ok(n == 1)
     }
 
-    /// Deletes ended sessions and expired login codes. Sessions of an old
+    /// Deletes ended sessions, expired login codes and sign-ins that
+    /// expired. Sessions of an old
     /// admin token, or of a disabled user, go when they would have expired
     /// anyway.
     pub async fn delete_expired_sessions(&self, limits: SessionLimits) -> Result<()> {
@@ -189,6 +190,9 @@ impl Store {
         .execute(&self.pool)
         .await?;
         sqlx::query!("DELETE FROM ui_login_codes WHERE expires_at < kiln_now()")
+            .execute(&self.pool)
+            .await?;
+        sqlx::query!("DELETE FROM login_attempts WHERE expires_at < kiln_now()")
             .execute(&self.pool)
             .await?;
         Ok(())

@@ -266,7 +266,7 @@ impl Caller {
                 .store
                 .user(u)
                 .await?
-                .is_some_and(|u| u.server_admin && !u.disabled),
+                .is_some_and(|u| u.is_server_admin()),
             None => false,
         };
         let grants = Grants {

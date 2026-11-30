@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, name, email, server_admin, disabled_at IS NOT NULL AS \"disabled!\",\n                    created_at\n             FROM users WHERE id = $1",
+  "query": "INSERT INTO users (id, name, email, server_admin) VALUES ($1, $2, $3, $4)\n             RETURNING id, name, email, server_admin, config_admin,\n                       disabled_at IS NOT NULL AS \"disabled!\",\n                       created_at",
   "describe": {
     "columns": [
       {
@@ -49,12 +49,23 @@
       },
       {
         "ordinal": 4,
+        "name": "config_admin",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "config_admin"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
         "name": "disabled!",
         "type_info": "Bool",
         "origin": "Expression"
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -67,7 +78,10 @@
     ],
     "parameters": {
       "Left": [
-        "Uuid"
+        "Uuid",
+        "Text",
+        "Text",
+        "Bool"
       ]
     },
     "nullable": [
@@ -75,9 +89,10 @@
       false,
       true,
       false,
+      false,
       null,
       false
     ]
   },
-  "hash": "45097e1f8d5a11b03380b4c5ce1bb286a3afba0ea16270fdd62af678fccacd63"
+  "hash": "c80e8f82b8b60400c3eafa5e358254e018672e9a30bdba0d4ee9dc10c4a5573d"
 }

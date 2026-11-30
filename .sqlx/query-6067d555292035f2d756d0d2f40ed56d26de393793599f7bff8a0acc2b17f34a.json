@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, name, email, server_admin, disabled_at IS NOT NULL AS \"disabled!\",\n                    created_at\n             FROM users ORDER BY id",
+  "query": "SELECT id, name, email, server_admin, config_admin,\n                       disabled_at IS NOT NULL AS \"disabled!\",\n                    created_at\n             FROM users ORDER BY id",
   "describe": {
     "columns": [
       {
@@ -49,12 +49,23 @@
       },
       {
         "ordinal": 4,
+        "name": "config_admin",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "users",
+            "name": "config_admin"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
         "name": "disabled!",
         "type_info": "Bool",
         "origin": "Expression"
       },
       {
-        "ordinal": 5,
+        "ordinal": 6,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
@@ -73,9 +84,10 @@
       false,
       true,
       false,
+      false,
       null,
       false
     ]
   },
-  "hash": "a8af19d3a584733b74c0a449cde24c878044c9901b61759b00b864c3fbb0f572"
+  "hash": "6067d555292035f2d756d0d2f40ed56d26de393793599f7bff8a0acc2b17f34a"
 }

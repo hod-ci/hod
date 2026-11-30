@@ -63,8 +63,8 @@ async fn schema_has_the_dispatch_index_and_org_first_keys() {
     // Every org-data table's primary key starts with org_id (ADR-0011).
     // Server-wide tables are not org data: server_keys, oidc_keys, the
     // signing keys every org's issuer publishes, the web UI's sessions and
-    // login codes, and users and their identities, which can belong to
-    // several orgs.
+    // login codes, sign-ins under way, and users and their identities,
+    // which can belong to several orgs.
     let firsts: Vec<(String, String)> = sqlx::query_as(
         "SELECT t.relname::text, a.attname::text
          FROM pg_index i
@@ -73,7 +73,8 @@ async fn schema_has_the_dispatch_index_and_org_first_keys() {
          JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = i.indkey[0]
          WHERE i.indisprimary AND n.nspname = 'public'
            AND t.relname NOT IN ('orgs', 'server_keys', 'oidc_keys', 'reason_codes',
-                                 'ui_sessions', 'ui_login_codes', 'users', 'identities',
+                                 'ui_sessions', 'ui_login_codes', 'login_attempts', 'users',
+                                 'identities',
                                  '_sqlx_migrations')",
     )
     .fetch_all(store.pool())
@@ -114,6 +115,7 @@ fn new_run(project: uuid::Uuid, jobs: &[&str]) -> kiln_store::NewRun {
         project_id: project,
         forge: None,
         group: None,
+        actor_user: None,
         trigger: "manual".into(),
         sha: "a".repeat(40),
         git_ref: "refs/heads/main".into(),

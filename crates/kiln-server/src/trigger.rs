@@ -270,6 +270,7 @@ pub async fn start(app: &App, org: OrgId, src: Source) -> Result<Started, Error>
         jobs,
         forge,
         group,
+        actor_user: None,
     };
     match advance::plan_run_for(&app.store, org, run, src.origin).await? {
         Some(id) => Ok(Started::Run(id)),

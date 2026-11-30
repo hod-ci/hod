@@ -59,12 +59,23 @@ pub struct User {
     pub name: String,
     /// Email, for display only.
     pub email: Option<String>,
-    /// May do anything in every org.
+    /// May do anything in every org: granted through the API.
     pub server_admin: bool,
+    /// May do anything in every org because config names one of the
+    /// user's identities (`[auth] server_admins`).
+    pub config_admin: bool,
     /// Treated as signed out everywhere.
     pub disabled: bool,
     /// When the user was created.
     pub created_at: OffsetDateTime,
+}
+
+impl User {
+    /// Whether the user is a server admin, by the API or by config, and
+    /// not disabled.
+    pub fn is_server_admin(&self) -> bool {
+        (self.server_admin || self.config_admin) && !self.disabled
+    }
 }
 
 /// A user's membership of an org.
@@ -113,7 +124,8 @@ impl Store {
     ) -> Result<User> {
         let r = sqlx::query!(
             "INSERT INTO users (id, name, email, server_admin) VALUES ($1, $2, $3, $4)
-             RETURNING id, name, email, server_admin, disabled_at IS NOT NULL AS \"disabled!\",
+             RETURNING id, name, email, server_admin, config_admin,
+                       disabled_at IS NOT NULL AS \"disabled!\",
                        created_at",
             Uuid::now_v7(),
             name,
@@ -127,6 +139,7 @@ impl Store {
             name: r.name,
             email: r.email,
             server_admin: r.server_admin,
+            config_admin: r.config_admin,
             disabled: r.disabled,
             created_at: r.created_at,
         })
@@ -135,7 +148,8 @@ impl Store {
     /// A user, if it exists.
     pub async fn user(&self, id: UserId) -> Result<Option<User>> {
         let r = sqlx::query!(
-            "SELECT id, name, email, server_admin, disabled_at IS NOT NULL AS \"disabled!\",
+            "SELECT id, name, email, server_admin, config_admin,
+                       disabled_at IS NOT NULL AS \"disabled!\",
                     created_at
              FROM users WHERE id = $1",
             id.as_uuid()
@@ -147,6 +161,7 @@ impl Store {
             name: r.name,
             email: r.email,
             server_admin: r.server_admin,
+            config_admin: r.config_admin,
             disabled: r.disabled,
             created_at: r.created_at,
         }))
@@ -155,7 +170,8 @@ impl Store {
     /// Every user, oldest first.
     pub async fn list_users(&self) -> Result<Vec<User>> {
         let rows = sqlx::query!(
-            "SELECT id, name, email, server_admin, disabled_at IS NOT NULL AS \"disabled!\",
+            "SELECT id, name, email, server_admin, config_admin,
+                       disabled_at IS NOT NULL AS \"disabled!\",
                     created_at
              FROM users ORDER BY id"
         )
@@ -168,6 +184,7 @@ impl Store {
                 name: r.name,
                 email: r.email,
                 server_admin: r.server_admin,
+                config_admin: r.config_admin,
                 disabled: r.disabled,
                 created_at: r.created_at,
             })
@@ -184,7 +201,11 @@ impl Store {
         }
         let r = sqlx::query!(
             "INSERT INTO org_members (org_id, user_id, role) VALUES ($1, $2, $3)
-             ON CONFLICT (org_id, user_id) DO UPDATE SET role = EXCLUDED.role, source = 'manual'",
+             ON CONFLICT (org_id, user_id) DO UPDATE
+             SET role = EXCLUDED.role, source = 'manual',
+                 -- A role the rule gave stays, as the rule's.
+                 rule_role = CASE WHEN org_members.source = 'rule' THEN org_members.role
+                                  ELSE org_members.rule_role END",
             org.0,
             user.as_uuid(),
             role.as_str()
@@ -224,7 +245,8 @@ impl Store {
     /// An org's members, by name.
     pub async fn org_members(&self, org: OrgId) -> Result<Vec<OrgMember>> {
         let rows = sqlx::query!(
-            "SELECT m.user_id, u.name, m.role, m.source, m.created_at
+            "SELECT m.user_id, u.name, kiln_org_role(m.role, m.rule_role) AS \"role!\", m.source,
+                    m.created_at
              FROM org_members m JOIN users u ON u.id = m.user_id
              WHERE m.org_id = $1 ORDER BY u.name, m.user_id",
             org.0
@@ -373,7 +395,8 @@ impl Store {
         let user = user.map(UserId::as_uuid);
         let r = sqlx::query!(
             r#"SELECT o.default_project_role,
-                      (SELECT role FROM org_members WHERE org_id = $1 AND user_id = $3) AS org_role,
+                      (SELECT kiln_org_role(role, rule_role) FROM org_members
+                       WHERE org_id = $1 AND user_id = $3) AS org_role,
                       (SELECT role FROM project_members
                        WHERE org_id = $1 AND project_id = $2 AND user_id = $3) AS project_role,
                       CASE WHEN $2::uuid IS NULL
@@ -381,7 +404,7 @@ impl Store {
                            ELSE COALESCE((SELECT public FROM projects WHERE org_id = $1 AND id = $2),
                                          false)
                       END AS "public!",
-                      COALESCE((SELECT server_admin FROM users
+                      COALESCE((SELECT server_admin OR config_admin FROM users
                                 WHERE id = $3 AND disabled_at IS NULL), false) AS "server_admin!"
                FROM orgs o WHERE o.id = $1"#,
             org.0,
@@ -413,13 +436,14 @@ impl Store {
 /// Fails with [`Error::LastOwner`] if `user` is the only owner of `org`.
 /// Locks the org's owner rows, so two changes can't each leave the other
 /// as the last owner and remove it.
-async fn last_owner_check(
+pub(crate) async fn last_owner_check(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     org: OrgId,
     user: UserId,
 ) -> Result<()> {
     let owners = sqlx::query_scalar!(
-        "SELECT user_id FROM org_members WHERE org_id = $1 AND role = 'owner' FOR UPDATE",
+        "SELECT user_id FROM org_members
+         WHERE org_id = $1 AND kiln_org_role(role, rule_role) = 'owner' FOR UPDATE",
         org.0
     )
     .fetch_all(&mut **tx)

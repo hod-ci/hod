@@ -1,16 +1,16 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO users (id, name, email, server_admin) VALUES ($1, $2, $3, $4)\n             RETURNING id, name, email, server_admin, disabled_at IS NOT NULL AS \"disabled!\",\n                       created_at",
+  "query": "SELECT m.user_id, u.name, kiln_org_role(m.role, m.rule_role) AS \"role!\", m.source,\n                    m.created_at\n             FROM org_members m JOIN users u ON u.id = m.user_id\n             WHERE m.org_id = $1 ORDER BY u.name, m.user_id",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
-        "name": "id",
+        "name": "user_id",
         "type_info": "Uuid",
         "origin": {
           "Table": {
-            "table": "users",
-            "name": "id"
+            "table": "org_members",
+            "name": "user_id"
           }
         }
       },
@@ -27,39 +27,28 @@
       },
       {
         "ordinal": 2,
-        "name": "email",
+        "name": "role!",
         "type_info": "Text",
-        "origin": {
-          "Table": {
-            "table": "users",
-            "name": "email"
-          }
-        }
+        "origin": "Expression"
       },
       {
         "ordinal": 3,
-        "name": "server_admin",
-        "type_info": "Bool",
+        "name": "source",
+        "type_info": "Text",
         "origin": {
           "Table": {
-            "table": "users",
-            "name": "server_admin"
+            "table": "org_members",
+            "name": "source"
           }
         }
       },
       {
         "ordinal": 4,
-        "name": "disabled!",
-        "type_info": "Bool",
-        "origin": "Expression"
-      },
-      {
-        "ordinal": 5,
         "name": "created_at",
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
-            "table": "users",
+            "table": "org_members",
             "name": "created_at"
           }
         }
@@ -67,20 +56,16 @@
     ],
     "parameters": {
       "Left": [
-        "Uuid",
-        "Text",
-        "Text",
-        "Bool"
+        "Uuid"
       ]
     },
     "nullable": [
       false,
       false,
-      true,
-      false,
       null,
+      false,
       false
     ]
   },
-  "hash": "11eb2455c3100a3df3b6f59c662c44b95ebfc4a013a9dfeb327c27582f30de1f"
+  "hash": "c518063f5e77b52d0f3b0c4432969546f83566517271771866a4fde6335c89df"
 }

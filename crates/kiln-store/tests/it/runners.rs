@@ -55,6 +55,7 @@ pub(crate) async fn setup(store: &Store, jobs: &[(&str, &[&str])]) -> (OrgId, Uu
             project_id: project.id,
             forge: None,
             group: None,
+            actor_user: None,
             trigger: "manual".into(),
             sha: "a".repeat(40),
             git_ref: "refs/heads/main".into(),

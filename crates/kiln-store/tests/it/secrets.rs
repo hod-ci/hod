@@ -242,6 +242,7 @@ async fn releases_outlive_the_secret() {
             pipeline_ir: vec![],
             forge: None,
             group: None,
+            actor_user: None,
             jobs: vec![kiln_store::NewJob {
                 name: "publish".into(),
                 ..Default::default()

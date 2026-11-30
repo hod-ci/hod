@@ -26,6 +26,7 @@ pub mod runs;
 pub mod schedules;
 pub mod secrets;
 pub mod sessions;
+pub mod signin;
 #[cfg(feature = "testing")]
 pub mod testing;
 pub mod users;
@@ -40,6 +41,7 @@ pub use runners::{
 };
 pub use runs::{Ending, Job, LockedRun, NewJob, NewRun, Project, Run, RunFilter, RunTx, Visible};
 pub use sessions::{LiveSession, SessionOwner};
+pub use signin::{LoginAttempt, OrgRule, SignedInIdentity};
 pub use users::{OrgMember, ProjectMember, User};
 
 /// The schema's migrations, applied by [`Store::migrate`].

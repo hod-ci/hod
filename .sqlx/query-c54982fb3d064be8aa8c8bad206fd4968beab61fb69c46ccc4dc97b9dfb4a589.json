@@ -1,0 +1,15 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH want AS (\n                 SELECT DISTINCT i.user_id FROM identities i\n                 JOIN unnest($1::text[], $2::text[]) AS a(issuer, subject)\n                   ON a.issuer = i.issuer AND a.subject = i.subject\n             )\n             UPDATE users u SET config_admin = (u.id IN (SELECT user_id FROM want))\n             WHERE u.config_admin <> (u.id IN (SELECT user_id FROM want))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "TextArray",
+        "TextArray"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "c54982fb3d064be8aa8c8bad206fd4968beab61fb69c46ccc4dc97b9dfb4a589"
+}

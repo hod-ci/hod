@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO org_members (org_id, user_id, role) VALUES ($1, $2, $3)\n             ON CONFLICT (org_id, user_id) DO UPDATE\n             SET role = EXCLUDED.role, source = 'manual',\n                 -- A role the rule gave stays, as the rule's.\n                 rule_role = CASE WHEN org_members.source = 'rule' THEN org_members.role\n                                  ELSE org_members.rule_role END",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "37a80025d00d4ed49521f9f622a789f9c70a39772fed3e7c2a274669d1c60785"
+}

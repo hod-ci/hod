@@ -42,6 +42,7 @@ async fn run(store: &Store, org: OrgId) -> Uuid {
             jobs: vec![],
             forge: Some(("forgejo".into(), "kiln/app".into())),
             group: None,
+            actor_user: None,
         })
         .await
         .unwrap();

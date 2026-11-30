@@ -64,6 +64,7 @@ async fn run(store: &Store, org: OrgId, sha: &str) -> Uuid {
             jobs: vec![],
             forge: None,
             group: None,
+            actor_user: None,
         })
         .await
         .unwrap();

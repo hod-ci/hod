@@ -15,5 +15,6 @@ mod rows;
 mod runners;
 mod schedules;
 mod secrets;
+mod signin;
 mod store;
 mod users;

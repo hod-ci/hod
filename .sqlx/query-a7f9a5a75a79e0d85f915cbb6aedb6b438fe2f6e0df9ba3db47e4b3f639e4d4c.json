@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT user_id FROM org_members WHERE org_id = $1 AND role = 'owner' FOR UPDATE",
+  "query": "SELECT user_id FROM org_members\n         WHERE org_id = $1 AND kiln_org_role(role, rule_role) = 'owner' FOR UPDATE",
   "describe": {
     "columns": [
       {
@@ -24,5 +24,5 @@
       false
     ]
   },
-  "hash": "33f1baedd12ed5094a4721b1b81a705bff071069bab00dd94b577d674bd0433a"
+  "hash": "a7f9a5a75a79e0d85f915cbb6aedb6b438fe2f6e0df9ba3db47e4b3f639e4d4c"
 }
