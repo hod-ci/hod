@@ -17,6 +17,7 @@ Usage: kiln <COMMAND>
 Pipelines, on this machine:
   validate    Compile a pipeline and report problems; -o json prints the compiled pipeline (kiln.v1.Pipeline)
   plan        Show what a pipeline would do for an event, without running it
+  schema      Print a file's JSON Schema, for editors to complete and check it
   local       Run a pipeline on this machine, in Docker containers: `kiln local run`
   component   Write, test and publish step components, and lock the published ones a pipeline uses (kiln.lock)
 
@@ -122,6 +123,30 @@ Examples:
   kiln plan                                     a push of this branch
   kiln plan --event pull_request --base main    a pull request into main
   kiln plan --event tag --ref v1.2.0 --expand   a tag, with cache presets and templates expanded
+```
+
+## kiln schema
+
+```text
+Print a file's JSON Schema, for editors to complete and check it
+
+Usage: kiln schema <FILE>
+
+Arguments:
+  <FILE>
+          Which file's schema
+
+          Possible values:
+          - pipeline: .kiln/pipeline.yaml
+
+Options:
+  -h, --help
+          Print help (see a summary with '-h')
+
+Examples:
+  kiln schema pipeline > .kiln/pipeline.schema.json
+      then start .kiln/pipeline.yaml with
+      # yaml-language-server: $schema=pipeline.schema.json
 ```
 
 ## kiln local

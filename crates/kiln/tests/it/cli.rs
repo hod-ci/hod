@@ -121,6 +121,16 @@ fn docs_list_every_event_field_and_variable() {
     assert!(missing.is_empty(), "missing from {PAGE}: {missing:?}");
 }
 
+/// `kiln schema pipeline` prints the schema kiln-pipeline tests, as JSON.
+#[test]
+fn schema_prints_the_pipeline_schema() {
+    let out = kiln(&["schema", "pipeline"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), kiln_pipeline::PIPELINE_SCHEMA);
+    let schema: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(schema["title"], "Kiln pipeline");
+}
+
 #[test]
 fn validate_reports_problems() {
     let f = temp_file(

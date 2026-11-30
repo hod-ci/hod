@@ -64,6 +64,12 @@ enum Cmd {
   kiln plan --event pull_request --base main    a pull request into main
   kiln plan --event tag --ref v1.2.0 --expand   a tag, with cache presets and templates expanded")]
     Plan(PlanArgs),
+    /// Print a file's JSON Schema, for editors to complete and check it
+    #[command(after_help = "Examples:
+  kiln schema pipeline > .kiln/pipeline.schema.json
+      then start .kiln/pipeline.yaml with
+      # yaml-language-server: $schema=pipeline.schema.json")]
+    Schema(SchemaArgs),
     /// Run a pipeline on this machine, in Docker containers: `kiln local
     /// run`
     #[command(subcommand)]
@@ -133,6 +139,19 @@ struct ValidateArgs {
     file: FileArg,
     #[command(flatten)]
     output: output::OutputArg,
+}
+
+#[derive(Args)]
+struct SchemaArgs {
+    /// Which file's schema
+    #[arg(value_enum)]
+    file: SchemaFile,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum SchemaFile {
+    /// .kiln/pipeline.yaml
+    Pipeline,
 }
 
 #[derive(Args)]
@@ -279,6 +298,12 @@ fn run(cmd: Cmd) -> Result<ExitCode> {
             let mut plan = kiln_pipeline::plan::plan(&p, &event(&args.event)?)?;
             plan.expand = args.expand;
             print!("{plan}");
+            Ok(ExitCode::SUCCESS)
+        }
+        Cmd::Schema(args) => {
+            match args.file {
+                SchemaFile::Pipeline => print!("{}", kiln_pipeline::PIPELINE_SCHEMA),
+            }
             Ok(ExitCode::SUCCESS)
         }
         Cmd::Local(cmd) => local::local(cmd),
