@@ -4535,6 +4535,97 @@
         ]
       }
     },
+    "/api/v1/orgs/{org}/search": {
+      "get": {
+        "tags": [
+          "runs"
+        ],
+        "summary": "Search projects, runs and failed jobs.",
+        "description": "Projects match by name or repository URL; runs as the run lists' `q`\nfilter matches them; jobs are the failed jobs of the runs that matched.\nOnly what the caller may read is returned.",
+        "operationId": "search",
+        "parameters": [
+          {
+            "name": "org",
+            "in": "path",
+            "description": "Org name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "The text: a project's name or repository; a run's number (`#12`),\ncommit SHA prefix, branch or title.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "project",
+            "in": "query",
+            "description": "Only this project's runs and jobs.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Most results of each kind: 10 by default, at most 50.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchResults"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad limit",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such org",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {},
+          {
+            "bearer_token": []
+          },
+          {
+            "session_cookie": []
+          }
+        ],
+        "x-kiln-stability": "experimental"
+      }
+    },
     "/api/v1/orgs/{org}/secrets": {
       "get": {
         "tags": [
@@ -8618,6 +8709,102 @@
               "$ref": "#/components/schemas/Schedule"
             },
             "description": "The schedules."
+          }
+        }
+      },
+      "SearchJob": {
+        "type": "object",
+        "description": "A failed job found by a search.",
+        "required": [
+          "project",
+          "number",
+          "run_title",
+          "name",
+          "reason"
+        ],
+        "properties": {
+          "finished_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it ended."
+          },
+          "name": {
+            "type": "string",
+            "description": "Job name."
+          },
+          "number": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Its run's number."
+          },
+          "project": {
+            "type": "string",
+            "description": "Its run's project."
+          },
+          "reason": {
+            "type": "string",
+            "description": "Why, for people."
+          },
+          "reason_code": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ReasonCode",
+                "description": "Why, for programs."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "result": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/JobResult",
+                "description": "How it ended."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "run_title": {
+            "type": "string",
+            "description": "Its run's title."
+          }
+        }
+      },
+      "SearchResults": {
+        "type": "object",
+        "description": "`GET /api/v1/orgs/{org}/search`: what matched, for the UI's ⌘K.",
+        "required": [
+          "projects",
+          "runs",
+          "jobs"
+        ],
+        "properties": {
+          "jobs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SearchJob"
+            },
+            "description": "Failed jobs of those runs, newest run first."
+          },
+          "projects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Project"
+            },
+            "description": "Projects whose name or repository URL contains the text."
+          },
+          "runs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Run"
+            },
+            "description": "Runs the text matches, newest first, with their jobs' summaries."
           }
         }
       },

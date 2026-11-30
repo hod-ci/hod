@@ -892,6 +892,28 @@ export interface paths {
     patch?: never
     trace?: never
   }
+  '/api/v1/orgs/{org}/search': {
+    parameters: {
+      query?: never
+      header?: never
+      path?: never
+      cookie?: never
+    }
+    /**
+     * Search projects, runs and failed jobs.
+     * @description Projects match by name or repository URL; runs as the run lists' `q`
+     *     filter matches them; jobs are the failed jobs of the runs that matched.
+     *     Only what the caller may read is returned.
+     */
+    get: operations['search']
+    put?: never
+    post?: never
+    delete?: never
+    options?: never
+    head?: never
+    patch?: never
+    trace?: never
+  }
   '/api/v1/orgs/{org}/secrets': {
     parameters: {
       query?: never
@@ -2683,6 +2705,38 @@ export interface components {
     ScheduleList: {
       /** @description The schedules. */
       schedules: components['schemas']['Schedule'][]
+    }
+    /** @description A failed job found by a search. */
+    SearchJob: {
+      /**
+       * Format: date-time
+       * @description When it ended.
+       */
+      finished_at?: string | null
+      /** @description Job name. */
+      name: string
+      /**
+       * Format: int64
+       * @description Its run's number.
+       */
+      number: number
+      /** @description Its run's project. */
+      project: string
+      /** @description Why, for people. */
+      reason: string
+      reason_code?: components['schemas']['ReasonCode'] | null
+      result?: components['schemas']['JobResult'] | null
+      /** @description Its run's title. */
+      run_title: string
+    }
+    /** @description `GET /api/v1/orgs/{org}/search`: what matched, for the UI's ⌘K. */
+    SearchResults: {
+      /** @description Failed jobs of those runs, newest run first. */
+      jobs: components['schemas']['SearchJob'][]
+      /** @description Projects whose name or repository URL contains the text. */
+      projects: components['schemas']['Project'][]
+      /** @description Runs the text matches, newest first, with their jobs' summaries. */
+      runs: components['schemas']['Run'][]
     }
     /**
      * @description A stored secret (design/secrets.md, section 4): org-wide, or one
@@ -5478,6 +5532,56 @@ export interface operations {
         }
         content: {
           'application/json': components['schemas']['ScheduleList']
+        }
+      }
+      /** @description No such org */
+      404: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
+        }
+      }
+    }
+  }
+  search: {
+    parameters: {
+      query: {
+        /**
+         * @description The text: a project's name or repository; a run's number (`#12`),
+         *     commit SHA prefix, branch or title.
+         */
+        q: string
+        /** @description Only this project's runs and jobs. */
+        project?: string
+        /** @description Most results of each kind: 10 by default, at most 50. */
+        limit?: number
+      }
+      header?: never
+      path: {
+        /** @description Org name */
+        org: string
+      }
+      cookie?: never
+    }
+    requestBody?: never
+    responses: {
+      200: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/json': components['schemas']['SearchResults']
+        }
+      }
+      /** @description Bad limit */
+      400: {
+        headers: {
+          [name: string]: unknown
+        }
+        content: {
+          'application/problem+json': components['schemas']['Problem']
         }
       }
       /** @description No such org */

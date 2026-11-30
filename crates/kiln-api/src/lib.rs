@@ -620,6 +620,42 @@ pub struct HistoryRun {
     pub finished_at: Option<OffsetDateTime>,
 }
 
+/// `GET /api/v1/orgs/{org}/search`: what matched, for the UI's ⌘K.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SearchResults {
+    /// Projects whose name or repository URL contains the text.
+    pub projects: Vec<Project>,
+    /// Runs the text matches, newest first, with their jobs' summaries.
+    pub runs: Vec<Run>,
+    /// Failed jobs of those runs, newest run first.
+    pub jobs: Vec<SearchJob>,
+}
+
+/// A failed job found by a search.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SearchJob {
+    /// Its run's project.
+    pub project: String,
+    /// Its run's number.
+    pub number: i64,
+    /// Its run's title.
+    pub run_title: String,
+    /// Job name.
+    pub name: String,
+    /// How it ended.
+    pub result: Option<JobResult>,
+    /// Why, for programs.
+    pub reason_code: Option<ReasonCode>,
+    /// Why, for people.
+    pub reason: String,
+    /// When it ended.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>, format = DateTime))]
+    pub finished_at: Option<OffsetDateTime>,
+}
+
 /// The job that takes longest, on average, over a project's history.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]

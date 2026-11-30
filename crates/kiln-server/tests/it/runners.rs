@@ -2244,4 +2244,17 @@ async fn projects_list_their_history_and_runners_their_load() {
     assert_eq!(one.projects[0].history.as_ref().unwrap().len(), 1);
     let none = projects("?history=0").await;
     assert_eq!(none.projects[0].history, None);
+
+    // Search finds the failed job of a run it matches.
+    let found: kiln_api::SearchResults = f
+        .get(&format!("/api/v1/orgs/acme/search?q=%23{}", first.number))
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(found.runs.len(), 1);
+    let failed: Vec<_> = found.jobs.iter().map(|j| j.name.as_str()).collect();
+    assert_eq!(failed.len(), 1, "{failed:?}");
+    assert_eq!(found.jobs[0].result, Some(JobResult::Failure));
+    assert_eq!(found.jobs[0].number, first.number);
 }

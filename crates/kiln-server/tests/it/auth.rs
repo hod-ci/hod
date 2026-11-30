@@ -834,3 +834,88 @@ async fn a_users_login_code_signs_the_browser_in_as_that_user() {
     assert_eq!(page.events[0].action, "OrgSettings");
     assert_eq!(page.events[0].actor, user.id);
 }
+
+#[tokio::test]
+async fn search_finds_only_what_the_caller_may_read() {
+    let Some(t) = Setup::new().await else {
+        return;
+    };
+    let other = GitRepo::new("hidden", &[(".kiln/pipeline.yaml", PIPELINE)]);
+    other.commit_with("Rotate staging certificates", &[]);
+    let r = t
+        .send(
+            Method::POST,
+            "/orgs/acme/runs",
+            &As::Admin,
+            Some(json!({"repo_url": other.url()})),
+        )
+        .await;
+    assert_eq!(r.status(), StatusCode::CREATED);
+    let hidden = r.json::<kiln_api::Run>().await.unwrap().project;
+    let r = t
+        .send(
+            Method::PATCH,
+            "/orgs/acme/projects/APP",
+            &As::Admin,
+            Some(json!({"public": true})),
+        )
+        .await;
+    assert_eq!(r.status(), StatusCode::OK);
+
+    let search = async |query: &str, who: &As| -> kiln_api::SearchResults {
+        let r = t
+            .send(
+                Method::GET,
+                &format!("/orgs/acme/search?{query}"),
+                who,
+                None,
+            )
+            .await;
+        assert_eq!(r.status(), StatusCode::OK, "search {query}");
+        r.json().await.unwrap()
+    };
+    let projects = |s: &kiln_api::SearchResults| -> Vec<String> {
+        s.projects.iter().map(|p| p.name.clone()).collect()
+    };
+    let runs = |s: &kiln_api::SearchResults| -> Vec<String> {
+        s.runs
+            .iter()
+            .map(|r| format!("{}#{}", r.project, r.number))
+            .collect()
+    };
+
+    // Everything, for the admin token; titles and project names match.
+    let all = search("q=kiln-fixture", &As::Admin).await;
+    assert_eq!(projects(&all).len(), 2);
+    let certs = search("q=staging%20CERT", &As::Admin).await;
+    assert_eq!(runs(&certs), [format!("{hidden}#1")]);
+    assert_eq!(certs.runs[0].title, "Rotate staging certificates");
+    assert_eq!(certs.runs[0].jobs.len(), 1, "with its jobs");
+
+    // Not signed in, or signed in outside the org: the public project only.
+    let (_, outsider) = t.user("otto", None).await;
+    for who in [&As::Nobody, &outsider] {
+        let s = search("q=kiln-fixture", who).await;
+        assert_eq!(projects(&s), std::slice::from_ref(&t.project));
+        assert!(search("q=staging", who).await.runs.is_empty());
+        let scoped = search(&format!("q=%231&project={hidden}"), who).await;
+        assert_eq!(scoped, kiln_api::SearchResults::default());
+    }
+    let public = search("q=%231", &As::Nobody).await;
+    assert_eq!(runs(&public), [format!("{}#1", t.project)]);
+
+    // Blank text finds nothing; a bad limit is refused.
+    assert_eq!(
+        search("q=%20", &As::Admin).await,
+        kiln_api::SearchResults::default()
+    );
+    let r = t
+        .send(
+            Method::GET,
+            "/orgs/acme/search?q=x&limit=0",
+            &As::Admin,
+            None,
+        )
+        .await;
+    assert_eq!(r.status(), StatusCode::BAD_REQUEST);
+}

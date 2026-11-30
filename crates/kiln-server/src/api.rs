@@ -16,6 +16,7 @@ mod runner_downloads;
 mod runners;
 mod runs;
 mod schedules;
+mod search;
 mod secrets;
 mod sessions;
 mod tokens;
@@ -118,6 +119,7 @@ fn routes() -> OpenApiRouter<Arc<App>> {
         .routes(routes!(runs::trigger_run, runs::list_runs))
         .routes(routes!(runs::list_projects))
         .routes(routes!(runs::list_project_runs))
+        .routes(routes!(search::search))
         .routes(routes!(runs::get_run))
         .routes(routes!(runs::cancel_run))
         .routes(routes!(runs::rerun_run))
