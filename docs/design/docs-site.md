@@ -1,6 +1,6 @@
 # Docs site
 
-Planned 2026-11-30, not built. Phases D1 to D3 are decided. D4 (hosting) and D5 (versioning) wait for the repo to go public and for the first release. The tool choice is [ADR-0021](../adr/0021-rspress-docs-site.md).
+Planned 2026-11-30, not built. Two phases: the site (phase 1) and a JSON Schema for pipeline files (phase 2). Hosting waits for the repo to go public, and versioned docs for the first stable release. The tool choice is [ADR-0021](../adr/0021-rspress-docs-site.md).
 
 Kiln's user docs are loose Markdown files today: [getting-started.md](../getting-started.md), [self-hosting.md](../self-hosting.md) and [reference/](../reference/). They sit in `docs/` next to the internal docs (ADRs, design docs, research), and nothing turns them into a site. This plan gives Kiln a docs site built from the repository, keeps the reference generated from the code, and makes every page readable by coding agents as well as people.
 
@@ -64,7 +64,7 @@ docs/                          the Rspress project (published)
     start/                     from getting-started.md
     self-hosting/              from self-hosting.md
     reference/
-      pipeline.md              hand-written (D2)
+      pipeline.md              hand-written (phase 1)
       cli.md, runner.md        generated (just cli-docs)
       lock.md
       api.mdx                  Scalar over openapi.json
@@ -90,9 +90,9 @@ Split by Diátaxis. Each existing file is split along its `##` sections, so one 
 |---|---|---|
 | Get started | Install · A first pipeline · Running it · Troubleshooting · Coming from GitHub Actions | getting-started.md |
 | Self-hosting | Quick start · Configuration · Database · Runners · Forgejo and Gitea · GitLab · GitHub · TLS · Secrets · OIDC identity · Components · Web UI · REST API · Upgrading · Licences | self-hosting.md |
-| Reference | Pipeline · CLI · Runner · `kiln.lock` · REST API | reference/, D2, api/openapi.json |
+| Reference | Pipeline · CLI · Runner · `kiln.lock` · REST API | reference/, pipeline-format.md, api/openapi.json |
 
-Explanation pages (how the engine schedules, why CEL, how secrets are masked) aren't in D1. When they come, they are written for users from the design docs and ADRs, not published copies of them.
+Explanation pages (how the engine schedules, why CEL, how secrets are masked) aren't in phase 1. When they come, they are written for users from the design docs and ADRs, not published copies of them.
 
 ## 5. Generated content
 
@@ -100,7 +100,7 @@ The rule: **generated files are committed, and a check fails when a fresh copy d
 
 - **CLI and runner reference.** `just cli-docs` writes `docs/content/reference/cli.md` and `runner.md`. The up-to-date tests change their paths: `crates/kiln/src/help.rs` and `crates/kiln-runner/src/main.rs`. The generator may need Rspress frontmatter (`title`, `description`), added by the `__docs` command.
 - **REST API reference.** The site's build copies `api/openapi.json` to `docs/public/openapi.json` (gitignored: it's a build input, and `api/openapi.json` stays the one committed copy). `reference/api.mdx` renders it with Scalar (`@scalar/api-reference-react`, MIT) inside `<BrowserOnly>`, since Rspress renders every page on the server to produce its Markdown. The Markdown copy of that page links to `/openapi.json`, which agents read directly.
-- **Pipeline reference** is hand-written in D2 and checked against a generated JSON Schema in D3.
+- **Pipeline reference** is hand-written in phase 1 and checked against a generated JSON Schema in phase 2.
 
 ## 6. Agent-readable output
 
@@ -110,11 +110,11 @@ Rspress's defaults, kept on:
 - the "Copy Markdown" button;
 - WebMCP tools in the browser.
 
-Serving Markdown for `Accept: text/markdown` depends on the host, so it belongs to D4. `llms.txt` gets a short custom header (`llms.llmsTxt`): what Kiln is, and where the pipeline reference and the OpenAPI document are.
+Serving Markdown for `Accept: text/markdown` depends on the host, so it waits for hosting (section 10). `llms.txt` gets a short custom header (`llms.llmsTxt`): what Kiln is, and where the pipeline reference and the OpenAPI document are.
 
 ## 7. Look
 
-The site uses the web UI's tokens ([ui.md](ui.md)): Ember `#FF7A45` dark and `#DE5A1F` light as the accent, IBM Plex Sans and Mono, dark and light themes. They're set through Rspress's CSS variables in `docs/theme/`; the components are Rspress's own. No ejected components in D1.
+The site uses the web UI's tokens ([ui.md](ui.md)): Ember `#FF7A45` dark and `#DE5A1F` light as the accent, IBM Plex Sans and Mono, dark and light themes. They're set through Rspress's CSS variables in `docs/theme/`; the components are Rspress's own. No ejected components in phase 1.
 
 ## 8. Checks
 
@@ -127,7 +127,7 @@ The site uses the web UI's tokens ([ui.md](ui.md)): Ember `#FF7A45` dark and `#D
   - `node:24-slim`, with a pnpm store cache keyed on `docs/pnpm-lock.yaml`;
   - `pnpm install --frozen-lockfile`, biome, `pnpm licences`, `rspress build`;
   - it runs when `changed("docs/**", "api/openapi.json")`.
-- **Broken links fail the build.** Rspress 2.1 checks internal links and anchors by default (`markdown.link.checkAnchors`). External links wait for D6.
+- **Broken links fail the build.** Rspress 2.1 checks internal links and anchors by default (`markdown.link.checkAnchors`). External links are checked by lychee, on a schedule rather than on every pull request, since other sites' outages shouldn't fail a build. No prose linter: Vale needs rules someone keeps up, and with one author it costs more than it saves.
 - **Examples are compiled by the pipeline tests,** as today. A page shows an example by including the file, never by copying it.
 - **Generated references** are checked by the existing Rust tests and the OpenAPI job.
 
@@ -140,38 +140,31 @@ The site uses the web UI's tokens ([ui.md](ui.md)): Ember `#FF7A45` dark and `#D
 
 ## 10. Phases
 
-### D1: the site
-- [ ] Move `docs/design`, `docs/adr`, `docs/research` and `docs/design/mockups` to `design/`, `design/adr/`, `design/research/` and `design/mockups/`, and rewrite every reference. This is one commit. Then `git grep -E 'docs/(design|adr|research)'` finds nothing, and the links checked with `ls` resolve.
+### Phase 1: the site
+It's one phase, built as two commits: the move and scaffolding first, then the content.
+
+- [ ] Move `docs/design`, `docs/adr`, `docs/research` and `docs/design/mockups` to `design/`, `design/adr/`, `design/research/` and `design/mockups/`, and rewrite every reference. Then `git grep -E 'docs/(design|adr|research)'` finds nothing, and the links checked with `ls` resolve.
 - [ ] Scaffold Rspress 2.1 in `docs/` (`package.json`, lockfile, `pnpm-workspace.yaml`, `rspress.config.ts` with `root: 'content'`, `.gitignore` for `public/openapi.json` and `doc_build/`).
+- [ ] Theme tokens (section 7), just recipes and the `docs` pipeline job, with lychee on a schedule (section 8), and the licence (section 9).
 - [ ] Split getting-started.md and self-hosting.md into pages (section 4), with sidebar order in `_meta.json`. README, CONTRIBUTING, ARCHITECTURE and CLAUDE.md link to the new places.
 - [ ] Move the references to `docs/content/reference/`, point `just cli-docs` and the up-to-date tests at them, and add frontmatter.
 - [ ] The REST API page with Scalar.
-- [ ] Theme tokens (section 7).
-- [ ] just recipes and the `docs` pipeline job (section 8).
-- [ ] Licence (section 9).
+- [ ] The pipeline reference, hand-written from [pipeline-format.md](pipeline-format.md): every key, its type, its default, and an example. Every example is a file in `docs/examples/`, compiled by the pipeline tests.
 
-### D2: the pipeline reference
-- [ ] A hand-written reference, distilled from [pipeline-format.md](pipeline-format.md): every key, its type, its default, and an example.
-- [ ] Every example in it is a file in `docs/examples/`, compiled by the pipeline tests.
-
-### D3: JSON Schema
+### Phase 2: JSON Schema
 - [ ] Generate a JSON Schema for pipeline files from the protos ([ADR-0001](../adr/0001-protobuf-ir.md) says editor support comes from the protos). It's committed and checked like the other generated files.
 - [ ] Editor autocomplete: a `# yaml-language-server: $schema=` line in examples, and a SchemaStore entry once the repo is public.
 - [ ] A test fails when the pipeline reference doesn't mention a key in the schema.
 
-### D4: hosting (when the repo goes public)
+### When the repo goes public
 - [ ] Choose the host and domain. The candidates are GitHub Pages, Cloudflare Pages and Netlify; this choice is the user's.
 - [ ] Deploy from Kiln's own pipeline, with a preview per pull request.
 - [ ] Serve Markdown for `Accept: text/markdown`.
 
-### D5: versions (at the first release that isn't a prerelease)
+### At the first stable release
 - [ ] Turn on `multiVersion`. Each release copies `docs/content` and the current `openapi.json` into its version's folder, so an old version's API page shows that version's API.
-
-### D6: prose and link checks
-- [ ] Vale with a Kiln vocabulary.
-- [ ] lychee for external links, on a schedule rather than on every pull request.
 
 ## 11. Left open
 
-- The host and domain (D4).
-- When to start keeping versions (D5): the first non-prerelease is the plan, but alphas might need it if early users run old versions.
+- The host and domain (when the repo goes public).
+- When to start keeping versions: the first stable release is the plan, but alphas might need it if early users run old versions.
