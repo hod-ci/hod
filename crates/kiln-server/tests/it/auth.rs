@@ -1,0 +1,570 @@
+//! Who may do what through the API (docs/design/auth.md): every route
+//! refuses anonymous callers on a private project, roles give exactly what
+//! kiln_auth's table says, public projects can be read without signing in,
+//! and changes go to the audit log. Skipped when no Postgres is available.
+
+use kiln_api::{AuditPage, OrgMemberList, ProjectList, RunPage, User};
+use kiln_auth::{Action, Denied, Grants, Principal, ProjectRole, Role, UserId, authorize};
+use kiln_server::testing::{GitRepo, TEST_TOKEN, TestServer};
+use reqwest::{Method, StatusCode};
+use serde_json::{Value, json};
+
+const PIPELINE: &str = r#"version: 0
+on:
+  push: {}
+jobs:
+  build:
+    steps: [{run: make}]
+"#;
+
+/// A server with one project (one run) in org `acme`. Paths name it
+/// `APP`; [`Setup::send`] puts its name in.
+struct Setup {
+    s: TestServer,
+    c: reqwest::Client,
+    repo: GitRepo,
+    project: String,
+}
+
+impl Setup {
+    async fn new() -> Option<Setup> {
+        let s = TestServer::start().await?;
+        let repo = GitRepo::new("auth", &[(".kiln/pipeline.yaml", PIPELINE)]);
+        let mut setup = Setup {
+            s,
+            c: kiln_tls::client(),
+            repo,
+            project: String::new(),
+        };
+        let r = setup
+            .send(
+                Method::POST,
+                "/orgs/acme/runs",
+                &As::Admin,
+                Some(setup.trigger_body()),
+            )
+            .await;
+        assert_eq!(r.status(), StatusCode::CREATED);
+        let run: kiln_api::Run = r.json().await.unwrap();
+        setup.project = run.project;
+        Some(setup)
+    }
+
+    fn trigger_body(&self) -> Value {
+        let sha = self.repo.git(&["rev-parse", "HEAD"]);
+        json!({"repo_url": self.repo.url(), "sha": sha, "ref": "refs/heads/main"})
+    }
+
+    async fn send(
+        &self,
+        method: Method,
+        path: &str,
+        who: &As,
+        body: Option<Value>,
+    ) -> reqwest::Response {
+        let mut r = self.c.request(
+            method,
+            format!(
+                "{}/api/v1{}",
+                self.s.url,
+                path.replace("APP", &self.project)
+            ),
+        );
+        r = match who {
+            As::Admin => r.bearer_auth(TEST_TOKEN),
+            As::Session(cookie) => r
+                .header("cookie", cookie)
+                .header("sec-fetch-site", "same-origin"),
+            As::Nobody => r,
+        };
+        if let Some(b) = body {
+            r = r.json(&b);
+        }
+        r.send().await.unwrap()
+    }
+
+    /// A user with `role` in the org (none for `None`), signed in.
+    async fn user(&self, name: &str, role: Option<&str>) -> (UserId, As) {
+        let r = self
+            .send(
+                Method::POST,
+                "/users",
+                &As::Admin,
+                Some(json!({"name": name})),
+            )
+            .await;
+        assert_eq!(r.status(), StatusCode::CREATED);
+        let user: User = r.json().await.unwrap();
+        if let Some(role) = role {
+            self.put_member(&user.id, role, &As::Admin, StatusCode::NO_CONTENT)
+                .await;
+        }
+        let id = UserId::from_uuid(user.id.parse().unwrap());
+        (id, As::Session(self.s.session_for(id).await))
+    }
+
+    async fn put_member(&self, user: &str, role: &str, who: &As, want: StatusCode) {
+        let r = self
+            .send(
+                Method::PUT,
+                &format!("/orgs/acme/members/{user}"),
+                who,
+                Some(json!({"role": role})),
+            )
+            .await;
+        let status = r.status();
+        assert_eq!(status, want, "{}", r.text().await.unwrap());
+    }
+}
+
+/// Who sends a request.
+enum As {
+    Admin,
+    Session(String),
+    Nobody,
+}
+
+#[tokio::test]
+async fn every_route_refuses_anonymous_callers_on_a_private_project() {
+    let Some(t) = Setup::new().await else {
+        return;
+    };
+    let doc: Value = serde_json::from_str(include_str!("../../../../api/openapi.json")).unwrap();
+    let mut checked = 0;
+    for (path, item) in doc["paths"].as_object().unwrap() {
+        for (method, op) in item.as_object().unwrap() {
+            // Operations open to everyone say `security: [{}]` and nothing
+            // else: signing in, webhooks (signed instead), runner downloads.
+            let security = op["security"].as_array();
+            if security.is_some_and(|s| s.len() == 1 && s[0] == json!({})) {
+                continue;
+            }
+            let concrete = path
+                .strip_prefix("/api/v1")
+                .unwrap_or(path)
+                .replace("{org}", "acme")
+                .replace("{project}", "APP")
+                .replace("{number}", "1")
+                .replace("{job}", "build")
+                .replace("{service}", "db")
+                .replace("{name}", "NAME")
+                .replace("{user}", "0190a0a0-0000-7000-8000-000000000000")
+                .replace("{id}", "0190a0a0-0000-7000-8000-000000000000")
+                .replace("{digest}", &format!("sha256:{}", "0".repeat(64)));
+            // Required query parameters are parsed before the handler runs.
+            let query: Vec<String> = op["parameters"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|p| p["in"] == "query" && p["required"] == true)
+                .map(|p| format!("{}=1", p["name"].as_str().unwrap()))
+                .collect();
+            let concrete = if query.is_empty() {
+                concrete
+            } else {
+                format!("{concrete}?{}", query.join("&"))
+            };
+            let method: Method = method.to_uppercase().parse().unwrap();
+            let r = t.send(method.clone(), &concrete, &As::Nobody, None).await;
+            assert_eq!(
+                r.status(),
+                StatusCode::UNAUTHORIZED,
+                "{method} {concrete} answered an anonymous caller"
+            );
+            assert_eq!(r.headers()["www-authenticate"], "Bearer");
+            checked += 1;
+        }
+    }
+    assert!(checked > 50, "only {checked} operations checked");
+}
+
+/// The status `authorize` means: denied ones exactly, allowed ones as
+/// anything but 401, 403 and 404.
+fn expected(principal: Principal, grants: &Grants, action: Action) -> Option<StatusCode> {
+    match authorize(principal, grants, action) {
+        Ok(()) => None,
+        Err(Denied::SignIn) => Some(StatusCode::UNAUTHORIZED),
+        Err(Denied::NotVisible) => Some(StatusCode::NOT_FOUND),
+        Err(Denied::Needs(_)) => Some(StatusCode::FORBIDDEN),
+    }
+}
+
+#[tokio::test]
+async fn roles_give_what_the_table_says() {
+    let Some(t) = Setup::new().await else {
+        return;
+    };
+    let (owner, owner_s) = t.user("olive", Some("owner")).await;
+    let (member, member_s) = t.user("max", Some("member")).await;
+    let (viewer, viewer_s) = t.user("vera", Some("viewer")).await;
+    let (manager, manager_s) = t.user("mona", Some("viewer")).await;
+    let (outsider, outsider_s) = t.user("otto", None).await;
+    let r = t
+        .send(
+            Method::PUT,
+            &format!("/orgs/acme/projects/APP/members/{manager}"),
+            &As::Admin,
+            Some(json!({"role": "manage"})),
+        )
+        .await;
+    assert_eq!(r.status(), StatusCode::NO_CONTENT);
+
+    let grants = |org_role, project_role| Grants {
+        org_role,
+        project_role,
+        ..Grants::NONE
+    };
+    let callers = [
+        (
+            "owner",
+            Principal::User(owner),
+            grants(Some(Role::Owner), None),
+            owner_s,
+        ),
+        (
+            "member",
+            Principal::User(member),
+            grants(Some(Role::Member), None),
+            member_s,
+        ),
+        (
+            "viewer",
+            Principal::User(viewer),
+            grants(Some(Role::Viewer), None),
+            viewer_s,
+        ),
+        (
+            "viewer + manage",
+            Principal::User(manager),
+            grants(Some(Role::Viewer), Some(ProjectRole::Manage)),
+            manager_s,
+        ),
+        (
+            "outsider",
+            Principal::User(outsider),
+            grants(None, None),
+            outsider_s,
+        ),
+        (
+            "anonymous",
+            Principal::Anonymous,
+            grants(None, None),
+            As::Nobody,
+        ),
+    ];
+    let trigger = t.trigger_body();
+    let checks: [(Method, &str, Option<Value>, Action); 9] = [
+        (
+            Method::GET,
+            "/orgs/acme/projects/APP/runs",
+            None,
+            Action::RunRead,
+        ),
+        (
+            Method::GET,
+            "/orgs/acme/projects/APP/runs/1",
+            None,
+            Action::RunRead,
+        ),
+        (
+            Method::GET,
+            "/orgs/acme/projects/APP/runs/1/jobs/build/rows",
+            None,
+            Action::RunRead,
+        ),
+        (
+            Method::POST,
+            "/orgs/acme/runs",
+            Some(trigger),
+            Action::RunTrigger,
+        ),
+        (
+            Method::POST,
+            "/orgs/acme/projects/APP/runs/1/cancel",
+            None,
+            Action::RunCancel,
+        ),
+        (
+            Method::GET,
+            "/orgs/acme/projects/APP/members",
+            None,
+            Action::ProjectMembers,
+        ),
+        (Method::GET, "/orgs/acme/runners", None, Action::OrgRead),
+        (
+            Method::POST,
+            "/orgs/acme/runner-tokens",
+            Some(json!({"pool": "default"})),
+            Action::Runners,
+        ),
+        (Method::GET, "/orgs/acme/members", None, Action::OrgMembers),
+    ];
+    for (name, principal, g, who) in &callers {
+        for (method, path, body, action) in &checks {
+            let r = t.send(method.clone(), path, who, body.clone()).await;
+            let got = r.status();
+            let text = r.text().await.unwrap();
+            match expected(*principal, g, *action) {
+                Some(want) => assert_eq!(got, want, "{name}: {method} {path}: {text}"),
+                None => assert!(
+                    ![401, 403, 404].contains(&got.as_u16()),
+                    "{name} may {action:?}: {method} {path}: {got} {text}"
+                ),
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_member_gets_the_orgs_default_project_role() {
+    let Some(t) = Setup::new().await else {
+        return;
+    };
+    let (_, member) = t.user("max", Some("member")).await;
+    let cancel = "/orgs/acme/projects/APP/runs/1/cancel";
+    let r = t
+        .send(
+            Method::PATCH,
+            "/orgs/acme",
+            &As::Admin,
+            Some(json!({"default_project_role": "read"})),
+        )
+        .await;
+    assert_eq!(r.status(), StatusCode::OK);
+    let r = t.send(Method::POST, cancel, &member, None).await;
+    assert_eq!(r.status(), StatusCode::FORBIDDEN);
+    let p: kiln_api::Problem = r.json().await.unwrap();
+    assert_eq!(p.detail, "needs the run role on the project");
+    let r = t
+        .send(
+            Method::PATCH,
+            "/orgs/acme",
+            &As::Admin,
+            Some(json!({"default_project_role": "run"})),
+        )
+        .await;
+    assert_eq!(r.status(), StatusCode::OK);
+    let r = t.send(Method::POST, cancel, &member, None).await;
+    assert_eq!(r.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn public_projects_are_read_without_signing_in() {
+    let Some(t) = Setup::new().await else {
+        return;
+    };
+    let other = GitRepo::new("private", &[(".kiln/pipeline.yaml", PIPELINE)]);
+    let sha = other.git(&["rev-parse", "HEAD"]);
+    let r = t
+        .send(
+            Method::POST,
+            "/orgs/acme/runs",
+            &As::Admin,
+            Some(json!({"repo_url": other.url(), "sha": sha, "ref": "refs/heads/main"})),
+        )
+        .await;
+    assert_eq!(r.status(), StatusCode::CREATED);
+    let private = r.json::<kiln_api::Run>().await.unwrap().project;
+    let private_runs = format!("/orgs/acme/projects/{private}/runs");
+
+    let r = t
+        .send(
+            Method::PATCH,
+            "/orgs/acme/projects/APP",
+            &As::Admin,
+            Some(json!({"public": true})),
+        )
+        .await;
+    assert_eq!(r.status(), StatusCode::OK);
+    let p: kiln_api::Project = r.json().await.unwrap();
+    assert!(p.public);
+
+    for path in [
+        "/orgs/acme/projects/APP/runs",
+        "/orgs/acme/projects/APP/runs/1",
+        "/orgs/acme/projects/APP/runs/1/jobs/build",
+        "/orgs/acme/projects/APP/runs/1/jobs/build/rows",
+        "/orgs/acme/projects/APP/runs/1/jobs/build/log",
+    ] {
+        let r = t.send(Method::GET, path, &As::Nobody, None).await;
+        assert_eq!(r.status(), StatusCode::OK, "GET {path}");
+    }
+    let r = t
+        .send(
+            Method::GET,
+            "/orgs/acme/events?project=APP",
+            &As::Nobody,
+            None,
+        )
+        .await;
+    assert_eq!(r.status(), StatusCode::OK);
+    drop(r);
+
+    // Lists show the public project only.
+    let page: RunPage = t
+        .send(Method::GET, "/orgs/acme/runs", &As::Nobody, None)
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert!(!page.runs.is_empty());
+    assert!(
+        page.runs.iter().all(|r| r.project == t.project),
+        "{:?}",
+        page.runs
+    );
+    let projects: ProjectList = t
+        .send(Method::GET, "/orgs/acme/projects", &As::Nobody, None)
+        .await
+        .json()
+        .await
+        .unwrap();
+    let names: Vec<_> = projects.projects.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, [t.project.as_str()]);
+    let (_, outsider) = t.user("otto", None).await;
+    let r = t.send(Method::GET, &private_runs, &outsider, None).await;
+    assert_eq!(r.status(), StatusCode::NOT_FOUND);
+
+    // Reading only: changes still need a role.
+    for (method, path) in [
+        (Method::POST, "/orgs/acme/projects/APP/runs/1/cancel"),
+        (Method::GET, "/orgs/acme/projects/APP/secrets/X"),
+        (Method::GET, private_runs.as_str()),
+    ] {
+        let r = t.send(method.clone(), path, &As::Nobody, None).await;
+        assert_eq!(r.status(), StatusCode::UNAUTHORIZED, "{method} {path}");
+    }
+    let r = t
+        .send(
+            Method::POST,
+            "/orgs/acme/projects/APP/runs/1/cancel",
+            &outsider,
+            None,
+        )
+        .await;
+    assert_eq!(r.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn an_org_keeps_an_owner_and_project_roles_need_membership() {
+    let Some(t) = Setup::new().await else {
+        return;
+    };
+    let (owner, owner_s) = t.user("olive", Some("owner")).await;
+    let (outsider, _) = t.user("otto", None).await;
+    // The last owner can't step down, even through the admin token.
+    t.put_member(
+        &owner.to_string(),
+        "member",
+        &As::Admin,
+        StatusCode::CONFLICT,
+    )
+    .await;
+    let r = t
+        .send(
+            Method::DELETE,
+            &format!("/orgs/acme/members/{owner}"),
+            &owner_s,
+            None,
+        )
+        .await;
+    assert_eq!(r.status(), StatusCode::CONFLICT);
+
+    let r = t
+        .send(
+            Method::PUT,
+            &format!("/orgs/acme/projects/APP/members/{outsider}"),
+            &owner_s,
+            Some(json!({"role": "run"})),
+        )
+        .await;
+    assert_eq!(r.status(), StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Leaving the org drops the project role with it.
+    t.put_member(
+        &outsider.to_string(),
+        "viewer",
+        &owner_s,
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    let r = t
+        .send(
+            Method::PUT,
+            &format!("/orgs/acme/projects/APP/members/{outsider}"),
+            &owner_s,
+            Some(json!({"role": "run"})),
+        )
+        .await;
+    assert_eq!(r.status(), StatusCode::NO_CONTENT);
+    let r = t
+        .send(
+            Method::DELETE,
+            &format!("/orgs/acme/members/{outsider}"),
+            &owner_s,
+            None,
+        )
+        .await;
+    assert_eq!(r.status(), StatusCode::NO_CONTENT);
+    let members: kiln_api::ProjectMemberList = t
+        .send(
+            Method::GET,
+            "/orgs/acme/projects/APP/members",
+            &owner_s,
+            None,
+        )
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert!(members.members.is_empty());
+    let list: OrgMemberList = t
+        .send(Method::GET, "/orgs/acme/members", &owner_s, None)
+        .await
+        .json()
+        .await
+        .unwrap();
+    let names: Vec<_> = list.members.iter().map(|m| m.name.as_str()).collect();
+    assert_eq!(names, ["olive"]);
+}
+
+#[tokio::test]
+async fn changes_go_to_the_audit_log() {
+    let Some(t) = Setup::new().await else {
+        return;
+    };
+    let (_, member) = t.user("max", Some("member")).await;
+    let r = t
+        .send(
+            Method::POST,
+            "/orgs/acme/runs",
+            &member,
+            Some(t.trigger_body()),
+        )
+        .await;
+    assert_eq!(r.status(), StatusCode::CREATED);
+    let page: AuditPage = t
+        .send(Method::GET, "/orgs/acme/audit?limit=2", &As::Admin, None)
+        .await
+        .json()
+        .await
+        .unwrap();
+    let got: Vec<_> = page
+        .events
+        .iter()
+        .map(|e| {
+            (
+                e.action.as_str(),
+                e.target.as_str(),
+                e.actor_name.as_deref(),
+            )
+        })
+        .collect();
+    let target = format!("{}/runs/2", t.project);
+    assert_eq!(got[0], ("RunTrigger", target.as_str(), Some("max")));
+    assert_eq!(got[1].0, "OrgMembers");
+    assert!(page.next_cursor.is_some());
+    // Users without the owner role can't read it.
+    let r = t.send(Method::GET, "/orgs/acme/audit", &member, None).await;
+    assert_eq!(r.status(), StatusCode::FORBIDDEN);
+}

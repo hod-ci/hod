@@ -307,6 +307,24 @@ Without the CLI, open the server's URL and paste the admin token. Either way the
 
 The image has the UI built in. A server built from source has it only with `just ui-build` and then `cargo build -p kiln-server --features ui`; without it, pages say so and the API works as before.
 
+## Users and roles
+
+People get org roles (`owner`, `member`, `viewer`) and project roles (`manage`, `run`, `read`); the admin token may do anything ([auth.md](design/auth.md)). Sign-in through an identity provider isn't built yet, so for now the admin token creates users and grants roles:
+
+```sh
+API=localhost:8080/api/v1; AUTH="Authorization: Bearer $KILN_ADMIN_TOKEN"
+curl -H "$AUTH" -X POST $API/users -d '{"name": "alice"}' -H 'content-type: application/json'
+curl -H "$AUTH" -X PUT $API/orgs/default/members/<user id> -d '{"role": "member"}' -H 'content-type: application/json'
+```
+
+Members get the org's default project role, `run` unless changed (`PATCH /orgs/default` with `{"default_project_role": "read"}`). A project can be made **public**: anyone, signed in or not, may then read its runs, logs and files, but not trigger, cancel or see its settings and secrets:
+
+```sh
+curl -H "$AUTH" -X PATCH $API/orgs/default/projects/app -d '{"public": true}' -H 'content-type: application/json'
+```
+
+Changes are recorded in the org's audit log (`GET /orgs/default/audit`).
+
 ## REST API
 
 The CLI uses the server's REST API, and scripts can too ([rest-api.md](design/rest-api.md); the OpenAPI document is in `api/openapi.json` and at `/api/v1/openapi.json`):

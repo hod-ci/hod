@@ -119,6 +119,11 @@ impl Caller {
         }
         let name = session_cookie_name(&app.public_url);
         let Some(session) = cookie(headers, &name) else {
+            // Anonymous callers only ever read (public projects): refuse a
+            // change before its body is even parsed.
+            if !matches!(*method, Method::GET | Method::HEAD) {
+                return Err(sign_in());
+            }
             return Ok(Caller {
                 principal: Principal::Anonymous,
             });

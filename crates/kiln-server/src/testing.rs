@@ -137,6 +137,25 @@ pub const TEST_TOKEN: &str = "test-admin-token-0123456789abcdef";
 pub const TEST_RUNNER_TOKEN: &str = "test-runner-token-0123456789abcdef";
 
 impl TestServer {
+    /// A `Cookie` header value signed in as `user`: a session made in the
+    /// store, as sign-in will make one (docs/design/auth.md, phase A2).
+    pub async fn session_for(&self, user: kiln_store::UserId) -> String {
+        let token = crate::tokens::new(crate::tokens::Kind::Session).expect("random");
+        self.app
+            .store
+            .create_session(
+                &crate::tokens::hash(&token),
+                kiln_store::SessionOwner::User(user),
+                self.app.sessions,
+            )
+            .await
+            .expect("store the session");
+        format!(
+            "{}={token}",
+            crate::auth::session_cookie_name(&self.app.public_url)
+        )
+    }
+
     /// Starts a server, or returns `None` when no Postgres is available (see
     /// `kiln_store::testing::database`).
     pub async fn start() -> Option<TestServer> {

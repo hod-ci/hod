@@ -204,3 +204,11 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn user_ids_round_trip() {
+    let id = Uuid::now_v7();
+    let user = UserId::from_uuid(id);
+    assert_eq!(user.as_uuid(), id);
+    assert_eq!(user.to_string(), id.to_string());
+}

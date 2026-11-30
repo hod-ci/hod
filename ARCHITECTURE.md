@@ -89,7 +89,9 @@ Org ─┬─ Project (one repo) ─┬─ Pipeline (definition, versioned by co
      ├─ Runner (labels, last_seen, lease)
      ├─ Secret (org scope)
      ├─ OIDC issuer (one per org, for `identity:`)
-     └─ Member / Role (planned, KIL-46: docs/design/auth.md)
+     ├─ Member (org role, project roles; docs/design/auth.md)
+     └─ AuditEvent
+User (server-wide) ── Identity (issuer, subject)
 CacheEntry (key → blob, scoped by org, project and ref; see runner-protocol.md §8)
 ```
 
@@ -185,7 +187,7 @@ Full design: [docs/design/runner-protocol.md](docs/design/runner-protocol.md); m
 
 ## Security model
 
-- **Identity** (planned 2026-11-30, not built: [docs/design/auth.md](docs/design/auth.md), [ADR-0020](docs/adr/0020-users-and-roles.md)): people sign in through OIDC providers or Kiln's GitHub App, never with a Kiln password, and are keyed on `(issuer, subject)`. Org roles (`owner`, `member`, `viewer`) and project roles (`manage`, `run`, `read`) decide access, optionally mapped from identity-provider groups by a CEL rule per org. Personal tokens are scoped to one org and expire. Projects can be made public. Today one admin token from the server's config acts on every org; it stays as the break-glass server admin (KIL-46). Custom roles and policies come later, with Cedar behind the same `authorize()` if needed.
+- **Identity** ([docs/design/auth.md](docs/design/auth.md), [ADR-0020](docs/adr/0020-users-and-roles.md); roles, public projects and the audit log built 2026-11-30 as phase A1, sign-in and personal tokens not yet): people sign in through OIDC providers or Kiln's GitHub App, never with a Kiln password, and are keyed on `(issuer, subject)`. Org roles (`owner`, `member`, `viewer`) and project roles (`manage`, `run`, `read`) decide access, optionally mapped from identity-provider groups by a CEL rule per org. Personal tokens are scoped to one org and expire. Projects can be made public. Today one admin token from the server's config acts on every org; it stays as the break-glass server admin (KIL-46). Custom roles and policies come later, with Cedar behind the same `authorize()` if needed.
 - **Secrets** ([docs/design/secrets.md](docs/design/secrets.md)): static secrets are encrypted in the server with a key per value ([ADR-0018](docs/adr/0018-secrets-storage.md)), released only to steps granted them and to runs their CEL rule allows, delivered as files, and masked on the runner. Steps granted `identity:` get a short-lived signed token from their org's issuer (`sub` with names and stable IDs, [ADR-0019](docs/adr/0019-oidc-issuer.md)) that they can exchange with AWS, GCP, Azure or Vault. The job, not the step, is the isolation boundary.
 - **Untrusted code:** pull requests from forks don't run yet: every forge adapter ignores them, because they need an approval step Kiln doesn't have. The plan is that they run without secrets, on separately labelled runners. Using microVMs for these is the long-term answer, and a must before Kiln runs other people's jobs on its own machines (hosted runners, [ADR-0011](docs/adr/0011-multi-org.md#self-hosted-and-saas)).
 - **Supply chain (v1):** SLSA provenance for every artifact, signed with Sigstore (keyless) or a configured key, plus SBOM generation for images.

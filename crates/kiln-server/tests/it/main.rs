@@ -10,6 +10,7 @@
 )]
 
 mod advance;
+mod auth;
 mod cache;
 mod cron_props;
 mod events;

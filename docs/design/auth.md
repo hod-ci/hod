@@ -6,7 +6,7 @@ Planned 2026-11-30 from two research documents:
 - [docs/research/auth.md](../research/auth.md): twelve CI systems and self-hosted tools, the authorization engines, and the identity incidents;
 - [docs/research/auth-implementation.md](../research/auth-implementation.md): crates, crate split and Rust patterns.
 
-The lasting choices are in [ADR-0020](../adr/0020-users-and-roles.md). Nothing here is built yet.
+The lasting choices are in [ADR-0020](../adr/0020-users-and-roles.md). Phase A1 was built on 2026-11-30; A2 to A4 aren't built yet.
 
 Decided with the user on 2026-11-30:
 - **Sign-in:** generic OIDC (Okta, Entra, Google, Keycloak, and GitLab and Forgejo as OIDC providers), plus sign-in through Kiln's GitHub App. **No passwords.** Concourse-style local users from config may come in the next phase.
@@ -90,21 +90,23 @@ AuditEvent (org, at, actor, action, target, details)
 | List projects | org membership, or public projects only | `GET /orgs/{org}/projects` (filtered) |
 | Org-wide run list and event stream | org membership (filtered to visible projects) | `GET /orgs/{org}/runs`, `/events` |
 | Trigger, cancel, rerun | project `run` | `POST` runs, cancel, rerun |
+| Create a project (the first trigger of a repository) | org `member` | `POST /orgs/{org}/runs` |
 | Approve (later: fork pull requests, `environment:`) | project `run` | – |
 | Schedules: read | project `read` | `GET` schedules |
 | Schedules: write, run now | project `manage` | schedule `POST`/`PUT`/`DELETE` |
 | Project secrets: list names | project `manage` | `GET` project secrets |
 | Project secrets: write | project `manage` (+ step-up, A3) | project secret `PUT`/`DELETE` |
 | Project settings (visibility, members) | project `manage` | `PATCH` project, project members |
-| Components: resolve, read files | org membership | components routes |
+| Components: resolve, read files; the runner list | org `viewer` | components routes, `GET` runners |
 | Org secrets | org `owner` (+ step-up for writes) | org secret routes |
 | Runners and registration tokens | org `owner` (+ step-up to create) | runner routes |
 | Org members, default role, role rule | org `owner` (+ step-up, A3) | member routes, `PATCH /orgs/{org}` |
 | Webhook deliveries | org `owner` | `GET` deliveries |
 | Audit log | org `owner` | `GET /orgs/{org}/audit` |
-| Users, server info | server admin (`/server`: any signed-in user) | `GET /users`, `/server` |
+| Users, sign-in codes for `kiln ui` | server admin | `GET`/`POST /users`, `POST /sessions/codes` |
+| Server info | any signed-in caller | `GET /server` |
 
-**404 or 403.** A caller who can't read a project gets 404, as if it didn't exist (GitHub does this for private repositories). A caller who can read it but not do the action gets 403, with a problem body naming the role needed (`needs the run role on acme/app`). Read is always checked first.
+**404 or 403.** A caller who can't read a project gets 404, as if it didn't exist (GitHub does this for private repositories). A caller who can read it but not do the action gets 403, with a problem body naming the role needed (`needs the run role on the project`). Read is always checked first. Anonymous callers are always told to sign in (401), so they learn nothing about what exists; a change from an anonymous caller is refused before its body is read, since nobody anonymous may change anything.
 
 **Unchanged:** these keep authenticating as they do today.
 - webhooks (signatures);
@@ -127,11 +129,10 @@ AuditEvent (org, at, actor, action, target, details)
   - The token format: prefix, checksum, parse (A3).
   - It's server-only. Role and action wire names live in `kiln-api`, which the CLI and UI share. `deny.toml` keeps `kiln-auth` out of the Apache crates.
 - **`crates/kiln-store`:**
-  - a `ProjectId` newtype made only by the store, like `OrgId`;
-  - one `Store::project(org, name)`, replacing the linear scans in `secrets.rs` and `schedules.rs`;
+  - one `Store::project(org, name)` (and `project_by_repo`), replacing the linear scans in `secrets.rs` and `schedules.rs`. Projects keep their `Uuid`: the proof carries the whole project, so a `ProjectId` newtype added nothing (decided while building A1);
   - `users.rs`: users, identities, memberships, `grants(org, project, user)` in one query, and visible projects;
   - `audit.rs`;
-  - list functions take `Visible { All, Projects(..) }`, so lists filter in SQL and pagination stays right.
+  - list functions take `Visible { All, Projects(ids) }`, so lists filter in SQL and pagination stays right.
 
   The store keeps roles but never decides permissions.
 - **`crates/kiln-server/src/auth/`:**
@@ -142,11 +143,11 @@ AuditEvent (org, at, actor, action, target, details)
     3. a session cookie gives `User`, or `ServerAdmin` for admin-token sessions, with the same-origin check on writes;
     4. otherwise `Anonymous`.
   - **Proofs:** `caller.org(&app, org, Action) -> OrgAccess`, `caller.project(&app, org, project, Action) -> ProjectAccess` and `caller.server(Action)`.
-    - Their fields (`OrgId`, `ProjectId`, the effective role, a `Visible`) are private, so only `auth/` can make one.
+    - Their fields (the `OrgId`, the project, a `Visible`) are private, so only `auth/` can make one.
     - Handlers get their `OrgId` from a proof and nowhere else.
   - `oidc.rs` (A2, the relying party; Kiln's issuer stays in `src/oidc.rs`), `login.rs` (A2 routes), `tokens.rs` (A3).
-- **Closing the old path:** `api::org_id` goes away. `kiln_store::Store::org` joins `clippy.toml`'s `disallowed-methods` (as `reqwest::Client::new` already is), allowed only in `auth/caller.rs` and the startup `ensure_org`.
-- **The event stream:** a subscription is checked against the caller. `Topic::Org` carries the caller's `Visible`, applied next to `topic.wants` in `events.rs`.
+- **Closing the old path:** `api::org_id` goes away. `kiln_store::Store::org` joins `clippy.toml`'s `disallowed-methods` (as `reqwest::Client::new` already is), allowed only in `auth/caller.rs`, which also has `org_of_signed_request` for forge webhooks (authorized by their signature).
+- **The event stream:** a subscription is checked against the caller. A caller who may read only some of an org's projects gets `Topic::Projects` (their names) instead of `Topic::Org`, applied next to `topic.wants` in `events.rs`. A project made public later shows up in streams opened after.
 - **No permission cache:** one query per request loads the session, user, membership and project role, so revocation takes effect on the next request.
 - **Crates for sign-in (A2):**
   - `oauth2` 5 with `default-features = false`, given a closure over `kiln_tls::http`;
@@ -211,7 +212,7 @@ AuditEvent (org, at, actor, action, target, details)
 
 ## 7. Phases
 
-### Phase A1: The authorization core and public projects
+### Phase A1: The authorization core and public projects (done 2026-11-30)
 
 Every API route checks a principal against org and project roles, and public projects can be read without signing in. Sign-in comes in A2, so for now:
 - the admin token and its sessions act as server admin;
@@ -220,52 +221,54 @@ Every API route checks a principal against org and project roles, and public pro
 
 Everything that works today keeps working.
 
-- [ ] `crates/kiln-auth`: roles, `Principal`, `Action`, `required()`, `Grants`, `authorize()`. Wire names in `kiln-api`. Workspace and `deny.toml` entries.
-- [ ] `kiln-auth` tests:
+- [x] `crates/kiln-auth`: roles, `Principal`, `Action`, `required()`, `Grants`, `authorize()`. Wire names in `kiln-api`. Workspace and `deny.toml` entries.
+- [x] `kiln-auth` tests (`cargo mutants -p kiln-auth`: 18 caught, 7 unviable, none missed):
   - an insta snapshot of the action × role table, rendered as Markdown and checked against section 3;
   - proptest:
     - a higher role never loses an action;
     - a non-member gets nothing in a private project;
     - anonymous never gets past read;
   - a `cargo mutants -p kiln-auth` pass with no surviving mutants in `authorize`.
-- [ ] Migration `2026113000000N_users.sql`:
-  - `users`, `identities`, `org_members`, `project_members`, `audit_events`;
+- [x] Migration `20261130000001_users.sql`:
+  - `users`, `identities`, `org_members`, `project_members` (tied to the org membership, so leaving the org drops them), `audit_events`;
   - `orgs.default_project_role`, `projects.public`;
-  - `ui_sessions.user_id`, nullable: null is an admin-token session.
-- [ ] `kiln-store`:
-  - `ProjectId`, `Store::project`;
+  - `ui_sessions.user_id`: a session is the admin token's (`admin` set, now nullable) or a user's, never both. The constraints are validated in `…02_validate_session_users.sql` and the index built concurrently in `…03_session_users_index.sql`.
+- [x] `kiln-store`:
+  - `Store::project`, `Store::project_by_repo`;
   - `users.rs`, `audit.rs`;
   - the `Visible` filter on project and run lists;
-  - sessions carry a user, plus a testing helper `create_user_session`;
+  - sessions carry a user (`SessionOwner`, `live_session`); a disabled user's sessions stop working; the test helper is `TestServer::session_for`;
   - `just sqlx-prepare`.
-- [ ] `kiln-server/src/auth/`:
+- [x] `kiln-server/src/auth/`:
   - move `auth.rs` to `admin.rs`;
   - `caller.rs` with `Caller` and the proofs;
   - remove `api::org_id`;
-  - `Store::org` in `disallowed-methods`.
-- [ ] Every handler moved to proofs:
+  - `Store::org` in `disallowed-methods`;
+  - a new action, `ProjectCreate` (org `member`), for a repository's first trigger.
+- [x] Every handler moved to proofs:
   - `api/runs.rs`, `logs.rs`, `rows.rs`, `events.rs`, `secrets.rs`, `runners.rs`, `schedules.rs`, `components.rs`, `webhooks.rs` (deliveries), `sessions.rs` (codes);
   - `api.rs` (`/server`);
   - `ui.rs`, so a public run page gets its first-screen data anonymously.
-- [ ] The event stream checks subscriptions and filters `Topic::Org` by visible projects.
-- [ ] New routes in `api/members.rs`:
+- [x] The event stream checks subscriptions and filters `Topic::Org` by visible projects.
+- [x] New routes in `api/members.rs`:
   - `GET/POST /users` (server admin);
-  - `GET/PUT/DELETE /orgs/{org}/members/{user}`;
+  - `GET /orgs/{org}/members`, `PUT/DELETE /orgs/{org}/members/{user}`;
   - `GET/PUT/DELETE /orgs/{org}/projects/{project}/members/{user}`;
-  - `PATCH /orgs/{org}` (`default_project_role`);
+  - `GET`/`PATCH /orgs/{org}` (`default_project_role`);
   - `PATCH /orgs/{org}/projects/{project}` (`public`);
   - `GET /orgs/{org}/audit`.
-- [ ] Audit events for member and role changes, project visibility, secret writes, runner tokens, schedule writes, triggers, cancels and reruns.
-- [ ] Manual runs record the caller as their actor (`trigger.rs`): the user's name, or `admin` for the token.
-- [ ] `just openapi`, `just ui-types`.
-- [ ] Tests in `crates/kiln-server/tests/it/auth.rs`:
+- [x] Audit events for member and role changes, project visibility, secret writes, runner tokens, schedule writes, triggers, cancels and reruns.
+- [x] Manual runs record the caller as their actor (`trigger.rs`): the user's name, or `admin` for the token. Secrets and schedules record it as `created_by`/`updated_by`.
+- [x] `just openapi`, `just ui-types`.
+- [x] Tests in `crates/kiln-server/tests/it/auth.rs`:
   - every operation in `api/openapi.json`, called without credentials on a private project, answers 401, apart from an explicit list of public ones;
-  - a role matrix (owner, member, viewer, project `manage`, non-member, anonymous on public and private projects) over representative routes, with expected statuses taken from `kiln_auth::required`;
+  - a role matrix (owner, member, viewer, viewer with project `manage`, non-member, anonymous) over representative routes, with expected statuses taken from `kiln_auth::authorize`;
+  - the org's default project role;
   - 404 versus 403;
   - the last owner can't be removed or demoted;
   - audit rows are written;
-  - public run pages work anonymously.
-- [ ] Docs: rest-api.md (authentication, the new routes), self-hosting.md (public projects), ARCHITECTURE.md.
+  - public projects read anonymously (runs, jobs, rows, logs, events, lists), and nothing else. The run page's first-screen data uses the same check; it isn't tested separately.
+- [x] Docs: rest-api.md (authentication, the new routes), self-hosting.md (public projects), ARCHITECTURE.md.
 
 ### Phase A2: Sign-in
 
