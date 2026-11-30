@@ -1,6 +1,6 @@
 # Web UI
 
-The app shell is built (UI phase 3, 2026-11-29): `ui/`, served by kiln-server with the `ui` feature, signing in through sessions and `kiln ui`, the frame, the theme, base components, and the org's projects and latest runs kept live by the event stream. So is the run page (UI phase 4, 2026-11-30): the run's header and actions, its job graph and job list, the selected job's steps, and the log viewer ([logs.md](logs.md), section 8), with the first screen's data and link previews in the page. Run lists and ⌘K (UI phase 5) are designed in section 5 and being built. What phases 3 and 4 left out is at the end of section 6. Background: [VISION.md](../VISION.md) ("Look and feel"), [ARCHITECTURE.md](../ARCHITECTURE.md) ("Web UI"), [research on live updates](research/live-updates.md), and [research on the stack and product](research/ui.md) (2026-11-29). The log viewer has its own design: [logs.md](logs.md).
+The app shell is built (UI phase 3, 2026-11-29): `ui/`, served by kiln-server with the `ui` feature, signing in through sessions and `kiln ui`, the frame, the theme, base components, and the org's projects and latest runs kept live by the event stream. So is the run page (UI phase 4, 2026-11-30): the run's header and actions, its job graph and job list, the selected job's steps, and the log viewer ([logs.md](logs.md), section 8), with the first screen's data and link previews in the page. So are run lists and ⌘K (UI phase 5, 2026-11-30), with the whole UI restyled in the Soot and Clay palette (section 5). What phases 3 to 5 left out is at the end of section 6. Background: [VISION.md](../VISION.md) ("Look and feel"), [ARCHITECTURE.md](../ARCHITECTURE.md) ("Web UI"), [research on live updates](research/live-updates.md), and [research on the stack and product](research/ui.md) (2026-11-29). The log viewer has its own design: [logs.md](logs.md).
 
 ## 1. Principles
 
@@ -107,6 +107,14 @@ A combobox in a dialog. Results come from `GET /orgs/{org}/search` (runs, failed
 - **Filters run on the server** (`status`, `trigger`, `mine`, `q`, `branch_not`, on both run lists), and the UI pages with `useInfiniteQuery`. Run hints patch cached pages in place by run id; a new run invalidates the lists, at most once a second, since only the server knows which filters it matches.
 - **No TanStack DB** for now (decided 2026-11-30): it would filter what the browser holds, but a list holds a page of thousands of runs. It waits for a screen that joins loaded data, such as the fleet view.
 - Runs carry `title` and `actor`, and list responses carry job summaries for the pills. Project lists take `history=N` for the default branch's last runs. A trigger may name only a branch; the server resolves its head.
+
+### As built (2026-11-30)
+
+- The palette is Kiln's own listbox (`aria-activedescendant`) inside Base UI's dialog, not Base UI's combobox: results come in sections from two sources, and the keys (`⌫` for the scope, `⌘↵`) are its own.
+- A failed job in ⌘K shows its `reason`, not its first error line: log marks hold row numbers, and reading the row would cost a log read per result.
+- `/acme/runs` is the org's list, so a project named `runs` is reachable only by its runs' own paths; the server doesn't reserve the name.
+- Runs from before `title` existed have none and show as "Run #n".
+- The brush marks are the mockups' vector paths with round caps, not their ink brush, which SVG can't draw.
 
 ## 6. Open questions
 

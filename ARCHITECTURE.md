@@ -68,7 +68,7 @@ A binary of its own, which people start with `kiln runner start` ([ADR-0007](des
 - Planned: `kiln debug <step>` and `kiln migrate <file>`.
 - Talks to the server over the same public API as the UI.
 
-### Web UI (app shell and run page built)
+### Web UI (app shell, run page, run lists and ⌘K built)
 - React 19 with TanStack Router, Query and DB, Tailwind v4, Base UI and TanStack Table, built with Vite and embedded into the server binary at build time ([design/ui.md](design/ui.md), [research](design/research/ui.md)).
 - Rendered in the browser. The server puts a run page's data (for signed-in requests) and generic link-preview tags into the page; there's no JavaScript server.
 - The run page: the job graph (React Flow, Kiln's own layout), the job's steps, and a log viewer that draws the server's log rows with a small DOM body of its own, exact row heights, live rows, Find on the server and a minimap ([design/logs.md](design/logs.md), section 8).
