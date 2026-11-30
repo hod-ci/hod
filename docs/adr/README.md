@@ -25,6 +25,7 @@ One file per decision, numbered. Longer reasoning lives in [`docs/design/`](../d
 | [0017](0017-schedules-live-on-the-server.md) | Schedules live on the server, not in the pipeline | Accepted | 2026-11-25 |
 | [0018](0018-secrets-storage.md) | Secrets are encrypted in the server, with a key per value | Accepted | 2026-11-26 |
 | [0019](0019-oidc-issuer.md) | Kiln is an OIDC issuer, one per org, and steps get refreshed token files | Accepted | 2026-11-27 |
+| [0020](0020-users-and-roles.md) | Users sign in through their provider, and Kiln's own roles decide access | Accepted | 2026-11-30 |
 | [0021](0021-rspress-docs-site.md) | The docs site is built with Rspress, from this repository | Accepted | 2026-11-30 |
 
 ## Template

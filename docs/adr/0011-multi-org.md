@@ -28,6 +28,6 @@ For a new feature: data or credentials per org go in Postgres with an `org_id`; 
 - Supporting several orgs later needs no migration.
 - Every query carries an extra filter, and forgetting it leaks data between orgs. `kiln-store` makes `org_id` a required parameter of its query functions, so a missing filter doesn't compile.
 - Row-level security in Postgres comes as a second safeguard before a SaaS goes live (KIL-47).
-- Callers other than runners and jobs aren't scoped to an org yet: the admin token can act on every org. Users, memberships and org-scoped tokens fix that (KIL-46).
+- Callers other than runners and jobs aren't scoped to an org yet: the admin token can act on every org. Users, memberships and org-scoped tokens fix that (KIL-46, [ADR-0020](0020-users-and-roles.md)).
 - From the first release, migrations only go forward and must work when users skip versions (KIL-43). Self-hosters upgrade across releases, and a SaaS deploys from `main`.
 - Leftover of the single-org server: one GitHub webhook URL per org (KIL-45).
