@@ -301,10 +301,13 @@ pub fn router(app: Arc<App>) -> Router {
             "/kiln.runner.v1.RunnerService/{*method}",
             connect.into_axum_service(),
         )
-        .with_state(app)
+        .with_state(app.clone())
         // The web UI gets every other path (ui.rs).
-        .fallback(|method: Method, uri: Uri, headers: HeaderMap| async move {
-            ui::serve(&ui::Assets::embedded(), &method, &uri, &headers)
+        .fallback(move |method: Method, uri: Uri, headers: HeaderMap| {
+            let app = app.clone();
+            async move {
+                ui::serve_app(&app, &ui::Assets::embedded(), &method, &uri, &headers).await
+            }
         })
         // Only the method and path are logged: query strings carry blob URL
         // signatures, and headers carry tokens.

@@ -44,6 +44,175 @@ const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsa
                    img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; \
                    base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
+/// Answers a request no other route took, as [`serve`] does, but a run
+/// page's `index.html` gets a title and link preview tags made from its
+/// path, and for a signed-in request, the run and job it shows as JSON
+/// (docs/design/ui.md, section 3).
+pub async fn serve_app(
+    app: &crate::App,
+    assets: &Assets,
+    method: &Method,
+    uri: &Uri,
+    headers: &HeaderMap,
+) -> Response {
+    let Some(at) = (matches!(*method, Method::GET | Method::HEAD) && assets.is_built())
+        .then(|| RunPage::parse(uri.path()))
+        .flatten()
+    else {
+        return serve(assets, method, uri, headers);
+    };
+    let first = match crate::api::admin(app, method, headers).await {
+        Ok(_) => first_screen(app, &at).await,
+        Err(_) => None,
+    };
+    run_page(assets, &at, first.as_deref())
+}
+
+/// A run page's path: `/{org}/{project}/runs/{number}[/jobs/{job}]`.
+#[derive(Debug, PartialEq)]
+struct RunPage {
+    org: String,
+    project: String,
+    number: i64,
+    job: Option<String>,
+}
+
+impl RunPage {
+    fn parse(path: &str) -> Option<RunPage> {
+        let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+        let (org, project, number, job) = match parts.as_slice() {
+            [org, project, "runs", n] => (org, project, n, None),
+            [org, project, "runs", n, "jobs", job] => (org, project, n, Some(*job)),
+            _ => return None,
+        };
+        if crate::config::RESERVED_ORG_NAMES.contains(org) {
+            return None;
+        }
+        let number = number.parse().ok().filter(|n| *n > 0)?;
+        let decoded = |s: &str| decode(s).filter(|s| !s.is_empty());
+        Some(RunPage {
+            org: decoded(org)?,
+            project: decoded(project)?,
+            number,
+            job: match job {
+                Some(j) => Some(decoded(j)?),
+                None => None,
+            },
+        })
+    }
+
+    /// `test · acme/app #142 · Kiln`
+    fn title(&self) -> String {
+        let run = format!("{}/{} #{} · Kiln", self.org, self.project, self.number);
+        match &self.job {
+            Some(j) => format!("{j} · {run}"),
+            None => run,
+        }
+    }
+}
+
+/// Percent-decodes a path segment; `None` when it isn't UTF-8.
+fn decode(s: &str) -> Option<String> {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%'
+            && let Some(v) = b
+                .get(i + 1..i + 3)
+                .and_then(|h| std::str::from_utf8(h).ok())
+                .and_then(|h| u8::from_str_radix(h, 16).ok())
+        {
+            out.push(v);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+/// The run and job a run page shows, as the API returns them, in the
+/// JSON the UI seeds its cache with: `{org, project, number, run, job}`.
+/// `None` when either can't be read; the page then fetches them itself.
+async fn first_screen(app: &crate::App, at: &RunPage) -> Option<String> {
+    let run = crate::api::run_view(app, &at.org, &at.project, at.number)
+        .await
+        .ok()?;
+    let job = match &at.job {
+        Some(j) => Some(
+            crate::api::job_view(app, &at.org, &at.project, at.number, j)
+                .await
+                .ok()?,
+        ),
+        None => None,
+    };
+    let v = serde_json::json!({
+        "org": at.org,
+        "project": at.project,
+        "number": at.number,
+        "run": run,
+        "job": job,
+    });
+    Some(v.to_string())
+}
+
+/// `index.html` for a run page: the generic title and preview tags, and
+/// the first screen's JSON when there is one. Never compressed copies:
+/// the page differs per request.
+fn run_page(assets: &Assets, at: &RunPage, first: Option<&str>) -> Response {
+    let Some(html) = assets
+        .get("index.html")
+        .and_then(|b| std::str::from_utf8(b).ok())
+    else {
+        return page(assets, &HeaderMap::new());
+    };
+    let title = escape_html(&at.title());
+    let mut head = format!(
+        "<title>{title}</title>\n    <meta property=\"og:title\" content=\"{title}\" />\n    \
+         <meta property=\"og:site_name\" content=\"Kiln\" />\n    \
+         <meta property=\"og:type\" content=\"website\" />"
+    );
+    if let Some(json) = first {
+        // A data block isn't run, so the CSP's script-src still holds;
+        // `<` escaped keeps `</script>` in the data from closing it.
+        head.push_str("\n    <script type=\"application/json\" id=\"kiln-first\">");
+        head.push_str(&json.replace('<', "\\u003c"));
+        head.push_str("</script>");
+    }
+    let html = if html.contains(DEFAULT_TITLE) {
+        html.replacen(DEFAULT_TITLE, &head, 1)
+    } else {
+        html.replacen("</head>", &format!("{head}\n</head>"), 1)
+    };
+    let mut r = Response::new(Body::from(html));
+    r.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/html; charset=utf-8"),
+    );
+    secure(&mut r);
+    r
+}
+
+/// The title `ui/index.html` has, which run pages replace.
+const DEFAULT_TITLE: &str = "<title>Kiln</title>";
+
+fn escape_html(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 /// Answers a request no other route took: a UI file, the UI's page for
 /// a page path, or 404.
 pub fn serve(assets: &Assets, method: &Method, uri: &Uri, headers: &HeaderMap) -> Response {
@@ -85,6 +254,12 @@ fn page(assets: &Assets, headers: &HeaderMap) -> Response {
         )
             .into_response(),
     };
+    secure(&mut r);
+    r
+}
+
+/// A page's security headers; never cached.
+fn secure(r: &mut Response) {
     let h = r.headers_mut();
     h.insert(
         header::CONTENT_SECURITY_POLICY,
@@ -100,7 +275,6 @@ fn page(assets: &Assets, headers: &HeaderMap) -> Response {
     );
     h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
-    r
 }
 
 /// File `path`, as Brotli or gzip when the client takes it and a copy
@@ -279,6 +453,72 @@ mod tests {
             &HeaderMap::new(),
         );
         assert_eq!(r.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[test]
+    fn run_page_paths() {
+        let p = |s: &str| RunPage::parse(s);
+        assert_eq!(
+            p("/acme/app/runs/142"),
+            Some(RunPage {
+                org: "acme".into(),
+                project: "app".into(),
+                number: 142,
+                job: None
+            })
+        );
+        let j = p("/acme/app/runs/7/jobs/test%20(linux%2C%201.22)").unwrap();
+        assert_eq!(j.job.as_deref(), Some("test (linux, 1.22)"));
+        assert_eq!(j.title(), "test (linux, 1.22) · acme/app #7 · Kiln");
+        for no in [
+            "/acme/app/runs/x",
+            "/acme/app/runs/0",
+            "/acme/app/runs",
+            "/acme/app/runs/1/jobs",
+            "/acme/app/runs/1/jobs/",
+            "/api/app/runs/1",
+            "/acme/app/runs/1/jobs/%ff",
+            "/acme/app/builds/1",
+        ] {
+            assert_eq!(p(no), None, "{no}");
+        }
+    }
+
+    static PAGE: &[(&str, &[u8])] = &[
+        (
+            "index.html",
+            b"<html><head><title>Kiln</title></head><body></body></html>",
+        ),
+        ("index.html.br", b"brotli page"),
+    ];
+
+    #[tokio::test]
+    async fn run_pages_get_generic_previews_and_their_data_only_when_given() {
+        let at = RunPage::parse("/acme/app/runs/3/jobs/%3Cb%3E\"x").unwrap();
+        let r = run_page(&Assets::from_static(PAGE), &at, None);
+        assert!(header(&r, header::CONTENT_SECURITY_POLICY).contains("script-src 'self';"));
+        assert_eq!(header(&r, header::CONTENT_ENCODING), "");
+        let html = body(r).await;
+        assert!(
+            html.contains("<title>&lt;b&gt;&quot;x · acme/app #3 · Kiln</title>"),
+            "{html}"
+        );
+        assert!(html.contains(
+            r#"<meta property="og:title" content="&lt;b&gt;&quot;x · acme/app #3 · Kiln" />"#
+        ));
+        assert!(!html.contains("<title>Kiln</title>"));
+        assert!(!html.contains("kiln-first"));
+
+        let json = r#"{"run":{"ref":"</script><script>alert(1)</script>"}}"#;
+        let html = body(run_page(&Assets::from_static(PAGE), &at, Some(json))).await;
+        let start = html
+            .find(r#"<script type="application/json" id="kiln-first">"#)
+            .unwrap();
+        let data = &html[start..];
+        let data = &data[data.find('>').unwrap() + 1..data.find("</script>").unwrap()];
+        assert!(!data.contains('<'));
+        let v: serde_json::Value = serde_json::from_str(data).unwrap();
+        assert_eq!(v["run"]["ref"], "</script><script>alert(1)</script>");
     }
 
     #[tokio::test]

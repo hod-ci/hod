@@ -38,6 +38,7 @@ use crate::auth::AuthError;
 use crate::{App, VERSION, advance};
 
 pub(crate) use logs::read_log;
+pub(crate) use runs::{job_view, run_view};
 
 /// Runs per page when the caller doesn't say.
 const DEFAULT_LIMIT: u32 = 50;
@@ -279,39 +280,48 @@ impl FromRequestParts<Arc<App>> for Admin {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, app: &Arc<App>) -> Result<Self, ApiError> {
-        match app.admin.verify(&parts.headers) {
-            Ok(()) => return Ok(Admin),
-            Err(AuthError::Invalid) => {
-                return Err(ApiError::new(StatusCode::FORBIDDEN, "invalid token"));
-            }
-            Err(AuthError::Missing) => {}
-        }
-        let name = crate::auth::session_cookie_name(&app.public_url);
-        let Some(session) = crate::auth::cookie(&parts.headers, &name) else {
-            return Err(ApiError::new(
-                StatusCode::UNAUTHORIZED,
-                "missing bearer token (Authorization: Bearer <admin token>)",
-            ));
-        };
-        let live = app
-            .store
-            .session_is_live(
-                &crate::tokens::hash(session),
-                &app.admin.fingerprint(),
-                app.sessions,
-            )
-            .await?;
-        if !live {
-            return Err(ApiError::new(
-                StatusCode::UNAUTHORIZED,
-                "the session has ended: sign in again",
-            ));
-        }
-        if !crate::auth::same_origin(&parts.method, &parts.headers, &app.public_url) {
-            return Err(cross_site());
-        }
-        Ok(Admin)
+        admin(app, &parts.method, &parts.headers).await
     }
+}
+
+/// Whether a request carries the admin token or a live session ([`Admin`]).
+pub(crate) async fn admin(
+    app: &App,
+    method: &axum::http::Method,
+    headers: &axum::http::HeaderMap,
+) -> Result<Admin, ApiError> {
+    match app.admin.verify(headers) {
+        Ok(()) => return Ok(Admin),
+        Err(AuthError::Invalid) => {
+            return Err(ApiError::new(StatusCode::FORBIDDEN, "invalid token"));
+        }
+        Err(AuthError::Missing) => {}
+    }
+    let name = crate::auth::session_cookie_name(&app.public_url);
+    let Some(session) = crate::auth::cookie(headers, &name) else {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "missing bearer token (Authorization: Bearer <admin token>)",
+        ));
+    };
+    let live = app
+        .store
+        .session_is_live(
+            &crate::tokens::hash(session),
+            &app.admin.fingerprint(),
+            app.sessions,
+        )
+        .await?;
+    if !live {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "the session has ended: sign in again",
+        ));
+    }
+    if !crate::auth::same_origin(method, headers, &app.public_url) {
+        return Err(cross_site());
+    }
+    Ok(Admin)
 }
 
 /// 404 as problem details, for paths nothing serves.

@@ -260,9 +260,20 @@ pub(super) async fn get_run(
     _: Admin,
     ApiPath((org, project, number)): ApiPath<(String, String, i64)>,
 ) -> Result<Json<Run>, ApiError> {
-    let org_id = org_id(&app, &org).await?;
-    let (run, jobs) = find_run(&app, org_id, &project, number).await?;
-    Ok(Json(run_to_api(&app, &org, org_id, run, jobs).await?))
+    Ok(Json(run_view(&app, &org, &project, number).await?))
+}
+
+/// A run and its jobs, as `GET …/runs/{number}` returns it; also what the
+/// web UI's run pages carry (ui.rs).
+pub(crate) async fn run_view(
+    app: &App,
+    org: &str,
+    project: &str,
+    number: i64,
+) -> Result<Run, ApiError> {
+    let org_id = org_id(app, org).await?;
+    let (run, jobs) = find_run(app, org_id, project, number).await?;
+    run_to_api(app, org, org_id, run, jobs).await
 }
 
 /// Cancel a run.
@@ -372,19 +383,28 @@ pub(super) async fn get_job(
     _: Admin,
     ApiPath((org, project, number, job)): ApiPath<(String, String, i64, String)>,
 ) -> Result<Json<Job>, ApiError> {
-    let org_id = org_id(&app, &org).await?;
-    let (run, jobs) = find_run(&app, org_id, &project, number).await?;
+    Ok(Json(job_view(&app, &org, &project, number, &job).await?))
+}
+
+/// A job of a run with its attempts, as `GET …/jobs/{job}` returns it.
+pub(crate) async fn job_view(
+    app: &App,
+    org: &str,
+    project: &str,
+    number: i64,
+    job: &str,
+) -> Result<Job, ApiError> {
+    let org_id = org_id(app, org).await?;
+    let (run, jobs) = find_run(app, org_id, project, number).await?;
     let job = jobs
         .into_iter()
         .find(|j| j.name == job)
         .ok_or_else(|| ApiError::not_found(format!("run {project}#{number} has no job {job:?}")))?;
     let job_id = job.id;
     let attempts = app.store.job_attempts(org_id, job_id).await?;
-    let job = with_hints(&app, org_id, &project, vec![job])
-        .await?
-        .remove(0);
+    let job = with_hints(app, org_id, project, vec![job]).await?.remove(0);
     let mut api = [job_to_api(job)];
-    with_outputs(&app, org_id, run.id, &mut api).await?;
+    with_outputs(app, org_id, run.id, &mut api).await?;
     let [mut api] = api;
     let mut out = Vec::with_capacity(attempts.len());
     for a in attempts {
@@ -430,7 +450,7 @@ pub(super) async fn get_job(
         });
     }
     api.attempts = out;
-    Ok(Json(api))
+    Ok(api)
 }
 
 pub(super) async fn page(
