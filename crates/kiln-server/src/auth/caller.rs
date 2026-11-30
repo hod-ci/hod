@@ -1,7 +1,7 @@
 //! The caller of an API request, and the proofs that it may act
 //! (design/auth.md, section 4).
 //!
-//! [`Caller`] is an extractor: the admin token or a personal `kpat_` token
+//! [`Caller`] is an extractor: the admin token or a personal `kiln_pat_` token
 //! as a bearer token, else a web UI session's cookie, else nobody. Handlers then ask it for an
 //! [`OrgAccess`] or a [`ProjectAccess`] for the action they carry out. Those
 //! are made only here, after `kiln_auth::authorize` allowed the action, and
@@ -26,6 +26,7 @@ use super::admin::{AuthError, bearer, cookie, same_origin, session_cookie_name};
 use crate::App;
 use crate::api::ApiError;
 use crate::stream_gate::{StreamEnd, StreamSession};
+use crate::tokens::Kind;
 
 /// How recent a session's sign-in a step-up change needs.
 pub(crate) const STEP_UP: std::time::Duration = std::time::Duration::from_secs(10 * 60);
@@ -117,6 +118,14 @@ fn sign_in() -> ApiError {
     )
 }
 
+/// The 401 for a session cookie that is unknown, expired or malformed.
+fn ended() -> ApiError {
+    ApiError::new(
+        StatusCode::UNAUTHORIZED,
+        "the session has ended: sign in again",
+    )
+}
+
 impl Caller {
     /// Who sent a request: the admin token as a bearer token (a wrong one
     /// is refused with 403), else a live session's cookie, else nobody. A
@@ -139,7 +148,7 @@ impl Caller {
             writes,
         };
         if let Some(t) = bearer(headers)
-            && t.starts_with(kiln_auth::token::PREFIX)
+            && kiln_auth::token::kind_of(t) == Some(Kind::Personal)
         {
             return Caller::from_token(app, t, writes).await;
         }
@@ -159,17 +168,15 @@ impl Caller {
             }
             return Ok(caller(Principal::Anonymous));
         };
+        if !crate::tokens::valid(Kind::Session, session) {
+            return Err(ended());
+        }
         let hash = crate::tokens::hash(session);
         let live = app
             .store
             .live_session(&hash, &app.admin.fingerprint(), app.sessions)
             .await?
-            .ok_or_else(|| {
-                ApiError::new(
-                    StatusCode::UNAUTHORIZED,
-                    "the session has ended: sign in again",
-                )
-            })?;
+            .ok_or_else(ended)?;
         if !same_origin(method, headers, &app.public_url) {
             return Err(crate::api::cross_site());
         }
@@ -190,7 +197,7 @@ impl Caller {
     /// A caller with personal token `token`: its user, capped at its role,
     /// in its org only. A malformed token is refused before any lookup.
     async fn from_token(app: &App, token: &str, writes: bool) -> Result<Caller, ApiError> {
-        kiln_auth::token::check(token)
+        kiln_auth::token::check(Kind::Personal, token)
             .map_err(|e| ApiError::new(StatusCode::UNAUTHORIZED, e.to_string()))?;
         let hash = crate::tokens::hash(token);
         let t = app.store.token_auth(&hash).await?.ok_or_else(|| {

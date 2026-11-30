@@ -430,7 +430,7 @@ async fn registration_tokens_through_the_api() {
     assert_eq!(r.status(), 201);
     let once: kiln_api::RunnerToken = r.json().await.unwrap();
     let once_secret = once.token.clone().unwrap();
-    assert!(once_secret.starts_with("kreg_"), "{once_secret}");
+    assert!(once_secret.starts_with("kiln_reg_"), "{once_secret}");
     assert_eq!((once.pool.as_str(), once.one_time), ("gpu", true));
 
     let reusable: kiln_api::RunnerToken = create(json!({"expires_in": 3600}))
@@ -528,7 +528,7 @@ async fn access_tokens_need_the_runners_key() {
         .token(&f.s, r.assertion("j1"), &["linux", "gpu"])
         .await
         .unwrap();
-    assert!(tok.starts_with("kacc_"), "{tok}");
+    assert!(tok.starts_with("kiln_runner_"), "{tok}");
     // The new token works, and the runner's labels were updated with it.
     let fresh = client(&f.s, Some(&tok));
     fresh
@@ -609,7 +609,7 @@ async fn job_tokens_speak_for_their_job_until_it_ends() {
     let run = f.trigger().await;
     let r = Runner::register(&f.s, &[]).await;
     let a = r.take().await;
-    assert!(a.job_token.starts_with("kjob_"), "{}", a.job_token);
+    assert!(a.job_token.starts_with("kiln_job_"), "{}", a.job_token);
     r.push(&a, vec![log(1, 0, 0, "hello\n")]).await.unwrap();
 
     // A job token isn't a runner's access token, and speaks for its own

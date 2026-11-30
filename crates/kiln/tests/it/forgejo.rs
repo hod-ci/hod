@@ -474,7 +474,7 @@ jobs:
       GIT_TERMINAL_PROMPT: "0"
     steps:
       - name: checked out, no token left
-        run: test -f README && ! grep -rqE 'kjob_|kpush_' .git
+        run: test -f README && ! grep -rqE 'kiln_job_|kiln_push_' .git
       - name: push a tag
         run: git push origin HEAD:refs/tags/v1.0.0
         push: ["refs/tags/v*"]
@@ -608,7 +608,7 @@ async fn a_private_repository_is_cloned_through_the_server() {
 
     // The proxy serves nobody without a valid token of a running job.
     let proxy = format!("{}/git/{}", e.s.url, run.jobs[0].id);
-    let bogus = format!("Authorization: Bearer kjob_{}", "0".repeat(64));
+    let bogus = format!("Authorization: Bearer kiln_job_{}", "0".repeat(64));
     let forge = format!("Authorization: token {}", e.forgejo.token);
     for header in [None, Some(bogus.as_str()), Some(forge.as_str())] {
         assert!(!ls_remote(&proxy, header, Some(&ca)), "{header:?}");

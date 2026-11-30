@@ -1,4 +1,4 @@
-//! Personal `kpat_` tokens and the one-time codes `kiln login` trades for
+//! Personal `kiln_pat_` tokens and the one-time codes `kiln login` trades for
 //! them (design/auth.md, section 6). Tokens are stored only as hashes. A
 //! token belongs to an org membership: leaving the org deletes it.
 

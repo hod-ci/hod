@@ -69,8 +69,8 @@ doc = false
 bench = false
 
 [[bin]]
-name = "kpat_check"
-path = "fuzz_targets/kpat_check.rs"
+name = "token_check"
+path = "fuzz_targets/token_check.rs"
 test = false
 doc = false
 bench = false

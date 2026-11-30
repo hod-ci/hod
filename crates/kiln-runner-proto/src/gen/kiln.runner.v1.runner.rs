@@ -1628,7 +1628,7 @@ pub const __GET_ACCESS_TOKEN_RESPONSE_JSON_ANY: ::buffa::type_registry::JsonAnyE
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
 pub struct Credential {
-    /// Bearer token, starting with kacc_.
+    /// Bearer token, starting with kiln_runner_.
     ///
     /// Field 1: `token`
     #[serde(
@@ -4204,7 +4204,7 @@ pub struct PushGrant {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u32"
     )]
     pub step: u32,
-    /// The push token, starting with kpush_.
+    /// The push token, starting with kiln_push_.
     ///
     /// Field 2: `token`
     #[serde(

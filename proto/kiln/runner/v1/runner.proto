@@ -110,7 +110,7 @@ message GetAccessTokenResponse {
 
 // Credential is a short-lived runner access token.
 message Credential {
-  // Bearer token, starting with kacc_.
+  // Bearer token, starting with kiln_runner_.
   string token = 1 [debug_redact = true];
   // When it expires, in Unix milliseconds.
   int64 expires_at_ms = 2;
@@ -263,7 +263,7 @@ message NeededJob {
 message PushGrant {
   // The step's index in the job.
   uint32 step = 1;
-  // The push token, starting with kpush_.
+  // The push token, starting with kiln_push_.
   string token = 2 [debug_redact = true];
 }
 

@@ -1827,7 +1827,7 @@ impl ::serde::Serialize for GetAccessTokenResponseOwnedView {
 /// Credential is a short-lived runner access token.
 #[derive(Clone, Default)]
 pub struct CredentialView<'a> {
-    /// Bearer token, starting with kacc_.
+    /// Bearer token, starting with kiln_runner_.
     ///
     /// Field 1: `token`
     pub token: &'a str,
@@ -2069,7 +2069,7 @@ impl CredentialOwnedView {
     pub fn into_bytes(self) -> ::buffa::bytes::Bytes {
         self.0.into_bytes()
     }
-    /// Bearer token, starting with kacc_.
+    /// Bearer token, starting with kiln_runner_.
     ///
     /// Field 1: `token`
     #[must_use]
@@ -6270,7 +6270,7 @@ pub struct PushGrantView<'a> {
     ///
     /// Field 1: `step`
     pub step: u32,
-    /// The push token, starting with kpush_.
+    /// The push token, starting with kiln_push_.
     ///
     /// Field 2: `token`
     pub token: &'a str,
@@ -6512,7 +6512,7 @@ impl PushGrantOwnedView {
     pub fn step(&self) -> u32 {
         self.0.reborrow().step
     }
-    /// The push token, starting with kpush_.
+    /// The push token, starting with kiln_push_.
     ///
     /// Field 2: `token`
     #[must_use]

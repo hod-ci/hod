@@ -3,7 +3,7 @@
 //! need neither `--server` nor `KILN_TOKEN`. Those still win when set, so CI
 //! doesn't change.
 //!
-//! By default `kiln login` gets a personal `kpat_` token through the
+//! By default `kiln login` gets a personal `kiln_pat_` token through the
 //! browser, as RFC 8252 has native apps do: it listens on 127.0.0.1 on a
 //! port of its own, opens the server's `/cli-login` page with a PKCE
 //! challenge, and the user approves the token there. The server sends the
@@ -78,7 +78,7 @@ pub(crate) struct LoginArgs {
     #[arg(value_name = "URL")]
     url: Option<String>,
     /// Read a token from stdin instead of getting one through the browser:
-    /// a personal token (kpat_) or the admin token
+    /// a personal token (kiln_pat_) or the admin token
     #[arg(long)]
     with_token: bool,
     /// Get a token through the browser even without a terminal
@@ -466,10 +466,11 @@ mod tests {
 
     #[test]
     fn the_callback_needs_our_state() {
-        let (got, resp) = answer("GET /callback?code=kcli_1&state=st HTTP/1.1\r\nHost: x\r\n\r\n");
-        assert_eq!(got.unwrap().unwrap(), "kcli_1");
+        let (got, resp) =
+            answer("GET /callback?code=kiln_cli_1&state=st HTTP/1.1\r\nHost: x\r\n\r\n");
+        assert_eq!(got.unwrap().unwrap(), "kiln_cli_1");
         assert!(resp.starts_with("HTTP/1.1 200 OK"), "{resp}");
-        let (got, resp) = answer("GET /callback?code=kcli_1&state=other HTTP/1.1\r\n\r\n");
+        let (got, resp) = answer("GET /callback?code=kiln_cli_1&state=other HTTP/1.1\r\n\r\n");
         assert!(got.is_none());
         assert!(resp.starts_with("HTTP/1.1 404"), "{resp}");
         let (got, _) = answer("GET /favicon.ico HTTP/1.1\r\n\r\n");

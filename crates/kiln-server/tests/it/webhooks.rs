@@ -828,7 +828,7 @@ async fn push_grants_go_to_pushes_never_to_pull_requests() {
     );
     assert_eq!(a.push_grants.len(), 1);
     assert_eq!(a.push_grants[0].step, 1);
-    assert!(a.push_grants[0].token.starts_with("kpush_"));
+    assert!(a.push_grants[0].token.starts_with("kiln_push_"));
     // A push token is no job token.
     let as_job = crate::runners::client(&f.s, Some(&a.push_grants[0].token));
     let err = as_job

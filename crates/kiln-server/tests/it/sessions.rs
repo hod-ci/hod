@@ -27,7 +27,7 @@ async fn login_code(s: &TestServer) -> String {
         .unwrap();
     assert_eq!(r.status(), 201);
     let c: LoginCode = r.json().await.unwrap();
-    assert!(c.code.starts_with("klogin_"), "{c:?}");
+    assert!(c.code.starts_with("kiln_login_"), "{c:?}");
     c.code
 }
 
@@ -74,9 +74,15 @@ async fn a_login_code_signs_a_browser_in_once() {
     assert_eq!(status, 204);
     let cookie = cookie.unwrap();
     let name = cookie_name(&s);
-    assert!(cookie.starts_with(&format!("{name}=ksess_")), "{cookie}");
+    assert!(
+        cookie.starts_with(&format!("{name}=kiln_sess_")),
+        "{cookie}"
+    );
     assert_eq!(server_info(&s, &cookie).await, 200);
-    assert_eq!(server_info(&s, &format!("{name}=ksess_nope")).await, 401);
+    assert_eq!(
+        server_info(&s, &format!("{name}=kiln_sess_nope")).await,
+        401
+    );
     // Another server's cookie on the same host isn't this one's.
     let elsewhere = cookie.replacen(&name, "kiln_session_1", 1);
     assert_eq!(server_info(&s, &elsewhere).await, 401);
@@ -99,7 +105,7 @@ async fn the_admin_token_signs_a_browser_in() {
     assert_eq!(server_info(&s, &cookie.unwrap()).await, 200);
     assert_eq!(sign_in(&s, json!({ "token": "wrong" })).await, (403, None));
     assert_eq!(sign_in(&s, json!({})).await, (400, None));
-    let both = json!({ "token": TEST_TOKEN, "code": "klogin_x" });
+    let both = json!({ "token": TEST_TOKEN, "code": "kiln_login_x" });
     assert_eq!(sign_in(&s, both).await, (400, None));
 }
 
@@ -190,11 +196,13 @@ async fn sessions_end() {
     }
 
     // Made with another admin token: changing the token ends sessions.
-    let other = &format!("{}=ksess_from_an_old_token", cookie_name(&s));
+    // A well-formed token, so the store's check is what refuses it.
+    let old = kiln_server::tokens::new(kiln_server::tokens::Kind::Session).unwrap();
+    let other = &format!("{}={old}", cookie_name(&s));
     s.app
         .store
         .create_session(
-            &kiln_server::tokens::hash("ksess_from_an_old_token"),
+            &kiln_server::tokens::hash(&old),
             kiln_store::SessionOwner::Admin(b"the old token's fingerprint"),
             None,
             None,

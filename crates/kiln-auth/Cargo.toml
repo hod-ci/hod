@@ -8,12 +8,12 @@ license = "AGPL-3.0-only"
 
 [dependencies]
 crc32fast.workspace = true
-hex.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
 insta.workspace = true
 proptest.workspace = true
+regex.workspace = true
 
 [lints]
 workspace = true

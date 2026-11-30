@@ -77,11 +77,12 @@ pub(super) async fn sign_in(
     // Who the session is for: the admin token, or the user who made the
     // code, so that session ends with the user's own access.
     let owner = match (req.code, req.token) {
-        (Some(code), None) => {
+        (Some(code), None) if tokens::valid(Kind::LoginCode, &code) => {
             app.store
                 .use_login_code(&tokens::hash(&code), &admin)
                 .await?
         }
+        (Some(_), None) => None,
         (None, Some(token)) => app.admin.accepts(&token).then_some(None),
         _ => return Err(ApiError::bad_request("give exactly one of code and token")),
     };

@@ -31,6 +31,7 @@ use uuid::Uuid;
 
 use crate::App;
 use crate::runners::hash;
+use crate::tokens::Kind;
 
 /// The routes, under `/git`.
 pub(crate) fn router() -> Router<Arc<App>> {
@@ -129,9 +130,17 @@ async fn upstream(
     let token = token(headers).ok_or_else(|| {
         Refused::new(
             StatusCode::UNAUTHORIZED,
-            "this needs the job's token (Authorization: Bearer kjob_...)",
+            "this needs the job's token (Authorization: Bearer kiln_job_...)",
         )
     })?;
+    // Job and push tokens share one table: either may clone, only a push
+    // token may push.
+    if !crate::tokens::valid(Kind::Job, &token) && !crate::tokens::valid(Kind::Push, &token) {
+        return Err(Refused::new(
+            StatusCode::UNAUTHORIZED,
+            "unknown token, or its job ended or was given to another runner",
+        ));
+    }
     let t = app
         .store
         .job_by_token(&hash(&token))
@@ -447,11 +456,14 @@ mod tests {
             m.insert(header::AUTHORIZATION, v.parse().unwrap());
             m
         };
-        assert_eq!(token(&h("Bearer kjob_x")).as_deref(), Some("kjob_x"));
-        let basic = base64::engine::general_purpose::STANDARD.encode("x-token:kjob_y");
+        assert_eq!(
+            token(&h("Bearer kiln_job_x")).as_deref(),
+            Some("kiln_job_x")
+        );
+        let basic = base64::engine::general_purpose::STANDARD.encode("x-token:kiln_job_y");
         assert_eq!(
             token(&h(&format!("Basic {basic}"))).as_deref(),
-            Some("kjob_y")
+            Some("kiln_job_y")
         );
         let empty = base64::engine::general_purpose::STANDARD.encode("user:");
         assert_eq!(token(&h(&format!("Basic {empty}"))), None);

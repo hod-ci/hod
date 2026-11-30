@@ -778,7 +778,7 @@ export interface paths {
     /**
      * Create a registration token for a runner pool.
      * @description The response is the only place the secret (`token`, starting with
-     *     `kreg_`) appears; the server keeps only its hash. Runners register with
+     *     `kiln_reg_`) appears; the server keeps only its hash. Runners register with
      *     it (`KILN_RUNNER_TOKEN=<token> kiln runner start`).
      */
     post: operations['create_runner_token']
@@ -1431,7 +1431,7 @@ export interface components {
     CreatedToken: {
       /** @description What it is. */
       info: components['schemas']['PersonalToken']
-      /** @description The token, starting with `kpat_`. Send it as `Authorization: Bearer`. */
+      /** @description The token, starting with `kiln_pat_`. Send it as `Authorization: Bearer`. */
       token: string
     }
     /** @description `GET /api/v1/sessions/current`: who the caller is. Experimental. */
@@ -2088,7 +2088,7 @@ export interface components {
      *     (`kiln ui`). Experimental.
      */
     LoginCode: {
-      /** @description The code, starting with `klogin_`. Works once. */
+      /** @description The code, starting with `kiln_login_`. Works once. */
       code: string
       /**
        * Format: date-time
@@ -2555,7 +2555,7 @@ export interface components {
       /** @description The pool runners join with it. */
       pool: string
       /**
-       * @description The secret, starting with `kreg_`. Only in the response that
+       * @description The secret, starting with `kiln_reg_`. Only in the response that
        *     creates the token.
        */
       token?: string | null

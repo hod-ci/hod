@@ -1,4 +1,4 @@
-//! Personal `kpat_` tokens (design/auth.md, section 6): minting one in a
+//! Personal `kiln_pat_` tokens (design/auth.md, section 6): minting one in a
 //! browser session, listing and revoking them, and `kiln login`'s loopback
 //! flow, in which the browser approves a token and the CLI trades a
 //! one-time code and its PKCE verifier for it.
@@ -135,7 +135,8 @@ async fn mint(
     asked: &Asked,
     how: &str,
 ) -> Result<CreatedToken, ApiError> {
-    let secret = tokens::personal().map_err(|e| ApiError::internal(format!("random: {e}")))?;
+    let secret =
+        tokens::new(Kind::Personal).map_err(|e| ApiError::internal(format!("random: {e}")))?;
     let t: TokenAuth = app
         .store
         .create_token(
@@ -421,6 +422,9 @@ pub(super) async fn exchange_cli_code(
             "that code isn't valid: it works once, for a minute, with its own verifier; run kiln login again",
         )
     };
+    if !tokens::valid(Kind::CliCode, &req.code) {
+        return Err(refused());
+    }
     // The code is used up even with a wrong verifier, so it can't be
     // guessed at.
     let c = app

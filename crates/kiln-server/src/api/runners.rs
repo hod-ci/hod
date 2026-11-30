@@ -20,7 +20,7 @@ pub(super) const MAX_TOKEN_SECS: u64 = 366 * 24 * 3600;
 /// Create a registration token for a runner pool.
 ///
 /// The response is the only place the secret (`token`, starting with
-/// `kreg_`) appears; the server keeps only its hash. Runners register with
+/// `kiln_reg_`) appears; the server keeps only its hash. Runners register with
 /// it (`KILN_RUNNER_TOKEN=<token> kiln runner start`).
 #[utoipa::path(
     post,

@@ -55,7 +55,7 @@ pub enum Principal {
     ServerAdmin,
     /// A signed-in user. Whether they are a server admin is in [`Grants`].
     User(UserId),
-    /// A user's personal token (`kpat_`): what the user may do, capped at
+    /// A user's personal token (`kiln_pat_`): what the user may do, capped at
     /// `cap`, in the one org the token is for. The server checks the org;
     /// here a token is never a server admin, and never mints a token.
     Token {

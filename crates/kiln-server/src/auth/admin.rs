@@ -188,8 +188,11 @@ mod tests {
 
     #[test]
     fn reads_cookies() {
-        let h = with(&[("cookie", "a=1; kiln_session=ksess_x"), ("cookie", "b=2")]);
-        assert_eq!(cookie(&h, "kiln_session"), Some("ksess_x"));
+        let h = with(&[
+            ("cookie", "a=1; kiln_session=kiln_sess_x"),
+            ("cookie", "b=2"),
+        ]);
+        assert_eq!(cookie(&h, "kiln_session"), Some("kiln_sess_x"));
         assert_eq!(cookie(&h, "b"), Some("2"));
         assert_eq!(cookie(&h, "kiln"), None);
         assert_eq!(

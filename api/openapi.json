@@ -4002,7 +4002,7 @@
           "runners"
         ],
         "summary": "Create a registration token for a runner pool.",
-        "description": "The response is the only place the secret (`token`, starting with\n`kreg_`) appears; the server keeps only its hash. Runners register with\nit (`KILN_RUNNER_TOKEN=<token> kiln runner start`).",
+        "description": "The response is the only place the secret (`token`, starting with\n`kiln_reg_`) appears; the server keeps only its hash. Runners register with\nit (`KILN_RUNNER_TOKEN=<token> kiln runner start`).",
         "operationId": "create_runner_token",
         "parameters": [
           {
@@ -6116,7 +6116,7 @@
           },
           "token": {
             "type": "string",
-            "description": "The token, starting with `kpat_`. Send it as `Authorization: Bearer`."
+            "description": "The token, starting with `kiln_pat_`. Send it as `Authorization: Bearer`."
           }
         }
       },
@@ -7394,7 +7394,7 @@
         "properties": {
           "code": {
             "type": "string",
-            "description": "The code, starting with `klogin_`. Works once."
+            "description": "The code, starting with `kiln_login_`. Works once."
           },
           "expires_at": {
             "type": "string",
@@ -8295,7 +8295,7 @@
               "string",
               "null"
             ],
-            "description": "The secret, starting with `kreg_`. Only in the response that\ncreates the token."
+            "description": "The secret, starting with `kiln_reg_`. Only in the response that\ncreates the token."
           },
           "used_at": {
             "type": [
@@ -8979,7 +8979,7 @@
       "bearer_token": {
         "type": "http",
         "scheme": "bearer",
-        "description": "The admin token (`KILN_ADMIN_TOKEN`), or a personal token (`kpat_`) acting for its user in one org, capped at its role. What a caller may do follows its roles (design/auth.md)."
+        "description": "The admin token (`KILN_ADMIN_TOKEN`), or a personal token (`kiln_pat_`) acting for its user in one org, capped at its role. What a caller may do follows its roles (design/auth.md)."
       },
       "session_cookie": {
         "type": "apiKey",

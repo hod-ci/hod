@@ -238,7 +238,10 @@ async fn login_through_the_browser_saves_a_personal_token() {
         "{said:?}"
     );
     let saved = std::fs::read_to_string(dir.join("hosts.yaml")).unwrap();
-    assert!(saved.contains("kpat_") && saved.contains("acme"), "{saved}");
+    assert!(
+        saved.contains("kiln_pat_") && saved.contains("acme"),
+        "{saved}"
+    );
 
     let d = dir.clone();
     let url = s.url.clone();

@@ -1,6 +1,6 @@
 //! The servers `kiln login` saved, in `hosts.yaml` (design/cli.md,
 //! phase A; design/auth.md, section 6): one entry per server URL with its
-//! current org, a personal `kpat_` token for each org logged in to (a
+//! current org, a personal `kiln_pat_` token for each org logged in to (a
 //! token works in one org, as Buildkite's CLI keeps them), a token for
 //! every org (the admin token, or one pasted with `--with-token`), and the
 //! current server, the one used when neither `--server` nor `KILN_SERVER`
@@ -42,7 +42,7 @@ pub(crate) struct Host {
 /// A personal token `kiln login` saved for one org.
 #[derive(Debug, Clone)]
 pub(crate) struct OrgToken {
-    /// The `kpat_` token.
+    /// The `kiln_pat_` token.
     pub(crate) token: SecretString,
     /// Its ID, to revoke it on `kiln logout`.
     pub(crate) id: Option<String>,
@@ -282,7 +282,7 @@ mod tests {
                 orgs: BTreeMap::from([(
                     "acme".into(),
                     OrgToken {
-                        token: "kpat_x".into(),
+                        token: "kiln_pat_x".into(),
                         id: Some("0190".into()),
                         expires_at: Some("2026-12-30T00:00:00Z".into()),
                     },
@@ -310,12 +310,12 @@ mod tests {
     #[test]
     fn org_tokens_come_first() {
         let h = Hosts::parse(
-            "hosts:\n  https://x:\n    org: acme\n    orgs:\n      acme: {token: kpat_a}\n      beta: {token: kpat_b}\n",
+            "hosts:\n  https://x:\n    org: acme\n    orgs:\n      acme: {token: kiln_pat_a}\n      beta: {token: kiln_pat_b}\n",
         )
         .unwrap();
         let h = &h.hosts["https://x"];
         let t = |org| h.token_for(org).map(|(t, _)| t.expose_secret().to_string());
-        assert_eq!(t(Some("beta")).as_deref(), Some("kpat_b"));
+        assert_eq!(t(Some("beta")).as_deref(), Some("kiln_pat_b"));
         assert_eq!(t(Some("other")), None);
         // An old file's token, for every org.
         let old = Hosts::parse("hosts:\n  https://x: {token: admin, org: acme}\n").unwrap();

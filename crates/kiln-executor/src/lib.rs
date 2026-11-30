@@ -836,12 +836,12 @@ mod tests {
             script: "git push".into(),
             dir: String::new(),
             env: vec![("CI".into(), "true".into())],
-            secret_env: vec![("GIT_CONFIG_VALUE_0".into(), "Bearer kjob_secret".into())],
+            secret_env: vec![("GIT_CONFIG_VALUE_0".into(), "Bearer kiln_job_secret".into())],
             ..Default::default()
         };
         let debug = format!("{step:?}");
         assert!(debug.contains("GIT_CONFIG_VALUE_0"), "{debug}");
-        assert!(!debug.contains("kjob_secret"), "{debug}");
+        assert!(!debug.contains("kiln_job_secret"), "{debug}");
     }
 
     #[test]

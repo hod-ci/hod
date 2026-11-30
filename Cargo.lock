@@ -3725,9 +3725,9 @@ name = "kiln-auth"
 version = "0.0.0"
 dependencies = [
  "crc32fast",
- "hex",
  "insta",
  "proptest",
+ "regex",
  "uuid",
 ]
 

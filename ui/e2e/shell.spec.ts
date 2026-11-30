@@ -78,7 +78,7 @@ test('the theme menu, signing out, and signing in with the token', async ({ page
   await expect(page).toHaveURL(/\/login\?next=/)
 
   // A used code says so.
-  await page.goto('/login?code=klogin_0000')
+  await page.goto('/login?code=kiln_login_0000')
   await expect(page.getByRole('alert')).toContainText('Sign-in links work once')
 
   await page.getByLabel('Admin token').fill('wrong')

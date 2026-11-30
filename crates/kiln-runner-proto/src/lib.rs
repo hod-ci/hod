@@ -31,10 +31,10 @@ mod tests {
     #[test]
     fn secrets_stay_out_of_debug_output() {
         let assignment = ir::JobAssignment {
-            job_token: "kjob_secret-job-token".into(),
+            job_token: "kiln_job_secret-job-token".into(),
             push_grants: vec![ir::PushGrant {
                 step: 3,
-                token: "kpush_secret-grant".into(),
+                token: "kiln_push_secret-grant".into(),
                 ..Default::default()
             }],
             secrets: vec![ir::SecretValue {
@@ -45,11 +45,11 @@ mod tests {
             ..Default::default()
         };
         let credential = ir::Credential {
-            token: "kacc_secret-access".into(),
+            token: "kiln_runner_secret-access".into(),
             ..Default::default()
         };
         let register = ir::RegisterRunnerRequest {
-            registration_token: "kreg_secret-registration".into(),
+            registration_token: "kiln_reg_secret-registration".into(),
             ..Default::default()
         };
         let assertion = ir::GetAccessTokenRequest {

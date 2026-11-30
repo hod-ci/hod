@@ -75,7 +75,7 @@ impl Modify for Credentials {
         let components = openapi.components.get_or_insert_with(Default::default);
         let mut bearer = Http::new(HttpAuthScheme::Bearer);
         bearer.description = Some(
-            "The admin token (`KILN_ADMIN_TOKEN`), or a personal token (`kpat_`) acting for its user in one org, capped at its role. What a caller may do follows its roles (design/auth.md).".into(),
+            "The admin token (`KILN_ADMIN_TOKEN`), or a personal token (`kiln_pat_`) acting for its user in one org, capped at its role. What a caller may do follows its roles (design/auth.md).".into(),
         );
         components.add_security_scheme("bearer_token", SecurityScheme::Http(bearer));
         // The web UI's session (rest-api.md, section 7): `__Host-kiln_session`

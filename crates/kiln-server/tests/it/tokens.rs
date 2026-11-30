@@ -121,7 +121,7 @@ async fn a_token_is_no_more_than_its_user_and_the_org_allow() {
     assert_eq!(made.info.role, kiln_api::TokenRole::Manage);
     let days = (made.info.expires_at - made.info.created_at).whole_days();
     assert_eq!(days, 30);
-    assert!(made.token.starts_with("kpat_"));
+    assert!(made.token.starts_with("kiln_pat_"));
 
     let (status, _) = call(
         &t,

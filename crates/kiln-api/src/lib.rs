@@ -173,7 +173,7 @@ pub struct ServerInfo {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct LoginCode {
-    /// The code, starting with `klogin_`. Works once.
+    /// The code, starting with `kiln_login_`. Works once.
     pub code: String,
     /// When it stops working: a minute after it was made.
     #[serde(with = "time::serde::rfc3339")]
@@ -850,7 +850,7 @@ pub struct RunnerToken {
     #[serde(with = "time::serde::rfc3339")]
     #[cfg_attr(feature = "openapi", schema(value_type = String, format = DateTime))]
     pub created_at: OffsetDateTime,
-    /// The secret, starting with `kreg_`. Only in the response that
+    /// The secret, starting with `kiln_reg_`. Only in the response that
     /// creates the token.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub token: Option<String>,
@@ -1609,7 +1609,7 @@ impl TokenRole {
 }
 
 /// Every personal token starts with this.
-pub const PERSONAL_TOKEN_PREFIX: &str = "kpat_";
+pub const PERSONAL_TOKEN_PREFIX: &str = "kiln_pat_";
 
 /// A personal token, without its secret.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1674,7 +1674,7 @@ pub struct CreateToken {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct CreatedToken {
-    /// The token, starting with `kpat_`. Send it as `Authorization: Bearer`.
+    /// The token, starting with `kiln_pat_`. Send it as `Authorization: Bearer`.
     pub token: String,
     /// What it is.
     pub info: PersonalToken,

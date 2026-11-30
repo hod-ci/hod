@@ -61,7 +61,7 @@ struct Cli {
 enum Cmd {
     /// Run jobs for a Kiln server (needs KILN_RUNNER_TOKEN to register)
     #[command(after_help = "Examples:
-  KILN_RUNNER_TOKEN=kreg_… kiln-runner start --server https://ci.example.com
+  KILN_RUNNER_TOKEN=kiln_reg_… kiln-runner start --server https://ci.example.com
   kiln-runner start --server https://ci.example.com --labels linux,amd64,gpu --slots 2
   kiln-runner start --server https://ci.example.com --ephemeral   take one job, then exit")]
     Start(Box<supervisor::RunnerArgs>),

@@ -159,6 +159,11 @@ impl Runners {
     async fn runner(&self, ctx: &RequestContext) -> Result<(OrgId, Runner), ConnectError> {
         let token = crate::auth::bearer(ctx.headers())
             .ok_or_else(|| ConnectError::unauthenticated("no runner access token"))?;
+        if !crate::tokens::valid(crate::tokens::Kind::Runner, token) {
+            return Err(ConnectError::unauthenticated(
+                "unknown or expired runner access token",
+            ));
+        }
         self.app()
             .store
             .runner_by_access_token(&hash(token))
@@ -177,9 +182,9 @@ impl Runners {
         completing: bool,
     ) -> Result<kiln_store::JobToken, ConnectError> {
         let token = crate::auth::bearer(ctx.headers())
-            .filter(|t| t.starts_with(crate::tokens::Kind::Job.prefix()))
+            .filter(|t| crate::tokens::valid(crate::tokens::Kind::Job, t))
             .ok_or_else(|| {
-                ConnectError::unauthenticated("this needs the job's token (kjob_...)")
+                ConnectError::unauthenticated("this needs the job's token (kiln_job_...)")
             })?;
         let store = &self.app().store;
         let found = if completing {
@@ -543,6 +548,16 @@ impl RunnerService for Runners {
         if req.registration_token.is_empty() {
             return Err(ConnectError::unauthenticated("no registration token"));
         }
+        // The configured bootstrap token (KILN_RUNNER_TOKEN) is any string
+        // of 32+ characters the operator chose, so only a token in Kiln's
+        // format is checked before the lookup.
+        if kiln_auth::token::kind_of(&req.registration_token).is_some()
+            && !crate::tokens::valid(crate::tokens::Kind::Registration, &req.registration_token)
+        {
+            return Err(ConnectError::unauthenticated(
+                "unknown or expired registration token",
+            ));
+        }
         let key: [u8; 32] = req.public_key.as_slice().try_into().map_err(|_| {
             ConnectError::invalid_argument(
                 "public_key must be an Ed25519 public key (32 bytes); upgrade the runner",
@@ -551,7 +566,7 @@ impl RunnerService for Runners {
         kiln_runner_proto::identity::VerifyingKey::from_bytes(&key)
             .map_err(|_| ConnectError::invalid_argument("public_key isn't a valid Ed25519 key"))?;
         let info = runner_info(req.info.as_option())?;
-        let token = new_token(crate::tokens::Kind::Access)?;
+        let token = new_token(crate::tokens::Kind::Runner)?;
         let ttl = self.app().runner.access_token_ttl;
         let name = info.name.clone();
         let registered = self
@@ -644,7 +659,7 @@ impl RunnerService for Runners {
         let jti_expires = time::OffsetDateTime::from_unix_timestamp(claims.expires_at)
             .map_err(|_| refuse("exp out of range".into()))?;
         let info = runner_info(req.info.as_option())?;
-        let token = new_token(crate::tokens::Kind::Access)?;
+        let token = new_token(crate::tokens::Kind::Runner)?;
         let ttl = self.app().runner.access_token_ttl;
         let issued = self
             .app()
