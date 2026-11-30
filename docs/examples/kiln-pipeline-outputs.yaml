@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=../../crates/kiln-pipeline/schema/pipeline.json
 # Typed outputs (pipeline-format.md, section 15): `plan` works out what this
 # run should do, once, and the jobs after it read the answer with types that
 # are checked when the pipeline compiles.

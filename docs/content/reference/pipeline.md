@@ -7,7 +7,7 @@ description: "Every key of .kiln/pipeline.yaml: its type, its default and an exa
 
 A pipeline is the YAML file `.kiln/pipeline.yaml` at the root of a repository. This page lists every key the format has. [A first pipeline](../start/first-pipeline.md) introduces them in order, with the event fields and variables Kiln gives you.
 
-The format is version 0. Every example on this page is a complete pipeline, compiled by Kiln's tests.
+The format is version 0. Every example on this page is a complete pipeline, compiled by Kiln's tests. Editors can complete and check pipelines with the format's JSON Schema: see [Editor support](../start/editor.md).
 
 ## Rules for every key
 

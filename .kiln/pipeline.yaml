@@ -1,3 +1,4 @@
+# yaml-language-server: $schema=../crates/kiln-pipeline/schema/pipeline.json
 # Kiln's own pipeline. Kiln will build itself with this at v0.1 (VISION.md).
 # Kiln is Rust; Go is only a build tool, for buf and the CEL checker module (ADR-0007).
 version: 0
@@ -90,7 +91,7 @@ jobs:
   # and the build, which fails on dead links and anchors. It reads
   # api/openapi.json for the API reference page.
   docs:
-    if: changed("docs/**", "api/openapi.json", "ui/scripts/licences.mjs", ".kiln/pipeline.yaml")
+    if: changed("docs/**", "api/openapi.json", "crates/kiln-pipeline/schema/**", "ui/scripts/licences.mjs", ".kiln/pipeline.yaml")
     image: node:24-slim
     cache:
       - paths: [/opt/pnpm-store]

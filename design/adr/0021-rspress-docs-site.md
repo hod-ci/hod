@@ -24,7 +24,7 @@ Kiln's user docs are loose Markdown files in `docs/`, next to the internal desig
 ## Decision
 - **Rspress 2** builds the site.
 - **The site lives in this repository, in `docs/`.** The internal docs move to a top-level `design/` (`design/adr/` for these records).
-- **Generated reference is committed and checked:** the CLI and runner references from clap, the REST API from `api/openapi.json` (shown with Scalar), and later a JSON Schema for pipeline files from the protos.
+- **Generated reference is committed and checked:** the CLI and runner references from clap, the REST API from `api/openapi.json` (shown with Scalar), and a JSON Schema for pipeline files. That one is written by hand, since the protos describe the compiled IR and not the YAML's shorthands, and tests check it against the compiler's key lists.
 - **The prose is CC-BY-4.0, and code samples are Apache-2.0.**
 - **CI builds and checks the site; nothing is deployed** until the repository is public.
 

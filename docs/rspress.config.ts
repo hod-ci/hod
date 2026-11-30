@@ -1,9 +1,9 @@
 import path from 'node:path'
 import { defineConfig } from '@rspress/core'
 
-// Kiln's docs site (design/docs-site.md). Pages live in content/; the
-// API reference reads content/public/openapi.json, copied from api/ by
-// scripts/openapi.mjs before every build.
+// Kiln's docs site (design/docs-site.md). Pages live in content/;
+// scripts/public.mjs copies the OpenAPI document and the pipeline JSON
+// Schema into content/public/ before every build.
 export default defineConfig({
   root: 'content',
   title: 'Kiln',
@@ -11,8 +11,8 @@ export default defineConfig({
     'Self-hosted, open-source CI/CD. Pipelines are typed and checked before they run, run the same on your laptop as on the server, and skip steps whose inputs did not change.',
   globalStyles: path.join(import.meta.dirname, 'theme/kiln.css'),
   markdown: {
-    // public/openapi.json is a static file, not a page.
-    link: { checkDeadLinks: { excludes: ['/openapi.json'] } },
+    // Files in public/ are static files, not pages.
+    link: { checkDeadLinks: { excludes: ['/openapi.json', '/schema/pipeline.json'] } },
   },
   llms: {
     // The default index, with a note on where the two contracts are.
@@ -24,6 +24,7 @@ export default defineConfig({
         '',
         'Pipelines are YAML files; the full syntax is in /reference/pipeline.md.',
         'The REST API is described by the OpenAPI document at /openapi.json.',
+        'Pipeline files have a JSON Schema at /schema/pipeline.json.',
         ...sections.flatMap((section) => [
           '',
           `## ${section.title}`,

@@ -1,6 +1,6 @@
 # Docs site
 
-Planned 2026-11-30; phase 1 built 2026-11-30 (branch docs-site-p1). Two phases: the site (phase 1) and a JSON Schema for pipeline files (phase 2). Hosting waits for the repo to go public, and versioned docs for the first stable release. The tool choice is [ADR-0021](adr/0021-rspress-docs-site.md).
+Planned 2026-11-30; phases 1 and 2 built 2026-11-30 (branch docs-site-p1). Two phases: the site (phase 1) and a JSON Schema for pipeline files (phase 2). Hosting waits for the repo to go public, and versioned docs for the first stable release. The tool choice is [ADR-0021](adr/0021-rspress-docs-site.md).
 
 Before phase 1, Kiln's user docs were loose Markdown files, `docs/getting-started.md`, `docs/self-hosting.md` and `docs/reference/`, next to the internal docs (ADRs, design docs, research) in `docs/`, and nothing turned them into a site. This plan gives Kiln a docs site built from the repository, keeps the reference generated from the code, and makes every page readable by coding agents as well as people.
 
@@ -100,7 +100,8 @@ The rule: **generated files are committed, and a check fails when a fresh copy d
 
 - **CLI and runner reference.** `just cli-docs` writes `docs/content/reference/cli.md` and `runner.md`. The up-to-date tests change their paths: `crates/kiln/src/help.rs` and `crates/kiln-runner/src/main.rs`. The `__docs` commands write Rspress frontmatter (`title`, `description`) and no HTML comment, which MDX can't parse.
 - **REST API reference.** The site's build copies `api/openapi.json` to `docs/content/public/openapi.json` (Rspress serves `public/` from the pages' root) (gitignored: it's a build input, and `api/openapi.json` stays the one committed copy). `reference/api.mdx` renders it with Scalar (`@scalar/api-reference-react`, MIT) inside `<BrowserOnly>`, since Rspress renders every page on the server to produce its Markdown. The Markdown copy of that page links to `/openapi.json`, which agents read directly; that link is excluded from the dead-link check. Scalar's toolbar, telemetry, hosted AI and MCP are turned off.
-- **Pipeline reference** is hand-written in phase 1 and checked against a generated JSON Schema in phase 2.
+- **Pipeline reference** is hand-written in phase 1. A test fails when it doesn't name a key of the pipeline JSON Schema (phase 2).
+- **Pipeline JSON Schema** (phase 2) is the exception to the rule: written by hand, like Woodpecker's, Buildkite's and GitLab's, because the protos describe the compiled IR, which has none of the YAML's shorthands (`cache: [npm]`, `retry: 3`, `redis: redis:7`). Tests stand in for generation instead (section 10).
 
 ## 6. Agent-readable output
 
@@ -153,14 +154,18 @@ Built 2026-11-30 as five commits: the move, the Rspress setup, the pages and ref
 - [x] The pipeline reference, hand-written from [pipeline-format.md](pipeline-format.md) and the compiler's key lists: every key, its type, its default, and an example. Every example is a whole pipeline, compiled by `doc_pipelines_validate`; the component examples are included from `docs/examples/`.
 
 ### Phase 2: JSON Schema
-- [ ] Generate a JSON Schema for pipeline files from the protos ([ADR-0001](adr/0001-protobuf-ir.md) says editor support comes from the protos). It's committed and checked like the other generated files.
-- [ ] Editor autocomplete: a `# yaml-language-server: $schema=` line in examples, and a SchemaStore entry once the repo is public.
-- [ ] A test fails when the pipeline reference doesn't mention a key in the schema.
+Built 2026-11-30 as four commits.
+
+- [x] **The schema:** `crates/kiln-pipeline/schema/pipeline.json`, draft-07 (what the YAML language server and JetBrains support best), written by hand, as `kiln_pipeline::PIPELINE_SCHEMA`. Every mapping refuses unknown keys, including the ones v0 doesn't support yet. The compiler's key lists moved into `kiln_pipeline::keys` so tests can read them.
+- [x] **Tests** (`crates/kiln-pipeline/tests/it/schema.rs`, with the `jsonschema` crate): each mapping's keys equal the compiler's, and the enums its values; Kiln's own pipeline, the examples and every pipeline in the README and the docs pass; near-misses the compiler refuses fail; the pipeline reference names every key.
+- [x] **Where editors get it:** `kiln schema pipeline` prints the one matching the CLI, and the site serves `/schema/pipeline.json` (copied in by `docs/scripts/public.mjs`). The [Editor support](../docs/content/start/editor.md) page explains the `# yaml-language-server: $schema=` line; Kiln's own pipeline and the examples use it.
+- [ ] A schema for `component.yaml`, when component authors need it.
 
 ### When the repo goes public
 - [ ] Choose the host and domain. The candidates are GitHub Pages, Cloudflare Pages and Netlify; this choice is the user's.
 - [ ] Deploy from Kiln's own pipeline, with a preview per pull request.
 - [ ] Serve Markdown for `Accept: text/markdown`.
+- [ ] Add the pipeline schema to SchemaStore, matched to `.kiln/pipeline.yaml`, so editors find it with no comment in the file.
 
 ### At the first stable release
 - [ ] Turn on `multiVersion`. Each release copies `docs/content` and the current `openapi.json` into its version's folder, so an old version's API page shows that version's API.

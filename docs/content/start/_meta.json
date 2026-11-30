@@ -1,6 +1,7 @@
 [
   "index",
   "first-pipeline",
+  "editor",
   "running",
   "troubleshooting",
   "from-github-actions"
