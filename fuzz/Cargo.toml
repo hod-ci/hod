@@ -17,6 +17,7 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 buffa = { version = "0.9.2", features = ["json"] }
 http = "1"
+kiln-auth = { path = "../crates/kiln-auth" }
 kiln-cel = { path = "../crates/kiln-cel" }
 kiln-engine = { path = "../crates/kiln-engine" }
 kiln-forge = { path = "../crates/kiln-forge" }
@@ -63,6 +64,13 @@ bench = false
 [[bin]]
 name = "log_model"
 path = "fuzz_targets/log_model.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "kpat_check"
+path = "fuzz_targets/kpat_check.rs"
 test = false
 doc = false
 bench = false

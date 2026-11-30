@@ -187,7 +187,7 @@ fn expected(principal: Principal, grants: &Grants, action: Action) -> Option<Sta
         Ok(()) => None,
         Err(Denied::SignIn) => Some(StatusCode::UNAUTHORIZED),
         Err(Denied::NotVisible) => Some(StatusCode::NOT_FOUND),
-        Err(Denied::Needs(_)) => Some(StatusCode::FORBIDDEN),
+        Err(Denied::Needs(_) | Denied::NeedsBrowser) => Some(StatusCode::FORBIDDEN),
     }
 }
 

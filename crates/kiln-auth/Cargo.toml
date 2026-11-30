@@ -7,6 +7,8 @@ publish.workspace = true
 license = "AGPL-3.0-only"
 
 [dependencies]
+crc32fast.workspace = true
+hex.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]

@@ -183,10 +183,7 @@ impl Caller {
 
     /// The signed-in user, if the caller is one (not the admin token).
     pub(crate) fn user(&self) -> Option<UserId> {
-        match self.principal {
-            Principal::User(u) => Some(u),
-            Principal::Anonymous | Principal::ServerAdmin => None,
-        }
+        self.principal.user()
     }
 
     /// The org named `name`, if the caller may do `action` there.
@@ -278,9 +275,9 @@ impl Caller {
 
     /// Who to record as having done something.
     pub(crate) fn audit_actor(&self) -> AuditActor {
-        match self.principal {
-            Principal::User(u) => AuditActor::User(u),
-            Principal::ServerAdmin | Principal::Anonymous => AuditActor::AdminToken,
+        match self.principal.user() {
+            Some(u) => AuditActor::User(u),
+            None => AuditActor::AdminToken,
         }
     }
 
@@ -343,6 +340,10 @@ impl Caller {
             Denied::SignIn => sign_in(),
             Denied::NotVisible => ApiError::not_found(missing()),
             Denied::Needs(need) => ApiError::new(StatusCode::FORBIDDEN, format!("needs {need}")),
+            Denied::NeedsBrowser => ApiError::new(
+                StatusCode::FORBIDDEN,
+                "a token can't do this: sign in with a browser",
+            ),
         })
     }
 }

@@ -5,6 +5,13 @@ use super::*;
 
 const USER: Principal = Principal::User(UserId(Uuid::nil()));
 
+const fn token(cap: TokenRole) -> Principal {
+    Principal::Token {
+        user: UserId(Uuid::nil()),
+        cap,
+    }
+}
+
 /// The callers in the table, with what they were granted on a private
 /// project in an org whose default project role is `run`.
 fn callers(public: bool) -> Vec<(&'static str, Principal, Grants)> {
@@ -47,6 +54,32 @@ fn callers(public: bool) -> Vec<(&'static str, Principal, Grants)> {
             },
         ),
         ("admin token", Principal::ServerAdmin, g),
+        (
+            "owner's read token",
+            token(TokenRole::Read),
+            member(Role::Owner),
+        ),
+        (
+            "owner's run token",
+            token(TokenRole::Run),
+            member(Role::Owner),
+        ),
+        (
+            "owner's manage token",
+            token(TokenRole::Manage),
+            member(Role::Owner),
+        ),
+        (
+            "owner's owner token",
+            token(TokenRole::Owner),
+            member(Role::Owner),
+        ),
+        (
+            "viewer's owner token",
+            token(TokenRole::Owner),
+            member(Role::Viewer),
+        ),
+        ("non-member's token", token(TokenRole::Owner), g),
     ]
 }
 
@@ -56,6 +89,7 @@ fn cell(r: Result<(), Denied>) -> &'static str {
         Err(Denied::SignIn) => "401",
         Err(Denied::NotVisible) => "404",
         Err(Denied::Needs(_)) => "403",
+        Err(Denied::NeedsBrowser) => "403 browser",
     }
 }
 
@@ -63,14 +97,23 @@ fn cell(r: Result<(), Denied>) -> &'static str {
 /// each caller gets for each action, on a private and on a public project.
 fn table(public: bool) -> String {
     let callers = callers(public);
-    let mut out = String::from("| action | needs |");
+    let mut out = String::from("| action | needs | fresh |");
     for (name, ..) in &callers {
         out.push_str(&format!(" {name} |"));
     }
     out.push_str("\n|---|---|");
-    out.push_str(&"---|".repeat(callers.len()));
+    out.push_str(&"---|".repeat(callers.len() + 1));
     for &action in Action::ALL {
-        out.push_str(&format!("\n| {} | {} |", action.as_str(), required(action)));
+        let fresh = match freshness(action) {
+            Freshness::Any => "",
+            Freshness::Recent => "step-up",
+            Freshness::RecentBrowser => "browser step-up",
+        };
+        out.push_str(&format!(
+            "\n| {} | {} | {fresh} |",
+            action.as_str(),
+            required(action)
+        ));
         for (_, p, g) in &callers {
             out.push_str(&format!(" {} |", cell(authorize(*p, g, action))));
         }
@@ -97,6 +140,10 @@ fn roles_parse_from_their_names() {
     for r in ProjectRole::ALL {
         assert_eq!(r.as_str().parse::<ProjectRole>(), Ok(r));
     }
+    for r in TokenRole::ALL {
+        assert_eq!(r.as_str().parse::<TokenRole>(), Ok(r));
+    }
+    assert!("admin".parse::<TokenRole>().is_err());
     assert!("admin".parse::<Role>().is_err());
     assert!("Owner".parse::<Role>().is_err());
     assert!("write".parse::<ProjectRole>().is_err());
@@ -127,6 +174,10 @@ fn any_grants() -> impl Strategy<Value = Grants> {
                 public,
             },
         )
+}
+
+fn any_cap() -> impl Strategy<Value = TokenRole> {
+    prop::sample::select(TokenRole::ALL.to_vec())
 }
 
 fn any_action() -> impl Strategy<Value = Action> {
@@ -172,6 +223,49 @@ proptest! {
         }
     }
 
+    /// A token never does more than its user could, nor more than its cap
+    /// allows a user who holds exactly that role.
+    #[test]
+    fn tokens_never_exceed_their_user_or_their_cap(
+        g in any_grants(),
+        cap in any_cap(),
+        action in any_action(),
+    ) {
+        if authorize(token(cap), &g, action).is_ok() {
+            prop_assert!(authorize(USER, &g, action).is_ok(), "{g:?} {cap:?} {action:?}");
+            prop_assert!(required(action) != Need::ServerAdmin);
+            let capped = Grants {
+                server_admin: false,
+                org_role: Some(cap.org_cap()),
+                org_default: cap.project_cap(),
+                project_role: Some(cap.project_cap()),
+                ..g
+            };
+            prop_assert!(authorize(USER, &capped, action).is_ok(), "{capped:?} {action:?}");
+        }
+        prop_assert!(org_role(token(cap), &g) <= org_role(USER, &g));
+        prop_assert!(project_role(token(cap), &g) <= project_role(USER, &g));
+    }
+
+    /// Raising a token's cap never takes an action away.
+    #[test]
+    fn a_higher_cap_never_loses_an_action(g in any_grants(), cap in any_cap(), action in any_action()) {
+        if authorize(token(cap), &g, action).is_ok() {
+            for higher in TokenRole::ALL.into_iter().filter(|&h| h >= cap) {
+                prop_assert!(authorize(token(higher), &g, action).is_ok(), "{higher:?} {action:?}");
+            }
+        }
+    }
+
+    /// A token never mints a token, nor does anything a server admin
+    /// alone may.
+    #[test]
+    fn tokens_never_mint_tokens(g in any_grants(), cap in any_cap()) {
+        let r = authorize(token(cap), &g, Action::TokenCreate);
+        prop_assert!(matches!(r, Err(Denied::NeedsBrowser | Denied::NotVisible | Denied::Needs(_))));
+        prop_assert!(authorize(token(cap), &g, Action::Users).is_err());
+    }
+
     /// The admin token and server-admin users may do everything.
     #[test]
     fn server_admins_may_do_everything(g in any_grants(), action in any_action()) {
@@ -198,7 +292,7 @@ proptest! {
             match authorize(USER, &g, action) {
                 Err(Denied::NotVisible) => prop_assert!(project_role(USER, &g).is_none()),
                 Err(Denied::Needs(_)) => prop_assert!(project_role(USER, &g).is_some()),
-                Err(Denied::SignIn) => prop_assert!(false, "a user is never told to sign in"),
+                Err(Denied::SignIn | Denied::NeedsBrowser) => prop_assert!(false, "a user is never told to sign in or use a browser"),
                 Ok(()) => {}
             }
         }
