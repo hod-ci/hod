@@ -1,0 +1,17 @@
+[package]
+name = "kiln-auth"
+description = "Who may do what: roles, actions and the one authorization check (docs/design/auth.md, ADR-0020)"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+license = "AGPL-3.0-only"
+
+[dependencies]
+uuid.workspace = true
+
+[dev-dependencies]
+insta.workspace = true
+proptest.workspace = true
+
+[lints]
+workspace = true

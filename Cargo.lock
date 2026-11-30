@@ -3567,6 +3567,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "kiln-auth"
+version = "0.0.0"
+dependencies = [
+ "insta",
+ "proptest",
+ "uuid",
+]
+
+[[package]]
 name = "kiln-cel"
 version = "0.0.0"
 dependencies = [

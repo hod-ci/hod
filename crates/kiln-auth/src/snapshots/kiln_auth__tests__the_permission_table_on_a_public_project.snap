@@ -1,0 +1,27 @@
+---
+source: crates/kiln-auth/src/tests.rs
+expression: table(true)
+---
+| action | needs | anonymous | non-member | viewer | viewer + manage | member | member (default read) | owner | server admin user | admin token |
+|---|---|---|---|---|---|---|---|---|---|---|
+| RunRead | the read role on the project | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| RunTrigger | the run role on the project | 401 | 403 | 403 | yes | yes | 403 | yes | yes | yes |
+| RunCancel | the run role on the project | 401 | 403 | 403 | yes | yes | 403 | yes | yes | yes |
+| RunRerun | the run role on the project | 401 | 403 | 403 | yes | yes | 403 | yes | yes | yes |
+| ScheduleRead | the read role on the project | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| ScheduleWrite | the manage role on the project | 401 | 403 | 403 | yes | 403 | 403 | yes | yes | yes |
+| ProjectSecretRead | the manage role on the project | 401 | 403 | 403 | yes | 403 | 403 | yes | yes | yes |
+| ProjectSecretWrite | the manage role on the project | 401 | 403 | 403 | yes | 403 | 403 | yes | yes | yes |
+| ProjectSettings | the manage role on the project | 401 | 403 | 403 | yes | 403 | 403 | yes | yes | yes |
+| ProjectMembers | the manage role on the project | 401 | 403 | 403 | yes | 403 | 403 | yes | yes | yes |
+| OrgBrowse | read access to a project in the org | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| OrgRead | the viewer role in the org | 401 | 403 | yes | yes | yes | yes | yes | yes | yes |
+| OrgSecrets | the owner role in the org | 401 | 403 | 403 | 403 | 403 | 403 | yes | yes | yes |
+| Runners | the owner role in the org | 401 | 403 | 403 | 403 | 403 | 403 | yes | yes | yes |
+| OrgMembers | the owner role in the org | 401 | 403 | 403 | 403 | 403 | 403 | yes | yes | yes |
+| OrgSettings | the owner role in the org | 401 | 403 | 403 | 403 | 403 | 403 | yes | yes | yes |
+| Deliveries | the owner role in the org | 401 | 403 | 403 | 403 | 403 | 403 | yes | yes | yes |
+| Audit | the owner role in the org | 401 | 403 | 403 | 403 | 403 | 403 | yes | yes | yes |
+| Users | a server admin | 401 | 403 | 403 | 403 | 403 | 403 | 403 | yes | yes |
+| LoginCodes | a server admin | 401 | 403 | 403 | 403 | 403 | 403 | 403 | yes | yes |
+| ServerInfo | signing in | 401 | yes | yes | yes | yes | yes | yes | yes | yes |
