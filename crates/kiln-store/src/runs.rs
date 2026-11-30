@@ -306,6 +306,25 @@ pub struct Run {
     pub actor: String,
 }
 
+/// A run of a branch's history ([`Store::default_branch_history`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HistoryRun {
+    /// Run ID.
+    pub id: Uuid,
+    /// Number within the project.
+    pub number: i64,
+    /// Derived status.
+    pub status: RunStatus,
+    /// How it ended, once it has.
+    pub result: Option<RunResult>,
+    /// The run's attempt.
+    pub attempt: i32,
+    /// When its first job was assigned.
+    pub started_at: Option<OffsetDateTime>,
+    /// When its last job ended.
+    pub finished_at: Option<OffsetDateTime>,
+}
+
 /// A job as stored.
 #[derive(Debug, Clone)]
 pub struct Job {
@@ -722,6 +741,50 @@ impl Store {
                 })
             })
             .collect()
+    }
+
+    /// The last `n` runs on each of `projects`' default branches, newest
+    /// first, by project ID.
+    pub async fn default_branch_history(
+        &self,
+        org: OrgId,
+        projects: &[Uuid],
+        n: i64,
+    ) -> Result<std::collections::HashMap<Uuid, Vec<HistoryRun>>> {
+        let rows = sqlx::query!(
+            r#"SELECT p.id AS project_id, h.id AS "id!", h.number AS "number!",
+                      h.status AS "status!", h.result, h.attempt AS "attempt!", h.started_at,
+                      h.finished_at
+               FROM projects p
+               CROSS JOIN LATERAL (
+                 SELECT r.id, r.number, r.status, r.result, r.attempt, r.started_at, r.finished_at
+                 FROM runs r
+                 WHERE r.org_id = p.org_id AND r.project_id = p.id
+                   AND r.ref = 'refs/heads/' || p.default_branch
+                 ORDER BY r.id DESC
+                 LIMIT $3
+               ) h
+               WHERE p.org_id = $1 AND p.id = ANY($2)
+               ORDER BY p.id, h.id DESC"#,
+            org.0,
+            projects,
+            n
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        let mut out: std::collections::HashMap<Uuid, Vec<HistoryRun>> = Default::default();
+        for r in rows {
+            out.entry(r.project_id).or_default().push(HistoryRun {
+                id: r.id,
+                number: r.number,
+                status: parse(&r.status)?,
+                result: parse_opt(r.result.as_deref())?,
+                attempt: r.attempt,
+                started_at: r.started_at,
+                finished_at: r.finished_at,
+            });
+        }
+        Ok(out)
     }
 
     /// The jobs of each of `runs`, by run, each run's sorted as

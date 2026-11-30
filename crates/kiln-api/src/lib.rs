@@ -587,6 +587,47 @@ pub struct Project {
     /// Anyone, signed in or not, may read its runs, logs and files.
     #[serde(default)]
     pub public: bool,
+    /// With `history=N`: its last N runs on the default branch, newest
+    /// first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history: Option<Vec<HistoryRun>>,
+    /// With `history=N`: the job that took longest on average over those
+    /// runs, if any of them ran a job to its end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slowest_job: Option<SlowJob>,
+}
+
+/// One run of a project's history: enough for a bar in the UI's history
+/// strip.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct HistoryRun {
+    /// Run number.
+    pub number: i64,
+    /// Where it is.
+    pub status: RunStatus,
+    /// How it ended; `null` until it has.
+    pub result: Option<RunResult>,
+    /// Its attempt: above 1, it was rerun.
+    pub attempt: i32,
+    /// When its first job was assigned.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>, format = DateTime))]
+    pub started_at: Option<OffsetDateTime>,
+    /// When its last job ended.
+    #[serde(with = "time::serde::rfc3339::option")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>, format = DateTime))]
+    pub finished_at: Option<OffsetDateTime>,
+}
+
+/// The job that takes longest, on average, over a project's history.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct SlowJob {
+    /// Job name.
+    pub name: String,
+    /// Its mean duration, in whole seconds.
+    pub seconds: i64,
 }
 
 /// `GET /api/v1/orgs/{org}/projects`: an org's projects, sorted by name.
@@ -905,6 +946,9 @@ pub struct RunnerSummary {
     #[serde(with = "time::serde::rfc3339")]
     #[cfg_attr(feature = "openapi", schema(value_type = String, format = DateTime))]
     pub last_seen_at: OffsetDateTime,
+    /// How many jobs it holds a lease on now.
+    #[serde(default)]
+    pub busy: i64,
 }
 
 /// An org's runners: those not gone, then those gone in the last day.

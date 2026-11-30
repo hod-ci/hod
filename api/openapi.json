@@ -599,6 +599,17 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "history",
+            "in": "query",
+            "description": "Add each project's last N runs on its default branch (at most 50),\nand the job slowest on average over them.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
           }
         ],
         "responses": {
@@ -6545,6 +6556,58 @@
           }
         }
       },
+      "HistoryRun": {
+        "type": "object",
+        "description": "One run of a project's history: enough for a bar in the UI's history\nstrip.",
+        "required": [
+          "number",
+          "status",
+          "attempt"
+        ],
+        "properties": {
+          "attempt": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Its attempt: above 1, it was rerun."
+          },
+          "finished_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When its last job ended."
+          },
+          "number": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Run number."
+          },
+          "result": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RunResult",
+                "description": "How it ended; `null` until it has."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "started_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When its first job was assigned."
+          },
+          "status": {
+            "$ref": "#/components/schemas/RunStatus",
+            "description": "Where it is."
+          }
+        }
+      },
       "Job": {
         "type": "object",
         "description": "A job of a run.",
@@ -7746,6 +7809,16 @@
             "type": "string",
             "description": "The repository's default branch."
           },
+          "history": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/HistoryRun"
+            },
+            "description": "With `history=N`: its last N runs on the default branch, newest\nfirst."
+          },
           "name": {
             "type": "string",
             "description": "Project name, unique in its org."
@@ -7757,6 +7830,17 @@
           "repo_url": {
             "type": "string",
             "description": "Repository URL the project builds."
+          },
+          "slowest_job": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SlowJob",
+                "description": "With `history=N`: the job that took longest on average over those\nruns, if any of them ran a job to its end."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -8293,6 +8377,11 @@
           "last_seen_at"
         ],
         "properties": {
+          "busy": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many jobs it holds a lease on now."
+          },
           "capabilities": {
             "type": "array",
             "items": {
@@ -8791,6 +8880,25 @@
               "$ref": "#/components/schemas/SignInProvider"
             },
             "description": "GitHub first, then the OIDC providers in config order."
+          }
+        }
+      },
+      "SlowJob": {
+        "type": "object",
+        "description": "The job that takes longest, on average, over a project's history.",
+        "required": [
+          "name",
+          "seconds"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Job name."
+          },
+          "seconds": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Its mean duration, in whole seconds."
           }
         }
       },

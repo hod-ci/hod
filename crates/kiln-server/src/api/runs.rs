@@ -157,6 +157,46 @@ pub(super) struct ListQuery {
     cursor: Option<String>,
 }
 
+/// Each project's slowest job over its history runs: the highest mean
+/// duration among jobs that started and ended.
+async fn slowest_jobs(
+    app: &App,
+    org: OrgId,
+    history: &std::collections::HashMap<Uuid, Vec<kiln_store::HistoryRun>>,
+) -> Result<std::collections::HashMap<Uuid, kiln_api::SlowJob>, ApiError> {
+    let ids: Vec<Uuid> = history.values().flatten().map(|h| h.id).collect();
+    let jobs = app.store.jobs_of_runs(org, &ids).await?;
+    let mut out = std::collections::HashMap::new();
+    for (project, runs) in history {
+        let mut totals: std::collections::BTreeMap<&str, (i64, i64)> = Default::default();
+        for job in runs.iter().filter_map(|r| jobs.get(&r.id)).flatten() {
+            if let (Some(start), Some(end)) = (job.started_at, job.finished_at) {
+                let t = totals.entry(job.name.as_str()).or_default();
+                t.0 += (end - start).whole_seconds().max(0);
+                t.1 += 1;
+            }
+        }
+        // Ties go to the first name, so the answer doesn't flicker.
+        let best = totals
+            .into_iter()
+            .map(|(name, (sum, n))| (name, sum / n))
+            .fold(None::<(&str, i64)>, |best, (name, mean)| match best {
+                Some((_, m)) if m >= mean => best,
+                _ => Some((name, mean)),
+            });
+        if let Some((name, seconds)) = best {
+            out.insert(
+                *project,
+                kiln_api::SlowJob {
+                    name: name.to_string(),
+                    seconds,
+                },
+            );
+        }
+    }
+    Ok(out)
+}
+
 /// The run filters both lists share, parsed from their query parameters.
 #[derive(Debug, Default)]
 pub(super) struct Filters {
@@ -388,7 +428,13 @@ pub(super) struct ProjectQuery {
     /// `https://github.com/acme/app`. Host and path are compared without
     /// case, scheme, user, port or `.git`.
     repo: Option<String>,
+    /// Add each project's last N runs on its default branch (at most 50),
+    /// and the job slowest on average over them.
+    history: Option<u32>,
 }
+
+/// The most runs `history=` returns per project.
+const MAX_HISTORY: u32 = 50;
 
 /// List an org's projects, sorted by name.
 #[utoipa::path(
@@ -418,13 +464,46 @@ pub(super) async fn list_projects(
                 .ok_or_else(|| ApiError::bad_request(format!("{r:?} is not a repository URL")))?,
         ),
     };
-    let projects = app
+    let projects: Vec<_> = app
         .store
         .list_projects(access.org(), access.visible())
         .await?
         .into_iter()
         .filter(|p| want.is_none() || kiln_api::repo_key(&p.repo_url) == want)
+        .collect();
+    let mut history = match q.history {
+        None | Some(0) => Default::default(),
+        Some(n) => {
+            let ids: Vec<Uuid> = projects.iter().map(|p| p.id).collect();
+            app.store
+                .default_branch_history(access.org(), &ids, i64::from(n.min(MAX_HISTORY)))
+                .await?
+        }
+    };
+    let mut slowest = match q.history {
+        None | Some(0) => Default::default(),
+        Some(_) => slowest_jobs(&app, access.org(), &history).await?,
+    };
+    let with_history = q.history.is_some_and(|n| n > 0);
+    let projects = projects
+        .into_iter()
         .map(|p| Project {
+            history: with_history.then(|| {
+                history
+                    .remove(&p.id)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|h| kiln_api::HistoryRun {
+                        number: h.number,
+                        status: h.status,
+                        result: h.result,
+                        attempt: h.attempt,
+                        started_at: h.started_at,
+                        finished_at: h.finished_at,
+                    })
+                    .collect()
+            }),
+            slowest_job: slowest.remove(&p.id),
             name: p.name,
             repo_url: p.repo_url,
             default_branch: p.default_branch,

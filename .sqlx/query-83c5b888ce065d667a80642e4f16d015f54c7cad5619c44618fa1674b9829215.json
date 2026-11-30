@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT id, pool, name, labels, capabilities, os, arch, version, slots, ephemeral,\n                      status, created_at, last_seen_at\n               FROM runners\n               WHERE org_id = $1 AND (status <> 'gone' OR last_seen_at > kiln_now() - interval '1 day')\n               ORDER BY status = 'gone', name, id",
+  "query": "SELECT id, pool, name, labels, capabilities, os, arch, version, slots, ephemeral,\n                      status, created_at, last_seen_at,\n                      (SELECT count(*) FROM job_leases l\n                       WHERE l.org_id = runners.org_id AND l.runner_id = runners.id) AS \"busy!\"\n               FROM runners\n               WHERE org_id = $1 AND (status <> 'gone' OR last_seen_at > kiln_now() - interval '1 day')\n               ORDER BY status = 'gone', name, id",
   "describe": {
     "columns": [
       {
@@ -145,6 +145,12 @@
             "name": "last_seen_at"
           }
         }
+      },
+      {
+        "ordinal": 13,
+        "name": "busy!",
+        "type_info": "Int8",
+        "origin": "Expression"
       }
     ],
     "parameters": {
@@ -165,8 +171,9 @@
       false,
       false,
       false,
-      false
+      false,
+      null
     ]
   },
-  "hash": "fa7c19ef3f70d6f3923fc7d352f87959eb6f40fb8e242cb267886c14943eafc8"
+  "hash": "83c5b888ce065d667a80642e4f16d015f54c7cad5619c44618fa1674b9829215"
 }

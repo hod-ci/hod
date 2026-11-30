@@ -291,6 +291,8 @@ pub(super) async fn update_project(
         repo_url: p.repo_url,
         default_branch: p.default_branch,
         public: p.public,
+        history: None,
+        slowest_job: None,
     }))
 }
 

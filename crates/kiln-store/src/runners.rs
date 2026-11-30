@@ -124,6 +124,8 @@ pub struct RunnerRow {
     pub created_at: OffsetDateTime,
     /// When it last called the server.
     pub last_seen_at: OffsetDateTime,
+    /// How many jobs it holds a lease on.
+    pub busy: i64,
 }
 
 /// An accepted assertion, remembered until it expires so it is never
@@ -415,7 +417,9 @@ impl Store {
     pub async fn list_runners(&self, org: OrgId) -> Result<Vec<RunnerRow>> {
         let rows = sqlx::query!(
             r#"SELECT id, pool, name, labels, capabilities, os, arch, version, slots, ephemeral,
-                      status, created_at, last_seen_at
+                      status, created_at, last_seen_at,
+                      (SELECT count(*) FROM job_leases l
+                       WHERE l.org_id = runners.org_id AND l.runner_id = runners.id) AS "busy!"
                FROM runners
                WHERE org_id = $1 AND (status <> 'gone' OR last_seen_at > kiln_now() - interval '1 day')
                ORDER BY status = 'gone', name, id"#,
@@ -441,6 +445,7 @@ impl Store {
                 status: r.status,
                 created_at: r.created_at,
                 last_seen_at: r.last_seen_at,
+                busy: r.busy,
             })
             .collect())
     }

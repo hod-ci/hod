@@ -192,6 +192,7 @@ pub(super) async fn list_runners(
             ephemeral: r.ephemeral,
             created_at: r.created_at,
             last_seen_at: r.last_seen_at,
+            busy: r.busy,
         })
         .collect();
     Ok(Json(RunnerList { runners }))

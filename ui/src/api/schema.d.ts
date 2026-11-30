@@ -1601,6 +1601,35 @@ export interface components {
        */
       server_time: string
     }
+    /**
+     * @description One run of a project's history: enough for a bar in the UI's history
+     *     strip.
+     */
+    HistoryRun: {
+      /**
+       * Format: int32
+       * @description Its attempt: above 1, it was rerun.
+       */
+      attempt: number
+      /**
+       * Format: date-time
+       * @description When its last job ended.
+       */
+      finished_at?: string | null
+      /**
+       * Format: int64
+       * @description Run number.
+       */
+      number: number
+      result?: components['schemas']['RunResult'] | null
+      /**
+       * Format: date-time
+       * @description When its first job was assigned.
+       */
+      started_at?: string | null
+      /** @description Where it is. */
+      status: components['schemas']['RunStatus']
+    }
     /** @description A job of a run. */
     Job: {
       /**
@@ -2225,12 +2254,18 @@ export interface components {
     Project: {
       /** @description The repository's default branch. */
       default_branch: string
+      /**
+       * @description With `history=N`: its last N runs on the default branch, newest
+       *     first.
+       */
+      history?: components['schemas']['HistoryRun'][] | null
       /** @description Project name, unique in its org. */
       name: string
       /** @description Anyone, signed in or not, may read its runs, logs and files. */
       public?: boolean
       /** @description Repository URL the project builds. */
       repo_url: string
+      slowest_job?: components['schemas']['SlowJob'] | null
     }
     /** @description `GET /api/v1/orgs/{org}/projects`: an org's projects, sorted by name. */
     ProjectList: {
@@ -2512,6 +2547,11 @@ export interface components {
     }
     /** @description A runner registered with the server. */
     RunnerSummary: {
+      /**
+       * Format: int64
+       * @description How many jobs it holds a lease on now.
+       */
+      busy?: number
       /** @description Features it supports, such as `docker` and `dind`. */
       capabilities: string[]
       /**
@@ -2788,6 +2828,16 @@ export interface components {
     SignInProviders: {
       /** @description GitHub first, then the OIDC providers in config order. */
       providers: components['schemas']['SignInProvider'][]
+    }
+    /** @description The job that takes longest, on average, over a project's history. */
+    SlowJob: {
+      /** @description Job name. */
+      name: string
+      /**
+       * Format: int64
+       * @description Its mean duration, in whole seconds.
+       */
+      seconds: number
     }
     /** @description One step of a job attempt. */
     Step: {
@@ -3357,6 +3407,11 @@ export interface operations {
          *     case, scheme, user, port or `.git`.
          */
         repo?: string
+        /**
+         * @description Add each project's last N runs on its default branch (at most 50),
+         *     and the job slowest on average over them.
+         */
+        history?: number
       }
       header?: never
       path: {

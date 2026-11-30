@@ -2161,3 +2161,87 @@ async fn files_go_between_jobs_through_s3_storage() {
     let got = f.http.get(&blob.url).send().await.unwrap();
     assert_eq!(got.text().await.unwrap(), "hello");
 }
+
+#[tokio::test]
+async fn projects_list_their_history_and_runners_their_load() {
+    let Some(f) = Fixture::new("runners-history").await else {
+        return;
+    };
+    let first = f.trigger().await;
+    let r = Runner::register(&f.s, &["linux", "gpu"]).await;
+    let runners = async || -> kiln_api::RunnerList {
+        f.get("/api/v1/orgs/acme/runners")
+            .await
+            .json()
+            .await
+            .unwrap()
+    };
+    assert_eq!(runners().await.runners[0].busy, 0);
+
+    // A job starts once its runner reports a step started.
+    let started = async |a: &rp::JobAssignment| {
+        let e = event(
+            1,
+            ir::StepStarted {
+                step: 0,
+                ..Default::default()
+            }
+            .into(),
+        );
+        r.push(a, vec![e]).await.unwrap();
+    };
+    // A runner holding a lease is busy; the run then ends with a failure.
+    let a = r.take().await;
+    assert_eq!(runners().await.runners[0].busy, 1);
+    started(&a).await;
+    r.complete(&a, "success").await.unwrap();
+    assert_eq!(runners().await.runners[0].busy, 0);
+    for outcome in ["success", "failure"] {
+        let next = r.take().await;
+        started(&next).await;
+        r.complete(&next, outcome).await.unwrap();
+    }
+    assert_eq!(f.run(&first).await.result, Some(RunResult::Failure));
+    let second = f.trigger().await;
+    // A run on another branch isn't the default branch's history.
+    // (Without checking it out: the remote's HEAD names the default branch.)
+    f.repo.git(&["branch", "feat"]);
+    let r = f
+        .http
+        .post(format!("{}/api/v1/orgs/acme/runs", f.s.url))
+        .bearer_auth(TEST_TOKEN)
+        .json(&json!({"repo_url": f.repo.url(), "ref": "feat"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 201);
+
+    let projects = async |query: &str| -> kiln_api::ProjectList {
+        f.get(&format!("/api/v1/orgs/acme/projects{query}"))
+            .await
+            .json()
+            .await
+            .unwrap()
+    };
+    let plain = projects("").await;
+    assert_eq!(plain.projects[0].history, None, "only when asked");
+    let p = &projects("?history=5").await.projects[0];
+    let history = p.history.as_ref().unwrap();
+    let numbers: Vec<_> = history.iter().map(|h| h.number).collect();
+    assert_eq!(numbers, [second.number, first.number]);
+    assert_eq!(
+        (history[0].status, history[0].result),
+        (RunStatus::Queued, None)
+    );
+    assert_eq!(history[1].result, Some(RunResult::Failure));
+    assert!(history[1].started_at.is_some() && history[1].finished_at.is_some());
+    let slow = p.slowest_job.as_ref().expect("jobs ran to their end");
+    assert!(
+        ["build", "test", "gpu"].contains(&slow.name.as_str()) && slow.seconds >= 0,
+        "{slow:?}"
+    );
+    let one = projects("?history=1").await;
+    assert_eq!(one.projects[0].history.as_ref().unwrap().len(), 1);
+    let none = projects("?history=0").await;
+    assert_eq!(none.projects[0].history, None);
+}
