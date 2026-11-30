@@ -1,8 +1,8 @@
-# cargo-nextest settings (docs/design/testing.md). `just test` runs the suite
+# cargo-nextest settings (design/testing.md). `just test` runs the suite
 # with it; `just tools` installs the pinned version into tools/rust/bin.
 #
 # No profile retries a test, and none may: a test that fails and then passes
-# has a bug to fix (docs/design/testing.md, section 1). The nightly stress
+# has a bug to fix (design/testing.md, section 1). The nightly stress
 # run finds them.
 
 # Setup scripts (below) are experimental in nextest; the version is pinned.

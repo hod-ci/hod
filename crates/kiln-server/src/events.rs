@@ -225,7 +225,7 @@ pub enum Topic {
     /// All of them.
     Org,
     /// The runs of these projects, by name: an org's changes for a caller
-    /// who may read only some of its projects (docs/design/auth.md).
+    /// who may read only some of its projects (design/auth.md).
     Projects(std::collections::HashSet<String>),
     /// One project's runs.
     Project(String),

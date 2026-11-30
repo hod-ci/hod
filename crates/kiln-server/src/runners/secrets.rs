@@ -1,5 +1,5 @@
 //! Releasing stored secrets to a job when it is assigned
-//! (docs/design/secrets.md, section 5). Every step the job will run that is
+//! (design/secrets.md, section 5). Every step the job will run that is
 //! granted a secret needs it: the run mustn't be a fork's, the secret must be
 //! set for the project or org-wide, and its rule must hold for the run's
 //! event. Otherwise the job fails with `secret` before it starts. What is
@@ -207,7 +207,7 @@ fn granted_to(name: &str, steps: &[usize], def: &ir::Job) -> String {
     format!("step {} ({step}) is granted {name}{more}", first + 1)
 }
 
-/// The seal (docs/design/components.md, section 8): a secret sealed to
+/// The seal (design/components.md, section 8): a secret sealed to
 /// published components goes only to steps that run one of them, and those
 /// steps may not change the component's environment or directory, so
 /// `LD_PRELOAD` or `NODE_OPTIONS` can't turn it into code of the pipeline's

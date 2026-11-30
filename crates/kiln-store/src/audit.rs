@@ -1,4 +1,4 @@
-//! The audit log (docs/design/auth.md, section 2): who changed what in an
+//! The audit log (design/auth.md, section 2): who changed what in an
 //! org. Org data. Rows name their target rather than reference it, so they
 //! outlive it.
 

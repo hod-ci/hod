@@ -1,4 +1,4 @@
-//! kiln/egress-guard: a job's gateway guard (docs/design/components.md,
+//! kiln/egress-guard: a job's gateway guard (design/components.md,
 //! section 10). It runs in its own container, on the job's internal network
 //! and the outgoing one, and is the job's only route out and its DNS:
 //!

@@ -77,8 +77,8 @@ docker compose up --build     # the server, a runner and Postgres
 | [Self-hosting](docs/self-hosting.md) | Run the server and runners |
 | [VISION.md](VISION.md) | Why Kiln exists, who it's for, non-goals |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | How the server, runners and CLI fit together; milestones |
-| [docs/design/](docs/design/) | Designs per area, starting with the [pipeline format](docs/design/pipeline-format.md) |
-| [docs/adr/](docs/adr/) | Decision records |
+| [design/](design/) | Designs per area, starting with the [pipeline format](design/pipeline-format.md) |
+| [design/adr/](design/adr/) | Decision records |
 
 ## Feedback and contributing
 

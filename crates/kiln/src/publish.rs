@@ -1,5 +1,5 @@
 //! `kiln component publish`: push a component to an OCI registry and sign
-//! it (docs/design/components.md, section 8).
+//! it (design/components.md, section 8).
 //!
 //! - The manifest must compile, as a step using it would, or for a
 //!   template (a `component.yaml` with `jobs:`) as a job using it would.

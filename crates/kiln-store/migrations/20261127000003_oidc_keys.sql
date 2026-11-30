@@ -1,4 +1,4 @@
--- The server's OIDC signing keys (docs/design/secrets.md, phase S6;
+-- The server's OIDC signing keys (design/secrets.md, phase S6;
 -- ADR-0019). Server-wide: every org's issuer publishes the same key set.
 -- The private key is sealed like a secret's value (ADR-0018), so Postgres
 -- only holds ciphertext; the public key is stored plain, for the JWKS.

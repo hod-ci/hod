@@ -1,5 +1,5 @@
 //! `kiln local run --secret`: where each secret a run needs comes from
-//! (docs/design/secrets.md, phase S1). Only what is named is read: no
+//! (design/secrets.md, phase S1). Only what is named is read: no
 //! default secrets file, and never the user's forge token.
 
 use anyhow::Context as _;

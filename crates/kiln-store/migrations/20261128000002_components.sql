@@ -1,4 +1,4 @@
--- Published components (docs/design/components.md, section 8).
+-- Published components (design/components.md, section 8).
 SET LOCAL lock_timeout = '5s';
 
 -- Each org's component policy, as JSON text: seeded from the server's

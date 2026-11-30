@@ -1,7 +1,7 @@
 -- squawk-ignore-file
 -- (The baseline creates every table, empty: nothing to lock out.)
 --
--- The server's state (docs/design/server-state.md), as one baseline: the
+-- The server's state (design/server-state.md), as one baseline: the
 -- migrations written before the first release, squashed. From the first
 -- release on, migrations only go forward (CONTRIBUTING.md, Migrations).
 --
@@ -68,7 +68,7 @@ CREATE TABLE runs (
     -- statuses there: the forge kind and the repository's owner/name on it.
     forge               text,
     forge_repo          text,
-    -- Concurrency groups (docs/design/pipeline-format.md, section 12): the
+    -- Concurrency groups (design/pipeline-format.md, section 12): the
     -- pipeline's group, named when the run is planned and shared across the
     -- org's projects. A member joins (group_joined_at) when it is ready to
     -- go, and holds the group from its admission (group_admitted_at) until
@@ -203,7 +203,7 @@ INSERT INTO reason_codes (code, result) VALUES
 
 -- A job's status says where it is (pending, waiting, queued, assigned,
 -- running, canceling, ended), its result how it ended, and its reason code
--- why (docs/design/server-state.md, section 3).
+-- why (design/server-state.md, section 3).
 CREATE TABLE jobs (
     org_id              uuid NOT NULL,
     id                  uuid NOT NULL DEFAULT uuidv7(),
@@ -212,7 +212,7 @@ CREATE TABLE jobs (
     needs               text[] NOT NULL,
     runs_on             text[] NOT NULL,
     capabilities        text[] NOT NULL,
-    -- Build matrices (docs/design/pipeline-format.md, Matrices): the job
+    -- Build matrices (design/pipeline-format.md, Matrices): the job
     -- key a job is an instance of ('' for a plain job), its 1-based place
     -- in the matrix (0 for a plain job), and the matrix's fail_fast and
     -- max_parallel (0: no limit), copied from the pipeline when the run is
@@ -475,7 +475,7 @@ CREATE INDEX cache_entries_family ON cache_entries (org_id, project_id, family, 
 -- Entries unused for too long, for expiry.
 CREATE INDEX cache_entries_unused ON cache_entries (last_used_at);
 
--- Forges (docs/design/forges.md) ----------------------------------------
+-- Forges (design/forges.md) ----------------------------------------
 
 -- Every webhook delivery, stored before it is answered (the forge doesn't
 -- wait long or retry) and processed in the background. pending → done

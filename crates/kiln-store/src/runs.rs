@@ -1,4 +1,4 @@
-//! Projects, runs and jobs (docs/design/server-state.md). The scheduler in
+//! Projects, runs and jobs (design/server-state.md). The scheduler in
 //! kiln-server decides what happens to jobs; this module only reads and
 //! writes rows, and [`RunTx`] lets it do that in one transaction.
 
@@ -20,12 +20,12 @@ pub struct Project {
     pub repo_url: String,
     /// Default branch name.
     pub default_branch: String,
-    /// Anyone may read its runs, logs and files (docs/design/auth.md).
+    /// Anyone may read its runs, logs and files (design/auth.md).
     pub public: bool,
 }
 
 /// Which projects a caller may see in an org: all of them, or only these
-/// (docs/design/auth.md, section 4). Lists take it, so they filter in SQL.
+/// (design/auth.md, section 4). Lists take it, so they filter in SQL.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Visible {
     /// Every project.

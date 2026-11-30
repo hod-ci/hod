@@ -1,4 +1,4 @@
--- Service containers (`services:`, docs/design/execution.md): each job
+-- Service containers (`services:`, design/execution.md): each job
 -- attempt's services, and their logs while the attempt runs.
 SET LOCAL lock_timeout = '5s';
 

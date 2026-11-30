@@ -1,6 +1,6 @@
 -- no-transaction
 -- A user's sessions, for ending them all when the user is deleted or
--- disabled (docs/design/auth.md, section 2). The statement must be alone in
+-- disabled (design/auth.md, section 2). The statement must be alone in
 -- the file: Postgres runs several statements sent at once in one implicit
 -- transaction, where CONCURRENTLY isn't allowed.
 -- So it can't SET lock_timeout first either; its SHARE UPDATE EXCLUSIVE

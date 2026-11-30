@@ -1,5 +1,5 @@
 // The run's jobs as a list: the graph's accessible twin, and what screen
-// readers and keyboards use (docs/design/ui.md, section 6). Arrow keys,
+// readers and keyboards use (design/ui.md, section 6). Arrow keys,
 // Home and End move between jobs; Enter opens one.
 import { Link } from '@tanstack/react-router'
 import type { KeyboardEvent } from 'react'

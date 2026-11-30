@@ -1,7 +1,7 @@
 //! `kiln ui`: opens the server's web UI, already signed in. The server
 //! hands out a one-time code (`POST /sessions/codes`), and the browser
 //! trades it for a session cookie on `/login`, like Jupyter's `?token=`
-//! links (docs/design/rest-api.md, section 7).
+//! links (design/rest-api.md, section 7).
 
 use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};

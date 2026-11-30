@@ -1,4 +1,4 @@
-//! Property tests of the compiler and tag versions (docs/design/testing.md,
+//! Property tests of the compiler and tag versions (design/testing.md,
 //! section 3). The compiler runs CEL's checker, so case counts are lower.
 
 use kiln_cel::Checker;

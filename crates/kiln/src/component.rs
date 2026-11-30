@@ -1,5 +1,5 @@
 //! `kiln component`: start a step component, and run its examples
-//! (docs/design/components.md).
+//! (design/components.md).
 
 use anyhow::Context as _;
 use std::path::{Path, PathBuf};
@@ -31,7 +31,7 @@ pub(crate) enum ComponentCmd {
   kiln component test .kiln/components/notify --secret SLACK_TOKEN=env:SLACK_TOKEN")]
     Test(TestArgs),
     /// Publish a component to an OCI registry, signed with a P-256 key
-    /// (docs/design/components.md, section 8)
+    /// (design/components.md, section 8)
     #[command(after_help = "Examples:
   kiln component publish components/setup-go --to ghcr.io/acme/components/setup-go:1.2.0 --key signing.pem
   kiln component publish . --to localhost:5000/tools/notify:0.1.0 --no-sign
@@ -165,7 +165,7 @@ fn init(args: &InitArgs) -> Result<ExitCode> {
     std::fs::write(
         &manifest,
         format!(
-            "# A Kiln step component: docs/design/components.md
+            "# A Kiln step component: design/components.md
 name: {name}
 description: Says hello
 {runs}

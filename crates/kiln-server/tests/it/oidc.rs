@@ -1,4 +1,4 @@
-//! The OIDC issuer (docs/design/secrets.md, phase S6): per-org discovery
+//! The OIDC issuer (design/secrets.md, phase S6): per-org discovery
 //! and JWKS, tokens that verify with the published keys, and key rotation.
 //! Skipped when no Postgres is available.
 

@@ -33,7 +33,7 @@ seedFirstScreen(queryClient)
 const router = createRouter({
   routeTree,
   context: { queryClient },
-  // Fetch on hover and focus (docs/design/ui.md, section 2).
+  // Fetch on hover and focus (design/ui.md, section 2).
   defaultPreload: 'intent',
   // Query owns caching; the router always asks it.
   defaultPreloadStaleTime: 0,

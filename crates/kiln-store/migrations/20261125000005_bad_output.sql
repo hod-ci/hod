@@ -1,4 +1,4 @@
--- Typed step outputs (docs/design/pipeline-format.md, Outputs): a step that
+-- Typed step outputs (design/pipeline-format.md, Outputs): a step that
 -- writes an output of the wrong type, or too large, fails its job with
 -- `bad_output`.
 SET LOCAL lock_timeout = '5s';

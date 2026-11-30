@@ -1,5 +1,5 @@
 // A run's or job's state: always an icon and a word beside the colour,
-// never colour alone (docs/design/ui.md, section 2). Running is cyan, as
+// never colour alone (design/ui.md, section 2). Running is cyan, as
 // ember is the accent.
 import {
   Ban,

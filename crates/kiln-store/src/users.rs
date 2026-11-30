@@ -1,4 +1,4 @@
-//! Users and their roles in orgs and projects (docs/design/auth.md,
+//! Users and their roles in orgs and projects (design/auth.md,
 //! section 2; ADR-0020). Users are server-wide; org and project memberships
 //! are org data. The store keeps what was granted; `kiln_auth::authorize`
 //! decides what that allows.

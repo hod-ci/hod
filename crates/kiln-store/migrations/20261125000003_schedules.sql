@@ -1,4 +1,4 @@
--- Schedules (docs/design/scheduling.md, ADR-0017): created through the API,
+-- Schedules (design/scheduling.md, ADR-0017): created through the API,
 -- not in git. The server fires each due slot once, across servers.
 SET LOCAL lock_timeout = '5s';
 

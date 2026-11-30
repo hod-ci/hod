@@ -1,4 +1,4 @@
-//! The web UI (docs/design/ui.md, section 3): the files Vite built into
+//! The web UI (design/ui.md, section 3): the files Vite built into
 //! ui/dist, embedded with the `ui` feature (build.rs). Hashed files under
 //! `/assets/` are cached for good; every other page path gets
 //! `index.html`, and the app in the browser routes it. Brotli and gzip
@@ -47,7 +47,7 @@ const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsa
 /// Answers a request no other route took, as [`serve`] does, but a run
 /// page's `index.html` gets a title and link preview tags made from its
 /// path, and for a signed-in request, the run and job it shows as JSON
-/// (docs/design/ui.md, section 3).
+/// (design/ui.md, section 3).
 pub async fn serve_app(
     app: &crate::App,
     assets: &Assets,

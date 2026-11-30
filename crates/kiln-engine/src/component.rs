@@ -1,4 +1,4 @@
-//! Running a step's component (docs/design/components.md, sections 4–5):
+//! Running a step's component (design/components.md, sections 4–5):
 //! its copy taken when the job starts, the step's inputs, outputs and
 //! exports directory, the script that starts it, and the exports it leaves
 //! for later steps.

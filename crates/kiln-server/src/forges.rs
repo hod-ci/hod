@@ -1,4 +1,4 @@
-//! Forges in the server (docs/design/forges.md): stored webhook deliveries
+//! Forges in the server (design/forges.md): stored webhook deliveries
 //! become runs in the background, and runs' job states become commit
 //! statuses that a background sender posts.
 //!

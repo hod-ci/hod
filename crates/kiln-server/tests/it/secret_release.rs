@@ -1,4 +1,4 @@
-//! Releasing stored secrets to jobs at assignment (docs/design/secrets.md,
+//! Releasing stored secrets to jobs at assignment (design/secrets.md,
 //! section 5), with the fake runner from `runners`: values go once per job,
 //! the project's secret before the org's, rules and forks refuse them with
 //! `secret`, steps that won't run need nothing, and every release is

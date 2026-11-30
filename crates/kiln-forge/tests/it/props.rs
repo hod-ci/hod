@@ -1,4 +1,4 @@
-//! Property tests of webhook parsing (docs/design/testing.md, section 3):
+//! Property tests of webhook parsing (design/testing.md, section 3):
 //! payloads are untrusted, so whatever JSON arrives, every forge's parser
 //! returns a hook or an error, never a panic. Fuzzing (fuzz/) goes further,
 //! on raw bytes.

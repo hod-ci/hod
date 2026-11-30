@@ -1,4 +1,4 @@
-// The log body: plain DOM, not React per row (docs/design/logs.md,
+// The log body: plain DOM, not React per row (design/logs.md,
 // section 8). A pool of row elements is reused as the log scrolls; text
 // is set with textContent and never parsed as HTML; links are http and
 // https only. Heights are exact: the font is monospace and every row

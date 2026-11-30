@@ -240,8 +240,8 @@ Kiln looks like GitHub Actions on purpose, but it isn't compatible with it, and 
 | `concurrency: {group: ..., cancel-in-progress: true}` | `concurrency: {group: ..., policy: cancel_other}` |
 | `on: schedule: - cron: ...` | `kiln schedule create nightly --cron '...'` on the server |
 | job `outputs:` from `$GITHUB_OUTPUT` | `outputs: {version: string}` on a step, written to `$KILN_OUTPUTS/version` |
-| a step's `uses:` of a third-party action | a component: `uses: ./.kiln/components/<name>` or a published one such as `kiln/setup-go@v1` ([components.md](design/components.md)) |
-| a reusable workflow (`uses: org/repo/.github/workflows/x.yml@v1` on a job) | a template: `uses:` on the job, `with:` for its inputs, `secrets: {its_name: YOUR_SECRET}` ([components.md](design/components.md), section 9) |
+| a step's `uses:` of a third-party action | a component: `uses: ./.kiln/components/<name>` or a published one such as `kiln/setup-go@v1` ([components.md](../design/components.md)) |
+| a reusable workflow (`uses: org/repo/.github/workflows/x.yml@v1` on a job) | a template: `uses:` on the job, `with:` for its inputs, `secrets: {its_name: YOUR_SECRET}` ([components.md](../design/components.md), section 9) |
 | `environment:` | not in v0 yet |
 
 The workflow in [docs/examples/github-ci.yml](examples/github-ci.yml), without its deploy environment (not in v0 yet), becomes:
@@ -314,4 +314,4 @@ The pipeline format is the thing that's hardest to change later, so this is the 
 
 Open an issue with the **Pipeline format** template on [itayporezky/kiln](https://github.com/itayporezky/kiln/issues/new/choose). Pasting your pipeline helps most. Bugs in `kiln` itself are welcome too.
 
-More detail: [the pipeline format's design](design/pipeline-format.md) and [how jobs run](design/execution.md).
+More detail: [the pipeline format's design](../design/pipeline-format.md) and [how jobs run](../design/execution.md).

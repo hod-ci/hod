@@ -1,4 +1,4 @@
-//! OIDC identity for steps (docs/design/secrets.md, phase S6). A job whose
+//! OIDC identity for steps (design/secrets.md, phase S6). A job whose
 //! steps that will run are granted `identity:` is checked when it is
 //! assigned, as secrets are: a run from a fork, or a server without an
 //! issuer, fails it with `secret` before it starts. Tokens themselves are

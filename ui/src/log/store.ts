@@ -1,6 +1,6 @@
 // One log's rows in the browser: fetched in blocks around what's on
 // screen, kept up to a cap, with every row's height in lines for exact
-// scrolling (docs/design/logs.md, section 8). Rows of the live area are
+// scrolling (design/logs.md, section 8). Rows of the live area are
 // numbered 0 and replaced whole.
 import { ApiError, type Schemas } from '~/api/client'
 import { Fenwick } from './fenwick'

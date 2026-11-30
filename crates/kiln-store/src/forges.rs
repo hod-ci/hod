@@ -1,4 +1,4 @@
-//! Forges (docs/design/forges.md): webhook deliveries waiting to be
+//! Forges (design/forges.md): webhook deliveries waiting to be
 //! processed, and the commit statuses waiting to be posted.
 
 use std::time::Duration;

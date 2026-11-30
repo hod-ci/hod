@@ -1,5 +1,5 @@
 // The first screen's data, put into the page by the server for a signed-in
-// run page (docs/design/ui.md, section 3): seeded into the cache so the
+// run page (design/ui.md, section 3): seeded into the cache so the
 // first render needs no request.
 import type { QueryClient } from '@tanstack/react-query'
 import type { Schemas } from './client'

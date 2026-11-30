@@ -1,6 +1,6 @@
 // The server's time, as the event stream's `hello` gave it: "running for
 // 3m 12s" counts from the server's clock, not the browser's, which may be
-// off (docs/design/ui.md, section 5).
+// off (design/ui.md, section 5).
 import { useEffect, useState } from 'react'
 
 let offset = 0

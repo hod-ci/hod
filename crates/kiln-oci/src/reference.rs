@@ -1,5 +1,5 @@
 //! What a published `uses:` names: `kiln/setup-go@v1` or
-//! `ghcr.io/acme/deploy@v3.1` (docs/design/components.md, "Decided for C2").
+//! `ghcr.io/acme/deploy@v3.1` (design/components.md, "Decided for C2").
 //!
 //! Only `kiln/` is built in. Org policy can add prefixes (`acme/` →
 //! `registry.acme.com/ci/`); anything else needs its registry host, so a bare

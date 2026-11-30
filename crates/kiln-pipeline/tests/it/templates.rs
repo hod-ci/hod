@@ -1,5 +1,5 @@
 //! Compiling pipelines whose jobs come from templates (job-level `uses:`,
-//! docs/design/components.md, section 9), with the repository's files in
+//! design/components.md, section 9), with the repository's files in
 //! memory.
 
 use std::collections::HashMap;

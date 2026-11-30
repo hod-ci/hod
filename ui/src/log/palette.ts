@@ -1,4 +1,4 @@
-// Terminal colours for the log (docs/design/logs.md, section 3): the 16
+// Terminal colours for the log (design/logs.md, section 3): the 16
 // basic colours follow the theme (CSS variables `--ansi-0`…`--ansi-15`,
 // in app.css), the 256-colour cube and grey ramp are computed, and 24-bit
 // colours are used as given.

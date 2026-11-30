@@ -1,4 +1,4 @@
-//! Who is calling, and what they may do (docs/design/auth.md, ADR-0020).
+//! Who is calling, and what they may do (design/auth.md, ADR-0020).
 //!
 //! [`admin`] checks the admin token and the web UI's session cookies;
 //! [`caller`] turns a request into a [`kiln_auth::Principal`] and hands

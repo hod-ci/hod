@@ -1,5 +1,5 @@
 //! [`TestContext`]: what an integration test sets up, in one place
-//! (docs/design/testing.md, section 4).
+//! (design/testing.md, section 4).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -135,7 +135,7 @@ impl TestContext {
     }
 
     /// `text` with what varies from run to run replaced by placeholders,
-    /// for snapshots (docs/design/testing.md, section 2): the sandbox's
+    /// for snapshots (design/testing.md, section 2): the sandbox's
     /// path (`[TMP]`), the test server's URL (`[SERVER]`), the Forgejo's
     /// (`[FORGEJO]`), UUIDs (`[ID]`), commit SHAs (`[SHA]`), RFC 3339 times
     /// (`[TIME]`) and durations (`[DURATION]`).

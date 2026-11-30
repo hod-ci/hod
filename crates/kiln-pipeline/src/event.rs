@@ -1,5 +1,5 @@
 //! The event fields Kiln works out from the others: `short_sha`,
-//! `is_default_branch` and `semver` (docs/research/builtins.md).
+//! `is_default_branch` and `semver` (design/research/builtins.md).
 
 use crate::ir;
 use buffa::MessageField;

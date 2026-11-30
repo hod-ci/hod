@@ -107,7 +107,7 @@ pub(crate) fn ensure(server: &Server, consent: Consent) -> Result<Found> {
 }
 
 /// Whether to install now: the answer on a terminal. Never asks when piped
-/// or in CI (docs/design/cli.md): scripts run `kiln runner install` first.
+/// or in CI (design/cli.md): scripts run `kiln runner install` first.
 fn may_install(server: &Server, version: &str) -> Result<bool> {
     if !crate::context::interactive() {
         return Ok(false);

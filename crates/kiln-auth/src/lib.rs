@@ -1,4 +1,4 @@
-//! Who may do what (docs/design/auth.md, ADR-0020): roles, the actions the
+//! Who may do what (design/auth.md, ADR-0020): roles, the actions the
 //! API offers, and [`authorize`], the one check every request goes through.
 //!
 //! The crate is pure: the server works out who is calling (a
@@ -251,7 +251,7 @@ impl fmt::Display for Need {
     }
 }
 
-/// What an action needs (docs/design/auth.md, section 3).
+/// What an action needs (design/auth.md, section 3).
 pub fn required(action: Action) -> Need {
     use Action::*;
     match action {
@@ -330,7 +330,7 @@ pub fn org_role(principal: Principal, grants: &Grants) -> Option<Role> {
     }
 }
 
-/// The principal's role on the project (docs/design/auth.md, section 2):
+/// The principal's role on the project (design/auth.md, section 2):
 /// owners manage, members get the higher of the org's default and their
 /// own role, viewers read at least, and anyone reads a public project.
 pub fn project_role(principal: Principal, grants: &Grants) -> Option<ProjectRole> {

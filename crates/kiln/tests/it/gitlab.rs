@@ -1,4 +1,4 @@
-//! End to end with a real GitLab (docs/design/testing.md, section 3): a push
+//! End to end with a real GitLab (design/testing.md, section 3): a push
 //! to a project on it sends a webhook, signed with a signing token, to a Kiln
 //! server; a runner runs the pipeline, and the commit shows a status per job.
 //! Also merge requests, annotated tags, deleted branches, branches the

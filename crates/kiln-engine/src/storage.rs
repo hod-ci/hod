@@ -106,7 +106,7 @@ pub trait Storage: Send + Sync {
     fn deps_put(&self, family: &str, key: &str, staged: &Path) -> Result<(), StorageError>;
 }
 
-/// Storage on this machine (docs/design/execution.md): a run's files in
+/// Storage on this machine (design/execution.md): a run's files in
 /// `<run dir>/files/<job>/` (with [`kiln_pipeline::path_name`]), step-cache entries in
 /// `<state dir>/steps/<key>/entry/`, and dependency caches in
 /// `<state dir>/deps/<family>/<key>/entry/`, only the newest of a family

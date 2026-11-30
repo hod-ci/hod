@@ -1221,7 +1221,7 @@ impl ::serde::Serialize for StepFinishedOwnedView {
     }
 }
 /// GuardReport is what a job's gateway guard saw (`guards:`,
-/// docs/design/components.md, section 10): each host the job contacted or
+/// design/components.md, section 10): each host the job contacted or
 /// looked up, matched to the step it happened during.
 #[derive(Clone, Debug, Default)]
 pub struct GuardReportView<'a> {

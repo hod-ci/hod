@@ -441,7 +441,7 @@ pub const RUNNER_SERVICE_MINT_IDENTITY_SPEC: ::connectrpc::Spec = ::connectrpc::
     )
     .with_idempotency_level(::connectrpc::IdempotencyLevel::Unknown);
 /// RunnerService is what `kiln runner` calls on the server
-/// (docs/design/runner-protocol.md). The runner always calls the server, and
+/// (design/runner-protocol.md). The runner always calls the server, and
 /// every call is unary and safe to retry.
 ///
 /// RegisterRunner and GetAccessToken need no bearer token, Sync the runner's
@@ -692,7 +692,7 @@ pub trait RunnerService: Send + Sync + 'static {
         >,
     > + Send;
     /// MintIdentity signs an OIDC token for a step granted `identity:`
-    /// (docs/design/secrets.md, phase S6). The supervisor asks for one before
+    /// (design/secrets.md, phase S6). The supervisor asks for one before
     /// the step starts and again before it expires; the job process never
     /// holds a credential that can mint. Refused for runs from forks.
     ///

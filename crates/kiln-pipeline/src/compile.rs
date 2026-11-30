@@ -33,7 +33,7 @@ pub use component::{component_refs, export_problem, published_refs, published_re
 pub use failure::parse_duration;
 pub use services::is_service_name;
 
-// Keys accepted in v0, and keys from the design (docs/design/) that v0 rejects
+// Keys accepted in v0, and keys from the design (design/) that v0 rejects
 // with "not supported in v0 yet" instead of "unknown key".
 const TOP_KEYS: &[&str] = &["version", "on", "vars", "concurrency", "jobs"];
 const TOP_FUTURE: &[&str] = &["inputs", "registries"];

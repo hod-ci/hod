@@ -1,4 +1,4 @@
-// The log viewer's frame (docs/design/logs.md, section 8): a toolbar over
+// The log viewer's frame (design/logs.md, section 8): a toolbar over
 // the log body, which is plain DOM driven by controller.ts, and the
 // minimap beside it. React draws only the toolbar and the find bar, from
 // the controller's snapshot.

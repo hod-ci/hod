@@ -3,7 +3,7 @@
 // any cached run page; a job hint updates its run page's job and refetches
 // the job's steps if they're shown; and
 // every (re)connect or `resync` refetches the org's queries, since nothing
-// is replayed (docs/design/ui.md, section 4).
+// is replayed (design/ui.md, section 4).
 import { useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'

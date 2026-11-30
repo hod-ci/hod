@@ -1,6 +1,6 @@
 # kiln/egress-guard
 
-A job's gateway guard (docs/design/components.md, section 10). The job sits
+A job's gateway guard (design/components.md, section 10). The job sits
 on a network of its own, and this guard is its only route out and its DNS:
 
 ```yaml

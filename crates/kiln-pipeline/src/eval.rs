@@ -309,7 +309,7 @@ impl Pipeline {
 
     /// The first output `job` reads that two instances of a needed matrix
     /// wrote with different values, described for people. Instances must
-    /// agree, as with files (docs/design/execution.md, section 5).
+    /// agree, as with files (design/execution.md, section 5).
     pub fn output_conflict(
         &self,
         job: &ir::Job,

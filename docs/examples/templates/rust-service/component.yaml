@@ -1,5 +1,5 @@
 # A template: a platform team's standard jobs for a Rust service
-# (docs/design/components.md, section 9). A repository uses it as
+# (design/components.md, section 9). A repository uses it as
 #
 #   jobs:
 #     svc:

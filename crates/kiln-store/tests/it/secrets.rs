@@ -1,4 +1,4 @@
-//! Stored secrets (docs/design/secrets.md, section 4): rows hold sealed
+//! Stored secrets (design/secrets.md, section 4): rows hold sealed
 //! values only; versions count up; the audit trail outlives a secret.
 
 use kiln_store::secrets::{PutOutcome, PutSecret, Release, Sealed, next_version};

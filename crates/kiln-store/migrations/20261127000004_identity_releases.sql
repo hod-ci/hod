@@ -1,4 +1,4 @@
--- The audit trail of OIDC tokens (docs/design/secrets.md, phase S6): one
+-- The audit trail of OIDC tokens (design/secrets.md, phase S6): one
 -- row per token signed for a step, refreshes included. It goes with the
 -- job's run, as secret_releases do.
 SET LOCAL lock_timeout = '5s';

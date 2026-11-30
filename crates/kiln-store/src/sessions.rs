@@ -1,6 +1,6 @@
 //! The web UI's sessions and the one-time codes that start them
-//! (docs/design/rest-api.md, section 7). Not org data. A session is either
-//! the admin token's or a user's (docs/design/auth.md, section 2). Tokens
+//! (design/rest-api.md, section 7). Not org data. A session is either
+//! the admin token's or a user's (design/auth.md, section 2). Tokens
 //! and codes are stored only as hashes; an admin session records a hash of
 //! the admin token that made it, so it ends when the token changes. A
 //! user's session ends when the user is disabled or deleted.

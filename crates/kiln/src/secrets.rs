@@ -1,4 +1,4 @@
-//! `kiln secret`: a server's stored secrets (docs/design/secrets.md,
+//! `kiln secret`: a server's stored secrets (design/secrets.md,
 //! section 4). Values are write-only: `set` sends one, and nothing ever
 //! shows one. A value comes from a file, stdin or a prompt, never from an
 //! argument, which shell history and `ps` would keep.

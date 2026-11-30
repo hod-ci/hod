@@ -1,4 +1,4 @@
-//! Stored secrets (docs/design/secrets.md, section 4; ADR-0018): key
+//! Stored secrets (design/secrets.md, section 4; ADR-0018): key
 //! checks at startup, rotation, and rows moved between secrets. Skipped when
 //! no Postgres is available.
 

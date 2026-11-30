@@ -1,4 +1,4 @@
-//! Kiln as an OIDC issuer (docs/design/secrets.md, phase S6; ADR-0019).
+//! Kiln as an OIDC issuer (design/secrets.md, phase S6; ADR-0019).
 //!
 //! A step granted `identity:` gets short-lived JWTs that clouds and Vault
 //! trust instead of a stored key. Each org has its own issuer,

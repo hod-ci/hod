@@ -1,4 +1,4 @@
-//! Who may do what through the API (docs/design/auth.md): every route
+//! Who may do what through the API (design/auth.md): every route
 //! refuses anonymous callers on a private project, roles give exactly what
 //! kiln_auth's table says, public projects can be read without signing in,
 //! and changes go to the audit log. Skipped when no Postgres is available.

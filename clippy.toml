@@ -12,7 +12,7 @@ disallowed-methods = [
     { path = "reqwest::blocking::ClientBuilder::new", reason = "use kiln_tls::blocking_http: without its TLS config, the client panics" },
     { path = "reqwest::get", reason = "use kiln_tls::client().get: reqwest's default client has no TLS config and panics" },
     { path = "reqwest::blocking::get", reason = "use kiln_tls::blocking_client().get: reqwest's default client has no TLS config and panics" },
-    # Org data is reached through an authorization proof (docs/design/auth.md,
+    # Org data is reached through an authorization proof (design/auth.md,
     # section 4): only kiln-server's auth/caller.rs looks an org up by name.
     { path = "kiln_store::Store::org", reason = "authorize through auth::Caller::org or ::project, which give the org's ID" },
 ]

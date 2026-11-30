@@ -1,4 +1,4 @@
-// Row versions (docs/design/ui.md, section 4): hints may come twice or out
+// Row versions (design/ui.md, section 4): hints may come twice or out
 // of order, so a row's newest version wins and older hints are dropped.
 
 export class Versions {

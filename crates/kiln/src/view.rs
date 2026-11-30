@@ -1,4 +1,4 @@
-//! `kiln view` and `kiln watch` (docs/design/cli.md, phase A): a run's jobs,
+//! `kiln view` and `kiln watch` (design/cli.md, phase A): a run's jobs,
 //! and for a failed job its failing step and the command that shows its
 //! log. `watch` redraws them in place on a terminal until the run ends, then
 //! exits with its result, so `git push && kiln watch && deploy` works.

@@ -1,5 +1,5 @@
 //! What the CLI works out from the git checkout it runs in, as gh does
-//! (docs/design/cli.md, phase A): the project from the `origin` remote, the
+//! (design/cli.md, phase A): the project from the `origin` remote, the
 //! branch and the commit. A command that needs a run and isn't given one
 //! takes the newest run on this branch, or, outside a checkout, asks with a
 //! picker on a terminal. Piped, it never prompts: it says what to pass.
@@ -88,7 +88,7 @@ fn remote(local: &kiln_git::Local) -> Result<Option<(String, String)>> {
 }
 
 /// Whether the CLI may ask: stdin and stdout are terminals and `CI` isn't
-/// set (docs/design/cli.md, section 3).
+/// set (design/cli.md, section 3).
 pub(crate) fn interactive() -> bool {
     std::io::stdin().is_terminal()
         && std::io::stdout().is_terminal()

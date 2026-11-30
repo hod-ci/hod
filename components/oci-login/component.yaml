@@ -1,6 +1,6 @@
 # kiln/oci-login: ~/.docker/config.json with a registry's credentials,
 # present only while the steps granted OCI_PASSWORD run, and gone after
-# each of them: that is the logout (docs/design/components.md, section 4).
+# each of them: that is the logout (design/components.md, section 4).
 #
 #   - uses: kiln/oci-login@v1
 #     with: {registry: ghcr.io, username: acme-bot}

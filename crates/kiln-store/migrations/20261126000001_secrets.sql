@@ -1,4 +1,4 @@
--- Secrets stored on the server (docs/design/secrets.md, section 4;
+-- Secrets stored on the server (design/secrets.md, section 4;
 -- ADR-0018). The server encrypts each value before it gets here: these
 -- tables only ever hold ciphertext, and the key isn't in the database.
 SET LOCAL lock_timeout = '5s';

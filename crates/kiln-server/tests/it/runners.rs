@@ -1227,7 +1227,7 @@ async fn a_log_streams_live_and_resumes_by_offset() {
 #[tokio::test]
 async fn long_polls_wake_up_when_a_job_is_queued() {
     // A long poll far longer than the test: only a wake-up or a clock
-    // advance can end it (docs/design/testing.md, section 1). Well short of
+    // advance can end it (design/testing.md, section 1). Well short of
     // runner_gone (10 minutes): advancing past that would mark the runner
     // gone and refuse its token.
     let settings = kiln_server::runners::RunnerSettings {

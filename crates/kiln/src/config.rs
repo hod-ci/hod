@@ -1,4 +1,4 @@
-//! The servers `kiln login` saved, in `hosts.yaml` (docs/design/cli.md,
+//! The servers `kiln login` saved, in `hosts.yaml` (design/cli.md,
 //! phase A): one entry per server URL with its token and org, and the
 //! current server, the one used when neither `--server` nor `KILN_SERVER`
 //! names one. Like gh's `hosts.yml`, the token is in the file (mode 0600),

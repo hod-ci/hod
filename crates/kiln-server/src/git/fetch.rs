@@ -15,7 +15,7 @@
 //! can filter), then the pipeline file's blob alone.
 //!
 //! For forge events it also lists the files the commit changes
-//! (`event.changed_files`, docs/design/forges.md): forges cap or omit file
+//! (`event.changed_files`, design/forges.md): forges cap or omit file
 //! lists in their payloads, so the server diffs trees itself.
 
 use std::num::NonZeroU32;

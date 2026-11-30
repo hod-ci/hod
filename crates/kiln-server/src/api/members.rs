@@ -1,5 +1,5 @@
 //! Users, org and project members, org and project settings, and the audit
-//! log through the API (docs/design/auth.md, sections 2 and 3).
+//! log through the API (design/auth.md, sections 2 and 3).
 
 use std::sync::Arc;
 
@@ -117,7 +117,7 @@ pub(super) async fn list_users(
 
 /// Create a user.
 ///
-/// Until people sign in through an identity provider (docs/design/auth.md,
+/// Until people sign in through an identity provider (design/auth.md,
 /// phase A2), a server admin creates users and gives them roles.
 #[utoipa::path(
     post,

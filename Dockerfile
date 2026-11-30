@@ -14,7 +14,7 @@ RUN GOOS=wasip1 GOARCH=wasm go build -buildmode=c-shared -trimpath -ldflags="-s 
 COPY .kiln/notices/go.sh /src/.kiln/notices/go.sh
 RUN cd /src && sh .kiln/notices/go.sh /celcheck-notices.txt
 
-# The web UI (ui/, docs/design/ui.md), which kiln-server embeds with its `ui`
+# The web UI (ui/, design/ui.md), which kiln-server embeds with its `ui`
 # feature, and the notices of the npm packages it ships. Node is a build
 # tool only.
 FROM node:24-slim AS ui

@@ -1,5 +1,5 @@
 //! The kiln-runner crate's integration tests, in one test binary
-//! (docs/design/testing.md, section 4). End-to-end tests of runners and a
+//! (design/testing.md, section 4). End-to-end tests of runners and a
 //! server, which drive the CLI too, are in the kiln crate's.
 
 // Tests may unwrap and cast freely: a panic is a failed test.

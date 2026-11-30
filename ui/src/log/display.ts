@@ -1,7 +1,7 @@
 // What the log body shows, in order: a header line for the setup and each
 // step, the rows that aren't folded away, and the live area at the end.
 // A folded step shows only its header; a folded `::group::` only its
-// first row, which names it (docs/design/logs.md, section 4). Built as
+// first row, which names it (design/logs.md, section 4). Built as
 // segments, so a million rows in a few groups are a few entries.
 import type { Schemas } from '~/api/client'
 import type { Fenwick } from './fenwick'

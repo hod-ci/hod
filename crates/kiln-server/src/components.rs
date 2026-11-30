@@ -1,4 +1,4 @@
-//! Published components on the server (docs/design/components.md,
+//! Published components on the server (design/components.md,
 //! section 8): each org's policy, fetching the locked components with the
 //! server's registry credentials, caching them by digest, and verifying
 //! them under the policy of the day before a run compiles.

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Mutation testing (docs/design/testing.md, section 6) with the pinned
+# Mutation testing (design/testing.md, section 6) with the pinned
 # cargo-mutants, configured in .cargo/mutants.toml. Arguments go to
 # cargo mutants: --shard 0/4 (shards count from 0), or --in-diff FILE for a pull request's
 # changes. The report is in mutants.out/ (missed.txt: mutants no test

@@ -1,4 +1,4 @@
-//! The log hub's terminal model (docs/design/logs.md, section 2): a job's
+//! The log hub's terminal model (design/logs.md, section 2): a job's
 //! raw output in, numbered rows out.
 //!
 //! A log is a growing list of rows with a small live area at the bottom,

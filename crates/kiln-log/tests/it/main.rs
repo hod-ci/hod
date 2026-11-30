@@ -1,4 +1,4 @@
-//! The kiln-log crate's integration tests, in one test binary (docs/design/testing.md, section 4).
+//! The kiln-log crate's integration tests, in one test binary (design/testing.md, section 4).
 
 // Tests may unwrap and cast freely: a panic is a failed test.
 #![allow(

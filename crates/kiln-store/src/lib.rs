@@ -1,4 +1,4 @@
-//! The server's state in Postgres (ADR-0008, docs/design/server-state.md):
+//! The server's state in Postgres (ADR-0008, design/server-state.md):
 //! the migrations and every query. Org data is only reachable through an
 //! [`OrgId`], which only this crate creates, so a query without an org
 //! doesn't compile (ADR-0011).

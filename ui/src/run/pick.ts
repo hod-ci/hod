@@ -1,5 +1,5 @@
 // Which job a run page opens on when the URL names none: the first that
-// failed, else one that's running, else the first (docs/design/ui.md,
+// failed, else one that's running, else the first (design/ui.md,
 // section 3).
 import type { Schemas } from '~/api/client'
 

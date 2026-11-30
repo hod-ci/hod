@@ -1,6 +1,6 @@
 [package]
 name = "kiln-forge"
-description = "Forge adapters: webhooks in, commit statuses out (docs/design/forges.md)"
+description = "Forge adapters: webhooks in, commit statuses out (design/forges.md)"
 edition.workspace = true
 version.workspace = true
 publish.workspace = true

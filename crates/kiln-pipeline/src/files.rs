@@ -1,5 +1,5 @@
 //! A repository's files at a commit, as the compiler reads local
-//! components from them (docs/design/components.md), and how symlinks in
+//! components from them (design/components.md), and how symlinks in
 //! them resolve: inside the repository only, the same way on the server,
 //! in `kiln local run` and on a runner.
 
@@ -115,7 +115,7 @@ impl Files for MapFiles {
 
 /// Published components' files, for the compiler: each under its
 /// manifest digest's hex ([`Published::dir`]), as fetched from a registry
-/// or the server (docs/design/components.md, section 8).
+/// or the server (design/components.md, section 8).
 #[derive(Debug, Clone, Default)]
 pub struct Published {
     /// The files, under each component's directory.

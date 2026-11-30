@@ -1,4 +1,4 @@
-//! [`GitLabServer`]: a real GitLab for tests (docs/design/testing.md,
+//! [`GitLabServer`]: a real GitLab for tests (design/testing.md,
 //! section 3).
 
 use std::time::{Duration, Instant};

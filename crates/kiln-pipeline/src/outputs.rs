@@ -1,6 +1,6 @@
 //! Step outputs: typed values a step writes to `$KILN_OUTPUTS/<name>` and
 //! the jobs that need its job read as `jobs.<job>.outputs.<name>`
-//! (docs/design/pipeline-format.md, Outputs).
+//! (design/pipeline-format.md, Outputs).
 
 use std::sync::Arc;
 

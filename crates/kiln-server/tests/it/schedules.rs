@@ -1,4 +1,4 @@
-//! Schedules firing runs (docs/design/scheduling.md): ticks and fires with
+//! Schedules firing runs (design/scheduling.md): ticks and fires with
 //! the clock moved by hand, against a `file://` repository. Times are far in
 //! the future, so the test server's own loops, on the real clock, never
 //! touch these schedules. Skipped when no Postgres is available.

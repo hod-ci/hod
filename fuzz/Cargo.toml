@@ -1,4 +1,4 @@
-# Fuzz targets (docs/design/testing.md, section 6), run with cargo-fuzz on a
+# Fuzz targets (design/testing.md, section 6), run with cargo-fuzz on a
 # nightly toolchain: just fuzz <target> [seconds]. Not part of the
 # workspace: libFuzzer needs nightly and its own build flags.
 [package]

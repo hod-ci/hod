@@ -1,4 +1,4 @@
-//! Runs pipelines (docs/design/execution.md).
+//! Runs pipelines (design/execution.md).
 //!
 //! The engine schedules a compiled pipeline's jobs as a DAG, decides with real
 //! job results whether each job runs, prepares an isolated workspace per job,
@@ -354,7 +354,7 @@ pub struct Options {
     /// SIGKILL.
     pub stop_grace: Duration,
     /// Published components' files, unpacked, by manifest digest: fetched
-    /// before the run (docs/design/components.md, section 8).
+    /// before the run (design/components.md, section 8).
     pub published: BTreeMap<String, PathBuf>,
 }
 
@@ -683,7 +683,7 @@ pub fn run(
         source,
     })?;
     // Jobs start from a copy of the source taken now, not from the live
-    // working tree (docs/design/execution.md, workspaces).
+    // working tree (design/execution.md, workspaces).
     let (source, warning) = opts.source.snapshot(&dir).map_err(Error::Source)?;
     reporter.report(RunEvent::Started {
         id: id.clone(),

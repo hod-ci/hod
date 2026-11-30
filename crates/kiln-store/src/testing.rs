@@ -12,7 +12,7 @@
 //! migrated once for each set of migrations, so tests don't each run the
 //! migrations again. The container runs with `fsync`, `synchronous_commit`
 //! and `full_page_writes` off: a test database never needs to survive a
-//! crash (docs/design/testing.md, section 4).
+//! crash (design/testing.md, section 4).
 //!
 //! Databases are never dropped by the test that made them. Instead, the first
 //! database a test process creates also drops every `kiln_test_*` database

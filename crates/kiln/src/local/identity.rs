@@ -1,5 +1,5 @@
 //! `kiln local run --identity`: where the OIDC tokens of steps granted
-//! `identity:` come from locally (docs/design/secrets.md, phase S6). There
+//! `identity:` come from locally (design/secrets.md, phase S6). There
 //! is no server to sign them, and a laptop shouldn't get a production
 //! identity by default, so each grant a run needs must be named: a command
 //! that prints a token, such as `gcloud auth print-identity-token`, run

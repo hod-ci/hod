@@ -1,5 +1,5 @@
 -- A step's `outputs:` (file paths) became `files:`, and `outputs:` now
--- declares typed values (docs/design/pipeline-format.md, Outputs), so the
+-- declares typed values (design/pipeline-format.md, Outputs), so the
 -- file archives' table takes the new name. Before the first release a
 -- server may need a fresh database anyway (docs/self-hosting.md).
 SET LOCAL lock_timeout = '5s';

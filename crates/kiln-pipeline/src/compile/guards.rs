@@ -1,4 +1,4 @@
-//! `guards:` on a job (docs/design/components.md, section 10): `lifetime:
+//! `guards:` on a job (design/components.md, section 10): `lifetime:
 //! job` components that run beside the steps, from before the first to
 //! after the last.
 

@@ -1,5 +1,5 @@
 -- What a job attempt's gateway guard saw (`guards:`,
--- docs/design/components.md, section 10): each host it looked up or
+-- design/components.md, section 10): each host it looked up or
 -- connected to, by the step it happened during.
 SET LOCAL lock_timeout = '5s';
 

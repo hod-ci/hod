@@ -1,5 +1,5 @@
 //! The kiln-server crate's integration tests, in one test binary: one binary per
-//! crate links much less than one per file (docs/design/testing.md, section 4).
+//! crate links much less than one per file (design/testing.md, section 4).
 
 // Tests may unwrap and cast freely: a panic is a failed test.
 #![allow(

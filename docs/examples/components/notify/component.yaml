@@ -1,4 +1,4 @@
-# A `runs: container` component (docs/design/components.md): it runs in a
+# A `runs: container` component (design/components.md): it runs in a
 # container of its own, out of reach of what the job's earlier steps left
 # running, gets the secret it needs as a file, and returns an output.
 #

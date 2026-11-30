@@ -7,7 +7,7 @@ import "kiln/v1/pipeline.proto";
 import "kiln/v1/step.proto";
 
 // RunnerService is what `kiln runner` calls on the server
-// (docs/design/runner-protocol.md). The runner always calls the server, and
+// (design/runner-protocol.md). The runner always calls the server, and
 // every call is unary and safe to retry.
 //
 // RegisterRunner and GetAccessToken need no bearer token, Sync the runner's
@@ -41,7 +41,7 @@ service RunnerService {
   // storage.
   rpc PrepareUpload(PrepareUploadRequest) returns (PrepareUploadResponse);
   // MintIdentity signs an OIDC token for a step granted `identity:`
-  // (docs/design/secrets.md, phase S6). The supervisor asks for one before
+  // (design/secrets.md, phase S6). The supervisor asks for one before
   // the step starts and again before it expires; the job process never
   // holds a credential that can mint. Refused for runs from forks.
   rpc MintIdentity(MintIdentityRequest) returns (MintIdentityResponse);
@@ -182,7 +182,7 @@ message JobAssignment {
   // that lists the job.
   uint64 lease = 2;
   // The job's attempt number, from 1, counting every assignment of the job
-  // (docs/design/server-state.md). Logs are kept per attempt.
+  // (design/server-state.md). Logs are kept per attempt.
   uint32 attempt = 3;
   // The job, from the run's pipeline IR snapshot.
   kiln.v1.Job job = 4;
@@ -211,7 +211,7 @@ message JobAssignment {
   // jobs starts its next attempt. `attempt` counts this job's assignments
   // over all of the run's attempts.
   uint32 run_attempt = 14;
-  // The cache scopes the job may use (docs/design/runner-protocol.md,
+  // The cache scopes the job may use (design/runner-protocol.md,
   // section 8). Unset means no cache: every step runs, and nothing is
   // stored.
   CacheAccess cache = 15;
@@ -224,11 +224,11 @@ message JobAssignment {
   // 0 for no cap.
   uint64 max_job_timeout_ms = 18;
   // The stored secrets the job's steps are granted, released to this run
-  // (docs/design/secrets.md, section 5). Each is sent once, whatever the
+  // (design/secrets.md, section 5). Each is sent once, whatever the
   // number of steps granted it: the job's steps say which get which, and
   // under which variable.
   repeated SecretValue secrets = 19;
-  // The published components the job's steps use (docs/design/
+  // The published components the job's steps use (design/
   // components.md, section 8): each one's files, from the server's cache,
   // so the runner never talks to their registries.
   repeated ComponentFiles components = 20;
@@ -392,7 +392,7 @@ message CompleteJobRequest {
 }
 
 // JobOutcome is how a job on a runner ended: success, or why not
-// (docs/design/runner-protocol.md, section 6). The server derives the
+// (design/runner-protocol.md, section 6). The server derives the
 // job's result from it: SETUP, CHECKOUT, RUNNER_ERROR and STORAGE end the
 // job as an error (Kiln's or the infrastructure's fault), TIMEOUT as timed out, and
 // the others but SUCCESS and CANCELLED as a failure.
@@ -427,7 +427,7 @@ enum JobOutcome {
   // large.
   JOB_OUTCOME_BAD_OUTPUT = 12;
   // A step is granted a secret it can't have: it isn't set, or it isn't
-  // released to the run (docs/design/secrets.md, section 5).
+  // released to the run (design/secrets.md, section 5).
   JOB_OUTCOME_SECRET = 13;
   // A step's component exported a variable its component.yaml doesn't
   // declare, or a value that holds a secret.
@@ -458,7 +458,7 @@ message LookupCacheRequest {
   // Job ID: the job token's job. The entry is looked up in the job's
   // project.
   string job_id = 1;
-  // Cache key: hex SHA-256 (docs/design/execution.md, step cache).
+  // Cache key: hex SHA-256 (design/execution.md, step cache).
   string key = 2;
   // Which cache.
   CacheKind kind = 3;

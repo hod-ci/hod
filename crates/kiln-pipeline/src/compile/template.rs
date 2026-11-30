@@ -1,4 +1,4 @@
-//! Template components (docs/design/components.md, section 9): a job-level
+//! Template components (design/components.md, section 9): a job-level
 //! `uses:` that names a `component.yaml` with `jobs:`. The template's jobs
 //! are compiled once per pipeline job that uses it, in the template's file,
 //! with the caller's `needs`, `if`, `matrix`, inputs and secrets.

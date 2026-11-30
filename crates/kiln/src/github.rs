@@ -1,6 +1,6 @@
 //! `kiln github setup`: registers a GitHub App for a Kiln server with
 //! GitHub's manifest flow, from the admin's machine (ADR-0015,
-//! docs/design/forges.md section 8).
+//! design/forges.md section 8).
 //!
 //! It listens on 127.0.0.1, opens the browser on a page that posts the
 //! App's manifest to GitHub, and waits for GitHub to redirect back with a

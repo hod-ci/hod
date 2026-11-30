@@ -1,4 +1,4 @@
-//! kiln-forge's tests: one binary, a module per area (docs/design/testing.md).
+//! kiln-forge's tests: one binary, a module per area (design/testing.md).
 
 // Tests may unwrap and cast freely: a panic is a failed test.
 #![allow(

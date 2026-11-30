@@ -1,6 +1,6 @@
 # Kiln's first-party components
 
-Published as `kiln/<name>@v<major>` (docs/design/components.md, section 8),
+Published as `kiln/<name>@v<major>` (design/components.md, section 8),
 each versioned on its own: the tag `<name>/v1.2.0` publishes
 `components/<name>` as version 1.2.0, signed with the Kiln project key
 (`kiln component publish`, the `publish-components` job in
@@ -19,7 +19,7 @@ each versioned on its own: the tag `<name>/v1.2.0` publishes
 
 Each has `examples:`: `kiln component test components/<name>`.
 
-Templates (a `component.yaml` with `jobs:`, docs/design/components.md,
+Templates (a `component.yaml` with `jobs:`, design/components.md,
 section 9) are published the same way. Their steps may use published
 components, which callers lock with the template, but not `./` ones:
 `kiln component publish` refuses them. An example is in

@@ -73,7 +73,7 @@ pub const STEPS: &str = "/kiln/steps";
 /// The PATH when a container's image sets none: Docker's default.
 pub const DEFAULT_PATH: &str = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin";
 
-/// Puts a component's exported file (docs/design/components.md, section 4)
+/// Puts a component's exported file (design/components.md, section 4)
 /// at `$1` for one step, as the step's user: `~/` is that user's home. A
 /// file already there is moved aside to `<path>.kiln-saved`. The contents
 /// come on stdin; the file is mode 0600, writable, since tools such as
@@ -136,7 +136,7 @@ pub struct JobSpec {
     pub guard: Option<GuardSpec>,
 }
 
-/// A job's gateway guard (docs/design/components.md, section 10): a
+/// A job's gateway guard (design/components.md, section 10): a
 /// container on the job's internal network and on the outgoing one, the
 /// job's only way out and its DNS. Started before the namespace owner,
 /// it's ready once it writes `ready` in [`GuardSpec::dir`].

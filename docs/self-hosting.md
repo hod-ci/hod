@@ -5,7 +5,7 @@ Kiln's server isn't ready for other people yet. This is how it runs today, for d
 A Kiln install has three parts:
 
 - **`kiln-server`**: plans runs, schedules jobs, keeps logs and caches, and talks to forges.
-- **Postgres**: all of the server's state ([ADR-0008](adr/0008-postgres.md)).
+- **Postgres**: all of the server's state ([ADR-0008](../design/adr/0008-postgres.md)).
 - **Runners** (`kiln-runner`, started with `kiln runner start`): run the jobs, on any machine that can reach the server.
 
 ## Quick start
@@ -80,7 +80,7 @@ The server reads environment variables, or a TOML file with `kiln-server --confi
 
 ## Database
 
-Kiln needs Postgres 18 or newer, and refuses to start on an older one. Every server shares the same database ([ADR-0008](adr/0008-postgres.md)).
+Kiln needs Postgres 18 or newer, and refuses to start on an older one. Every server shares the same database ([ADR-0008](../design/adr/0008-postgres.md)).
 
 - **Connections.** Each server uses up to `KILN_DATABASE_MAX_CONNECTIONS`, plus one for each background loop holding its lock (at most 7) and one that listens for notifications. Set Postgres's `max_connections` to cover every server.
 - **Poolers.** Kiln listens for notifications (`LISTEN`) and holds session advisory locks, so PgBouncer must run in session mode, or the server must connect to Postgres directly. Transaction pooling breaks both.
@@ -98,7 +98,7 @@ Kiln needs Postgres 18 or newer, and refuses to start on an older one. Every ser
 
 ## Runners
 
-The runner is its own binary, `kiln-runner` ([ADR-0007](adr/0007-rust.md)). The Compose runner is the image's (`kiln-runner start`): it starts job containers on the host's Docker through its socket, and keeps workspaces in `/var/lib/kiln-runner`. More runners can run on any Linux machine that reaches the server:
+The runner is its own binary, `kiln-runner` ([ADR-0007](../design/adr/0007-rust.md)). The Compose runner is the image's (`kiln-runner start`): it starts job containers on the host's Docker through its socket, and keeps workspaces in `/var/lib/kiln-runner`. More runners can run on any Linux machine that reaches the server:
 
 ```sh
 KILN_RUNNER_TOKEN=<token> kiln runner start --server https://ci.example.com
@@ -110,24 +110,24 @@ KILN_RUNNER_TOKEN=<token> kiln runner start --server https://ci.example.com
 - **What runner machines need.** Docker, for job containers. Not git: the runner checks out jobs' commits itself. Jobs on the host executor that call git need it there, like any other tool they use.
 
 - **Registration tokens.** `kiln runner tokens create [--pool P] [--one-time] [--expires-in 7d]`.
-- **Identity.** A runner registers once and keeps its identity, an Ed25519 key, in `--state-dir` (`~/.local/state/kiln/runner`), so it needs the registration token only the first time ([ADR-0013](adr/0013-runner-identity-and-job-tokens.md)). An admin removes a runner with `DELETE /api/v1/orgs/{org}/runners/{id}`.
+- **Identity.** A runner registers once and keeps its identity, an Ed25519 key, in `--state-dir` (`~/.local/state/kiln/runner`), so it needs the registration token only the first time ([ADR-0013](../design/adr/0013-runner-identity-and-job-tokens.md)). An admin removes a runner with `DELETE /api/v1/orgs/{org}/runners/{id}`.
 - **Ephemeral runners.** `kiln runner start --ephemeral` takes one job and exits, keeping its key in memory. With a one-time token, no long-lived secret stays on the machine.
-- **Docker in jobs.** Jobs with `docker: true` get a Docker daemon of their own in a privileged container, and only run on runners started with `--allow-docker` ([ADR-0012](adr/0012-docker-in-jobs.md)). The Compose runner allows it.
+- **Docker in jobs.** Jobs with `docker: true` get a Docker daemon of their own in a privileged container, and only run on runners started with `--allow-docker` ([ADR-0012](../design/adr/0012-docker-in-jobs.md)). The Compose runner allows it.
 - **Lost jobs.** If a runner crashes or loses its network, its job goes back to the queue once its lease expires (about a minute), up to three attempts.
 - **Host jobs and secrets.** Jobs that run on the host (macOS and Windows runners, `runs-on: [macos]` without an image) share the runner's OS user. A host job that has secrets runs alone on its runner, whatever its `--slots`. A host job without secrets can still run beside a Docker job that has some and reach its container through Docker: if that matters, keep host jobs on runners of their own (`--labels`).
 
 ## Forgejo and Gitea
 
-Forgejo (or Gitea) can start runs on every push and pull request, and shows a status per job on the commit ([forges.md](design/forges.md)).
+Forgejo (or Gitea) can start runs on every push and pull request, and shows a status per job on the commit ([forges.md](../design/forges.md)).
 
 1. Set `KILN_FORGEJO_URL`, `KILN_FORGEJO_TOKEN` (an API token that may write commit statuses) and `KILN_FORGEJO_WEBHOOK_SECRET` (32+ characters).
 2. Add a webhook to the repository: URL `<KILN_PUBLIC_URL>/api/v1/orgs/default/webhooks/forgejo`, content type JSON, that secret, push and pull request events.
 
-The pipeline's `on:` decides which events start runs. `kiln webhook deliveries` shows what each webhook did, and why one started no run. Repositories may be private: the server reads them with its token, and runners clone through the server, so the token never leaves it ([ADR-0014](adr/0014-git-through-the-server.md)). Pull requests from forks don't run yet.
+The pipeline's `on:` decides which events start runs. `kiln webhook deliveries` shows what each webhook did, and why one started no run. Repositories may be private: the server reads them with its token, and runners clone through the server, so the token never leaves it ([ADR-0014](../design/adr/0014-git-through-the-server.md)). Pull requests from forks don't run yet.
 
 ## GitLab
 
-GitLab (gitlab.com or self-managed) can start runs on pushes, tags and merge requests, and shows a status per job on the commit ([forges.md](design/forges.md), section 9).
+GitLab (gitlab.com or self-managed) can start runs on pushes, tags and merge requests, and shows a status per job on the commit ([forges.md](../design/forges.md), section 9).
 
 1. Set `KILN_GITLAB_URL`, `KILN_GITLAB_TOKEN` (an access token with the `api` and `read_repository` scopes) and `KILN_GITLAB_SIGNING_TOKEN` (`whsec_` and the base64 of 32 random bytes, such as `echo whsec_$(head -c32 /dev/urandom | base64)`). GitLab before 19.0 has no signing tokens: set `KILN_GITLAB_WEBHOOK_SECRET` (32+ characters) instead.
 2. Add a webhook to the project or group: URL `<KILN_PUBLIC_URL>/api/v1/orgs/default/webhooks/gitlab`, that signing token (or secret token), and the push, tag push and merge request events.
@@ -136,7 +136,7 @@ Projects may be private: runners clone through the server, so the token never le
 
 ## GitHub
 
-Kiln runs as a GitHub App: pushes and pull requests start runs, each job shows as a check run, and "Re-run" on GitHub reruns it in Kiln ([ADR-0015](adr/0015-github-app.md)).
+Kiln runs as a GitHub App: pushes and pull requests start runs, each job shows as a check run, and "Re-run" on GitHub reruns it in Kiln ([ADR-0015](../design/adr/0015-github-app.md)).
 
 ```sh
 kiln github setup --server https://ci.example.com [--github-org <org>]
@@ -164,7 +164,7 @@ The server also stops, with an error and a non-zero exit, if one of its backgrou
 
 ## Secrets
 
-The server stores secrets for pipelines (`kiln secret set`, [design/secrets.md](design/secrets.md)) encrypted with a key that never goes into the database ([ADR-0018](adr/0018-secrets-storage.md)). Postgres, its logs, replicas and backups only ever hold ciphertext.
+The server stores secrets for pipelines (`kiln secret set`, [design/secrets.md](../design/secrets.md)) encrypted with a key that never goes into the database ([ADR-0018](../design/adr/0018-secrets-storage.md)). Postgres, its logs, replicas and backups only ever hold ciphertext.
 
 ```sh
 kiln-server generate-key /etc/kiln/secrets.key     # mode 0600; never replaces a file
@@ -186,7 +186,7 @@ KILN_SECRETS_KEY_FILE=/etc/kiln/secrets.key kiln-server
 
 ## OIDC identity
 
-A step granted `identity: {audience: ...}` gets a short-lived token signed by the server, which AWS, GCP, Azure and Vault trust instead of a stored key ([design/secrets.md](design/secrets.md), phase S6; [ADR-0019](adr/0019-oidc-issuer.md)). It needs the secrets key above: the signing key is stored encrypted with it, made when the server first starts with one.
+A step granted `identity: {audience: ...}` gets a short-lived token signed by the server, which AWS, GCP, Azure and Vault trust instead of a stored key ([design/secrets.md](../design/secrets.md), phase S6; [ADR-0019](../design/adr/0019-oidc-issuer.md)). It needs the secrets key above: the signing key is stored encrypted with it, made when the server first starts with one.
 
 - **Each org has its own issuer:** `<KILN_OIDC_ISSUER_URL>/oidc/<org ID>`, with the discovery document at `.../.well-known/openid-configuration` and the keys at `.../jwks`. The server logs it at startup. Copy it exactly, with no trailing slash: clouds compare it byte for byte.
 - **Clouds must reach it over https,** with a certificate from a public CA. A server they can't reach can host the two files elsewhere: set `KILN_OIDC_ISSUER_URL` (or `oidc.issuer_url`) to, for example, `https://kiln-oidc.s3.amazonaws.com`, run `kiln-server oidc export DIR`, and upload `DIR/oidc/` there, served as `application/json`. GCP can take the JWKS file instead (`--jwk-json-path`), and Vault the keys themselves (`jwt_validation_pubkeys`).
@@ -296,20 +296,20 @@ password_file = "/run/secrets/registry-token"
 
 ## Web UI
 
-The server serves the web UI at its root, `http://localhost:8080/` in the quick start: the org's projects and latest runs, kept live as they change ([ui.md](design/ui.md)). It's early: the run page, run lists and the log viewer come next.
+The server serves the web UI at its root, `http://localhost:8080/` in the quick start: the org's projects and latest runs, kept live as they change ([ui.md](../design/ui.md)). It's early: the run page, run lists and the log viewer come next.
 
 ```sh
 kiln ui                       # opens the UI in a browser, already signed in
 kiln ui --no-open             # prints the link instead: it works once, within a minute
 ```
 
-Without the CLI, open the server's URL and paste the admin token. Either way the browser gets a session cookie (`HttpOnly`, `SameSite=Strict`, `Secure` when `KILN_PUBLIC_URL` is https); sessions end after 7 days unused, after 30 days, on sign-out, and when `KILN_ADMIN_TOKEN` changes ([rest-api.md](design/rest-api.md), section 7). Behind a reverse proxy, keep `KILN_PUBLIC_URL` the address people open, and pass the `Origin` and `Sec-Fetch-*` headers through. The org can't be named after the server's own paths (`api`, `assets`, `git`, `login`, ...).
+Without the CLI, open the server's URL and paste the admin token. Either way the browser gets a session cookie (`HttpOnly`, `SameSite=Strict`, `Secure` when `KILN_PUBLIC_URL` is https); sessions end after 7 days unused, after 30 days, on sign-out, and when `KILN_ADMIN_TOKEN` changes ([rest-api.md](../design/rest-api.md), section 7). Behind a reverse proxy, keep `KILN_PUBLIC_URL` the address people open, and pass the `Origin` and `Sec-Fetch-*` headers through. The org can't be named after the server's own paths (`api`, `assets`, `git`, `login`, ...).
 
 The image has the UI built in. A server built from source has it only with `just ui-build` and then `cargo build -p kiln-server --features ui`; without it, pages say so and the API works as before.
 
 ## Users and roles
 
-People get org roles (`owner`, `member`, `viewer`) and project roles (`manage`, `run`, `read`); the admin token may do anything ([auth.md](design/auth.md)). Sign-in through an identity provider isn't built yet, so for now the admin token creates users and grants roles:
+People get org roles (`owner`, `member`, `viewer`) and project roles (`manage`, `run`, `read`); the admin token may do anything ([auth.md](../design/auth.md)). Sign-in through an identity provider isn't built yet, so for now the admin token creates users and grants roles:
 
 ```sh
 API=localhost:8080/api/v1; AUTH="Authorization: Bearer $KILN_ADMIN_TOKEN"
@@ -327,7 +327,7 @@ Changes are recorded in the org's audit log (`GET /orgs/default/audit`).
 
 ## REST API
 
-The CLI uses the server's REST API, and scripts can too ([rest-api.md](design/rest-api.md); the OpenAPI document is in `api/openapi.json` and at `/api/v1/openapi.json`):
+The CLI uses the server's REST API, and scripts can too ([rest-api.md](../design/rest-api.md); the OpenAPI document is in `api/openapi.json` and at `/api/v1/openapi.json`):
 
 ```sh
 curl -H "Authorization: Bearer $KILN_TOKEN" localhost:8080/api/v1/orgs/default/runs

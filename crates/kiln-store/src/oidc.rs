@@ -1,4 +1,4 @@
-//! The server's OIDC signing keys (docs/design/secrets.md, phase S6;
+//! The server's OIDC signing keys (design/secrets.md, phase S6;
 //! ADR-0019). Rows only: private keys arrive sealed by the server's keyring
 //! ([`Sealed`]) and leave sealed.
 //!

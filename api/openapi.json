@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Kiln API",
-    "description": "The public API of a Kiln server: trigger, read, list, cancel and rerun runs, read jobs and their logs, and receive forge webhooks. Conventions: docs/design/rest-api.md. Until Kiln 0.1, v1 may change in ways that break clients.",
+    "description": "The public API of a Kiln server: trigger, read, list, cancel and rerun runs, read jobs and their logs, and receive forge webhooks. Conventions: design/rest-api.md. Until Kiln 0.1, v1 may change in ways that break clients.",
     "version": "v1"
   },
   "paths": {
@@ -4904,7 +4904,7 @@
         "tags": [
           "webhooks"
         ],
-        "summary": "Receive a GitHub App's webhook (docs/design/forges.md, section 8).",
+        "summary": "Receive a GitHub App's webhook (design/forges.md, section 8).",
         "description": "Signed with the App's webhook secret. Answered at once: pushes and pull\nrequests are stored and become runs in the background; \"Re-run\" on a\ncheck run or suite reruns jobs. A repeat of a delivery that failed (GitHub's\n\"Redeliver\" keeps the ID) is processed again. The check run and suite\nevents that Kiln's own check runs cause are answered without being\nstored.",
         "operationId": "github_webhook",
         "parameters": [
@@ -5021,7 +5021,7 @@
         "tags": [
           "webhooks"
         ],
-        "summary": "Receive a GitLab webhook (docs/design/forges.md, section 9).",
+        "summary": "Receive a GitLab webhook (design/forges.md, section 9).",
         "description": "Configure it on the project (or group) in GitLab: this URL, the push,\ntag push and merge request events, and the server's\n`KILN_GITLAB_SIGNING_TOKEN` as its signing token (GitLab 19.0 and\nlater: `webhook-signature`, checked with `webhook-id` and a\n`webhook-timestamp` at most 5 minutes off) or `KILN_GITLAB_WEBHOOK_SECRET`\nas its secret token (`X-Gitlab-Token`), or both. Answered at once; pushes\nand merge requests are processed in the background. GitLab's \"Resend\nRequest\" keeps the delivery's ID (`webhook-id`), so it starts nothing\nnew.",
         "operationId": "gitlab_webhook",
         "parameters": [
@@ -5392,7 +5392,7 @@
           "users"
         ],
         "summary": "Create a user.",
-        "description": "Until people sign in through an identity provider (docs/design/auth.md,\nphase A2), a server admin creates users and gives them roles.",
+        "description": "Until people sign in through an identity provider (design/auth.md,\nphase A2), a server admin creates users and gives them roles.",
         "operationId": "create_user",
         "requestBody": {
           "content": {
@@ -5692,7 +5692,7 @@
       },
       "DeliveryStatus": {
         "type": "string",
-        "description": "Where a webhook delivery is (docs/design/forges.md).",
+        "description": "Where a webhook delivery is (design/forges.md).",
         "enum": [
           "pending",
           "done",
@@ -5773,7 +5773,7 @@
       },
       "FireStatus": {
         "type": "string",
-        "description": "Where one slot of a schedule is (docs/design/scheduling.md).",
+        "description": "Where one slot of a schedule is (design/scheduling.md).",
         "enum": [
           "pending",
           "done",
@@ -5792,7 +5792,7 @@
       },
       "Guard": {
         "type": "object",
-        "description": "What a job attempt's gateway guard saw (docs/design/components.md,\nsection 10).",
+        "description": "What a job attempt's gateway guard saw (design/components.md,\nsection 10).",
         "required": [
           "origin",
           "mode",
@@ -5999,7 +5999,7 @@
           },
           "status": {
             "$ref": "#/components/schemas/JobStatus",
-            "description": "Where it is in its life (docs/design/server-state.md, section 3)."
+            "description": "Where it is in its life (design/server-state.md, section 3)."
           },
           "version": {
             "type": "integer",
@@ -6179,7 +6179,7 @@
       },
       "JobResult": {
         "type": "string",
-        "description": "How a job ended (docs/design/server-state.md, section 3).",
+        "description": "How a job ended (design/server-state.md, section 3).",
         "enum": [
           "success",
           "failure",
@@ -6191,7 +6191,7 @@
       },
       "JobStatus": {
         "type": "string",
-        "description": "Where a job is in its life (docs/design/server-state.md, section 3).",
+        "description": "Where a job is in its life (design/server-state.md, section 3).",
         "enum": [
           "pending",
           "waiting",
@@ -6204,7 +6204,7 @@
       },
       "LockedComponent": {
         "type": "object",
-        "description": "A locked component, as `kiln.lock` holds it (docs/design/components.md,\nsection 8).",
+        "description": "A locked component, as `kiln.lock` holds it (design/components.md,\nsection 8).",
         "required": [
           "version",
           "repository",
@@ -7224,7 +7224,7 @@
               "string",
               "null"
             ],
-            "description": "Its concurrency group (docs/design/pipeline-format.md, section 12),\nif it is in one; absent otherwise."
+            "description": "Its concurrency group (design/pipeline-format.md, section 12),\nif it is in one; absent otherwise."
           },
           "created_at": {
             "type": "string",
@@ -7300,7 +7300,7 @@
           },
           "status": {
             "$ref": "#/components/schemas/RunStatus",
-            "description": "Derived from the jobs (docs/design/server-state.md, section 3)."
+            "description": "Derived from the jobs (design/server-state.md, section 3)."
           },
           "trigger": {
             "type": "string",
@@ -7415,7 +7415,7 @@
       },
       "RunStatus": {
         "type": "string",
-        "description": "Where a run is (docs/design/server-state.md, section 3).",
+        "description": "Where a run is (design/server-state.md, section 3).",
         "enum": [
           "queued",
           "waiting",
@@ -7633,7 +7633,7 @@
       },
       "Schedule": {
         "type": "object",
-        "description": "A schedule: a project's pipeline run on a cron (docs/design/scheduling.md).\nSchedules live on the server, not in the pipeline (ADR-0017).",
+        "description": "A schedule: a project's pipeline run on a cron (design/scheduling.md).\nSchedules live on the server, not in the pipeline (ADR-0017).",
         "required": [
           "project",
           "name",
@@ -7744,7 +7744,7 @@
       },
       "Secret": {
         "type": "object",
-        "description": "A stored secret (docs/design/secrets.md, section 4): org-wide, or one\nproject's. Never its value: values are write-only.",
+        "description": "A stored secret (design/secrets.md, section 4): org-wide, or one\nproject's. Never its value: values are write-only.",
         "required": [
           "name",
           "rule",
@@ -7933,7 +7933,7 @@
             "items": {
               "type": "string"
             },
-            "description": "The published components whose steps alone get it, by name without\na version (`kiln/deploy`): the seal (docs/design/components.md,\nsection 8). Empty for none. Absent: the current ones stay (none, for\na new secret)."
+            "description": "The published components whose steps alone get it, by name without\na version (`kiln/deploy`): the seal (design/components.md,\nsection 8). Empty for none. Absent: the current ones stay (none, for\na new secret)."
           },
           "rule": {
             "type": [
@@ -8223,7 +8223,7 @@
       "bearer_token": {
         "type": "http",
         "scheme": "bearer",
-        "description": "The admin token (`KILN_ADMIN_TOKEN`). What a caller may do follows its roles (docs/design/auth.md)."
+        "description": "The admin token (`KILN_ADMIN_TOKEN`). What a caller may do follows its roles (design/auth.md)."
       },
       "session_cookie": {
         "type": "apiKey",

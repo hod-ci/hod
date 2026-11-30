@@ -1,4 +1,4 @@
-//! Stored secrets through the API (docs/design/secrets.md, section 4;
+//! Stored secrets through the API (design/secrets.md, section 4;
 //! ADR-0018): set, change the rule of, delete and list org-wide and project
 //! secrets. Values are write-only: no response holds one, and no error
 //! quotes one.

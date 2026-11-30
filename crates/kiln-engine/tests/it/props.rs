@@ -1,4 +1,4 @@
-//! Property tests of secret masking (docs/design/testing.md, section 3).
+//! Property tests of secret masking (design/testing.md, section 3).
 
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE};

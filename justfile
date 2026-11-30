@@ -4,7 +4,7 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 # pinned in tools/go.mod (`go tool -n` prints the cached binary's path), and
 # builds the CEL checker module in celcheck/ (kiln-cel's build.rs runs it).
 buf := `go -C tools tool -n buf`
-# OpenAPI breaking-change checks for the REST API (docs/design/rest-api.md)
+# OpenAPI breaking-change checks for the REST API (design/rest-api.md)
 oasdiff := `go -C tools tool -n oasdiff`
 
 # protoc plugins for Rust (buffa messages, connect-rust services), installed
@@ -53,7 +53,7 @@ gen-check: gen
 openapi:
     cargo run --quiet -p kiln-server -- openapi > api/openapi.json
 
-# The web UI (ui/, docs/design/ui.md) needs Node 24+ and pnpm 11+; Rust
+# The web UI (ui/, design/ui.md) needs Node 24+ and pnpm 11+; Rust
 # work doesn't. Install its packages
 ui-install:
     cd ui && pnpm install --frozen-lockfile
@@ -296,7 +296,7 @@ coverage *args: tools
     cargo llvm-cov report --ignore-filename-regex "$ignore" --summary-only | tail -1
 
 # Run the tests, then review changed snapshots one by one (cargo-insta).
-# Accept a change only when it is intended (docs/design/testing.md, section 2).
+# Accept a change only when it is intended (design/testing.md, section 2).
 snapshots: tools
     KILN_REQUIRE_DOCKER=1 KILN_REQUIRE_DB=1 PATH="$PWD/tools/rust/bin:$PATH" cargo insta test --workspace --test-runner nextest || true
     PATH="$PWD/tools/rust/bin:$PATH" cargo insta review

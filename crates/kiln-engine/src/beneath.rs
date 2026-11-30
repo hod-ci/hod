@@ -5,7 +5,7 @@
 //! engine to follow when it reads outputs, stages `files:` or restores
 //! caches. Every path here is resolved beneath its root: a link that stays
 //! inside the root is followed, one that leaves it is an error, the same
-//! rule as for components (docs/design/components.md). The check is part of
+//! rule as for components (design/components.md). The check is part of
 //! each open ([`cap_std`]: `openat2(RESOLVE_BENEATH)` on Linux, a walk with
 //! `O_NOFOLLOW` elsewhere), so a step still running can't swap a directory
 //! for a link between a check and the open.

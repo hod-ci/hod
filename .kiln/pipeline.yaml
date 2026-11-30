@@ -62,7 +62,7 @@ jobs:
           sh .kiln/install-cargo-deny.sh tools/rust/bin
           tools/rust/bin/cargo-deny check licenses bans sources
 
-  # The web UI (ui/, docs/design/ui.md): lint, types, tests, licences, and
+  # The web UI (ui/, design/ui.md): lint, types, tests, licences, and
   # its API types against api/openapi.json, then the build kiln-server
   # embeds with its `ui` feature (the Dockerfile builds it again). The Rust
   # jobs build without the feature, so they need no Node.
@@ -148,7 +148,7 @@ jobs:
       CARGO_INCREMENTAL: "0"
     steps:
       # The test registry and GitLab start first, in the job's Docker
-      # daemon, so GitLab boots while the tests build (docs/design/testing.md,
+      # daemon, so GitLab boots while the tests build (design/testing.md,
       # section 3). nextest runs every test binary at once; cargo test runs
       # them one after another. It doesn't run doc tests, so those follow.
       - name: all tests
@@ -202,7 +202,7 @@ jobs:
             - buf.gen.yaml
             - target/celcheck.wasm
 
-  # The nightly flake hunt (docs/design/testing.md, section 6): no test is
+  # The nightly flake hunt (design/testing.md, section 6): no test is
   # ever retried, so the end-to-end tests run 20 times over, and any failure
   # is a flake to fix. Started by the server-side `nightly` schedule.
   stress:
@@ -228,7 +228,7 @@ jobs:
           sh .kiln/install-nextest.sh &&
           cargo nextest run --workspace --profile ci --stress-count 20 -E 'group(e2e)'
 
-  # Nightly fuzzing (docs/design/testing.md, section 6): 10 minutes per
+  # Nightly fuzzing (design/testing.md, section 6): 10 minutes per
   # target in fuzz/, with the corpus kept in the cache between nights.
   fuzz:
     needs: [celcheck]
@@ -245,7 +245,7 @@ jobs:
       - run: sh .kiln/fuzz.sh 600
         files: [fuzz/artifacts/]
 
-  # Mutation testing (docs/design/testing.md, section 6): every night over
+  # Mutation testing (design/testing.md, section 6): every night over
   # the workspace in four shards, and on pull requests over their diff. It
   # is advice: a mutant no test catches (exit 2) or one that times out (3)
   # is a question for the review, not a failure. A tree that doesn't build
@@ -289,7 +289,7 @@ jobs:
         allow_failure: {exit_codes: [2, 3]}
         files: [mutants.out/]
 
-  # Coverage of the test suite (docs/design/testing.md, section 6), on main
+  # Coverage of the test suite (design/testing.md, section 6), on main
   # and every night: a report as job files, not a gate.
   coverage:
     needs: [celcheck]

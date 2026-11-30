@@ -1,4 +1,4 @@
--- Step components' `post:` (docs/design/components.md, section 6): a job
+-- Step components' `post:` (design/components.md, section 6): a job
 -- whose post fails ends with `post`, and posts run past the job's own
 -- timeout, so the lease watcher gives a job `post_ms` more before it
 -- counts as overdue.

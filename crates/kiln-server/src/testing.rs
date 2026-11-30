@@ -138,7 +138,7 @@ pub const TEST_RUNNER_TOKEN: &str = "test-runner-token-0123456789abcdef";
 
 impl TestServer {
     /// A `Cookie` header value signed in as `user`: a session made in the
-    /// store, as sign-in will make one (docs/design/auth.md, phase A2).
+    /// store, as sign-in will make one (design/auth.md, phase A2).
     pub async fn session_for(&self, user: kiln_store::UserId) -> String {
         let token = crate::tokens::new(crate::tokens::Kind::Session).expect("random");
         self.app
@@ -291,7 +291,7 @@ impl TestServer {
 
     /// Moves the server's clock (Rust and Postgres) forward by `by`: leases,
     /// retries, backoff and schedules come due without waiting
-    /// (docs/design/testing.md, section 1). Real time goes on passing, so
+    /// (design/testing.md, section 1). Real time goes on passing, so
     /// runners in other processes still work.
     pub fn advance(&self, by: std::time::Duration) {
         self.app.clock.advance(by);

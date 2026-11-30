@@ -1,4 +1,4 @@
-//! A job's gateway guard (docs/design/components.md, section 10).
+//! A job's gateway guard (design/components.md, section 10).
 //!
 //! The job's namespace owner (the job container, or the dind sidecar with
 //! `docker: true`) sits on an `--internal` network of the job's own, whose

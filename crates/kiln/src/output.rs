@@ -1,5 +1,5 @@
 //! `-o, --output`: a table for people, or the REST API's own types as JSON
-//! or YAML for scripts and agents (docs/design/cli.md, section 3). The JSON
+//! or YAML for scripts and agents (design/cli.md, section 3). The JSON
 //! and YAML fields are kiln-api's, so they're versioned with the API.
 
 use std::io::Write;

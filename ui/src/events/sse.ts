@@ -1,7 +1,7 @@
 // A Server-Sent Events parser, read from a `fetch` body. Browsers'
 // EventSource can't be stopped from retrying on its own, and Kiln wants
 // the reconnect in its own hands (refetch first), so the UI parses SSE
-// itself (docs/design/ui.md, section 4). It follows the HTML spec's
+// itself (design/ui.md, section 4). It follows the HTML spec's
 // event-stream rules: fields per line, events end at a blank line,
 // comments start with ":".
 

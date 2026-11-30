@@ -1,4 +1,4 @@
-//! Masking secret values in a job's output (docs/design/secrets.md,
+//! Masking secret values in a job's output (design/secrets.md,
 //! section 3).
 //!
 //! A [`Masker`] searches for each value and the forms it's often printed

@@ -1,4 +1,4 @@
-//! Published components (C2, docs/design/components.md, section 8): what a
+//! Published components (C2, design/components.md, section 8): what a
 //! `uses:` reference names ([`reference`], [`version`]), the artifact format
 //! ([`artifact`]), registries ([`registry`]) and Sigstore signatures
 //! ([`signature`]).

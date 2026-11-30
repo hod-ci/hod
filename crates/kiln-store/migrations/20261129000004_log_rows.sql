@@ -1,4 +1,4 @@
--- Log rows (docs/design/logs.md): the log hub's terminal model turns each
+-- Log rows (design/logs.md): the log hub's terminal model turns each
 -- log (an attempt's, or one of its services') into numbered rows as its
 -- bytes are stored, in the same transaction. `log` is '' for the job's
 -- log, else the service's name.

@@ -6,7 +6,7 @@ package kiln.v1;
 // variable in CEL expressions, so its field names are a public API.
 //
 // Push, pull request, tag, manual and schedule events. API events and
-// inputs (docs/design/scheduling.md) come later.
+// inputs (design/scheduling.md) come later.
 message Event {
   // One of "push", "pull_request", "tag", "manual", "schedule". A manual
   // run (`kiln trigger`) sets ref, sha, and branch or tag, like a push or

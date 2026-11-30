@@ -4,7 +4,7 @@
 //! changes (a membership, the default project role, a project's
 //! visibility), when its session ends (signed out, or past its end), or
 //! when the server stops. The client reconnects and is checked again
-//! (docs/design/auth.md; ui.md, section 5).
+//! (design/auth.md; ui.md, section 5).
 //!
 //! Changes are announced on `kiln_access` (`kiln_store::users`), which
 //! every server's `listen()` hands to [`StreamGate::access_changed`] and

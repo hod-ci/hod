@@ -96,7 +96,7 @@ jobs:
       CARGO_INCREMENTAL: "0"
     steps:
       # The test registry and GitLab start first, in the job's Docker
-      # daemon, so GitLab boots while the tests build (docs/design/testing.md,
+      # daemon, so GitLab boots while the tests build (design/testing.md,
       # section 3). nextest runs every test binary at once; cargo test runs
       # them one after another. It doesn't run doc tests, so those follow.
       - run: >-
@@ -121,7 +121,7 @@ jobs:
             - buf.gen.yaml
             - target/celcheck.wasm
 
-  # The nightly flake hunt (docs/design/testing.md, section 6): no test is
+  # The nightly flake hunt (design/testing.md, section 6): no test is
   # ever retried, so the end-to-end tests run 20 times over, and any failure
   # is a flake to fix. Started by the server-side `nightly` schedule.
   stress:

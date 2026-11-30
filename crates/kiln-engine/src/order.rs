@@ -65,7 +65,7 @@ impl<'a> Schedule<'a> {
         // order. The pipeline's own group and the policies only matter
         // between runs, which kiln local run doesn't see; the server queues one
         // run's members of a group the same way
-        // (docs/design/pipeline-format.md, section 12).
+        // (design/pipeline-format.md, section 12).
         let mut groups = HashMap::new();
         for job in &pending {
             match pipeline.job_group(job, event, vars) {

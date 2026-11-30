@@ -1,5 +1,5 @@
 //! The caller of an API request, and the proofs that it may act
-//! (docs/design/auth.md, section 4).
+//! (design/auth.md, section 4).
 //!
 //! [`Caller`] is an extractor: the admin token as a bearer token, else a
 //! web UI session's cookie, else nobody. Handlers then ask it for an

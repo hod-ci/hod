@@ -1,10 +1,10 @@
 //! `kiln-runner job`: runs one job in its own process, for the runner
-//! supervisor (ADR-0010, docs/design/runner-protocol.md section 10). The job
+//! supervisor (ADR-0010, design/runner-protocol.md section 10). The job
 //! is read from stdin, events and storage requests go to stdout, and replies
 //! come back on stdin. The process makes no network calls and holds no
 //! credential of the runner's or the job's: the supervisor checks out the
 //! source and moves blobs. It holds the values of the secrets the server
-//! released to the job (docs/design/secrets.md, section 5), and gives each
+//! released to the job (design/secrets.md, section 5), and gives each
 //! step only what it is granted.
 
 use anyhow::Context as _;

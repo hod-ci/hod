@@ -1,5 +1,5 @@
-//! The admin token (docs/design/walking-skeleton.md, phase 2) and the web
-//! UI's session cookies (docs/design/rest-api.md, section 7): checking a
+//! The admin token (design/walking-skeleton.md, phase 2) and the web
+//! UI's session cookies (design/rest-api.md, section 7): checking a
 //! bearer token, reading cookies, and refusing cross-site changes. The
 //! caller module turns these into a principal.
 

@@ -1,5 +1,5 @@
 //! `RunnerService`, the server's side of the runner protocol
-//! (docs/design/runner-protocol.md, `proto/kiln/runner/v1/runner.proto`): runners
+//! (design/runner-protocol.md, `proto/kiln/runner/v1/runner.proto`): runners
 //! register, sync to renew leases and get jobs, report events and logs, and
 //! complete their jobs. The decisions are the scheduler's (advance.rs);
 //! this module checks credentials and leases and translates messages.

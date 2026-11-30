@@ -1,4 +1,4 @@
-//! Reading log rows (docs/design/logs.md, section 5): final rows from their
+//! Reading log rows (design/logs.md, section 5): final rows from their
 //! segments, in the database while the attempt runs and in the log's rows
 //! blob after; the live area from the saved model; the groups with their
 //! steps' names. The API and the rows stream read through here.

@@ -8453,7 +8453,7 @@ pub struct StepView<'a> {
     /// Field 15: `id`
     pub id: &'a str,
     /// The component the step runs (`uses:`), in place of `run`
-    /// (docs/design/components.md). Unset for a `run:` step.
+    /// (design/components.md). Unset for a `run:` step.
     ///
     /// Field 16: `component`
     pub component: ::buffa::MessageFieldView<
@@ -9541,7 +9541,7 @@ impl StepOwnedView {
         self.0.reborrow().id
     }
     /// The component the step runs (`uses:`), in place of `run`
-    /// (docs/design/components.md). Unset for a `run:` step.
+    /// (design/components.md). Unset for a `run:` step.
     ///
     /// Field 16: `component`
     #[must_use]

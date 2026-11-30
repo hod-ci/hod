@@ -1,4 +1,4 @@
-//! OIDC tokens for steps granted `identity:` (docs/design/secrets.md, phase
+//! OIDC tokens for steps granted `identity:` (design/secrets.md, phase
 //! S6). Before such a step runs, its tokens are fetched from the run's
 //! [`Identities`] (the server through the runner's supervisor, or what
 //! `kiln local run --identity` names), added to the job's masker, and written as

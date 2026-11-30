@@ -1,6 +1,6 @@
 # kiln/npm-auth: ~/.npmrc with a registry token, present only while the
 # steps granted NPM_TOKEN run, so install scripts of other steps never see
-# it (docs/design/components.md, section 4).
+# it (design/components.md, section 4).
 #
 #   - uses: kiln/npm-auth@v1
 #     with: {registry: "https://npm.pkg.github.com/", scope: "@acme"}

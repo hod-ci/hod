@@ -352,7 +352,7 @@ message Step {
   // `steps.<id>.result` and `steps.<id>.outputs.<name>`. Empty: no id.
   string id = 15;
   // The component the step runs (`uses:`), in place of `run`
-  // (docs/design/components.md). Unset for a `run:` step.
+  // (design/components.md). Unset for a `run:` step.
   Component component = 16;
   // The component's inputs (`with:`), every one of them: defaults are
   // filled in when the pipeline compiles. A string input's template renders

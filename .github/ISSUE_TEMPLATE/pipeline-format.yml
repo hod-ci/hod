@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for trying Kiln. The pipeline format is the hardest thing to change later, so this is the feedback we want most. Changes it leads to are recorded in docs/design/pipeline-format.md.
+        Thanks for trying Kiln. The pipeline format is the hardest thing to change later, so this is the feedback we want most. Changes it leads to are recorded in design/pipeline-format.md.
   - type: textarea
     id: goal
     attributes:

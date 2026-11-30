@@ -1,4 +1,4 @@
-//! Published components (docs/design/components.md, section 8): each org's
+//! Published components (design/components.md, section 8): each org's
 //! policy, the components the server fetched for it, whose signatures it
 //! accepted on them, and which digest each locked version's tag named.
 

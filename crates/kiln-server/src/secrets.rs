@@ -1,4 +1,4 @@
-//! Encrypting stored secrets (docs/design/secrets.md, section 4; ADR-0018).
+//! Encrypting stored secrets (design/secrets.md, section 4; ADR-0018).
 //!
 //! Envelope encryption, in the server process, so Postgres only ever holds
 //! ciphertext:

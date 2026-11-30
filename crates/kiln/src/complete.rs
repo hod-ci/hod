@@ -1,4 +1,4 @@
-//! Shell completion (docs/design/cli.md, phase A): commands and flags from
+//! Shell completion (design/cli.md, phase A): commands and flags from
 //! the command tree, and run numbers, job names and projects from the
 //! server. It uses clap_complete's dynamic engine (`unstable-dynamic`,
 //! pinned exactly in Cargo.toml): the shell calls `COMPLETE=<shell> kiln`

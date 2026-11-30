@@ -1,4 +1,4 @@
-//! The server's clock (docs/design/testing.md, section 1).
+//! The server's clock (design/testing.md, section 1).
 //!
 //! Every deadline the server keeps (leases, retries, backoff, schedules) is
 //! read from one [`Clock`]: in Rust through [`Clock::now`] and

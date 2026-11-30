@@ -1,4 +1,4 @@
-//! kiln-git's integration tests, in one test binary (docs/design/testing.md,
+//! kiln-git's integration tests, in one test binary (design/testing.md,
 //! section 4). Repositories are made with the git CLI and served over
 //! `file://`, which gix serves by running `git-upload-pack`.
 

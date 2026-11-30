@@ -1,5 +1,5 @@
 # kiln/aws-credentials: points the AWS SDKs and CLI at the step's OIDC
-# token from Kiln's issuer (docs/design/secrets.md, phase S6): they assume
+# token from Kiln's issuer (design/secrets.md, phase S6): they assume
 # role_arn with it themselves (web identity), so no AWS key is ever stored.
 # The steps after it that call AWS are granted the same identity.
 #

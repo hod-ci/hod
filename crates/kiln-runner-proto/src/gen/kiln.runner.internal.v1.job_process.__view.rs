@@ -2,7 +2,7 @@
 // source: kiln/runner/internal/v1/job_process.proto
 
 /// The pipe between `kiln runner` (the supervisor) and `kiln runner job` (one
-/// job's process), ADR-0010 and docs/design/runner-protocol.md, section 10.
+/// job's process), ADR-0010 and design/runner-protocol.md, section 10.
 /// Each message is framed as a 4-byte big-endian length followed by the
 /// encoded message. Internal: no compatibility promise, both ends are the
 /// same binary.

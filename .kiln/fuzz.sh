@@ -1,5 +1,5 @@
 #!/bin/sh
-# Fuzzes every target in fuzz/ for SECONDS each (docs/design/testing.md,
+# Fuzzes every target in fuzz/ for SECONDS each (design/testing.md,
 # section 6), or the targets named after it: .kiln/fuzz.sh 600 [target...].
 # Pins the nightly toolchain and cargo-fuzz; installs them when missing.
 # A crash leaves its input in fuzz/artifacts/<target>/: turn it into a

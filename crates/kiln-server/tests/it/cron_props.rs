@@ -1,4 +1,4 @@
-//! Property tests of schedule fire times (docs/design/testing.md, section
+//! Property tests of schedule fire times (design/testing.md, section
 //! 3): in time zones with daylight saving time too, fire times move
 //! forward, and the latest fire time at or before one is itself.
 

@@ -1,6 +1,6 @@
 // The frame around every signed-in page: the top bar (where you are, the
 // stream's state, the account menu), the page, and the footer the AGPL
-// asks for (docs/design/ui.md, section 1).
+// asks for (design/ui.md, section 1).
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { CircleUser, LogOut } from 'lucide-react'

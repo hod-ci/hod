@@ -1,6 +1,6 @@
 #!/bin/sh
 # Prints the nextest filterset a run's tests are chosen with
-# (docs/design/testing.md, section 5): on a pull request, the tests of the
+# (design/testing.md, section 5): on a pull request, the tests of the
 # crates it changes and of every crate that depends on them (rdeps); all()
 # otherwise, and when it changes anything every crate builds from. Usage:
 # cargo nextest run -E "$(sh .kiln/test-filter.sh)".
@@ -30,9 +30,9 @@ for f in $changed; do
         *) filter="${filter:+$filter | }rdeps($crate)" ;;
         esac
         ;;
-    # Docs, research, the README and the fuzz targets (fuzzed at night)
-    # change no test.
-    docs/* | *.md | LICENSE* | LICENSES/* | fuzz/*) ;;
+    # Docs, design docs, research, the README and the fuzz targets (fuzzed
+    # at night) change no test.
+    docs/* | design/* | *.md | LICENSE* | LICENSES/* | fuzz/*) ;;
     # The workspace, toolchain and test settings, protos, the API document,
     # the pipeline, the test services: everything.
     *)

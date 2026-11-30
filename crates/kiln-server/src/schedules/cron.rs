@@ -1,4 +1,4 @@
-//! Schedule fire times (docs/design/scheduling.md, section 2): five-field
+//! Schedule fire times (design/scheduling.md, section 2): five-field
 //! cron expressions read in an IANA time zone, with Jenkins' `H`.
 //!
 //! `H` stands for one value of its field, hashed from the schedule's

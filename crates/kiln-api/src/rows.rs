@@ -1,4 +1,4 @@
-//! Log rows (docs/design/logs.md): a job's output as the log hub's terminal
+//! Log rows (design/logs.md): a job's output as the log hub's terminal
 //! model left it, one numbered row per line. The same JSON is stored and
 //! served.
 

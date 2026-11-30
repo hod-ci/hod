@@ -4067,7 +4067,7 @@ pub struct JobAssignmentView<'a> {
     /// Field 2: `lease`
     pub lease: u64,
     /// The job's attempt number, from 1, counting every assignment of the job
-    /// (docs/design/server-state.md). Logs are kept per attempt.
+    /// (design/server-state.md). Logs are kept per attempt.
     ///
     /// Field 3: `attempt`
     pub attempt: u32,
@@ -4133,7 +4133,7 @@ pub struct JobAssignmentView<'a> {
     ///
     /// Field 14: `run_attempt`
     pub run_attempt: u32,
-    /// The cache scopes the job may use (docs/design/runner-protocol.md,
+    /// The cache scopes the job may use (design/runner-protocol.md,
     /// section 8). Unset means no cache: every step runs, and nothing is
     /// stored.
     ///
@@ -4159,7 +4159,7 @@ pub struct JobAssignmentView<'a> {
     /// Field 18: `max_job_timeout_ms`
     pub max_job_timeout_ms: u64,
     /// The stored secrets the job's steps are granted, released to this run
-    /// (docs/design/secrets.md, section 5). Each is sent once, whatever the
+    /// (design/secrets.md, section 5). Each is sent once, whatever the
     /// number of steps granted it: the job's steps say which get which, and
     /// under which variable.
     ///
@@ -4168,7 +4168,7 @@ pub struct JobAssignmentView<'a> {
         'a,
         super::super::__buffa::view::SecretValueView<'a>,
     >,
-    /// The published components the job's steps use (docs/design/
+    /// The published components the job's steps use (design/
     /// components.md, section 8): each one's files, from the server's cache,
     /// so the runner never talks to their registries.
     ///
@@ -5146,7 +5146,7 @@ impl JobAssignmentOwnedView {
         self.0.reborrow().lease
     }
     /// The job's attempt number, from 1, counting every assignment of the job
-    /// (docs/design/server-state.md). Logs are kept per attempt.
+    /// (design/server-state.md). Logs are kept per attempt.
     ///
     /// Field 3: `attempt`
     #[must_use]
@@ -5253,7 +5253,7 @@ impl JobAssignmentOwnedView {
     pub fn run_attempt(&self) -> u32 {
         self.0.reborrow().run_attempt
     }
-    /// The cache scopes the job may use (docs/design/runner-protocol.md,
+    /// The cache scopes the job may use (design/runner-protocol.md,
     /// section 8). Unset means no cache: every step runs, and nothing is
     /// stored.
     ///
@@ -5290,7 +5290,7 @@ impl JobAssignmentOwnedView {
         self.0.reborrow().max_job_timeout_ms
     }
     /// The stored secrets the job's steps are granted, released to this run
-    /// (docs/design/secrets.md, section 5). Each is sent once, whatever the
+    /// (design/secrets.md, section 5). Each is sent once, whatever the
     /// number of steps granted it: the job's steps say which get which, and
     /// under which variable.
     ///
@@ -5301,7 +5301,7 @@ impl JobAssignmentOwnedView {
     ) -> &::buffa::RepeatedView<'_, super::super::__buffa::view::SecretValueView<'_>> {
         &self.0.reborrow().secrets
     }
-    /// The published components the job's steps use (docs/design/
+    /// The published components the job's steps use (design/
     /// components.md, section 8): each one's files, from the server's cache,
     /// so the runner never talks to their registries.
     ///
@@ -10308,7 +10308,7 @@ pub struct LookupCacheRequestView<'a> {
     ///
     /// Field 1: `job_id`
     pub job_id: &'a str,
-    /// Cache key: hex SHA-256 (docs/design/execution.md, step cache).
+    /// Cache key: hex SHA-256 (design/execution.md, step cache).
     ///
     /// Field 2: `key`
     pub key: &'a str,
@@ -10597,7 +10597,7 @@ impl LookupCacheRequestOwnedView {
     pub fn job_id(&self) -> &'_ str {
         self.0.reborrow().job_id
     }
-    /// Cache key: hex SHA-256 (docs/design/execution.md, step cache).
+    /// Cache key: hex SHA-256 (design/execution.md, step cache).
     ///
     /// Field 2: `key`
     #[must_use]

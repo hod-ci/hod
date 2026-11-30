@@ -5,7 +5,7 @@
 /// variable in CEL expressions, so its field names are a public API.
 ///
 /// Push, pull request, tag, manual and schedule events. API events and
-/// inputs (docs/design/scheduling.md) come later.
+/// inputs (design/scheduling.md) come later.
 #[derive(Clone, Debug, Default)]
 pub struct EventView<'a> {
     /// One of "push", "pull_request", "tag", "manual", "schedule". A manual

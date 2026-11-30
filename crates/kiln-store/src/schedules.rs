@@ -1,4 +1,4 @@
-//! Schedules (docs/design/scheduling.md, ADR-0017): created through the
+//! Schedules (design/scheduling.md, ADR-0017): created through the
 //! API, fired by the server. This module only reads and writes rows; when a
 //! schedule fires next is the server's to work out (its cron, `H` and time
 //! zone), so callers pass fire times in.

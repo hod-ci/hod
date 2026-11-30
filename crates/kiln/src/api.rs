@@ -1,4 +1,4 @@
-//! A Kiln server's REST API from the CLI (docs/design/rest-api.md): which
+//! A Kiln server's REST API from the CLI (design/rest-api.md): which
 //! server to talk to (`--server`, or `KILN_SERVER`), its admin
 //! token (`KILN_TOKEN`; never a flag, so it doesn't show up in `ps`), and
 //! the HTTP client.

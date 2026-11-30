@@ -59,7 +59,7 @@ fn cell(r: Result<(), Denied>) -> &'static str {
     }
 }
 
-/// The table in docs/design/auth.md, section 3, as the code has it: what
+/// The table in design/auth.md, section 3, as the code has it: what
 /// each caller gets for each action, on a private and on a public project.
 fn table(public: bool) -> String {
     let callers = callers(public);

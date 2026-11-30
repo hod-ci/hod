@@ -1941,7 +1941,7 @@ fn store_cache(
 }
 
 /// Before `step`, which has secrets: warns of processes that earlier
-/// steps left running, which can read them (docs/design/secrets.md, section
+/// steps left running, which can read them (design/secrets.md, section
 /// 3). Steps share the job's environment: the job is the boundary.
 fn warn_of_leftovers(
     work: &JobWork,

@@ -992,7 +992,7 @@ export interface paths {
     get?: never
     put?: never
     /**
-     * Receive a GitHub App's webhook (docs/design/forges.md, section 8).
+     * Receive a GitHub App's webhook (design/forges.md, section 8).
      * @description Signed with the App's webhook secret. Answered at once: pushes and pull
      *     requests are stored and become runs in the background; "Re-run" on a
      *     check run or suite reruns jobs. A repeat of a delivery that failed (GitHub's
@@ -1017,7 +1017,7 @@ export interface paths {
     get?: never
     put?: never
     /**
-     * Receive a GitLab webhook (docs/design/forges.md, section 9).
+     * Receive a GitLab webhook (design/forges.md, section 9).
      * @description Configure it on the project (or group) in GitLab: this URL, the push,
      *     tag push and merge request events, and the server's
      *     `KILN_GITLAB_SIGNING_TOKEN` as its signing token (GitLab 19.0 and
@@ -1162,7 +1162,7 @@ export interface paths {
     put?: never
     /**
      * Create a user.
-     * @description Until people sign in through an identity provider (docs/design/auth.md,
+     * @description Until people sign in through an identity provider (design/auth.md,
      *     phase A2), a server admin creates users and gives them roles.
      */
     post: operations['create_user']
@@ -1296,7 +1296,7 @@ export interface components {
       deliveries: components['schemas']['Delivery'][]
     }
     /**
-     * @description Where a webhook delivery is (docs/design/forges.md).
+     * @description Where a webhook delivery is (design/forges.md).
      * @enum {string}
      */
     DeliveryStatus: 'pending' | 'done' | 'ignored' | 'failed'
@@ -1334,7 +1334,7 @@ export interface components {
       fires: components['schemas']['Fire'][]
     }
     /**
-     * @description Where one slot of a schedule is (docs/design/scheduling.md).
+     * @description Where one slot of a schedule is (design/scheduling.md).
      * @enum {string}
      */
     FireStatus: 'pending' | 'done' | 'skipped' | 'failed'
@@ -1344,7 +1344,7 @@ export interface components {
      */
     GroupKind: 'setup' | 'step' | 'group'
     /**
-     * @description What a job attempt's gateway guard saw (docs/design/components.md,
+     * @description What a job attempt's gateway guard saw (design/components.md,
      *     section 10).
      */
     Guard: {
@@ -1459,7 +1459,7 @@ export interface components {
        * @description When it started running.
        */
       started_at?: string | null
-      /** @description Where it is in its life (docs/design/server-state.md, section 3). */
+      /** @description Where it is in its life (design/server-state.md, section 3). */
       status: components['schemas']['JobStatus']
       /**
        * Format: int64
@@ -1549,17 +1549,17 @@ export interface components {
       version: number
     }
     /**
-     * @description How a job ended (docs/design/server-state.md, section 3).
+     * @description How a job ended (design/server-state.md, section 3).
      * @enum {string}
      */
     JobResult: 'success' | 'failure' | 'error' | 'cancelled' | 'skipped' | 'timed_out'
     /**
-     * @description Where a job is in its life (docs/design/server-state.md, section 3).
+     * @description Where a job is in its life (design/server-state.md, section 3).
      * @enum {string}
      */
     JobStatus: 'pending' | 'waiting' | 'queued' | 'assigned' | 'running' | 'canceling' | 'ended'
     /**
-     * @description A locked component, as `kiln.lock` holds it (docs/design/components.md,
+     * @description A locked component, as `kiln.lock` holds it (design/components.md,
      *     section 8).
      */
     LockedComponent: {
@@ -2089,7 +2089,7 @@ export interface components {
        */
       attempt: number
       /**
-       * @description Its concurrency group (docs/design/pipeline-format.md, section 12),
+       * @description Its concurrency group (design/pipeline-format.md, section 12),
        *     if it is in one; absent otherwise.
        */
       concurrency_group?: string | null
@@ -2134,7 +2134,7 @@ export interface components {
        * @description When its first job was assigned.
        */
       started_at?: string | null
-      /** @description Derived from the jobs (docs/design/server-state.md, section 3). */
+      /** @description Derived from the jobs (design/server-state.md, section 3). */
       status: components['schemas']['RunStatus']
       /**
        * @description What started the run: the event type, `manual`, `push`, `tag` or
@@ -2199,7 +2199,7 @@ export interface components {
      */
     RunResult: 'success' | 'failure' | 'cancelled'
     /**
-     * @description Where a run is (docs/design/server-state.md, section 3).
+     * @description Where a run is (design/server-state.md, section 3).
      * @enum {string}
      */
     RunStatus: 'queued' | 'waiting' | 'running' | 'canceling' | 'ended'
@@ -2305,7 +2305,7 @@ export interface components {
       tokens: components['schemas']['RunnerToken'][]
     }
     /**
-     * @description A schedule: a project's pipeline run on a cron (docs/design/scheduling.md).
+     * @description A schedule: a project's pipeline run on a cron (design/scheduling.md).
      *     Schedules live on the server, not in the pipeline (ADR-0017).
      */
     Schedule: {
@@ -2366,7 +2366,7 @@ export interface components {
       schedules: components['schemas']['Schedule'][]
     }
     /**
-     * @description A stored secret (docs/design/secrets.md, section 4): org-wide, or one
+     * @description A stored secret (design/secrets.md, section 4): org-wide, or one
      *     project's. Never its value: values are write-only.
      */
     Secret: {
@@ -2472,7 +2472,7 @@ export interface components {
     SetSecret: {
       /**
        * @description The published components whose steps alone get it, by name without
-       *     a version (`kiln/deploy`): the seal (docs/design/components.md,
+       *     a version (`kiln/deploy`): the seal (design/components.md,
        *     section 8). Empty for none. Absent: the current ones stay (none, for
        *     a new secret).
        */

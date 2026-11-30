@@ -116,7 +116,7 @@ pub fn may_run_on_host(job: &ir::Job) -> bool {
 
 /// The steps of `job` whose component has a `post:`, in the order their
 /// posts run: the last step's first. Posts come after the job's steps,
-/// numbered on from them (docs/design/components.md, section 6).
+/// numbered on from them (design/components.md, section 6).
 pub fn post_steps(job: &ir::Job) -> Vec<usize> {
     (0..job.steps.len())
         .rev()

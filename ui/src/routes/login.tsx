@@ -1,4 +1,4 @@
-// Signing in (docs/design/rest-api.md, section 7): with the one-time code
+// Signing in (design/rest-api.md, section 7): with the one-time code
 // in the link `kiln ui` opens, or by pasting the admin token. Either way
 // the server sets an HttpOnly cookie; the token never stays in the page.
 import { useQueryClient } from '@tanstack/react-query'

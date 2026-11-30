@@ -1,6 +1,6 @@
 //! A Garage for tests of `s3://` storage: an S3-compatible store that checks
 //! a signed `x-amz-checksum-sha256` (since 1.0), as S3 does, so upload URLs
-//! are held to their content (docs/research/server-hardening.md).
+//! are held to their content (design/research/server-hardening.md).
 
 use std::time::{Duration, Instant};
 

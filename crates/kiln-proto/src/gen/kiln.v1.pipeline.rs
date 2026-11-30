@@ -5465,7 +5465,7 @@ pub struct Step {
     )]
     pub id: ::buffa::alloc::string::String,
     /// The component the step runs (`uses:`), in place of `run`
-    /// (docs/design/components.md). Unset for a `run:` step.
+    /// (design/components.md). Unset for a `run:` step.
     ///
     /// Field 16: `component`
     #[serde(

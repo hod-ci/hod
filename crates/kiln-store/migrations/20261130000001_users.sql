@@ -1,5 +1,5 @@
 -- Users, their roles in orgs and projects, public projects and the audit
--- log (docs/design/auth.md, section 2; ADR-0020). People are server-wide;
+-- log (design/auth.md, section 2; ADR-0020). People are server-wide;
 -- what they may do in an org comes from org_members and project_members.
 SET LOCAL lock_timeout = '5s';
 

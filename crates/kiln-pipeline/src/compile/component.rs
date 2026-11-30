@@ -1,4 +1,4 @@
-//! Step components (`uses:`, docs/design/components.md): the files the
+//! Step components (`uses:`, design/components.md): the files the
 //! compiler reads them from, their `component.yaml`, and what a `uses:` step
 //! passes them (`with:`).
 

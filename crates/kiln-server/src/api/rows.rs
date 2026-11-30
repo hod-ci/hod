@@ -1,4 +1,4 @@
-//! Log rows through the API (docs/design/logs.md, section 5): a job's or a
+//! Log rows through the API (design/logs.md, section 5): a job's or a
 //! service's log as numbered rows, its live area, its groups, and a stream
 //! of them. Experimental: public and documented, but may still change.
 

@@ -1,4 +1,4 @@
-//! Moves runs forward (docs/design/server-state.md, section 4). There is no
+//! Moves runs forward (design/server-state.md, section 4). There is no
 //! background loop: [`advance`] runs inside every transaction that changes a
 //! job (planning a run, cancelling it, dispatching a job, a job's completion
 //! or loss), so no change is ever missed. The run's row lock serializes

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The dev forge (docs/design/walking-skeleton.md, phases 4 and 5): starts
+# The dev forge (design/walking-skeleton.md, phases 4 and 5): starts
 # Forgejo in a container named kiln-dev-forgejo, seeds it, and writes
 # .dev/env for `just dev-server`, `just dev-runner`, `just dev-push` and
 # `just dev-trigger`.

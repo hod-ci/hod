@@ -6,7 +6,7 @@ import react, { reactCompilerPreset } from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
 
 // The server `just dev-server` runs, which `just ui-dev` forwards the API
-// to (docs/design/ui.md, section 3).
+// to (design/ui.md, section 3).
 const server = process.env.KILN_DEV_SERVER ?? 'http://localhost:8090'
 
 export default defineConfig({

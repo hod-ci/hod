@@ -1,5 +1,5 @@
 //! Which files a commit changed: `event.changed_files`, for the server's
-//! runs and `kiln plan` alike (docs/design/forges.md, "Changed files").
+//! runs and `kiln plan` alike (design/forges.md, "Changed files").
 
 use crate::Error;
 

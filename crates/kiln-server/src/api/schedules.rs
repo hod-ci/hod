@@ -1,4 +1,4 @@
-//! Schedules through the API (docs/design/scheduling.md, ADR-0017):
+//! Schedules through the API (design/scheduling.md, ADR-0017):
 //! create, list, change, pause, resume, run now and delete, and each
 //! schedule's fires.
 

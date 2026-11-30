@@ -1,5 +1,5 @@
-//! GitHub, as a GitHub App ([ADR-0015](../../../docs/adr/0015-github-app.md),
-//! docs/design/forges.md section 8): webhooks signed with
+//! GitHub, as a GitHub App ([ADR-0015](../../../design/adr/0015-github-app.md),
+//! design/forges.md section 8): webhooks signed with
 //! `X-Hub-Signature-256`, installation tokens minted from a JWT signed with
 //! the App's key, and check runs.
 

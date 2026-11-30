@@ -1,10 +1,10 @@
 # Contributing
 
-Kiln is written in Rust ([ADR-0007](docs/adr/0007-rust.md)). Read [ARCHITECTURE.md](ARCHITECTURE.md) first, then the [design docs](docs/design/) for the area you're changing.
+Kiln is written in Rust ([ADR-0007](design/adr/0007-rust.md)). Read [ARCHITECTURE.md](ARCHITECTURE.md) first, then the [design docs](design/) for the area you're changing.
 
 ## Contributor License Agreement
 
-Contributions to Kiln are under a contributor license agreement ([CLA.md](CLA.md), based on the Harmony agreements). You keep the copyright in your work. The agreement lets the project also offer Kiln under other terms, such as a hosted service built on the AGPL server ([ADR-0011](docs/adr/0011-multi-org.md#self-hosted-and-saas)), and promises that your contribution stays available under the licence it was submitted under (Apache-2.0 or AGPL-3.0-only, see [LICENSE](LICENSE)). It covers the whole repository.
+Contributions to Kiln are under a contributor license agreement ([CLA.md](CLA.md), based on the Harmony agreements). You keep the copyright in your work. The agreement lets the project also offer Kiln under other terms, such as a hosted service built on the AGPL server ([ADR-0011](design/adr/0011-multi-org.md#self-hosted-and-saas)), and promises that your contribution stays available under the licence it was submitted under (Apache-2.0 or AGPL-3.0-only, see [LICENSE](LICENSE)). It covers the whole repository.
 
 - **Individuals:** on your first pull request, the CLA Assistant bot asks you to sign with one click. The signature covers all your later pull requests, and the bot's check must pass before a pull request is merged.
 - **Companies:** if you contribute as part of your job, your employer signs the [entity agreement](CLA-entity.md) as well. Open an issue to ask the maintainer where to send it.
@@ -41,9 +41,9 @@ Kiln builds itself: `kiln local run` in this repository runs `.kiln/pipeline.yam
 
 - `just test` runs the tests under [cargo-nextest](https://nexte.st). It fails, rather than skips, when Docker or Postgres is missing. At most once a day it first runs `just sweep`, which deletes the oldest build files until `target/` holds at most 25 GB.
 - Before building, it starts the test services (`dev/start-test-services.sh`): a registry the `docker: true` tests use as their mirror (`kiln-test-registry`) and GitLab CE (`kiln-test-gitlab`, about 2.5 GB of RAM; its first start takes minutes). Tests start the rest themselves: Postgres (`kiln-test-postgres`, or `KILN_TEST_DATABASE_URL`), Forgejo (`kiln-test-forgejo`) and Vault (`kiln-test-vault`). All are kept between runs.
-- What each kind of test may use, and why, is in [docs/design/testing.md](docs/design/testing.md), sections 3 and 4.
+- What each kind of test may use, and why, is in [design/testing.md](design/testing.md), sections 3 and 4.
 - Where Docker's bridge network doesn't work, `KILN_DOCKER_NETWORK=host` puts the tests' containers on the host network.
-- The testing rules, including what snapshot tests mean, are in [docs/design/testing.md](docs/design/testing.md).
+- The testing rules, including what snapshot tests mean, are in [design/testing.md](design/testing.md).
 
 ## Errors
 
@@ -56,7 +56,7 @@ Kiln builds itself: `kiln local run` in this repository runs `.kiln/pipeline.yam
 
 ## Database queries
 
-The server keeps its state in Postgres ([ADR-0008](docs/adr/0008-postgres.md)), through sqlx, which checks every query against the schema at compile time. Builds don't need a database: they read the committed `.sqlx/` cache. After changing a query or a migration:
+The server keeps its state in Postgres ([ADR-0008](design/adr/0008-postgres.md)), through sqlx, which checks every query against the schema at compile time. Builds don't need a database: they read the committed `.sqlx/` cache. After changing a query or a migration:
 
 ```sh
 just db             # start a dev Postgres
@@ -65,7 +65,7 @@ just sqlx-prepare   # refresh .sqlx/, and commit it with your change
 
 `just check` fails if `.sqlx/` is out of date.
 
-Until the first release (`0.0.1-alpha.1`), migrations may still be edited in place. From then on they only go forward: a released migration is never changed, there are no down migrations, and upgrading from any released version must work when versions are skipped (KIL-43, [ADR-0011](docs/adr/0011-multi-org.md#self-hosted-and-saas)).
+Until the first release (`0.0.1-alpha.1`), migrations may still be edited in place. From then on they only go forward: a released migration is never changed, there are no down migrations, and upgrading from any released version must work when versions are skipped (KIL-43, [ADR-0011](design/adr/0011-multi-org.md#self-hosted-and-saas)).
 
 Migrations run while servers serve traffic, on tables that may hold millions of rows, so a migration must not lock a busy table for long. `just lint-migrations` (part of `just check`, and a pipeline job) runs [squawk](https://squawkhq.com) on them; its settings are in `.squawk.toml`. The rules:
 
@@ -73,7 +73,7 @@ Migrations run while servers serve traffic, on tables that may hold millions of 
 - **Add constraints `NOT VALID`, then `VALIDATE CONSTRAINT`** in the next migration. Adding one checks every row under a lock that blocks writes; validating checks them under one that doesn't. Postgres 18 can do this for `NOT NULL` too.
 - **Create indexes `CONCURRENTLY`**, alone in a migration that starts with `-- no-transaction` (sqlx then runs it outside a transaction, which `CONCURRENTLY` needs).
 - **New columns** are nullable or have a constant default: Postgres then adds them without rewriting the table.
-- **Read the time from `kiln_now()`**, in queries and in column defaults, never from `now()`: tests move it (docs/design/testing.md, section 1).
+- **Read the time from `kiln_now()`**, in queries and in column defaults, never from `now()`: tests move it (design/testing.md, section 1).
 - **No backfills** of whole tables in a migration: the server does them in batches, or the code copes with both shapes.
 - **A new reason code** is an `INSERT INTO reason_codes`, with its `kiln_api::ReasonCode` variant (a test compares them). If runners report it, it is also a `JobOutcome` value in `runner.proto`, mapped in `crates/kiln-runner/src/job_process.rs` and `crates/kiln-server/src/runners/messages.rs`.
 

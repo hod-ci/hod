@@ -1,4 +1,4 @@
-//! Minting OIDC tokens for steps (docs/design/secrets.md, phase S6), with
+//! Minting OIDC tokens for steps (design/secrets.md, phase S6), with
 //! the fake runner: a step gets a token for each grant, signed by the org's
 //! issuer, with an exact `sub`; other steps, other names, ended leases and
 //! forks get none, and every token is recorded. Skipped when no Postgres is

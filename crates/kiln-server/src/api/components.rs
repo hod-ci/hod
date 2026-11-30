@@ -1,5 +1,5 @@
 //! `/orgs/{org}/components`: published components under the org's policy
-//! (docs/design/components.md, section 8), for `kiln component update`
+//! (design/components.md, section 8), for `kiln component update`
 //! and `kiln local run` on a machine logged in to the server.
 
 use std::sync::Arc;

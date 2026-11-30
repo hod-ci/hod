@@ -61,7 +61,7 @@ Hosted options (GitHub Actions, CircleCI, Buildkite) fixed parts of this. They a
 - Windows and macOS runner builds (Linux first; macOS later). The host executor already runs jobs without containers, but only Linux binaries are built.
 - Being a deployment or release orchestration platform. We trigger deploys and gate them; we don't replace Argo or Flux.
 - Competing with Bazel as a build system. We cache steps, not build graphs inside a step.
-- A hosted SaaS before the self-hosted product is good. When one comes, it runs the same code as self-hosted installs ([ADR-0011](docs/adr/0011-multi-org.md#self-hosted-and-saas)).
+- A hosted SaaS before the self-hosted product is good. When one comes, it runs the same code as self-hosted installs ([ADR-0011](design/adr/0011-multi-org.md#self-hosted-and-saas)).
 
 ## Success looks like
 

@@ -2,7 +2,7 @@
 // source: kiln/runner/v1/runner.proto
 
 /// JobOutcome is how a job on a runner ended: success, or why not
-/// (docs/design/runner-protocol.md, section 6). The server derives the
+/// (design/runner-protocol.md, section 6). The server derives the
 /// job's result from it: SETUP, CHECKOUT, RUNNER_ERROR and STORAGE end the
 /// job as an error (Kiln's or the infrastructure's fault), TIMEOUT as timed out, and
 /// the others but SUCCESS and CANCELLED as a failure.
@@ -40,7 +40,7 @@ pub enum JobOutcome {
     /// large.
     JOB_OUTCOME_BAD_OUTPUT = 12i32,
     /// A step is granted a secret it can't have: it isn't set, or it isn't
-    /// released to the run (docs/design/secrets.md, section 5).
+    /// released to the run (design/secrets.md, section 5).
     JOB_OUTCOME_SECRET = 13i32,
     /// A step's component exported a variable its component.yaml doesn't
     /// declare, or a value that holds a secret.
@@ -2968,7 +2968,7 @@ pub struct JobAssignment {
     )]
     pub lease: u64,
     /// The job's attempt number, from 1, counting every assignment of the job
-    /// (docs/design/server-state.md). Logs are kept per attempt.
+    /// (design/server-state.md). Logs are kept per attempt.
     ///
     /// Field 3: `attempt`
     #[serde(
@@ -3093,7 +3093,7 @@ pub struct JobAssignment {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_zero_u32"
     )]
     pub run_attempt: u32,
-    /// The cache scopes the job may use (docs/design/runner-protocol.md,
+    /// The cache scopes the job may use (design/runner-protocol.md,
     /// section 8). Unset means no cache: every step runs, and nothing is
     /// stored.
     ///
@@ -3136,7 +3136,7 @@ pub struct JobAssignment {
     )]
     pub max_job_timeout_ms: u64,
     /// The stored secrets the job's steps are granted, released to this run
-    /// (docs/design/secrets.md, section 5). Each is sent once, whatever the
+    /// (design/secrets.md, section 5). Each is sent once, whatever the
     /// number of steps granted it: the job's steps say which get which, and
     /// under which variable.
     ///
@@ -3147,7 +3147,7 @@ pub struct JobAssignment {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub secrets: ::buffa::alloc::vec::Vec<SecretValue>,
-    /// The published components the job's steps use (docs/design/
+    /// The published components the job's steps use (design/
     /// components.md, section 8): each one's files, from the server's cache,
     /// so the runner never talks to their registries.
     ///
@@ -6802,7 +6802,7 @@ pub struct LookupCacheRequest {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_str"
     )]
     pub job_id: ::buffa::alloc::string::String,
-    /// Cache key: hex SHA-256 (docs/design/execution.md, step cache).
+    /// Cache key: hex SHA-256 (design/execution.md, step cache).
     ///
     /// Field 2: `key`
     #[serde(

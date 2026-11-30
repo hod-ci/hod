@@ -1,4 +1,4 @@
-//! GitLab (gitlab.com and self-managed, docs/design/forges.md section 9):
+//! GitLab (gitlab.com and self-managed, design/forges.md section 9):
 //! webhooks signed per the Standard Webhooks spec or carrying a secret
 //! token, and the commit status API. Payload shapes are GitLab's webhook
 //! events page (docs.gitlab.com/user/project/integrations/webhook_events),

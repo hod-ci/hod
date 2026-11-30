@@ -1,4 +1,4 @@
-//! Published components on this machine (docs/design/components.md,
+//! Published components on this machine (design/components.md,
 //! section 8): `kiln component update` resolves and locks them in
 //! `kiln.lock`; `kiln local run` and the other commands that compile fetch the
 //! locked digests into the cache.

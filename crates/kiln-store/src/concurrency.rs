@@ -1,4 +1,4 @@
-//! Concurrency groups (docs/design/pipeline-format.md, section 12): the
+//! Concurrency groups (design/pipeline-format.md, section 12): the
 //! rows that admission in kiln-server reads and writes. A run or a job is a
 //! member of a group named when its run was planned; it joins when it is
 //! ready to go and holds the group from its admission until it ends.

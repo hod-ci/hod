@@ -1,6 +1,6 @@
 // Ties a log's rows (store.ts) to its body (body.ts): opening at the right
 // row, folding, selecting rows, and keeping what's on screen in place as
-// rows load, wrap or fold (docs/design/logs.md, section 8). React only
+// rows load, wrap or fold (design/logs.md, section 8). React only
 // draws the toolbar around it (LogView.tsx), from `snapshot()`.
 import { ApiError, type Schemas } from '~/api/client'
 import { readEvents } from '~/events/sse'

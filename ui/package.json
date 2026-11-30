@@ -2,7 +2,7 @@
   "name": "kiln-ui",
   "private": true,
   "version": "0.0.0",
-  "description": "Kiln's web UI, embedded in kiln-server (docs/design/ui.md)",
+  "description": "Kiln's web UI, embedded in kiln-server (design/ui.md)",
   "license": "AGPL-3.0-only",
   "type": "module",
   "engines": {

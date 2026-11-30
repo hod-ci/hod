@@ -1,5 +1,5 @@
 //! Compiling pipelines that use local step components (`uses:`,
-//! docs/design/components.md), with the repository's files in memory.
+//! design/components.md), with the repository's files in memory.
 
 use kiln_cel::Checker;
 use kiln_pipeline::{MapFiles, Pipeline, compile_with_files, ir};

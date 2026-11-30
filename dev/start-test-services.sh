@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Starts what Kiln's tests need before they build (docs/design/testing.md,
+# Starts what Kiln's tests need before they build (design/testing.md,
 # section 3), so it is ready by the time they run: `just test` runs this
 # first. Idempotent and quick when everything is up.
 #

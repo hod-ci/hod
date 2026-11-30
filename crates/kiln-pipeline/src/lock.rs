@@ -1,6 +1,6 @@
 //! `kiln.lock`, at the repository root: the published components a
 //! pipeline uses, each pinned to the digest it resolved to
-//! (docs/design/components.md, section 8). Written by
+//! (design/components.md, section 8). Written by
 //! `kiln component update`; the compiler refuses a published `uses:` that
 //! isn't in it. Local components need no entry: the commit pins them.
 //!

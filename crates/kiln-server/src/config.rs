@@ -38,13 +38,13 @@ pub struct Config {
     /// register.
     pub runner_token: Option<SecretString>,
     /// The Forgejo that sends webhooks and gets commit statuses
-    /// (docs/design/forges.md), if any.
+    /// (design/forges.md), if any.
     pub forgejo: Option<ForgejoConfig>,
     /// The GitLab that sends webhooks and gets commit statuses
-    /// (docs/design/forges.md, section 9), if any.
+    /// (design/forges.md, section 9), if any.
     pub gitlab: Option<GitLabConfig>,
     /// The GitHub App that sends webhooks and gets check runs
-    /// (docs/design/forges.md, section 8), if any.
+    /// (design/forges.md, section 8), if any.
     pub github: Option<kiln_forge::GitHubApp>,
     /// The most bytes one cache scope may hold (runner-protocol.md,
     /// section 8): 10 GiB by default.
@@ -83,7 +83,7 @@ pub struct Config {
     /// by default, where the image puts them.
     pub runner_downloads: std::path::PathBuf,
     /// `[components]`: the org's component policy, seeded into Postgres on
-    /// every start (docs/design/components.md, section 8).
+    /// every start (design/components.md, section 8).
     pub components: crate::components::Policy,
     /// `[[components.registries]]`: the server's registry credentials, for
     /// fetching components.

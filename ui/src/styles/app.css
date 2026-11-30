@@ -5,10 +5,10 @@
 @import "@fontsource/ibm-plex-mono/600.css";
 
 /* Kiln's tokens, from the mockups' "Kiln" variables
-   (docs/design/mockups/kiln-ui.figcraft, exported as Tailwind v4). Dark is
+   (design/mockups/kiln-ui.figcraft, exported as Tailwind v4). Dark is
    the default; light follows the OS unless a theme was picked
    (public/theme.js sets data-theme). Status colours always come with an
-   icon or text (docs/design/ui.md, section 2). */
+   icon or text (design/ui.md, section 2). */
 @theme {
   --font-sans: "IBM Plex Sans Variable", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, monospace;

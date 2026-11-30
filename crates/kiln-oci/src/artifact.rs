@@ -1,4 +1,4 @@
-//! The component artifact (docs/design/components.md, section 8): one OCI
+//! The component artifact (design/components.md, section 8): one OCI
 //! manifest whose config is `component.yaml` and whose one layer is a
 //! gzipped tar of the component's files.
 //!

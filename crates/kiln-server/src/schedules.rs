@@ -1,4 +1,4 @@
-//! Firing schedules (docs/design/scheduling.md, ADR-0017). Two loops run on
+//! Firing schedules (design/scheduling.md, ADR-0017). Two loops run on
 //! every server:
 //!
 //! - **Ticks** find schedules whose next slot is due, record the slot as a

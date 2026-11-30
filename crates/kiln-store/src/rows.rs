@@ -1,4 +1,4 @@
-//! Log rows (docs/design/logs.md, section 6): the terminal model (kiln-log)
+//! Log rows (design/logs.md, section 6): the terminal model (kiln-log)
 //! runs as each batch of log bytes is stored, in the same transaction, so
 //! stored bytes and their rows commit together and a restarted server
 //! carries on from the saved model.

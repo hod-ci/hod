@@ -1,4 +1,4 @@
--- Typed step outputs (docs/design/pipeline-format.md, Outputs): the values a
+-- Typed step outputs (design/pipeline-format.md, Outputs): the values a
 -- succeeded job's steps wrote, as JSON ("1.2.0", true, 42, ["a"]), for the
 -- jobs that need it. At most 64 KiB per job, checked by the runner and the
 -- server.

@@ -148,7 +148,7 @@ pub(crate) fn show_tokens(tokens: &[RunnerToken], now: OffsetDateTime) -> String
 mod tests {
     use super::*;
 
-    // Snapshots record today's output, not a promise (docs/design/testing.md,
+    // Snapshots record today's output, not a promise (design/testing.md,
     // section 2): when a change to it is intended, accept the new snapshot.
     #[test]
     fn runner_tokens_table() {

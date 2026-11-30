@@ -1,4 +1,4 @@
-//! Users, memberships and what they grant (docs/design/auth.md, section 2).
+//! Users, memberships and what they grant (design/auth.md, section 2).
 
 use kiln_auth::{Grants, ProjectRole, Role};
 use kiln_store::testing::database;

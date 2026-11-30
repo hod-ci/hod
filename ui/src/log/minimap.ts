@@ -1,4 +1,4 @@
-// The minimap beside the log (docs/design/logs.md, section 8): a Canvas2D
+// The minimap beside the log (design/logs.md, section 8): a Canvas2D
 // strip drawn from rows/overview, by row. Step bands, error and warning
 // density, the first error, search hits and the part on screen; clicking
 // or dragging goes there.

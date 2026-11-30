@@ -1,4 +1,4 @@
-//! Forge adapters (docs/design/forges.md): webhooks in, commit statuses and
+//! Forge adapters (design/forges.md): webhooks in, commit statuses and
 //! check runs out.
 //!
 //! A [`Forge`] verifies a webhook's signature, turns its payload into a

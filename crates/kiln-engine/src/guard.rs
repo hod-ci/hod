@@ -1,4 +1,4 @@
-//! A job's gateway guard (docs/design/components.md, section 10): the files
+//! A job's gateway guard (design/components.md, section 10): the files
 //! it starts with, and its report, matched to the steps by time.
 //!
 //! The guard's directory, mounted at [`kiln_executor::GUARD`]:

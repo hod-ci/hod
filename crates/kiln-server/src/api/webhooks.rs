@@ -66,7 +66,7 @@ pub(super) async fn forgejo_webhook(
     .await
 }
 
-/// Receive a GitLab webhook (docs/design/forges.md, section 9).
+/// Receive a GitLab webhook (design/forges.md, section 9).
 ///
 /// Configure it on the project (or group) in GitLab: this URL, the push,
 /// tag push and merge request events, and the server's
@@ -119,7 +119,7 @@ pub(super) async fn gitlab_webhook(
     .await
 }
 
-/// Receive a GitHub App's webhook (docs/design/forges.md, section 8).
+/// Receive a GitHub App's webhook (design/forges.md, section 8).
 ///
 /// Signed with the App's webhook secret. Answered at once: pushes and pull
 /// requests are stored and become runs in the background; "Re-run" on a

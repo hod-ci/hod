@@ -1,4 +1,4 @@
-//! A Vault for tests of OIDC identity (docs/design/secrets.md, phase S6):
+//! A Vault for tests of OIDC identity (design/secrets.md, phase S6):
 //! the end-to-end check is that a step logs in to Vault's JWT auth with its
 //! token, as a deploy job would.
 

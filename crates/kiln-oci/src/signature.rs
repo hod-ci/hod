@@ -1,4 +1,4 @@
-//! Sigstore signatures on components (docs/design/components.md, section 8).
+//! Sigstore signatures on components (design/components.md, section 8).
 //!
 //! A signature is a v0.3 bundle holding a DSSE envelope whose in-toto
 //! statement names the component's manifest digest, as `cosign sign` v3

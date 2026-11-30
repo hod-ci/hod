@@ -1,9 +1,9 @@
-//! The public REST API under `/api/v1` (docs/design/rest-api.md). Types are
+//! The public REST API under `/api/v1` (design/rest-api.md). Types are
 //! in `kiln-api`; the OpenAPI document is generated from the handlers'
 //! `#[utoipa::path]` annotations and committed as `api/openapi.json`.
 //!
 //! Every handler authorizes its caller through [`Caller`] (auth/caller.rs;
-//! docs/design/auth.md), except forge webhooks, which are signed instead,
+//! design/auth.md), except forge webhooks, which are signed instead,
 //! and the runner downloads, which are public. Errors are RFC 9457 problem
 //! details.
 
@@ -51,7 +51,7 @@ const MAX_LIMIT: u32 = 500;
 #[openapi(
     info(
         title = "Kiln API",
-        description = "The public API of a Kiln server: trigger, read, list, cancel and rerun runs, read jobs and their logs, and receive forge webhooks. Conventions: docs/design/rest-api.md. Until Kiln 0.1, v1 may change in ways that break clients.",
+        description = "The public API of a Kiln server: trigger, read, list, cancel and rerun runs, read jobs and their logs, and receive forge webhooks. Conventions: design/rest-api.md. Until Kiln 0.1, v1 may change in ways that break clients.",
     ),
     modifiers(&Credentials),
     security(("bearer_token" = []), ("session_cookie" = [])),
@@ -74,7 +74,7 @@ impl Modify for Credentials {
         let components = openapi.components.get_or_insert_with(Default::default);
         let mut bearer = Http::new(HttpAuthScheme::Bearer);
         bearer.description = Some(
-            "The admin token (`KILN_ADMIN_TOKEN`). What a caller may do follows its roles (docs/design/auth.md).".into(),
+            "The admin token (`KILN_ADMIN_TOKEN`). What a caller may do follows its roles (design/auth.md).".into(),
         );
         components.add_security_scheme("bearer_token", SecurityScheme::Http(bearer));
         // The web UI's session (rest-api.md, section 7): `__Host-kiln_session`

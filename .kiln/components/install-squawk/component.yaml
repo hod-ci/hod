@@ -1,6 +1,6 @@
 # squawk, the Postgres migration linter, for the steps after this one: the
 # prebuilt release, checked against its SHA-256 (install.sh, which
-# `just lint-migrations` runs too). docs/design/components.md
+# `just lint-migrations` runs too). design/components.md
 name: install-squawk
 description: Install squawk, the Postgres migration linter
 runs: job

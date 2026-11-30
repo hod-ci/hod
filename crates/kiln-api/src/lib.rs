@@ -1,4 +1,4 @@
-//! The public REST API's types (docs/design/rest-api.md): what `kiln-server`
+//! The public REST API's types (design/rest-api.md): what `kiln-server`
 //! serves under `/api/v1` and what the `kiln` CLI sends and reads. JSON is
 //! snake_case, timestamps are RFC 3339, and requests reject unknown fields.
 //!
@@ -257,7 +257,7 @@ pub struct Run {
     pub number: i64,
     /// Repository URL of the project.
     pub repo_url: String,
-    /// Derived from the jobs (docs/design/server-state.md, section 3).
+    /// Derived from the jobs (design/server-state.md, section 3).
     pub status: RunStatus,
     /// How it ended; `null` until it has.
     pub result: Option<RunResult>,
@@ -283,7 +283,7 @@ pub struct Run {
     #[serde(with = "time::serde::rfc3339::option")]
     #[cfg_attr(feature = "openapi", schema(value_type = Option<String>, format = DateTime))]
     pub finished_at: Option<OffsetDateTime>,
-    /// Its concurrency group (docs/design/pipeline-format.md, section 12),
+    /// Its concurrency group (design/pipeline-format.md, section 12),
     /// if it is in one; absent otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub concurrency_group: Option<String>,
@@ -320,7 +320,7 @@ pub struct Job {
     pub concurrency_group: Option<String>,
     /// Jobs it needs, each matrix as its instances.
     pub needs: Vec<String>,
-    /// Where it is in its life (docs/design/server-state.md, section 3).
+    /// Where it is in its life (design/server-state.md, section 3).
     pub status: JobStatus,
     /// How it ended; `null` until it has.
     pub result: Option<JobResult>,
@@ -402,7 +402,7 @@ pub struct JobAttempt {
     pub guard: Option<Guard>,
 }
 
-/// What a job attempt's gateway guard saw (docs/design/components.md,
+/// What a job attempt's gateway guard saw (design/components.md,
 /// section 10).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -582,7 +582,7 @@ pub struct DeliveryList {
     pub deliveries: Vec<Delivery>,
 }
 
-/// A schedule: a project's pipeline run on a cron (docs/design/scheduling.md).
+/// A schedule: a project's pipeline run on a cron (design/scheduling.md).
 /// Schedules live on the server, not in the pipeline (ADR-0017).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -914,7 +914,7 @@ macro_rules! status_enum {
 }
 
 status_enum! {
-    /// Where a webhook delivery is (docs/design/forges.md).
+    /// Where a webhook delivery is (design/forges.md).
     DeliveryStatus {
         /// Waiting to be processed, or to be retried after a failed fetch.
         Pending = "pending",
@@ -930,7 +930,7 @@ status_enum! {
 }
 
 status_enum! {
-    /// Where one slot of a schedule is (docs/design/scheduling.md).
+    /// Where one slot of a schedule is (design/scheduling.md).
     FireStatus {
         /// Due: waiting to start its run, or to be retried after a failed
         /// fetch.
@@ -966,7 +966,7 @@ status_enum! {
 }
 
 status_enum! {
-    /// Commit status states, as forges show them (docs/design/forges.md,
+    /// Commit status states, as forges show them (design/forges.md,
     /// section 6).
     StatusState {
         /// Waiting or running.
@@ -1018,7 +1018,7 @@ status_enum! {
 }
 
 status_enum! {
-    /// Where a run is (docs/design/server-state.md, section 3).
+    /// Where a run is (design/server-state.md, section 3).
     RunStatus {
         /// No job has started.
         Queued = "queued",
@@ -1047,7 +1047,7 @@ status_enum! {
 }
 
 status_enum! {
-    /// Where a job is in its life (docs/design/server-state.md, section 3).
+    /// Where a job is in its life (design/server-state.md, section 3).
     JobStatus {
         /// Waiting for the jobs it needs.
         Pending = "pending",
@@ -1068,7 +1068,7 @@ status_enum! {
 }
 
 status_enum! {
-    /// How a job ended (docs/design/server-state.md, section 3).
+    /// How a job ended (design/server-state.md, section 3).
     JobResult {
         /// Every step succeeded or was skipped.
         Success = "success",
@@ -1224,7 +1224,7 @@ pub fn path_segment(s: &str) -> String {
     out
 }
 
-/// A stored secret (docs/design/secrets.md, section 4): org-wide, or one
+/// A stored secret (design/secrets.md, section 4): org-wide, or one
 /// project's. Never its value: values are write-only.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -1279,7 +1279,7 @@ pub struct SetSecret {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rule: Option<String>,
     /// The published components whose steps alone get it, by name without
-    /// a version (`kiln/deploy`): the seal (docs/design/components.md,
+    /// a version (`kiln/deploy`): the seal (design/components.md,
     /// section 8). Empty for none. Absent: the current ones stay (none, for
     /// a new secret).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1421,7 +1421,7 @@ pub fn repo_key(url: &str) -> Option<String> {
 #[cfg(test)]
 mod tests;
 
-/// A locked component, as `kiln.lock` holds it (docs/design/components.md,
+/// A locked component, as `kiln.lock` holds it (design/components.md,
 /// section 8).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -1493,7 +1493,7 @@ pub struct ResolvedComponent {
     pub previous_manifest: Option<String>,
 }
 
-// ---- Users, roles and the audit log (docs/design/auth.md) --------------
+// ---- Users, roles and the audit log (design/auth.md) --------------
 
 /// A role in an org, lowest first: `viewer` reads every project, `member`
 /// gets the org's default project role, `owner` manages the org.

@@ -1,6 +1,6 @@
 // Writes a Brotli (.br) and a gzip (.gz) copy next to every compressible
 // file of the build, so kiln-server serves them without compressing on
-// each request (docs/design/ui.md, section 3). Node's zlib only: no
+// each request (design/ui.md, section 3). Node's zlib only: no
 // dependency.
 import { readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'

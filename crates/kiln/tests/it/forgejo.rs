@@ -1,4 +1,4 @@
-//! End to end with a real Forgejo (docs/design/testing.md, section 3): a
+//! End to end with a real Forgejo (design/testing.md, section 3): a
 //! push to a repository on it sends a webhook to a Kiln server, a runner runs
 //! the pipeline, and the commit shows a status per job. Also pull requests,
 //! tags, branches the pipeline doesn't run for, failing jobs and fork pull

@@ -6,10 +6,10 @@ target/
 /.dev/
 
 # UI mockups (FigCraft), kept out of git for now
-/docs/design/mockups/
+/design/mockups/
 
 # CI migration research (local only)
-/docs/research/ci-migration/
+/design/research/ci-migration/
 /mutants.out*/
 
 # Claude Code worktrees (claude -w, subagents)

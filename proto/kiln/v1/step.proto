@@ -64,7 +64,7 @@ enum StepOutcome {
 }
 
 // GuardReport is what a job's gateway guard saw (`guards:`,
-// docs/design/components.md, section 10): each host the job contacted or
+// design/components.md, section 10): each host the job contacted or
 // looked up, matched to the step it happened during.
 message GuardReport {
   // The guard: its component's origin ("kiln/egress-guard@v1").

@@ -1,4 +1,4 @@
-//! Compiling `guards:` (docs/design/components.md, section 10).
+//! Compiling `guards:` (design/components.md, section 10).
 
 use kiln_cel::Checker;
 use kiln_pipeline::{MapFiles, Pipeline, compile_with_files};

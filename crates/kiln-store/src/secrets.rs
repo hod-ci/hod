@@ -1,4 +1,4 @@
-//! Secrets stored on the server (docs/design/secrets.md, section 4;
+//! Secrets stored on the server (design/secrets.md, section 4;
 //! ADR-0018). This module only reads and writes rows: values arrive sealed
 //! by the server ([`Sealed`]) and leave sealed, so nothing here ever holds
 //! plaintext or a key.
@@ -88,7 +88,7 @@ pub struct SealedRow {
     /// be released; empty for none.
     pub rule: String,
     /// The published components (`kiln/deploy`) whose steps alone get it:
-    /// the seal (docs/design/components.md, section 8). Empty for any step
+    /// the seal (design/components.md, section 8). Empty for any step
     /// granted it.
     pub components: Vec<String>,
     /// The value.
@@ -378,7 +378,7 @@ impl Store {
     }
 
     /// The secret a job of `project` gets for `name`: the project's own,
-    /// or else the org-wide one (docs/design/secrets.md, section 5).
+    /// or else the org-wide one (design/secrets.md, section 5).
     pub async fn find_secret(
         &self,
         org: OrgId,

@@ -46,7 +46,7 @@ flate2 = "1.1.11"
 clap = { version = "4", features = ["derive"] }
 # Shell completion with values from the server (kiln's run numbers, jobs and
 # projects). Its dynamic engine is still behind unstable-dynamic, so the
-# version is pinned exactly: upgrade on purpose (docs/design/cli.md).
+# version is pinned exactly: upgrade on purpose (design/cli.md).
 clap_complete = { version = "=4.6.12", features = ["unstable-dynamic"] }
 # Man pages, generated from the command tree (just cli-docs).
 clap_mangen = "0.3.4"
@@ -71,9 +71,9 @@ hex = "0.4.3"
 hmac = "0.13.0"
 # Signals to job processes (kiln runner).
 libc = "0.2.191"
-# Snapshot tests (docs/design/testing.md, section 2).
+# Snapshot tests (design/testing.md, section 2).
 insta = "1.49.0"
-# Property tests (docs/design/testing.md, section 3): PROPTEST_CASES raises
+# Property tests (design/testing.md, section 3): PROPTEST_CASES raises
 # the case count in the nightly run.
 proptest = { version = "1", default-features = false, features = ["std", "bit-set"] }
 # Snapshot filters in the test helpers (kiln_server::testing::TestContext).
@@ -128,7 +128,7 @@ utoipa-axum = "0.3.0"
 uuid = { version = "1", features = ["v7"] }
 # Wiping keys and plaintext from memory (kiln-server's secrets).
 zeroize = "1.9.2"
-# A fake forge for kiln-forge's and kiln-server's tests (docs/design/testing.md).
+# A fake forge for kiln-forge's and kiln-server's tests (design/testing.md).
 wiremock = "0.6"
 wasmtime = { version = "50.0.3", default-features = false, features = ["cranelift", "runtime", "std", "parallel-compilation"] }
 wasmtime-wasi = "50.0.3"

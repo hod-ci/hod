@@ -1,4 +1,4 @@
-//! Schedules and their fires (docs/design/scheduling.md).
+//! Schedules and their fires (design/scheduling.md).
 
 use std::time::Duration;
 

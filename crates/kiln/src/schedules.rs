@@ -1,4 +1,4 @@
-//! `kiln schedule`: a server's schedules (docs/design/scheduling.md,
+//! `kiln schedule`: a server's schedules (design/scheduling.md,
 //! ADR-0017). Schedules live on the server, not in the pipeline; the
 //! project comes from `--project` or the checkout.
 

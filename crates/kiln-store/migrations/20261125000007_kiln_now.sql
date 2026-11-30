@@ -1,7 +1,7 @@
 SET LOCAL lock_timeout = '5s';
 
 -- The server's time: now(), moved by kiln.now_offset when the setting is
--- there. Only a test clock sets it (kiln_store::clock, docs/design/testing.md
+-- there. Only a test clock sets it (kiln_store::clock, design/testing.md
 -- section 1), so tests can make leases, retries and schedules come due
 -- without waiting. Every query and column default reads the time from here,
 -- never from now() itself.

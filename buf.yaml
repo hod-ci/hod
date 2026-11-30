@@ -4,7 +4,7 @@ version: v2
 #   files never break;
 # - the runner protocol and the runner's job pipe (kiln.runner.*): only
 #   added to once released. Until the first release it changes in place
-#   (docs/design/runner-protocol.md, section 2), so `buf breaking` failing
+#   (design/runner-protocol.md, section 2), so `buf breaking` failing
 #   on it is expected until then.
 modules:
   - path: proto

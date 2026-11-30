@@ -1,4 +1,4 @@
-//! Concurrency group admission (docs/design/pipeline-format.md, section 12;
+//! Concurrency group admission (design/pipeline-format.md, section 12;
 //! server-state.md, section 4). A run or a job in a group joins it when it
 //! is ready and waits until admission admits it; it holds the group until
 //! it ends. Admission is the only place that admits or supersedes members.
