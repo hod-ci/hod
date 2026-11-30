@@ -8,7 +8,7 @@ use kiln_server::testing::{GitRepo, TEST_TOKEN, TestServer};
 
 fn kiln(server: &str, token: Option<&str>, args: &[&str]) -> Output {
     let mut c = crate::kiln_cmd();
-    c.args(["runs", "trigger"])
+    c.args(["run", "trigger"])
         .args(args)
         .env("KILN_SERVER", server);
     match token {

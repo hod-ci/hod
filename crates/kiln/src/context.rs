@@ -119,7 +119,7 @@ pub(crate) fn project_of(api: &Api, org: &str, url: &str) -> Result<String> {
     match list.projects.into_iter().next() {
         Some(p) => Ok(p.name),
         None => Err(anyhow::anyhow!(
-            "no project for {} in org {org}: the server hasn't run it yet\n  kiln runs list --all shows the org's runs; kiln runs trigger starts one",
+            "no project for {} in org {org}: the server hasn't run it yet\n  kiln run list --all shows the org's runs; kiln run trigger starts one",
             kiln_api::repo_key(url).unwrap_or_else(|| url.to_string())
         )),
     }

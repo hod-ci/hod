@@ -41,7 +41,7 @@ Sources: [dev.to: Go CLI frameworks in 2026](https://dev.to/dmaxdev/go-cli-frame
 - **Data goes to stdout and chatter to stderr.** Respect `NO_COLOR`.
 - **`-o json` and `-o yaml` are a contract.** Their fields are the REST API's types (`kiln-api`), so they're versioned with the API.
 - **Exit codes mean something:** 0 for success; 1 when a command fails, including `watch` or `run` on a run that didn't succeed; 2 for usage errors (clap's default).
-- **Errors end with the fix:** `401 → run kiln login`, `no project for github.com/x/y → kiln runs trigger starts one`.
+- **Errors end with the fix:** `401 → run kiln login`, `no project for github.com/x/y → kiln run trigger starts one`.
 - **Plain output is the reference behaviour,** and the snapshot tests keep testing it. Live views are layered on top.
 
 ## 4. Phases
@@ -62,7 +62,7 @@ The conventions in section 2, without any full-screen UI. No server changes exce
   ├── Server
   │   ├── login <url> / logout
   │   ├── runs
-  │   │   ├── list                      ← kiln runs (this repo; --all for the org)
+  │   │   ├── list                      ← kiln run (this repo; --all for the org)
   │   │   ├── view   [RUN]
   │   │   ├── watch  [RUN]
   │   │   ├── logs   [RUN] [-f] [--job] ← kiln logs
@@ -96,7 +96,7 @@ The conventions in section 2, without any full-screen UI. No server changes exce
 - [x] **Help and docs.** An Examples section in the main commands' help, help styled with the Ember accent and grouped into sections (clap has no subcommand groups, so `help.rs` lays out the root help), man pages (`clap_mangen`), and a generated Markdown command reference, [docs/reference/cli.md](../reference/cli.md) (`just cli-docs`; a test fails when it's stale).
 - [x] **Fix:** `kiln trigger --help` shows two defaults for `--ref`.
 
-**Done when:** in a checkout of a repository the server builds, `git push && kiln watch` follows the new run with no flags; `kiln runs list -o json | jq` works; completion offers real run numbers; and none of the commands prompts when piped.
+**Done when:** in a checkout of a repository the server builds, `git push && kiln watch` follows the new run with no flags; `kiln run list -o json | jq` works; completion offers real run numbers; and none of the commands prompts when piped.
 
 ### Phase B: A live view for `kiln local run`
 
@@ -117,7 +117,7 @@ A local run has no web UI, so the terminal is its only interface. Today the logs
 
 **Comes after the web UI** (decided 2026-11-23): it reuses the web UI's change stream and its "my runs" queries, and stays a narrower terminal companion to it.
 
-A developer who owns many repositories, with agents pushing to all of them, gets a live view across all of them in the terminal they're already working in. It's a separate command; `kiln runs` stays a plain list. It's narrow on purpose: watch, triage, act. Anything richer opens in the browser.
+A developer who owns many repositories, with agents pushing to all of them, gets a live view across all of them in the terminal they're already working in. It's a separate command; `kiln run` stays a plain list. It's narrow on purpose: watch, triage, act. Anything richer opens in the browser.
 
 ```
 ┌ kiln · acme ────────────── mine ▾ · 3 running · 2 failed ─┐

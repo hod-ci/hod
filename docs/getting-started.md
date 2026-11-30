@@ -163,7 +163,7 @@ Steps also get `CI=true`, `KILN=true`, `KILN_JOB`, `KILN_RUN_ID`, `KILN_RUN_ATTE
 kiln local run                                  # a push to the current branch
 kiln local run --event pull_request --base main # changed files since HEAD left main, as the server lists them
 kiln local run --event tag --ref v1.2.0         # a tag
-kiln local run --event manual                   # a manual run, as `kiln runs trigger` would start on a server
+kiln local run --event manual                   # a manual run, as `kiln run trigger` would start on a server
 kiln local run --event schedule --schedule nightly # a run of the nightly schedule
 kiln local run --changed docs/a.md,docs/b.md    # say which files changed
 kiln local run --job build                      # only build and the jobs it needs

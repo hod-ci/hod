@@ -290,7 +290,7 @@ async fn project_id(app: &App, org: OrgId, name: &str) -> Result<Uuid, ApiError>
         .map(|p| p.id)
         .ok_or_else(|| {
             ApiError::not_found(format!(
-                "no project {name:?}: projects are created by their first run (kiln runs trigger)"
+                "no project {name:?}: projects are created by their first run (kiln run trigger)"
             ))
         })
 }

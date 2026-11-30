@@ -289,8 +289,8 @@ async fn a_runner_runs_a_pipeline_and_logs_follow_it() {
     );
     assert!(done.jobs.iter().all(|j| j.attempt == 1), "{:?}", done.jobs);
 
-    // kiln runs lists it.
-    let out = kiln(&s, &["runs"]).await;
+    // kiln run list lists it.
+    let out = kiln(&s, &["run", "list"]).await;
     assert!(
         text(&out).contains(&format!("{name}  success")),
         "{}",
@@ -341,7 +341,7 @@ async fn kiln_cancel_stops_a_running_job() {
     }
 
     let t = Instant::now();
-    let out = kiln(&s, &["runs", "cancel", &name]).await;
+    let out = kiln(&s, &["run", "cancel", &name]).await;
     assert!(out.status.success(), "{}", text(&out));
     let done = wait_for(&s, &run, Duration::from_secs(20), ended).await;
     assert_eq!(done.result, Some(RunResult::Cancelled));
@@ -409,7 +409,7 @@ async fn kiln_rerun_reruns_only_the_failed_job_and_its_dependents() {
     );
 
     // A run that has ended can be rerun; only flaky and after run again.
-    let out = kiln(&s, &["runs", "rerun", &name]).await;
+    let out = kiln(&s, &["run", "rerun", &name]).await;
     assert!(out.status.success(), "{}", text(&out));
     assert!(text(&out).contains("attempt 2"), "{}", text(&out));
     let second = wait_for(&s, &run, Duration::from_secs(90), ended).await;
@@ -451,7 +451,7 @@ async fn kiln_rerun_reruns_only_the_failed_job_and_its_dependents() {
     assert!(log.text().await.unwrap().contains("made on attempt 1"));
 
     // Nothing failed any more.
-    let out = kiln(&s, &["runs", "rerun", &name]).await;
+    let out = kiln(&s, &["run", "rerun", &name]).await;
     assert!(!out.status.success());
     assert!(text(&out).contains("nothing to rerun"), "{}", text(&out));
 }
@@ -792,16 +792,16 @@ async fn the_cli_reaches_an_https_server_with_its_ca() {
         return;
     };
     let ca = s.ca_cert.clone().unwrap();
-    let out = kiln(&s, &["runs", "--ca-cert", ca.to_str().unwrap()]).await;
+    let out = kiln(&s, &["run", "list", "--ca-cert", ca.to_str().unwrap()]).await;
     assert!(out.status.success(), "{}", text(&out));
     assert!(text(&out).contains("no runs"), "{}", text(&out));
     // Without the CA the certificate isn't trusted.
-    let out = kiln(&s, &["runs"]).await;
+    let out = kiln(&s, &["run", "list"]).await;
     assert!(!out.status.success(), "{}", text(&out));
     // Plain http to another machine is refused before anything is sent.
     let out = tokio::task::spawn_blocking(|| {
         crate::kiln_cmd()
-            .args(["runs", "--server", "http://ci.example.invalid"])
+            .args(["run", "list", "--server", "http://ci.example.invalid"])
             .env("KILN_TOKEN", TEST_TOKEN)
             .output()
             .unwrap()
@@ -1111,11 +1111,11 @@ async fn commands_in_a_checkout_work_out_the_run() {
     assert!(!out.status.success());
     assert!(text(&out).contains("kiln#12"), "{}", text(&out));
     // A checkout the server never ran says so.
-    let out = kiln_in_done(&s, &clone, &["runs"]).await;
+    let out = kiln_in_done(&s, &clone, &["run", "list"]).await;
     assert!(!out.status.success());
     assert!(text(&out).contains("no project for"), "{}", text(&out));
 
-    let out = kiln_in_done(&s, &clone, &["runs", "trigger"]).await;
+    let out = kiln_in_done(&s, &clone, &["run", "trigger"]).await;
     assert!(out.status.success(), "{}", text(&out));
     assert!(
         text(&out).contains("#1 queued: refs/heads/trunk"),
@@ -1163,14 +1163,14 @@ async fn commands_in_a_checkout_work_out_the_run() {
     assert!(out.status.success(), "{}", text(&out));
     let run: Run = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!((run.number, run.result), (1, Some(RunResult::Failure)));
-    let out = kiln_in_done(&s, &clone, &["runs", "list", "-o", "json"]).await;
+    let out = kiln_in_done(&s, &clone, &["run", "list", "-o", "json"]).await;
     let page: kiln_api::RunPage = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(page.runs.len(), 1);
-    let out = kiln_in_done(&s, &clone, &["runs", "-o", "yaml"]).await;
+    let out = kiln_in_done(&s, &clone, &["run", "list", "-o", "yaml"]).await;
     assert!(String::from_utf8_lossy(&out.stdout).contains("number: 1"));
 
     // Rerun the newest run; watch follows its second attempt to success.
-    let out = kiln_in_done(&s, &clone, &["runs", "rerun"]).await;
+    let out = kiln_in_done(&s, &clone, &["run", "rerun"]).await;
     assert!(out.status.success(), "{}", text(&out));
     let out = kiln_in_done(&s, &clone, &["watch"]).await;
     assert_eq!(out.status.code(), Some(0), "{}", text(&out));
@@ -1184,7 +1184,7 @@ async fn commands_in_a_checkout_work_out_the_run() {
     git_in(&clone, &["push", "--quiet", "-u", "origin", "feat"]);
     let watcher = kiln_in(&s, &clone, &["watch"]);
     tokio::time::sleep(Duration::from_secs(3)).await;
-    let out = kiln_in_done(&s, &clone, &["runs", "trigger"]).await;
+    let out = kiln_in_done(&s, &clone, &["run", "trigger"]).await;
     assert!(text(&out).contains("refs/heads/feat"), "{}", text(&out));
     let out = tokio::task::spawn_blocking(move || watcher.wait_with_output().unwrap())
         .await

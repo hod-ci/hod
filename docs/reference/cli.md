@@ -22,10 +22,10 @@ Runs on a server:
   login       Save a server and its admin token, so other commands need neither
   logout      Forget a saved server and its token
   ui          Open the server's web UI in a browser, already signed in
-  runs        List, follow, trigger, rerun and cancel a server's runs
-  view        Show a run's jobs and, for failed ones, the failing step (kiln runs view)
-  watch       Follow a run until it ends, then exit with its result (kiln runs watch)
-  logs        Print a run's job logs; -f follows them until the run ends (kiln runs logs)
+  run         List, follow, trigger, rerun and cancel a server's runs
+  view        Show a run's jobs and, for failed ones, the failing step (kiln run view)
+  watch       Follow a run until it ends, then exit with its result (kiln run watch)
+  logs        Print a run's job logs; -f follows them until the run ends (kiln run logs)
   schedules   Run a project's pipeline on a cron: create, list, pause and run schedules
   secrets     Store secrets on a server for pipelines to use: set, list and delete them; values are never shown
 
@@ -318,13 +318,12 @@ Server options:
           [env: KILN_INSECURE_HTTP]
 ```
 
-## kiln runs
+## kiln run
 
 ```text
 List, follow, trigger, rerun and cancel a server's runs
 
-Usage: kiln runs [OPTIONS]
-       kiln runs <COMMAND>
+Usage: kiln run [OPTIONS] <COMMAND>
 
 Commands:
   list     List recent runs: this checkout's project, or with --all the org's
@@ -337,32 +336,8 @@ Commands:
   help     Print this message or the help of the given subcommand(s)
 
 Options:
-      --project <PROJECT>
-          Only this project's runs [default: this checkout's project]
-
-      --all
-          The whole org's runs, not only this checkout's project
-
-      --branch <BRANCH>
-          Only runs for this branch, or a full ref such as refs/tags/v1.0
-
-      --limit <LIMIT>
-          How many runs to show, newest first
-
-          [default: 20]
-
-  -o, --output <OUTPUT>
-          Output format
-
-          Possible values:
-          - table: Columns for people
-          - json:  The API's JSON
-          - yaml:  The API's fields as YAML
-
-          [default: table]
-
   -h, --help
-          Print help (see a summary with '-h')
+          Print help
 
 Server options:
       --server <URL>
@@ -384,14 +359,16 @@ Server options:
           Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
 
           [env: KILN_INSECURE_HTTP]
+
+To run the pipeline on this machine instead: kiln local run
 ```
 
-## kiln runs list
+## kiln run list
 
 ```text
 List recent runs: this checkout's project, or with --all the org's
 
-Usage: kiln runs list [OPTIONS]
+Usage: kiln run list [OPTIONS]
 
 Options:
       --project <PROJECT>
@@ -443,17 +420,17 @@ Server options:
           [env: KILN_INSECURE_HTTP]
 
 Examples:
-  kiln runs                              this project's runs
-  kiln runs --all --branch main          the org's runs on main
-  kiln runs list -o json | jq '.runs[0]'
+  kiln run list                         this project's runs
+  kiln run list --all --branch main     the org's runs on main
+  kiln run list -o json | jq '.runs[0]'
 ```
 
-## kiln runs view
+## kiln run view
 
 ```text
 Show a run's jobs and, for failed ones, the failing step
 
-Usage: kiln runs view [OPTIONS] [PROJECT#NUMBER]
+Usage: kiln run view [OPTIONS] [PROJECT#NUMBER]
 
 Arguments:
   [PROJECT#NUMBER]
@@ -499,12 +476,12 @@ Examples:
   kiln view kiln#12 -o json
 ```
 
-## kiln runs watch
+## kiln run watch
 
 ```text
 Follow a run until it ends, then exit with its result
 
-Usage: kiln runs watch [OPTIONS] [PROJECT#NUMBER]
+Usage: kiln run watch [OPTIONS] [PROJECT#NUMBER]
 
 Arguments:
   [PROJECT#NUMBER]
@@ -540,12 +517,12 @@ Examples:
   kiln watch kiln#12                   follow run 12 of project kiln
 ```
 
-## kiln runs logs
+## kiln run logs
 
 ```text
 Print a run's job logs; -f follows them until the run ends
 
-Usage: kiln runs logs [OPTIONS] [PROJECT#NUMBER]
+Usage: kiln run logs [OPTIONS] [PROJECT#NUMBER]
 
 Arguments:
   [PROJECT#NUMBER]
@@ -590,12 +567,12 @@ Examples:
   kiln logs kiln#12 -f      follow a run until it ends
 ```
 
-## kiln runs trigger
+## kiln run trigger
 
 ```text
 Start a run: in a checkout, of HEAD on this branch
 
-Usage: kiln runs trigger [OPTIONS]
+Usage: kiln run trigger [OPTIONS]
 
 Options:
       --repo <REPO>
@@ -642,16 +619,16 @@ Server options:
           [env: KILN_INSECURE_HTTP]
 
 Examples:
-  kiln runs trigger && kiln watch
-  kiln runs trigger --repo https://github.com/acme/app --sha <full SHA> --ref main
+  kiln run trigger && kiln watch
+  kiln run trigger --repo https://github.com/acme/app --sha <full SHA> --ref main
 ```
 
-## kiln runs rerun
+## kiln run rerun
 
 ```text
 Rerun an ended run's failed jobs, or all of them, as its next attempt
 
-Usage: kiln runs rerun [OPTIONS] [PROJECT#NUMBER]
+Usage: kiln run rerun [OPTIONS] [PROJECT#NUMBER]
 
 Arguments:
   [PROJECT#NUMBER]
@@ -686,12 +663,12 @@ Server options:
           [env: KILN_INSECURE_HTTP]
 ```
 
-## kiln runs cancel
+## kiln run cancel
 
 ```text
 Cancel a run
 
-Usage: kiln runs cancel [OPTIONS] [PROJECT#NUMBER]
+Usage: kiln run cancel [OPTIONS] [PROJECT#NUMBER]
 
 Arguments:
   [PROJECT#NUMBER]
@@ -2222,7 +2199,7 @@ Options:
 ## kiln logs
 
 ```text
-Print a run's job logs; -f follows them until the run ends (kiln runs logs)
+Print a run's job logs; -f follows them until the run ends (kiln run logs)
 
 Usage: kiln logs [OPTIONS] [PROJECT#NUMBER]
 
@@ -2272,7 +2249,7 @@ Examples:
 ## kiln watch
 
 ```text
-Follow a run until it ends, then exit with its result (kiln runs watch)
+Follow a run until it ends, then exit with its result (kiln run watch)
 
 Usage: kiln watch [OPTIONS] [PROJECT#NUMBER]
 
@@ -2313,7 +2290,7 @@ Examples:
 ## kiln view
 
 ```text
-Show a run's jobs and, for failed ones, the failing step (kiln runs view)
+Show a run's jobs and, for failed ones, the failing step (kiln run view)
 
 Usage: kiln view [OPTIONS] [PROJECT#NUMBER]
 

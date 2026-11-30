@@ -28,7 +28,7 @@ pub(crate) const SECTIONS: &[(&str, &[&str])] = &[
             "login",
             "logout",
             "ui",
-            "runs",
+            "run",
             "view",
             "watch",
             "logs",
@@ -60,16 +60,16 @@ pub(crate) fn command(cmd: Command) -> Command {
 }
 
 /// The short forms of the run group's most used commands: `kiln logs`,
-/// `watch` and `view` take `kiln runs …`'s about and examples, so the two
+/// `watch` and `view` take `kiln run …`'s about and examples, so the two
 /// can't drift apart.
 fn short_forms(mut cmd: Command) -> Command {
     for name in ["logs", "watch", "view"] {
         let full = cmd
-            .find_subcommand("runs")
+            .find_subcommand("run")
             .and_then(|g| g.find_subcommand(name))
-            .unwrap_or_else(|| panic!("no kiln runs {name}"));
+            .unwrap_or_else(|| panic!("no kiln run {name}"));
         let about = format!(
-            "{} (kiln runs {name})",
+            "{} (kiln run {name})",
             full.get_about()
                 .map(ToString::to_string)
                 .unwrap_or_default()
@@ -205,7 +205,7 @@ mod tests {
     #[test]
     fn short_forms_match_the_run_group() {
         let cmd = crate::cli_command();
-        let runs = cmd.find_subcommand("runs").unwrap();
+        let runs = cmd.find_subcommand("run").unwrap();
         for name in ["logs", "watch", "view"] {
             let short = cmd.find_subcommand(name).unwrap();
             let full = runs.find_subcommand(name).unwrap();
@@ -226,7 +226,7 @@ mod tests {
         let mut cmd = crate::cli_command();
         cmd.build();
         let trigger = cmd
-            .find_subcommand("runs")
+            .find_subcommand("run")
             .and_then(|r| r.find_subcommand("trigger"))
             .unwrap();
         let help = trigger.clone().render_help().to_string();

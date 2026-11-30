@@ -64,7 +64,7 @@ A binary of its own, which people start with `kiln runner start` ([ADR-0007](doc
 
 ### kiln CLI
 - `kiln local run`: compiles and runs a pipeline locally with the same engine, executor and IR (no server needed); see [docs/design/execution.md](docs/design/execution.md).
-- Server commands: `kiln login`, `kiln runs` (list, view, trigger, rerun, cancel), `kiln logs -f`, `kiln watch`, `kiln view`, `kiln runner start`, `kiln schedules`, `kiln secrets`, `kiln github`, `kiln webhooks`, with `-o table|json|yaml` ([docs/design/cli.md](docs/design/cli.md), [reference](docs/reference/cli.md)).
+- Server commands: `kiln login`, `kiln run` (list, view, trigger, rerun, cancel), `kiln logs -f`, `kiln watch`, `kiln view`, `kiln runner start`, `kiln schedules`, `kiln secrets`, `kiln github`, `kiln webhooks`, with `-o table|json|yaml` ([docs/design/cli.md](docs/design/cli.md), [reference](docs/reference/cli.md)).
 - Planned: `kiln debug <step>` and `kiln migrate <file>`.
 - Talks to the server over the same public API as the UI.
 

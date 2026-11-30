@@ -1,4 +1,4 @@
-//! `kiln runs` (`list`, `trigger`, `rerun`, `cancel`): a server's runs.
+//! `kiln run` (`list`, `trigger`, `rerun`, `cancel`): a server's runs.
 
 use std::process::ExitCode;
 
@@ -14,25 +14,14 @@ use crate::output::OutputArg;
 use crate::output::{duration, job_state, run_state, table};
 use crate::{Result, context};
 
-/// `kiln runs`: with no subcommand, `kiln runs list`.
-#[derive(Args)]
-#[command(args_conflicts_with_subcommands = true)]
-pub(crate) struct RunsCmd {
-    #[command(subcommand)]
-    sub: Option<RunsSub>,
-    #[command(flatten)]
-    list: RunsArgs,
-    #[command(flatten)]
-    server: ServerArgs,
-}
-
+/// `kiln run`'s commands.
 #[derive(Subcommand)]
 pub(crate) enum RunsSub {
     /// List recent runs: this checkout's project, or with --all the org's
     #[command(after_help = "Examples:
-  kiln runs                              this project's runs
-  kiln runs --all --branch main          the org's runs on main
-  kiln runs list -o json | jq '.runs[0]'")]
+  kiln run list                         this project's runs
+  kiln run list --all --branch main     the org's runs on main
+  kiln run list -o json | jq '.runs[0]'")]
     List(RunsArgs),
     /// Show a run's jobs and, for failed ones, the failing step
     #[command(after_help = "Examples:
@@ -51,8 +40,8 @@ pub(crate) enum RunsSub {
     Logs(LogsArgs),
     /// Start a run: in a checkout, of HEAD on this branch
     #[command(after_help = "Examples:
-  kiln runs trigger && kiln watch
-  kiln runs trigger --repo https://github.com/acme/app --sha <full SHA> --ref main")]
+  kiln run trigger && kiln watch
+  kiln run trigger --repo https://github.com/acme/app --sha <full SHA> --ref main")]
     Trigger(TriggerArgs),
     /// Rerun an ended run's failed jobs, or all of them, as its next attempt
     Rerun(RerunArgs),
@@ -60,22 +49,20 @@ pub(crate) enum RunsSub {
     Cancel(RunArg),
 }
 
-/// Runs `kiln runs`.
-pub(crate) fn runs_cmd(cmd: RunsCmd) -> Result<ExitCode> {
-    let server = &cmd.server;
-    match cmd.sub {
-        None => runs(cmd.list, server),
-        Some(RunsSub::List(args)) => runs(args, server),
-        Some(RunsSub::View(args)) => crate::view::view(args, server),
-        Some(RunsSub::Watch(args)) => crate::view::watch(args, server),
-        Some(RunsSub::Logs(args)) => logs(args, server),
-        Some(RunsSub::Trigger(args)) => trigger(args, server),
-        Some(RunsSub::Rerun(args)) => rerun(args, server),
-        Some(RunsSub::Cancel(args)) => cancel(args, server),
+/// Runs `kiln run`.
+pub(crate) fn runs_cmd(cmd: RunsSub, server: &ServerArgs) -> Result<ExitCode> {
+    match cmd {
+        RunsSub::List(args) => runs(args, server),
+        RunsSub::View(args) => crate::view::view(args, server),
+        RunsSub::Watch(args) => crate::view::watch(args, server),
+        RunsSub::Logs(args) => logs(args, server),
+        RunsSub::Trigger(args) => trigger(args, server),
+        RunsSub::Rerun(args) => rerun(args, server),
+        RunsSub::Cancel(args) => cancel(args, server),
     }
 }
 
-/// `kiln runs trigger`.
+/// `kiln run trigger`.
 #[derive(Args)]
 pub(crate) struct TriggerArgs {
     /// Repository URL, for example https://github.com/acme/app [default:
@@ -146,7 +133,7 @@ pub(crate) fn trigger(args: TriggerArgs, server: &ServerArgs) -> Result<ExitCode
     Ok(ExitCode::SUCCESS)
 }
 
-/// `kiln runs list`.
+/// `kiln run list`.
 #[derive(Args)]
 pub(crate) struct RunsArgs {
     /// Only this project's runs [default: this checkout's project]
@@ -217,7 +204,7 @@ pub(crate) fn parse_run(s: &str) -> std::result::Result<(String, i64), String> {
     Ok((project.to_string(), number))
 }
 
-/// `kiln runs cancel`.
+/// `kiln run cancel`.
 pub(crate) fn cancel(args: RunArg, server: &ServerArgs) -> Result<ExitCode> {
     let api = Api::new(server)?;
     let org = api.org()?;
@@ -229,7 +216,7 @@ pub(crate) fn cancel(args: RunArg, server: &ServerArgs) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// `kiln runs rerun`.
+/// `kiln run rerun`.
 #[derive(Args)]
 pub(crate) struct RerunArgs {
     #[command(flatten)]

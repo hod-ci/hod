@@ -1,4 +1,4 @@
-//! `kiln logs` and `kiln runs logs`: a run's job logs, read once or
+//! `kiln logs` and `kiln run logs`: a run's job logs, read once or
 //! followed as they're written.
 
 use std::collections::HashMap;
@@ -15,7 +15,7 @@ use crate::output::{print_out, run_state};
 use crate::runs::RunArg;
 use crate::{Result, context};
 
-/// `kiln runs logs`.
+/// `kiln run logs`.
 #[derive(Args)]
 pub(crate) struct LogsArgs {
     #[command(flatten)]

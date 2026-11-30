@@ -207,6 +207,31 @@ fn local_commands_take_no_server_options() {
     }
 }
 
+/// `kiln run` is the server's runs; the local run is `kiln local run`, and
+/// both a bare `kiln run` and a local run's flags point there.
+#[test]
+fn run_points_to_local_run() {
+    let out = kiln(&["run"]);
+    assert_eq!(out.status.code(), Some(2));
+    let err = text(&out.stderr);
+    assert!(err.contains("Usage: kiln run"), "{err}");
+    assert!(err.contains("kiln local run"), "{err}");
+
+    let out = kiln(&["run", "--job", "test"]);
+    assert_eq!(out.status.code(), Some(2));
+    let err = text(&out.stderr);
+    assert!(err.contains("unexpected argument '--job'"), "{err}");
+    assert!(
+        err.contains("tip: to run the pipeline on this machine, use kiln local run"),
+        "{err}"
+    );
+
+    let out = kiln(&["run", "lst"]);
+    assert!(text(&out.stderr).contains("kiln local run"));
+    let out = kiln(&["validate", "--job", "test"]);
+    assert!(!text(&out.stderr).contains("kiln local run"));
+}
+
 #[test]
 fn missing_file() {
     let out = kiln(&["validate", "--file", "nope.yaml"]);

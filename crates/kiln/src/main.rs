@@ -79,8 +79,12 @@ enum Cmd {
     /// Open the server's web UI in a browser, already signed in
     Ui(WithServer<ui::UiArgs>),
     /// List, follow, trigger, rerun and cancel a server's runs
-    Runs(runs::RunsCmd),
-    // `logs`, `watch` and `view` are short for `kiln runs …`, whose about
+    #[command(
+        arg_required_else_help = true,
+        after_help = "To run the pipeline on this machine instead: kiln local run"
+    )]
+    Run(ServerGroup<runs::RunsSub>),
+    // `logs`, `watch` and `view` are short for `kiln run …`, whose about
     // and examples they take (help::short_forms).
     Logs(WithServer<logs::LogsArgs>),
     Watch(WithServer<view::WatchArgs>),
@@ -194,7 +198,10 @@ fn main() -> ExitCode {
     // Before anything else: with COMPLETE set, the shell is asking for
     // completions (complete.rs).
     clap_complete::CompleteEnv::with_factory(cli_command).complete();
-    let cli = match Cli::from_arg_matches(&cli_command().get_matches()) {
+    let matches = cli_command()
+        .try_get_matches()
+        .unwrap_or_else(|e| usage_error(e));
+    let cli = match Cli::from_arg_matches(&matches) {
         Ok(cli) => cli,
         Err(e) => e.format(&mut cli_command()).exit(),
     };
@@ -205,6 +212,27 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Prints a usage error and exits. `kiln run` was the local run before it
+/// moved to `kiln local run`, so a local run's flags given to `kiln run`
+/// get a pointer there.
+fn usage_error(e: clap::Error) -> ! {
+    use clap::error::ErrorKind;
+    if !e.use_stderr() {
+        e.exit(); // --help and --version
+    }
+    let _ = e.print();
+    let first = std::env::args().nth(1);
+    if first.as_deref() == Some("run")
+        && matches!(
+            e.kind(),
+            ErrorKind::UnknownArgument | ErrorKind::InvalidSubcommand
+        )
+    {
+        eprintln!("\ntip: to run the pipeline on this machine, use kiln local run");
+    }
+    std::process::exit(e.exit_code())
 }
 
 type Result<T> = anyhow::Result<T>;
@@ -248,7 +276,7 @@ fn run(cmd: Cmd) -> Result<ExitCode> {
         Cmd::Login(a) => login::login(a.args, &a.server),
         Cmd::Logout(args) => login::logout(args),
         Cmd::Ui(a) => ui::ui(a.args, &a.server),
-        Cmd::Runs(cmd) => runs::runs_cmd(cmd),
+        Cmd::Run(g) => runs::runs_cmd(g.cmd, &g.server),
         Cmd::Logs(a) => logs::logs(a.args, &a.server),
         Cmd::Watch(a) => view::watch(a.args, &a.server),
         Cmd::View(a) => view::view(a.args, &a.server),

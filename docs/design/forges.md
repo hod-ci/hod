@@ -20,7 +20,7 @@ A repository connects by adding a webhook in Forgejo (on the repository, or on a
 - the secret above;
 - the push and pull request events.
 
-`dev/forgejo.sh` does this for the dev forge. Projects are created on the first run for a repository URL, as for `kiln runs trigger`. Creating webhooks from Kiln, per-repository secrets and several forges come with the org config repo.
+`dev/forgejo.sh` does this for the dev forge. Projects are created on the first run for a repository URL, as for `kiln run trigger`. Creating webhooks from Kiln, per-repository secrets and several forges come with the org config repo.
 
 **Later: forge connections per org** (KIL-44, [ADR-0011](../adr/0011-multi-org.md#self-hosted-and-saas)). A connection is a forge's URL, Kiln's credential on it and its webhook secret. Today they come only from the server's config, one per forge kind, shared by every org. Connections will be declared per org in the org config repo, with their secrets in the secrets store (milestone 3). The server keeps the applied copy in Postgres and looks connections up by connection, not by kind, and a webhook URL names its connection. The server's config keeps working: it creates one connection in the default org at startup, as Grafana provisions data sources from files. A new forge kind then needs only its adapter.
 
@@ -64,7 +64,7 @@ A webhook is answered at once. Forgejo waits 5 s (`[webhook] DELIVER_TIMEOUT`) a
 2. a run candidate's clone URL must be on the configured forge (400 otherwise), so a webhook can't make the server fetch from anywhere else;
 3. store the delivery: `pending` for a run candidate, or `ignored` with the reason. A delivery ID already stored returns the stored delivery with 200 and starts nothing. A new one returns 202, including Forgejo's "Redeliver", which sends a new ID (section 3). Forgejo shows the answer, reason included, under the webhook's recent deliveries.
 
-A background loop processes pending deliveries, each org's one at a time and oldest first (server-state.md §4, Deliveries), through the same path as `kiln runs trigger` (`trigger::start`):
+A background loop processes pending deliveries, each org's one at a time and oldest first (server-state.md §4, Deliveries), through the same path as `kiln run trigger` (`trigger::start`):
 - fetch the pipeline at the commit, with its changed files (section 5);
 - compile, then check `on:`. If it doesn't fire, the delivery is `ignored` with the reason, such as `"docs" matches none of on.push.branches ["main"]`. Triggers are checked before vars are evaluated, since vars may read fields that the events they don't fire for lack;
 - plan the run, marking the delivery `done` in the same transaction.
@@ -94,7 +94,7 @@ When there is nothing to compare with, every file in the commit counts as change
 
 ## 6. Commit statuses
 
-Runs of repositories on the configured forge (from webhooks, and from `kiln runs trigger` when the URL is on the forge) get one status per job, context `kiln/<job> (<trigger>)` with the run's trigger (`push`, `tag`, `pull_request` or `manual`), like GitHub Actions' `CI / test (push)`. Branch protection can then require specific jobs, such as `kiln/test (pull_request)`. A matrix instance's context has its name: `kiln/test (linux, 1.22) (push)`.
+Runs of repositories on the configured forge (from webhooks, and from `kiln run trigger` when the URL is on the forge) get one status per job, context `kiln/<job> (<trigger>)` with the run's trigger (`push`, `tag`, `pull_request` or `manual`), like GitHub Actions' `CI / test (push)`. Branch protection can then require specific jobs, such as `kiln/test (pull_request)`. A matrix instance's context has its name: `kiln/test (linux, 1.22) (push)`.
 
 Each run also gets a status of its own, `kiln (<trigger>)`: pending ("queued", "waiting for concurrency group ci-main", "3 of 8 jobs ended") until the run ends, then `success` ("succeeded in 4m12s"), `failure` ("failed: test (linux, 1.22), lint") or `cancelled` (also when a newer run superseded it), linking to the run. Requiring `kiln (pull_request)` covers every job, however the pipeline changes: no gate job like GitHub's `alls-green`, which every project in the CI-migration research adds.
 

@@ -37,7 +37,7 @@ function OrgHome() {
         {list.length === 0 ? (
           <EmptyState title="No projects yet">
             A project appears with its first run: push to a connected forge, or{' '}
-            <code className="font-mono">kiln runs trigger</code>.
+            <code className="font-mono">kiln run trigger</code>.
           </EmptyState>
         ) : (
           <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">

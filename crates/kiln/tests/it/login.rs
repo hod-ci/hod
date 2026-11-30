@@ -43,7 +43,7 @@ async fn login_saves_the_server_for_other_commands() {
     let d = dir.clone();
     tokio::task::spawn_blocking(move || {
         // Nothing saved: commands say how to log in.
-        let out = kiln(&d, &["runs"], "");
+        let out = kiln(&d, &["run", "list"], "");
         assert!(!out.status.success());
         assert!(text(&out).contains("kiln login"), "{}", text(&out));
 
@@ -78,19 +78,19 @@ async fn login_saves_the_server_for_other_commands() {
         );
 
         // With neither --server nor KILN_TOKEN, the saved server is used.
-        let out = kiln(&d, &["runs"], "");
+        let out = kiln(&d, &["run", "list"], "");
         assert!(out.status.success(), "{}", text(&out));
 
         // A broken file stops commands that need it, and says how to
         // recover; with the server and token given, it is only a warning.
         let saved = std::fs::read_to_string(&file).unwrap();
         std::fs::write(&file, "hosts: [").unwrap();
-        let out = kiln(&d, &["runs", "--all"], "");
+        let out = kiln(&d, &["run", "list", "--all"], "");
         assert!(!out.status.success());
         assert!(text(&out).contains("delete it"), "{}", text(&out));
         let mut c = crate::kiln_cmd();
         let out = c
-            .args(["runs", "--all"])
+            .args(["run", "list", "--all"])
             .env("KILN_CONFIG_DIR", &d)
             .env("KILN_SERVER", &url)
             .env("KILN_TOKEN", TEST_TOKEN)
@@ -106,7 +106,7 @@ async fn login_saves_the_server_for_other_commands() {
 
         let out = kiln(&d, &["logout"], "");
         assert!(out.status.success(), "{}", text(&out));
-        let out = kiln(&d, &["runs"], "");
+        let out = kiln(&d, &["run", "list"], "");
         assert!(!out.status.success());
         let out = kiln(&d, &["logout"], "");
         assert!(!out.status.success());

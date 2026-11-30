@@ -430,7 +430,7 @@ async fn find_project(app: &App, org: OrgId, name: &str) -> Result<Project, ApiE
         .find(|p| p.name == name)
         .ok_or_else(|| {
             ApiError::not_found(format!(
-                "no project {name:?}: projects are created by their first run (kiln runs trigger)"
+                "no project {name:?}: projects are created by their first run (kiln run trigger)"
             ))
         })
 }
