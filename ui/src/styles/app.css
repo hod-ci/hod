@@ -48,6 +48,24 @@
 @layer base {
   :root {
     color-scheme: dark;
+    /* Terminal colours 0-15 for the log (log/palette.ts), per theme. */
+    --ansi-0: #4a4757;
+    --ansi-1: #f2555a;
+    --ansi-2: #3dd68c;
+    --ansi-3: #e8b85c;
+    --ansi-4: #6e9bff;
+    --ansi-5: #e86fcf;
+    --ansi-6: #3bc9db;
+    --ansi-7: #c9c6d6;
+    --ansi-8: #6a6679;
+    --ansi-9: #ff7b7f;
+    --ansi-10: #6ee7a8;
+    --ansi-11: #f5d07e;
+    --ansi-12: #94b4ff;
+    --ansi-13: #f29ae0;
+    --ansi-14: #7adbe8;
+    --ansi-15: #edebf5;
+    --log-bg: #17161f;
   }
 
   /* The light theme: picked, or the OS's when nothing was picked. The two
@@ -76,6 +94,23 @@
     --color-flaky: #b7369b;
     --color-waiting: #2f66e0;
     --color-skipped: #9693a3;
+    --ansi-0: #16151d;
+    --ansi-1: #c4262c;
+    --ansi-2: #13804c;
+    --ansi-3: #8a5f00;
+    --ansi-4: #2453c4;
+    --ansi-5: #a02d88;
+    --ansi-6: #08798a;
+    --ansi-7: #5b5868;
+    --ansi-8: #8a8798;
+    --ansi-9: #d93036;
+    --ansi-10: #14a060;
+    --ansi-11: #a87400;
+    --ansi-12: #2f66e0;
+    --ansi-13: #b7369b;
+    --ansi-14: #0a93a6;
+    --ansi-15: #16151d;
+    --log-bg: #ffffff;
     color-scheme: light;
   }
 
@@ -104,6 +139,23 @@
       --color-flaky: #b7369b;
       --color-waiting: #2f66e0;
       --color-skipped: #9693a3;
+      --ansi-0: #16151d;
+      --ansi-1: #c4262c;
+      --ansi-2: #13804c;
+      --ansi-3: #8a5f00;
+      --ansi-4: #2453c4;
+      --ansi-5: #a02d88;
+      --ansi-6: #08798a;
+      --ansi-7: #5b5868;
+      --ansi-8: #8a8798;
+      --ansi-9: #d93036;
+      --ansi-10: #14a060;
+      --ansi-11: #a87400;
+      --ansi-12: #2f66e0;
+      --ansi-13: #b7369b;
+      --ansi-14: #0a93a6;
+      --ansi-15: #16151d;
+      --log-bg: #ffffff;
       color-scheme: light;
     }
   }
@@ -171,4 +223,178 @@
 
 .kiln-graph .react-flow__attribution a {
   color: var(--color-faint);
+}
+
+/* The log body (log/body.ts): absolutely placed rows of exact heights. */
+.log-scroll {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  overflow-anchor: none;
+  background: var(--log-bg);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 20px;
+  contain: strict;
+}
+
+.log-scroll:focus-visible {
+  outline-offset: -2px;
+}
+
+.log-spacer {
+  position: relative;
+}
+
+.log-line {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  min-width: max-content;
+  overflow: hidden;
+  color: var(--color-primary);
+}
+
+.log-num {
+  width: calc(var(--log-gutter) - 0px);
+  flex: none;
+  padding-right: 12px;
+  text-align: right;
+  color: var(--color-faint);
+  user-select: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.log-num[href]:hover {
+  color: var(--color-secondary);
+  text-decoration: underline;
+}
+
+.log-ts {
+  position: absolute;
+  left: 8px;
+  color: var(--color-faint);
+  user-select: none;
+}
+
+.log-text {
+  flex: none;
+  width: var(--log-text-w);
+  white-space: pre-wrap;
+  word-break: break-all;
+  tab-size: 8;
+}
+
+.log-nowrap .log-text {
+  width: auto;
+  white-space: pre;
+}
+
+.log-head {
+  color: var(--color-secondary);
+  border-top: 1px solid var(--color-subtle);
+}
+
+.log-head .log-head-title {
+  cursor: pointer;
+  font-family: var(--font-sans);
+  font-weight: 500;
+  color: var(--color-primary);
+}
+
+.log-caret {
+  display: inline-block;
+  width: 2ch;
+  cursor: pointer;
+  color: var(--color-faint);
+  user-select: none;
+}
+
+.log-caret:hover {
+  color: var(--color-primary);
+}
+
+.log-kiln .log-text {
+  color: var(--color-secondary);
+}
+
+.log-kiln-tag {
+  margin-right: 1ch;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--color-raised);
+  color: var(--color-faint);
+  font-size: 10.5px;
+  user-select: none;
+}
+
+.log-error {
+  background: color-mix(in oklab, var(--color-failed) 12%, transparent);
+  box-shadow: inset 2px 0 0 var(--color-failed);
+}
+
+.log-warning {
+  background: color-mix(in oklab, var(--ansi-3) 12%, transparent);
+  box-shadow: inset 2px 0 0 var(--ansi-3);
+}
+
+.log-notice {
+  box-shadow: inset 2px 0 0 var(--color-waiting);
+}
+
+.log-mark {
+  display: inline-block;
+  width: 2ch;
+  font-weight: 700;
+  user-select: none;
+}
+
+.log-mark-error {
+  color: var(--color-failed);
+}
+
+.log-mark-warning {
+  color: var(--ansi-3);
+}
+
+.log-mark-notice {
+  color: var(--color-waiting);
+}
+
+.log-note {
+  color: var(--color-faint);
+  user-select: none;
+}
+
+.log-sel {
+  background: color-mix(in oklab, var(--color-accent) 14%, transparent);
+}
+
+.log-sel .log-num {
+  color: var(--color-accent);
+}
+
+.log-live {
+  opacity: 0.75;
+}
+
+.log-hit {
+  background: color-mix(in oklab, var(--ansi-3) 35%, transparent);
+  border-radius: 2px;
+}
+
+.log-current .log-hit {
+  background: var(--color-accent);
+  color: var(--color-on);
+}
+
+.log-link {
+  text-decoration: underline;
+  text-decoration-color: var(--color-faint);
+}
+
+.log-link:hover {
+  text-decoration-color: currentColor;
 }
