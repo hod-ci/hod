@@ -40,9 +40,10 @@ test('signed in by a code, the home shows runs as they happen', async ({ page, r
   })
   expect(r.status(), await r.text()).toBe(201)
   const run = await r.json()
-  const card = page.getByRole('link', { name: new RegExp(run.project) }).first()
+  const name = page.getByRole('link', { name: run.project, exact: true })
+  const card = page.getByRole('listitem').filter({ has: name })
   await expect(card).toBeVisible()
-  await expect(card.getByText('Queued')).toBeVisible()
+  await expect(card.getByText('Waiting')).toBeVisible()
 
   // Cancelled elsewhere: the state follows.
   const c = await request.post(
@@ -55,7 +56,7 @@ test('signed in by a code, the home shows runs as they happen', async ({ page, r
   await expect(card.getByText('Cancelled')).toBeVisible()
 
   // The project's page lists the run.
-  await card.click()
+  await name.click()
   await expect(page.getByRole('heading', { name: run.project })).toBeVisible()
   await expect(page.getByText(`#${run.number}`)).toBeVisible()
 })

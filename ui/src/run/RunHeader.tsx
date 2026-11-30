@@ -8,10 +8,10 @@ import { api, call, type Schemas } from '~/api/client'
 import { runQuery } from '~/api/queries'
 import { Button } from '~/components/Button'
 import { ErrorPanel } from '~/components/Panels'
-import { shortRef } from '~/components/RunList'
 import { runLook, StatusBadge } from '~/components/StatusBadge'
 import { useNow } from '~/lib/clock'
 import { between, duration } from '~/lib/duration'
+import { shortRef, triggerText } from '~/lib/runFilters'
 import { ago } from '~/lib/time'
 
 type Run = Schemas['Run']
@@ -29,7 +29,7 @@ export function RunHeader({ org, run }: { org: string; run: Run }) {
       <div className="flex flex-wrap items-center gap-3">
         <StatusBadge look={runLook(run.status, run.result)} />
         <h1 className="min-w-0 truncate font-semibold text-[18px]">
-          {run.project} <span className="font-mono text-secondary">#{run.number}</span>
+          {run.title || run.project} <span className="font-mono text-secondary">#{run.number}</span>
         </h1>
         <div className="ml-auto flex items-center gap-2">
           {!ended && run.status !== 'canceling' && (
@@ -73,7 +73,7 @@ export function RunHeader({ org, run }: { org: string; run: Run }) {
           </span>
         )}
         {run.sha && <span className="font-mono">{run.sha.slice(0, 7)}</span>}
-        {run.trigger && <span>{run.trigger}</span>}
+        {run.trigger && <span>{triggerText(run)}</span>}
         {run.attempt > 1 && <span>attempt {run.attempt}</span>}
         {took != null && <span className="font-mono">{duration(took)}</span>}
         <span>

@@ -43,11 +43,12 @@ export function historyStats(runs: readonly HistoryRun[]): HistoryStats {
 /** A project's state from its history: what its status pill says. */
 export function projectState(
   runs: readonly HistoryRun[] | null | undefined,
-): 'failing' | 'running' | 'waiting' | 'passing' | 'none' {
+): 'failing' | 'running' | 'waiting' | 'passing' | 'cancelled' | 'none' {
   const newest = runs?.[0]
   if (!newest) return 'none'
   if (newest.status === 'running' || newest.status === 'canceling') return 'running'
   if (newest.status === 'queued' || newest.status === 'waiting') return 'waiting'
   const last = runs.find(ended)
-  return last?.result === 'failure' ? 'failing' : 'passing'
+  if (!last) return 'cancelled'
+  return last.result === 'failure' ? 'failing' : 'passing'
 }

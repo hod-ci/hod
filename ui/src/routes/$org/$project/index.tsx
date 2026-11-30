@@ -1,31 +1,132 @@
-// A project's page: for now its latest runs from the org's list. Its own
-// run list, with filters, comes with UI phase 5; the run page with 4.
-import { useQuery } from '@tanstack/react-query'
-import { createFileRoute } from '@tanstack/react-router'
-import { recentRunsQuery } from '~/api/queries'
-import { EmptyState, ErrorPanel } from '~/components/Panels'
-import { RunList } from '~/components/RunList'
+// A project's page (design/ui.md, section 5): a compact header with its
+// actions, its runs with filters, and its default branch's history beside
+// them. Filters live in the URL.
+import { useMutation, useQuery } from '@tanstack/react-query'
+import { createFileRoute, useNavigate } from '@tanstack/react-router'
+import { ExternalLink, RotateCcw } from 'lucide-react'
+import { rerun, runPipeline } from '~/api/actions'
+import { projectsQuery, runListQuery } from '~/api/queries'
+import { Button } from '~/components/Button'
+import { HistoryCard } from '~/components/HistoryCard'
+import { Kbd } from '~/components/Kbd'
+import { ErrorPanel } from '~/components/Panels'
+import { RunsBrowser } from '~/components/RunsBrowser'
+import { historyStats } from '~/lib/history'
+import { clean, parseFilters, type RunFilters } from '~/lib/runFilters'
 
 export const Route = createFileRoute('/$org/$project/')({
-  loader: ({ context, params }) => context.queryClient.ensureQueryData(recentRunsQuery(params.org)),
-  component: Project,
+  validateSearch: (s: Record<string, unknown>): RunFilters => {
+    const { project: _, ...f } = parseFilters(s)
+    return f
+  },
+  loaderDeps: ({ search }) => search,
+  loader: ({ context, params, deps }) =>
+    Promise.all([
+      context.queryClient.ensureQueryData(projectsQuery(params.org)),
+      context.queryClient.prefetchInfiniteQuery(
+        runListQuery(params.org, { ...deps, project: params.project }),
+      ),
+    ]),
+  component: ProjectPage,
 })
 
-function Project() {
-  const { org, project } = Route.useParams()
-  const runs = useQuery(recentRunsQuery(org))
-  if (runs.error) return <ErrorPanel error={runs.error} />
-  const mine = (runs.data?.runs ?? []).filter((r) => r.project === project)
+function ProjectPage() {
+  const { org, project: name } = Route.useParams()
+  const filters = Route.useSearch()
+  const navigate = useNavigate({ from: Route.fullPath })
+  const projects = useQuery(projectsQuery(org))
+  const project = projects.data?.projects.find((p) => p.name === name)
+  const history = project?.history ?? []
+  const stats = historyStats(history)
+  const lastFailed = history.find((h) => h.status === 'ended' && h.result !== 'cancelled')
+  const failing = lastFailed?.result === 'failure' ? lastFailed : undefined
+
+  const start = useMutation({
+    mutationFn: () => {
+      if (!project) throw new Error('no such project')
+      return runPipeline(org, project.repo_url, project.default_branch)
+    },
+    onSuccess: (run) =>
+      navigate({
+        to: '/$org/$project/runs/$number',
+        params: { org, project: run.project, number: run.number },
+      }),
+  })
+  const again = useMutation({
+    mutationFn: (number: number) => rerun(org, name, number),
+    onSuccess: (run) =>
+      navigate({
+        to: '/$org/$project/runs/$number',
+        params: { org, project: run.project, number: run.number },
+      }),
+  })
+
+  if (projects.error) return <ErrorPanel error={projects.error} />
+  const web = project && /^https?:\/\//.test(project.repo_url) ? project.repo_url : undefined
+
   return (
-    <section aria-labelledby="runs">
-      <h1 id="runs" className="mb-3 font-semibold text-[15px]">
-        {project}
-      </h1>
-      {mine.length === 0 ? (
-        <EmptyState title="No recent runs" />
-      ) : (
-        <RunList org={org} runs={mine} />
-      )}
-    </section>
+    <div className="space-y-5">
+      <header className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <h1 className="font-semibold text-[22px] tracking-tight">{name}</h1>
+        {project && (
+          <p className="min-w-0 truncate text-[13px] text-secondary">
+            {project.repo_url.replace(/^https?:\/\//, '')}
+            {' · '}default branch <span className="font-mono">{project.default_branch}</span>
+            {stats.failingFor > 0 && (
+              <span className="text-failed">
+                {' · '}failing on {project.default_branch}
+              </span>
+            )}
+          </p>
+        )}
+        <div className="ml-auto flex items-center gap-2">
+          {web && (
+            <a
+              href={web}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-strong bg-raised px-3 text-[13px] hover:bg-hover"
+            >
+              Open repository <ExternalLink size={13} aria-hidden />
+            </a>
+          )}
+          {failing && (
+            <Button
+              icon={<RotateCcw size={13} aria-hidden />}
+              onClick={() => again.mutate(failing.number)}
+              disabled={again.isPending}
+            >
+              Rerun failed
+            </Button>
+          )}
+          <Button
+            variant="primary"
+            onClick={() => start.mutate()}
+            disabled={!project || start.isPending}
+          >
+            {start.isPending ? 'Starting…' : 'Run pipeline'}
+            <Kbd>N</Kbd>
+          </Button>
+        </div>
+      </header>
+      {start.error != null && <ErrorPanel error={start.error} title="The run didn't start" />}
+      {again.error != null && <ErrorPanel error={again.error} title="The rerun was refused" />}
+      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_22rem]">
+        <RunsBrowser
+          org={org}
+          project={name}
+          filters={filters}
+          onFilters={(f) => void navigate({ search: clean(f), replace: true })}
+          onNew={() => {
+            if (project && !start.isPending) start.mutate()
+          }}
+        />
+        {project && (
+          <div className="lg:sticky lg:top-16">
+            <HistoryCard org={org} project={project} />
+          </div>
+        )}
+      </div>
+    </div>
   )
 }

@@ -37,4 +37,5 @@ test('a project is failing until a run passes again', () => {
   expect(projectState([run(2, 'running'), run(1, 'ended', 'failure')])).toBe('running')
   expect(projectState([run(2, 'ended', 'cancelled'), run(1, 'ended', 'failure')])).toBe('failing')
   expect(projectState([run(2, 'ended', 'success'), run(1, 'ended', 'failure')])).toBe('passing')
+  expect(projectState([run(1, 'ended', 'cancelled')])).toBe('cancelled')
 })

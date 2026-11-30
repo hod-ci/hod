@@ -107,6 +107,8 @@ async fn main() {
 
     let url = server.url.clone();
     tokio::spawn(async move { run_fake_runner(url).await });
+    // Projects with some history, for the lists and the history bars.
+    let seeded = seed(&server.url).await;
 
     // One run to look at straight away.
     let run: serde_json::Value = kiln_tls::client()
@@ -138,7 +140,62 @@ async fn main() {
     println!("{info}");
     // Serves until killed; the repository and the database go with it.
     std::future::pending::<()>().await;
-    drop((server, repo, demo));
+    drop((server, repo, demo, seeded));
+}
+
+/// A small pipeline the fake runner plays: `build` and `lint` pass, `it`
+/// fails.
+const SMALL: &str = "version: 0\non: [push]\njobs:\n  build:\n    runs-on: [fake]\n    steps: [{run: make}]\n  lint:\n    runs-on: [fake]\n    steps: [{run: make lint}]\n";
+const FAILING: &str = "version: 0\non: [push]\njobs:\n  build:\n    runs-on: [fake]\n    steps: [{run: make}]\n  it:\n    runs-on: [fake]\n    needs: [build]\n    steps: [{run: make it}]\n";
+
+/// Two more projects with runs on their default branch and on others:
+/// `web`, whose runs pass, and `api`, whose newest runs fail.
+async fn seed(url: &str) -> Vec<GitRepo> {
+    let http = kiln_tls::client();
+    let trigger = async |repo: &GitRepo, git_ref: &str| {
+        let r = http
+            .post(format!("{url}/api/v1/orgs/acme/runs"))
+            .bearer_auth(TEST_TOKEN)
+            .json(&serde_json::json!({ "repo_url": repo.url(), "ref": git_ref }))
+            .send()
+            .await
+            .expect("triggering a run");
+        assert!(
+            r.status().is_success(),
+            "seeding: {}",
+            r.text().await.unwrap_or_default()
+        );
+    };
+    // Short directory names, as projects are named after them.
+    let dir = std::env::temp_dir().join(format!(
+        "kiln-ui-e2e-{}-{}",
+        std::process::id(),
+        uuid::Uuid::now_v7()
+    ));
+    let web = GitRepo::at(dir.join("web"), &[(".kiln/pipeline.yaml", SMALL)]);
+    for title in [
+        "Move checkout to the new pricing API",
+        "Fix the cart badge on Safari",
+        "Lazy-load the product images",
+    ] {
+        web.commit_with(title, &[]);
+        trigger(&web, "").await;
+    }
+    // Branches, without checking them out: the default stays trunk.
+    web.git(&["branch", "renovate/tokio"]);
+    trigger(&web, "renovate/tokio").await;
+    web.git(&["branch", "itay/log-sse"]);
+    trigger(&web, "itay/log-sse").await;
+
+    let api = GitRepo::at(dir.join("api"), &[(".kiln/pipeline.yaml", SMALL)]);
+    api.commit_with("Bump tokio to 1.48", &[]);
+    trigger(&api, "").await;
+    api.commit_with(
+        "Retry webhook deliveries on 502",
+        &[(".kiln/pipeline.yaml", FAILING)],
+    );
+    trigger(&api, "").await;
+    vec![web, api]
 }
 
 /// Registers, then syncs every half second: takes what it's given, plays

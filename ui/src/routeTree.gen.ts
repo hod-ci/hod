@@ -14,6 +14,7 @@ import { Route as OrgRouteImport } from './routes/$org'
 import { Route as CliLoginRouteImport } from './routes/cli-login'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as OrgIndexRouteImport } from './routes/$org/index'
+import { Route as OrgRunsRouteImport } from './routes/$org/runs'
 import { Route as OrgProjectIndexRouteImport } from './routes/$org/$project/index'
 import { Route as OrgProjectRunsNumberRouteImport } from './routes/$org/$project/runs/$number'
 import { Route as OrgProjectRunsNumberIndexRouteImport } from './routes/$org/$project/runs/$number/index'
@@ -44,6 +45,11 @@ const OrgIndexRoute = OrgIndexRouteImport.update({
   path: '/',
   getParentRoute: () => OrgRoute,
 } as any)
+const OrgRunsRoute = OrgRunsRouteImport.update({
+  id: '/runs',
+  path: '/runs',
+  getParentRoute: () => OrgRoute,
+} as any)
 const OrgProjectIndexRoute = OrgProjectIndexRouteImport.update({
   id: '/$project/',
   path: '/$project/',
@@ -72,6 +78,7 @@ export interface FileRoutesByFullPath {
   '/$org': typeof OrgRouteWithChildren
   '/cli-login': typeof CliLoginRoute
   '/login': typeof LoginRoute
+  '/$org/runs': typeof OrgRunsRoute
   '/$org/': typeof OrgIndexRoute
   '/$org/$project/': typeof OrgProjectIndexRoute
   '/$org/$project/runs/$number': typeof OrgProjectRunsNumberRouteWithChildren
@@ -82,6 +89,7 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/cli-login': typeof CliLoginRoute
   '/login': typeof LoginRoute
+  '/$org/runs': typeof OrgRunsRoute
   '/$org': typeof OrgIndexRoute
   '/$org/$project': typeof OrgProjectIndexRoute
   '/$org/$project/runs/$number': typeof OrgProjectRunsNumberIndexRoute
@@ -93,6 +101,7 @@ export interface FileRoutesById {
   '/$org': typeof OrgRouteWithChildren
   '/cli-login': typeof CliLoginRoute
   '/login': typeof LoginRoute
+  '/$org/runs': typeof OrgRunsRoute
   '/$org/': typeof OrgIndexRoute
   '/$org/$project/': typeof OrgProjectIndexRoute
   '/$org/$project/runs/$number': typeof OrgProjectRunsNumberRouteWithChildren
@@ -106,6 +115,7 @@ export interface FileRouteTypes {
     | '/$org'
     | '/cli-login'
     | '/login'
+    | '/$org/runs'
     | '/$org/'
     | '/$org/$project/'
     | '/$org/$project/runs/$number'
@@ -116,6 +126,7 @@ export interface FileRouteTypes {
     | '/'
     | '/cli-login'
     | '/login'
+    | '/$org/runs'
     | '/$org'
     | '/$org/$project'
     | '/$org/$project/runs/$number'
@@ -126,6 +137,7 @@ export interface FileRouteTypes {
     | '/$org'
     | '/cli-login'
     | '/login'
+    | '/$org/runs'
     | '/$org/'
     | '/$org/$project/'
     | '/$org/$project/runs/$number'
@@ -177,6 +189,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof OrgIndexRouteImport
       parentRoute: typeof OrgRoute
     }
+    '/$org/runs': {
+      id: '/$org/runs'
+      path: '/runs'
+      fullPath: '/$org/runs'
+      preLoaderRoute: typeof OrgRunsRouteImport
+      parentRoute: typeof OrgRoute
+    }
     '/$org/$project/': {
       id: '/$org/$project/'
       path: '/$project'
@@ -222,12 +241,14 @@ const OrgProjectRunsNumberRouteWithChildren =
   OrgProjectRunsNumberRoute._addFileChildren(OrgProjectRunsNumberRouteChildren)
 
 interface OrgRouteChildren {
+  OrgRunsRoute: typeof OrgRunsRoute
   OrgIndexRoute: typeof OrgIndexRoute
   OrgProjectIndexRoute: typeof OrgProjectIndexRoute
   OrgProjectRunsNumberRoute: typeof OrgProjectRunsNumberRouteWithChildren
 }
 
 const OrgRouteChildren: OrgRouteChildren = {
+  OrgRunsRoute: OrgRunsRoute,
   OrgIndexRoute: OrgIndexRoute,
   OrgProjectIndexRoute: OrgProjectIndexRoute,
   OrgProjectRunsNumberRoute: OrgProjectRunsNumberRouteWithChildren,

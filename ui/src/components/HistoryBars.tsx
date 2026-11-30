@@ -135,7 +135,7 @@ export function HistoryBars({
                 height={h}
                 rx={bar / 3}
                 fill="var(--color-fire-hot)"
-                opacity="0.35"
+                opacity="0.25"
                 filter={`url(#${id}-glow)`}
               />
             )}

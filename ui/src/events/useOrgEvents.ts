@@ -4,12 +4,13 @@
 // the job's steps if they're shown; and
 // every (re)connect or `resync` refetches the org's queries, since nothing
 // is replayed (design/ui.md, section 4).
-import { useQueryClient } from '@tanstack/react-query'
+import { type InfiniteData, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import type { Schemas } from '~/api/client'
-import { projectsQuery, recentRunsQuery } from '~/api/queries'
+import { projectsQuery, recentRunsQuery, runListKey } from '~/api/queries'
 import { setServerTime } from '~/lib/clock'
+import { patchHistory, patchJobInPages, patchRunInPages } from './listHints'
 import { type Applied, applyJobHint, applyRunHintToRun } from './runHints'
 import { follow } from './stream'
 import { Versions } from './versions'
@@ -64,6 +65,33 @@ export function useOrgEvents(org: string): boolean {
     const versions = new Versions()
     const runsKey = recentRunsQuery(org).queryKey
     let missing = false
+    // Refetches that wait a second, so a burst of new runs costs one each.
+    const soon = new Map<string, ReturnType<typeof setTimeout>>()
+    const later = (name: string, key: readonly unknown[]) => {
+      if (soon.has(name)) return
+      soon.set(
+        name,
+        setTimeout(() => {
+          soon.delete(name)
+          void qc.invalidateQueries({ queryKey: key })
+        }, 1000),
+      )
+    }
+    type Lists = InfiniteData<RunPage, unknown>
+    /** Applies `f` to every cached run list; refetches them if one lacks the run. */
+    const forLists = (
+      f: (data: Lists) => { data: Lists; known: boolean },
+      refetchUnknown: boolean,
+    ) => {
+      let unknown = false
+      for (const [key, data] of qc.getQueriesData<Lists>({ queryKey: runListKey(org) })) {
+        if (!data) continue
+        const p = f(data)
+        if (p.data !== data) qc.setQueryData(key, p.data)
+        if (!p.known) unknown = true
+      }
+      if (unknown && refetchUnknown) later('lists', runListKey(org))
+    }
     /** Applies `f` to every cached run page of run `id`. */
     const forRunPages = (
       id: string,
@@ -82,7 +110,7 @@ export function useOrgEvents(org: string): boolean {
         after?.(key)
       }
     }
-    return follow({
+    const stop = follow({
       url: `/api/v1/orgs/${encodeURIComponent(org)}/events`,
       onStatus: setLive,
       onSync: (serverTime) => {
@@ -94,6 +122,7 @@ export function useOrgEvents(org: string): boolean {
         if (kind === 'job') {
           const hint = data as JobHint
           if (!versions.accept(hint.id, hint.version)) return
+          forLists((d) => patchJobInPages(d, hint), false)
           forRunPages(
             hint.run,
             (run) => applyJobHint(run, hint),
@@ -108,10 +137,17 @@ export function useOrgEvents(org: string): boolean {
         const hint = data as RunHint
         if (!versions.accept(hint.id, hint.version)) return
         forRunPages(hint.id, (run) => applyRunHintToRun(run, hint))
-        // A project's first run creates it: list the projects again.
-        const projects = qc.getQueryData(projectsQuery(org).queryKey)
-        if (projects && !projects.projects.some((p) => p.name === hint.project)) {
-          void qc.invalidateQueries({ queryKey: projectsQuery(org).queryKey })
+        forLists((d) => patchRunInPages(d, hint), true)
+        // A project's first run creates it, and a new run may join its
+        // history: list the projects again.
+        const projectsKey = projectsQuery(org).queryKey
+        const projects = qc.getQueryData(projectsKey)
+        if (projects) {
+          const p = patchHistory(projects, hint)
+          if (p.data !== projects) qc.setQueryData(projectsKey, p.data)
+          const project = projects.projects.find((x) => x.name === hint.project)
+          const newest = project?.history?.[0]?.number ?? 0
+          if (!project || (!p.known && hint.number > newest)) later('projects', projectsKey)
         }
         const page = qc.getQueryData(runsKey)
         if (!page) return
@@ -131,6 +167,10 @@ export function useOrgEvents(org: string): boolean {
         void navigate({ to: '/login', search: { next: pathname + search + hash } })
       },
     })
+    return () => {
+      stop()
+      for (const t of soon.values()) clearTimeout(t)
+    }
   }, [org, qc, navigate])
   return live
 }
