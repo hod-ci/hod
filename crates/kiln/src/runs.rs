@@ -34,16 +34,20 @@ pub(crate) enum RunsSub {
   kiln runs --all --branch main          the org's runs on main
   kiln runs list -o json | jq '.runs[0]'")]
     List(RunsArgs),
-    /// Show a run's jobs and, for failed ones, the failing step [default:
-    /// the newest run on this branch]
-    #[command(after_help = crate::VIEW_EXAMPLES)]
+    /// Show a run's jobs and, for failed ones, the failing step
+    #[command(after_help = "Examples:
+  kiln view                 the newest run on this branch
+  kiln view kiln#12 -o json")]
     View(crate::view::ViewArgs),
-    /// Follow a run until it ends, then exit with its result [default: the
-    /// run of HEAD on this branch]
-    #[command(after_help = crate::WATCH_EXAMPLES)]
+    /// Follow a run until it ends, then exit with its result
+    #[command(after_help = "Examples:
+  git push && kiln watch && ./deploy   follow the push's run; deploy if it passed
+  kiln watch kiln#12                   follow run 12 of project kiln")]
     Watch(crate::view::WatchArgs),
     /// Print a run's job logs; -f follows them until the run ends
-    #[command(after_help = crate::LOGS_EXAMPLES)]
+    #[command(after_help = "Examples:
+  kiln logs --job test      the newest run on this branch, one job
+  kiln logs kiln#12 -f      follow a run until it ends")]
     Logs(LogsArgs),
     /// Start a run: in a checkout, of HEAD on this branch
     #[command(after_help = "Examples:

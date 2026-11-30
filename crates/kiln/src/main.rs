@@ -40,21 +40,6 @@ const VERSION: &str = match option_env!("KILN_VERSION") {
     None => env!("CARGO_PKG_VERSION"),
 };
 
-/// Examples for `kiln logs` and `kiln runs logs`.
-pub(crate) const LOGS_EXAMPLES: &str = "Examples:
-  kiln logs --job test      the newest run on this branch, one job
-  kiln logs kiln#12 -f      follow a run until it ends";
-
-/// Examples for `kiln watch` and `kiln runs watch`.
-pub(crate) const WATCH_EXAMPLES: &str = "Examples:
-  git push && kiln watch && ./deploy   follow the push's run; deploy if it passed
-  kiln watch kiln#12                   follow run 12 of project kiln";
-
-/// Examples for `kiln view` and `kiln runs view`.
-pub(crate) const VIEW_EXAMPLES: &str = "Examples:
-  kiln view                 the newest run on this branch
-  kiln view kiln#12 -o json";
-
 /// Default pipeline file, relative to the repository root.
 const DEFAULT_FILE: &str = ".kiln/pipeline.yaml";
 
@@ -97,14 +82,10 @@ enum Cmd {
     Ui(WithServer<ui::UiArgs>),
     /// List, follow, trigger, rerun and cancel a server's runs
     Runs(runs::RunsCmd),
-    /// Print a run's job logs; -f follows them (kiln runs logs)
-    #[command(after_help = LOGS_EXAMPLES)]
+    // `logs`, `watch` and `view` are short for `kiln runs …`, whose about
+    // and examples they take (help::short_forms).
     Logs(WithServer<logs::LogsArgs>),
-    /// Follow a run until it ends, then exit with its result (kiln runs watch)
-    #[command(after_help = WATCH_EXAMPLES)]
     Watch(WithServer<view::WatchArgs>),
-    /// Show a run's jobs and why the failed ones failed (kiln runs view)
-    #[command(after_help = VIEW_EXAMPLES)]
     View(WithServer<view::ViewArgs>),
     /// Run jobs for a server, and manage runner registration tokens
     Runner(ServerGroup<runner::RunnerCmd>),

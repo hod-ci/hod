@@ -23,9 +23,9 @@ Runs on a server:
   logout      Forget a saved server and its token
   ui          Open the server's web UI in a browser, already signed in
   runs        List, follow, trigger, rerun and cancel a server's runs
-  view        Show a run's jobs and why the failed ones failed (kiln runs view)
+  view        Show a run's jobs and, for failed ones, the failing step (kiln runs view)
   watch       Follow a run until it ends, then exit with its result (kiln runs watch)
-  logs        Print a run's job logs; -f follows them (kiln runs logs)
+  logs        Print a run's job logs; -f follows them until the run ends (kiln runs logs)
   schedules   Run a project's pipeline on a cron: create, list, pause and run schedules
   secrets     Store secrets on a server for pipelines to use: set, list and delete them; values are never shown
 
@@ -312,8 +312,8 @@ Usage: kiln runs [OPTIONS]
 
 Commands:
   list     List recent runs: this checkout's project, or with --all the org's
-  view     Show a run's jobs and, for failed ones, the failing step [default: the newest run on this branch]
-  watch    Follow a run until it ends, then exit with its result [default: the run of HEAD on this branch]
+  view     Show a run's jobs and, for failed ones, the failing step
+  watch    Follow a run until it ends, then exit with its result
   logs     Print a run's job logs; -f follows them until the run ends
   trigger  Start a run: in a checkout, of HEAD on this branch
   rerun    Rerun an ended run's failed jobs, or all of them, as its next attempt
@@ -435,7 +435,7 @@ Examples:
 ## kiln runs view
 
 ```text
-Show a run's jobs and, for failed ones, the failing step [default: the newest run on this branch]
+Show a run's jobs and, for failed ones, the failing step
 
 Usage: kiln runs view [OPTIONS] [PROJECT#NUMBER]
 
@@ -486,7 +486,7 @@ Examples:
 ## kiln runs watch
 
 ```text
-Follow a run until it ends, then exit with its result [default: the run of HEAD on this branch]
+Follow a run until it ends, then exit with its result
 
 Usage: kiln runs watch [OPTIONS] [PROJECT#NUMBER]
 
@@ -705,148 +705,6 @@ Server options:
           Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
 
           [env: KILN_INSECURE_HTTP]
-```
-
-## kiln logs
-
-```text
-Print a run's job logs; -f follows them (kiln runs logs)
-
-Usage: kiln logs [OPTIONS] [PROJECT#NUMBER]
-
-Arguments:
-  [PROJECT#NUMBER]
-          The run, as <project>#<number>, for example kiln#12 [default: the newest run on this checkout's branch; outside a checkout, a picker]
-
-Options:
-      --job <JOB>
-          Only this job's log
-
-  -f, --follow
-          Keep following until the run ends
-
-      --service <NAME>
-          A service's log instead of the job's, for each job that has it
-
-  -h, --help
-          Print help
-
-Server options:
-      --server <URL>
-          Kiln server URL
-
-          [env: KILN_SERVER]
-
-      --org <ORG>
-          Org [default: the server's org]
-
-          [env: KILN_ORG]
-
-      --ca-cert <FILE>
-          A CA certificate (PEM) to trust for the server, besides the system's
-
-          [env: KILN_CA_CERT]
-
-      --insecure-http
-          Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
-
-          [env: KILN_INSECURE_HTTP]
-
-Examples:
-  kiln logs --job test      the newest run on this branch, one job
-  kiln logs kiln#12 -f      follow a run until it ends
-```
-
-## kiln watch
-
-```text
-Follow a run until it ends, then exit with its result (kiln runs watch)
-
-Usage: kiln watch [OPTIONS] [PROJECT#NUMBER]
-
-Arguments:
-  [PROJECT#NUMBER]
-          The run, as <project>#<number>, for example kiln#12 [default: the run of HEAD on this checkout's branch, waiting up to 30s for it]
-
-Options:
-  -h, --help
-          Print help
-
-Server options:
-      --server <URL>
-          Kiln server URL
-
-          [env: KILN_SERVER]
-
-      --org <ORG>
-          Org [default: the server's org]
-
-          [env: KILN_ORG]
-
-      --ca-cert <FILE>
-          A CA certificate (PEM) to trust for the server, besides the system's
-
-          [env: KILN_CA_CERT]
-
-      --insecure-http
-          Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
-
-          [env: KILN_INSECURE_HTTP]
-
-Examples:
-  git push && kiln watch && ./deploy   follow the push's run; deploy if it passed
-  kiln watch kiln#12                   follow run 12 of project kiln
-```
-
-## kiln view
-
-```text
-Show a run's jobs and why the failed ones failed (kiln runs view)
-
-Usage: kiln view [OPTIONS] [PROJECT#NUMBER]
-
-Arguments:
-  [PROJECT#NUMBER]
-          The run, as <project>#<number>, for example kiln#12 [default: the newest run on this checkout's branch; outside a checkout, a picker]
-
-Options:
-  -o, --output <OUTPUT>
-          Output format
-
-          Possible values:
-          - table: Columns for people
-          - json:  The API's JSON
-          - yaml:  The API's fields as YAML
-
-          [default: table]
-
-  -h, --help
-          Print help (see a summary with '-h')
-
-Server options:
-      --server <URL>
-          Kiln server URL
-
-          [env: KILN_SERVER]
-
-      --org <ORG>
-          Org [default: the server's org]
-
-          [env: KILN_ORG]
-
-      --ca-cert <FILE>
-          A CA certificate (PEM) to trust for the server, besides the system's
-
-          [env: KILN_CA_CERT]
-
-      --insecure-http
-          Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
-
-          [env: KILN_INSECURE_HTTP]
-
-Examples:
-  kiln view                 the newest run on this branch
-  kiln view kiln#12 -o json
 ```
 
 ## kiln runner
@@ -2343,4 +2201,146 @@ Usage: kiln version
 Options:
   -h, --help
           Print help
+```
+
+## kiln logs
+
+```text
+Print a run's job logs; -f follows them until the run ends (kiln runs logs)
+
+Usage: kiln logs [OPTIONS] [PROJECT#NUMBER]
+
+Arguments:
+  [PROJECT#NUMBER]
+          The run, as <project>#<number>, for example kiln#12 [default: the newest run on this checkout's branch; outside a checkout, a picker]
+
+Options:
+      --job <JOB>
+          Only this job's log
+
+  -f, --follow
+          Keep following until the run ends
+
+      --service <NAME>
+          A service's log instead of the job's, for each job that has it
+
+  -h, --help
+          Print help
+
+Server options:
+      --server <URL>
+          Kiln server URL
+
+          [env: KILN_SERVER]
+
+      --org <ORG>
+          Org [default: the server's org]
+
+          [env: KILN_ORG]
+
+      --ca-cert <FILE>
+          A CA certificate (PEM) to trust for the server, besides the system's
+
+          [env: KILN_CA_CERT]
+
+      --insecure-http
+          Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
+
+          [env: KILN_INSECURE_HTTP]
+
+Examples:
+  kiln logs --job test      the newest run on this branch, one job
+  kiln logs kiln#12 -f      follow a run until it ends
+```
+
+## kiln watch
+
+```text
+Follow a run until it ends, then exit with its result (kiln runs watch)
+
+Usage: kiln watch [OPTIONS] [PROJECT#NUMBER]
+
+Arguments:
+  [PROJECT#NUMBER]
+          The run, as <project>#<number>, for example kiln#12 [default: the run of HEAD on this checkout's branch, waiting up to 30s for it]
+
+Options:
+  -h, --help
+          Print help
+
+Server options:
+      --server <URL>
+          Kiln server URL
+
+          [env: KILN_SERVER]
+
+      --org <ORG>
+          Org [default: the server's org]
+
+          [env: KILN_ORG]
+
+      --ca-cert <FILE>
+          A CA certificate (PEM) to trust for the server, besides the system's
+
+          [env: KILN_CA_CERT]
+
+      --insecure-http
+          Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
+
+          [env: KILN_INSECURE_HTTP]
+
+Examples:
+  git push && kiln watch && ./deploy   follow the push's run; deploy if it passed
+  kiln watch kiln#12                   follow run 12 of project kiln
+```
+
+## kiln view
+
+```text
+Show a run's jobs and, for failed ones, the failing step (kiln runs view)
+
+Usage: kiln view [OPTIONS] [PROJECT#NUMBER]
+
+Arguments:
+  [PROJECT#NUMBER]
+          The run, as <project>#<number>, for example kiln#12 [default: the newest run on this checkout's branch; outside a checkout, a picker]
+
+Options:
+  -o, --output <OUTPUT>
+          Output format
+
+          Possible values:
+          - table: Columns for people
+          - json:  The API's JSON
+          - yaml:  The API's fields as YAML
+
+          [default: table]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Server options:
+      --server <URL>
+          Kiln server URL
+
+          [env: KILN_SERVER]
+
+      --org <ORG>
+          Org [default: the server's org]
+
+          [env: KILN_ORG]
+
+      --ca-cert <FILE>
+          A CA certificate (PEM) to trust for the server, besides the system's
+
+          [env: KILN_CA_CERT]
+
+      --insecure-http
+          Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
+
+          [env: KILN_INSECURE_HTTP]
+
+Examples:
+  kiln view                 the newest run on this branch
+  kiln view kiln#12 -o json
 ```

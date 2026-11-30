@@ -54,9 +54,36 @@ fn styles() -> Styles {
 /// in sections, and without environment variables' values in help (they
 /// can be private, and docs must not depend on who builds them).
 pub(crate) fn command(cmd: Command) -> Command {
-    let cmd = hide_env_values(cmd.styles(styles()));
+    let cmd = hide_env_values(short_forms(cmd).styles(styles()));
     let template = root_template(&cmd);
     cmd.help_template(template)
+}
+
+/// The short forms of the run group's most used commands: `kiln logs`,
+/// `watch` and `view` take `kiln runs …`'s about and examples, so the two
+/// can't drift apart.
+fn short_forms(mut cmd: Command) -> Command {
+    for name in ["logs", "watch", "view"] {
+        let full = cmd
+            .find_subcommand("runs")
+            .and_then(|g| g.find_subcommand(name))
+            .unwrap_or_else(|| panic!("no kiln runs {name}"));
+        let about = format!(
+            "{} (kiln runs {name})",
+            full.get_about()
+                .map(ToString::to_string)
+                .unwrap_or_default()
+        );
+        let after = full.get_after_help().cloned();
+        cmd = cmd.mut_subcommand(name, |c| {
+            let c = c.about(about);
+            match after {
+                Some(a) => c.after_help(a),
+                None => c,
+            }
+        });
+    }
+    cmd
 }
 
 fn hide_env_values(cmd: Command) -> Command {
@@ -173,6 +200,25 @@ mod tests {
             assert!(cmd.find_subcommand(name).is_some(), "no command {name}");
         }
         crate::cli_command().debug_assert();
+    }
+
+    #[test]
+    fn short_forms_match_the_run_group() {
+        let cmd = crate::cli_command();
+        let runs = cmd.find_subcommand("runs").unwrap();
+        for name in ["logs", "watch", "view"] {
+            let short = cmd.find_subcommand(name).unwrap();
+            let full = runs.find_subcommand(name).unwrap();
+            let about = short.get_about().unwrap().to_string();
+            assert!(
+                about.starts_with(&full.get_about().unwrap().to_string()),
+                "{about}"
+            );
+            assert_eq!(
+                short.get_after_help().map(ToString::to_string),
+                full.get_after_help().map(ToString::to_string)
+            );
+        }
     }
 
     #[test]
