@@ -85,8 +85,17 @@ impl GitHubSignIn {
         self
     }
 
-    /// The URL to send the browser to.
-    pub fn authorize_url(&self, state: &str, pkce_challenge: &str, redirect_uri: &str) -> String {
+    /// The URL to send the browser to. With `reauth` (step-up), GitHub
+    /// shows its account picker, so a person has to click even when the
+    /// browser is signed in there: GitHub has no `max_age` or
+    /// `prompt=login` (design/auth.md, section 6).
+    pub fn authorize_url(
+        &self,
+        state: &str,
+        pkce_challenge: &str,
+        redirect_uri: &str,
+        reauth: bool,
+    ) -> String {
         let mut url = url::Url::parse(&format!("{}/login/oauth/authorize", self.url))
             .expect("GitHub's URL was checked in config");
         url.query_pairs_mut()
@@ -97,6 +106,10 @@ impl GitHubSignIn {
             .append_pair("code_challenge_method", "S256")
             // Never sign up for GitHub in the middle of signing in to Kiln.
             .append_pair("allow_signup", "false");
+        if reauth {
+            url.query_pairs_mut()
+                .append_pair("prompt", "select_account");
+        }
         url.into()
     }
 
@@ -275,13 +288,15 @@ mod tests {
     fn needs_the_client_secret_and_builds_the_authorize_url() {
         assert!(GitHubSignIn::new(&app(None)).is_none());
         let s = GitHubSignIn::new(&app(Some("s"))).unwrap();
-        let u = s.authorize_url("st", "ch", "https://ci.test/login/github/callback");
+        let u = s.authorize_url("st", "ch", "https://ci.test/login/github/callback", false);
         assert_eq!(
             u,
             "https://github.com/login/oauth/authorize?client_id=Iv1.kiln\
              &redirect_uri=https%3A%2F%2Fci.test%2Flogin%2Fgithub%2Fcallback&state=st\
              &code_challenge=ch&code_challenge_method=S256&allow_signup=false"
         );
+        let again = s.authorize_url("st", "ch", "https://ci.test/login/github/callback", true);
+        assert_eq!(again, format!("{u}&prompt=select_account"));
     }
 
     #[tokio::test]

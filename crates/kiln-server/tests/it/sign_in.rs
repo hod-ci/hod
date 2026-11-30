@@ -56,8 +56,18 @@ struct Returning {
 
 /// Starts signing in with `provider`, and goes through the provider.
 async fn to_callback(s: &TestServer, c: &reqwest::Client, provider: &str) -> Returning {
+    to_callback_query(s, c, provider, "").await
+}
+
+/// [`to_callback`], with more of `/login/<provider>`'s query (`&a=b`).
+async fn to_callback_query(
+    s: &TestServer,
+    c: &reqwest::Client,
+    provider: &str,
+    more: &str,
+) -> Returning {
     let r = c
-        .get(format!("{}/login/{provider}?next=/acme/app", s.url))
+        .get(format!("{}/login/{provider}?next=/acme/app{more}", s.url))
         .send()
         .await
         .unwrap();
@@ -622,4 +632,62 @@ async fn a_manual_run_is_linked_to_the_user_who_triggered_it() {
     let id = run["id"].as_str().unwrap().parse().unwrap();
     let user = s.app.store.run_actor_user(s.app.org, id).await.unwrap();
     assert_eq!(user.map(|u| u.to_string()), Some(me.id));
+}
+
+#[tokio::test]
+async fn step_up_signs_in_again_through_the_provider() {
+    let idp = FakeIdp::start().await;
+    let Some(s) = start(&idp, |_| {}).await else {
+        return;
+    };
+    let c = client();
+    let cookie = sign_in(&s, "idp").await.unwrap();
+    let me = current(&s, &cookie).await;
+    assert_eq!(me.provider.as_deref(), Some("idp"));
+    let id = me.user.unwrap().id;
+    let r = c
+        .put(format!("{}/api/v1/orgs/acme/members/{id}", s.url))
+        .bearer_auth(TEST_TOKEN)
+        .json(&json!({"role": "owner"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::NO_CONTENT);
+    let runner_token = async |cookie: &str| {
+        c.post(format!("{}/api/v1/orgs/acme/runner-tokens", s.url))
+            .header(COOKIE, cookie)
+            .header("sec-fetch-site", "same-origin")
+            .json(&json!({"pool": "default"}))
+            .send()
+            .await
+            .unwrap()
+    };
+    assert_eq!(runner_token(&cookie).await.status(), StatusCode::CREATED);
+
+    // Eleven minutes on, the change needs a new sign-in.
+    let ahead = 11 * 60;
+    s.advance(std::time::Duration::from_secs(ahead));
+    let r = runner_token(&cookie).await;
+    assert_eq!(r.status(), StatusCode::UNAUTHORIZED);
+    let p: kiln_api::Problem = r.json().await.unwrap();
+    assert_eq!(p.code.as_deref(), Some("reauth"));
+
+    // A provider that doesn't sign the user in again is refused.
+    let at = to_callback_query(&s, &c, "idp", "&reauth=1").await;
+    assert_eq!(idp.last_authorize("prompt").as_deref(), Some("login"));
+    assert_eq!(idp.last_authorize("max_age").as_deref(), Some("0"));
+    assert_eq!(finish(&s, &c, &at).await.unwrap_err(), "reauth_failed");
+
+    // One that does gives a new session that may.
+    idp.knobs(IdpKnobs {
+        auth_time_ahead: i64::try_from(ahead).unwrap(),
+        ..IdpKnobs::default()
+    });
+    let at = to_callback_query(&s, &c, "idp", "&reauth=1").await;
+    let fresh = finish(&s, &c, &at).await.unwrap();
+    assert_eq!(runner_token(&fresh).await.status(), StatusCode::CREATED);
+
+    // An ordinary sign-in doesn't ask the provider for one.
+    to_callback(&s, &c, "idp").await;
+    assert_eq!(idp.last_authorize("prompt"), None);
 }

@@ -153,13 +153,16 @@ impl Client {
             .map_err(|e| Error::Provider(format!("GET {url}: {e}")))
     }
 
-    /// The URL to send the browser to.
+    /// The URL to send the browser to. With `reauth` (step-up), the
+    /// provider is asked to sign the user in again (`prompt=login`,
+    /// `max_age=0`), and must say when it did (`auth_time`).
     pub(crate) async fn authorize_url(
         &self,
         state: &str,
         pkce_challenge: &str,
         nonce: &str,
         redirect_uri: &str,
+        reauth: bool,
     ) -> Result<String, Error> {
         let d = self.discovery().await?;
         let mut url = url::Url::parse(&d.authorization_endpoint).map_err(|e| {
@@ -177,6 +180,11 @@ impl Client {
             .append_pair("nonce", nonce)
             .append_pair("code_challenge", pkce_challenge)
             .append_pair("code_challenge_method", "S256");
+        if reauth {
+            url.query_pairs_mut()
+                .append_pair("prompt", "login")
+                .append_pair("max_age", "0");
+        }
         Ok(url.into())
     }
 

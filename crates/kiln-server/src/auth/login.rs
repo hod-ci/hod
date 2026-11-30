@@ -121,6 +121,22 @@ pub fn router() -> Router<Arc<App>> {
 #[derive(Deserialize)]
 struct StartQuery {
     next: Option<String>,
+    /// Sign in again for step-up: `1`.
+    reauth: Option<String>,
+}
+
+/// How far a provider's `auth_time` may trail the start of a re-sign-in:
+/// clocks differ, as for `iat`.
+const AUTH_TIME_LEEWAY: i64 = 60;
+
+/// Whether `claims` say the user signed in to the provider again after a
+/// re-sign-in started at `started_at` (OIDC Core 3.1.2.1: with `max_age`,
+/// `auth_time` is required).
+fn signed_in_again(claims: &Map<String, Value>, started_at: time::OffsetDateTime) -> bool {
+    claims
+        .get("auth_time")
+        .and_then(Value::as_i64)
+        .is_some_and(|at| at >= started_at.unix_timestamp() - AUTH_TIME_LEEWAY)
 }
 
 /// 32 random bytes, base64url.
@@ -190,12 +206,18 @@ async fn start(
     Path(provider): Path<String>,
     Query(q): Query<StartQuery>,
 ) -> Response {
-    start_inner(&app, &provider, q.next.as_deref())
+    let reauth = matches!(q.reauth.as_deref(), Some("1" | "true"));
+    start_inner(&app, &provider, q.next.as_deref(), reauth)
         .await
         .unwrap_or_else(|Fail(code)| failed(&app, code))
 }
 
-async fn start_inner(app: &App, provider: &str, next: Option<&str>) -> Result<Response, Fail> {
+async fn start_inner(
+    app: &App,
+    provider: &str,
+    next: Option<&str>,
+    reauth: bool,
+) -> Result<Response, Fail> {
     let state = random()?;
     let browser = random()?;
     let verifier = random()?;
@@ -205,9 +227,9 @@ async fn start_inner(app: &App, provider: &str, next: Option<&str>) -> Result<Re
     let url = if provider == GITHUB_PROVIDER
         && let Some((g, _)) = &app.sign_in.github
     {
-        g.authorize_url(&state, &challenge, &redirect)
+        g.authorize_url(&state, &challenge, &redirect, reauth)
     } else if let Some(c) = app.sign_in.oidc(provider) {
-        c.authorize_url(&state, &challenge, &nonce, &redirect)
+        c.authorize_url(&state, &challenge, &nonce, &redirect, reauth)
             .await
             .map_err(|e| {
                 tracing::warn!(provider, error = %e, "sign-in provider unavailable");
@@ -221,7 +243,7 @@ async fn start_inner(app: &App, provider: &str, next: Option<&str>) -> Result<Re
         pkce_verifier: verifier,
         nonce,
         return_to: safe_next(next),
-        reauth: false,
+        reauth,
     };
     app.store
         .create_login_attempt(&tokens::hash(&state), &tokens::hash(&browser), &attempt)
@@ -295,7 +317,7 @@ async fn callback_inner(
         })?
         .filter(|(a, _)| a.provider == provider)
         .ok_or(Fail("expired"))?;
-    let (attempt, _started_at) = attempt;
+    let (attempt, started_at) = attempt;
     let redirect = redirect_uri(app, provider);
     let rules = app.store.orgs_with_rules().await.map_err(|e| {
         tracing::error!(error = %e, "reading role rules");
@@ -339,6 +361,13 @@ async fn callback_inner(
                 tracing::warn!(provider, error = %e, "OIDC sign-in failed");
                 Fail("failed")
             })?;
+        if attempt.reauth && !signed_in_again(&id.claims, started_at) {
+            tracing::warn!(
+                provider,
+                "the provider didn't sign the user in again for step-up"
+            );
+            return Err(Fail("reauth_failed"));
+        }
         oidc_who(c.issuer(), id.subject, id.claims)
     } else {
         return Err(Fail("unknown_provider"));
@@ -496,6 +525,17 @@ fn html_attr(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_re_sign_in_needs_a_recent_auth_time() {
+        let started = time::OffsetDateTime::from_unix_timestamp(1_000_000).unwrap();
+        let claims = |v: Value| json!({ "auth_time": v }).as_object().unwrap().clone();
+        assert!(signed_in_again(&claims(json!(1_000_000)), started));
+        assert!(signed_in_again(&claims(json!(1_000_000 - 60)), started));
+        assert!(!signed_in_again(&claims(json!(1_000_000 - 61)), started));
+        assert!(!signed_in_again(&claims(json!("1000000")), started));
+        assert!(!signed_in_again(&Map::new(), started));
+    }
 
     #[test]
     fn next_stays_on_the_server() {

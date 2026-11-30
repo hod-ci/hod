@@ -41,6 +41,9 @@ pub struct IdpKnobs {
     pub hmac: bool,
     /// Claims userinfo adds, for the subject it signs in.
     pub userinfo: Map<String, Value>,
+    /// Seconds added to `auth_time` (now): a test whose server clock runs
+    /// ahead sets it to match, and a negative one makes a sign-in stale.
+    pub auth_time_ahead: i64,
 }
 
 struct Pending {
@@ -76,6 +79,8 @@ struct Inner {
     codes: HashMap<String, Pending>,
     tokens: HashMap<String, String>,
     jwks_fetches: usize,
+    /// The last authorization request's query.
+    last_authorize: HashMap<String, String>,
 }
 
 /// A fake OIDC provider on a port of its own. Stops when dropped.
@@ -109,6 +114,7 @@ impl FakeIdp {
             codes: HashMap::new(),
             tokens: HashMap::new(),
             jwks_fetches: 0,
+            last_authorize: HashMap::new(),
         }));
         let app = Router::new()
             .route("/.well-known/openid-configuration", get(discovery))
@@ -157,6 +163,11 @@ impl FakeIdp {
         self.inner.lock().unwrap().keys = vec![Key::new()];
     }
 
+    /// The last authorization request's query parameter `name`.
+    pub fn last_authorize(&self, name: &str) -> Option<String> {
+        self.inner.lock().unwrap().last_authorize.get(name).cloned()
+    }
+
     /// How many times its JWKS was fetched.
     pub fn jwks_fetches(&self) -> usize {
         self.inner.lock().unwrap().jwks_fetches
@@ -199,6 +210,7 @@ async fn authorize(State(s): St, Query(q): Query<HashMap<String, String>>) -> Re
     }
     let code = URL_SAFE_NO_PAD.encode(rand_bytes());
     let mut i = s.lock().unwrap();
+    i.last_authorize = q.clone();
     let pending = Pending {
         nonce: get("nonce"),
         challenge: get("code_challenge"),
@@ -266,6 +278,7 @@ async fn token(
     }
     claims.insert("iat".into(), json!(now));
     claims.insert("exp".into(), json!(now + 300));
+    claims.insert("auth_time".into(), json!(now + k.auth_time_ahead));
     let nonce = if k.wrong_nonce {
         "not-it".into()
     } else {
