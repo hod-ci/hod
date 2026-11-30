@@ -86,7 +86,7 @@ GPU rendering was looked at in depth for the dense views (a fleet view of thousa
 - Patterns: Figma redesigned its renderer around WebGPU's explicit model with WebGL kept underneath; work moves to compute shaders; drawing happens in a worker on an OffscreenCanvas; instancing matters more than the API (three.js's WebGPU renderer is often slower than its WebGL one). Libraries: PixiJS v8 (WebGPU renderer experimental), TypeGPU (typed shaders in TypeScript, 0.x), ChartGPU (new in 2026).
 - Why dropped: every GPU view needed a plain fallback anyway, the counts involved (thousands of items) are easy for the DOM with virtualisation, and the log text, where most of the reading happens, has to stay HTML for selection, find and screen readers.
 
-Without the GPU: the job graph is React Flow with elkjs at every size (big matrices collapse), the timeline is HTML bars in a virtual list, the fleet view is a virtual grid, and the log minimap is a Canvas2D strip.
+Without the GPU: the job graph is React Flow at every size (big matrices collapse; laid out by Kiln's own code since 2026-11-30, as elkjs's EPL-2.0 doesn't mix with the AGPL server), the timeline is HTML bars in a virtual list, the fleet view is a virtual grid, and the log minimap is a Canvas2D strip.
 
 ## Kiln's own code in the browser
 

@@ -68,9 +68,10 @@ A binary of its own, which people start with `kiln runner start` ([ADR-0007](doc
 - Planned: `kiln debug <step>` and `kiln migrate <file>`.
 - Talks to the server over the same public API as the UI.
 
-### Web UI (app shell built)
+### Web UI (app shell and run page built)
 - React 19 with TanStack Router, Query and DB, Tailwind v4, Base UI and TanStack Table, built with Vite and embedded into the server binary at build time ([docs/design/ui.md](docs/design/ui.md), [research](docs/research/ui.md)).
-- Rendered in the browser. The server puts the first screen's data and link-preview tags into the page; there's no JavaScript server.
+- Rendered in the browser. The server puts a run page's data (for signed-in requests) and generic link-preview tags into the page; there's no JavaScript server.
+- The run page: the job graph (React Flow, Kiln's own layout), the job's steps, and a log viewer that draws the server's log rows with a small DOM body of its own, exact row heights, live rows, Find on the server and a minimap ([docs/design/logs.md](docs/design/logs.md), section 8).
 - Only uses the public API, so there are no private endpoints. Endpoints are marked stable or experimental, so new UI features can start before their API settles.
 - Signs in with an `HttpOnly` session cookie; `kiln ui` opens the browser signed in through a one-time code ([docs/design/rest-api.md](docs/design/rest-api.md), section 7). `ui/` is AGPL-3.0-only, and Rust builds without the `ui` feature need no Node.
 - Live updates are SSE events that hint at changes, ordered by row versions, with a refetch after every reconnect. There is no sync engine or change log ([docs/design/ui.md](docs/design/ui.md)). The stream is built (`GET /orgs/{org}/events`, [docs/design/rest-api.md](docs/design/rest-api.md), section 6): a trigger announces changed runs on `kiln_runs`, and each server sends the rows whose version grew.
@@ -234,7 +235,7 @@ To run multiple servers, scheduling uses DB-level locking (`SELECT … FOR UPDAT
 | Blob storage | `object_store`: local disk, S3 and S3-compatible (R2, Ceph, SeaweedFS), GCS, Azure Blob; runners use only HTTP to signed URLs ([ADR-0009](docs/adr/0009-blob-storage.md)) |
 | Containers | `docker` CLI (honours Docker contexts and rootless setups); the Engine API via `bollard` or containerd later; `kube` for the Kubernetes executor |
 | Git | gitoxide (`gix`) through `kiln-git`: the CLI, server, runner and engine never run a git binary, and the server image is distroless |
-| UI (not built yet) | React 19 + React Compiler, TanStack Router, Query, DB, Table and Virtual, Base UI, Tailwind v4, React Flow + elkjs, Vite, pnpm, Biome, Playwright ([docs/design/ui.md](docs/design/ui.md), section 2) |
+| UI | React 19 + React Compiler, TanStack Router, Query, DB, Table and Virtual, Base UI, Tailwind v4, React Flow (with Kiln's own layout), Vite, pnpm, Biome, Playwright ([docs/design/ui.md](docs/design/ui.md), section 2) |
 | Sandboxed extensions (later) | WASM via `wasmtime`, the runtime that already runs the CEL checker |
 | Telemetry | `tracing` today; OpenTelemetry (`opentelemetry` crates) and Prometheus later |
 

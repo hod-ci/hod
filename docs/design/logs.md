@@ -2,7 +2,7 @@
 
 How Kiln turns what a job prints into something people and agents can read: the terminal model on the server, the rows it produces, the API that serves them, and the log viewer in the web UI.
 
-Built in UI phase 2 (2026-11-29) but the viewer (section 8), which is UI phase 4; the choices in section 11 were taken 2026-11-29. What exists today is the log hub from walking-skeleton phase 8: runners send raw bytes in chunks, the server keeps them in `log_chunks` and then one blob per attempt, and `GET …/log` and `…/log/stream` serve the bytes by offset ([rest-api.md](rest-api.md), section 5). This design keeps all of that and adds rows on top. It answers the "Logs" questions in [ui.md](ui.md), section 3.
+Built in UI phase 2 (2026-11-29); the viewer (section 8) in UI phase 4 (2026-11-30); the choices in section 11 were taken 2026-11-29. What exists today is the log hub from walking-skeleton phase 8: runners send raw bytes in chunks, the server keeps them in `log_chunks` and then one blob per attempt, and `GET …/log` and `…/log/stream` serve the bytes by offset ([rest-api.md](rest-api.md), section 5). This design keeps all of that and adds rows on top. It answers the "Logs" questions in [ui.md](ui.md), section 3.
 
 Background: how Buildkite, GitHub Actions and GitLab render logs and where they fail (sources at the end), and [ai-agents.md](../research/ai-agents.md) on why agents need addressable rows.
 
@@ -188,6 +188,8 @@ Logs come from untrusted programs. Every structure has a cap, and hitting one is
 Ignored sequences are counted per log, so a program the model handles badly shows up in the numbers rather than as silent garbage.
 
 ## 8. The viewer
+
+Built in UI phase 4 (2026-11-30), in `ui/src/log/`: the body (`body.ts`) with exact heights from a Fenwick tree of rows' lines (`fenwick.ts`, `display.ts`), rows fetched in blocks of 500 around what's shown and up to 200,000 kept (`store.ts`), live rows from `rows/stream`, Find on the server, next and previous error, and the minimap. Differences from what follows: timestamps count from the attempt's start, not the step's, and there's no "since the previous row"; the opening error mark is selected, so `e` goes on from it. Not built yet (KIL-163): the errors-only and stderr filters, attempts side by side, download text and copy for an agent, the minimap's time mode and its triage, retry and masked-secret markers, and rows and groups as a list and tree for screen readers.
 
 ### Layout
 
