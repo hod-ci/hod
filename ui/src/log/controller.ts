@@ -7,6 +7,7 @@ import { readEvents } from '~/events/sse'
 import { backoff } from '~/events/stream'
 import { type BodyHooks, LINE_H, LogBody, type Stamps } from './body'
 import { Display, type Group, groupsOf, lastOf, segments } from './display'
+import { Minimap } from './minimap'
 import { get, type LogSource, LogStore } from './store'
 
 /**
@@ -40,7 +41,25 @@ export interface Snapshot {
   selected: readonly [number, number] | null
   /** The attempt ended while the page was open. */
   ended: Schemas['LogEnd'] | null
+  /** Rows marked as errors in the whole log. */
+  errors: number
+  find: FindState
 }
+
+export interface FindState {
+  q: string
+  hits: number
+  /** More hits than were fetched. */
+  more: boolean
+  /** The current hit, from 0; -1 for none. */
+  index: number
+  busy: boolean
+  error: string | null
+}
+
+const noFind: FindState = { q: '', hits: 0, more: false, index: -1, busy: false, error: null }
+/** Hits fetched per search; past it, "1,000+". */
+const MAX_HITS = 1000
 
 const prefs = {
   wrap: () => localStorage.getItem('kiln.log.wrap') !== 'off',
@@ -69,6 +88,13 @@ export class LogController {
   private stream: AbortController | null = null
   private frame = 0
   private groupsTimer: ReturnType<typeof setTimeout> | undefined
+  private minimap: Minimap | null = null
+  private overview: Schemas['LogOverview'] | null = null
+  private overviewAt = 0
+  private view: [number, number] | null = null
+  private find: FindState = noFind
+  private hitRows: number[] = []
+  private findToken = 0
   /** Called when the attempt ends while streaming. */
   onEnd: ((end: Schemas['LogEnd']) => void) | null = null
 
@@ -76,6 +102,10 @@ export class LogController {
     const hooks: BodyHooks = {
       toggle: (id) => this.toggle(id),
       line: (n, shift) => this.select(n, shift),
+      viewed: (first, last) => {
+        this.view = [first, last]
+        this.minimap?.set({ view: this.view })
+      },
       scrolled: (atEnd) => {
         if (this.following !== atEnd && this.store && !this.store.complete) {
           this.following = atEnd
@@ -96,6 +126,7 @@ export class LogController {
     cancelAnimationFrame(this.frame)
     clearTimeout(this.groupsTimer)
     this.resize.disconnect()
+    this.minimap?.destroy()
     this.body.destroy()
     this.listeners.clear()
   }
@@ -120,6 +151,8 @@ export class LogController {
       unseen: this.unseen,
       selected: this.selected,
       ended: this.ended,
+      errors: this.overview?.buckets.reduce((a, b) => a + b.errors, 0) ?? 0,
+      find: this.find,
     }
   }
 
@@ -134,6 +167,11 @@ export class LogController {
     this.stream = null
     this.unseen = 0
     this.ended = null
+    this.overview = null
+    this.find = noFind
+    this.hitRows = []
+    this.findToken++
+    this.minimap?.set({ overview: null, total: 0, hits: [], view: null })
     const store = new LogStore(src, () => this.relayout())
     this.store = store
     this.t0 = t0
@@ -170,6 +208,7 @@ export class LogController {
         this.body.scrollToLine(0, 'end')
       }
       if (!store.complete) this.follow$(store)
+      void this.loadOverview(store)
     } catch (e) {
       if (this.store !== store) return
       this.loading = false
@@ -227,6 +266,7 @@ export class LogController {
       store.grow(last)
       store.put(ev.rows)
       if (!this.following) this.unseen += Math.max(0, store.total - before)
+      if (Date.now() - this.overviewAt > 5000) void this.loadOverview(store)
       // A row in a group the page hasn't seen: the groups changed.
       const known = new Set(store.groups.map((g) => g.id))
       if (ev.rows.some((r) => r.group != null && !known.has(r.group))) this.refreshGroups(store)
@@ -240,6 +280,7 @@ export class LogController {
       this.ended = body as Schemas['LogEnd']
       this.following = false
       this.refreshGroups(store, 0)
+      void this.loadOverview(store)
       this.onEnd?.(this.ended)
     } else {
       return
@@ -269,6 +310,120 @@ export class LogController {
         })
         .catch(() => {})
     }, wait)
+  }
+
+  /** The minimap, drawn in `host`. */
+  attachMinimap(host: HTMLElement) {
+    this.minimap = new Minimap(host, (n) => this.goTo(n))
+  }
+
+  private async loadOverview(store: LogStore) {
+    this.overviewAt = Date.now()
+    try {
+      const o = await get<Schemas['LogOverview']>(store.src, '/rows/overview', {
+        buckets: this.minimap?.buckets() ?? 200,
+      })
+      if (this.store !== store) return
+      this.overview = o
+      this.minimap?.set({ overview: o, total: Math.max(o.total, store.total) })
+      this.emit()
+    } catch {}
+  }
+
+  /** The row the user is at: the selection, else the top of the view. */
+  private cursor(): number {
+    if (this.selected) return this.selected[0]
+    return this.view?.[0] ?? 0
+  }
+
+  /** Goes to the next (`1`) or previous (`-1`) row marked as an error. */
+  async nextError(dir: 1 | -1) {
+    const store = this.store
+    const o = this.overview
+    if (!store || !o) return
+    const from = this.cursor()
+    const buckets =
+      dir > 0
+        ? o.buckets.filter((b) => b.errors > 0 && b.last > from)
+        : o.buckets.filter((b) => b.errors > 0 && b.first < from).reverse()
+    for (const b of buckets) {
+      const r = await get<Schemas['LogRows']>(store.src, '/rows', { from: b.first, to: b.last })
+      if (this.store !== store) return
+      store.addStyles(r.styles)
+      store.put(r.rows)
+      const marks = r.rows.filter(
+        (x) => x.mark?.level === 'error' && (dir > 0 ? x.n > from : x.n < from),
+      )
+      const pick = dir > 0 ? marks[0] : marks.at(-1)
+      if (pick) {
+        this.select(pick.n, false)
+        this.goTo(pick.n)
+        return
+      }
+    }
+  }
+
+  /** Searches the whole log on the server; `q` empty clears. */
+  async search(q: string, regex: boolean, matchCase: boolean) {
+    const store = this.store
+    const token = ++this.findToken
+    if (!store || !q) {
+      this.find = { ...noFind, q }
+      this.hitRows = []
+      this.body.set({ hits: new Map(), current: null })
+      this.minimap?.set({ hits: [] })
+      this.emit()
+      return
+    }
+    this.find = { ...this.find, q, busy: true, error: null }
+    this.emit()
+    try {
+      const r = await get<Schemas['LogSearch']>(store.src, '/rows/search', {
+        q,
+        regex: String(regex),
+        case: String(matchCase),
+        limit: MAX_HITS,
+      })
+      if (token !== this.findToken || this.store !== store) return
+      const hits = new Map<number, [number, number][]>()
+      for (const h of r.hits) hits.set(h.n, h.ranges as [number, number][])
+      this.hitRows = r.hits.map((h) => h.n)
+      const at = this.cursor()
+      const first = this.hitRows.findIndex((n) => n >= at)
+      const index = this.hitRows.length ? Math.max(0, first) : -1
+      this.find = {
+        q,
+        hits: this.hitRows.length,
+        more: r.next != null,
+        index,
+        busy: false,
+        error: null,
+      }
+      this.body.set({ hits })
+      this.minimap?.set({ hits: this.hitRows })
+      this.showHit()
+    } catch (e) {
+      if (token !== this.findToken) return
+      const detail = (e as { problem?: { detail?: string } }).problem?.detail
+      this.find = { ...noFind, q, error: detail ?? 'The search failed' }
+      this.body.set({ hits: new Map(), current: null })
+    }
+    this.emit()
+  }
+
+  /** The next (`1`) or previous (`-1`) hit. */
+  nextHit(dir: 1 | -1) {
+    const n = this.hitRows.length
+    if (!n) return
+    this.find = { ...this.find, index: (this.find.index + dir + n) % n }
+    this.showHit()
+    this.emit()
+  }
+
+  private showHit() {
+    const n = this.hitRows[this.find.index]
+    this.body.set({ current: n ?? null })
+    if (n !== undefined) this.goTo(n)
   }
 
   private endOfStep(step: number | null): number | null {
@@ -302,6 +457,7 @@ export class LogController {
     )
     const atEnd = this.following || (keep && this.body.atEnd() && !store.complete)
     this.body.set({ display, folded: new Set(this.folded), heads })
+    this.minimap?.set({ total: store.total })
     if (atEnd) {
       this.body.scrollToLine(0, 'end')
     } else if (anchor) {

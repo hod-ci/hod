@@ -398,3 +398,11 @@
 .log-link:hover {
   text-decoration-color: currentColor;
 }
+
+.log-minimap {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+  touch-action: none;
+}

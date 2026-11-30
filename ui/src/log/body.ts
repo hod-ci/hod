@@ -21,6 +21,8 @@ export interface BodyHooks {
   line: (n: number, shift: boolean) => void
   /** The view scrolled: whether it's at the end now. */
   scrolled: (atEnd: boolean) => void
+  /** The rows on screen, after each render. */
+  viewed: (first: number, last: number) => void
 }
 
 export interface BodyState {
@@ -211,7 +213,12 @@ export class LogBody {
       e = d.next(e)
     }
     for (; i < this.pool.length; i++) (this.pool[i] as HTMLDivElement).hidden = true
-    if (hi > 0) store.ensure(lo - PREFETCH, hi + PREFETCH)
+    if (hi > 0) {
+      store.ensure(lo - PREFETCH, hi + PREFETCH)
+      const first = d.at(top)
+      const last = d.at(bottom - 1)
+      this.hooks.viewed(first?.kind === 'row' ? first.n : lo, last?.kind === 'row' ? last.n : hi)
+    }
   }
 
   private fill(el: HTMLDivElement, e: Entry, store: LogStore) {
