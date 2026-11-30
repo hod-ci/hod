@@ -49,7 +49,7 @@ const OPENER_WAIT: Duration = Duration::from_secs(3);
 /// Opens `url` in `$BROWSER` (its first entry, as in `firefox:chromium`,
 /// with any arguments, as in `firefox --new-window`), else the system's
 /// browser.
-fn open(url: &str) -> std::io::Result<()> {
+pub(crate) fn open(url: &str) -> std::io::Result<()> {
     let browser = std::env::var("BROWSER").ok();
     let browser = browser
         .as_deref()

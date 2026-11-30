@@ -9,6 +9,8 @@ use clap::Args;
 use kiln_api::{PREFIX, Problem, ServerInfo};
 use reqwest::blocking::{Client, RequestBuilder, Response};
 use secrecy::{ExposeSecret, SecretString};
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
 
 use crate::Result;
 
@@ -106,10 +108,26 @@ impl ServerArgs {
             },
         };
         let host = hosts.hosts.get(&url).cloned().unwrap_or_default();
-        let token =
-            env_token.or_else(|| Some(host.token).filter(|t| !t.expose_secret().is_empty()));
+        let org = self
+            .org
+            .clone()
+            .filter(|o| !o.is_empty())
+            .or(host.org.clone());
+        let token = match env_token {
+            Some(t) => Some(t),
+            None => host.token_for(org.as_deref()).map(|(t, saved)| {
+                if uses_token
+                    && let (Some(o), Some(saved)) = (&org, saved)
+                    && let Some(w) = expiry_warning(&url, o, saved, OffsetDateTime::now_utc())
+                {
+                    eprintln!("{w}");
+                }
+                t
+            }),
+        }
+        .filter(|t| !t.expose_secret().is_empty());
         Ok(Server {
-            org: self.org.clone().filter(|o| !o.is_empty()).or(host.org),
+            org,
             tls: kiln_api::TlsArgs {
                 ca_cert: self.tls.ca_cert.clone().or(host.ca_cert),
                 insecure_http: self.tls.insecure_http || host.insecure_http,
@@ -118,6 +136,29 @@ impl ServerArgs {
             token,
             from,
         })
+    }
+}
+
+/// A warning for a saved token that expires within three days, or has.
+fn expiry_warning(
+    url: &str,
+    org: &str,
+    saved: &crate::config::OrgToken,
+    now: OffsetDateTime,
+) -> Option<String> {
+    let at = OffsetDateTime::parse(saved.expires_at.as_deref()?, &Rfc3339).ok()?;
+    let again = format!("run `kiln login {url} --org {org}`");
+    if at <= now {
+        Some(format!(
+            "warning: your token for org {org} on {url} has expired: {again}"
+        ))
+    } else if at - now < time::Duration::days(3) {
+        Some(format!(
+            "warning: your token for org {org} on {url} expires in {}: {again}",
+            crate::output::duration(at - now)
+        ))
+    } else {
+        None
     }
 }
 
@@ -176,12 +217,26 @@ impl Api {
     /// name, with its token.
     pub(crate) fn new(args: &ServerArgs) -> Result<Api> {
         let server = args.resolve()?;
-        let token = server.token.clone().ok_or_else(|| {
-            format!(
-                "not logged in to {}: run `kiln login {}`, or set KILN_TOKEN to its admin token",
-                server.url, server.url
-            )
-        }).map_err(anyhow::Error::msg)?;
+        let token = server
+            .token
+            .clone()
+            .ok_or_else(|| {
+                let org = server
+                    .org
+                    .as_ref()
+                    .map(|o| format!(" --org {o}"))
+                    .unwrap_or_default();
+                let which = server
+                    .org
+                    .as_ref()
+                    .map(|o| format!(" (org {o})"))
+                    .unwrap_or_default();
+                format!(
+                    "not logged in to {}{which}: run `kiln login {}{org}`, or set KILN_TOKEN",
+                    server.url, server.url
+                )
+            })
+            .map_err(anyhow::Error::msg)?;
         Api::with_token(&server, token)
     }
 
@@ -300,9 +355,7 @@ impl Api {
         let mut msg = error(resp);
         if matches!(status.as_u16(), 401 | 403) {
             let server = self.base.strip_suffix(PREFIX).unwrap_or(&self.base);
-            msg.push_str(&format!(
-                "\n  run `kiln login {server}`, or set KILN_TOKEN to its admin token"
-            ));
+            msg.push_str(&format!("\n  run `kiln login {server}`, or set KILN_TOKEN"));
         }
         Err(anyhow::Error::msg(msg))
     }

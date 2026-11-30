@@ -1,5 +1,8 @@
 //! The servers `kiln login` saved, in `hosts.yaml` (design/cli.md,
-//! phase A): one entry per server URL with its token and org, and the
+//! phase A; design/auth.md, section 6): one entry per server URL with its
+//! current org, a personal `kpat_` token for each org logged in to (a
+//! token works in one org, as Buildkite's CLI keeps them), a token for
+//! every org (the admin token, or one pasted with `--with-token`), and the
 //! current server, the one used when neither `--server` nor `KILN_SERVER`
 //! names one. Like gh's `hosts.yml`, the token is in the file (mode 0600),
 //! not in an OS keyring.
@@ -23,15 +26,39 @@ const FILE: &str = "hosts.yaml";
 /// A saved server.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Host {
-    /// The admin token.
-    pub(crate) token: SecretString,
-    /// The server's org, when login learned it.
+    /// A token for every org: the admin token, or one pasted in.
+    pub(crate) token: Option<SecretString>,
+    /// The current org on the server: the last one logged in to.
     pub(crate) org: Option<String>,
+    /// Personal tokens, by the org they work in.
+    pub(crate) orgs: BTreeMap<String, OrgToken>,
     /// A CA certificate to trust for it, from `kiln login --ca-cert`.
     pub(crate) ca_cert: Option<PathBuf>,
     /// Plain http to another machine allowed, from `kiln login
     /// --insecure-http`.
     pub(crate) insecure_http: bool,
+}
+
+/// A personal token `kiln login` saved for one org.
+#[derive(Debug, Clone)]
+pub(crate) struct OrgToken {
+    /// The `kpat_` token.
+    pub(crate) token: SecretString,
+    /// Its ID, to revoke it on `kiln logout`.
+    pub(crate) id: Option<String>,
+    /// When it stops working (RFC 3339).
+    pub(crate) expires_at: Option<String>,
+}
+
+impl Host {
+    /// The token for `org`: its own personal token, else the token for
+    /// every org.
+    pub(crate) fn token_for(&self, org: Option<&str>) -> Option<(SecretString, Option<&OrgToken>)> {
+        if let Some(t) = org.and_then(|o| self.orgs.get(o)) {
+            return Some((t.token.clone(), Some(t)));
+        }
+        self.token.clone().map(|t| (t, None))
+    }
 }
 
 /// What `hosts.yaml` holds.
@@ -97,14 +124,33 @@ impl Hosts {
         if let Some(map) = doc["hosts"].as_hash() {
             for (url, h) in map {
                 let url = url.as_str().ok_or("hosts: a key isn't a URL")?;
-                let token = h["token"]
-                    .as_str()
-                    .ok_or_else(|| format!("hosts: {url} has no token"))?;
+                let mut orgs = BTreeMap::new();
+                if let Some(o) = h["orgs"].as_hash() {
+                    for (org, t) in o {
+                        let org = org.as_str().ok_or("hosts: an org isn't a name")?;
+                        let token = t["token"]
+                            .as_str()
+                            .ok_or_else(|| format!("hosts: {url}: org {org} has no token"))?;
+                        orgs.insert(
+                            org.to_string(),
+                            OrgToken {
+                                token: token.into(),
+                                id: t["id"].as_str().map(String::from),
+                                expires_at: t["expires_at"].as_str().map(String::from),
+                            },
+                        );
+                    }
+                }
+                let token = h["token"].as_str().map(SecretString::from);
+                if token.is_none() && orgs.is_empty() {
+                    return Err(format!("hosts: {url} has no token"));
+                }
                 hosts.hosts.insert(
                     url.to_string(),
                     Host {
-                        token: token.into(),
+                        token,
                         org: h["org"].as_str().map(String::from),
+                        orgs,
                         ca_cert: h["ca_cert"].as_str().map(PathBuf::from),
                         insecure_http: h["insecure_http"].as_bool().unwrap_or(false),
                     },
@@ -119,9 +165,26 @@ impl Hosts {
         let mut hosts = yaml_rust2::yaml::Hash::new();
         for (url, h) in &self.hosts {
             let mut entry = yaml_rust2::yaml::Hash::new();
-            entry.insert(s("token"), s(h.token.expose_secret()));
+            if let Some(t) = &h.token {
+                entry.insert(s("token"), s(t.expose_secret()));
+            }
             if let Some(org) = &h.org {
                 entry.insert(s("org"), s(org));
+            }
+            if !h.orgs.is_empty() {
+                let mut orgs = yaml_rust2::yaml::Hash::new();
+                for (org, t) in &h.orgs {
+                    let mut o = yaml_rust2::yaml::Hash::new();
+                    o.insert(s("token"), s(t.token.expose_secret()));
+                    if let Some(id) = &t.id {
+                        o.insert(s("id"), s(id));
+                    }
+                    if let Some(e) = &t.expires_at {
+                        o.insert(s("expires_at"), s(e));
+                    }
+                    orgs.insert(s(org), Yaml::Hash(o));
+                }
+                entry.insert(s("orgs"), Yaml::Hash(orgs));
             }
             if let Some(ca) = &h.ca_cert {
                 entry.insert(s("ca_cert"), s(&ca.to_string_lossy()));
@@ -180,10 +243,22 @@ impl Hosts {
 
 /// For tests only: a secret's `==` isn't constant-time.
 #[cfg(test)]
+impl PartialEq for OrgToken {
+    fn eq(&self, other: &OrgToken) -> bool {
+        self.token.expose_secret() == other.token.expose_secret()
+            && self.id == other.id
+            && self.expires_at == other.expires_at
+    }
+}
+
+/// For tests only: a secret's `==` isn't constant-time.
+#[cfg(test)]
 impl PartialEq for Host {
     fn eq(&self, other: &Host) -> bool {
-        self.token.expose_secret() == other.token.expose_secret()
+        self.token.as_ref().map(ExposeSecret::expose_secret)
+            == other.token.as_ref().map(ExposeSecret::expose_secret)
             && self.org == other.org
+            && self.orgs == other.orgs
             && self.ca_cert == other.ca_cert
             && self.insecure_http == other.insecure_http
     }
@@ -202,8 +277,16 @@ mod tests {
         h.hosts.insert(
             "https://ci.example.com".into(),
             Host {
-                token: "t0k3n".into(),
+                token: Some("t0k3n".into()),
                 org: Some("acme".into()),
+                orgs: BTreeMap::from([(
+                    "acme".into(),
+                    OrgToken {
+                        token: "kpat_x".into(),
+                        id: Some("0190".into()),
+                        expires_at: Some("2026-12-30T00:00:00Z".into()),
+                    },
+                )]),
                 ca_cert: Some("/etc/ca.pem".into()),
                 insecure_http: false,
             },
@@ -211,7 +294,7 @@ mod tests {
         h.hosts.insert(
             "http://10.0.0.5:8080".into(),
             Host {
-                token: "other".into(),
+                token: Some("other".into()),
                 insecure_http: true,
                 ..Default::default()
             },
@@ -221,6 +304,27 @@ mod tests {
         assert!(
             text.contains("current: \"https://ci.example.com\""),
             "{text}"
+        );
+    }
+
+    #[test]
+    fn org_tokens_come_first() {
+        let h = Hosts::parse(
+            "hosts:\n  https://x:\n    org: acme\n    orgs:\n      acme: {token: kpat_a}\n      beta: {token: kpat_b}\n",
+        )
+        .unwrap();
+        let h = &h.hosts["https://x"];
+        let t = |org| h.token_for(org).map(|(t, _)| t.expose_secret().to_string());
+        assert_eq!(t(Some("beta")).as_deref(), Some("kpat_b"));
+        assert_eq!(t(Some("other")), None);
+        // An old file's token, for every org.
+        let old = Hosts::parse("hosts:\n  https://x: {token: admin, org: acme}\n").unwrap();
+        let old = &old.hosts["https://x"];
+        assert_eq!(
+            old.token_for(Some("beta"))
+                .map(|(t, _)| t.expose_secret().to_string())
+                .as_deref(),
+            Some("admin")
         );
     }
 
@@ -241,7 +345,7 @@ mod tests {
         h.hosts.insert(
             "https://x.test".into(),
             Host {
-                token: "secret".into(),
+                token: Some("secret".into()),
                 ..Default::default()
             },
         );

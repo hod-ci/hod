@@ -22,8 +22,9 @@ Pipelines, on this machine:
   component   Write, test and publish step components, and lock the published ones a pipeline uses (kiln.lock)
 
 Runs on a server:
-  login       Save a server and its admin token, so other commands need neither
-  logout      Forget a saved server and its token
+  login       Log in to a server through the browser and save a personal token, so other commands need neither --server nor KILN_TOKEN
+  logout      Forget a saved server and revoke its personal tokens
+  token       Personal tokens: create one through the browser, list and revoke them
   ui          Open the server's web UI in a browser, already signed in
   run         List, follow, trigger, rerun and cancel a server's runs
   view        Show a run's jobs and, for failed ones, the failing step (kiln run view)
@@ -252,7 +253,7 @@ Examples:
 ## kiln login
 
 ```text
-Save a server and its admin token, so other commands need neither
+Log in to a server through the browser and save a personal token, so other commands need neither --server nor KILN_TOKEN
 
 Usage: kiln login [OPTIONS] [URL]
 
@@ -262,10 +263,28 @@ Arguments:
 
 Options:
       --with-token
-          Read the token from stdin. Without it, the token comes from KILN_TOKEN, else a prompt
+          Read a token from stdin instead of getting one through the browser: a personal token (kpat_) or the admin token
+
+      --web
+          Get a token through the browser even without a terminal
+
+      --role <ROLE>
+          The most the token may do [default: the most your org role allows]
+
+          Possible values:
+          - read:   Read runs, logs and files
+          - run:    Also trigger, cancel and rerun runs
+          - manage: Also change project settings, secrets and schedules
+          - owner:  Also the org's secrets, runners, members and settings
+
+      --days <DAYS>
+          How many days it lasts [default: 30, at most what the org allows]
+
+      --no-open
+          Print the address to open instead of opening a browser
 
   -h, --help
-          Print help
+          Print help (see a summary with '-h')
 
 Server options:
       --server <URL>
@@ -289,14 +308,15 @@ Server options:
           [env: KILN_INSECURE_HTTP]
 
 Examples:
-  kiln login https://ci.example.com                            asks for the token
+  kiln login https://ci.example.com                     approve a token in the browser
+  kiln login https://ci.example.com --org beta --role read
   echo "$TOKEN" | kiln login https://ci.example.com --with-token
 ```
 
 ## kiln logout
 
 ```text
-Forget a saved server and its token
+Forget a saved server and revoke its personal tokens
 
 Usage: kiln logout [URL]
 
@@ -307,6 +327,183 @@ Arguments:
 Options:
   -h, --help
           Print help
+```
+
+## kiln token
+
+```text
+Personal tokens: create one through the browser, list and revoke them
+
+Usage: kiln token [OPTIONS] <COMMAND>
+
+Commands:
+  create  Get a personal token through the browser and print it, once
+  list    List your personal tokens in the org, without their secrets
+  revoke  Revoke a personal token: it stops working at once
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help
+          Print help
+
+Server options:
+      --server <URL>
+          Kiln server URL
+
+          [env: KILN_SERVER]
+
+      --org <ORG>
+          Org [default: the server's org]
+
+          [env: KILN_ORG]
+
+      --ca-cert <FILE>
+          A CA certificate (PEM) to trust for the server, besides the system's
+
+          [env: KILN_CA_CERT]
+
+      --insecure-http
+          Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
+
+          [env: KILN_INSECURE_HTTP]
+```
+
+## kiln token create
+
+```text
+Get a personal token through the browser and print it, once
+
+Usage: kiln token create [OPTIONS]
+
+Options:
+      --name <NAME>
+          What it is for [default: kiln token on <this machine>]
+
+      --role <ROLE>
+          The most the token may do [default: the most your org role allows]
+
+          Possible values:
+          - read:   Read runs, logs and files
+          - run:    Also trigger, cancel and rerun runs
+          - manage: Also change project settings, secrets and schedules
+          - owner:  Also the org's secrets, runners, members and settings
+
+      --days <DAYS>
+          How many days it lasts [default: 30, at most what the org allows]
+
+      --no-open
+          Print the address to open instead of opening a browser
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Server options:
+      --server <URL>
+          Kiln server URL
+
+          [env: KILN_SERVER]
+
+      --org <ORG>
+          Org [default: the server's org]
+
+          [env: KILN_ORG]
+
+      --ca-cert <FILE>
+          A CA certificate (PEM) to trust for the server, besides the system's
+
+          [env: KILN_CA_CERT]
+
+      --insecure-http
+          Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
+
+          [env: KILN_INSECURE_HTTP]
+
+Examples:
+  kiln token create --role run --days 7 > token.txt
+  kiln token create --name deploy-bot --role read
+```
+
+## kiln token list
+
+```text
+List your personal tokens in the org, without their secrets
+
+Usage: kiln token list [OPTIONS]
+
+Options:
+      --all
+          Everyone's tokens in the org (owners only)
+
+  -o, --output <OUTPUT>
+          Output format
+
+          Possible values:
+          - table: Columns for people
+          - json:  The API's JSON
+          - yaml:  The API's fields as YAML
+
+          [default: table]
+
+  -h, --help
+          Print help (see a summary with '-h')
+
+Server options:
+      --server <URL>
+          Kiln server URL
+
+          [env: KILN_SERVER]
+
+      --org <ORG>
+          Org [default: the server's org]
+
+          [env: KILN_ORG]
+
+      --ca-cert <FILE>
+          A CA certificate (PEM) to trust for the server, besides the system's
+
+          [env: KILN_CA_CERT]
+
+      --insecure-http
+          Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
+
+          [env: KILN_INSECURE_HTTP]
+```
+
+## kiln token revoke
+
+```text
+Revoke a personal token: it stops working at once
+
+Usage: kiln token revoke [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          The token's ID, from `kiln token list`
+
+Options:
+  -h, --help
+          Print help
+
+Server options:
+      --server <URL>
+          Kiln server URL
+
+          [env: KILN_SERVER]
+
+      --org <ORG>
+          Org [default: the server's org]
+
+          [env: KILN_ORG]
+
+      --ca-cert <FILE>
+          A CA certificate (PEM) to trust for the server, besides the system's
+
+          [env: KILN_CA_CERT]
+
+      --insecure-http
+          Allow plain http to a server on another machine. Tokens then cross the network in the clear: only for networks you trust
+
+          [env: KILN_INSECURE_HTTP]
 ```
 
 ## kiln ui

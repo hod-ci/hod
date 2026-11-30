@@ -31,6 +31,7 @@ mod runner_tokens;
 mod runs;
 mod schedules;
 mod secrets;
+mod tokens;
 mod ui;
 mod view;
 
@@ -75,13 +76,18 @@ enum Cmd {
     #[command(subcommand)]
     Local(local::LocalCmd),
 
-    /// Save a server and its admin token, so other commands need neither
+    /// Log in to a server through the browser and save a personal token,
+    /// so other commands need neither --server nor KILN_TOKEN
     #[command(after_help = "Examples:
-  kiln login https://ci.example.com                            asks for the token
+  kiln login https://ci.example.com                     approve a token in the browser
+  kiln login https://ci.example.com --org beta --role read
   echo \"$TOKEN\" | kiln login https://ci.example.com --with-token")]
     Login(WithServer<login::LoginArgs>),
-    /// Forget a saved server and its token
+    /// Forget a saved server and revoke its personal tokens
     Logout(login::LogoutArgs),
+    /// Personal tokens: create one through the browser, list and revoke
+    /// them
+    Token(ServerGroup<tokens::TokenCmd>),
     /// Open the server's web UI in a browser, already signed in
     Ui(WithServer<ui::UiArgs>),
     /// List, follow, trigger, rerun and cancel a server's runs
@@ -311,6 +317,7 @@ fn run(cmd: Cmd) -> Result<ExitCode> {
 
         Cmd::Login(a) => login::login(a.args, &a.server),
         Cmd::Logout(args) => login::logout(args),
+        Cmd::Token(g) => tokens::run(g.cmd, &g.server),
         Cmd::Ui(a) => ui::ui(a.args, &a.server),
         Cmd::Run(g) => runs::runs_cmd(g.cmd, &g.server),
         Cmd::Logs(a) => logs::logs(a.args, &a.server),

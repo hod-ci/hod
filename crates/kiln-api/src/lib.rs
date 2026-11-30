@@ -1608,6 +1608,9 @@ impl TokenRole {
     }
 }
 
+/// Every personal token starts with this.
+pub const PERSONAL_TOKEN_PREFIX: &str = "kpat_";
+
 /// A personal token, without its secret.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]

@@ -25,7 +25,7 @@ pub(crate) const SECTIONS: &[(&str, &[&str])] = &[
     (
         "Runs on a server",
         &[
-            "login", "logout", "ui", "run", "view", "watch", "logs", "schedule", "secret",
+            "login", "logout", "token", "ui", "run", "view", "watch", "logs", "schedule", "secret",
         ],
     ),
     ("Server admin", &["runner", "github", "webhook"]),

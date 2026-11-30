@@ -127,3 +127,136 @@ fn uuid_ish() -> String {
             .as_nanos()
     )
 }
+
+/// Reads `kiln login`'s stderr until it prints the address to open.
+fn approval_url(
+    stderr: std::process::ChildStderr,
+) -> (url::Url, std::sync::mpsc::Receiver<String>) {
+    use std::io::BufRead;
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in std::io::BufReader::new(stderr).lines() {
+            let Ok(line) = line else { break };
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    loop {
+        let line = rx
+            .recv_timeout(std::time::Duration::from_secs(60))
+            .expect("kiln login prints the address");
+        if let Some(u) = line.trim().strip_prefix("http") {
+            return (url::Url::parse(&format!("http{u}")).unwrap(), rx);
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn login_through_the_browser_saves_a_personal_token() {
+    let Some(s) = TestServer::start().await else {
+        return;
+    };
+    let org = s.app.store.ensure_org("acme").await.unwrap();
+    let user = s
+        .app
+        .store
+        .create_user("olive", None, false)
+        .await
+        .unwrap()
+        .id;
+    let r = kiln_tls::client()
+        .put(format!("{}/api/v1/orgs/acme/members/{user}", s.url))
+        .bearer_auth(TEST_TOKEN)
+        .json(&serde_json::json!({"role": "owner"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), reqwest::StatusCode::NO_CONTENT);
+    let cookie = s.session_for(user).await;
+    let dir: PathBuf = std::env::temp_dir().join(format!("kiln-login-web-{}", uuid_ish()));
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let mut child = crate::kiln_cmd()
+        .args([
+            "login",
+            &s.url,
+            "--web",
+            "--no-open",
+            "--role",
+            "manage",
+            "--days",
+            "7",
+        ])
+        .env("KILN_CONFIG_DIR", &dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let stderr = child.stderr.take().unwrap();
+    let (page, lines) = tokio::task::spawn_blocking(move || approval_url(stderr))
+        .await
+        .unwrap();
+    assert_eq!(page.path(), "/cli-login");
+    let q: std::collections::HashMap<_, _> = page.query_pairs().into_owned().collect();
+    assert_eq!(q["role"], "manage");
+    assert_eq!(q["days"], "7");
+    assert!(q["name"].starts_with("kiln on "), "{q:?}");
+
+    // The browser: the consent page approves, then follows the redirect.
+    let c = kiln_tls::client();
+    let r = c
+        .post(format!("{}/api/v1/orgs/acme/tokens/cli-codes", s.url))
+        .header("cookie", &cookie)
+        .header("sec-fetch-site", "same-origin")
+        .json(&serde_json::json!({
+            "port": q["port"].parse::<u16>().unwrap(),
+            "state": q["state"],
+            "code_challenge": q["code_challenge"],
+            "name": q["name"],
+            "role": q["role"],
+            "days": 7,
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), reqwest::StatusCode::CREATED);
+    let to: kiln_api::CliCodeRedirect = r.json().await.unwrap();
+    let page = c.get(&to.redirect).send().await.unwrap();
+    assert!(page.text().await.unwrap().contains("approved"));
+
+    let out = tokio::task::spawn_blocking(move || child.wait_with_output())
+        .await
+        .unwrap()
+        .unwrap();
+    let said: Vec<String> = lines.try_iter().collect();
+    assert!(out.status.success(), "{said:?}");
+    assert!(
+        said.iter()
+            .any(|l| l.contains("as olive in org acme, with a manage token")),
+        "{said:?}"
+    );
+    let saved = std::fs::read_to_string(dir.join("hosts.yaml")).unwrap();
+    assert!(saved.contains("kpat_") && saved.contains("acme"), "{saved}");
+
+    let d = dir.clone();
+    let url = s.url.clone();
+    tokio::task::spawn_blocking(move || {
+        // Other commands use the token.
+        let out = kiln(&d, &["token", "list"], "");
+        assert!(out.status.success(), "{}", text(&out));
+        assert!(text(&out).contains("manage"), "{}", text(&out));
+        // Logging out revokes it on the server.
+        let out = kiln(&d, &["logout"], "");
+        assert!(out.status.success(), "{}", text(&out));
+        assert!(!text(&out).contains("warning"), "{}", text(&out));
+        let out = kiln(&d, &["token", "list", "--server", &url], "");
+        assert!(!out.status.success());
+    })
+    .await
+    .unwrap();
+    let left = s.app.store.list_tokens(org, None).await.unwrap();
+    assert!(left.is_empty(), "{left:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
