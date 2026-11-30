@@ -1,0 +1,21 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO login_attempts\n                 (state_hash, browser_hash, provider, pkce_verifier, nonce, return_to, reauth,\n                  expires_at)\n             VALUES ($1, $2, $3, $4, $5, $6, $8, kiln_now() + make_interval(secs => $7))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Bytea",
+        "Bytea",
+        "Text",
+        "Text",
+        "Text",
+        "Text",
+        "Float8",
+        "Bool"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "43e105afb53be82975e31fcdd9da84f7604b7dbe216a8fcfe26e60497f21ef92"
+}

@@ -98,7 +98,7 @@ pub(super) async fn sign_in(
         None => kiln_store::SessionOwner::Admin(&admin),
     };
     app.store
-        .create_session(&tokens::hash(&session), owner, app.sessions)
+        .create_session(&tokens::hash(&session), owner, None, app.sessions)
         .await?;
     let max_age = app.sessions.max.as_secs();
     Ok(with_cookie(&app, &session, max_age))

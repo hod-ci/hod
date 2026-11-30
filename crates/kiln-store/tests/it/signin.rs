@@ -34,6 +34,7 @@ async fn an_attempt_works_once_from_its_own_browser() {
         pkce_verifier: "v".into(),
         nonce: "n".into(),
         return_to: "/acme".into(),
+        reauth: true,
     };
     store
         .create_login_attempt(b"state", b"browser", &attempt)
@@ -60,7 +61,8 @@ async fn an_attempt_works_once_from_its_own_browser() {
         store
             .take_login_attempt(b"state2", b"browser")
             .await
-            .unwrap(),
+            .unwrap()
+            .map(|(a, _)| a),
         Some(attempt.clone())
     );
     assert_eq!(

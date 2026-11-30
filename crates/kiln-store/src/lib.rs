@@ -29,6 +29,7 @@ pub mod sessions;
 pub mod signin;
 #[cfg(feature = "testing")]
 pub mod testing;
+pub mod tokens;
 pub mod users;
 
 pub use audit::{AuditActor, AuditEvent, NewAuditEvent};

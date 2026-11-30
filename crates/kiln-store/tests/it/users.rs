@@ -179,11 +179,16 @@ async fn user_sessions_end_with_the_user() {
     let limits = SessionLimits::default();
     let alice = user(&store, "alice").await;
     store
-        .create_session(b"user-session", SessionOwner::User(alice), limits)
+        .create_session(
+            b"user-session",
+            SessionOwner::User(alice),
+            Some("okta"),
+            limits,
+        )
         .await
         .unwrap();
     store
-        .create_session(b"admin-session", SessionOwner::Admin(b"fp"), limits)
+        .create_session(b"admin-session", SessionOwner::Admin(b"fp"), None, limits)
         .await
         .unwrap();
 
@@ -196,6 +201,14 @@ async fn user_sessions_end_with_the_user() {
     };
     assert_eq!(live(b"user-session", b"other").await, Some(Some(alice)));
     assert_eq!(live(b"admin-session", b"fp").await, Some(None));
+    // Sessions keep the provider they signed in through, and when.
+    let s = store
+        .live_session(b"user-session", b"other", limits)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(s.provider.as_deref(), Some("okta"));
+    assert!(s.authenticated_at <= s.expires_at);
     // An admin session ends with the admin token; a user's doesn't.
     assert_eq!(live(b"admin-session", b"other").await, None);
 

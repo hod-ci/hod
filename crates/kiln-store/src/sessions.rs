@@ -21,6 +21,11 @@ pub struct LiveSession {
     pub owner: Option<UserId>,
     /// When it ends however much it is used.
     pub expires_at: OffsetDateTime,
+    /// When its user last proved who they are: to the provider, or with a
+    /// login code or the admin token (step-up, design/auth.md section 6).
+    pub authenticated_at: OffsetDateTime,
+    /// The provider it signed in through, if one.
+    pub provider: Option<String>,
 }
 
 /// Whose a session is.
@@ -98,11 +103,12 @@ impl Store {
             .map(|r| r.user_id.map(UserId::from_uuid)))
     }
 
-    /// Starts a session for `owner`.
+    /// Starts a session for `owner`, signed in through `provider` if one.
     pub async fn create_session(
         &self,
         token_hash: &[u8],
         owner: SessionOwner<'_>,
+        provider: Option<&str>,
         limits: SessionLimits,
     ) -> Result<()> {
         let (admin, user) = match owner {
@@ -110,12 +116,14 @@ impl Store {
             SessionOwner::User(u) => (None, Some(u.as_uuid())),
         };
         sqlx::query!(
-            "INSERT INTO ui_sessions (token_hash, admin, user_id, expires_at, authenticated_at)
-             VALUES ($1, $2, $3, kiln_now() + make_interval(secs => $4), kiln_now())",
+            "INSERT INTO ui_sessions
+                 (token_hash, admin, user_id, expires_at, authenticated_at, provider)
+             VALUES ($1, $2, $3, kiln_now() + make_interval(secs => $4), kiln_now(), $5)",
             token_hash,
             admin,
             user,
-            limits.max.as_secs_f64()
+            limits.max.as_secs_f64(),
+            provider
         )
         .execute(&self.pool)
         .await?;
@@ -135,7 +143,8 @@ impl Store {
     ) -> Result<Option<LiveSession>> {
         let row = sqlx::query!(
             r#"WITH s AS (
-                   SELECT s.token_hash, s.user_id, s.expires_at,
+                   SELECT s.token_hash, s.user_id, s.expires_at, s.provider,
+                          COALESCE(s.authenticated_at, s.created_at) AS authenticated_at,
                           s.last_used_at < kiln_now() - interval '1 minute' AS stale
                    FROM ui_sessions s LEFT JOIN users u ON u.id = s.user_id
                    WHERE s.token_hash = $1
@@ -146,7 +155,9 @@ impl Store {
                    UPDATE ui_sessions SET last_used_at = kiln_now()
                    WHERE token_hash IN (SELECT token_hash FROM s WHERE stale)
                )
-               SELECT user_id, expires_at AS "expires_at!" FROM s"#,
+               SELECT user_id, expires_at AS "expires_at!", provider,
+                      authenticated_at AS "authenticated_at!"
+               FROM s"#,
             token_hash,
             admin,
             limits.idle.as_secs_f64()
@@ -156,6 +167,8 @@ impl Store {
         Ok(row.map(|r| LiveSession {
             owner: r.user_id.map(UserId::from_uuid),
             expires_at: r.expires_at,
+            authenticated_at: r.authenticated_at,
+            provider: r.provider,
         }))
     }
 
@@ -176,8 +189,8 @@ impl Store {
         Ok(n == 1)
     }
 
-    /// Deletes ended sessions, expired login codes and sign-ins that
-    /// expired. Sessions of an old
+    /// Deletes ended sessions, expired login codes, sign-ins that
+    /// expired, and expired personal tokens and their `kiln login` codes. Sessions of an old
     /// admin token, or of a disabled user, go when they would have expired
     /// anyway.
     pub async fn delete_expired_sessions(&self, limits: SessionLimits) -> Result<()> {
@@ -195,6 +208,6 @@ impl Store {
         sqlx::query!("DELETE FROM login_attempts WHERE expires_at < kiln_now()")
             .execute(&self.pool)
             .await?;
-        Ok(())
+        self.delete_expired_tokens().await
     }
 }

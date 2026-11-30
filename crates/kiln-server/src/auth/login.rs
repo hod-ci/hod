@@ -221,6 +221,7 @@ async fn start_inner(app: &App, provider: &str, next: Option<&str>) -> Result<Re
         pkce_verifier: verifier,
         nonce,
         return_to: safe_next(next),
+        reauth: false,
     };
     app.store
         .create_login_attempt(&tokens::hash(&state), &tokens::hash(&browser), &attempt)
@@ -292,8 +293,9 @@ async fn callback_inner(
             tracing::error!(error = %e, "reading a sign-in");
             Fail("server_error")
         })?
-        .filter(|a| a.provider == provider)
+        .filter(|(a, _)| a.provider == provider)
         .ok_or(Fail("expired"))?;
+    let (attempt, _started_at) = attempt;
     let redirect = redirect_uri(app, provider);
     let rules = app.store.orgs_with_rules().await.map_err(|e| {
         tracing::error!(error = %e, "reading role rules");
@@ -407,6 +409,7 @@ async fn callback_inner(
         .create_session(
             &tokens::hash(&session),
             SessionOwner::User(user.id),
+            Some(provider),
             app.sessions,
         )
         .await

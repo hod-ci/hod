@@ -6,6 +6,7 @@
 use std::time::Duration;
 
 use kiln_auth::{Role, UserId};
+use sqlx::types::time::OffsetDateTime;
 use uuid::Uuid;
 
 use crate::users::{AccessChange, User, announce_access};
@@ -26,6 +27,8 @@ pub struct LoginAttempt {
     pub nonce: String,
     /// Where the browser goes after: a path on this server.
     pub return_to: String,
+    /// The provider is asked to sign the user in again, for step-up.
+    pub reauth: bool,
 }
 
 /// Who signed in, as the provider says.
@@ -67,45 +70,55 @@ impl Store {
     ) -> Result<()> {
         sqlx::query!(
             "INSERT INTO login_attempts
-                 (state_hash, browser_hash, provider, pkce_verifier, nonce, return_to, expires_at)
-             VALUES ($1, $2, $3, $4, $5, $6, kiln_now() + make_interval(secs => $7))",
+                 (state_hash, browser_hash, provider, pkce_verifier, nonce, return_to, reauth,
+                  expires_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $8, kiln_now() + make_interval(secs => $7))",
             state_hash,
             browser_hash,
             attempt.provider,
             attempt.pkce_verifier,
             attempt.nonce,
             attempt.return_to,
-            LOGIN_ATTEMPT_LIFETIME.as_secs_f64()
+            LOGIN_ATTEMPT_LIFETIME.as_secs_f64(),
+            attempt.reauth
         )
         .execute(&self.pool)
         .await?;
         Ok(())
     }
 
-    /// Uses up the sign-in with OAuth state `state_hash`: it, if it hadn't
-    /// expired and was started by the browser whose cookie hashes to
+    /// Uses up the sign-in with OAuth state `state_hash`: it and when it
+    /// started, if it hadn't expired and was started by the browser whose cookie hashes to
     /// `browser_hash`. It works once, even when two callbacks race, and a
     /// callback from another browser uses it up too.
     pub async fn take_login_attempt(
         &self,
         state_hash: &[u8],
         browser_hash: &[u8],
-    ) -> Result<Option<LoginAttempt>> {
+    ) -> Result<Option<(LoginAttempt, OffsetDateTime)>> {
         let row = sqlx::query!(
             r#"DELETE FROM login_attempts WHERE state_hash = $1
                RETURNING expires_at > kiln_now() AS "live!", browser_hash, provider,
-                         pkce_verifier, nonce, return_to"#,
-            state_hash
+                         pkce_verifier, nonce, return_to, reauth,
+                         expires_at - make_interval(secs => $2) AS "started_at!""#,
+            state_hash,
+            LOGIN_ATTEMPT_LIFETIME.as_secs_f64()
         )
         .fetch_optional(&self.pool)
         .await?;
         Ok(row
             .filter(|r| r.live && r.browser_hash == browser_hash)
-            .map(|r| LoginAttempt {
-                provider: r.provider,
-                pkce_verifier: r.pkce_verifier,
-                nonce: r.nonce,
-                return_to: r.return_to,
+            .map(|r| {
+                (
+                    LoginAttempt {
+                        provider: r.provider,
+                        pkce_verifier: r.pkce_verifier,
+                        nonce: r.nonce,
+                        return_to: r.return_to,
+                        reauth: r.reauth,
+                    },
+                    r.started_at,
+                )
             }))
     }
 

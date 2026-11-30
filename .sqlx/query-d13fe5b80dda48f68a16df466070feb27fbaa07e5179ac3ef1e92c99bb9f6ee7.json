@@ -1,0 +1,76 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH t AS (\n                   SELECT t.id, t.org_id, t.user_id, t.role, t.expires_at,\n                          t.last_used_at IS NULL\n                              OR t.last_used_at < kiln_now() - interval '1 minute' AS stale\n                   FROM personal_tokens t JOIN users u ON u.id = t.user_id\n                   WHERE t.token_hash = $1\n                     AND t.expires_at > kiln_now()\n                     AND u.disabled_at IS NULL\n               ), touched AS (\n                   UPDATE personal_tokens SET last_used_at = kiln_now()\n                   WHERE token_hash = $1 AND EXISTS (SELECT 1 FROM t WHERE stale)\n               )\n               SELECT id AS \"id!\", org_id AS \"org_id!\", user_id AS \"user_id!\", role AS \"role!\",\n                      expires_at AS \"expires_at!\"\n               FROM t",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "personal_tokens",
+            "name": "id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "org_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "personal_tokens",
+            "name": "org_id"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "user_id!",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "personal_tokens",
+            "name": "user_id"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "role!",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "personal_tokens",
+            "name": "role"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "expires_at!",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "personal_tokens",
+            "name": "expires_at"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Bytea"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "d13fe5b80dda48f68a16df466070feb27fbaa07e5179ac3ef1e92c99bb9f6ee7"
+}

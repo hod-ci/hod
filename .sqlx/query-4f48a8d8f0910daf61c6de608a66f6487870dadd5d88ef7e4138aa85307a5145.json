@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "DELETE FROM login_attempts WHERE state_hash = $1\n               RETURNING expires_at > kiln_now() AS \"live!\", browser_hash, provider,\n                         pkce_verifier, nonce, return_to",
+  "query": "DELETE FROM login_attempts WHERE state_hash = $1\n               RETURNING expires_at > kiln_now() AS \"live!\", browser_hash, provider,\n                         pkce_verifier, nonce, return_to, reauth,\n                         expires_at - make_interval(secs => $2) AS \"started_at!\"",
   "describe": {
     "columns": [
       {
@@ -63,11 +63,29 @@
             "name": "return_to"
           }
         }
+      },
+      {
+        "ordinal": 6,
+        "name": "reauth",
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "login_attempts",
+            "name": "reauth"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "started_at!",
+        "type_info": "Timestamptz",
+        "origin": "Expression"
       }
     ],
     "parameters": {
       "Left": [
-        "Bytea"
+        "Bytea",
+        "Float8"
       ]
     },
     "nullable": [
@@ -76,8 +94,10 @@
       false,
       false,
       false,
-      false
+      false,
+      false,
+      null
     ]
   },
-  "hash": "8444d7cb9a762f20839fd27342a818c9d9956f5b59d85fe4c7c2ac8729e3e995"
+  "hash": "4f48a8d8f0910daf61c6de608a66f6487870dadd5d88ef7e4138aa85307a5145"
 }

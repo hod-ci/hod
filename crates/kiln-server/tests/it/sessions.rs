@@ -196,6 +196,7 @@ async fn sessions_end() {
         .create_session(
             &kiln_server::tokens::hash("ksess_from_an_old_token"),
             kiln_store::SessionOwner::Admin(b"the old token's fingerprint"),
+            None,
             limits,
         )
         .await
