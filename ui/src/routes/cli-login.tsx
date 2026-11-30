@@ -3,12 +3,12 @@
 // token it asks for. Approving makes a one-time code and sends the browser
 // back to the CLI on 127.0.0.1, which trades the code for the token. The
 // page itself never sees the token.
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { createFileRoute, redirect } from '@tanstack/react-router'
 import { useState } from 'react'
 import { api, call, isUnauthorized, type Schemas } from '~/api/client'
 import { currentSessionQuery } from '~/api/queries'
-import { isReauth, reauthenticate } from '~/api/reauth'
+import { isReauth } from '~/api/reauth'
 import { Button } from '~/components/Button'
 import { ErrorPanel } from '~/components/Panels'
 import { Centered } from './__root'
@@ -62,7 +62,6 @@ const roleText: Record<TokenRole, string> = {
 
 function CliLogin() {
   const search = Route.useSearch()
-  const qc = useQueryClient()
   const session = useQuery(currentSessionQuery).data
   const orgs = session?.orgs ?? []
   const [org, setOrg] = useState(orgs.some((m) => m.org === search.org) ? search.org : orgs[0]?.org)
@@ -89,11 +88,10 @@ function CliLogin() {
           },
         }),
       ),
-    // The browser goes to the CLI with the code: never into history.
+    // The browser goes to the CLI with the code: never into history. A
+    // `reauth` answer is handled for every change in main.tsx: it signs in
+    // again and comes back here.
     onSuccess: (r) => window.location.replace(r.redirect),
-    onError: (e) => {
-      if (isReauth(e)) void reauthenticate(qc, window.location.pathname + window.location.search)
-    },
   })
   const deny = () =>
     window.location.replace(back(`error=access_denied&state=${encodeURIComponent(search.state)}`))
