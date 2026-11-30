@@ -78,7 +78,7 @@ fn remote(local: &kiln_git::Local) -> Result<Option<(String, String)>> {
             [one] => one.clone(),
             _ => {
                 return Err(anyhow::anyhow!(
-                    "this checkout has remotes {} but no origin; pass --project, or --repo for runs trigger",
+                    "this checkout has remotes {} but no origin; pass --project, or --repo for run trigger",
                     names.join(", ")
                 ));
             }

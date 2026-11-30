@@ -148,7 +148,7 @@ dev-push:
 
 # Push HEAD to the dev Forgejo and start a run of it
 dev-trigger: dev
-    . .dev/env && cargo run --quiet -p kiln -- runs trigger --repo "$KILN_DEV_REPO" --sha "$(git rev-parse HEAD)"
+    . .dev/env && cargo run --quiet -p kiln -- run trigger --repo "$KILN_DEV_REPO" --sha "$(git rev-parse HEAD)"
 
 # Regenerate sqlx's offline query cache (.sqlx/) after changing queries or migrations
 sqlx-prepare: db

@@ -253,7 +253,7 @@ compiles, the server fetches each locked digest with its own registry
 credentials, caches the files, and checks the org's policy: the source is
 allowed, the version isn't blocked, and the signature is the source's.
 Runners get the files from the server, never from the registry. `kiln
-components update` on a machine logged in to the server resolves through
+component update` on a machine logged in to the server resolves through
 it, under the same policy.
 
 ```toml

@@ -45,4 +45,4 @@ range; a new version is the highest exact semver tag in that range in the
 repository, and updating an entry means a new `version` and `digest` (and
 the signer and time, which only `kiln component update` can verify).
 A locked version whose tag points at another digest is a moved tag: `kiln
-components update` refuses it as a probable compromise.
+component update` refuses it as a probable compromise.

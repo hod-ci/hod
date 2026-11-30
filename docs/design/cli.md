@@ -1,6 +1,6 @@
 # CLI experience
 
-Planned 2026-11-23. Phase A was built on 2026-11-23; phases B and C aren't started. The one open choice is the dashboard's name (phase C).
+Planned 2026-11-23. Phase A was built on 2026-11-23, and its command tree reshaped on 2026-11-30; phases B and C aren't started. The one open choice is the dashboard's name (phase C).
 
 Before phase A, the CLI was a flat list of 14 commands parsed with clap derive. It did its job, but it missed conventions people now expect: it couldn't tell which repository you're in, had no login, no machine-readable output, no shell completion, and no live views. This plan fixes that in three phases. Each one ends with something people can use.
 
@@ -50,48 +50,48 @@ Sources: [dev.to: Go CLI frameworks in 2026](https://dev.to/dmaxdev/go-cli-frame
 
 The conventions in section 2, without any full-screen UI. No server changes except, possibly, a query for a project by repository URL.
 
-- [x] **Command tree** (decided 2026-11-23). Local verbs stay at the top, server commands become noun then verb, and help shows three sections. `[RUN]` is optional: in a checkout it means the newest run on this branch, and on a terminal with nothing to infer it opens a picker.
+- [x] **Command tree** (decided 2026-11-23, reshaped 2026-11-30). Server commands are noun then verb, with singular nouns as in gh. What runs on this machine is under `kiln local`, so the command says where it runs, and `kiln run` is the server's runs. Help shows the commands in sections. `[RUN]` is optional: in a checkout it means the newest run on this branch, and on a terminal with nothing to infer it opens a picker.
 
   ```
   kiln
-  ├── Pipeline (local, no server)
-  │   ├── validate
+  ├── Pipelines, on this machine
+  │   ├── validate [-o json]            -o json prints the compiled pipeline
   │   ├── plan
-  │   ├── run
-  │   └── compile
-  ├── Server
-  │   ├── login <url> / logout
-  │   ├── runs
-  │   │   ├── list                      ← kiln run (this repo; --all for the org)
+  │   ├── local run                     runs the pipeline in Docker
+  │   └── component init|test|publish|update   update writes kiln.lock
+  ├── Runs on a server
+  │   ├── login <url> / logout / ui
+  │   ├── run                           bare: help, pointing to kiln local run
+  │   │   ├── list                      this repo; --all for the org
   │   │   ├── view   [RUN]
   │   │   ├── watch  [RUN]
-  │   │   ├── logs   [RUN] [-f] [--job] ← kiln logs
-  │   │   ├── trigger                   ← kiln trigger (repo, sha and ref from git)
-  │   │   ├── rerun  [RUN] [--all]      ← kiln rerun
-  │   │   └── cancel [RUN]              ← kiln cancel
-  │   ├── logs / watch / view           short aliases for runs logs / watch / view
+  │   │   ├── logs   [RUN] [-f] [--job]
+  │   │   ├── trigger                   repo, sha and ref from git
+  │   │   ├── rerun  [RUN] [--all]
+  │   │   └── cancel [RUN]
+  │   ├── view / watch / logs           short for run view / watch / logs
+  │   ├── schedule list|view|create|edit|delete|pause|resume|run|history
+  │   ├── secret list|set|edit|delete
   │   └── dash                          (phase C)
-  ├── Admin
+  ├── Server admin
   │   ├── runner
-  │   │   ├── start                     ← kiln runner (runs kiln-runner start)
-  │   │   ├── install                   (installs the server's kiln-runner)
-  │   │   └── tokens create|list|revoke ← kiln runner-tokens
-  │   ├── schedules list|view|create|edit|delete|pause|resume|run|history   (added 2026-11-25)
-  │   ├── secrets list|set|edit|delete  (added 2026-11-25)
+  │   │   ├── start                     runs kiln-runner start
+  │   │   ├── install                   installs the server's kiln-runner
+  │   │   └── tokens create|list|revoke
   │   ├── github setup
-  │   └── webhooks deliveries           ← kiln deliveries
+  │   └── webhook deliveries
   ├── completion <shell>
   └── version
   ```
 
-  Only `logs`, `watch` and `view` get top-level aliases, since they're typed many times a day; `rerun` and `cancel` live under `runs`. `kiln runner` becomes `kiln runner start`, so the Compose file, the docs and deploy scripts change with it. Nothing is released yet, so the old names go without deprecation aliases. Since 2026-11-26 the runner is a binary of its own, `kiln-runner` ([ADR-0007](../adr/0007-rust.md)): `kiln runner start` hands over to it with the server and TLS settings resolved here, installing the server's build first when there's none on `PATH` (asking on a terminal; scripts run `kiln runner install` first).
-- [x] **Global server flags.** `--server`, `--org`, `--ca-cert` and `--insecure-http` become global (`global = true`) instead of copied onto each command. "(needs KILN_TOKEN)" drops out of each command's help.
+  Only `view`, `watch` and `logs` get short forms, since they're typed many times a day; they take `kiln run …`'s help, so the two can't drift. Local and server commands are kept apart by name, not by a `--local` flag. CircleCI does the same (`circleci local execute`). A local run's flags given to `kiln run` (`kiln run --job test`) get a pointer to `kiln local run`. Nothing is released yet, so old names go without deprecation aliases. Since 2026-11-26 the runner is a binary of its own, `kiln-runner` ([ADR-0007](../adr/0007-rust.md)): `kiln runner start` hands over to it with the server and TLS settings resolved here, installing the server's build first when there's none on `PATH` (asking on a terminal; scripts run `kiln runner install` first).
+- [x] **Server options where a server is used.** `--server`, `--org`, `--ca-cert` and `--insecure-http` are on every command that talks to a server, and global within a server group (`kiln run list --server …` works), but not on local commands, which refuse them. The commands that compile a pipeline still reach the saved or `KILN_SERVER` server for published components, from the environment alone. "(needs KILN_TOKEN)" isn't in each command's help.
 - [x] **`kiln login` / `kiln logout`.** `login <url>` checks the token against the server and saves the server and token in `~/.config/kiln/hosts.yaml` (mode 0600, one entry per server, as gh's `hosts.yml`; decided 2026-11-23, no OS keyring). The flags and `KILN_SERVER` / `KILN_TOKEN` still win, so CI doesn't change. A browser login waits for the server to support OAuth; until then you paste a token.
-- [x] **Git as context.** Inside a checkout, the `origin` remote picks the project, and the branch and HEAD fill the rest. `trigger` needs no flags; `runs` shows this project's runs (`--all` for the whole org); `logs`, `view`, `rerun` and `cancel` with no run use the newest run on this branch. The server matches the remote's URL to a project, whatever its form (`GET /orgs/{org}/projects?repo=`, decided 2026-11-23), and filters runs by `ref` and `sha`.
+- [x] **Git as context.** Inside a checkout, the `origin` remote picks the project, and the branch and HEAD fill the rest. `trigger` needs no flags; `run list` shows this project's runs (`--all` for the whole org); `logs`, `view`, `rerun` and `cancel` with no run use the newest run on this branch. The server matches the remote's URL to a project, whatever its form (`GET /orgs/{org}/projects?repo=`, decided 2026-11-23), and filters runs by `ref` and `sha`.
 - [x] **`kiln view [RUN]`:** a run's jobs, their states and durations, and, for a failed job, its failing step and the command that shows its log.
 - [x] **`kiln watch [RUN]`:** redraws a run's jobs in place until it ends, then leaves a summary and exits with its result, so `git push && kiln watch && deploy` works. With no run it follows the run of HEAD on this branch, and waits up to 30 s for the server to create it, since the push's webhook may not have arrived yet (decided 2026-11-23; gh, glab and bk take the newest run instead, which can be the previous push's). Piped, it prints a line per job change instead of redrawing.
 - [x] **Pickers.** On a terminal, a command that needs a run and can't infer one shows an arrow-key list of recent runs (`inquire` or `dialoguer`).
-- [x] **`-o, --output <table|json|yaml>`** (decided 2026-11-23, in kubectl's style) on every command that reads data: `runs list`, `runs view`, `runs trigger`, `view`, `runner tokens list`, `webhooks deliveries`, every `schedules` command, and `secrets list`, `set` and `edit`. `table` is the default. YAML is emitted with `yaml-rust2`, which the workspace already has, from the same `serde_json::Value` as JSON, so no new dependency. More formats (`name`, `wide`, a jq filter) can come later behind the same flag.
+- [x] **`-o, --output <table|json|yaml>`** (decided 2026-11-23, in kubectl's style) on every command that reads data: `validate` (the compiled pipeline), `run list`, `run view`, `run trigger`, `view`, `runner tokens list`, `webhook deliveries`, every `schedule` command, and `secret list`, `set` and `edit`. `table` is the default. YAML is emitted with `yaml-rust2`, which the workspace already has, from the same `serde_json::Value` as JSON, so no new dependency. More formats (`name`, `wide`, a jq filter) can come later behind the same flag.
 - [x] **Shell completion** with `clap_complete`'s `CompleteEnv`: commands and flags, plus projects, run numbers and job names fetched from the server. Its dynamic engine is still behind `unstable-dynamic` (clap_complete 4.6.12), so the version is pinned exactly, as jj does (decided 2026-11-23). Users add `source <(COMPLETE=bash kiln)`, which `kiln completion bash` prints; it regenerates the glue on every shell start, so upgrades can't leave it stale. Values come from `KILN_SERVER` or the saved server within a second, else none.
 - [x] **Help and docs.** An Examples section in the main commands' help, help styled with the Ember accent and grouped into sections (clap has no subcommand groups, so `help.rs` lays out the root help), man pages (`clap_mangen`), and a generated Markdown command reference, [docs/reference/cli.md](../reference/cli.md) (`just cli-docs`; a test fails when it's stale).
 - [x] **Fix:** `kiln trigger --help` shows two defaults for `--ref`.
@@ -117,7 +117,7 @@ A local run has no web UI, so the terminal is its only interface. Today the logs
 
 **Comes after the web UI** (decided 2026-11-23): it reuses the web UI's change stream and its "my runs" queries, and stays a narrower terminal companion to it.
 
-A developer who owns many repositories, with agents pushing to all of them, gets a live view across all of them in the terminal they're already working in. It's a separate command; `kiln run` stays a plain list. It's narrow on purpose: watch, triage, act. Anything richer opens in the browser.
+A developer who owns many repositories, with agents pushing to all of them, gets a live view across all of them in the terminal they're already working in. It's a separate command; `kiln run list` stays a plain list. It's narrow on purpose: watch, triage, act. Anything richer opens in the browser.
 
 ```
 ┌ kiln · acme ────────────── mine ▾ · 3 running · 2 failed ─┐
