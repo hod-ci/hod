@@ -80,7 +80,7 @@ design/                        internal, not published
 - **Pages live in `docs/content/`,** so `node_modules`, configuration and theme code never mix with pages.
 - **`docs/examples/` stays where it is.** `crates/kiln-pipeline/tests/it/compile.rs`, `templates.rs` and the fuzz seeds read it, and pages include examples from it.
 - **`docs/pnpm-workspace.yaml` copies the UI's settings:** `minimumReleaseAge: 4320`, `strictDepBuilds`, `blockExoticSubdeps`, `allowBuilds` (only vue-demi, inside Scalar, is named, and denied). The docs are their own pnpm project, not a workspace shared with `ui/`. They have different dependencies and are checked by different jobs.
-- **Moving the internal docs** rewrites about 460 references (`docs/design` alone appeared 412 times in 231 files, mostly code comments; migration comments too, so a database that applied them needs a reset). The move is one commit made with `git mv` and a script. `git grep -E 'docs/(design|adr|research)'` must find nothing afterwards.
+- **Moving the internal docs** rewrites about 460 references (`docs/design` alone appeared 412 times in 231 files, mostly code comments; migration comments too, so a database that applied them needs a reset). The move is one commit made with `git mv` and a script. Afterwards `git grep -E 'docs/(design|adr|research)'` finds only this doc's history.
 
 ## 4. Pages
 
@@ -144,7 +144,7 @@ The site uses the web UI's tokens ([ui.md](ui.md)): Ember `#FF7A45` dark and `#D
 ### Phase 1: the site
 Built 2026-11-30 as five commits: the move, the Rspress setup, the pages and references, the API page, the pipeline reference.
 
-- [x] Move `docs/design`, `docs/adr` and `docs/research` to `design/`, `design/adr/` and `design/research/`, and rewrite every reference. The gitignored `docs/design/mockups/` and `docs/research/ci-migration/` move by hand in each checkout. Then `git grep -E 'docs/(design|adr|research)'` finds nothing, and the links checked with `ls` resolve.
+- [x] Move `docs/design`, `docs/adr` and `docs/research` to `design/`, `design/adr/` and `design/research/`, and rewrite every reference. The gitignored `docs/design/mockups/` and `docs/research/ci-migration/` move by hand in each checkout. Then that `git grep` finds only this doc, and every relative link resolves.
 - [x] Scaffold Rspress 2.1 in `docs/` (`package.json`, lockfile, `pnpm-workspace.yaml`, `rspress.config.ts` with `root: 'content'`, `.gitignore` for `content/public/openapi.json` and `doc_build/`).
 - [x] Theme tokens (section 7), just recipes and the `docs` pipeline job, with lychee on a schedule (section 8), and the licence (section 9).
 - [x] Split getting-started.md and self-hosting.md into pages (section 4), with sidebar order in `_meta.json` and a top nav in `_nav.json`; Stopping went to the Upgrading page. README, ARCHITECTURE, the Dockerfile, Compose, install.sh, the release notes and the server's quick-start hint point to the new places.
