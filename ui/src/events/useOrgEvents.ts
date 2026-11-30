@@ -1,5 +1,7 @@
 // Keeps the org's cached runs live from the event stream: a run hint
-// updates the cached list in place (a new run is added at the top), and
+// updates the cached list in place (a new run is added at the top) and
+// any cached run page; a job hint updates its run page's job and refetches
+// the job's steps if they're shown; and
 // every (re)connect or `resync` refetches the org's queries, since nothing
 // is replayed (docs/design/ui.md, section 4).
 import { useQueryClient } from '@tanstack/react-query'
@@ -7,12 +9,15 @@ import { useNavigate } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import type { Schemas } from '~/api/client'
 import { projectsQuery, recentRunsQuery } from '~/api/queries'
+import { setServerTime } from '~/lib/clock'
+import { type Applied, applyJobHint, applyRunHintToRun } from './runHints'
 import { follow } from './stream'
 import { Versions } from './versions'
 
 type RunPage = Schemas['RunPage']
 type Run = Schemas['Run']
 type RunHint = Schemas['RunHint']
+type JobHint = Schemas['JobHint']
 
 /** Applies a run hint to a cached page of runs, newest first. */
 export function applyRunHint(page: RunPage, hint: RunHint, org: string): RunPage {
@@ -59,17 +64,50 @@ export function useOrgEvents(org: string): boolean {
     const versions = new Versions()
     const runsKey = recentRunsQuery(org).queryKey
     let missing = false
+    /** Applies `f` to every cached run page of run `id`. */
+    const forRunPages = (
+      id: string,
+      f: (run: Run) => Applied,
+      after?: (key: readonly unknown[]) => void,
+    ) => {
+      const pages = qc.getQueriesData<Run>({
+        queryKey: ['orgs', org, 'projects'],
+        predicate: (q) => q.queryKey.at(-1) === 'run',
+      })
+      for (const [key, run] of pages) {
+        if (!run || run.id !== id) continue
+        const r = f(run)
+        if (r.kind === 'set') qc.setQueryData(key, r.run)
+        else if (r.kind === 'refetch') void qc.invalidateQueries({ queryKey: key })
+        after?.(key)
+      }
+    }
     return follow({
       url: `/api/v1/orgs/${encodeURIComponent(org)}/events`,
       onStatus: setLive,
-      onSync: () => {
+      onSync: (serverTime) => {
+        setServerTime(serverTime)
         missing = false
         void qc.invalidateQueries({ queryKey: ['orgs', org] })
       },
       onHint: (kind, data) => {
+        if (kind === 'job') {
+          const hint = data as JobHint
+          if (!versions.accept(hint.id, hint.version)) return
+          forRunPages(
+            hint.run,
+            (run) => applyJobHint(run, hint),
+            (key) => {
+              // Its steps and attempts, where a page shows them.
+              void qc.invalidateQueries({ queryKey: [...key.slice(0, -1), 'jobs', hint.name] })
+            },
+          )
+          return
+        }
         if (kind !== 'run') return
         const hint = data as RunHint
         if (!versions.accept(hint.id, hint.version)) return
+        forRunPages(hint.id, (run) => applyRunHintToRun(run, hint))
         // A project's first run creates it: list the projects again.
         const projects = qc.getQueryData(projectsQuery(org).queryKey)
         if (projects && !projects.projects.some((p) => p.name === hint.project)) {

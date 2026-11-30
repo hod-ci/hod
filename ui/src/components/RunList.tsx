@@ -14,8 +14,8 @@ export function RunList({ org, runs }: { org: string; runs: Run[] }) {
         <li key={r.id} className="flex h-11 items-center gap-3 px-3 text-[13px]">
           <StatusBadge look={runLook(r.status, r.result)} className="w-28 shrink-0" />
           <Link
-            to="/$org/$project"
-            params={{ org, project: r.project }}
+            to="/$org/$project/runs/$number"
+            params={{ org, project: r.project, number: r.number }}
             className="min-w-0 truncate font-medium hover:text-accent"
           >
             {r.project} <span className="font-mono text-secondary">#{r.number}</span>

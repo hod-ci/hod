@@ -14,11 +14,14 @@ import { Menu, MenuItem, MenuLabel, MenuRadioGroup, MenuRadioItem, MenuSeparator
 export function AppShell({
   org,
   project,
+  run,
   live,
   children,
 }: {
   org: string
   project?: string
+  /** A run page's run number: the page takes the whole width. */
+  run?: number
   live: boolean
   children: ReactNode
 }) {
@@ -49,10 +52,25 @@ export function AppShell({
               <Link
                 to="/$org/$project"
                 params={{ org, project }}
-                className="truncate text-primary"
-                aria-current="page"
+                className={
+                  run ? 'truncate text-secondary hover:text-primary' : 'truncate text-primary'
+                }
+                aria-current={run ? undefined : 'page'}
               >
                 {project}
+              </Link>
+            </>
+          )}
+          {project && run && (
+            <>
+              <span className="text-faint">/</span>
+              <Link
+                to="/$org/$project/runs/$number"
+                params={{ org, project, number: run }}
+                className="font-mono text-primary"
+                aria-current="page"
+              >
+                #{run}
               </Link>
             </>
           )}
@@ -62,7 +80,15 @@ export function AppShell({
           <AccountMenu />
         </div>
       </header>
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6">{children}</main>
+      <main
+        className={
+          run
+            ? 'flex w-full flex-1 flex-col px-6 py-5'
+            : 'mx-auto w-full max-w-6xl flex-1 px-4 py-6'
+        }
+      >
+        {children}
+      </main>
       <Footer />
     </div>
   )

@@ -6,7 +6,7 @@ import { recentRunsQuery } from '~/api/queries'
 import { EmptyState, ErrorPanel } from '~/components/Panels'
 import { RunList } from '~/components/RunList'
 
-export const Route = createFileRoute('/$org/$project')({
+export const Route = createFileRoute('/$org/$project/')({
   loader: ({ context, params }) => context.queryClient.ensureQueryData(recentRunsQuery(params.org)),
   component: Project,
 })

@@ -13,7 +13,10 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as OrgRouteImport } from './routes/$org'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as OrgIndexRouteImport } from './routes/$org/index'
-import { Route as OrgProjectRouteImport } from './routes/$org/$project'
+import { Route as OrgProjectIndexRouteImport } from './routes/$org/$project/index'
+import { Route as OrgProjectRunsNumberRouteImport } from './routes/$org/$project/runs/$number'
+import { Route as OrgProjectRunsNumberIndexRouteImport } from './routes/$org/$project/runs/$number/index'
+import { Route as OrgProjectRunsNumberJobsJobRouteImport } from './routes/$org/$project/runs/$number/jobs/$job'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -35,39 +38,87 @@ const OrgIndexRoute = OrgIndexRouteImport.update({
   path: '/',
   getParentRoute: () => OrgRoute,
 } as any)
-const OrgProjectRoute = OrgProjectRouteImport.update({
-  id: '/$project',
-  path: '/$project',
+const OrgProjectIndexRoute = OrgProjectIndexRouteImport.update({
+  id: '/$project/',
+  path: '/$project/',
   getParentRoute: () => OrgRoute,
 } as any)
+const OrgProjectRunsNumberRoute = OrgProjectRunsNumberRouteImport.update({
+  id: '/$project/runs/$number',
+  path: '/$project/runs/$number',
+  getParentRoute: () => OrgRoute,
+} as any)
+const OrgProjectRunsNumberIndexRoute =
+  OrgProjectRunsNumberIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => OrgProjectRunsNumberRoute,
+  } as any)
+const OrgProjectRunsNumberJobsJobRoute =
+  OrgProjectRunsNumberJobsJobRouteImport.update({
+    id: '/jobs/$job',
+    path: '/jobs/$job',
+    getParentRoute: () => OrgProjectRunsNumberRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/$org': typeof OrgRouteWithChildren
   '/login': typeof LoginRoute
-  '/$org/$project': typeof OrgProjectRoute
   '/$org/': typeof OrgIndexRoute
+  '/$org/$project/': typeof OrgProjectIndexRoute
+  '/$org/$project/runs/$number': typeof OrgProjectRunsNumberRouteWithChildren
+  '/$org/$project/runs/$number/': typeof OrgProjectRunsNumberIndexRoute
+  '/$org/$project/runs/$number/jobs/$job': typeof OrgProjectRunsNumberJobsJobRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/login': typeof LoginRoute
-  '/$org/$project': typeof OrgProjectRoute
   '/$org': typeof OrgIndexRoute
+  '/$org/$project': typeof OrgProjectIndexRoute
+  '/$org/$project/runs/$number': typeof OrgProjectRunsNumberIndexRoute
+  '/$org/$project/runs/$number/jobs/$job': typeof OrgProjectRunsNumberJobsJobRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/$org': typeof OrgRouteWithChildren
   '/login': typeof LoginRoute
-  '/$org/$project': typeof OrgProjectRoute
   '/$org/': typeof OrgIndexRoute
+  '/$org/$project/': typeof OrgProjectIndexRoute
+  '/$org/$project/runs/$number': typeof OrgProjectRunsNumberRouteWithChildren
+  '/$org/$project/runs/$number/': typeof OrgProjectRunsNumberIndexRoute
+  '/$org/$project/runs/$number/jobs/$job': typeof OrgProjectRunsNumberJobsJobRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/$org' | '/login' | '/$org/$project' | '/$org/'
+  fullPaths:
+    | '/'
+    | '/$org'
+    | '/login'
+    | '/$org/'
+    | '/$org/$project/'
+    | '/$org/$project/runs/$number'
+    | '/$org/$project/runs/$number/'
+    | '/$org/$project/runs/$number/jobs/$job'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/login' | '/$org/$project' | '/$org'
-  id: '__root__' | '/' | '/$org' | '/login' | '/$org/$project' | '/$org/'
+  to:
+    | '/'
+    | '/login'
+    | '/$org'
+    | '/$org/$project'
+    | '/$org/$project/runs/$number'
+    | '/$org/$project/runs/$number/jobs/$job'
+  id:
+    | '__root__'
+    | '/'
+    | '/$org'
+    | '/login'
+    | '/$org/'
+    | '/$org/$project/'
+    | '/$org/$project/runs/$number'
+    | '/$org/$project/runs/$number/'
+    | '/$org/$project/runs/$number/jobs/$job'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -106,24 +157,60 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof OrgIndexRouteImport
       parentRoute: typeof OrgRoute
     }
-    '/$org/$project': {
-      id: '/$org/$project'
+    '/$org/$project/': {
+      id: '/$org/$project/'
       path: '/$project'
-      fullPath: '/$org/$project'
-      preLoaderRoute: typeof OrgProjectRouteImport
+      fullPath: '/$org/$project/'
+      preLoaderRoute: typeof OrgProjectIndexRouteImport
       parentRoute: typeof OrgRoute
+    }
+    '/$org/$project/runs/$number': {
+      id: '/$org/$project/runs/$number'
+      path: '/$project/runs/$number'
+      fullPath: '/$org/$project/runs/$number'
+      preLoaderRoute: typeof OrgProjectRunsNumberRouteImport
+      parentRoute: typeof OrgRoute
+    }
+    '/$org/$project/runs/$number/': {
+      id: '/$org/$project/runs/$number/'
+      path: '/'
+      fullPath: '/$org/$project/runs/$number/'
+      preLoaderRoute: typeof OrgProjectRunsNumberIndexRouteImport
+      parentRoute: typeof OrgProjectRunsNumberRoute
+    }
+    '/$org/$project/runs/$number/jobs/$job': {
+      id: '/$org/$project/runs/$number/jobs/$job'
+      path: '/jobs/$job'
+      fullPath: '/$org/$project/runs/$number/jobs/$job'
+      preLoaderRoute: typeof OrgProjectRunsNumberJobsJobRouteImport
+      parentRoute: typeof OrgProjectRunsNumberRoute
     }
   }
 }
 
+interface OrgProjectRunsNumberRouteChildren {
+  OrgProjectRunsNumberIndexRoute: typeof OrgProjectRunsNumberIndexRoute
+  OrgProjectRunsNumberJobsJobRoute: typeof OrgProjectRunsNumberJobsJobRoute
+}
+
+const OrgProjectRunsNumberRouteChildren: OrgProjectRunsNumberRouteChildren = {
+  OrgProjectRunsNumberIndexRoute: OrgProjectRunsNumberIndexRoute,
+  OrgProjectRunsNumberJobsJobRoute: OrgProjectRunsNumberJobsJobRoute,
+}
+
+const OrgProjectRunsNumberRouteWithChildren =
+  OrgProjectRunsNumberRoute._addFileChildren(OrgProjectRunsNumberRouteChildren)
+
 interface OrgRouteChildren {
-  OrgProjectRoute: typeof OrgProjectRoute
   OrgIndexRoute: typeof OrgIndexRoute
+  OrgProjectIndexRoute: typeof OrgProjectIndexRoute
+  OrgProjectRunsNumberRoute: typeof OrgProjectRunsNumberRouteWithChildren
 }
 
 const OrgRouteChildren: OrgRouteChildren = {
-  OrgProjectRoute: OrgProjectRoute,
   OrgIndexRoute: OrgIndexRoute,
+  OrgProjectIndexRoute: OrgProjectIndexRoute,
+  OrgProjectRunsNumberRoute: OrgProjectRunsNumberRouteWithChildren,
 }
 
 const OrgRouteWithChildren = OrgRoute._addFileChildren(OrgRouteChildren)

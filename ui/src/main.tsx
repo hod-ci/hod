@@ -3,6 +3,7 @@ import { createRouter, RouterProvider } from '@tanstack/react-router'
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { isUnauthorized } from './api/client'
+import { seedFirstScreen } from './api/first'
 import { TooltipProvider } from './components/Tooltip'
 import { routeTree } from './routeTree.gen'
 import './styles/app.css'
@@ -25,6 +26,9 @@ const queryClient: QueryClient = new QueryClient({
     },
   },
 })
+
+// A run page's data, put into the page by the server: no request for it.
+seedFirstScreen(queryClient)
 
 const router = createRouter({
   routeTree,

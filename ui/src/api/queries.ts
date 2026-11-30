@@ -1,6 +1,7 @@
 // What the screens read, as TanStack Query options: cached data shows at
 // once and refreshes in the background; the event stream keeps it current
-// (events/useOrgEvents.ts).
+// (events/useOrgEvents.ts). Every key starts with ['orgs', org], which a
+// reconnect refetches.
 import { queryOptions } from '@tanstack/react-query'
 import { api, call } from './client'
 
@@ -23,5 +24,33 @@ export const recentRunsQuery = (org: string) =>
     queryFn: () =>
       call(
         api.GET('/api/v1/orgs/{org}/runs', { params: { path: { org }, query: { limit: 100 } } }),
+      ),
+  })
+
+/** The key every query about one run starts with. */
+export const runKey = (org: string, project: string, number: number) =>
+  ['orgs', org, 'projects', project, 'runs', number] as const
+
+/** A run with its jobs. */
+export const runQuery = (org: string, project: string, number: number) =>
+  queryOptions({
+    queryKey: [...runKey(org, project, number), 'run'] as const,
+    queryFn: () =>
+      call(
+        api.GET('/api/v1/orgs/{org}/projects/{project}/runs/{number}', {
+          params: { path: { org, project, number } },
+        }),
+      ),
+  })
+
+/** A job of a run, with its attempts, steps and services. */
+export const jobQuery = (org: string, project: string, number: number, job: string) =>
+  queryOptions({
+    queryKey: [...runKey(org, project, number), 'jobs', job] as const,
+    queryFn: () =>
+      call(
+        api.GET('/api/v1/orgs/{org}/projects/{project}/runs/{number}/jobs/{job}', {
+          params: { path: { org, project, number, job } },
+        }),
       ),
   })

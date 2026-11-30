@@ -20,10 +20,15 @@ export const Route = createFileRoute('/$org')({
 
 function OrgLayout() {
   const { org } = Route.useParams()
-  const { project } = useParams({ strict: false })
+  const { project, number } = useParams({ strict: false })
   const live = useOrgEvents(org)
   return (
-    <AppShell org={org} live={live} {...(project ? { project } : {})}>
+    <AppShell
+      org={org}
+      live={live}
+      {...(project ? { project } : {})}
+      {...(project && number ? { run: number } : {})}
+    >
       <Outlet />
     </AppShell>
   )
