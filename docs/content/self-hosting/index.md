@@ -22,7 +22,7 @@ curl localhost:8080/readyz    # ok
 Start a run by hand:
 
 ```sh
-kiln login http://localhost:8080   # asks for the admin token; saved in ~/.config/kiln/hosts.yaml
+echo "$KILN_ADMIN_TOKEN" | kiln login http://localhost:8080 --with-token   # saved in ~/.config/kiln/hosts.yaml
 kiln run trigger --repo https://github.com/acme/app --sha <full SHA> [--ref main]
 kiln run list                # recent runs
 kiln logs app#1 -f            # follow a run's job logs until it ends

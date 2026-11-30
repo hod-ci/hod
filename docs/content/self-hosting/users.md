@@ -1,6 +1,6 @@
 ---
 title: Users and roles
-description: "Signing in, org and project roles, role rules, public projects and the audit log."
+description: "Signing in, org and project roles, role rules, public projects, personal tokens, re-authentication and the audit log."
 ---
 
 # Users and roles
@@ -46,3 +46,20 @@ curl -H "$AUTH" -X PATCH $API/orgs/default/projects/app -d '{"public": true}' -H
 ```
 
 Changes are recorded in the org's audit log (`GET /orgs/default/audit`).
+
+## Personal tokens and `kiln login`
+
+People use the CLI with **personal tokens** (`kpat_…`). A token works in one org, does what its user may there but no more than its role (`read`, `run`, `manage` or `owner`), and always expires: in 30 days unless asked otherwise, and never later than the org allows (365 days unless an owner changes it with `PATCH /orgs/default` and `{"token_max_days": 90}`). It stops working when it's revoked, when its user leaves the org, and when the user is disabled.
+
+```sh
+kiln login https://ci.example.com              # approve a token in the browser; saved in ~/.config/kiln/hosts.yaml
+kiln login https://ci.example.com --org beta   # a token for another org on the same server
+kiln token create --role run --days 7          # print a token for a script, once
+kiln token list                                # yours; --all: everyone's (owners)
+kiln token revoke <id>
+kiln logout                                    # forgets the server and revokes its tokens
+```
+
+`kiln login` listens on `127.0.0.1` and opens the server's `/cli-login` page, where you approve the token; the browser then hands the CLI a one-time code it trades for the token (the RFC 8252 loopback flow, with PKCE). There's no device-code flow: it lets an attacker get a victim to approve the attacker's session. On a machine without a browser, make a token elsewhere and pipe it in with `kiln login <url> --with-token`.
+
+**Re-authentication.** Writing secrets, creating runner registration tokens, changing members or org settings, and minting a token need a sign-in less than 10 minutes old when done from the web UI: the UI sends you back through your identity provider first. OIDC providers are asked to sign you in again (`prompt=login`, `max_age=0`), and Kiln checks the ID token's `auth_time`. GitHub can't be asked that: it shows its account picker, so a person has to click, but a browser signed in to GitHub isn't asked for a password. Tokens, and the admin token, aren't asked to re-authenticate: as with GitHub's sudo mode, they're credentials made on purpose, and only a browser session can mint one.

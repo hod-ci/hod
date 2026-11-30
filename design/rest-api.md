@@ -15,7 +15,7 @@ The public API of `kiln-server`: what the `kiln` CLI, the web UI, scripts and in
   - **Until Kiln 0.1, v1 may break.** Nothing outside this repository calls the API yet, so a breaking change changes v1 in place, and `just breaking` is expected to flag it once.
   - From 0.1, a breaking change means `/api/v2`, served alongside v1 for a while.
 - **Resources are named by people's names, not IDs:** `/orgs/{org}/projects/{project}/runs/{number}`, as Buildkite does. Runs still have UUIDs (`id`), but URLs use the project's run number. Org and project names are `[A-Za-z0-9._-]`, so they appear in paths unescaped.
-- **Auth:** `Authorization: Bearer <token>`, or, from the web UI, a session cookie (section 7). Every route checks the caller's roles ([auth.md](auth.md), sections 2 and 3): the admin token, and sessions it signed in, may do anything; a user's session gets their org and project roles; and anyone may read a public project's runs, logs and files without a token (those `GET` operations list an empty security requirement in the OpenAPI document). A caller who can't see a project gets 404, one who can but lacks the role 403 (`needs the run role on the project`), and one who isn't signed in 401. Sign-in through identity providers and personal `kpat_` tokens come in phases A2 and A3. `/healthz`, `/readyz`, `/api/v1/openapi.json`, the runner downloads, signed blob URLs and each org's OIDC issuer (`/oidc/{org}/.well-known/openid-configuration` and `/oidc/{org}/jwks`, outside `/api/v1`, [ADR-0019](adr/0019-oidc-issuer.md)) need no token. Forge webhooks (`POST /orgs/{org}/webhooks/{forgejo,github,gitlab}`) carry no token either: the forge signs their body with the webhook secret instead ([forges.md](forges.md)). The git proxy (`/git/{job}/…`) takes job and push tokens ([ADR-0014](adr/0014-git-through-the-server.md)).
+- **Auth:** `Authorization: Bearer <token>`, or, from the web UI, a session cookie (section 7). Every route checks the caller's roles ([auth.md](auth.md), sections 2 and 3): the admin token, and sessions it signed in, may do anything; a user's session gets their org and project roles; and anyone may read a public project's runs, logs and files without a token (those `GET` operations list an empty security requirement in the OpenAPI document). A caller who can't see a project gets 404, one who can but lacks the role 403 (`needs the run role on the project`), and one who isn't signed in 401. People sign in through identity providers (phase A2), and the CLI acts with personal `kpat_` tokens: their user's roles, capped at the token's role, in the token's one org (phase A3, [auth.md](auth.md), section 6). Some changes made through a session need a recent sign-in (step-up): 401 with the problem code `reauth` (section 2). `/healthz`, `/readyz`, `/api/v1/openapi.json`, the runner downloads, signed blob URLs and each org's OIDC issuer (`/oidc/{org}/.well-known/openid-configuration` and `/oidc/{org}/jwks`, outside `/api/v1`, [ADR-0019](adr/0019-oidc-issuer.md)) need no token. Forge webhooks (`POST /orgs/{org}/webhooks/{forgejo,github,gitlab}`) carry no token either: the forge signs their body with the webhook secret instead ([forges.md](forges.md)). The git proxy (`/git/{job}/…`) takes job and push tokens ([ADR-0014](adr/0014-git-through-the-server.md)).
 - **JSON:** snake_case field names; timestamps are RFC 3339 strings in UTC, `null` when unset; statuses are lowercase strings from a fixed set. Request bodies reject unknown fields, so typos fail loudly.
 - **Actions** that aren't plain create, read, update or delete are `POST` to a verb under the resource: `POST …/runs/{number}/cancel`, `POST …/runs/{number}/rerun`.
 - **Status and result:** a run's and a job's `status` says where it is (`queued`, `waiting`, `running`, `canceling`, `ended`, ...); once `ended`, `result` says how it ended (`null` until then), and a job's `reason_code` why it didn't succeed ([server-state.md](server-state.md), section 3). `reason` is the same for people. Clients check `status == "ended"`, not a list of final statuses.
@@ -32,7 +32,7 @@ Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details, `
 | Status | When |
 |---|---|
 | 400 | Malformed request: bad JSON, unknown or missing fields, bad values (SHA, ref, URL scheme, limit, cursor), a pipeline that doesn't compile |
-| 401 | No token (with `WWW-Authenticate: Bearer`) |
+| 401 | No token (with `WWW-Authenticate: Bearer`); an expired, revoked or mistyped personal token; a session that ended, or whose sign-in is too old for this change (`code: reauth`) |
 | 403 | Wrong token |
 | 404 | Unknown org, project, run, job, attempt or route |
 | 409 | The resource's state doesn't allow it: rerunning a run that hasn't ended, a schedule name that's taken, a secret that kept changing while it was set |
@@ -40,7 +40,7 @@ Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details, `
 | 503 | The server can't do it as configured: storing a secret without a secrets key (`KILN_SECRETS_KEY_FILE`) |
 | 500 | A server failure. The detail is generic, and the cause is in the server log |
 
-`type` stays `about:blank` until clients need to tell problems apart beyond the status; then we add problem type URIs.
+`type` stays `about:blank` until clients need to tell problems apart beyond the status; then we add problem type URIs. Meanwhile an optional `code` names the few problems a program acts on: `reauth`, a 401 for a session whose sign-in is older than 10 minutes, on a change that needs a recent one ([auth.md](auth.md), section 6). The web UI signs in again through the session's provider, then comes back.
 
 ## 3. Pagination
 
@@ -70,6 +70,12 @@ Lists are paginated from the start, because adding pagination later breaks clien
 | `POST /sessions/codes` | Experimental. A one-time code for signing a browser in: `{code, expires_at}`, good once, for 60 s. `kiln ui` opens `/login?code=…` with it (section 7) |
 | `POST /sessions` | Experimental, no token. Sign a browser in with `{code}` or `{token}` (the admin token): 204 with the session cookie; 403 for a code or token that isn't valid |
 | `DELETE /sessions/current` | Experimental. Sign out: deletes the session and clears its cookie. 204 |
+| `POST /orgs/{org}/tokens` | Members, from a browser session signed in under 10 minutes ago; never a token. Mint a personal token for yourself: `{name, role?, days?}` → 201 `{token, info}`. `role` (`read`, `run`, `manage`, `owner`) is at most what your org role allows, and the default; `days` is 30 by default, at most the org's `token_max_days` |
+| `GET /orgs/{org}/tokens?all=` | Your tokens in the org, newest first, never their secrets; `all=true` (owners) everyone's |
+| `DELETE /orgs/{org}/tokens/{id}` | Revoke your own token, or as an owner anyone's: 204. A token may revoke itself (`kiln logout`). Its open streams end |
+| `GET /tokens/current` | The personal token the request was sent with: `{id, org, name, role, user, user_name, created_at, expires_at, last_used_at}`; 404 for anything else |
+| `POST /orgs/{org}/tokens/cli-codes` | As `POST /orgs/{org}/tokens`. Approve a token `kiln login` asked for: `{port, state, code_challenge, name, role?, days?}` → 201 `{redirect}`, `http://127.0.0.1:<port>/callback?code=kcli_…&state=…` (the port is 1024 to 65535; the host is always 127.0.0.1) |
+| `POST /tokens/exchange` | No token. Trade `{code, code_verifier}` for the token (201 `{token, info}`): the code works once, within a minute, and only with the verifier whose base64url SHA-256 was the challenge (RFC 7636 S256). A wrong verifier uses the code up |
 | `GET /orgs/{org}/events?project=&run=` | Experimental. Changes to runs and jobs as Server-Sent Events that hint at them: the org's, one project's, or one run's (`run` is a number and needs `project`) (section 6) |
 | `POST /orgs/{org}/webhooks/forgejo` | A Forgejo webhook, signed (`X-Forgejo-Signature`) instead of the admin token. Stored and answered at once: 202 with the delivery (`pending`, or `ignored` with its `reason`); 200 with the stored one for a redelivery; 401 for a bad signature; 404 when no Forgejo is configured. Pushes and pull requests become runs in the background ([forges.md](forges.md)) |
 | `POST /orgs/{org}/webhooks/github` | A GitHub App's webhook, signed with the App's webhook secret (`X-Hub-Signature-256`). As Forgejo's; "Re-run" on a check run or suite reruns jobs, a redelivery of a failed delivery is processed again, and the check events Kiln's own check runs cause are answered 204 without being stored ([forges.md](forges.md), section 8) |
@@ -154,7 +160,7 @@ Experimental. The web UI signs in with a cookie, not a token kept in the browser
 
 ## 8. Not yet
 
-- Per-user and per-org tokens, and permissions.
+- Service accounts: org-owned tokens that outlive a person.
 - Problem type URIs.
 - `ETag` and conditional requests.
 - An HTML page rendering the OpenAPI document.

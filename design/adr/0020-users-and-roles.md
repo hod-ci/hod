@@ -33,7 +33,7 @@ One admin token (`KILN_ADMIN_TOKEN`) authorizes every API route in every org, an
   - project `manage > run > read`, with an org default for members.
 
   The highest grant wins. An optional per-org CEL rule maps sign-in claims to org roles at each sign-in.
-- **Personal tokens** are scoped to one org, capped at the user's role, and always expire.
+- **Personal tokens** are scoped to one org, capped at the user's role and at their own role (`read < run < manage < owner`), and always expire. They act without step-up re-authentication, as GitHub's tokens skip sudo mode; only a browser session signed in under 10 minutes ago mints one, so a stolen session cookie alone can't (the CircleCI lesson).
 - **Authorization is one hand-written function** in a pure `kiln-auth` crate, `authorize(principal, grants, action)`, over an exhaustive `Action` enum. Handlers get an org or project only through a proof value that function's checks produce, so a missing check doesn't compile.
 - **Public projects** are opt-in: anonymous visitors may read their runs, logs and files.
 
