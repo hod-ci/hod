@@ -213,7 +213,7 @@ pub struct Query {
 
 impl Query {
     /// The matcher, or why the expression is no good.
-    pub fn matcher(&self) -> Result<regex::Regex, String> {
+    pub fn matcher(&self) -> Result<regex::Regex, regex::Error> {
         let pattern = if self.regex {
             self.q.clone()
         } else {
@@ -225,7 +225,6 @@ impl Query {
             .size_limit(1 << 20)
             .dfa_size_limit(1 << 20)
             .build()
-            .map_err(|e| e.to_string())
     }
 }
 
