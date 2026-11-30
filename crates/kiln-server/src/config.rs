@@ -7,7 +7,8 @@ use secrecy::SecretString;
 use serde::Deserialize;
 
 /// Where the quick start lives, for error messages.
-const QUICK_START: &str = "see the quick start in docs/self-hosting.md (docker compose up)";
+const QUICK_START: &str =
+    "see the quick start in docs/content/self-hosting/index.md (docker compose up)";
 
 /// The server's configuration. Its secrets print as `[REDACTED]`.
 #[derive(Debug, Clone)]

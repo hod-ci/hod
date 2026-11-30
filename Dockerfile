@@ -64,7 +64,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 
 # What the runtime image needs a shell to make, which it has none of: the
 # directory for blobs and state, owned by kiln (uid 10001), and the runners.
-# The server hands these out (docs/self-hosting.md); the image's own runner
+# The server hands these out (docs/content/self-hosting/runners.md); the image's own runner
 # is the one for its architecture.
 FROM debian:13-slim AS rootfs
 COPY --from=runners /runners /rootfs/usr/share/kiln/runners
@@ -82,7 +82,7 @@ COPY --from=rootfs --chown=10001:10001 /rootfs/var/lib/kiln /var/lib/kiln
 COPY --from=build /usr/local/bin/kiln-server /usr/local/bin/kiln /usr/local/bin/
 # Licences: Kiln's own and those of the code compiled into it. The Debian
 # packages of the base image carry theirs in /usr/share/doc/<package>/
-# (docs/self-hosting.md, Licences).
+# (docs/content/self-hosting/licences.md).
 COPY LICENSE /usr/share/doc/kiln/
 COPY LICENSES /usr/share/doc/kiln/LICENSES
 COPY --from=build /THIRD-PARTY-NOTICES.txt /usr/share/doc/kiln/

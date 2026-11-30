@@ -1,0 +1,18 @@
+[
+  "index",
+  "configuration",
+  "database",
+  "runners",
+  "forgejo",
+  "gitlab",
+  "github",
+  "tls",
+  "secrets",
+  "oidc",
+  "components",
+  "web-ui",
+  "users",
+  "rest-api",
+  "upgrading",
+  "licences"
+]

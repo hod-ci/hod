@@ -32,7 +32,7 @@ The ready-made branch/tag/SHA values, the default branch and per-job path globs 
 
 - **GitHub** has two pages: contexts (`github.ref`, usable in expressions anywhere) and default env vars (`GITHUB_REF`, only on the runner). Each env var is mapped to its context. `GITHUB_*` and `RUNNER_*` can't be overwritten; an attempt is silently ignored. ([variables reference](https://docs.github.com/actions/reference/variables-reference))
 - **GitLab** has one table of about 150 variables, with an availability column: *pre-pipeline* (usable in `rules`), *pipeline*, and *job-only*. The column is useful; the size is the warning. ([predefined variables](https://docs.gitlab.com/ci/variables/predefined_variables))
-- **Kubernetes** groups CEL functions into libraries and marks each with the version it arrived in. ([CEL in Kubernetes](https://www.kubernetes.io/docs/reference/using-api/cel))
+- **Kubernetes** groups CEL functions into libraries and marks each with the version it arrived in. ([CEL in Kubernetes](https://www.kubernetes.io/docs/content/reference/using-api/cel))
 - **Earthly** built-in args must be declared before use (`ARG EARTHLY_GIT_SHORT_HASH`) and can't be overridden. ([builtin args](https://docs.earthly.dev/docs/earthfile/builtin-args))
 
 ## Path filters when the changes are unknown

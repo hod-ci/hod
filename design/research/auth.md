@@ -452,7 +452,7 @@ Claims come from vendor docs read on 2026-11-30, unless marked otherwise. A clai
   - [Oso (archived library)](https://github.com/osohq/oso)
   - [Zanzibar](https://research.google/pubs/pub48190/)
   - [GCP IAM Conditions](https://docs.cloud.google.com/iam/docs/conditions-overview)
-  - [Kubernetes ValidatingAdmissionPolicy](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/)
+  - [Kubernetes ValidatingAdmissionPolicy](https://kubernetes.io/docs/content/reference/access-authn-authz/validating-admission-policy/)
 - Identity and sessions:
   - [RFC 8628](https://www.rfc-editor.org/rfc/rfc8628), [RFC 8252](https://www.rfc-editor.org/rfc/rfc8252)
   - [Storm-2372](https://www.microsoft.com/en-us/security/blog/2025/02/13/storm-2372-conducts-device-code-phishing-campaign/)

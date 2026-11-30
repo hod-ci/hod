@@ -142,7 +142,7 @@ When the server assigns a job (`crates/kiln-server/src/runners/secrets.rs`), it 
 - [x] Docs:
   - "the job is the boundary", with a build-then-publish example, `docs/examples/kiln-pipeline-secrets.yaml`, which a test compiles (`the_docs_examples_compile`);
   - pipeline-format.md and execution.md updated;
-  - `kiln secret` in the reference (`docs/reference/cli.md`, generated).
+  - `kiln secret` in the reference (`docs/content/reference/cli.md`, generated).
 - Left as it is: a host job *without* secrets may still run beside a Docker job that has some, and the runner's user can reach that job's container through Docker. Run host jobs on runners of their own when that matters.
 
 **Done when:** two host jobs, one with secrets, never overlap; and the examples pass `kiln validate`.
@@ -160,7 +160,7 @@ Decided with the user on 2026-11-27, from [design/research/oidc.md](research/oid
 - [x] **Fork runs get no identity,** checked at assignment and at every mint. There is no Kiln-side release rule: the trust policy is the rule.
 - [x] **`kiln local run`** signs nothing: each grant needs `--identity NAME=cmd:…` (run again before the token expires) or `file:…`.
 
-**Done:** a step on a real runner logs in to a real Vault's JWT auth with its token, and a role bound to another project's subject refuses it (`a_step_logs_in_to_vault_with_its_oidc_token`). [docs/self-hosting.md](../docs/self-hosting.md) shows AWS, GCP, Azure and Vault trust policies that check `sub` and `aud`.
+**Done:** a step on a real runner logs in to a real Vault's JWT auth with its token, and a role bound to another project's subject refuses it (`a_step_logs_in_to_vault_with_its_oidc_token`). [docs/self-hosting.md](../docs/content/self-hosting/index.md) shows AWS, GCP, Azure and Vault trust policies that check `sub` and `aud`.
 
 ## 7. The job is the boundary
 

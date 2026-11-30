@@ -36,35 +36,64 @@ fn validate_ok() {
     );
 }
 
-/// The pipelines in the README and the getting-started guide compile, so
-/// they can't drift from the format.
+/// The docs site's pages (docs/content), recursively.
+fn doc_pages() -> Vec<PathBuf> {
+    fn walk(dir: &std::path::Path, out: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(&path, out);
+            } else if matches!(
+                path.extension().and_then(|e| e.to_str()),
+                Some("md" | "mdx")
+            ) {
+                out.push(path);
+            }
+        }
+    }
+    let mut pages = Vec::new();
+    walk(&repo().join("docs/content"), &mut pages);
+    pages.sort();
+    pages
+}
+
+/// The pipelines in the README and in the docs compile, so they can't
+/// drift from the format.
 #[test]
 fn doc_pipelines_validate() {
+    let mut docs = vec![repo().join("README.md")];
+    docs.extend(doc_pages());
     let mut pipelines = Vec::new();
-    for (doc, min) in [("README.md", 1), ("docs/getting-started.md", 4)] {
-        let text = std::fs::read_to_string(repo().join(doc)).unwrap();
-        let found: Vec<String> = text
-            .split("```yaml\n")
-            .skip(1)
-            .filter_map(|b| b.split("```").next())
-            .filter(|b| b.lines().any(|l| l == "version: 0"))
-            .map(str::to_owned)
-            .collect();
-        assert!(found.len() >= min, "{doc}: {} pipelines", found.len());
-        pipelines.extend(found);
+    for doc in &docs {
+        let text = std::fs::read_to_string(doc).unwrap();
+        pipelines.extend(
+            text.split("```yaml\n")
+                .skip(1)
+                .filter_map(|b| b.split("```").next())
+                .filter(|b| b.lines().any(|l| l == "version: 0"))
+                .map(|p| (doc.clone(), p.to_owned())),
+        );
     }
-    for (i, p) in pipelines.iter().enumerate() {
+    // The README's, the home page's and the getting-started pages' at least.
+    assert!(pipelines.len() >= 6, "{} pipelines", pipelines.len());
+    for (i, (doc, p)) in pipelines.iter().enumerate() {
         let file = temp_file(&format!("doc-pipeline-{i}.yaml"), p);
         let out = kiln(&["validate", "--file", &file]);
-        assert!(out.status.success(), "{p}\n{}", text(&out.stderr));
+        assert!(
+            out.status.success(),
+            "{}:\n{p}\n{}",
+            doc.display(),
+            text(&out.stderr)
+        );
     }
 }
 
-/// The getting-started guide's table lists every event field and every
+/// The page on writing a first pipeline lists every event field and every
 /// variable Kiln sets.
 #[test]
-fn getting_started_lists_every_event_field_and_variable() {
-    let guide = std::fs::read_to_string(repo().join("docs/getting-started.md")).unwrap();
+fn docs_list_every_event_field_and_variable() {
+    const PAGE: &str = "docs/content/start/first-pipeline.md";
+    let guide = std::fs::read_to_string(repo().join(PAGE)).unwrap();
     let proto = std::fs::read_to_string(repo().join("proto/kiln/v1/event.proto")).unwrap();
     let event = proto
         .split("message Event {")
@@ -89,10 +118,7 @@ fn getting_started_lists_every_event_field_and_variable() {
             .map(|v| format!("`{v}`"))
             .filter(|v| !guide.contains(v.as_str())),
     );
-    assert!(
-        missing.is_empty(),
-        "missing from getting-started.md: {missing:?}"
-    );
+    assert!(missing.is_empty(), "missing from {PAGE}: {missing:?}");
 }
 
 #[test]

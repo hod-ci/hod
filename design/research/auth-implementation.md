@@ -271,7 +271,7 @@ pub enum Visible { All, Projects(Vec<ProjectId>) /* or a member's user id for a 
 - **Other crates:** [`openid`](https://crates.io/api/v1/crates/openid), [`jwt-simple`](https://docs.rs/crate/jwt-simple/latest/source/Cargo.toml), [`josekit`](https://crates.io/api/v1/crates/josekit), [`oidc-jwt-validator`](https://crates.io/api/v1/crates/oidc-jwt-validator).
 - **Prior art:**
   - [Vaultwarden `auth.rs`](https://github.com/dani-garcia/vaultwarden/blob/main/src/auth.rs)
-  - [Meilisearch API keys](https://www.meilisearch.com/docs/reference/api/keys)
+  - [Meilisearch API keys](https://www.meilisearch.com/docs/content/reference/api/keys)
   - [GitHub's token formats](https://github.blog/engineering/platform-security/behind-githubs-new-authentication-token-formats/)
   - [cedar-agent](https://github.com/permitio/cedar-agent)
 - **Postgres:** [row security policies](https://www.postgresql.org/docs/current/ddl-rowsecurity.html), [ALTER TABLE](https://www.postgresql.org/docs/current/sql-altertable.html), [set_config](https://www.postgresql.org/docs/current/functions-admin.html), [SET](https://www.postgresql.org/docs/current/sql-set.html).

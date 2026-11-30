@@ -1,0 +1,5 @@
+[
+  { "text": "Get started", "link": "/start/", "activeMatch": "^/start/" },
+  { "text": "Self-hosting", "link": "/self-hosting/", "activeMatch": "^/self-hosting/" },
+  { "text": "Reference", "link": "/reference/pipeline", "activeMatch": "^/reference/" }
+]

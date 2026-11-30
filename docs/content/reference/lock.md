@@ -1,7 +1,12 @@
+---
+title: kiln.lock
+description: "The lock file that pins the published components and templates a pipeline uses."
+---
+
 # kiln.lock
 
 `kiln.lock`, at the repository root, pins the published components a
-pipeline uses (design/components.md, section 8). `kiln component
+pipeline uses. `kiln component
 update` writes it; the compiler refuses a published `uses:` that isn't in
 it. Local components (`uses: ./…`) need no entry: the commit pins them.
 Templates (a job's `uses:`) are locked the same way, and so are the

@@ -2,7 +2,7 @@
 
 Planned 2026-11-30, not built. Two phases: the site (phase 1) and a JSON Schema for pipeline files (phase 2). Hosting waits for the repo to go public, and versioned docs for the first stable release. The tool choice is [ADR-0021](adr/0021-rspress-docs-site.md).
 
-Kiln's user docs are loose Markdown files today: [getting-started.md](../docs/getting-started.md), [self-hosting.md](../docs/self-hosting.md) and [reference/](../docs/reference/). They sit in `docs/` next to the internal docs (ADRs, design docs, research), and nothing turns them into a site. This plan gives Kiln a docs site built from the repository, keeps the reference generated from the code, and makes every page readable by coding agents as well as people.
+Kiln's user docs are loose Markdown files today: `docs/getting-started.md`, `docs/self-hosting.md` and `docs/reference/`. They sit in `docs/` next to the internal docs (ADRs, design docs, research), and nothing turns them into a site. This plan gives Kiln a docs site built from the repository, keeps the reference generated from the code, and makes every page readable by coding agents as well as people.
 
 ## 1. Practice in 2026
 

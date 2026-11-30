@@ -100,11 +100,11 @@ docs-build: docs-install
 docs-check: docs-install
     cd docs && pnpm check && pnpm licences && pnpm build
 
-# Write the CLI's and the runner's Markdown references (docs/reference/cli.md,
+# Write the CLI's and the runner's Markdown references (docs/content/reference/cli.md,
 # runner.md) and the CLI's man pages (target/man) from their command trees
 cli-docs:
-    cargo run --quiet -p kiln -- __docs --markdown docs/reference/cli.md --man target/man
-    cargo run --quiet -p kiln-runner -- __docs --markdown docs/reference/runner.md
+    cargo run --quiet -p kiln -- __docs --markdown docs/content/reference/cli.md --man target/man
+    cargo run --quiet -p kiln-runner -- __docs --markdown docs/content/reference/runner.md
 
 # Build cel-go's checker as a WebAssembly module (ADR-0002). Cargo builds it
 # by itself (crates/kiln-cel/build.rs); this is for CI jobs without Go, which
@@ -371,5 +371,5 @@ release version *kiln_run_args:
     prerelease=()
     [[ $version == *-* ]] && prerelease=(--prerelease)
     gh release create "$tag" -R itayporezky/kiln --verify-tag "${prerelease[@]}" --title "kiln $version" \
-        --notes "Static Linux binaries of the kiln CLI and kiln-runner (x86_64 and aarch64). Install with: \`gh release download $tag -R itayporezky/kiln -p install.sh -O - | KILN_VERSION=$version sh\`. See docs/getting-started.md." \
+        --notes "Static Linux binaries of the kiln CLI and kiln-runner (x86_64 and aarch64). Install with: \`gh release download $tag -R itayporezky/kiln -p install.sh -O - | KILN_VERSION=$version sh\`. See docs/content/start/index.md." \
         "$tmp"/out/dist/dist/*.tar.gz "$tmp/out/dist/dist/SHA256SUMS" install.sh

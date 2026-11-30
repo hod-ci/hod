@@ -8,7 +8,7 @@ default_stages = ["pre-commit"]
 # (just gen, just openapi, just cli-docs, just sqlx-prepare). Fuzz seeds and
 # kiln-log's corpus of terminal output are raw inputs, byte for byte; the
 # corpus snapshots are what insta writes.
-exclude = '^(crates/kiln-proto/src/(gen|connect)/|crates/kiln-proto/descriptors\.binpb|\.sqlx/|api/openapi\.json|docs/reference/cli\.md|fuzz/seeds/|crates/kiln-log/tests/(corpus|it/snapshots)/)'
+exclude = '^(crates/kiln-proto/src/(gen|connect)/|crates/kiln-proto/descriptors\.binpb|\.sqlx/|api/openapi\.json|docs/content/reference/(cli|runner)\.md|fuzz/seeds/|crates/kiln-log/tests/(corpus|it/snapshots)/)'
 
 [[repos]]
 repo = "builtin"

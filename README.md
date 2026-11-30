@@ -58,7 +58,7 @@ kiln plan       # what would run for a push to this branch, and why
 kiln local run  # run it in Docker
 ```
 
-[Getting started](docs/getting-started.md) walks through a first pipeline, events, caches, files, and how GitHub Actions maps to Kiln.
+[Getting started](docs/content/start/index.md) walks through a first pipeline, events, caches, files, and how GitHub Actions maps to Kiln.
 
 ## Self-hosting
 
@@ -67,14 +67,17 @@ cp .env.example .env          # set KILN_ADMIN_TOKEN and KILN_RUNNER_TOKEN
 docker compose up --build     # the server, a runner and Postgres
 ```
 
-[Self-hosting](docs/self-hosting.md) covers configuration, the database, runners, Forgejo, the GitHub App, GitLab, TLS, secrets, OIDC identity and the REST API.
+[Self-hosting](docs/content/self-hosting/index.md) covers configuration, the database, runners, Forgejo, the GitHub App, GitLab, TLS, secrets, OIDC identity and the REST API.
 
 ## Documentation
 
+The user docs in `docs/content/` are also a site: `just docs-dev` serves it locally.
+
 | | |
 |---|---|
-| [Getting started](docs/getting-started.md) | Install `kiln`, write and run a first pipeline |
-| [Self-hosting](docs/self-hosting.md) | Run the server and runners |
+| [Getting started](docs/content/start/index.md) | Install `kiln`, write and run a first pipeline |
+| [Self-hosting](docs/content/self-hosting/index.md) | Run the server and runners |
+| [Reference](docs/content/reference/) | The pipeline format, the CLI, the runner, `kiln.lock` and the REST API |
 | [VISION.md](VISION.md) | Why Kiln exists, who it's for, non-goals |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | How the server, runners and CLI fit together; milestones |
 | [design/](design/) | Designs per area, starting with the [pipeline format](design/pipeline-format.md) |
