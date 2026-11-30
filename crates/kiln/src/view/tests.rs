@@ -48,6 +48,8 @@ fn run() -> Run {
         trigger: "push".into(),
         sha: "0123456789abcdef0123456789abcdef01234567".into(),
         git_ref: "refs/heads/main".into(),
+        title: String::new(),
+        actor: String::new(),
         created_at: t(0),
         started_at: Some(t(2)),
         finished_at: Some(t(92)),

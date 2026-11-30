@@ -222,7 +222,7 @@ export interface paths {
       path?: never
       cookie?: never
     }
-    /** List a project's runs, newest first, without their jobs. */
+    /** List a project's runs, newest first, with their jobs' summaries. */
     get: operations['list_project_runs']
     put?: never
     post?: never
@@ -854,7 +854,7 @@ export interface paths {
       path?: never
       cookie?: never
     }
-    /** List an org's runs, newest first, without their jobs. */
+    /** List an org's runs, newest first, with their jobs' summaries. */
     get: operations['list_runs']
     put?: never
     /**
@@ -2350,6 +2350,11 @@ export interface components {
     /** @description A run: one execution of a project's pipeline for an event. */
     Run: {
       /**
+       * @description Who started the run: the forge login for a webhook's run, the Kiln
+       *     user's name (or `admin`) for a manual one; empty if unknown.
+       */
+      actor?: string
+      /**
        * Format: int32
        * @description The run's attempt, from 1: rerunning its failed jobs starts the next.
        */
@@ -2371,7 +2376,10 @@ export interface components {
       finished_at?: string | null
       /** @description Run ID (a UUID). */
       id: string
-      /** @description Its jobs, sorted by name. Left out in run lists. */
+      /**
+       * @description Its jobs, sorted by name. In run lists, without their outputs,
+       *     attempts and hints about why they wait.
+       */
       jobs?: components['schemas']['Job'][]
       /**
        * Format: int64
@@ -2402,6 +2410,11 @@ export interface components {
       started_at?: string | null
       /** @description Derived from the jobs (design/server-state.md, section 3). */
       status: components['schemas']['RunStatus']
+      /**
+       * @description What lists call the run: the pull request's title, else the commit's
+       *     subject. Empty for runs from before it was kept.
+       */
+      title?: string
       /**
        * @description What started the run: the event type, `manual`, `push`, `tag` or
        *     `pull_request`.
@@ -2456,7 +2469,7 @@ export interface components {
     RunPage: {
       /** @description Pass as `cursor` to get the next page; `null` on the last page. */
       next_cursor?: string | null
-      /** @description Runs, without their jobs. */
+      /** @description Runs, with their jobs' summaries. */
       runs: components['schemas']['Run'][]
     }
     /**
@@ -2834,9 +2847,10 @@ export interface components {
       repo_url: string
       /**
        * @description Full commit SHA (40 lowercase hex characters). SHA-256 repositories
-       *     aren't supported yet.
+       *     aren't supported yet. Empty or absent: the commit `ref` points to
+       *     now, which the server reads from the repository.
        */
-      sha: string
+      sha?: string
     }
     /** @description `PATCH /api/v1/orgs/{org}`: change an org's settings. Absent fields stay. */
     UpdateOrg: {
@@ -3575,6 +3589,29 @@ export interface operations {
         ref?: string
         /** @description Only runs of this commit (the full SHA). */
         sha?: string
+        /**
+         * @description Only runs in one of these states, comma-separated: `waiting`,
+         *     `running`, `passed`, `failed`, `cancelled`.
+         */
+        status?: string
+        /**
+         * @description Only runs this event type started: `push`, `pull_request`, `tag`,
+         *     `schedule` or `manual`.
+         */
+        trigger?: string
+        /** @description Only runs the caller started (`true`). */
+        mine?: boolean
+        /**
+         * @description Text to match: `#12` or `12` the run number, 4 or more hex digits a
+         *     commit SHA prefix, and otherwise a substring of the branch or title,
+         *     ignoring case.
+         */
+        q?: string
+        /**
+         * @description Leave out runs on branches this glob matches, such as `renovate/*`
+         *     (`*` is any run of characters).
+         */
+        branch_not?: string
         /** @description Most runs to return: 50 by default, at most 500. */
         limit?: number
         /** @description `next_cursor` from the previous page. */
@@ -5244,6 +5281,29 @@ export interface operations {
         ref?: string
         /** @description Only runs of this commit (the full SHA). */
         sha?: string
+        /**
+         * @description Only runs in one of these states, comma-separated: `waiting`,
+         *     `running`, `passed`, `failed`, `cancelled`.
+         */
+        status?: string
+        /**
+         * @description Only runs this event type started: `push`, `pull_request`, `tag`,
+         *     `schedule` or `manual`.
+         */
+        trigger?: string
+        /** @description Only runs the caller started (`true`). */
+        mine?: boolean
+        /**
+         * @description Text to match: `#12` or `12` the run number, 4 or more hex digits a
+         *     commit SHA prefix, and otherwise a substring of the branch or title,
+         *     ignoring case.
+         */
+        q?: string
+        /**
+         * @description Leave out runs on branches this glob matches, such as `renovate/*`
+         *     (`*` is any run of characters).
+         */
+        branch_not?: string
         /** @description Most runs to return: 50 by default, at most 500. */
         limit?: number
         /** @description `next_cursor` from the previous page. */

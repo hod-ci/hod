@@ -117,6 +117,8 @@ fn new_run(project: uuid::Uuid, jobs: &[&str]) -> kiln_store::NewRun {
         forge: None,
         group: None,
         actor_user: None,
+        title: String::new(),
+        actor: String::new(),
         trigger: "manual".into(),
         sha: "a".repeat(40),
         git_ref: "refs/heads/main".into(),

@@ -136,10 +136,101 @@ pub(super) struct ListQuery {
     git_ref: Option<String>,
     /// Only runs of this commit (the full SHA).
     sha: Option<String>,
+    /// Only runs in one of these states, comma-separated: `waiting`,
+    /// `running`, `passed`, `failed`, `cancelled`.
+    status: Option<String>,
+    /// Only runs this event type started: `push`, `pull_request`, `tag`,
+    /// `schedule` or `manual`.
+    trigger: Option<String>,
+    /// Only runs the caller started (`true`).
+    mine: Option<bool>,
+    /// Text to match: `#12` or `12` the run number, 4 or more hex digits a
+    /// commit SHA prefix, and otherwise a substring of the branch or title,
+    /// ignoring case.
+    q: Option<String>,
+    /// Leave out runs on branches this glob matches, such as `renovate/*`
+    /// (`*` is any run of characters).
+    branch_not: Option<String>,
     /// Most runs to return: 50 by default, at most 500.
     limit: Option<u32>,
     /// `next_cursor` from the previous page.
     cursor: Option<String>,
+}
+
+/// The run filters both lists share, parsed from their query parameters.
+#[derive(Debug, Default)]
+pub(super) struct Filters {
+    states: Option<Vec<kiln_store::RunState>>,
+    trigger: Option<String>,
+    actor_user: Option<Uuid>,
+    text: Option<kiln_store::TextQuery>,
+    branch_not: Option<String>,
+}
+
+/// Event types a run can start from.
+const TRIGGERS: [&str; 5] = ["push", "pull_request", "tag", "schedule", "manual"];
+
+impl Filters {
+    pub(super) fn new(
+        caller: &Caller,
+        status: Option<&str>,
+        trigger: Option<&str>,
+        mine: Option<bool>,
+        q: Option<&str>,
+        branch_not: Option<&str>,
+    ) -> Result<Filters, ApiError> {
+        let states = match status.map(str::trim).filter(|s| !s.is_empty()) {
+            None => None,
+            Some(list) => Some(
+                list.split(',')
+                    .map(|s| {
+                        kiln_store::RunState::parse(s.trim()).ok_or_else(|| {
+                            ApiError::bad_request(format!(
+                                "status {s:?}: want waiting, running, passed, failed or cancelled"
+                            ))
+                        })
+                    })
+                    .collect::<Result<Vec<_>, _>>()?,
+            ),
+        };
+        let trigger = match trigger.map(str::trim).filter(|t| !t.is_empty()) {
+            None => None,
+            Some(t) if TRIGGERS.contains(&t) => Some(t.to_string()),
+            Some(t) => {
+                return Err(ApiError::bad_request(format!(
+                    "trigger {t:?}: want one of {}",
+                    TRIGGERS.join(", ")
+                )));
+            }
+        };
+        // Someone not signed in as a user started no runs.
+        let actor_user = match mine {
+            Some(true) => Some(caller.user().map_or(Uuid::nil(), |u| u.as_uuid())),
+            _ => None,
+        };
+        Ok(Filters {
+            states,
+            trigger,
+            actor_user,
+            text: q.and_then(kiln_store::TextQuery::parse),
+            branch_not: branch_not
+                .map(str::trim)
+                .filter(|b| !b.is_empty())
+                .map(str::to_string),
+        })
+    }
+
+    /// The store filter for these, to complete with the list's own fields.
+    pub(super) fn filter(&self) -> RunFilter<'_> {
+        RunFilter {
+            states: self.states.as_deref(),
+            trigger: self.trigger.as_deref(),
+            actor_user: self.actor_user,
+            text: self.text.as_ref(),
+            branch_not: self.branch_not.as_deref(),
+            ..RunFilter::default()
+        }
+    }
 }
 
 /// The full ref a `ref` query parameter names: a bare branch name gets
@@ -164,13 +255,28 @@ pub(super) struct PageQuery {
     git_ref: Option<String>,
     /// Only runs of this commit (the full SHA).
     sha: Option<String>,
+    /// Only runs in one of these states, comma-separated: `waiting`,
+    /// `running`, `passed`, `failed`, `cancelled`.
+    status: Option<String>,
+    /// Only runs this event type started: `push`, `pull_request`, `tag`,
+    /// `schedule` or `manual`.
+    trigger: Option<String>,
+    /// Only runs the caller started (`true`).
+    mine: Option<bool>,
+    /// Text to match: `#12` or `12` the run number, 4 or more hex digits a
+    /// commit SHA prefix, and otherwise a substring of the branch or title,
+    /// ignoring case.
+    q: Option<String>,
+    /// Leave out runs on branches this glob matches, such as `renovate/*`
+    /// (`*` is any run of characters).
+    branch_not: Option<String>,
     /// Most runs to return: 50 by default, at most 500.
     limit: Option<u32>,
     /// `next_cursor` from the previous page.
     cursor: Option<String>,
 }
 
-/// List an org's runs, newest first, without their jobs.
+/// List an org's runs, newest first, with their jobs' summaries.
 #[utoipa::path(
     get,
     path = "/orgs/{org}/runs",
@@ -192,11 +298,20 @@ pub(super) async fn list_runs(
 ) -> Result<Json<RunPage>, ApiError> {
     let access = caller.org(&app, &org, Action::OrgBrowse).await?;
     let git_ref = full_ref(q.git_ref.as_deref());
+    let more = Filters::new(
+        &caller,
+        q.status.as_deref(),
+        q.trigger.as_deref(),
+        q.mine,
+        q.q.as_deref(),
+        q.branch_not.as_deref(),
+    )?;
     let filter = RunFilter {
         project: q.project.as_deref().filter(|p| !p.is_empty()),
         git_ref: git_ref.as_deref(),
         sha: q.sha.as_deref().filter(|s| !s.is_empty()),
         projects: access.visible().ids(),
+        ..more.filter()
     };
     page(
         &app,
@@ -209,7 +324,7 @@ pub(super) async fn list_runs(
     .await
 }
 
-/// List a project's runs, newest first, without their jobs.
+/// List a project's runs, newest first, with their jobs' summaries.
 #[utoipa::path(
     get,
     path = "/orgs/{org}/projects/{project}/runs",
@@ -237,11 +352,20 @@ pub(super) async fn list_project_runs(
         .project(&app, &org, &project, Action::RunRead)
         .await?;
     let git_ref = full_ref(q.git_ref.as_deref());
+    let more = Filters::new(
+        &caller,
+        q.status.as_deref(),
+        q.trigger.as_deref(),
+        q.mine,
+        q.q.as_deref(),
+        q.branch_not.as_deref(),
+    )?;
     let filter = RunFilter {
         project: Some(&project),
         git_ref: git_ref.as_deref(),
         sha: q.sha.as_deref().filter(|s| !s.is_empty()),
         projects: None,
+        ..more.filter()
     };
     page(
         &app,
@@ -577,9 +701,14 @@ pub(super) async fn page(
     let more = runs.len() > limit as usize;
     runs.truncate(limit as usize);
     let next_cursor = runs.last().filter(|_| more).map(|r| r.id.to_string());
+    let ids: Vec<Uuid> = runs.iter().map(|r| r.id).collect();
+    let mut jobs = app.store.jobs_of_runs(org_id, &ids).await?;
     let runs = runs
         .into_iter()
-        .map(|r| to_api(org, r, Vec::new()))
+        .map(|r| {
+            let js = jobs.remove(&r.id).unwrap_or_default();
+            to_api(org, r, js)
+        })
         .collect();
     Ok(Json(RunPage { runs, next_cursor }))
 }
@@ -722,6 +851,8 @@ pub(super) fn to_api(org: &str, r: kiln_store::Run, jobs: Vec<kiln_store::Job>) 
         trigger: r.trigger,
         sha: r.sha,
         git_ref: r.git_ref,
+        title: r.title,
+        actor: r.actor,
         created_at: r.created_at,
         started_at: r.started_at,
         finished_at: r.finished_at,

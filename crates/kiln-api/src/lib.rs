@@ -277,7 +277,9 @@ pub struct TriggerRun {
     /// by default).
     pub repo_url: String,
     /// Full commit SHA (40 lowercase hex characters). SHA-256 repositories
-    /// aren't supported yet.
+    /// aren't supported yet. Empty or absent: the commit `ref` points to
+    /// now, which the server reads from the repository.
+    #[serde(default)]
     pub sha: String,
     /// Branch or tag the run is for: `main`, `refs/heads/main` or
     /// `refs/tags/v1.0`. Empty or absent means the repository's default
@@ -318,6 +320,14 @@ pub struct Run {
     /// Full git ref, for example `refs/heads/main`.
     #[serde(rename = "ref")]
     pub git_ref: String,
+    /// What lists call the run: the pull request's title, else the commit's
+    /// subject. Empty for runs from before it was kept.
+    #[serde(default)]
+    pub title: String,
+    /// Who started the run: the forge login for a webhook's run, the Kiln
+    /// user's name (or `admin`) for a manual one; empty if unknown.
+    #[serde(default)]
+    pub actor: String,
     /// When the run was created.
     #[serde(with = "time::serde::rfc3339")]
     #[cfg_attr(feature = "openapi", schema(value_type = String, format = DateTime))]
@@ -339,7 +349,8 @@ pub struct Run {
     /// endpoint.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub reason: String,
-    /// Its jobs, sorted by name. Left out in run lists.
+    /// Its jobs, sorted by name. In run lists, without their outputs,
+    /// attempts and hints about why they wait.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub jobs: Vec<Job>,
 }
@@ -556,7 +567,7 @@ pub enum RerunJobs {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct RunPage {
-    /// Runs, without their jobs.
+    /// Runs, with their jobs' summaries.
     pub runs: Vec<Run>,
     /// Pass as `cursor` to get the next page; `null` on the last page.
     pub next_cursor: Option<String>,

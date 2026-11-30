@@ -131,7 +131,8 @@ pub struct ManualActor<'a> {
     pub user: Option<kiln_store::UserId>,
 }
 
-/// Triggers a manual run of `repo_url` at `sha` in `org`, by `actor`.
+/// Triggers a manual run of `repo_url` at `sha` in `org`, by `actor`; with
+/// an empty `sha`, at the head of `git_ref` (empty: the default branch).
 /// Returns the run's ID.
 /// With `new_project_only`, see [`Source::new_project_only`].
 pub async fn trigger(
@@ -177,9 +178,10 @@ pub async fn trigger(
 
 /// Fetches, compiles and checks the pipeline for `src`, then plans the run.
 pub async fn start(app: &App, org: OrgId, src: Source) -> Result<Started, Error> {
-    // Only a schedule runs whatever its branch points to when it fires; a
-    // webhook or API event without a commit is wrong, not "the head now".
-    if src.event.sha.is_empty() && src.event.r#type != "schedule" {
+    // A schedule, or a manual run that names only a branch, runs whatever
+    // the branch points to now; a webhook without a commit is wrong, not
+    // "the head now".
+    if src.event.sha.is_empty() && !matches!(src.event.r#type.as_str(), "schedule" | "manual") {
         return Err(Error::Invalid(
             "commit \"\": want a full SHA (40 lowercase hex characters)".into(),
         ));
@@ -236,6 +238,7 @@ pub async fn start(app: &App, org: OrgId, src: Source) -> Result<Started, Error>
             .to_string();
     }
     event.changed_files = fetched.changed_files;
+    let subject = fetched.subject;
     let repository = event.repository.get_or_insert_default();
     if repository.default_branch.is_empty() {
         repository.default_branch = fetched.default_branch.clone();
@@ -291,8 +294,19 @@ pub async fn start(app: &App, org: OrgId, src: Source) -> Result<Started, Error>
         src.default_group,
         &mut jobs,
     );
+    let title = match event.pull_request.as_option() {
+        Some(pr) if !pr.title.trim().is_empty() => pr.title.trim().to_string(),
+        _ => subject,
+    };
+    let actor = event
+        .actor
+        .as_option()
+        .map(|a| a.login.clone())
+        .unwrap_or_default();
     let run = NewRun {
         project_id: project.id,
+        title,
+        actor,
         trigger: event.r#type.clone(),
         sha: event.sha.clone(),
         git_ref: event.r#ref.clone(),

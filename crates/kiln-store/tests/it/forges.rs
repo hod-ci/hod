@@ -43,6 +43,8 @@ async fn run(store: &Store, org: OrgId) -> Uuid {
             forge: Some(("forgejo".into(), "kiln/app".into())),
             group: None,
             actor_user: None,
+            title: String::new(),
+            actor: String::new(),
         })
         .await
         .unwrap();

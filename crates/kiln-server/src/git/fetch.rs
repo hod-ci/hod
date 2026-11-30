@@ -85,6 +85,8 @@ pub struct Fetched {
     pub changed_files: Vec<String>,
     /// Why `changed_files` lists every file instead of a diff, if it does.
     pub changed_note: Option<String>,
+    /// The commit message's first line, trimmed; empty if it has none.
+    pub subject: String,
 }
 
 /// What to fetch.
@@ -297,6 +299,7 @@ impl Git {
                 .map_err(|e| Error::Fetch(format!("{sha}: {}", kiln_git::describe(&e))))?
         };
         let sha = commit.id.to_string();
+        let subject = subject(commit.message_raw_sloppy());
         let tree = commit
             .tree()
             .map_err(|e| Error::Fetch(format!("{sha}: {}", kiln_git::describe(&e))))?;
@@ -358,6 +361,7 @@ impl Git {
             sha,
             changed_files,
             changed_note,
+            subject,
         })
     }
 
@@ -811,9 +815,28 @@ impl Drop for TempRepo {
     }
 }
 
+/// A commit message's first line, trimmed and at most 300 characters: what a
+/// run is called when no pull request names it.
+fn subject(message: &[u8]) -> String {
+    let first = message.split(|b| *b == b'\n').next().unwrap_or_default();
+    String::from_utf8_lossy(first)
+        .trim()
+        .chars()
+        .take(300)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn subjects() {
+        assert_eq!(subject(b"  Fix it  \n\nBody"), "Fix it");
+        assert_eq!(subject(b""), "");
+        assert_eq!(subject(&[b'x'; 400]).len(), 300);
+        assert_eq!(subject(b"caf\xc3\xa9\r\n"), "caf\u{e9}");
+    }
 
     #[test]
     fn refs_and_shas() {

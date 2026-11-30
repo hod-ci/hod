@@ -40,7 +40,10 @@ pub use kiln_auth::UserId;
 pub use runners::{
     AssertionId, JobToken, NewRunner, RegistrationToken, Runner, RunnerInfo, RunnerKey, RunnerRow,
 };
-pub use runs::{Ending, Job, LockedRun, NewJob, NewRun, Project, Run, RunFilter, RunTx, Visible};
+pub use runs::{
+    Ending, Job, LockedRun, NewJob, NewRun, Project, Run, RunFilter, RunState, RunTx, TextQuery,
+    Visible, branch_glob,
+};
 pub use sessions::{LiveSession, SessionOwner};
 pub use signin::{LoginAttempt, OrgRule, SignedInIdentity};
 pub use users::{OrgMember, ProjectMember, User};

@@ -65,6 +65,8 @@ async fn run(store: &Store, org: OrgId, sha: &str) -> Uuid {
             forge: None,
             group: None,
             actor_user: None,
+            title: String::new(),
+            actor: String::new(),
         })
         .await
         .unwrap();

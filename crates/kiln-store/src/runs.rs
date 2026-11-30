@@ -60,6 +60,124 @@ pub struct RunFilter<'a> {
     pub sha: Option<&'a str>,
     /// Only runs of these projects, by ID.
     pub projects: Option<&'a [Uuid]>,
+    /// Only runs in one of these states.
+    pub states: Option<&'a [RunState]>,
+    /// Only runs this event type started (`push`, `manual`, …).
+    pub trigger: Option<&'a str>,
+    /// Only runs this Kiln user is behind.
+    pub actor_user: Option<Uuid>,
+    /// Only runs that [`TextQuery`] matches.
+    pub text: Option<&'a TextQuery>,
+    /// Leave out runs on branches this glob matches (`renovate/*`).
+    pub branch_not: Option<&'a str>,
+}
+
+/// A run's state as lists filter on it: where it is, or how it ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunState {
+    /// Queued, or waiting for its concurrency group.
+    Waiting,
+    /// Running, or stopping after a cancel.
+    Running,
+    /// Ended with success.
+    Passed,
+    /// Ended with a failure.
+    Failed,
+    /// Ended cancelled.
+    Cancelled,
+}
+
+impl RunState {
+    /// The state a filter names: `waiting`, `running`, `passed`, `failed`
+    /// or `cancelled`.
+    pub fn parse(s: &str) -> Option<RunState> {
+        Some(match s {
+            "waiting" => RunState::Waiting,
+            "running" => RunState::Running,
+            "passed" => RunState::Passed,
+            "failed" => RunState::Failed,
+            "cancelled" => RunState::Cancelled,
+            _ => return None,
+        })
+    }
+}
+
+/// Run statuses and results `states` matches: a run matches if its status
+/// is in the first list or its result in the second.
+fn state_sets(states: &[RunState]) -> (Vec<&'static str>, Vec<&'static str>) {
+    let (mut status, mut result) = (Vec::new(), Vec::new());
+    for s in states {
+        match s {
+            RunState::Waiting => status.extend([RunStatus::Queued, RunStatus::Waiting]),
+            RunState::Running => status.extend([RunStatus::Running, RunStatus::Canceling]),
+            RunState::Passed => result.push(RunResult::Success),
+            RunState::Failed => result.push(RunResult::Failure),
+            RunState::Cancelled => result.push(RunResult::Cancelled),
+        }
+    }
+    (
+        status.into_iter().map(RunStatus::as_str).collect(),
+        result.into_iter().map(RunResult::as_str).collect(),
+    )
+}
+
+/// What a search box's text matches in a run: `#12` its number only;
+/// otherwise its number when the text is one, its commit when the text is a
+/// SHA prefix (4 hex digits or more), and its ref or title when they contain
+/// the text, ignoring case.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct TextQuery {
+    /// The run number.
+    pub number: Option<i64>,
+    /// A commit SHA prefix, lowercase.
+    pub sha_prefix: Option<String>,
+    /// A `LIKE` pattern for a substring of the ref or the title, with the
+    /// text's own `%`, `_` and `\` escaped.
+    pub contains: Option<String>,
+}
+
+impl TextQuery {
+    /// The query for `text`, or `None` when it is blank.
+    pub fn parse(text: &str) -> Option<TextQuery> {
+        let text = text.trim();
+        if text.is_empty() {
+            return None;
+        }
+        if let Some(n) = text.strip_prefix('#') {
+            return Some(TextQuery {
+                // `#abc` names no run: match nothing rather than everything.
+                number: Some(n.trim().parse().unwrap_or(-1)),
+                ..TextQuery::default()
+            });
+        }
+        let lower = text.to_ascii_lowercase();
+        Some(TextQuery {
+            number: text.parse().ok(),
+            sha_prefix: (lower.len() >= 4
+                && lower.len() <= 64
+                && lower.bytes().all(|b| b.is_ascii_hexdigit()))
+            .then_some(lower),
+            contains: Some(format!("%{}%", like_escape(text))),
+        })
+    }
+}
+
+/// `s` with `LIKE`'s special characters escaped (`\` is the escape).
+pub(crate) fn like_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if matches!(c, '%' | '_' | '\\') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// A `LIKE` pattern for the full refs of the branches a glob matches: `*`
+/// is any run of characters, anything else is itself.
+pub fn branch_glob(glob: &str) -> String {
+    format!("refs/heads/{}", like_escape(glob).replace('*', "%"))
 }
 
 /// A job to create with a run.
@@ -126,6 +244,12 @@ pub struct NewRun {
     /// The Kiln user behind it: who triggered it by hand, or who linked the
     /// forge account whose event started it.
     pub actor_user: Option<kiln_auth::UserId>,
+    /// What lists call it: the pull request's title, else the commit's
+    /// subject; empty if neither is known.
+    pub title: String,
+    /// Who started it: the forge login, or the Kiln user's name for a manual
+    /// run; empty if the event didn't say.
+    pub actor: String,
 }
 
 /// The `LISTEN` channel on which every change to a run or its jobs is
@@ -176,6 +300,10 @@ pub struct Run {
     pub cancelled: bool,
     /// Its concurrency group, if it has one.
     pub group: Option<String>,
+    /// What lists call it; empty if unknown.
+    pub title: String,
+    /// Who started it; empty if unknown.
+    pub actor: String,
 }
 
 /// A job as stored.
@@ -517,11 +645,20 @@ impl Store {
         before: Option<Uuid>,
         limit: i64,
     ) -> Result<Vec<Run>> {
+        let (status_in, result_in) = match filter.states {
+            Some(s) => {
+                let (a, b) = state_sets(s);
+                (Some(a), Some(b))
+            }
+            None => (None, None),
+        };
+        let text = filter.text;
+        let branch_not = filter.branch_not.map(branch_glob);
         let rows = sqlx::query!(
             r#"SELECT r.id, r.version, p.name AS project, p.repo_url, r.number, r.status, r.result,
                       r.attempt, r.trigger,
                       r.sha, r.ref, r.created_at, r.started_at, r.finished_at, r.cancelled_at,
-                      r.concurrency_group
+                      r.concurrency_group, r.title, r.actor
                FROM runs r JOIN projects p ON p.org_id = r.org_id AND p.id = r.project_id
                WHERE r.org_id = $1
                  AND ($2::text IS NULL OR p.name = $2)
@@ -530,6 +667,15 @@ impl Store {
                  AND ($6::text IS NULL OR r.ref = $6)
                  AND ($7::text IS NULL OR r.sha = $7)
                  AND ($8::uuid[] IS NULL OR r.project_id = ANY($8))
+                 AND ($9::text[] IS NULL OR r.status = ANY($9) OR r.result = ANY($10::text[]))
+                 AND ($11::text IS NULL OR r.trigger = $11)
+                 AND ($12::uuid IS NULL OR r.actor_user_id = $12)
+                 AND (NOT $13::bool
+                      OR r.number = $14::bigint
+                      OR r.sha LIKE $15::text || '%'
+                      OR r.ref ILIKE $16::text
+                      OR r.title ILIKE $16::text)
+                 AND ($17::text IS NULL OR r.ref NOT LIKE $17)
                ORDER BY r.id DESC
                LIMIT $5"#,
             org.0,
@@ -539,7 +685,16 @@ impl Store {
             limit,
             filter.git_ref,
             filter.sha,
-            filter.projects
+            filter.projects,
+            status_in as Option<Vec<&str>>,
+            result_in as Option<Vec<&str>>,
+            filter.trigger,
+            filter.actor_user,
+            text.is_some(),
+            text.and_then(|t| t.number),
+            text.and_then(|t| t.sha_prefix.as_deref()),
+            text.and_then(|t| t.contains.as_deref()),
+            branch_not
         )
         .fetch_all(&self.pool)
         .await?;
@@ -562,52 +717,88 @@ impl Store {
                     finished_at: r.finished_at,
                     cancelled: r.cancelled_at.is_some(),
                     group: r.concurrency_group,
+                    title: r.title,
+                    actor: r.actor,
                 })
             })
             .collect()
     }
+
+    /// The jobs of each of `runs`, by run, each run's sorted as
+    /// [`Store::get_run`] sorts them: one query for a whole page of a list.
+    pub async fn jobs_of_runs(
+        &self,
+        org: OrgId,
+        runs: &[Uuid],
+    ) -> Result<std::collections::HashMap<Uuid, Vec<Job>>> {
+        let mut conn = self.pool.acquire().await?;
+        let mut out: std::collections::HashMap<Uuid, Vec<Job>> = Default::default();
+        for (run, job) in jobs_where(&mut conn, org, runs).await? {
+            out.entry(run).or_default().push(job);
+        }
+        Ok(out)
+    }
 }
 
 async fn jobs(conn: &mut sqlx::PgConnection, org: OrgId, run: Uuid) -> Result<Vec<Job>> {
+    Ok(jobs_where(conn, org, &[run])
+        .await?
+        .into_iter()
+        .map(|(_, j)| j)
+        .collect())
+}
+
+/// The jobs of `runs`, with their run, each run's sorted by name with
+/// matrix instances in order.
+async fn jobs_where(
+    conn: &mut sqlx::PgConnection,
+    org: OrgId,
+    runs: &[Uuid],
+) -> Result<Vec<(Uuid, Job)>> {
     let rows = sqlx::query!(
-        r#"SELECT id, version, name, needs, runs_on, capabilities, matrix_of, matrix_index, fail_fast,
-                  max_parallel, concurrency_group, group_joined_at IS NOT NULL AS "joined!",
+        r#"SELECT run_id, id, version, name, needs, runs_on, capabilities, matrix_of, matrix_index,
+                  fail_fast, max_parallel, concurrency_group,
+                  group_joined_at IS NOT NULL AS "joined!",
                   group_admitted_at IS NOT NULL AS "admitted!", allowed_failure, status, result,
                   reason_code, reason, attempt, run_attempt, queued_at, started_at, finished_at
-           FROM jobs WHERE org_id = $1 AND run_id = $2
-           ORDER BY CASE matrix_of WHEN '' THEN name ELSE matrix_of END, matrix_index, name"#,
+           FROM jobs WHERE org_id = $1 AND run_id = ANY($2)
+           ORDER BY run_id, CASE matrix_of WHEN '' THEN name ELSE matrix_of END, matrix_index,
+                    name"#,
         org.0,
-        run
+        runs
     )
     .fetch_all(conn)
     .await?;
     rows.into_iter()
         .map(|r| {
-            Ok(Job {
-                id: r.id,
-                version: r.version,
-                name: r.name,
-                needs: r.needs,
-                runs_on: r.runs_on,
-                capabilities: r.capabilities,
-                matrix_of: r.matrix_of,
-                matrix_index: r.matrix_index,
-                fail_fast: r.fail_fast,
-                max_parallel: r.max_parallel,
-                group: r.concurrency_group,
-                group_joined: r.joined,
-                group_admitted: r.admitted,
-                allowed: r.allowed_failure,
-                status: parse(&r.status)?,
-                result: parse_opt(r.result.as_deref())?,
-                reason_code: parse_opt(r.reason_code.as_deref())?,
-                reason: r.reason,
-                attempt: r.attempt,
-                run_attempt: r.run_attempt,
-                queued_at: r.queued_at,
-                started_at: r.started_at,
-                finished_at: r.finished_at,
-            })
+            Ok((
+                r.run_id,
+                Job {
+                    id: r.id,
+                    version: r.version,
+                    name: r.name,
+                    needs: r.needs,
+                    runs_on: r.runs_on,
+                    capabilities: r.capabilities,
+                    matrix_of: r.matrix_of,
+                    matrix_index: r.matrix_index,
+                    fail_fast: r.fail_fast,
+                    max_parallel: r.max_parallel,
+                    group: r.concurrency_group,
+                    group_joined: r.joined,
+                    group_admitted: r.admitted,
+                    allowed: r.allowed_failure,
+                    status: parse(&r.status)?,
+                    result: parse_opt(r.result.as_deref())?,
+                    reason_code: parse_opt(r.reason_code.as_deref())?,
+                    reason: r.reason,
+                    attempt: r.attempt,
+                    run_attempt: r.run_attempt,
+                    queued_at: r.queued_at,
+                    started_at: r.started_at,
+                    finished_at: r.finished_at,
+                },
+            ))
         })
         .collect()
 }
@@ -636,9 +827,10 @@ impl RunTx {
         sqlx::query!(
             r#"INSERT INTO runs (org_id, id, project_id, number, status, trigger, sha, ref,
                                  event, pipeline_ir, forge, forge_repo, concurrency_group,
-                                 concurrency_policy, group_joined_at, actor_user_id)
+                                 concurrency_policy, group_joined_at, actor_user_id, title,
+                                 actor)
                VALUES ($1, $2, $3, $4, 'queued', $5, $6, $7, $8, $9, $10, $11, $12, $13,
-                       CASE WHEN $12::text IS NULL THEN NULL ELSE kiln_now() END, $14)"#,
+                       CASE WHEN $12::text IS NULL THEN NULL ELSE kiln_now() END, $14, $15, $16)"#,
             org,
             id,
             run.project_id,
@@ -652,7 +844,9 @@ impl RunTx {
             run.forge.as_ref().map(|f| f.1.as_str()),
             run.group.as_ref().map(|g| g.0.as_str()),
             run.group.as_ref().map(|g| g.1.as_str()),
-            run.actor_user.map(kiln_auth::UserId::as_uuid)
+            run.actor_user.map(kiln_auth::UserId::as_uuid),
+            run.title,
+            run.actor
         )
         .execute(&mut *self.tx)
         .await?;
@@ -918,5 +1112,57 @@ impl RunTx {
     pub async fn commit(self) -> Result<()> {
         self.tx.commit().await?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{RunState, TextQuery, branch_glob, state_sets};
+
+    #[test]
+    fn text_queries() {
+        assert_eq!(TextQuery::parse("  "), None);
+        assert_eq!(
+            TextQuery::parse("#12"),
+            Some(TextQuery {
+                number: Some(12),
+                ..TextQuery::default()
+            })
+        );
+        // `#` and something that isn't a number names no run.
+        assert_eq!(TextQuery::parse("#x").unwrap().number, Some(-1));
+        let q = TextQuery::parse("1234").unwrap();
+        assert_eq!(
+            (q.number, q.sha_prefix.as_deref(), q.contains.as_deref()),
+            (Some(1234), Some("1234"), Some("%1234%"))
+        );
+        let q = TextQuery::parse("3F2A9c1").unwrap();
+        assert_eq!((q.number, q.sha_prefix.as_deref()), (None, Some("3f2a9c1")));
+        assert_eq!(
+            TextQuery::parse("abc").unwrap().sha_prefix,
+            None,
+            "too short"
+        );
+        assert_eq!(
+            TextQuery::parse("50%_off\\").unwrap().contains.as_deref(),
+            Some("%50\\%\\_off\\\\%")
+        );
+    }
+
+    #[test]
+    fn branch_globs() {
+        assert_eq!(branch_glob("renovate/*"), "refs/heads/renovate/%");
+        assert_eq!(branch_glob("a_b"), "refs/heads/a\\_b");
+    }
+
+    #[test]
+    fn states() {
+        let (status, result) = state_sets(&[RunState::Waiting, RunState::Failed]);
+        assert_eq!(
+            (status, result),
+            (vec!["queued", "waiting"], vec!["failure"])
+        );
+        assert_eq!(RunState::parse("passed"), Some(RunState::Passed));
+        assert_eq!(RunState::parse("success"), None);
     }
 }

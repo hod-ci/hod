@@ -15,6 +15,8 @@ fn json_shape() {
         trigger: "manual".into(),
         sha: "abc".into(),
         git_ref: "refs/heads/main".into(),
+        title: "Fix the build".into(),
+        actor: "maya".into(),
         created_at: OffsetDateTime::from_unix_timestamp(1_800_000_000).unwrap(),
         started_at: None,
         finished_at: None,
@@ -26,6 +28,8 @@ fn json_shape() {
     assert_eq!(v["status"], "queued");
     assert_eq!(v["version"], 7);
     assert_eq!(v["ref"], "refs/heads/main");
+    assert_eq!(v["title"], "Fix the build");
+    assert_eq!(v["actor"], "maya");
     assert_eq!(v["created_at"], "2027-01-15T08:00:00Z");
     assert!(v["started_at"].is_null());
     assert!(v.get("jobs").is_none(), "empty job lists are left out");
@@ -37,6 +41,8 @@ fn json_shape() {
 fn requests_reject_unknown_fields() {
     let t: TriggerRun = serde_json::from_str(r#"{"repo_url":"u","sha":"s"}"#).unwrap();
     assert_eq!(t.git_ref, "");
+    let by_ref: TriggerRun = serde_json::from_str(r#"{"repo_url":"u","ref":"main"}"#).unwrap();
+    assert_eq!(by_ref.sha, "", "a trigger may name only a branch");
     assert!(serde_json::from_str::<TriggerRun>(r#"{"repo_url":"u","sha":"s","rev":"x"}"#).is_err());
 }
 

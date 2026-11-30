@@ -287,7 +287,11 @@ async fn lists_page_newest_first() {
 
     let p1: RunPage = api.get("/api/v1/orgs/acme/runs?limit=2").await;
     assert_eq!(numbers(&p1), [3, 2]);
-    assert!(p1.runs.iter().all(|r| r.jobs.is_empty()));
+    // Lists carry each run's jobs, for the UI's job pills.
+    for r in &p1.runs {
+        let names: Vec<_> = r.jobs.iter().map(|j| j.name.as_str()).collect();
+        assert_eq!(names, ["build", "docs", "test"], "run {}", r.number);
+    }
     let cursor = p1.next_cursor.clone().expect("a next page");
     let p2: RunPage = api
         .get(&format!("/api/v1/orgs/acme/runs?limit=2&cursor={cursor}"))
@@ -383,6 +387,121 @@ async fn projects_and_runs_are_found_from_a_checkout() {
 }
 
 #[tokio::test]
+async fn lists_filter_by_state_trigger_text_and_branch() {
+    let Some(s) = TestServer::start().await else {
+        return;
+    };
+    let api = Api::new(&s);
+    let repo = GitRepo::new("filters", &[(".kiln/pipeline.yaml", PIPELINE)]);
+    let by_ref = async |git_ref: &str| -> Run {
+        let r = api
+            .req(Method::POST, "/api/v1/orgs/acme/runs")
+            .json(&json!({"repo_url": repo.url(), "ref": git_ref}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), StatusCode::CREATED, "trigger {git_ref:?}");
+        r.json().await.unwrap()
+    };
+
+    // A trigger may name only a branch: the run is for its head, and is
+    // called by the commit's subject.
+    let trunk_sha = repo.commit_with("Retry webhook deliveries on 502\n\nBody text.", &[]);
+    let first = by_ref("").await;
+    assert_eq!(
+        (first.sha.as_str(), first.git_ref.as_str()),
+        (trunk_sha.as_str(), "refs/heads/trunk")
+    );
+    assert_eq!(first.title, "Retry webhook deliveries on 502");
+    assert_eq!(first.actor, "admin");
+    repo.git(&["checkout", "--quiet", "-b", "renovate/tokio"]);
+    repo.commit_with("Bump tokio to 1.48", &[]);
+    let second = by_ref("renovate/tokio").await;
+    assert_eq!(second.title, "Bump tokio to 1.48");
+    repo.git(&["checkout", "--quiet", "-b", "itay/log-sse"]);
+    repo.commit_with("Stream log rows over SSE", &[]);
+    let third = by_ref("itay/log-sse").await;
+    let project = first.project.clone();
+
+    let numbers = async |query: &str| -> Vec<i64> {
+        let path = format!("/api/v1/orgs/acme/projects/{project}/runs?{query}");
+        let page: RunPage = api.get(&path).await;
+        let org: RunPage = api
+            .get(&format!("/api/v1/orgs/acme/runs?project={project}&{query}"))
+            .await;
+        let n: Vec<i64> = page.runs.iter().map(|r| r.number).collect();
+        let m: Vec<i64> = org.runs.iter().map(|r| r.number).collect();
+        assert_eq!(n, m, "both lists filter alike: {query}");
+        n
+    };
+    // Text: a title or branch substring ignoring case, a number, a SHA
+    // prefix. `%` and `_` are only themselves.
+    assert_eq!(numbers("q=WEBHOOK").await, [1]);
+    assert_eq!(numbers("q=log-sse").await, [3]);
+    assert_eq!(numbers("q=%23").await, Vec::<i64>::new());
+    assert_eq!(numbers("q=%25").await, Vec::<i64>::new());
+    assert_eq!(numbers("q=%232").await, [2]);
+    assert_eq!(numbers("q=3").await, [3]);
+    assert_eq!(numbers(&format!("q={}", &third.sha[..7])).await, [3]);
+    assert_eq!(
+        numbers("q=%20%20").await,
+        [3, 2, 1],
+        "blank text matches all"
+    );
+    // Branches to leave out, by glob.
+    assert_eq!(numbers("branch_not=renovate/*").await, [3, 1]);
+    assert_eq!(numbers("branch_not=renovate").await, [3, 2, 1]);
+    // Trigger, and runs of the caller's own: the admin token is no user.
+    assert_eq!(numbers("trigger=manual").await, [3, 2, 1]);
+    assert_eq!(numbers("trigger=push").await, Vec::<i64>::new());
+    assert_eq!(numbers("mine=true").await, Vec::<i64>::new());
+    // States: unstarted runs wait; a cancelled one ended so.
+    assert_eq!(numbers("status=waiting").await, [3, 2, 1]);
+    let r = api
+        .req(
+            Method::POST,
+            &format!("/api/v1/orgs/acme/projects/{project}/runs/2/cancel"),
+        )
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    assert_eq!(numbers("status=cancelled").await, [2]);
+    assert_eq!(numbers("status=waiting").await, [3, 1]);
+    assert_eq!(numbers("status=cancelled,%20waiting").await, [3, 2, 1]);
+    assert_eq!(
+        numbers("status=passed,failed,running").await,
+        Vec::<i64>::new()
+    );
+    // Filters combine, and page.
+    assert_eq!(numbers("status=waiting&q=e&limit=1").await, [3]);
+    let p: RunPage = api
+        .get(&format!(
+            "/api/v1/orgs/acme/projects/{project}/runs?status=waiting&limit=1"
+        ))
+        .await;
+    let cursor = p.next_cursor.expect("a second page");
+    assert_eq!(
+        numbers(&format!("status=waiting&limit=1&cursor={cursor}")).await,
+        [1]
+    );
+
+    for bad in ["status=done", "status=", "trigger=webhook"] {
+        if bad == "status=" {
+            // Empty means any.
+            assert_eq!(numbers(bad).await, [3, 2, 1]);
+            continue;
+        }
+        let r = api
+            .req(Method::GET, &format!("/api/v1/orgs/acme/runs?{bad}"))
+            .send()
+            .await
+            .unwrap();
+        problem(r, StatusCode::BAD_REQUEST).await;
+    }
+}
+
+#[tokio::test]
 async fn bad_triggers_are_refused() {
     let Some(s) = TestServer::start().await else {
         return;
@@ -428,7 +547,10 @@ async fn bad_triggers_are_refused() {
             json!({"repo_url": url, "sha": sha, "branch": "x"}),
             StatusCode::BAD_REQUEST,
         ),
-        (json!({"repo_url": url}), StatusCode::BAD_REQUEST),
+        (
+            json!({"repo_url": url, "ref": "no-such-branch"}),
+            StatusCode::BAD_REQUEST,
+        ),
     ] {
         problem(post(body.clone()).await.unwrap(), status).await;
     }

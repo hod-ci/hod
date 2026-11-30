@@ -261,6 +261,8 @@ async fn the_cache_context_comes_from_the_run_and_project() {
             forge: None,
             group: None,
             actor_user: None,
+            title: String::new(),
+            actor: String::new(),
             trigger: "pull_request".into(),
             sha: "a".repeat(40),
             git_ref: "refs/pull/7/head".into(),

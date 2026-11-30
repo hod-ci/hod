@@ -922,7 +922,7 @@
         "tags": [
           "runs"
         ],
-        "summary": "List a project's runs, newest first, without their jobs.",
+        "summary": "List a project's runs, newest first, with their jobs' summaries.",
         "operationId": "list_project_runs",
         "parameters": [
           {
@@ -956,6 +956,51 @@
             "name": "sha",
             "in": "query",
             "description": "Only runs of this commit (the full SHA).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Only runs in one of these states, comma-separated: `waiting`,\n`running`, `passed`, `failed`, `cancelled`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "trigger",
+            "in": "query",
+            "description": "Only runs this event type started: `push`, `pull_request`, `tag`,\n`schedule` or `manual`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "mine",
+            "in": "query",
+            "description": "Only runs the caller started (`true`).",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Text to match: `#12` or `12` the run number, 4 or more hex digits a\ncommit SHA prefix, and otherwise a substring of the branch or title,\nignoring case.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "branch_not",
+            "in": "query",
+            "description": "Leave out runs on branches this glob matches, such as `renovate/*`\n(`*` is any run of characters).",
             "required": false,
             "schema": {
               "type": "string"
@@ -4194,7 +4239,7 @@
         "tags": [
           "runs"
         ],
-        "summary": "List an org's runs, newest first, without their jobs.",
+        "summary": "List an org's runs, newest first, with their jobs' summaries.",
         "operationId": "list_runs",
         "parameters": [
           {
@@ -4228,6 +4273,51 @@
             "name": "sha",
             "in": "query",
             "description": "Only runs of this commit (the full SHA).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Only runs in one of these states, comma-separated: `waiting`,\n`running`, `passed`, `failed`, `cancelled`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "trigger",
+            "in": "query",
+            "description": "Only runs this event type started: `push`, `pull_request`, `tag`,\n`schedule` or `manual`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "mine",
+            "in": "query",
+            "description": "Only runs the caller started (`true`).",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Text to match: `#12` or `12` the run number, 4 or more hex digits a\ncommit SHA prefix, and otherwise a substring of the branch or title,\nignoring case.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "branch_not",
+            "in": "query",
+            "description": "Leave out runs on branches this glob matches, such as `renovate/*`\n(`*` is any run of characters).",
             "required": false,
             "schema": {
               "type": "string"
@@ -7906,6 +7996,10 @@
           "created_at"
         ],
         "properties": {
+          "actor": {
+            "type": "string",
+            "description": "Who started the run: the forge login for a webhook's run, the Kiln\nuser's name (or `admin`) for a manual one; empty if unknown."
+          },
           "attempt": {
             "type": "integer",
             "format": "int32",
@@ -7940,7 +8034,7 @@
             "items": {
               "$ref": "#/components/schemas/Job"
             },
-            "description": "Its jobs, sorted by name. Left out in run lists."
+            "description": "Its jobs, sorted by name. In run lists, without their outputs,\nattempts and hints about why they wait."
           },
           "number": {
             "type": "integer",
@@ -7993,6 +8087,10 @@
           "status": {
             "$ref": "#/components/schemas/RunStatus",
             "description": "Derived from the jobs (design/server-state.md, section 3)."
+          },
+          "title": {
+            "type": "string",
+            "description": "What lists call the run: the pull request's title, else the commit's\nsubject. Empty for runs from before it was kept."
           },
           "trigger": {
             "type": "string",
@@ -8092,7 +8190,7 @@
             "items": {
               "$ref": "#/components/schemas/Run"
             },
-            "description": "Runs, without their jobs."
+            "description": "Runs, with their jobs' summaries."
           }
         }
       },
@@ -8777,8 +8875,7 @@
         "type": "object",
         "description": "`POST /api/v1/orgs/{org}/runs`: start a manual run of a repository at a\ncommit. The project is created on the first trigger for a repository URL.",
         "required": [
-          "repo_url",
-          "sha"
+          "repo_url"
         ],
         "properties": {
           "ref": {
@@ -8791,7 +8888,7 @@
           },
           "sha": {
             "type": "string",
-            "description": "Full commit SHA (40 lowercase hex characters). SHA-256 repositories\naren't supported yet."
+            "description": "Full commit SHA (40 lowercase hex characters). SHA-256 repositories\naren't supported yet. Empty or absent: the commit `ref` points to\nnow, which the server reads from the repository."
           }
         },
         "additionalProperties": false

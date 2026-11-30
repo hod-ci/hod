@@ -243,6 +243,8 @@ async fn releases_outlive_the_secret() {
             forge: None,
             group: None,
             actor_user: None,
+            title: String::new(),
+            actor: String::new(),
             jobs: vec![kiln_store::NewJob {
                 name: "publish".into(),
                 ..Default::default()

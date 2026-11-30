@@ -38,6 +38,8 @@ fn shows_runs() {
         trigger: "manual".into(),
         sha: "0123456789abcdef0123".into(),
         git_ref: "refs/heads/main".into(),
+        title: String::new(),
+        actor: String::new(),
         created_at: time::OffsetDateTime::UNIX_EPOCH,
         started_at: None,
         finished_at: None,
@@ -90,6 +92,8 @@ fn run(
         trigger: "manual".into(),
         sha: "0123456789abcdef0123456789abcdef01234567".into(),
         git_ref: "refs/heads/main".into(),
+        title: String::new(),
+        actor: String::new(),
         created_at: created,
         started_at: took.map(|_| created + time::Duration::seconds(2)),
         finished_at: took
