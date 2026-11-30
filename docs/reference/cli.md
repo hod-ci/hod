@@ -920,7 +920,7 @@ Server options:
 
           [env: KILN_INSECURE_HTTP]
 
-Arguments after `start` go to `kiln-runner start`; `kiln runner start --help` lists them. Without kiln-runner on PATH, this installs the server's own build first: it asks on a terminal, and elsewhere needs `kiln runner install` or KILN_RUNNER_INSTALL=yes.
+Arguments after `start` go to `kiln-runner start`; `kiln runner start --help` lists them. Without kiln-runner on PATH, this installs the server's own build first: it asks on a terminal, and elsewhere needs `kiln runner install` first.
 
 Examples:
   KILN_RUNNER_TOKEN=kreg_… kiln runner start --server https://ci.example.com

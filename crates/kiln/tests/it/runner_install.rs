@@ -47,7 +47,6 @@ impl Fixture {
     fn kiln(&self, args: &[&str]) -> Command {
         let mut c = crate::kiln_cmd();
         c.env_remove("KILN_RUNNER_BIN")
-            .env_remove("KILN_RUNNER_INSTALL")
             .env("PATH", "/usr/bin:/bin")
             .env("KILN_TEST_ARGS", &self.args)
             .args(args);
@@ -150,7 +149,7 @@ async fn install_then_start_runs_the_servers_runner_with_its_url() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn start_installs_only_when_told_to_when_piped() {
+async fn start_installs_only_through_install_when_piped() {
     let Some(f) = fixture("piped").await else {
         return;
     };
@@ -158,22 +157,21 @@ async fn start_installs_only_when_told_to_when_piped() {
     let out = f.run(f.kiln(&["runner", "start", "--server", &url])).await;
     assert!(!out.status.success());
     let err = stderr(&out);
-    assert!(
-        err.contains("kiln runner install") && err.contains("KILN_RUNNER_INSTALL=yes"),
-        "{err}"
-    );
+    assert!(err.contains("run `kiln runner install` first"), "{err}");
     assert!(f.installed().is_empty());
 
-    let mut c = f.kiln(&["runner", "start", "--server", &url]);
-    c.env("KILN_RUNNER_INSTALL", "yes");
-    let out = f.run(c).await;
+    let out = f
+        .run(f.kiln(&["runner", "install", "--server", &url]))
+        .await;
+    assert!(out.status.success(), "{}", stderr(&out));
+    assert_eq!(f.installed().len(), 1);
+    let out = f.run(f.kiln(&["runner", "start", "--server", &url])).await;
     assert!(out.status.success(), "{}", stderr(&out));
     assert!(
-        stderr(&out).contains("installing kiln-runner"),
+        !stderr(&out).contains("installing kiln-runner"),
         "{}",
         stderr(&out)
     );
-    assert_eq!(f.installed().len(), 1);
     assert_eq!(f.runner_args(), ["start", "--server", url.as_str()]);
 }
 
