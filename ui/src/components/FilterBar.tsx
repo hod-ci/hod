@@ -3,7 +3,7 @@
 // offers the branches the list shows, and "any but" for their prefixes,
 // such as `renovate/*`.
 import { ChevronDown, Search, X } from 'lucide-react'
-import { type ReactElement, type Ref, useEffect, useState } from 'react'
+import { type ReactElement, type Ref, useEffect, useRef, useState } from 'react'
 import { cn } from '~/lib/cn'
 import { type RunFilters, STATES, stateLabels, TRIGGERS, triggerLabels } from '~/lib/runFilters'
 import { Kbd } from './Kbd'
@@ -38,11 +38,18 @@ export function FilterBar({
   const [text, setText] = useState(filters.q ?? '')
   // The URL changes when typing pauses, not on every key.
   useEffect(() => setText(filters.q ?? ''), [filters.q])
+  // The latest filters and callback, so a parent's re-render (a live
+  // update) doesn't restart the pause.
+  const latest = useRef({ filters, onChange })
+  latest.current = { filters, onChange }
   useEffect(() => {
     if ((filters.q ?? '') === text.trim()) return
-    const t = setTimeout(() => onChange({ ...filters, q: text.trim() || undefined }), 250)
+    const t = setTimeout(() => {
+      const { filters, onChange } = latest.current
+      onChange({ ...filters, q: text.trim() || undefined })
+    }, 250)
     return () => clearTimeout(t)
-  }, [text, filters, onChange])
+  }, [text, filters.q])
 
   const set = (patch: Partial<RunFilters>) => onChange({ ...filters, ...patch })
   const prefixes = [

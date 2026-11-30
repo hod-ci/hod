@@ -48,7 +48,7 @@ test('search runs and jobs in the project, then everywhere', async ({ page }) =>
 
 test('actions after >, and the top bar opens it too', async ({ page, context }) => {
   await signIn(page)
-  await page.getByRole('button', { name: /Search runs, jobs, logs/ }).click()
+  await page.getByRole('button', { name: /Search runs, jobs, projects/ }).click()
   await palette(page).fill('> light')
   await expect(page.getByRole('option')).toHaveCount(1)
   await page.keyboard.press('Enter')

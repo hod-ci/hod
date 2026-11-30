@@ -97,6 +97,7 @@ function RunRow({
         to="/$org/$project/runs/$number"
         params={{ org, project: run.project, number: run.number }}
         onFocus={onFocus}
+        data-list-row
         data-selected={selected || undefined}
         className={cn(
           'grid grid-cols-[20px_minmax(0,1fr)_auto] items-center gap-x-3 px-4 py-2.5 outline-none transition-colors hover:bg-raised focus-visible:bg-raised sm:grid-cols-[20px_minmax(0,1fr)_auto_5.5rem_6.5rem]',

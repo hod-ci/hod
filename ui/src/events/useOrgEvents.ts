@@ -10,6 +10,7 @@ import { useEffect, useState } from 'react'
 import type { Schemas } from '~/api/client'
 import { projectsQuery, recentRunsQuery, runListKey } from '~/api/queries'
 import { setServerTime } from '~/lib/clock'
+import type { RunFilters } from '~/lib/runFilters'
 import { patchHistory, patchJobInPages, patchRunInPages } from './listHints'
 import { type Applied, applyJobHint, applyRunHintToRun } from './runHints'
 import { follow } from './stream'
@@ -78,19 +79,39 @@ export function useOrgEvents(org: string): boolean {
       )
     }
     type Lists = InfiniteData<RunPage, unknown>
-    /** Applies `f` to every cached run list; refetches them if one lacks the run. */
-    const forLists = (
-      f: (data: Lists) => { data: Lists; known: boolean },
-      refetchUnknown: boolean,
-    ) => {
+    // What a refetch has already been asked for: a run a list lacks is
+    // fetched for once per state it reaches (it may match a status filter
+    // only once it ends), and a run a history lacks once, so a busy org's
+    // runs that a list or history leaves out don't refetch it on every hint.
+    const listAsked = new Set<string>()
+    const historyAsked = new Set<string>()
+    /**
+     * Applies `f` to every cached run list; with `hint`, refetches them if
+     * one that could show the run lacks it and it is newer than its runs of
+     * that project.
+     */
+    const forLists = (f: (data: Lists) => { data: Lists; known: boolean }, hint?: RunHint) => {
       let unknown = false
       for (const [key, data] of qc.getQueriesData<Lists>({ queryKey: runListKey(org) })) {
         if (!data) continue
         const p = f(data)
         if (p.data !== data) qc.setQueryData(key, p.data)
-        if (!p.known) unknown = true
+        if (p.known || !hint) continue
+        const filters = key[3] as RunFilters | undefined
+        if (filters?.project && filters.project !== hint.project) continue
+        const newest = Math.max(
+          0,
+          ...data.pages
+            .flatMap((pg) => pg.runs.filter((r) => r.project === hint.project))
+            .map((r) => r.number),
+        )
+        if (hint.number > newest) unknown = true
       }
-      if (unknown && refetchUnknown) later('lists', runListKey(org))
+      if (!unknown || !hint) return
+      const asked = `${hint.id}:${hint.status}:${hint.result ?? ''}`
+      if (listAsked.has(asked)) return
+      listAsked.add(asked)
+      later('lists', runListKey(org))
     }
     /** Applies `f` to every cached run page of run `id`. */
     const forRunPages = (
@@ -122,7 +143,7 @@ export function useOrgEvents(org: string): boolean {
         if (kind === 'job') {
           const hint = data as JobHint
           if (!versions.accept(hint.id, hint.version)) return
-          forLists((d) => patchJobInPages(d, hint), false)
+          forLists((d) => patchJobInPages(d, hint))
           forRunPages(
             hint.run,
             (run) => applyJobHint(run, hint),
@@ -137,7 +158,7 @@ export function useOrgEvents(org: string): boolean {
         const hint = data as RunHint
         if (!versions.accept(hint.id, hint.version)) return
         forRunPages(hint.id, (run) => applyRunHintToRun(run, hint))
-        forLists((d) => patchRunInPages(d, hint), true)
+        forLists((d) => patchRunInPages(d, hint), hint)
         // A project's first run creates it, and a new run may join its
         // history: list the projects again.
         const projectsKey = projectsQuery(org).queryKey
@@ -147,7 +168,10 @@ export function useOrgEvents(org: string): boolean {
           if (p.data !== projects) qc.setQueryData(projectsKey, p.data)
           const project = projects.projects.find((x) => x.name === hint.project)
           const newest = project?.history?.[0]?.number ?? 0
-          if (!project || (!p.known && hint.number > newest)) later('projects', projectsKey)
+          if (!project || (!p.known && hint.number > newest && !historyAsked.has(hint.id))) {
+            historyAsked.add(hint.id)
+            later('projects', projectsKey)
+          }
         }
         const page = qc.getQueryData(runsKey)
         if (!page) return

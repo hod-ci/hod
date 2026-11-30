@@ -89,7 +89,7 @@ test('the org home shows projects with their history and the latest runs', async
   await expect(card.getByRole('link', { name: /^#\d+ · Failed/ })).toBeVisible()
   await page.getByRole('link', { name: 'All runs →' }).click()
   await expect(page).toHaveURL(/\/acme\/runs$/)
-  await page.getByRole('button', { name: 'Project' }).click()
+  await page.getByRole('button', { name: 'Project', exact: true }).click()
   await page.getByRole('menuitemradio', { name: 'api' }).click()
   await expect(page).toHaveURL(/project=api/)
   await expect(rows(page).first()).toContainText('api')

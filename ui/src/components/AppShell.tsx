@@ -112,7 +112,7 @@ function SearchBox() {
       className="hidden h-8 w-64 items-center gap-2 rounded-md border border-subtle bg-surface px-2.5 text-[13px] text-faint transition-colors hover:border-strong md:flex"
     >
       <Search size={14} aria-hidden />
-      Search runs, jobs, logs…
+      Search runs, jobs, projects…
       <span className="ml-auto">
         <Kbd>⌘K</Kbd>
       </span>

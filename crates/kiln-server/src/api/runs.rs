@@ -98,20 +98,21 @@ pub(super) async fn trigger_run(
         | trigger::Error::AlreadyDone
         | trigger::Error::ProjectExists) => ApiError::internal(e.to_string()),
     })?;
-    tracing::info!(run = %id, repo = %repo_url, sha = %sha, "run triggered");
     let (run, jobs) = app
         .store
         .get_run(org_id, id)
         .await?
         .ok_or_else(|| ApiError::internal(format!("run {id} vanished")))?;
     let run = run_to_api(&app, &org, org_id, run, jobs).await?;
+    tracing::info!(run = %id, repo = %repo_url, sha = %run.sha, "run triggered");
     caller
         .audit(
             &app,
             org_id,
             Action::RunTrigger,
             format!("{}/runs/{}", run.project, run.number),
-            serde_json::json!({"repo_url": repo_url, "sha": sha, "ref": git_ref}),
+            // The requested commit (empty for a branch's head) and the one that ran.
+            serde_json::json!({"repo_url": repo_url, "sha": sha, "ref": git_ref, "commit": run.sha}),
         )
         .await?;
     let location = kiln_api::run_path(&org, &run.project, run.number);

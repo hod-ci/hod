@@ -47,14 +47,15 @@ export function HistoryBars({
   // The newest runs that failed in a row, skipping one still going.
   let failing = 0
   for (const r of [...oldestFirst].reverse()) {
-    if (r.status !== 'ended') continue
+    // Cancelled runs say nothing either way, as in historyStats.
+    if (r.status !== 'ended' || r.result === 'cancelled') continue
     if (r.result !== 'failure') break
     failing++
   }
   let failingFrom = oldestFirst.length
   for (let seen = 0, i = oldestFirst.length - 1; i >= 0 && seen < failing; i--) {
     failingFrom = i
-    if (oldestFirst[i]?.status === 'ended') seen++
+    if (oldestFirst[i]?.status === 'ended' && oldestFirst[i]?.result !== 'cancelled') seen++
   }
 
   const w = 100 / slots

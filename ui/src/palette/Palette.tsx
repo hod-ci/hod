@@ -147,7 +147,12 @@ function Palette({ org, close }: { org: string; close: () => void }) {
     list.push(
       { id: 'home', label: `Go to ${org}`, act: go(`/${org}`) },
       { id: 'runs', label: 'All runs', act: go(`/${org}/runs`) },
-      { id: 'failed', label: 'Failed runs', act: go(`/${org}/runs?status=failed`) },
+      {
+        id: 'failed',
+        label: 'Failed runs',
+        act: () =>
+          void navigate({ to: '/$org/runs', params: { org }, search: { status: ['failed'] } }),
+      },
       { id: 'dark', label: 'Use the dark theme', act: () => setTheme('dark') },
       { id: 'light', label: 'Use the light theme', act: () => setTheme('light') },
       { id: 'system', label: "Use the system's theme", act: () => setTheme('system') },

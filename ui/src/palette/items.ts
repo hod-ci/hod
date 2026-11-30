@@ -132,13 +132,16 @@ export function remember(org: string, item: Item) {
   if (!item.href) return
   try {
     const all = JSON.parse(localStorage.getItem(RECENT_KEY) ?? '{}') as Record<string, Recent[]>
+    // A recent item's own ID, not its `recent:` one, so picking it again
+    // moves it up instead of adding it twice.
+    const id = item.id.replace(/^recent:/, '')
     const entry: Recent = {
-      id: item.id,
+      id,
       label: item.label,
       href: item.href,
       ...(item.detail ? { detail: item.detail } : {}),
     }
-    all[org] = [entry, ...(all[org] ?? []).filter((r) => r.id !== item.id)].slice(0, MAX_RECENT)
+    all[org] = [entry, ...(all[org] ?? []).filter((r) => r.id !== id)].slice(0, MAX_RECENT)
     localStorage.setItem(RECENT_KEY, JSON.stringify(all))
   } catch {}
 }

@@ -47,6 +47,12 @@ export function useListKeys(count: number, keys: ListKeys): [number, (i: number)
           if (count) move(selected < 0 ? 1 : -1)
           return
         case 'Enter':
+          // Enter on a focused button or link elsewhere is that control's.
+          if (
+            (e.target as HTMLElement | null)?.closest?.('a,button') &&
+            !(e.target as HTMLElement).closest('[data-list-row]')
+          )
+            return
           if (selected >= 0 && keys.onOpen) {
             e.preventDefault()
             keys.onOpen(selected, e.shiftKey)
