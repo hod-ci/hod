@@ -176,6 +176,13 @@ struct State {
     stop_token: Option<String>,
     /// Bytes since the parser was last at rest, replayed on restore.
     pending: String,
+    /// An unfinished UTF-8 character at the end of the last feed, held back
+    /// until the next one finishes it (base64). vte 0.15.0 drops the byte
+    /// after a character it finishes from a previous `advance` when more
+    /// bytes follow it in the same call (fixed upstream, not released), so
+    /// the parser is never left holding part of one.
+    #[serde(default)]
+    carry: String,
     /// Escape sequences and controls the model doesn't apply.
     ignored: u64,
 }
@@ -222,6 +229,7 @@ impl Model {
             marks: 0,
             stop_token: None,
             pending: String::new(),
+            carry: String::new(),
             ignored: 0,
         };
         Model {
@@ -276,6 +284,22 @@ impl Model {
             }
             c.s.kiln = kiln;
         }
+        let fed = bytes.len() as u64;
+        // An unfinished character from the last feed goes first; one at the
+        // end of this feed waits for the next (State::carry).
+        let joined;
+        let input = if c.s.carry.is_empty() {
+            bytes
+        } else {
+            joined = [B64.decode(&c.s.carry).unwrap_or_default(), bytes.to_vec()].concat();
+            &joined[..]
+        };
+        let (bytes, later) = input.split_at(input.len() - utf8_unfinished(input));
+        c.s.carry = if later.is_empty() {
+            String::new()
+        } else {
+            B64.encode(later)
+        };
         // Where the parser was last at rest: after a dispatched sequence.
         let mut rest = None;
         let mut i = 0;
@@ -290,7 +314,7 @@ impl Model {
             }
         }
         let c = &mut self.core;
-        c.s.fed += bytes.len() as u64;
+        c.s.fed += fed;
         let tail = match rest {
             Some(r) => bytes[r..].to_vec(),
             None => {

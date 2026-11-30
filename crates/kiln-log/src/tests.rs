@@ -384,3 +384,18 @@ fn live_rows_are_unnumbered() {
     assert_eq!(live[1].plain, "working 40%");
     assert!(m.take().rows.is_empty());
 }
+
+/// However output is cut, a newline after a character finished across
+/// feeds stays (vte 0.15.0 dropped it: State::carry).
+#[test]
+fn a_character_cut_across_feeds_keeps_what_follows() {
+    let input = "é\u{301}\n日\n".as_bytes();
+    for cut in 0..=input.len() {
+        let mut m = Model::new(Kind::Job);
+        m.feed(&input[..cut], 1000, false);
+        let m = &mut Model::restore(&m.save()).unwrap();
+        m.feed(&input[cut..], 1000, false);
+        m.finish();
+        assert_eq!(plain(&m.take()), ["é\u{301}", "日"], "cut at {cut}");
+    }
+}
