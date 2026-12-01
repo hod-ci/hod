@@ -25,7 +25,10 @@ expression: table(false)
 | Audit | the owner role in the org |  | 401 | 404 | 403 | 403 | 403 | 403 | yes | yes | yes | 403 | 403 | 403 | yes | 403 | 404 |
 | Users | a server admin | step-up | 401 | 403 | 403 | 403 | 403 | 403 | 403 | yes | yes | 403 | 403 | 403 | 403 | 403 | 403 |
 | LoginCodes | a server admin | step-up | 401 | 403 | 403 | 403 | 403 | 403 | 403 | yes | yes | 403 | 403 | 403 | 403 | 403 | 403 |
-| ServerInfo | signing in |  | 401 | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| ServerInfo | nothing |  | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
+| Whoami | signing in |  | 401 | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes |
 | TokenCreate | the viewer role in the org | browser step-up | 401 | 404 | yes | yes | yes | yes | yes | yes | yes | 403 browser | 403 browser | 403 browser | 403 browser | 403 browser | 404 |
 | OwnTokens | the viewer role in the org |  | 401 | 404 | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | yes | 404 |
 | OrgTokens | the owner role in the org |  | 401 | 404 | 403 | 403 | 403 | 403 | yes | yes | yes | 403 | 403 | 403 | yes | 403 | 404 |
+| InviteAccept | signing in as a user | browser | 401 | yes | yes | yes | yes | yes | yes | yes | 403 | 403 browser | 403 browser | 403 browser | 403 browser | 403 browser | 403 browser |
+| OwnAccount | signing in as a user | browser | 401 | yes | yes | yes | yes | yes | yes | yes | 403 | 403 browser | 403 browser | 403 browser | 403 browser | 403 browser | 403 browser |

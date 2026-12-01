@@ -40,11 +40,13 @@ pub enum Kind {
     CliCode,
     /// A user's personal token, for the API and the CLI (`kiln_pat_`).
     Personal,
+    /// An invite link's secret: joins an org with a role (`kiln_inv_`).
+    Invite,
 }
 
 impl Kind {
     /// Every kind.
-    pub const ALL: [Kind; 8] = [
+    pub const ALL: [Kind; 9] = [
         Kind::Registration,
         Kind::Runner,
         Kind::Job,
@@ -53,6 +55,7 @@ impl Kind {
         Kind::LoginCode,
         Kind::CliCode,
         Kind::Personal,
+        Kind::Invite,
     ];
 
     /// The kind's name, between `kiln_` and `_`.
@@ -66,6 +69,7 @@ impl Kind {
             Kind::LoginCode => "login",
             Kind::CliCode => "cli",
             Kind::Personal => "pat",
+            Kind::Invite => "inv",
         }
     }
 
@@ -80,6 +84,7 @@ impl Kind {
             Kind::LoginCode => "kiln_login_",
             Kind::CliCode => "kiln_cli_",
             Kind::Personal => "kiln_pat_",
+            Kind::Invite => "kiln_inv_",
         }
     }
 
@@ -94,6 +99,7 @@ impl Kind {
             Kind::LoginCode => "a sign-in code",
             Kind::CliCode => "a kiln login code",
             Kind::Personal => "a personal token",
+            Kind::Invite => "an invite link",
         }
     }
 }
@@ -102,7 +108,7 @@ impl Kind {
 /// is a Kiln token when its last 6 characters are the base62 CRC-32 of the
 /// 43 before them.
 pub const PATTERN: &str =
-    "kiln_(reg|runner|job|push|sess|login|cli|pat)_[0-9A-Za-z]{43}[0-4][0-9A-Za-z]{5}";
+    "kiln_(reg|runner|job|push|sess|login|cli|pat|inv)_[0-9A-Za-z]{43}[0-4][0-9A-Za-z]{5}";
 
 /// The random part's length, in bytes.
 pub const RANDOM: usize = 32;

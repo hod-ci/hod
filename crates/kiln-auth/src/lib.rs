@@ -321,12 +321,19 @@ actions! {
     LoginCodes,
     /// See the server's version and default org.
     ServerInfo,
+    /// See who you are signed in as: your session or token.
+    Whoami,
     /// Mint a personal token for yourself, in a browser session.
     TokenCreate,
     /// List and revoke your own personal tokens.
     OwnTokens,
     /// List and revoke anyone's personal tokens in the org.
     OrgTokens,
+    /// Join an org through an invite link, in a browser session.
+    InviteAccept,
+    /// See your own account across orgs (your tokens), in a browser
+    /// session.
+    OwnAccount,
 }
 
 /// What an action needs.
@@ -338,8 +345,13 @@ pub enum Need {
     Org(Role),
     /// Read access to at least one project in the org; lists are filtered.
     Browse,
+    /// Anyone, signed in or not.
+    Anyone,
     /// Any signed-in caller.
     SignedIn,
+    /// A signed-in user, through a session or a token: not the admin
+    /// token, which is nobody in particular.
+    User,
     /// A server admin.
     ServerAdmin,
 }
@@ -350,7 +362,9 @@ impl fmt::Display for Need {
             Need::Project(r) => write!(f, "the {r} role on the project"),
             Need::Org(r) => write!(f, "the {r} role in the org"),
             Need::Browse => f.write_str("read access to a project in the org"),
+            Need::Anyone => f.write_str("nothing"),
             Need::SignedIn => f.write_str("signing in"),
+            Need::User => f.write_str("signing in as a user"),
             Need::ServerAdmin => f.write_str("a server admin"),
         }
     }
@@ -371,7 +385,9 @@ pub fn required(action: Action) -> Need {
             Need::Org(Role::Owner)
         }
         Users | LoginCodes => Need::ServerAdmin,
-        ServerInfo => Need::SignedIn,
+        ServerInfo => Need::Anyone,
+        Whoami => Need::SignedIn,
+        InviteAccept | OwnAccount => Need::User,
     }
 }
 
@@ -387,6 +403,20 @@ pub enum Freshness {
     /// Only a browser session signed in under 10 minutes ago: never a
     /// token.
     RecentBrowser,
+    /// Only a browser session, of any age: never a token.
+    Browser,
+}
+
+impl Freshness {
+    /// A session's changes need a recent sign-in.
+    pub fn needs_recent(self) -> bool {
+        matches!(self, Freshness::Recent | Freshness::RecentBrowser)
+    }
+
+    /// Tokens may not do it.
+    pub fn browser_only(self) -> bool {
+        matches!(self, Freshness::RecentBrowser | Freshness::Browser)
+    }
 }
 
 /// How fresh a sign-in `action`'s changes need. Reads never need one.
@@ -396,9 +426,10 @@ pub fn freshness(action: Action) -> Freshness {
         ProjectSecretWrite | OrgSecrets | Runners | OrgMembers | ProjectMembers | OrgSettings
         | Users | LoginCodes => Freshness::Recent,
         TokenCreate => Freshness::RecentBrowser,
+        InviteAccept | OwnAccount => Freshness::Browser,
         RunRead | RunTrigger | RunCancel | RunRerun | ScheduleRead | ScheduleWrite
         | ProjectSecretRead | ProjectSettings | ProjectCreate | OrgBrowse | OrgRead
-        | Deliveries | Audit | ServerInfo | OwnTokens | OrgTokens => Freshness::Any,
+        | Deliveries | Audit | ServerInfo | Whoami | OwnTokens | OrgTokens => Freshness::Any,
     }
 }
 
@@ -503,7 +534,7 @@ impl ProjectRole {
 /// who can't see the project (or, for org actions, aren't in the org) get
 /// [`Denied::NotVisible`], so a private project's existence doesn't leak;
 /// those who can see it but need more get [`Denied::Needs`]. A token
-/// that may otherwise do a [`Freshness::RecentBrowser`] action gets
+/// that may otherwise do a browser-only action ([`Freshness::browser_only`]) gets
 /// [`Denied::NeedsBrowser`]. How recent a session's sign-in is, the server
 /// checks against [`freshness`].
 pub fn authorize(principal: Principal, grants: &Grants, action: Action) -> Result<(), Denied> {
@@ -512,13 +543,13 @@ pub fn authorize(principal: Principal, grants: &Grants, action: Action) -> Resul
         Need::Project(r) => project_role(principal, grants).is_some_and(|have| have >= r),
         Need::Org(r) => org_role(principal, grants).is_some_and(|have| have >= r),
         Need::Browse => org_role(principal, grants).is_some() || grants.public,
+        Need::Anyone => true,
         Need::SignedIn => principal != Principal::Anonymous,
+        Need::User => principal.user().is_some(),
         Need::ServerAdmin => server_admin(principal, grants),
     };
     if allowed {
-        if matches!(principal, Principal::Token { .. })
-            && freshness(action) == Freshness::RecentBrowser
-        {
+        if matches!(principal, Principal::Token { .. }) && freshness(action).browser_only() {
             return Err(Denied::NeedsBrowser);
         }
         return Ok(());
@@ -529,7 +560,7 @@ pub fn authorize(principal: Principal, grants: &Grants, action: Action) -> Resul
     let visible = match need {
         Need::Project(_) => project_role(principal, grants).is_some(),
         Need::Org(_) | Need::Browse => org_role(principal, grants).is_some() || grants.public,
-        Need::SignedIn | Need::ServerAdmin => true,
+        Need::Anyone | Need::SignedIn | Need::User | Need::ServerAdmin => true,
     };
     if visible {
         Err(Denied::Needs(need))

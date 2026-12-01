@@ -108,6 +108,7 @@ fn table(public: bool) -> String {
             Freshness::Any => "",
             Freshness::Recent => "step-up",
             Freshness::RecentBrowser => "browser step-up",
+            Freshness::Browser => "browser",
         };
         out.push_str(&format!(
             "\n| {} | {} | {fresh} |",
@@ -215,8 +216,8 @@ proptest! {
             prop_assert_eq!(role, g.public.then_some(ProjectRole::Read));
             if authorize(p, &g, action).is_ok() {
                 prop_assert!(
-                    matches!(required(action), Need::Project(ProjectRole::Read) | Need::Browse)
-                        || (p == USER && required(action) == Need::SignedIn),
+                    matches!(required(action), Need::Project(ProjectRole::Read) | Need::Browse | Need::Anyone)
+                        || (p == USER && matches!(required(action), Need::SignedIn | Need::User)),
                     "{:?} may {:?}", p, action
                 );
             }
@@ -266,10 +267,26 @@ proptest! {
         prop_assert!(authorize(token(cap), &g, Action::Users).is_err());
     }
 
-    /// The admin token and server-admin users may do everything.
+    /// Joining an org and reading your account across orgs take a user's
+    /// browser session: never a token, nor the admin token, which is
+    /// nobody's.
+    #[test]
+    fn only_a_users_session_joins_or_reads_the_account(g in any_grants(), cap in any_cap()) {
+        for action in [Action::InviteAccept, Action::OwnAccount] {
+            prop_assert_eq!(authorize(token(cap), &g, action), Err(Denied::NeedsBrowser));
+            prop_assert_eq!(authorize(Principal::ServerAdmin, &g, action), Err(Denied::Needs(Need::User)));
+            prop_assert_eq!(authorize(Principal::Anonymous, &g, action), Err(Denied::SignIn));
+            prop_assert!(authorize(USER, &g, action).is_ok());
+        }
+    }
+
+    /// Server-admin users may do everything, and so may the admin token,
+    /// except what only a user can (it has no account to join or read).
     #[test]
     fn server_admins_may_do_everything(g in any_grants(), action in any_action()) {
-        prop_assert!(authorize(Principal::ServerAdmin, &g, action).is_ok());
+        if required(action) != Need::User {
+            prop_assert!(authorize(Principal::ServerAdmin, &g, action).is_ok());
+        }
         let admin = Grants { server_admin: true, ..g };
         prop_assert!(authorize(USER, &admin, action).is_ok());
     }
